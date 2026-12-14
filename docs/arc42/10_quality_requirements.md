@@ -39,7 +39,7 @@ Quality
 
 | Priority | Quality Goal | Metric / Target | Verification Method |
 | -------- | ------------ | --------------- | ------------------- |
-| **Safety** | Prevent privilege escalation from extensions. | 100 % of plugin actions executed inside `rhai` sandbox; 0 privilege violations in penetration tests. | Static audit of sandbox policies + fuzz testing. |
+| **Safety** | Prevent privilege escalation from extensions. | 100 % of plugin actions executed inside sandbox; 0 privilege violations in penetration tests. | Static audit of sandbox policies + fuzz testing. |
 |  | Ensure content integrity. | All writes represented as signed Git commits; SHA validation per commit. | Git integrity check on startup. |
 |  | Maintain deterministic startup. | Identical checksum of configuration → identical runtime state. | Integration tests with hash verification. |
 | **Performance** | Keep server startup under 1 second for medium sites (< 1 000 posts). | Benchmark at 2 GHz 4-core baseline. | Continuous benchmarking pipeline. |
@@ -55,15 +55,15 @@ Quality
 ### 10.4.1 Safety Scenarios
 | ID | Scenario | Response / Mechanism |
 | --- | -------- | -------------------- |
-| **S-01** | Malicious plugin attempts filesystem access outside its sandbox. | Rhai interpreter denies call; error logged; site continues serving requests. |
+| **S-01** | Malicious plugin attempts filesystem access outside its sandbox. | denies call; error logged; site continues serving requests. |
 | **S-02** | Admin modifies core settings incorrectly. | Validation fails; transaction rolled back; invalid commit rejected by Git hook. |
-| **S-03** | Network request with malformed headers reaches server. | Pingora ingress rejects request before Axum routing. |
-| **S-04** | Unauthorized theme attempts privileged API. | Cedar policy check denies action; incident recorded. |
+| **S-03** | Network request with malformed headers reaches server. | Ingress rejects request before routing. |
+| **S-04** | Unauthorized theme attempts privileged API. | Policy check denies action; incident recorded. |
 
 ### 10.4.2 Performance Scenarios
 | ID | Scenario | Response / Mechanism |
 | --- | -------- | -------------------- |
-| **P-01** | Site receives 100 concurrent visitors. | Async non-blocking Axum handlers maintain < 50 ms p95 latency. |
+| **P-01** | Site receives 100 concurrent visitors. | Async non-blocking handlers maintain < 50 ms p95 latency. |
 | **P-02** | Plugin emits heavy computation. | Event bus isolates plugin; execution time capped; response streamed concurrently. |
 | **P-03** | Idle instance with no traffic. | Memory footprint < 50 MB; CPU near 0 %. |
 | **P-04** | Large content rebuild (10 000 pages). | SQLite batching + incremental Git commits complete within 60 s. |

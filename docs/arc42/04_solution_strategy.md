@@ -19,7 +19,7 @@ The guiding philosophy: *extensibility without risk, and power without compromis
 **Summary:** System behavior and trade-offs follow non-negotiable priorities: Safety → Performance → UX → DX, enforced by zero-cost abstractions.
 
 1. **Safety:** No feature may widen trust boundaries or compromise data integrity.
-   - Extensions run in sandboxed contexts (`rhai`).
+   - Extensions run in sandboxed contexts (WebAssembly).
    - Git commits form immutable audit trails.
    - No global mutable state or dynamic code injection.
 
@@ -29,12 +29,10 @@ The guiding philosophy: *extensibility without risk, and power without compromis
    - Async I/O and streaming transformations prevent latency amplification.
 
 3. **User Experience (UX):** Predictable, local-first workflows.
-   - The desktop admin console (Tauri + Svelte) mirrors WordPress familiarity without hidden coupling.
+   - The desktop admin console mirrors WordPress familiarity without hidden coupling.
    - Workflows: configure → edit → preview → publish — no implicit network dependencies.
 
 4. **Developer Experience (DX):** Explicit, typed APIs with safe extension points.
-   - `rhai` scripting with constrained capabilities replaces untyped hooks.
-   - Events and commands (via `leptos_reactive` signal/effect engine) replace global hooks.
 
 > **Cross-cutting rule:** Zero-Cost Abstractions — no generalization or layer is accepted if it adds runtime, memory, or security cost beyond a direct implementation.
 
@@ -46,39 +44,33 @@ WhisperCMS is implemented in **Rust** because it uniquely aligns with the system
 
 Languages traditionally used in CMS ecosystems were explicitly evaluated and rejected because they could not meet WhisperCMS’s priorities under the Zero-Cost Abstraction constraint. **PHP**, while historically dominant in CMSs like WordPress, was excluded due to its weak type system, runtime error handling, and reliance on mutable global state, all of which violate the safety-first mandate and prevent strict sandboxing. **Python** was dismissed because its interpreter and garbage collector impose unavoidable runtime overhead and nondeterministic pauses, undermining predictable budgets and low-latency guarantees, even though it excels at developer ergonomics. **Java** was rejected despite its mature ecosystem because the JVM adds unavoidable runtime cost, garbage collection latencies, and deployment complexity; its object-oriented model encourages inheritance hierarchies that run counter to WhisperCMS’s preference for lightweight functional and actor-oriented designs. **Go** was considered more seriously, but ultimately fell short: while it delivers simplicity and strong concurrency primitives, its garbage collector and lack of generics until recently made it impossible to guarantee zero-cost abstractions and fine-grained resource budget enforcement. In contrast, **Rust uniquely offers memory safety without garbage collection, predictable performance without hidden runtime costs, and compile-time enforcement of invariants that align perfectly with WhisperCMS’s safety and sandboxing requirements**.
 
-| Concern | Technology / Crate | Purpose |
-| ------- | ------------------ | ------- |
-| **Web & Networking** | `pingora`, `axum` | Ingress controller and HTTP server |
-| **Event System** | `leptos_reactive` | Reactive-based (signal/effect) event bus |
-| **Extension Runtime** | `rhai` | Sandboxed scripting engine |
-| **Data Access** | `libsql`, `sqlx` | Database engine and async access |
-| **Templating & Parsing** | `minijinja`, `comrak`, `lol_html`, `jaq` | Rendering, markdown, HTML, and JSON transforms |
-| **Serialization** | `gray_matter`, `toml_edit`, `serde_yaml` | Metadata and configuration |
-| **Resilience & Errors** | `failsafe`, `tower-resilience-circuitbreaker`, `snafu` | Fault tolerance and error handling |
-| **Security & Policy** | `cedar`, `rops` | Authorization and secrets management |
-| **Desktop Admin** | `tauri`, custom `wcms:` scheme, `Leptos` | Local UI and backend bridge |
+## Git: Distributed Version Control
+WhisperCMS uses Git as its canonical source of truth for all configuration, content, and versioned state. Every site instance is backed by a dedicated Git repository that serves as the synchronization and audit boundary between administrators, extensions, and runtime components. Within this context, Git provides immutable version history, branch-based isolation (e.g., main for production, staging for pre-production review, preview for draft changes), and a uniform transport for configuration changes.
 
-Each crate is selected for **safety, determinism, and cost predictability**, aligning with the architectural constraints.
+The system leverages Git not merely as a developer tool but as a distributed content ledger: each commit represents a deterministic snapshot of the system’s state, ensuring traceability, reversibility, and verifiability across environments. Git therefore defines the outer boundary of the system’s persistence domain—no data mutation is considered durable until it is persisted to and verifiably recorded in the corresponding Git branch.
+
+## SQLite & LibSQL: Local Performant Persistence
+WhisperCMS employs SQLite (or its network-capable variant LibSQL) as the local execution store for fast, isolated, and transactional state management. SQLite/LibSQL provides a zero-configuration, file-backed database engine that aligns with WhisperCMS’s emphasis on simplicity, performance, and determinism. It is not used as a system-wide database service, but rather as a scoped persistence layer whose lifecycle is tied to the corresponding site or process.
+
+Git remains the system-of-record, while SQLite/LibSQL acts as the runtime cache and query engine that enables efficient reads, content indexing, and transactional validation before promotion to Git. This dual-layer approach ensures local responsiveness and global consistency without introducing external dependencies or operational complexity.
 
 ## 4.4 Runtime Architecture and Interaction Strategy
 **Summary:** Both server and desktop runtimes follow deterministic startup flows and strictly mediated communication paths.
 
 ### **Server Runtime**
 1. Clone or scan Git repository → populate SQLite cache.
-2. Load configuration (`settings.toml`).
+2. Load configuration.
 3. Register plugins and themes.
 4. Mount web routes to theme handlers.
-5. Start ingress controller (`pingora`) and web server (`axum`).
-6. Serve requests through the delivery pipeline:
-   - Ingress validation → route match → plugin event dispatch → template rendering → response stream.
+5. Start ingress controller and web server.
+6. Serve requests through the delivery pipeline.
 
 **Key property:** Plugins and themes interact only via the event bus — no direct access to core or filesystem.
 
 ### **Desktop Runtime**
 1. Initialize or connect to a local Git repo.
-2. Load or prompt for configuration (`settings.toml`).
-3. Present administrative console (Tauri + Svelte WebView).
-4. Execute `wcms:` protocol calls to the local Rust backend for all privileged operations.
+2. Load or prompt for configuration.
+3. Present administrative console.
 
 The desktop app is **local-first** and offline-capable; Git provides synchronization and audit history.
 
@@ -94,26 +86,22 @@ Boundaries are strictly enforced:
 - Themes cannot perform logic outside rendering.
 - Extensions communicate only via structured events and declared capabilities.
 
-Each extension is version-controlled via Git and can be sourced locally or from a marketplace.
-Configuration and state are atomic and reversible.
-
 ## 4.6 Data and Persistence Strategy
 **Summary:** Git is the version controlled system-of-record; SQLite/LibSQL provides fast local transactional persistence.
 
 - **Git:** Canonical source for configuration, content, and extension state.
-  - Branches represent environments (e.g., `main`, `admin`, `preview`).
+  - Branches represent environments (e.g., `main`, `staging`, `preview`).
   - Commits provide traceability, rollback, and verification.
 - **SQLite/LibSQL:** Runtime cache and local query engine.
   - Enables high-speed reads and transactions.
-  - Ensures consistency before committing to Git.
 - **Dual-layer design:** Combines Git’s auditability with SQLite’s responsiveness — ensuring both global consistency and local determinism.
 
 ## 4.7 Security and Policy Strategy
 **Summary:** Safety is enforced architecturally through sandboxing, policy engines, and cryptographic integrity.
 
-- **Sandboxed Execution:** `rhai` isolates plugin logic; extensions cannot access unsafe APIs.
-- **Authorization:** `cedar` provides declarative, policy-based access control.
-- **Secrets Management:** `rops` isolates credentials and environment secrets.
+- **Sandboxed Execution:** isolates plugin logic; extensions cannot access unsafe APIs.
+- **Authorization:** provides declarative, policy-based access control.
+- **Secrets Management:** isolates credentials and environment secrets.
 - **Integrity and Auditing:** Git’s commit graph ensures non-repudiation and deterministic recovery.
 - **Event Isolation:** All plugin communication occurs via typed events; untrusted code never runs inline in the request path.
 

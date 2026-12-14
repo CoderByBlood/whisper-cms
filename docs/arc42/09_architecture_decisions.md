@@ -18,17 +18,16 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-003 | Git as system-of-record | Traceability and durability |
 | AD-004 | SQLite cache | Speed and simplicity |
 | AD-005 | Sandboxed extensions | Containment of untrusted code |
-| AD-006 | Reactive extension architecture | Predictability and decoupling |
-| AD-007 | Desktop admin via Tauri | Secure, offline management |
-| AD-008 | Zero-cost abstractions | No hidden overhead |
-| AD-009 | Separate plugins/themes | Clear responsibilities |
-| AD-010 | Git as sync channel | Deterministic deployment |
-| AD-011 | Deterministic flows | Reproducible runtime |
-| AD-012 | Declarative policies | Consistent security |
-| AD-013 | Local-first design | Resilience and autonomy |
-| AD-014 | Untrusted extensions | Safety by design |
-| AD-015 | File-based content | Transparency and portability |
-| AD-016 | Minijinja templating | Safe, familiar rendering |
+| AD-006 | Local-first desktop admin | Secure, offline management |
+| AD-007 | Zero-cost abstractions | No hidden overhead |
+| AD-008 | Separate plugins/themes | Clear responsibilities |
+| AD-009 | Git as sync channel | Deterministic deployment |
+| AD-010 | Deterministic flows | Reproducible runtime |
+| AD-011 | Declarative policies | Consistent security |
+| AD-012 | Local-first design | Resilience and autonomy |
+| AD-013 | Untrusted extensions | Safety by design |
+| AD-014 | File-based content | Transparency and portability |
+| AD-015 | Templating | Safe, familiar rendering |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -48,7 +47,7 @@ Implement WhisperCMS entirely in **Rust**.
 
 **Consequences:**  
 - Higher initial developer onboarding curve.  
-- Requires custom plugin sandboxing (`rhai`) for dynamic behavior.  
+- Requires custom plugin sandboxing for dynamic behavior.  
 - Achieves near-native performance and verifiable determinism.
 
 ## 9.3 AD-002 — Use Hexagonal (Ports & Adapters) Architecture
@@ -114,7 +113,7 @@ Employ **SQLite or LibSQL** as the local runtime database for each instance.
 Untrusted plugins in legacy CMSs are a primary source of security breaches.
 
 **Decision:**  
-Execute all plugin and theme logic in **sandboxed interpreters** (Rhai).
+Execute all plugin and theme logic in **sandboxed interpreters**.
 
 **Rationale:**  
 - Prevents arbitrary filesystem and network access.  
@@ -127,31 +126,12 @@ Execute all plugin and theme logic in **sandboxed interpreters** (Rhai).
 - Requires explicit capability declarations.  
 - Guarantees isolation, reproducibility, and containment of untrusted logic.
 
-## 9.7 AD-006 — Use Reactive Extension Architecture
-**Context:**
-Legacy CMSs rely on untyped global hooks, causing side effects and non-deterministic behavior.
-
-**Decision:**
-Adopt a typed, reactive architecture using Leptos reactivity (`leptos_reactive`) to manage communication between core, plugins, and themes.
-
-**Rationale:**
-- Enables deterministic, fine-grained reactivity via typed signals and effects.
-- Keeps heavy transformations in the host; extensions react using primitives.
-- Prevents cyclic dependencies and hidden side effects.
-- Simplifies debugging and tracing through dependency tracking.
-
-**Consequences:**
-- Plugins and themes react to typed signals, not global events.
-- Host maintains the reactive graph per request.
-- Slightly steeper learning curve for reactivity model.
-- Gains predictability, safety, and performance.
-
-## 9.8 AD-007 — Local-First Administration via Tauri Desktop App
+## 9.7 AD-006 — Local-First Administration
 **Context:**  
 Traditional CMSs expose web-based admin panels, often insecure or dependent on continuous connectivity.
 
 **Decision:**  
-Provide a **Tauri + Svelte desktop application** for site administration instead of a remote admin API.
+Provide a **local-first** administrationn capability instead of a remote admin API.
 
 **Rationale:**  
 - Keeps administrative operations **local-first** and offline-capable.  
@@ -164,7 +144,7 @@ Provide a **Tauri + Svelte desktop application** for site administration instead
 - Limits remote collaborative editing without Git integration.  
 - Gains strong security posture and consistent UX.
 
-## 9.9 AD-008 — Prioritize Zero-Cost Abstractions
+## 9.8 AD-007 — Prioritize Zero-Cost Abstractions
 **Context:**  
 Layered systems often degrade performance due to unnecessary indirection.
 
@@ -181,7 +161,7 @@ Mandate **zero-cost abstractions** across all modules.
 - Discourages overly generic frameworks or hidden indirection.  
 - Results in high performance and easy reasoning about cost.
 
-## 9.10 AD-009 — Separate Plugins and Themes
+## 9.9 AD-008 — Separate Plugins and Themes
 **Context:**  
 Mixing logic and presentation leads to unpredictable interactions and security issues.
 
@@ -199,7 +179,7 @@ Strictly separate **plugins (logic)** from **themes (presentation)**.
 - Requires dual repositories for complex extensions.  
 - Gains strong maintainability and isolation of concerns.
 
-## 9.11 AD-010 — Use Git as Synchronization Channel (Not API)
+## 9.10 AD-009 — Use Git as Synchronization Channel (Not API)
 **Context:**  
 Typical headless CMSs synchronize admin and delivery through APIs or message queues, which introduce latency and complexity.
 
@@ -217,12 +197,12 @@ Synchronize desktop and server exclusively through **Git push/pull operations**.
 - No real-time preview unless locally configured.  
 - Gains versioned, verifiable state transitions.
 
-## 9.12 AD-011 — Deterministic Startup and Delivery Flows
+## 9.11 AD-010 — Deterministic Startup and Delivery Flows
 **Context:**  
 Unordered initialization and unbounded hooks cause instability in traditional CMSs.
 
 **Decision:**  
-Define **explicit startup and request-delivery sequences** as shown in process diagrams.
+Define **explicit startup and request-delivery sequences**.
 
 **Rationale:**  
 - Guarantees reproducibility and safe initialization order.  
@@ -235,12 +215,12 @@ Define **explicit startup and request-delivery sequences** as shown in process d
 - Reduced flexibility for runtime hot-reloads.  
 - Gains full transparency and predictable runtime state.
 
-## 9.13 AD-012 — Use Declarative Policies for Authorization
+## 9.12 AD-011 — Use Declarative Policies for Authorization
 **Context:**  
 Imperative access control is error-prone and inconsistent across modules.
 
 **Decision:**  
-Implement **declarative authorization via Cedar** policy engine.
+Implement **declarative authorization** policy engine.
 
 **Rationale:**  
 - Centralized, auditable security model.  
@@ -249,11 +229,11 @@ Implement **declarative authorization via Cedar** policy engine.
 - Enables policy-as-code lifecycle with versioning.  
 
 **Consequences:**  
-- Requires learning Cedar syntax for policy authors.  
+- Requires learning syntax for policy authors.  
 - Adds runtime policy evaluation step (minimal cost).  
 - Gains consistency, traceability, and compliance readiness.
 
-## 9.14 AD-013 — Favor Local-First Design
+## 9.13 AD-012 — Favor Local-First Design
 **Context:**  
 Cloud-first architectures depend on continuous connectivity and centralized services.
 
@@ -270,7 +250,7 @@ Design WhisperCMS as a **local-first system** where every site is self-contained
 - Requires merge conflict handling in Git.  
 - Gains resilience, autonomy, and simplicity.
 
-## 9.15 AD-014 — Treat Extensions as Untrusted Code
+## 9.14 AD-013 — Treat Extensions as Untrusted Code
 **Context:**  
 Historical CMS compromises stem from unverified third-party code.
 
@@ -287,7 +267,7 @@ Treat all extensions as **untrusted until proven safe**.
 - Requires manifest review and explicit permission grants.  
 - Guarantees systemic safety regardless of plugin source.
 
-## 9.16 AD-015 — Prefer Deterministic File-Based Content
+## 9.15 AD-014 — Prefer Deterministic File-Based Content
 **Context:**  
 Dynamic CMSs often rely on mutable databases that lose structure and human readability.
 
@@ -304,18 +284,16 @@ Store content in **human-readable formats** (Markdown, YAML, TOML, JSON) within 
 - Slightly higher I/O during bulk updates.  
 - Gains transparency, portability, and future-proof storage.
 
-## 9.17 AD-016 — Use Templating for Presentation (Minijinja)
+## 9.16 AD-015 — Use Templating for Presentation
 **Context:**  
 Templating must be safe, performant, and familiar.
 
 **Decision:**  
-Adopt **Minijinja** for theme rendering.
+Adopt a template-based approach for theme rendering.
 
 **Rationale:**  
-- Compatible with Jinja2 syntax (developer familiarity).  
 - Sandboxed and precompiled for performance.  
 - Safe against injection and template-time execution.  
-- Integrates with Rust’s type-safe rendering.  
 
 **Consequences:**  
 - Requires pre-defined template contexts.  

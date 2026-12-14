@@ -4,85 +4,91 @@
 
 The system consists of two primary deployable artifacts:
 
-1. **WhisperCMS Server** – hosts content delivery, plugin execution, and public site rendering.
+1. **WhisperCMS Server** – hosts content delivery, extension execution, and public site rendering.
 2. **WhisperCMS Desktop Admin** – provides a local, offline-capable administration environment.
 
 These two components communicate only through **Git repositories**, not through direct API calls.
 Git serves as the **synchronization and audit boundary**, ensuring all configuration and content are versioned and verified.
 
-## 7.2 Deployment Context Diagram
+Extensions are not deployed as separate processes or services. They are WebAssembly modules that arrive with the Git repository and run inside the sandboxes of the runtime that hosts them.
+
+A **model endpoint** is an optional external dependency. It is used only by agent tasks and never by the request/response cycle.
+
+Deployment is described by role. Technology selections are recorded in sections 04 and 09.
+
+## 7.2 Deployment Context
 **Summary:** The deployment context defines how WhisperCMS interacts with users, external services, and infrastructure boundaries.
 
 **Key Concept:**
 Git acts as the **delivery and control channel** between admin and server, replacing traditional REST or RPC interfaces.
 
-## 7.3 WhisperCMS Server Deployment
-**Summary:** The server is a standalone Rust binary running the Axum web server and Pingora ingress controller, connected to Git and SQLite.
+### External Dependencies
+| Dependency | Required | Used By | Purpose |
+| ---------- | -------- | ------- | ------- |
+| **Git remote** | For synchronization between machines. | Server, Desktop Admin | Carries content, configuration, and extensions. |
+| **Extension marketplace** | No. | Desktop Admin | Extension discovery. |
+| **Model endpoint** | No. | Agent tasks | Model interaction for agentic extensions. |
 
-![WhisperCMS Server Deployment](../diagrams/structurizr-WhisperCMS-Deployment-Server.svg)
-![WhisperCMS Server Deployment Key](../diagrams/structurizr-WhisperCMS-Deployment-Server-key.svg)
+## 7.3 WhisperCMS Server Deployment
+**Summary:** The server is a standalone Rust binary that runs the ingress controller, the web server, and the core with its extension host, connected to Git and SQLite.
 
 ### **Runtime Components**
 | Component | Description |
 | --------- | ----------- |
-| **Binary** | Compiled Rust executable (`whispercms-server`). |
-| **Ingress Controller (Pingora)** | Edge layer for request validation and forwarding. |
-| **Web Server (Axum)** | Hosts routes mapped to active Theme handlers. |
+| **Binary** | Compiled Rust executable containing the core and the server adapters. |
+| **Ingress Controller** | Edge layer for request validation and forwarding. |
+| **Web Server** | Hosts routes mapped to active Theme handlers. |
 | **SQLite / LibSQL** | File-based local data store for indexing and fast queries. |
-| **Filesystem Mounts** | For content, templates, and media. |
-| **Extension Sandboxes** | Isolated Rhai environments for plugins. |
-| **Cedar Policy Engine** | Enforces runtime authorization rules. |
-| **ROPS Secrets Store** | Manages credentials and keys securely. |
+| **Local Storage** | For the Git clone, content, templates, and media. |
+| **Extension Sandboxes** | WebAssembly sandboxes, hosted by the server process, that run plugin and theme modules. |
+| **Agent Runtime and Model Gateway** | Host agent tasks and mediate model access; idle when no agentic extension is installed. |
+| **Policy Engine** | Enforces runtime authorization rules. |
+| **Secrets Store** | Manages credentials and keys securely. |
 
 ### **Deployment Environment**
-- **Host OS:** Linux or macOS (bare metal, VM, or container).
-- **Dependencies:** None required beyond system libc and OpenSSL.
+- **Host:** bare metal, virtual machine, or container.
 - **Networking:**
-  - HTTP/HTTPS on configurable ports.
-  - SSH access to remote Git repositories.
+  - Inbound HTTP/HTTPS on configurable ports.
+  - Outbound access to remote Git repositories.
+  - Outbound access to a model endpoint, only where agent tasks with a granted model capability run.
 - **Persistence:**
-  - Git repository cloned under `/var/lib/whispercms/site/` or user selected directory.
-  - SQLite database located under `/var/lib/whispercms/site/content.db` or user selected directory.
-- **Startup Command:**
-  ```bash
-  whispercms-server --config /etc/whispercms/settings.toml
-  ```
+  - Git repository cloned to local storage.
+  - SQLite database on local storage. It is a cache and can be rebuilt from the Git repository.
+- **Configuration:** local instance settings identify the repository and the site directory.
 
-  ### Lifecycle
+### Lifecycle
 1. Clone or update Git repository on start.
 2. Populate SQLite from repository content.
-3. Load and sandbox plugins/themes.
-4. Start Pingora + Axum stack.
+3. Validate, load, and sandbox plugins/themes.
+4. Start the ingress controller and web server.
 5. Serve requests and dispatch events.
 6. Periodically pull Git updates for content sync.
 
 ## 7.4 WhisperCMS Desktop Deployment
-**Summary:** The desktop admin is a cross-platform Tauri application embedding a Svelte frontend and Rust backend.
-
-![WhisperCMS Desktop Deployment](../diagrams/structurizr-WhisperCMS-Deployment-Desktop.svg)
-![WhisperCMS Desktop Deployment Key](../diagrams/structurizr-WhisperCMS-Deployment-Desktop-key.svg)
+**Summary:** The desktop admin is a cross-platform application whose user interface is separated from a trusted Rust backend.
 
 ### Deployment Characteristics
 | Aspect | Description |
 | ------ | ----------- |
 | **Platform** | Windows, macOS, Linux. |
-| **Distribution** | Packaged as `.app`, `.exe`, or AppImage via Tauri build. |
-| **Core Binary** | Rust-based backend with custom protocol wcms: for secure UI to backend calls. |
-| **Frontend** | Leptos single-page app (embedded WebView). |
-| **Storage** | Local Git repositories in user home directory. |
-| **Connectivity** | SSH for remote Git pushes/pulls; no open network ports. |
-| **Security Model** | Tauri isolates JS frontend from file I/O; all privileged actions routed via Rust backend. |
+| **Distribution** | Installable application for each platform. |
+| **Backend** | Rust backend containing the core; executes all privileged operations. |
+| **Frontend** | Admin UI that reaches the backend only through the UI-to-backend bridge. |
+| **Storage** | Local Git repositories on the user's machine. |
+| **Connectivity** | Outbound access to remote Git repositories and, if enabled, the marketplace; no open network ports. |
+| **Security Model** | The UI is isolated from file I/O; all privileged actions are routed through the backend. |
 
 ### Deployment Flow
-1. User installs WhisperCMS Desktop from release bundle.
+1. User installs WhisperCMS Desktop from a release bundle.
 2. On first run, the app asks for:
 	- Repository location (local or remote).
-	- Credentials (SSH keys or tokens).
+	- Credentials for the remote repository.
 	- Desired site directory.
-3. Tauri backend initializes Git repo and writes settings.toml.
+3. The backend initializes the Git repo and writes the local instance settings.
 4. User interface launches, rendering the admin console.
 5. User performs local actions (enable plugins, configure themes, edit content).
 6. Commits pushed to remote Git repository — propagating changes to the server.
+
 **Result:**
 Desktop Admin operates fully offline, only requiring Git access for synchronization.
 
@@ -93,15 +99,18 @@ Desktop Admin operates fully offline, only requiring Git access for synchronizat
 | Repository | Purpose |
 | ---------- | ------- |
 | **Content Repository** | Stores site data, configurations, and user-generated content. |
-| **Extension Repository** | Contains marketplace or local plugin/theme manifests. |
+| **Extension Repository** | Contains extension packages: manifests, WebAssembly modules, and theme templates and assets. |
 | **Remote System-of-Record** | Centralized Git origin used for production deployment. |
+
+Because Git is the only channel between admin and server, an extension module reaches a server through Git. The modules a server runs are therefore determined by the commit it has checked out.
 
 ### Example Branch Structure
 | Branch | Purpose |
 | ------ | ------- |
 | **main** | Live production state. |
-| **admin** | Staging and configuration previews. |
-| **preview** | Temporary local working branch for admin changes. |
+| **staging** | Staging and configuration review before promotion. |
+| **preview** | Temporary working branch for previewing changes. |
+
 Each branch is auditable; merges correspond to promotion events (e.g., staging → production).
 
 ## 7.6 Deployment Scenarios
@@ -111,11 +120,12 @@ Each branch is auditable; merges correspond to promotion events (e.g., staging �
 - Desktop Admin and Server both run on the same machine.
 - Useful for single-user or development setups.
 - Git repository is local; no network access required.
+- Agent tasks that need a model can complete offline only if the model endpoint is on the same machine.
 
 ### Scenario B: Distributed Site
 - Desktop Admin on local workstation.
 - Server hosted remotely (e.g., VPS, container, or bare metal).
-- Both share a common Git remote (e.g., GitHub, Gitea, self-hosted).
+- Both share a common Git remote.
 - Admin pushes commits; server pulls updates.
 
 ### Scenario C: Multi-Instance Deployment
@@ -128,43 +138,52 @@ Each branch is auditable; merges correspond to promotion events (e.g., staging �
 **Summary:** WhisperCMS Server can be containerized with minimal dependencies.
 
 ### Containerization
-- Base Image: rust:slim or alpine for minimal footprint.
 - Container contents:
-	- Compiled whispercms-server binary.
-	- /site directory mounted for Git and SQLite.
-	- Config volume for settings.toml.
-- Example Dockerfile:
-```dockerfile
-FROM rust:alpine
-COPY whispercms-server /usr/local/bin/
-WORKDIR /site
-CMD ["whispercms-server", "--config", "/site/settings.toml"]
-```
+	- Compiled server binary.
+	- Site directory mounted for the Git clone and SQLite.
+	- Mounted configuration for the local instance settings.
+- Extension modules are not built into the image. They arrive with the Git repository.
 
 ### Cloud Hosting
-- **Stateless container** model: each pod pulls Git updates and serves locally.
+- **Stateless container** model: each instance pulls Git updates and serves locally.
 - **Persistent storage**: use mounted volumes for Git repo and SQLite.
 - **Scaling**: horizontal scale-out with a shared Git remote ensures consistency.
 - **Monitoring**: expose tracing data and health checks over HTTP endpoints.
 
-## 7.8 Security and Deployment Boundaries
+## 7.8 Agent and Model Deployment
+**Summary:** Agents are deployed as part of their extensions. Models are external and optional.
+
+- **Agents:** an agent is part of its extension's WebAssembly module. Deploying an agentic extension is no different from deploying any other extension.
+- **Agent runtime:** part of the core, so it is present in every runtime that hosts extensions. On a server it runs outside the request/response cycle.
+- **Model endpoint:** external to the core, reached only through the model gateway. It may be on the same machine or a remote service.
+- **Credentials:** held by the secrets store of the runtime that executes the agent task; never exposed to extensions.
+- **Unavailability:** if the model endpoint cannot be reached, agent tasks do not complete. Content delivery and administration are unaffected.
+
+### Open Points
+These follow from hosting agents in the core and are not yet decided:
+- **Where agent tasks run.** Durable agent results are Git commits. Whether a server instance may create and push such commits, or whether agent tasks with durable results are limited to the desktop runtime, is undecided.
+- **Multi-instance deployments.** Instances are operationally autonomous and are not coordinated. How agent tasks are prevented from running redundantly on several instances is undecided.
+
+## 7.9 Security and Deployment Boundaries
 **Summary:** Deployment boundaries reinforce WhisperCMS’s architectural safety priorities.
 
 | Boundary | Description |
 | -------- | ----------- |
 | **Git Boundary** | The only synchronization channel between admin and server. No RPC or REST APIs. |
-| **Ingress Boundary** | All external HTTP requests validated by Pingora before routing. |
-| **Extension Boundary** | Plugins and themes sandboxed and cannot access system files or sockets. |
-| **Desktop Boundary** | Tauri enforces process isolation; Svelte UI cannot invoke Rust APIs directly. |
-| **Secret Boundary** | ROPS restricts credentials to specific service layers (never exposed to extensions). |
+| **Ingress Boundary** | All external HTTP requests validated by the ingress controller before routing. |
+| **Extension Boundary** | Plugins and themes run in WebAssembly sandboxes and cannot access system files or sockets. |
+| **Model Boundary** | Models are reached only through the model gateway, only by agent tasks, and never from the request path. |
+| **Desktop Boundary** | The admin UI is isolated from the backend and cannot invoke privileged operations directly. |
+| **Secret Boundary** | Credentials are restricted to specific service layers (never exposed to extensions). |
 
-## 7.9 Summary
+## 7.10 Summary
 **Summary:** WhisperCMS’s deployment strategy emphasizes safety, determinism, and simplicity.
-- **Server:** Standalone Rust binary with zero runtime dependencies.
-- **Desktop:** Local-first Tauri app managing Git-backed configuration.
-- **Git:** Acts as the synchronization, audit, and distribution mechanism.
+- **Server:** Standalone Rust binary that hosts extensions in WebAssembly sandboxes.
+- **Desktop:** Local-first application managing Git-backed configuration.
+- **Git:** Acts as the synchronization, audit, and distribution mechanism, including for extension modules.
 - **Optional Marketplace:** Distributed as a separate Git source.
+- **Optional Model Endpoint:** Used only by agent tasks.
 - **Deployment Model:** Scales horizontally with immutable version control as truth.
 
 **Result:**
-A secure, reproducible, and decentralized deployment model — aligning with WhisperCMS’s principles of *Safety first, no hidden complexity, and zero-cost abstractions.*
+A reproducible and decentralized deployment model in which neither extensions nor models add a deployed service to the request path.
