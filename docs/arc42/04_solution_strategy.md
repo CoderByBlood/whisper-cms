@@ -103,7 +103,7 @@ Boundaries are strictly enforced:
 - **Authorization:** provides declarative, policy-based access control.
 - **Secrets Management:** isolates credentials and environment secrets.
 - **Integrity and Auditing:** Git’s commit graph ensures non-repudiation and deterministic recovery.
-- **Event Isolation:** All plugin communication occurs via typed events; untrusted code never runs inline in the request path.
+- **Event Isolation:** All plugin communication occurs via typed events. Untrusted code runs only inside the sandbox and is invoked through the event bus; core code never calls it inline, including on the request path.
 
 ## 4.8 Evolution and Sustainability Strategy
 **Summary:** Domain and infrastructure are decoupled to allow future evolution without violating safety or performance.
