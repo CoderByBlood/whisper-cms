@@ -234,7 +234,7 @@ Extension code therefore runs in one of two contexts:
 **Model-free request path.** This is an architectural invariant:
 - The model gateway is not available to request-path handlers. A model request made from the request path is denied.
 - The request path never waits for an agent task. It reads only content and metadata already present in the runtime cache.
-- With no agentic extension installed, the agent runtime and model gateway add no cost.
+- With no agentic extension installed, the agent runtime and model gateway impose near-zero overhead.
 
 **Agent results.**
 - An agent changes nothing directly. It issues typed commands through its granted capabilities, and the core validates each one against schema and policy before applying it.

@@ -55,7 +55,7 @@ Quality
 ### 10.4.1 Safety Scenarios
 | ID | Scenario | Response / Mechanism |
 | --- | -------- | -------------------- |
-| **S-01** | Malicious plugin attempts filesystem access outside its sandbox. | denies call; error logged; site continues serving requests. |
+| **S-01** | Malicious plugin attempts filesystem access outside its sandbox. | Sandbox denies call; error logged; site continues serving requests. |
 | **S-02** | Admin modifies core settings incorrectly. | Validation fails; transaction rolled back; invalid commit rejected by Git hook. |
 | **S-03** | Network request with malformed headers reaches server. | Ingress rejects request before routing. |
 | **S-04** | Unauthorized theme attempts privileged API. | Policy check denies action; incident recorded. |

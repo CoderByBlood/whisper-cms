@@ -42,7 +42,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 
 - **Language Choice:** Rust guarantees predictable performance without garbage collection.
 - **Async and Streaming I/O:** Non-blocking request handling and streaming transformations.
-- **Pay-for-What-You-Use:** Optional features compiled conditionally; unused modules incur no cost. With no agentic extension installed, the agent runtime and model gateway add no cost.
+- **Pay-for-What-You-Use:** Optional features compiled conditionally; unused modules incur no cost. With no agentic extension installed, the agent runtime and model gateway impose near-zero overhead.
 - **Sandbox Boundary Cost:**
   - Modules are validated and prepared at startup, so per-request work is limited to running handlers.
   - Extensions exchange small typed values and descriptors with the host; bulk and streaming work stays in the host.

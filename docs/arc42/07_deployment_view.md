@@ -108,8 +108,8 @@ Because Git is the only channel between admin and server, an extension module re
 | Branch | Purpose |
 | ------ | ------- |
 | **main** | Live production state. |
-| **staging** | Staging and configuration review before promotion. |
-| **preview** | Temporary working branch for previewing changes. |
+| **staging** | Pre-production review before promotion to main. |
+| **preview** | Temporary branch for draft changes. |
 
 Each branch is auditable; merges correspond to promotion events (e.g., staging → production).
 

@@ -113,7 +113,7 @@ Employ **SQLite or LibSQL** as the local runtime database for each instance.
 Untrusted plugins in legacy CMSs are a primary source of security breaches.
 
 **Decision:**  
-Execute all plugin and theme logic in **sandboxed interpreters**.
+Execute all plugin and theme logic in **WebAssembly sandboxes**.
 
 **Rationale:**  
 - Prevents arbitrary filesystem and network access.  
@@ -131,7 +131,7 @@ Execute all plugin and theme logic in **sandboxed interpreters**.
 Traditional CMSs expose web-based admin panels, often insecure or dependent on continuous connectivity.
 
 **Decision:**  
-Provide a **local-first** administrationn capability instead of a remote admin API.
+Provide a **local-first** administration capability instead of a remote admin API.
 
 **Rationale:**  
 - Keeps administrative operations **local-first** and offline-capable.  
@@ -220,7 +220,7 @@ Define **explicit startup and request-delivery sequences**.
 Imperative access control is error-prone and inconsistent across modules.
 
 **Decision:**  
-Implement **declarative authorization** policy engine.
+Implement **declarative authorization** through a policy engine.
 
 **Rationale:**  
 - Centralized, auditable security model.  
