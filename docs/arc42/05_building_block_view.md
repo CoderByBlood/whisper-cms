@@ -5,8 +5,6 @@
 ![WhisperCMS Context](../diagrams/structurizr-WhisperCMS-Context.svg)
 ![WhisperCMS Context Key](../diagrams/structurizr-WhisperCMS-Context-key.svg)
 
-The context diagram predates agentic extensions and does not show the optional model endpoint described below.
-
 ### **Purpose**
 WhisperCMS delivers a secure, extensible architecture for content modeling, publishing, and site delivery. It is divided into **core**, **extension**, and **interface** layers, all governed by strict safety and abstraction rules.
 
@@ -60,6 +58,9 @@ The core and its adapters are implemented in **Rust**. Extensions execute as **W
 ## 5.2 Level 1: Core Structure and Boundaries
 **Summary:** The system core follows the hexagonal pattern, separating the domain from its adapters and infrastructure.
 
+![WhisperCMS Containers](../diagrams/structurizr-WhisperCMS-Containers.svg)
+![WhisperCMS Containers Key](../diagrams/structurizr-WhisperCMS-Containers-key.svg)
+
 ### **Domain Layer**
 Defines core concepts:
 - **Content Entity**: text, metadata, and taxonomy models.
@@ -100,20 +101,29 @@ Implements:
 
 ![WhisperCMS Server Architecture](../images/WhisperCMS-server-architecture.png)
 
-In this diagram, "Host" is the core with its extension host. The diagram does not show the agent runtime or the model gateway.
+This overview is simplified: its "Host" is the core with its extension host, and it does not show the agent runtime or the model gateway. The component diagram below shows both.
+
+![WhisperCMS Server Runtime](../diagrams/structurizr-WhisperCMS-Component-Server.svg)
+![WhisperCMS Server Runtime Key](../diagrams/structurizr-WhisperCMS-Component-Server-key.svg)
 
 ### **Main Building Blocks**
 | Element | Description |
 | ------- | ----------- |
+| **CLI** | Command-line entry point for setup, maintenance, and server control. |
 | **Ingress Controller** | Edge entry point; validates request safety and forwards traffic to the web server. |
 | **Web Server** | HTTP router that maps routes to theme handlers and triggers event dispatches. |
 | **Theme Handlers** | Theme code, running in the sandbox, that handles HTTP methods (GET, POST, etc.) and controls presentation. |
 | **Plugin Handlers** | Plugin code, running in the sandbox, that reacts to events and returns proposals. |
+| **Agents** | Agent code of agentic extensions, running in the sandbox as agent tasks and never on the request path. |
 | **Event Bus** | Connects server requests and extension actions through typed events and commands. |
+| **Core Services** | Domain and application services: content, revisioning, and validation of commands. |
+| **Extension Host** | Validates manifests, manages the sandbox lifecycle, and enforces capabilities and execution budgets. |
+| **Agent Runtime** | Schedules and supervises agent tasks outside the request path. |
 | **Template Engine** | Host service that renders precompiled theme templates with a context supplied by the theme. |
 | **Content Repository** | Git-based content store providing immutable commit history and rollback. |
 | **Local Database (SQLite/LibSQL)** | Caches structured content, metadata, and precomputed indexes. |
-| **Security & Policy Layer** | Enforces policy-based authorization and verifies access scope. |
+| **Security & Policy Layer** | Policy engine and secrets store; enforces policy-based authorization and verifies access scope. |
+| **Model Gateway** | The only route from an agent to a model; not available on the request path. |
 | **Telemetry** | Tracing provides observability across layers. |
 
 ### **Runtime Flow (from delivery diagram)**
@@ -128,6 +138,9 @@ No step in this flow performs or waits for a model interaction. Agent tasks run 
 ## 5.4 Level 3: Desktop Admin Runtime
 **Summary:** The desktop admin provides a local management interface whose user interface is separated from a trusted backend.
 
+![WhisperCMS Desktop Admin Runtime](../diagrams/structurizr-WhisperCMS-Component-DesktopAdmin.svg)
+![WhisperCMS Desktop Admin Runtime Key](../diagrams/structurizr-WhisperCMS-Component-DesktopAdmin-key.svg)
+
 ### **Main Building Blocks**
 | Element | Description |
 | ------- | ----------- |
@@ -136,6 +149,7 @@ No step in this flow performs or waits for a model interaction. Agent tasks run 
 | **UI-to-Backend Bridge** | The single mediated channel through which the UI invokes backend commands. |
 | **Git Client** | Clones, commits, and synchronizes repositories for configuration and content. |
 | **Local Persistence** | Manages local instance settings and local Git metadata. |
+| **Marketplace Client** | Queries extension metadata from the optional marketplace. |
 | **Admin Console** | Handles configuration flows for plugins, themes, and the core system, including review of the capabilities an extension requests. |
 
 ### **Startup Flow**

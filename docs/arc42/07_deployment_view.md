@@ -32,6 +32,9 @@ Git acts as the **delivery and control channel** between admin and server, repla
 ## 7.3 WhisperCMS Server Deployment
 **Summary:** The server is a standalone Rust binary that runs the ingress controller, the web server, and the core with its extension host, connected to Git and SQLite.
 
+![WhisperCMS Server Deployment](../diagrams/structurizr-WhisperCMS-Deployment-Server.svg)
+![WhisperCMS Server Deployment Key](../diagrams/structurizr-WhisperCMS-Deployment-Server-key.svg)
+
 ### **Runtime Components**
 | Component | Description |
 | --------- | ----------- |
@@ -66,6 +69,11 @@ Git acts as the **delivery and control channel** between admin and server, repla
 
 ## 7.4 WhisperCMS Desktop Deployment
 **Summary:** The desktop admin is a cross-platform application whose user interface is separated from a trusted Rust backend.
+
+![WhisperCMS Desktop Deployment](../diagrams/structurizr-WhisperCMS-Deployment-Desktop.svg)
+![WhisperCMS Desktop Deployment Key](../diagrams/structurizr-WhisperCMS-Deployment-Desktop-key.svg)
+
+The diagram shows no model endpoint for the desktop. Whether the desktop runtime runs agent tasks is an open point (see 7.8).
 
 ### Deployment Characteristics
 | Aspect | Description |
