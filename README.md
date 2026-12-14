@@ -1,21 +1,53 @@
-# whisper-cms
+# WhisperCMS
 
-Rust-based CMS with whispers of Wordpress.
+A Rust-based content engine with whispers of WordPress — built to be **the safest and fastest
+CMS, full stop.**
 
-## To Generate Diagrams
+This repository is developed with **spec-driven development** using
+[GitHub Spec Kit](https://github.com/github/spec-kit). There is currently no implementation code:
+every feature starts as a specification, becomes a plan, then tasks, then code.
 
-### Download PlantUML
+## Repository layout
 
-- [ ] TODO: Complete
+| Path | Purpose |
+| ---- | ------- |
+| `.specify/memory/constitution.md` | Non-negotiable project principles. Every spec and plan is checked against it. |
+| `.specify/templates/` | Templates for specs, plans, tasks, and checklists. |
+| `.specify/scripts/` | Helper scripts used by the Spec Kit commands. |
+| `.claude/skills/` | Spec Kit commands for Claude Code (`/speckit-*`). |
+| `specs/` | Feature specifications, one directory per feature (created by `/speckit-specify`). |
+| `docs/arc42/` | Architecture documentation (arc42) — the rationale behind the constitution. |
+| `docs/workspace.dsl`, `docs/diagrams/` | Structurizr C4 model and rendered diagrams. |
+| `scripts/` | Documentation and project tooling. |
 
-### Install structurizr-cli
+## Workflow
 
-- [ ] TODO: Complete
+1. `/speckit-specify <feature description>` — write the specification (what and why).
+2. `/speckit-clarify` *(optional)* — resolve ambiguities in the spec.
+3. `/speckit-plan` — produce the technical plan, including the constitution check.
+4. `/speckit-checklist` *(optional)* — generate requirement-quality checklists.
+5. `/speckit-tasks` — break the plan into ordered, testable tasks.
+6. `/speckit-analyze` *(optional)* — cross-check spec, plan, and tasks for consistency.
+7. `/speckit-implement` — execute the tasks.
 
-### Install GraphViz
+Amend project principles with `/speckit-constitution`, and update the matching `docs/arc42/`
+section in the same change.
 
-- [ ] TODO: Complete
+## Generating architecture diagrams
 
-### Create .env File
+Diagram generation uses [cargo-make](https://github.com/sagiegurari/cargo-make) tasks defined in
+`Makefile.toml`:
 
-- [ ] TODO: Complete
+```sh
+cp .env.example .env        # then set PLANTUML_JAR and STRUCTURIZR_CLI
+cargo make validate-diagrams
+cargo make generate-diagrams
+```
+
+Requires [PlantUML](https://plantuml.com/download), the
+[Structurizr CLI](https://docs.structurizr.com/cli), [Graphviz](https://graphviz.org/), Java,
+and Python 3.
+
+## License
+
+Apache-2.0 — see [LICENSE](LICENSE).
