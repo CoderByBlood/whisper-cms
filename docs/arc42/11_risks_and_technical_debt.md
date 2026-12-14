@@ -23,6 +23,10 @@ This section outlines:
 | **R-08** | **Git Repository Corruption** | Unexpected OS or filesystem failures corrupt local Git repo. | Startup failure or data loss. | Daily backup; verify repo integrity on startup; rebuild from remote origin if checksum mismatch. |
 | **R-09** | **Desktop / Server Divergence** | Differences in version or schema between admin and server. | Incompatible commits or failed syncs. | Version negotiation via manifest; pre-push validation; schema migration scripts. |
 | **R-10** | **Complexity of Cross-Platform Builds** | Maintaining the desktop app across macOS, Windows, Linux. | Release delays or inconsistent UI behavior. | Automated CI build matrix; nightly cross-platform testing. |
+| **R-11** | **Model Interaction on the Request Path** | A defect lets request handling perform or wait for a model interaction. | Unpredictable latency; delivery depends on an external model. | Model gateway unavailable to request-path handlers; invariant tests in CI; latency benchmarks with agent tasks running. |
+| **R-12** | **Agent Steered by Model Output** | Model output or processed content leads an agent to issue harmful commands within its granted capabilities. | Unwanted or misleading content changes are committed. | Treat model output as untrusted; validate every command against schema and policy; grant least-privilege capabilities; attribute commits to the extension identity; apply the same branch and promotion rules as any other change; roll back through Git. |
+| **R-13** | **Content Disclosure to Model Endpoints** | An agent sends unpublished content or configuration to an external model. | Data leaves the site owner's control. | Model access only through the gateway with an explicitly granted capability; policy checks at the gateway; trace of every model interaction; option of a model endpoint on the same machine. |
+| **R-14** | **Runaway Agent Tasks** | Agent tasks loop, pile up, or consume excessive model usage. | Resource exhaustion or unexpected model cost. | Agent budgets covering execution and model usage; concurrency limits in the agent runtime; usage limits at the gateway; circuit breaking for model endpoints. |
 
 ## 11.3 Technical Debts (Accepted Trade-offs)
 
@@ -38,6 +42,7 @@ This section outlines:
 | **TD-08** | **Limited Observability UI** | Tracing exposes telemetry but no dashboard. | Requires external log parsing. | Build optional “Tracing Explorer” desktop module. |
 | **TD-09** | **Single-Site SQLite Cache** | Multi-site setups each maintain local caches. | Duplicate computation. | Investigate LibSQL networked mode or sharding. |
 | **TD-10** | **Policy Authoring Complexity** | Policies require domain-specific syntax. | Learning curve for admins. | Provide UI-driven policy builder in desktop app. |
+| **TD-11** | **Undecided Agent Task Placement** | Agent hosting was specified before deciding which runtime may commit agent results. | Server-side agent results and multi-instance coordination are unspecified; agent tasks could run redundantly. | Decide and record in section 09 (open points in section 07). |
 
 ## 11.4 Strategic Risks
 **Summary:** Broader systemic or organizational risks.
@@ -53,7 +58,7 @@ This section outlines:
 **Summary:** WhisperCMS maintains a proactive risk management cycle.
 
 - **Risk Review Cadence:** quarterly architectural risk audit.
-- **CI Checks:** security scanning (`cargo-audit`, `cargo-deny`), coverage, performance regression benchmarks.
+- **CI Checks:** security scanning (`cargo-audit`, `cargo-deny`), coverage, performance regression benchmarks, invariant tests for the model-free request path.
 - **Release Gate:** no new release unless all critical risks rated ≤ Medium.
 - **Incident Logging:** structured event telemetry sent to optional remote endpoint.
 - **Recovery Procedures:** documented Git rollback and cache rebuild steps for every deployment.
@@ -69,8 +74,8 @@ This section outlines:
 
 ## 11.7 Summary
 **Summary:**
-WhisperCMS’s major risks stem from its security-first isolation model and distributed synchronization design.
-Its mitigations — sandboxing, version control, declarative policies, and deterministic flows — ensure that no single fault can compromise system safety.
+WhisperCMS’s major risks stem from its security-first isolation model, its distributed synchronization design, and its hosting of agents.
+Its mitigations — sandboxing, version control, declarative policies, deterministic flows, and core-mediated model access — ensure that no single fault can compromise system safety.
 
 **Result:**
-The architecture remains resilient against untrusted code, synchronization drift, and scaling challenges while explicitly tracking known debts for structured resolution.
+The architecture remains resilient against untrusted code, including agents, synchronization drift, and scaling challenges while explicitly tracking known debts for structured resolution.
