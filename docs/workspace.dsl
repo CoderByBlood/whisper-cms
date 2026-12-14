@@ -214,8 +214,9 @@ workspace {
             element "router" {
                 shape Pipe
             }
+            element "Database" {
+                shape Cylinder
+            }
         }
-
-        theme default
     }
 }
