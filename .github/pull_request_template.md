@@ -14,6 +14,7 @@ are marked not applicable in the plan's constitution check.
 
 - [ ] Complies with the constitution: no Safety trade-offs, and the plan's constitution check passes
 - [ ] All tasks in `tasks.md` are complete
+- [ ] The feature's status line in `docs/features.md` is updated
 - [ ] `cargo fmt --check` and `cargo clippy` are clean under the workspace lint table
 - [ ] All tests pass on every supported platform
 - [ ] Merged coverage is 100 %, with no exclusions and no `#[cfg(test)]` modules in `src/`

@@ -4,12 +4,21 @@ This repository uses spec-driven development with GitHub Spec Kit.
 
 - Read `.specify/memory/constitution.md` before any spec, plan, or implementation work. It is
   binding; `docs/arc42/` holds the supporting rationale.
-- Features are implemented in the order listed in `docs/features.md`.
+- Features are implemented in the order listed in `docs/features.md`. The next feature is the
+  first one whose status line is not `Implemented`. Use `/next-feature` to start or resume it.
 - Work flows through the `/speckit-*` skills: specify → (clarify) → plan → (checklist) → tasks →
   (analyze) → implement; the steps in parentheses are optional. Do not write implementation code
   without a spec, plan, and tasks under `specs/<feature>/`.
-- `/speckit-specify` does not create a Git branch in this repository. Before specifying a feature,
-  create its branch from an up-to-date `main` (for example `git switch -c 001-short-name`).
+- A feature's branch and spec folder use its three-digit number from `docs/features.md`: feature 14
+  → branch `014-short-name` and `specs/014-short-name/`. `/speckit-specify` does not create
+  branches here, so create the branch from an up-to-date `main` first, and pass
+  `SPECIFY_FEATURE_DIRECTORY=specs/0NN-short-name` so Spec Kit doesn't pick its own number.
+- Keep the feature's status line in `docs/features.md` current: set it to
+  `In progress — specs/0NN-short-name/` when the spec is created, and to
+  `Implemented — specs/0NN-short-name/` only when every task is done and every applicable merge
+  gate passes, in the feature's own pull request. Never mark a feature Implemented otherwise.
+- Each feature's `specs/0NN-short-name/progress.md` records the SDD steps finished and the user's
+  approvals; check a step only when it is complete, and an approval only when the user gave it.
 - Do not create specs unless asked.
 - Tests are never optional, whatever a Spec Kit skill says: every task list includes contract
   tests (constitution XVI, XVII). Tests live in each crate's `tests/` directory or in doctests;

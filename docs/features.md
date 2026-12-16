@@ -11,6 +11,23 @@ a phase may be reordered.
 Sources: `.specify/memory/constitution.md` (binding) and `docs/arc42/` (rationale). Principle
 references such as *(I, IV)* point to the constitution.
 
+## Tracking progress
+
+Each feature carries one status line, which is the only record of its progress:
+
+| Status | Meaning |
+| ------ | ------- |
+| `**Status:** Planned` | Not started. |
+| `**Status:** In progress — specs/0NN-short-name/` | Its branch and spec folder exist; the SDD cycle is under way. |
+| `**Status:** Implemented — specs/0NN-short-name/` | Merged with every applicable merge gate passing. |
+
+The next feature to build is the first one that is not Implemented. Each feature's branch and spec
+folder use its number from this file (feature 14 → `014-short-name`), so the two always match.
+The status is updated in the feature's own pull request, so it merges together with the feature.
+Within a feature, `specs/0NN-short-name/progress.md` records each finished SDD step and the user's
+approvals of the spec and plan. Run `/next-feature` to start the next feature, or to resume one
+in progress at the step where it stopped.
+
 ## How WordPress parity is reached
 
 WhisperCMS reaches feature parity with WordPress in two ways:
@@ -31,6 +48,8 @@ The parity matrix at the end lists each one and what replaces it.
 ## Phase 0 — Foundations
 
 ### 01. Workspace skeleton and architecture guardrails
+
+**Status:** Planned
 
 Create the Cargo workspace with the `domain` and `application` crates and a server binary
 (composition root) with a command-line entry point that later features extend. Add the CI gates
@@ -54,11 +73,15 @@ on by the feature that creates it. *(I, II, III, XIV, XV, XVI, XVII, XVIII)*
 
 ### 02. Observability, typed errors, and benchmark harness
 
+**Status:** Planned
+
 Establish tracing (spans, structured logs, metrics), the typed error conventions, graceful
 shutdown, and a benchmark suite that CI runs to catch performance regressions. Later features add
 their own spans and benchmarks to this baseline. *(VIII, XIII)*
 
 ### 03. Site configuration and local instance settings
+
+**Status:** Planned
 
 Define and load the two configuration layers:
 
@@ -70,6 +93,8 @@ configuration stops startup with an actionable error. *(X, XI)*
 
 ### 04. Identities, roles, and policy engine
 
+**Status:** Planned
+
 Model system, admin, and extension identities, and implement the declarative policy engine. It
 authorizes every privileged action, decides which signers may change which paths of the repository,
 and evaluates approval policies for change proposals (apply automatically, require human approval,
@@ -78,11 +103,15 @@ Contributor, expressed as policies. Every action is attributed to an identity. *
 
 ### 05. Secrets store
 
+**Status:** Planned
+
 Provide encrypted, per-environment secret storage for credentials such as Git remote
 credentials, signing keys, and model credentials. It is reachable only by trusted components and
 never exposed to extensions. *(IX)*
 
 ### 06. Git repository adapter
+
+**Status:** Planned
 
 Implement `adapter-git` behind application ports:
 
@@ -99,12 +128,16 @@ This is the system of record for everything that follows. *(I, X)*
 
 ### 07. Posts and pages
 
+**Status:** Planned
+
 Define the core content entities: posts (dated, listed in archives) and pages (hierarchical,
 standalone). Each is a Markdown file with schema-checked front matter covering title, slug,
 status (draft or published), author, dates, excerpt, featured image reference, sticky flag, and
 parent page. Invalid content is rejected with a precise error. *(X)*
 
 ### 08. Content index and content ingestion
+
+**Status:** Planned
 
 Scan the repository, split front matter from body, and populate the derived content index through
 `adapter-index`, behind the `IndexStore` port. Ingestion is incremental, and a `rebuild-index`
@@ -114,12 +147,16 @@ search engine) and records why; a schema change may be applied by rebuilding. *(
 
 ### 09. Publishing states and scheduling
 
+**Status:** Planned
+
 Support draft, published, scheduled (a future publish date, evaluated against the current time in a
 deterministic, testable way), and private (unlisted) states, plus sticky posts. Every later
 listing, archive, feed, sitemap, and search result respects these states. Delivery stays
 deterministic for a given commit and clock value. *(I, XI)*
 
 ### 10. Taxonomies
+
+**Status:** Planned
 
 Support WordPress-style classification: hierarchical categories, flat tags, and custom
 taxonomies declared in site configuration. Term definitions (names, descriptions, parent terms) and
@@ -128,11 +165,15 @@ queries. *(IV, X)*
 
 ### 11. Custom content types and fields
 
+**Status:** Planned
+
 Let site configuration declare additional content types and typed custom fields with validation
 rules. This covers WordPress custom post types and custom meta fields. Ingestion, indexing, and
 validation treat custom types exactly like posts and pages.
 
 ### 12. Permalinks, routing rules, and redirects
+
+**Status:** Planned
 
 Resolve public URLs to content through a configurable permalink structure (for example
 `/{year}/{slug}/` or `/{category}/{slug}/`). Page hierarchy is reflected in paths. Redirects are
@@ -140,6 +181,8 @@ declared, and when a slug changes, a redirect from the old URL is created automa
 Resolution is deterministic and needs no repository scan per request.
 
 ### 13. Content rendering pipeline
+
+**Status:** Planned
 
 Convert Markdown (CommonMark/GFM) and permitted raw HTML into safe HTML. This step sanitizes
 output, resolves internal links and asset references, and generates heading anchors. Other source
@@ -151,6 +194,8 @@ formats can be added later as extensions. *(III, VIII)*
 
 ### 14. Server runtime
 
+**Status:** Planned
+
 Build `adapter-http`, which contains the ingress controller and the web server, and run the
 deterministic startup sequence: verify the repository, load configuration, ingest content, then
 bind ports. The server runs on macOS, Windows, and Linux. Ingress validates method, headers,
@@ -158,6 +203,8 @@ CORS, and rate limits. The server also provides a health endpoint, static asset 
 clear "no theme installed" response. *(VI, XI, XIII, XVIII)*
 
 ### 15. Extension packages, manifests, and sandbox host
+
+**Status:** Planned
 
 Define the extension package: a manifest, a WebAssembly module, and, for themes, templates and
 assets. Implement the extension host as a runtime adapter behind application ports:
@@ -175,12 +222,16 @@ assets. Implement the extension host as a runtime adapter behind application por
 
 ### 16. Event bus and request phases
 
+**Status:** Planned
+
 Implement typed request, content, response, and system events. Request handling runs four
 deterministic phases: observe, propose, apply, finalize. Subscriptions come from manifests and
 are registered at startup. Phase rules prevent re-entrant dispatch, and every handler runs under
 a budget. This replaces WordPress actions and filters. *(IX, XI)*
 
 ### 17. Theme runtime
+
+**Status:** Planned
 
 Let a theme own routing and presentation:
 
@@ -193,6 +244,8 @@ Exactly one active theme serves the site, selected in site configuration. *(IX)*
 
 ### 18. Plugins and response proposals
 
+**Status:** Planned
+
 Let plugins subscribe to events and return typed response proposals, such as status suggestions,
 header additions, and transform descriptors (for example, "insert this snippet before `</head>`").
 The theme accepts or discards them and applies the accepted ones through host services. Development
@@ -201,12 +254,16 @@ WordPress filter and action hooks. *(IX)*
 
 ### 19. Plugin endpoints
 
+**Status:** Planned
+
 Let plugins declare endpoint routes of their own in their manifest, such as webhooks, payment
 callbacks, and media URLs, outside the active theme's page routes. Endpoints are registered at
 startup, validated by ingress, dispatched through the event bus to the plugin's sandbox, and
 answer within a budget. Anything they want to persist becomes a change proposal. *(V, IX)*
 
 ### 20. Outbound network capability
+
+**Status:** Planned
 
 Provide a capability-gated network service that extensions can be granted for calling external
 services (media services, email providers, spam checks, embed providers). Calls are restricted to
@@ -216,11 +273,15 @@ reaches a model. *(VI, IX, XIII)*
 
 ### 21. Extension configuration
 
+**Status:** Planned
+
 Let each extension declare a configuration schema in its manifest. Values live in versioned site
 configuration and are validated at startup. Extensions read only their own configuration through
 a granted capability. This is the equivalent of the WordPress Settings API and plugin options.
 
 ### 22. Extension SDK
+
+**Status:** Planned
 
 Publish the guest SDK that extension authors use, starting with Rust. It provides the typed events
 and commands, manifest generation, ergonomic handler registration, a local test harness, and starter
@@ -229,11 +290,15 @@ plugin and theme developer experience, without global hooks.
 
 ### 23. Site search
 
+**Status:** Planned
+
 Provide full-text search over published content, using the index. A search route and query API
 are available to themes. Ranking is basic: advanced recommendation is out of core scope and is
 available to extensions through the index.
 
 ### 24. Default theme and template hierarchy
+
+**Status:** Planned
 
 Ship a first-party default theme. It implements the WordPress-equivalent template hierarchy:
 
@@ -247,15 +312,21 @@ The theme meets WCAG 2.2 AA and is the reference implementation for theme author
 
 ### 25. Child themes
 
+**Status:** Planned
+
 Allow a theme to declare a parent and override only selected templates, partials, assets, and
 configuration defaults. Everything else is inherited. Inheritance is resolved at startup.
 
 ### 26. Navigation menus
 
+**Status:** Planned
+
 Define named menus in site configuration, with links to content, taxonomy archives, custom URLs,
 and nested items. Themes declare menu locations and render the assigned menus.
 
 ### 27. Theme regions and widgets
+
+**Status:** Planned
 
 Let themes declare regions, the equivalent of WordPress sidebars and widget areas. Site
 configuration places widgets into them. Plugins provide widget content as response proposals, and
@@ -264,12 +335,16 @@ search box, archives, and custom HTML.
 
 ### 28. Content components
 
+**Status:** Planned
+
 Support typed, declarative components inside content: the equivalent of WordPress shortcodes,
 blocks, and reusable patterns. Components are validated against the schemas of the extensions
 that provide them and are rendered by the host from descriptors. Content stays portable
 Markdown. *(VIII, X)*
 
 ### 29. Media references and media providers
+
+**Status:** Planned
 
 Let content reference media through typed media references (featured images, galleries,
 attachments), with alt text required for images. Storing, delivering, and transforming media is
@@ -279,10 +354,14 @@ digital asset management stay with extensions. *(IX)*
 
 ### 30. Syndication and discovery
 
+**Status:** Planned
+
 Provide RSS and Atom feeds (site-wide, per taxonomy, and per author), an XML sitemap, robots.txt,
 a site icon, and canonical metadata hooks for themes. These match what WordPress core provides.
 
 ### 31. Live site updates
+
+**Status:** Planned
 
 Keep a running server in step with its repository. Each pulled commit is verified first: it must
 be validly signed by a signer that policy authorizes for the paths it changes, or it is refused and
@@ -298,6 +377,8 @@ switch to it once it is ready (blue-green).
 
 ### 32. CLI administration
 
+**Status:** Planned
+
 Provide the `whisper` CLI with these commands:
 
 - `init`, `validate`, `serve`, `rebuild-index`
@@ -310,6 +391,8 @@ The CLI is the scriptable admin surface, the equivalent of WP-CLI.
 
 ### 33. Admin client shell
 
+**Status:** Planned
+
 Build the native admin client for macOS, Windows, Linux, Android, iOS, and iPadOS, meeting WCAG 2.2
 AA. A trusted Rust
 backend (the same `domain` and `application` crates on every platform) holds all filesystem and
@@ -320,17 +403,23 @@ and iPadOS. *(XII, XVIII)*
 
 ### 34. Content editor
 
+**Status:** Planned
+
 Create, edit, and trash posts, pages, and custom types in the admin client. Front matter forms are
 generated from content type schemas, alongside Markdown editing with live preview, taxonomy and
 featured image pickers, local autosave, and search, filter, and bulk actions in content lists.
 
 ### 35. Revisions and history
 
+**Status:** Planned
+
 Show the revision history of any content item or setting from Git. Compare any two revisions and
 restore an earlier one as a new commit. This is the equivalent of WordPress revisions, with full
 diff and audit.
 
 ### 36. Preview, staging, and publishing
+
+**Status:** Planned
 
 Preview changes locally on a preview branch. Promote changes from preview to staging to main, and
 synchronize with the remote (pull, merge, commit, push). Conflicts are detected, explained in
@@ -339,11 +428,15 @@ plain language, and resolved with guidance. Nothing publishes without an explici
 
 ### 37. Media management
 
+**Status:** Planned
+
 Upload and import media through the site's media provider from the admin client, including from
 mobile devices' photo libraries. The app provides a browsable media library, alt text and caption
 metadata, and reports of unused media.
 
 ### 38. Extension management
+
+**Status:** Planned
 
 Install extensions from Git sources, then enable, disable, upgrade, and remove them. Before any
 change is committed, the app shows the capabilities the extension requests and the configuration
@@ -352,11 +445,15 @@ changes for review. This is the equivalent of the WordPress Plugins and Themes s
 
 ### 39. Theme switching and customizer
 
+**Status:** Planned
+
 Switch the active theme and edit theme configuration (colors, logo, header, menus, widget
 placement) with a live local preview, then commit. This is the equivalent of the WordPress
 Customizer.
 
 ### 40. Declarative admin UI for extensions
+
+**Status:** Planned
 
 Let extensions contribute settings pages, list views, and forms to the admin client through
 declarative UI descriptors rendered by the host. Extensions never run arbitrary code in the
@@ -364,17 +461,23 @@ admin. This is the safe equivalent of WordPress plugin admin pages and meta boxe
 
 ### 41. Site settings
 
+**Status:** Planned
+
 Edit site-wide settings in the admin client: title, tagline, front page choice, posts per page,
 permalink structure, media settings, timezone, and date formats. Every
 change is validated and committed.
 
 ### 42. Admin client localization
 
+**Status:** Planned
+
 Make the admin client translatable, with right-to-left layouts and a site language setting, and
 let extension admin UI use translatable strings from the SDK. Multilingual content stays out of
 core scope. *(XII)*
 
 ### 43. Admin user and role management
+
+**Status:** Planned
 
 Manage admin identities and role assignments from the admin client, and view commit attribution per
 user. This is the equivalent of WordPress Users for administrative roles. Visitor accounts are
@@ -386,6 +489,8 @@ out of core scope. *(IX)*
 
 ### 44. Operational store
 
+**Status:** Planned
+
 Introduce the authoritative operational store, held by the site's primary server instance and owned
 by `adapter-ops`, for change proposals, their decisions, the audit log, visitor personal data, and
 operational settings. It is reached only through ports and comes with backups, tested restores,
@@ -393,6 +498,8 @@ forward-only migrations, and crash-safe durability. The plan chooses an embedded
 why. *(IV)*
 
 ### 45. Change proposals, policy decisions, and review
+
+**Status:** Planned
 
 Build the core change-proposal workflow. Extensions submit change proposals; the core validates
 each one against schema and policy and records its author and reasoning. The policy engine then
@@ -404,6 +511,8 @@ log with the policy or person that made it. *(V, X, XII)*
 
 ### 46. Extension data storage
 
+**Status:** Planned
+
 Give each extension a host-provided data store for data that is not content, such as counters,
 subscriber lists, and form entries. It is an authoritative store under Principle IV, owned by one
 adapter crate, backed up, and isolated per extension. Extensions read their own data through a
@@ -411,6 +520,8 @@ granted capability and change it only through change proposals, which approval p
 apply automatically. *(IV, V, IX)*
 
 ### 47. Visitor submissions
+
+**Status:** Planned
 
 Let theme POST handlers turn validated visitor input (for example comments and form entries) into
 change proposals. Visitor personal data is kept in the operational store and referenced by a
@@ -420,6 +531,8 @@ similar extensions build on. *(V, IX, X)*
 
 ### 48. Comments
 
+**Status:** Planned
+
 Provide threaded comments on posts, building on visitor submissions. The feature includes moderation
 (approve, spam, trash), discussion settings (site-wide defaults and per-post open and closed), and
 display through the theme. An approved comment's text is committed with a pseudonymous submitter
@@ -427,6 +540,8 @@ identifier and served from the index like other content; the commenter's display
 from the operational store when rendering.
 
 ### 49. Privacy tools
+
+**Status:** Planned
 
 Export and erase a visitor's personal data on request, with an audit trail. Because personal data
 lives only in the operational store, erasure never rewrites Git history. This is the equivalent of
@@ -438,11 +553,15 @@ WordPress's privacy export and erase tools. *(X)*
 
 ### 50. Scheduled system events
 
+**Status:** Planned
+
 Emit time-based system events that extensions can subscribe to outside the request path. Use
 cases include digests, cleanup, and reindexing. Events run under budgets and are traced. This
 covers what WP-Cron does, without being triggered by visitor requests. *(VI, XI)*
 
 ### 51. Agent runtime and model gateway
+
+**Status:** Planned
 
 Host agentic extensions: agents are declared in manifests and scheduled as tasks outside the
 request path, with execution and model-usage budgets and full traces. All model access goes
@@ -450,6 +569,8 @@ through `adapter-models` behind the gateway, with per-agent capability grants an
 the extensions never see. An acceptance suite runs with all model access disabled. *(V, VI)*
 
 ### 52. Agent work review
+
+**Status:** Planned
 
 Route agent output into the change-proposal workflow, where approval policies decide it like any
 other change proposal. Proposals that need a human appear in the admin client with the agent's
@@ -461,16 +582,22 @@ trace: trigger, model interactions, reasoning, and diff. *(V)*
 
 ### 53. WordPress import
 
+**Status:** Planned
+
 Import a WordPress export (WXR) into Markdown content in Git. The import covers posts, pages,
 custom post types, taxonomies, authors, media references, menus, comments, and redirects from old
 permalinks. It is the migration path for existing WordPress sites.
 
 ### 54. Export and static snapshot
 
+**Status:** Planned
+
 Export site content in portable formats (WXR and plain files), and produce a static HTML snapshot
 of the site for archival or static hosting.
 
 ### 55. Headless read API
+
+**Status:** Planned
 
 Serve published content as read-only JSON, with filtering,
 pagination, and taxonomy queries. This is the equivalent of the read side of the WordPress REST
@@ -478,11 +605,15 @@ API. It has no write endpoints. *(XII)*
 
 ### 56. Embeds
 
+**Status:** Planned
+
 Resolve external embeds (oEmbed providers such as video and social posts) through an extension
 outside the request path, and store the results as committed artefacts. Pages never fetch
 remote embed data while serving a request. *(VI)*
 
 ### 57. Site health and diagnostics
+
+**Status:** Planned
 
 Show health checks for configuration, repository integrity, index freshness, operational-store
 backup status, quarantined extensions, refused commits, pending configuration swaps, and budget
@@ -491,16 +622,22 @@ and through the CLI. This is the equivalent of WordPress Site Health.
 
 ### 58. Updates
 
+**Status:** Planned
+
 Detect and apply updates to extensions (and notify about core releases) from the admin client. An
 update's publisher signature is verified, it shows its capability and configuration changes, it is
 applied only after confirmation and a commit, and it can be rolled back through Git.
 
 ### 59. Extension marketplace
 
+**Status:** Planned
+
 Let administrators discover extensions through one or more optional registries. Search, extension
 details, and capability summaries appear before installation.
 
 ### 60. Multiple sites per server
+
+**Status:** Planned
 
 Serve several independent sites from one server process, each with its own repository, content
 index, operational store, extensions, and policies. Sites are strictly isolated from each other.

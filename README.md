@@ -24,17 +24,23 @@ every feature starts as a specification, becomes a plan, then tasks, then code.
 
 ## Workflow
 
-Features are built in the order listed in [`docs/features.md`](docs/features.md). For each one:
+Features are built in the order listed in [`docs/features.md`](docs/features.md), where each
+feature's status line records its progress. Run `/next-feature` to start or resume the next one:
+it runs the steps below and pauses for your review after the spec and after the plan. To run the
+steps by hand:
 
-0. Create the feature branch from an up-to-date `main` (`git switch -c NNN-short-name`).
-   `/speckit-specify` does not create branches in this repository.
+0. Create the feature branch from an up-to-date `main`, named after the feature's number
+   (`git switch -c 014-short-name` for feature 14), and set the feature's status to
+   `In progress`. `/speckit-specify` does not create branches in this repository; pass it
+   `SPECIFY_FEATURE_DIRECTORY=specs/014-short-name` so the spec folder uses the same number.
 1. `/speckit-specify <feature description>` — write the specification (what and why).
 2. `/speckit-clarify` *(optional)* — resolve ambiguities in the spec.
 3. `/speckit-plan` — produce the technical plan, including the constitution check.
 4. `/speckit-checklist` *(optional)* — generate requirement-quality checklists.
 5. `/speckit-tasks` — break the plan into ordered, testable tasks.
 6. `/speckit-analyze` *(optional)* — cross-check spec, plan, and tasks for consistency.
-7. `/speckit-implement` — execute the tasks.
+7. `/speckit-implement` — execute the tasks, then set the feature's status to `Implemented` in
+   the same pull request once every applicable merge gate passes.
 
 Amend project principles with `/speckit-constitution`, and update the matching `docs/arc42/`
 section in the same change.
