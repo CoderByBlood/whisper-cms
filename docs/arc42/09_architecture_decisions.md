@@ -14,11 +14,11 @@ No decision may trade off a higher priority for a lower one. This section record
 | ID | Decision | Core Benefit |
 | --- | -------- | ------------ |
 | AD-001 | Rust as language | Safety and performance |
-| AD-002 | Hexagonal architecture | Isolation and extensibility |
+| AD-002 | Clean Architecture with hexagonal ports | Isolation and extensibility |
 | AD-003 | Git as system-of-record | Traceability and durability |
-| AD-004 | SQLite cache | Speed and simplicity |
+| AD-004 | Classified, engine-neutral data stores | Speed, recoverability, and freedom of engine choice |
 | AD-005 | Sandboxed extensions | Containment of untrusted code |
-| AD-006 | Local-first desktop admin | Secure, offline management |
+| AD-006 | Local-first native admin clients | Secure, offline management on every platform |
 | AD-007 | Zero-cost abstractions | No hidden overhead |
 | AD-008 | Separate plugins/themes | Clear responsibilities |
 | AD-009 | Git as sync channel | Deterministic deployment |
@@ -30,7 +30,13 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-015 | Templating | Safe, familiar rendering |
 | AD-016 | Agents hosted as extension code | AI capability without a trusted AI core |
 | AD-017 | Model-free request path | Predictable response time |
-| AD-018 | Core-mediated model access and agent results | Containment and auditability of agent work |
+| AD-018 | Core-mediated model access; agents propose, humans approve | Containment and auditability of agent work |
+| AD-019 | Static dispatch by default | No hidden dispatch cost |
+| AD-020 | Proven crates over rewrites | Maturity and reduced supply-chain risk |
+| AD-021 | Safe Rust only | Compiler-guaranteed memory safety |
+| AD-022 | Functional style | Local reasoning and determinism |
+| AD-023 | Contract tests with complete coverage | Refactor-safe, fully verified code |
+| AD-024 | Supported platforms | Administration wherever authors work |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -53,16 +59,18 @@ Implement WhisperCMS entirely in **Rust**.
 - Requires custom plugin sandboxing for dynamic behavior.  
 - Achieves near-native performance and verifiable determinism.
 
-## 9.3 AD-002 — Use Hexagonal (Ports & Adapters) Architecture
+## 9.3 AD-002 — Use Clean Architecture: One Crate per Circle, Ports at the Boundaries
 **Context:**  
 Legacy CMS architectures entangle domain, UI, and infrastructure logic, making safety and testing difficult.
 
 **Decision:**  
-Adopt a **hexagonal architecture** with strict separation between:
-- Domain Entities  
-- Application Services  
-- Adapters (UI, CLI, Server)  
-- Infrastructure (Git, SQLite, Filesystem)
+Layer the workspace as **concentric circles, each a crate or group of crates**, with hexagonal ports at the boundaries:
+- `domain` — entities, value objects, and rules; no I/O, async runtime, framework, or storage-engine crates  
+- `application` — use cases and the ports (traits) they need  
+- Adapters — one crate per external concern (Git, content index, operational store, HTTP, models), each implementing application ports; adapters never depend on each other  
+- Binaries — composition roots, the only place concrete adapters are chosen and wired  
+
+Source-code dependencies point inward only. Inner crates define traits; outer crates implement them; inner crates never name an adapter type.
 
 **Rationale:**  
 - Enables isolation of untrusted code.  
@@ -73,6 +81,7 @@ Adopt a **hexagonal architecture** with strict separation between:
 **Consequences:**  
 - Additional boilerplate for adapter boundaries.  
 - Higher upfront design cost.  
+- A workspace test reads `cargo metadata` and fails on any dependency edge not in the allowed list; `cargo-deny` bans I/O and framework crates from `domain`.  
 - Strong long-term maintainability and refactor safety.
 
 ## 9.4 AD-003 — Git as the Canonical System-of-Record
@@ -86,30 +95,35 @@ Use **Git repositories as the primary persistence and synchronization mechanism*
 - Git provides **immutability, traceability, and versioning**.  
 - Enables **distributed collaboration** without central coordination.  
 - Facilitates rollback, auditing, and diff-based review.  
-- Serves as the synchronization bridge between desktop and server.  
+- Serves as the synchronization bridge between admin clients and server.  
 
 **Consequences:**  
 - Content updates depend on Git operations (commit/push/pull).  
 - Slightly slower persistence for small frequent changes.  
 - Gains deterministic version control and decentralized deployment.  
 
-## 9.5 AD-004 — SQLite / LibSQL as Runtime Cache
+## 9.5 AD-004 — Classify Data Stores as Derived or Authoritative; Choose Engines per Store
 **Context:**  
-Git is excellent for durability but inefficient for query-heavy workloads.
+Git is excellent for durability but inefficient for query-heavy workloads, and some operational data — proposals, approvals, the audit log — cannot be derived from Git. An earlier version of this decision fixed SQLite/LibSQL as the single runtime cache; that proved too prescriptive, because the content index and operational data have different access patterns.
 
 **Decision:**  
-Employ **SQLite or LibSQL** as the local runtime database for each instance.
+Keep embedded data stores alongside Git, each classified as exactly one of:
+- **Derived:** fully rebuildable from Git; never backed up. The **content index** is derived.  
+- **Authoritative:** holds data that cannot be rebuilt; backed up with tested restores. The **operational store** is authoritative.  
+
+Each store is owned by one adapter crate and reached only through ports. Engines are embedded and chosen per store, in the plan of the feature that introduces the store.
 
 **Rationale:**  
-- Provides **transactional integrity** and **fast local reads**.  
-- Requires no external service — maintaining simplicity and portability.  
-- Aligns with “zero-configuration” goals.  
-- Serves as a **temporary cache**, not a system of record.  
+- Provides **fast local reads** and durable operational state without an external service.  
+- Makes it explicit which data is disposable and which is irreplaceable.  
+- Lets each store use the engine best suited to it (for example, a search engine for the index).  
+- Keeps engine types out of the domain, so engines can be replaced behind their ports.  
 
 **Consequences:**  
-- Must ensure sync consistency with Git commits.  
-- Each instance maintains its own cache; no global database.  
-- Enables predictable performance with minimal operational overhead.
+- A `rebuild-index` command recreates the content index, and CI verifies that a rebuild matches the incremental index.  
+- Authoritative stores need forward-only migrations, crash-safe durability, backups, and restore tests.  
+- No cross-store queries or transactions.  
+- Each instance maintains its own content index; no global database.
 
 ## 9.6 AD-005 — Sandbox All Extension Code
 **Context:**  
@@ -129,12 +143,12 @@ Execute all plugin and theme logic in **WebAssembly sandboxes**.
 - Requires explicit capability declarations.  
 - Guarantees isolation, reproducibility, and containment of untrusted logic.
 
-## 9.7 AD-006 — Local-First Administration
+## 9.7 AD-006 — Local-First Administration Through Native Admin Clients
 **Context:**  
 Traditional CMSs expose web-based admin panels, often insecure or dependent on continuous connectivity.
 
 **Decision:**  
-Provide a **local-first** administration capability instead of a remote admin API.
+Provide **local-first** administration and authoring through native admin clients on macOS, Windows, Linux, Android, iOS, and iPadOS, instead of a remote admin API.
 
 **Rationale:**  
 - Keeps administrative operations **local-first** and offline-capable.  
@@ -143,7 +157,8 @@ Provide a **local-first** administration capability instead of a remote admin AP
 - Provides a familiar workflow without exposing privileged APIs.  
 
 **Consequences:**  
-- Requires installation of a desktop client.  
+- Requires installation of an admin client on each device used for administration.  
+- Admin clients must be built and tested for six platforms.  
 - Limits remote collaborative editing without Git integration.  
 - Gains strong security posture and consistent UX.
 
@@ -187,7 +202,7 @@ Strictly separate **plugins (logic)** from **themes (presentation)**.
 Typical headless CMSs synchronize admin and delivery through APIs or message queues, which introduce latency and complexity.
 
 **Decision:**  
-Synchronize desktop and server exclusively through **Git push/pull operations**.
+Synchronize admin clients and servers exclusively through **Git push/pull operations**.
 
 **Rationale:**  
 - Eliminates runtime network APIs between admin and server.  
@@ -336,24 +351,120 @@ Allow **no model interaction inside the request/response cycle**. Agents run as 
 
 **Consequences:**  
 - The model gateway is not available to request-path handlers; a model request made from the request path is denied.  
-- Agent results reach visitors only after they are recorded in Git and ingested into the runtime cache.  
+- Agent results reach visitors only after they are approved, recorded in Git, and ingested into the content index.  
 - A response cannot contain output generated by a model during that request.
 
-## 9.19 AD-018 — Mediate Model Access and Agent Results Through the Core
+## 9.19 AD-018 — Mediate Model Access Through the Core; Agents Propose, Humans Approve
 **Context:**  
-An agent combines untrusted extension code with untrusted model output. Direct access to models or direct write access to content would bypass capability checks and the audit trail.
+An agent combines untrusted extension code with untrusted model output. Direct access to models or direct write access to content would bypass capability checks, the audit trail, and the site owner's control.
 
 **Decision:**  
-Route every model request through a **model gateway** in the core, and let agents act only by issuing **typed commands** that the core validates. Record durable results as **Git commits** attributed to the extension identity.
+Route every model request through a **model gateway** in the core. Give agents no write access to content, configuration, data stores, or Git: their only action that changes anything is submitting a **change proposal**. The core validates each proposal, records it with its author and reasoning in the operational store, and applies it only after approval — **human approval by default**, or automatic approval under an explicit, narrowly scoped, human-created policy that is logged. Applied changes are **Git commits** attributed to the extension identity. Agents can never approve proposals, change approval policy, or widen their own permissions.
 
 **Rationale:**  
 - Provides one enforcement point for model capability, policy, usage limits, and credentials.  
 - Keeps model credentials out of extension code.  
 - Treats model output as untrusted data, like any other extension output.  
 - Makes every agent-originated change attributable, reviewable, and reversible.  
+- Keeps a human in control of what reaches the site by default.  
 
 **Consequences:**  
 - Model access is a separate capability, declared per agent and granted explicitly.  
 - Agent tasks run under their own budgets, covering execution and model usage.  
+- The capability interface exposed to agents contains no write operation other than proposal submission; tests confirm every other write path rejects agent identities.  
+- Admin clients need a proposal review workflow.  
 - Agent-originated commits follow the same branch and promotion rules as any other change.  
-- Each agent task records a trace of its trigger, model interactions, commands, and outcome.
+- Each agent task records a trace of its trigger, model interactions, proposals, and outcome.
+
+## 9.20 AD-019 — Static Dispatch by Default
+**Context:**  
+Dynamic dispatch adds indirection, blocks inlining, and hides cost — contrary to the zero-cost rule (AD-007).
+
+**Decision:**  
+Consume ports through **generic type parameters and trait bounds** resolved in the composition root, with native `async fn` in traits. Use `dyn` only where static dispatch is impossible: truly heterogeneous runtime collections, extension instances loaded at runtime, or type erasure required by an external crate.
+
+**Rationale:**  
+- Makes static dispatch the zero-cost default.  
+- Keeps every use of dynamic dispatch deliberate and visible.  
+
+**Consequences:**  
+- Longer type signatures and compile times, which are not accepted as reasons for `dyn`.  
+- Every `dyn` carries a comment explaining why, is listed in the plan, and is on an allowlist that CI checks.
+
+## 9.21 AD-020 — Use Proven Crates; Don't Rewrite What Exists
+**Context:**  
+Hand-written infrastructure must rediscover years of fixes; careless dependency choices increase supply-chain risk (R-06).
+
+**Decision:**  
+Before writing infrastructure code, name an existing crate or justify writing it. Prefer de-facto standard crates, then widely used and healthily maintained crates, then our own code. A crate is healthily maintained if it has a release or meaningful commit in the last 24 months, more than one maintainer or organisational backing, no unresolved RustSec advisories, documentation, and an allowlisted licence.
+
+**Rationale:**  
+- Leverages mature, well-tested code.  
+- Applies a consistent, reviewable bar to every dependency.  
+
+**Consequences:**  
+- Each new dependency is recorded with its reason in the feature plan; abandoned or single-purpose micro-crates need explicit approval.  
+- `cargo-deny` checks advisories, licences, bans, and duplicate versions.
+
+## 9.22 AD-021 — Safe Rust Only
+**Context:**  
+Rust was chosen (AD-001) for compile-time memory and thread safety. `unsafe` code opts out of those guarantees.
+
+**Decision:**  
+Forbid `unsafe` in every crate except those on a reviewed allowlist, and never permit it in `domain` or `application`. `unsafe` is allowed only for platform APIs reachable solely through FFI, or for a measured performance need no safe construct or crate can meet.
+
+**Rationale:**  
+- Preserves the guarantees that motivated the choice of Rust.  
+- Confines any residual risk to small, reviewed, documented modules.  
+
+**Consequences:**  
+- Allowlisted crates confine `unsafe` behind safe APIs, document every block's safety invariants, and run under Miri in CI.  
+- When crates otherwise tie, ones that forbid `unsafe` are preferred.
+
+## 9.23 AD-022 — Functional Style in Idiomatic Rust
+**Context:**  
+Determinism (AD-010) and local reasoning depend on code without hidden state or side effects.
+
+**Decision:**  
+Write domain and application logic as **pure functions over immutable data** ("functional core, imperative shell"), with side effects confined to adapters. Make illegal states unrepresentable with newtypes and enums, keep functions total (failure is a `Result` or `Option`, never a panic), and follow the Rust API Guidelines with Clippy's `all` and `pedantic` groups denied.
+
+**Rationale:**  
+- Pure, strongly typed code is easy to reason about and to test through its contracts.  
+- Removes whole classes of runtime failure, such as panics on unexpected input.  
+
+**Consequences:**  
+- `unwrap`, `expect`, `panic!`, `unreachable!`, `todo!`, `unimplemented!`, and unchecked indexing are not used outside tests; impossible cases are ruled out by types instead.  
+- Every public item documents its contract.
+
+## 9.24 AD-023 — Contract Tests with Complete Coverage
+**Context:**  
+Tests tied to implementation details break on every refactor and stop protecting behavior, while untested code hides defects.
+
+**Decision:**  
+Test only through **contracts** — public traits and public function signatures with their documented behavior, and the CLI and HTTP interfaces of binaries — and require **100 % line, region, and function coverage** reached through those contract tests alone, with no exclusions.
+
+**Rationale:**  
+- Implementations can change freely while contracts are guaranteed.  
+- Full coverage through contracts proves that every line serves observable behavior.  
+
+**Consequences:**  
+- Tests live in each crate's `tests/` directory or in doctests, never in modules inside `src/`.  
+- Test doubles are fakes that implement port traits; each port has a conformance suite.  
+- Code no contract can reach is removed.  
+- Coverage is merged across the platform matrix; scheduled mutation testing detects tests without real assertions.
+
+## 9.25 AD-024 — Supported Platforms
+**Context:**  
+Site owners administer and write from desktops, tablets, and phones, while servers run on common desktop and server operating systems.
+
+**Decision:**  
+Support the **server** on macOS, Windows, and Linux, and **administration and authoring** on macOS, Windows, Linux, Android, iOS, and iPadOS. Keep `domain` and `application` platform-independent, with platform-specific code only in adapters and binaries.
+
+**Rationale:**  
+- Gives every author the same local-first workflow on the device they use.  
+- A portable core keeps platform differences small and contained.  
+
+**Consequences:**  
+- CI builds and tests every component on every platform it runs on, using devices, emulators, or simulators for mobile.  
+- On iOS and iPadOS, which prohibit JIT compilation, the extension sandbox runs without a JIT and is slower than on other platforms (TD-12).  
+- Cross-platform release engineering is a standing risk (R-10).

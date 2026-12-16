@@ -1,48 +1,45 @@
 <!--
 Sync Impact Report
 ==================
-Version change: 1.0.0 → 2.0.0 (MAJOR: principles renumbered and redefined; Git-only persistence
-rule redefined to admit an authoritative operational database)
+Version change: 3.0.0 → 3.1.0 (MINOR: five principles added; XII and XIII materially expanded;
+no principle removed or renumbered)
 
 Added principles:
-- I. Clean Architecture: One Crate per Circle, Ports at the Boundaries
-- II. Static Dispatch by Default
-- III. Use Proven Crates; Don't Rewrite What Exists
-- IV. SQLite Databases Are Classified as Derived or Authoritative
-- V. Agents Propose; the Core Decides; Humans Approve by Default
-- VI. No Model Calls in the Request Path
+- XIV. Safe Rust by Default
+- XV. Idiomatic Rust and Functional Style
+- XVI. Tests Verify Contracts, Not Implementations
+- XVII. Complete Coverage Through Contracts
+- XVIII. Supported Platforms
 
-Modified / renumbered principles:
-- I. Priority Order → VII. Priority Order (unchanged in substance)
-- II. Zero-Cost Abstractions → VIII. Zero-Cost Abstractions (unchanged in substance)
-- III. Extensions Are Untrusted and Sandboxed → IX. Extensions Are Untrusted; Privileged Actions Are
-  Policy-Checked (absorbs authorization, identity, and extension-versioning rules from old VII)
-- IV. Git Is the System of Record → X. Git Is the System of Record for Content and Configuration
-  (redefined: SQLite is no longer "never a system of record"; ops.db is authoritative per IV)
-- V. Deterministic Startup and Delivery → XI. (unchanged in substance)
-- VIII. Local-First Administration → XII. (unchanged in substance)
-- IX. Verified, Observable, and Contained → XIII. (unchanged in substance)
-- All principles rewritten as numbered MUST/SHOULD rules with Rationale and Enforcement lines.
-
-Removed principles (content merged, not dropped):
-- VI. Model-Free Request Path; Agents Are Hosted Extension Code → split into V and VI
-- VII. Hexagonal Architecture with Typed Contracts → merged into I and IX
+Modified principles:
+- XII. Local-First Administration: desktop-only client → native admin clients on every platform
+  in XVIII (macOS, Windows, Linux, Android, iOS, iPadOS).
+- XIII. Verified, Observable, and Contained: "unit" tests → contract tests governed by XVI/XVII.
+- IV, V: line wrapping only.
 
 Sections changed:
-- Technology constraints: persistence updated (Git + derived/authoritative SQLite).
-- Quality targets: added index-rebuild equivalence and model-disabled operation.
-- Constitution check and merge gates: added dependency-graph test, `dyn` allowlist, dependency
-  justification, database classification, model-disabled acceptance suite.
-- Governance: non-deviable principles renumbered (I, III → VII, IX).
+- Technology constraints: added Platforms and Language subset.
+- Quality targets: added test coverage, unsafe code, platform support.
+- Constitution check: added items 8–10 (unsafe, contracts/tests, platforms).
+- Merge gates: workspace lint table, platform matrix, 100 % merged coverage, no in-src test
+  modules, unsafe allowlist and Miri.
+- Governance: unsafe allowlist added to exception processes.
+
+Added sections: none. Removed sections: none.
 
 Templates requiring updates:
-- ✅ .specify/templates/plan-template.md — reads the constitution at runtime; no change required
+- ⚠ .specify/templates/tasks-template.md — its examples place unit tests under tests/unit/ and
+  describe them as optional; XVI/XVII make contract tests mandatory and forbid in-src test modules.
+  The plan/tasks commands read the constitution at runtime, so generated output will comply, but
+  the template wording is stale.
+- ✅ .specify/templates/plan-template.md — Constitution Check gate reads this file; no change
 - ✅ .specify/templates/spec-template.md — no change required
-- ✅ .specify/templates/tasks-template.md — no change required
 
 Follow-up TODOs:
-- docs/arc42 §04, §05, §08, §09 describe Git as the only durable store and a different building-block
-  split; amend them to match Principles I and IV (required by Governance).
+- docs/features.md: feature 01 (CI gates) should include the lint table, unsafe allowlist,
+  coverage gate, and platform matrix; feature 30 "Desktop admin shell" must cover mobile clients.
+- docs/arc42 §07 (deployment) and §11 R-10 describe desktop-only administration.
+- Carried over from 3.0.0: docs/features.md and arc42 still name SQLite, index.db, ops.db.
 -->
 # WhisperCMS Constitution
 
@@ -63,11 +60,11 @@ e.g. `IV.3`. When principles pull in different directions, Principle VII decides
 
 1. The workspace MUST be layered as concentric circles, each a crate or group of crates:
    1. `domain`: entities, value objects, and domain rules. No I/O, no async runtime, no framework
-      or database crates.
+      or storage-engine crates.
    2. `application`: use cases, plus the ports (traits) the use cases need from the outside
       world, e.g. `ContentRepository`, `IndexStore`, `ProposalQueue`, `Clock`.
-   3. Adapters: one crate per external concern, e.g. `adapter-sqlite-index`,
-      `adapter-sqlite-ops`, `adapter-git`, `adapter-http`, `adapter-models`. Each implements
+   3. Adapters: one crate per external concern, e.g. `adapter-index`,
+      `adapter-ops`, `adapter-git`, `adapter-http`, `adapter-models`. Each implements
       ports from `application`.
    4. Binaries (composition roots): the only place where concrete adapters are chosen and wired
       together.
@@ -120,40 +117,49 @@ deliberate selection bar limits supply-chain risk.
 **Enforcement:** `cargo-deny` checks advisories, licences, bans, and duplicate versions; the plan's
 dependency list is reviewed in the pull request.
 
-### IV. SQLite Databases Are Classified as Derived or Authoritative
+### IV. Data Stores Are Classified as Derived or Authoritative
 
-1. Every database MUST be exactly one of:
+1. Every data store outside Git MUST be exactly one of:
    - **Derived:** fully rebuildable from the Git repository. A disposable cache, never backed up,
      and deletable at any time.
    - **Authoritative:** holds data that cannot be rebuilt. It MUST be backed up, and restores MUST
      be tested.
 2. At minimum the system MUST have:
-   - `index.db` (derived): site indexing. A `rebuild-index` command recreates it from Git.
-   - `ops.db` (authoritative): operational data, including proposals, approvals, audit log, and
-     operational settings.
-3. Data MUST NOT be written to a derived database unless it can be regenerated from Git. Data that
-   can be derived from Git MUST NOT be stored as the source of truth in an authoritative database.
-4. Each database MUST be owned by exactly one adapter crate and reached only through ports. Cross-
-   database joins and transactions MUST NOT be used.
-5. Schema changes MUST be versioned, forward-only migrations. WAL mode MUST be on.
-6. A new database MUST have a plan entry stating its classification, owner crate, and backup or
-   rebuild procedure.
+   - the **content index** (derived): site indexing and search. A `rebuild-index` command
+     recreates it from Git.
+   - the **operational store** (authoritative): operational data, including proposals,
+     approvals, audit log, and operational settings.
+3. Data MUST NOT be written to a derived store unless it can be regenerated from Git. Data that
+   can be derived from Git MUST NOT be stored as the source of truth in an authoritative store.
+4. Each store MUST be owned by exactly one adapter crate and reached only through ports. The
+   storage engine MUST NOT leak through the port; inner crates never name engine types.
+   Cross-store queries and transactions MUST NOT be used.
+5. Storage engines MUST be embedded (no separately operated database service) and selected per
+   store under Principle III. Different stores MAY use different engines when their access
+   patterns differ.
+6. Authoritative stores MUST use versioned, forward-only schema migrations and crash-safe
+   durability (e.g. write-ahead logging). A schema change to a derived store MAY be applied by
+   rebuilding it from Git.
+7. A new store, or a change of engine for an existing one, MUST have a plan entry stating its
+   classification, engine and the reason for choosing it, owner crate, and backup or rebuild
+   procedure.
 
-**Rationale:** Knowing which data is disposable and which is irreplaceable makes backup,
-recovery, and cache invalidation explicit instead of accidental.
+**Rationale:** Knowing which data is disposable and which is irreplaceable makes backup, recovery,
+and cache invalidation explicit, while leaving each engine choice to the plan that needs it.
 
 **Enforcement:** CI tests that a `rebuild-index` from Git matches the incrementally maintained
-index; restore tests run against `ops.db` backups; plan review checks database entries.
+index; restore tests run against operational-store backups; the Principle I dependency test keeps
+engine crates confined to their owning adapter; plan review checks store entries.
 
 ### V. Agents Propose; the Core Decides; Humans Approve by Default
 
 1. The core MUST contain no agents and no AI features of its own. Agents belong to extensions, run
    in the extension's sandbox, and receive no additional trust (Principle IX).
-2. Agents MUST have no write access to content, configuration, databases, or Git. The only action
-   that changes anything is submitting a proposal to the core.
+2. Agents MUST have no write access to content, configuration, data stores, or Git. The only
+   action that changes anything is submitting a proposal to the core.
 3. The core MUST validate each proposal against schema and policy, record it with its author and
-   reasoning in `ops.db`, and apply it only after approval. Applied changes to content or
-   configuration MUST become Git commits attributed to the extension identity.
+   reasoning in the operational store, and apply it only after approval. Applied changes to
+   content or configuration MUST become Git commits attributed to the extension identity.
 4. By default every proposal MUST require human approval. Automatic approval is allowed only
    through an explicit, narrowly scoped policy that a human created, and every automatically
    approved proposal MUST be logged as such.
@@ -265,7 +271,7 @@ every release; policy-engine tests for each privileged action; manifest review o
    UTF-8) so they remain durable, portable, and diffable.
 4. Front matter, content, and configuration MUST be schema-checked; invalid data is rejected before
    persistence. Content-model changes MUST go through explicit, versioned migrations.
-5. Operational data that cannot live in Git is held only in authoritative databases under
+5. Operational data that cannot live in Git is held only in authoritative stores under
    Principle IV.
 
 **Rationale:** Git provides immutability, auditability, rollback, and a deployment channel without
@@ -292,8 +298,9 @@ runtime-state hash.
 
 ### XII. Local-First Administration
 
-1. Administration MUST be local-first and offline-capable through a desktop client. There is no
-   remote admin API; desktop and server synchronize content and configuration through Git.
+1. Administration and authoring MUST be local-first and offline-capable through native admin
+   clients on every platform listed in Principle XVIII. There is no remote admin API; admin
+   clients and servers synchronize content and configuration through Git.
 2. Every operation except synchronization MUST work without a network connection.
 3. Capability grants, configuration changes, and extension updates MUST be presented for review
    and applied only after explicit confirmation.
@@ -307,8 +314,9 @@ messages.
 
 ### XIII. Verified, Observable, and Contained
 
-1. Every behavior MUST be covered by tests appropriate to its risk: unit, integration,
-   property-based, sandbox fuzz/security, invariant, and benchmark tests.
+1. Every behavior MUST be covered by tests appropriate to its risk: contract, integration,
+   property-based, sandbox fuzz/security, invariant, and benchmark tests, all written under
+   Principles XVI and XVII.
 2. Code MUST emit tracing spans correlated across ingress, event, extension, and persistence
    layers, plus structured logs and metrics for latency, event processing, sandbox invocations,
    agent tasks, and model usage.
@@ -320,6 +328,123 @@ messages.
 
 **Enforcement:** CI runs the full test suite as a merge gate; reviews reject untraced code paths.
 
+### XIV. Safe Rust by Default
+
+1. Workspace code MUST NOT use `unsafe` unless no safe alternative exists: a platform API that is
+   reachable only through FFI, or a measured performance need (Principle VIII) that no safe
+   construct or existing crate (Principle III) can meet. Convenience is never a valid reason.
+2. `domain` and `application` MUST NOT contain `unsafe` under any circumstances.
+3. Every crate MUST forbid `unsafe_code` unless it is on the reviewed unsafe allowlist. An
+   allowlisted crate MUST confine `unsafe` to the smallest possible module behind a safe,
+   documented API and MUST deny `unsafe_op_in_unsafe_fn`.
+4. Every `unsafe` block MUST carry a `// SAFETY:` comment stating the invariants that make it
+   sound, and every `unsafe fn` MUST document them in a `# Safety` section.
+5. Every `unsafe` use MUST be listed in the plan and exercised under Miri wherever Miri supports
+   the code.
+6. When two crates otherwise tie under Principle III, the one that forbids `unsafe` SHOULD be
+   chosen.
+
+**Rationale:** `unsafe` opts out of the compiler guarantees that are the reason Rust was chosen.
+
+**Enforcement:** The workspace lint table forbids `unsafe_code`, overridden only for allowlisted
+crates; `clippy::undocumented_unsafe_blocks` and `clippy::missing_safety_doc` are denied; CI runs
+Miri on allowlisted crates.
+
+### XV. Idiomatic Rust and Functional Style
+
+1. Code MUST follow the Rust API Guidelines and pass `clippy` with the `all` and `pedantic` groups
+   denied. Any lint exception MUST be scoped to a single item and state its reason
+   (`#[expect(lint, reason = "...")]`).
+2. Domain and application logic MUST be pure functions: the same inputs give the same outputs,
+   with no I/O and no hidden state. Side effects live only in adapters behind ports (functional
+   core, imperative shell).
+3. Data MUST be immutable by default; mutation is confined to local scope. Shared mutable state
+   and interior mutability MUST NOT appear in `domain` or `application`, and need a stated reason
+   elsewhere.
+4. Types MUST make illegal states unrepresentable: newtypes for identifiers and validated values,
+   enums for alternatives, and parsing into validated types at the boundaries ("parse, don't
+   validate").
+5. Functions MUST be total over their input types. Failure is returned as `Result` or `Option`;
+   `unwrap`, `expect`, `panic!`, `unreachable!`, `todo!`, `unimplemented!`, and unchecked indexing
+   MUST NOT appear in non-test code. When a case cannot be proven impossible, restructure the
+   types instead.
+6. Iterator adapters and combinators SHOULD be preferred over manual index loops and mutable
+   accumulators; borrowing SHOULD be preferred over cloning unless cloning is cheap or required.
+7. Every public item MUST have rustdoc documentation stating its contract: behavior, errors, and
+   effects.
+
+**Rationale:** Pure, strongly typed code is easy to reason about locally, to test through its
+contracts, and to keep deterministic (Principle XI).
+
+**Enforcement:** The workspace lint table denies `clippy::all`, `clippy::pedantic`,
+`clippy::unwrap_used`, `clippy::expect_used`, `clippy::panic`, `clippy::unreachable`,
+`clippy::todo`, `clippy::unimplemented`, `clippy::indexing_slicing`,
+`clippy::allow_attributes_without_reason`, and `missing_docs`; reviews check purity and type
+design.
+
+### XVI. Tests Verify Contracts, Not Implementations
+
+1. A contract is a public trait or a public function or method signature, together with its
+   documented behavior: inputs, outputs, errors, and effects observable through ports. The
+   contracts of a binary are its CLI and HTTP interfaces.
+2. Tests MUST exercise code only through contracts. A change that keeps every contract intact
+   MUST NOT require changing any test.
+3. Tests MUST NOT reference private items, inspect private state, or assert on internal call
+   sequences, intermediate values, or log output unless the contract documents them.
+4. Test doubles MUST be fakes that implement port traits and honor their contracts. They MUST NOT
+   verify call counts or ordering unless the trait documents them.
+5. Tests MUST live outside the implementation, in each crate's `tests/` directory or as doctests.
+   `#[cfg(test)]` modules inside `src/` MUST NOT be used.
+6. Each port trait SHOULD have a reusable conformance suite that every implementation, including
+   fakes, MUST pass. Laws such as round-trip serialization and idempotence SHOULD be expressed as
+   property-based tests.
+
+**Rationale:** Tests tied to implementation details break on every refactor and stop protecting
+behavior; contract tests let implementations change freely while guaranteeing what callers rely
+on.
+
+**Enforcement:** CI fails on `#[cfg(test)]` in `src/`; integration test targets can see only the
+public API; reviews reject tests that pin implementation details.
+
+### XVII. Complete Coverage Through Contracts
+
+1. Tests MUST cover 100 % of the lines, regions, and functions of workspace code.
+2. Coverage MUST be achieved only through contract tests (Principle XVI). Code that no contract
+   can reach is dead code and MUST be removed, not tested directly.
+3. Coverage exclusions (exclusion attributes, ignore patterns, or excluded files) MUST NOT be used.
+4. Platform-specific code MUST be covered on its own platform; coverage from the CI platform
+   matrix is merged before the threshold is checked.
+5. Every test MUST assert on observable contract behavior; tests that only execute code to raise
+   coverage are not permitted.
+
+**Rationale:** Full coverage through contracts proves that every line serves an observable
+behavior and removes code nobody can reach.
+
+**Enforcement:** CI merges coverage across the platform matrix and fails below 100 %; CI fails on
+coverage-exclusion attributes and ignore patterns; mutation testing (e.g. `cargo-mutants`) runs on
+a schedule to detect tests that cover code without asserting on it.
+
+### XVIII. Supported Platforms
+
+1. The server runtime (the live CMS) MUST be supported on macOS, Windows, and Linux.
+2. Administration and authoring MUST be supported on macOS, Windows, Linux, Android, iOS, and
+   iPadOS, with the same local-first workflow on every platform (Principle XII).
+3. `domain` and `application` MUST be platform-independent: they compile for every supported
+   target with no target-specific `cfg`. Platform-specific code MUST live in adapter crates or
+   binaries.
+4. Every component MUST respect the execution rules of each platform it runs on. In particular,
+   the extension sandbox used by admin clients MUST NOT depend on JIT compilation on platforms
+   that prohibit it (iOS, iPadOS).
+5. A platform counts as supported only when CI builds and tests every component that runs on it,
+   on a device, emulator, or simulator for mobile platforms.
+
+**Rationale:** Site owners administer and write from wherever they work; consistent support
+requires a portable core with platform differences confined to adapters.
+
+**Enforcement:** The CI build and test matrix covers every supported platform for each component
+that runs on it; the Principle I dependency test plus a check for target-specific `cfg` in
+`domain` and `application`.
+
 ## Technology, Scope, and Quality Standards
 
 ### Technology constraints
@@ -327,9 +452,13 @@ messages.
 - **Language:** Rust, for memory and thread safety without garbage collection and predictable
   performance. PHP, Python, Java, and Go were evaluated and rejected (arc42 §04).
 - **Extension runtime:** WebAssembly sandboxes with capability-based access.
-- **Persistence:** Git for content and configuration; SQLite databases classified as derived
-  (`index.db`) or authoritative (`ops.db`) per Principle IV.
+- **Persistence:** Git for content and configuration; embedded data stores classified as derived
+  (content index) or authoritative (operational store) per Principle IV. Engines are chosen per
+  store in the plan, not fixed here.
 - **I/O model:** async, non-blocking, streaming transformations.
+- **Platforms:** server on macOS, Windows, and Linux; administration and authoring on those plus
+  Android, iOS, and iPadOS (Principle XVIII).
+- **Language subset:** safe Rust (Principle XIV), written in a functional style (Principle XV).
 - Dependencies are selected per Principle III, pinned, and continuously audited.
 
 ### Out of core scope
@@ -354,7 +483,7 @@ Specifications and plans MUST state which targets they affect and how they are v
 | Content integrity | All writes are signed Git commits; SHA validated per commit; integrity checked at startup |
 | Determinism | Identical configuration checksum → identical runtime state |
 | Model-free request path | 0 model requests from request-path handlers; full suite passes with model access disabled |
-| Agent containment | 100 % of agent-originated changes arrive as proposals recorded in `ops.db` |
+| Agent containment | 100 % of agent-originated changes arrive as proposals recorded in the operational store |
 | Index rebuild | `rebuild-index` output matches the incrementally maintained index |
 | Startup | < 1 s for a medium site (< 1 000 posts) on a 2 GHz 4-core baseline |
 | Request latency | p95 < 50 ms with local cache, including while agent tasks run or the model endpoint is down |
@@ -366,6 +495,9 @@ Specifications and plans MUST state which targets they affect and how they are v
 | Extension API | 0 runtime panics caused by extension API misuse |
 | Feedback loop | `cargo test` completes in < 60 s on developer hardware |
 | Agent traceability | 100 % of agent tasks record trigger, model interactions, proposals, and outcome |
+| Test coverage | 100 % of lines, regions, and functions, reached only through contract tests |
+| Unsafe code | 0 `unsafe` outside allowlisted crates; every allowlisted use documented and Miri-tested |
+| Platform support | CI green on every supported platform for each component that runs on it |
 
 ## Development Workflow and Quality Gates
 
@@ -385,18 +517,27 @@ Each plan MUST record:
 4. Every new `dyn` use and why static dispatch is impossible (Principle II).
 5. Every new dependency and the reason for choosing it, or the justification for writing the code
    ourselves (Principle III).
-6. Every new database with its classification, owner crate, and backup or rebuild procedure
-   (Principle IV).
+6. Every new data store or engine change with its classification, engine and rationale, owner
+   crate, and backup or rebuild procedure (Principle IV).
 7. Trust boundaries, capabilities, agent write paths, and request-path model exposure it touches
    (Principles V, VI, IX).
-8. Which quality targets it affects and how each is verified.
+8. Every new `unsafe` use and why no safe alternative exists (Principle XIV).
+9. The contracts it adds or changes and the contract tests that cover them (Principles XVI, XVII).
+10. The platforms each changed component runs on and how each is built and tested
+    (Principle XVIII).
+11. Which quality targets it affects and how each is verified.
 
 ### Merge gates
 
-- `cargo fmt --check` and `cargo clippy` clean.
-- All tests pass, including: the `cargo metadata` dependency-graph test; invariant tests for the
-  model-free request path; the model-disabled acceptance suite; the index-rebuild equivalence test.
-- `dyn` check passes against the reviewed allowlist.
+- `cargo fmt --check` clean, and `cargo clippy` clean under the workspace lint table
+  (Principles XIV, XV).
+- All tests pass on every supported platform, including: the `cargo metadata` dependency-graph
+  test; invariant tests for the model-free request path; the model-disabled acceptance suite; the
+  index-rebuild equivalence test.
+- Merged coverage is 100 % with no exclusions, and no `#[cfg(test)]` module exists in `src/`
+  (Principles XVI, XVII).
+- `dyn` and `unsafe` checks pass against their reviewed allowlists; Miri passes on allowlisted
+  `unsafe` crates.
 - `cargo-deny` (advisories, licences, bans, duplicates) and `cargo-audit` pass.
 - No unexplained regression in the performance benchmark suite.
 - Every defect fix is linked to a commit and a test that reproduces it.
@@ -414,8 +555,8 @@ open critical risk has been mitigated to Medium or below.
   Specs, plans, tasks, and reviews MUST verify compliance with it.
 - Any deviation MUST be recorded in the plan's complexity tracking with the rule it departs from,
   why it is necessary, and why a compliant alternative was rejected. Deviations from Principle VII
-  or IX are not permitted. Principle-specific exception processes (e.g. the `dyn` allowlist,
-  micro-crate approval) still require this record.
+  or IX are not permitted. Principle-specific exception processes (e.g. the `dyn` and
+  `unsafe` allowlists, micro-crate approval) still require this record.
 - Amendments are made through a pull request that updates this file (via `/speckit-constitution`),
   the affected `docs/arc42/` sections, and any dependent templates in the same change.
 - Versioning follows semantic versioning: MAJOR for removing, renumbering, or redefining a
@@ -423,4 +564,4 @@ open critical risk has been mitigated to Medium or below.
   clarifications and wording.
 - Compliance is reviewed at every pull request and in a quarterly architectural risk audit.
 
-**Version**: 2.0.0 | **Ratified**: 2026-12-14 | **Last Amended**: 2026-12-14
+**Version**: 3.1.0 | **Ratified**: 2026-12-14 | **Last Amended**: 2026-12-16

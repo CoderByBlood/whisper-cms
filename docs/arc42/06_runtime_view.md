@@ -8,7 +8,7 @@ Each runtime flow is statically defined to prevent untrusted code from influenci
 Runtime behavior falls into four categories:
 1. **Server Startup Flow** – initialization and registration of core components.
 2. **Server Content Delivery Flow** – user-facing request handling and theme rendering.
-3. **Desktop Administration Flow** – configuration, extension management, and publishing.
+3. **Admin Client Flow** – authoring, configuration, extension management, proposal review, and publishing, on desktop and mobile.
 4. **Agent Task Flow** – agent work hosted by the core, outside the request/response cycle.
 
 Flows are described by role. Technology selections are recorded in sections 04 and 09.
@@ -20,7 +20,7 @@ Flows are described by role. Technology selections are recorded in sections 04 a
 - **User / Administrator**
 - **CLI / WhisperCMS Server Process**
 - **Git Repository**
-- **SQLite/LibSQL Database**
+- **Content Index**
 - **Extension Host**
 - **Web Server**
 - **Ingress Controller**
@@ -44,7 +44,7 @@ Flows are described by role. Technology selections are recorded in sections 04 a
 4. **Content Ingestion**
    - Scan content directories.
    - Split metadata (front matter) from the content body.
-   - Populate SQLite/LibSQL with structured data and metadata.
+   - Update the content index with structured data and metadata. The index is derived: a full rebuild from Git is always possible and yields the same result as incremental ingestion.
 
 5. **Extension Registration**
    - Load all installed Plugins and Themes.
@@ -79,7 +79,7 @@ Flows are described by role. Technology selections are recorded in sections 04 a
 - **Plugin Handlers**
 - **Event Bus**
 - **Extension Host**
-- **Persistence Layer (SQLite + Git)**
+- **Persistence Layer (content index + Git)**
 
 ### **Sequence**
 
@@ -100,7 +100,7 @@ Flows are described by role. Technology selections are recorded in sections 04 a
    - Plugins subscribed to those events handle them in their sandboxes, under the host's execution budget.
 
 4. **Content Resolution**
-   - Server queries SQLite for relevant content, metadata, and taxonomies.
+   - Server queries the content index for relevant content, metadata, and taxonomies.
    - Content events are dispatched; Plugin proposals may enrich or transform metadata before rendering.
 
 5. **Rendering**
@@ -124,8 +124,8 @@ Flows are described by role. Technology selections are recorded in sections 04 a
 - No model interaction: request-path handlers cannot reach the model gateway, and the flow never waits for an agent task.
 - Tracing spans capture end-to-end diagnostics for observability.
 
-## 6.4 Desktop Administration Flow
-**Summary:** The desktop runtime provides a local-first administrative workflow backed by Git synchronization.
+## 6.4 Admin Client Flow
+**Summary:** Admin clients on macOS, Windows, Linux, Android, iOS, and iPadOS provide the same local-first administrative and authoring workflow, backed by Git synchronization.
 
 ### **Primary Actors**
 - **User / Administrator**
@@ -142,7 +142,7 @@ Flows are described by role. Technology selections are recorded in sections 04 a
 ![WhisperCMS Desktop Admin](../images/WhisperCMS-desktop-admin-flow.png)
 
 1. **Application Launch**
-   - User opens WhisperCMS Desktop.
+   - User opens the WhisperCMS admin client on a desktop or mobile device.
    - System checks for existing local instance settings.
 
 2. **Configuration Initialization**
@@ -165,7 +165,11 @@ Flows are described by role. Technology selections are recorded in sections 04 a
    - Each action updates local Git repo and triggers configuration parsing.
    - Marketplace search integrates remote extension metadata if enabled.
 
-6. **Publishing Flow**
+6. **Proposal Review**
+   - Pending change proposals — from agents, visitor submissions, or other sources — are listed with their author, reasoning, and diff; agent proposals include the agent task trace.
+   - The administrator approves or rejects each one. Approved changes are committed to Git; every decision is recorded in the operational store's audit log.
+
+7. **Publishing Flow**
    - Git pull → merge → commit → push.
    - Synchronizes local configuration with remote repository.
    - Ensures all state changes are traceable and reversible.
@@ -229,22 +233,26 @@ Flows are described by role. Technology selections are recorded in sections 04 a
    - The gateway checks the agent's model capability and policy, applies usage limits, and attaches credentials that the extension never sees.
    - Model output is returned to the agent as untrusted data.
 
-5. **Act**
-   - The agent issues typed commands through its extension's granted capabilities.
-   - The core validates each command against schema and policy before applying it.
+5. **Propose**
+   - The agent submits change proposals; it has no other way to change anything.
+   - The core validates each proposal against schema and policy and records it, with its author and reasoning, in the operational store.
 
-6. **Record**
-   - Durable results are committed to Git under the extension identity.
+6. **Approve**
+   - By default a human reviews the proposal in an admin client (see 6.4).
+   - Automatic approval applies only under an explicit, narrowly scoped policy created by a human, and is logged as such.
+
+7. **Apply and Record**
+   - Approved changes are committed to Git under the extension identity.
    - These commits follow the same branch and promotion rules as any other change.
 
-7. **Serve**
-   - Once the committed changes are ingested into the runtime cache, they are available to the request path like any other content.
+8. **Serve**
+   - Once the committed changes are ingested into the content index, they are available to the request path like any other content.
 
-8. **Trace**
-   - The trigger, model interactions, commands, and outcome are recorded.
+9. **Trace**
+   - The trigger, model interactions, proposals submitted, and outcome are recorded.
 
 **Failure Handling:**
-- If the model is unavailable, a budget is exhausted, or a command is rejected, the task ends and the failure is logged. Rejected commands are not applied.
+- If the model is unavailable, a budget is exhausted, or a proposal fails validation, the task ends and the failure is logged. Rejected proposals are never applied.
 - A failed or slow agent task has no effect on content delivery.
 
 **Key Properties:**
@@ -280,7 +288,7 @@ These guarantees ensure no untrusted code can alter system behavior outside its 
 
 - **Startup Flow:** Deterministic initialization and safe registration.
 - **Delivery Flow:** Event-driven request handling and templated response generation, with no model interaction.
-- **Admin Flow:** Local-first configuration and extension management.
+- **Admin Client Flow:** Local-first authoring, configuration, extension management, and proposal review on desktop and mobile.
 - **Extension Flow:** Typed, sandboxed event execution with bounded cost.
 - **Agent Task Flow:** Agent work and model interaction hosted by the core, outside the request/response cycle.
 

@@ -2,7 +2,7 @@
 ## 8.1 Overview
 **Summary:** WhisperCMS applies explicit, system-wide concepts to ensure safety, performance, determinism, and extensibility.
 
-Crosscutting concepts are consistent patterns implemented across all system layers — server, desktop, and extension environments.
+Crosscutting concepts are consistent patterns implemented across all system layers — server, admin client, and extension environments.
 They reinforce WhisperCMS’s priorities: **Safety → Performance → UX → DX**, governed by the **Zero-Cost Abstractions** rule.
 
 Concepts are described by mechanism. Technology selections are recorded in sections 04 and 09.
@@ -40,7 +40,8 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 ## 8.3 Performance and Zero-Cost Abstractions
 **Summary:** Every abstraction must add negligible runtime, memory, or security overhead.
 
-- **Language Choice:** Rust guarantees predictable performance without garbage collection.
+- **Language Choice:** Safe Rust guarantees predictable performance without garbage collection.
+- **Static Dispatch:** Ports are consumed through generics resolved at compile time; `dyn` is used only where static dispatch is impossible, and every use is on a reviewed allowlist.
 - **Async and Streaming I/O:** Non-blocking request handling and streaming transformations.
 - **Pay-for-What-You-Use:** Optional features compiled conditionally; unused modules incur no cost. With no agentic extension installed, the agent runtime and model gateway impose near-zero overhead.
 - **Sandbox Boundary Cost:**
@@ -61,11 +62,19 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Cross-Environment Consistency:** Git branches separate staging, preview, and production states.
 
 ## 8.5 Persistence and Data Integrity
-**Summary:** Git provides immutability, SQLite provides performance.
+**Summary:** Git provides immutability for content and configuration; classified embedded stores provide performance and operational state.
 
-- **Dual Persistence Model:**
-  - **Git:** canonical system-of-record, audit trail, and deployment channel.
-  - **SQLite / LibSQL:** runtime transactional cache for reads and queries.
+- **Layered Persistence Model:**
+  - **Git:** canonical system-of-record for content, configuration, and extension state; audit trail and deployment channel.
+  - **Derived stores:** fully rebuildable from Git, never backed up, deletable at any time. The content index is derived, and CI verifies that a `rebuild-index` from Git matches the incrementally maintained index.
+  - **Authoritative stores:** hold data that cannot be rebuilt from Git. The operational store (proposals, approvals, audit log, operational settings) is authoritative, backed up, and restore-tested.
+
+- **Store Rules:**
+  - Each store is owned by one adapter crate and reached only through ports; its engine never leaks into inner crates.
+  - Engines are embedded — never a separately operated database service — and chosen per store according to its access pattern.
+  - No cross-store queries or transactions.
+  - Authoritative stores use versioned, forward-only migrations and crash-safe durability; a derived store may apply a schema change by rebuilding from Git.
+  - Data derivable from Git is never the source of truth in an authoritative store.
 
 - **Synchronization:**
   - Admin commits changes locally → pushed to remote Git → server pulls and rebuilds cache.
@@ -77,10 +86,11 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 
 - **Durability Guarantees:**
   - Git commits atomic and cryptographically signed.
-  - SQLite transactions ACID-compliant.
+  - Authoritative stores are crash-safe and backed up; derived stores are recoverable by rebuilding from Git.
 
 - **Agent-Originated Changes:**
-  - Validated by the core like any other change, and durable only once recorded in Git.
+  - Arrive only as change proposals, validated by the core and recorded in the operational store.
+  - Applied only after approval — human approval by default — and durable only once recorded in Git.
   - Attributed to the extension identity that produced them.
 
 ## 8.6 Eventing and Messaging
@@ -139,7 +149,8 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Requires a model capability, declared per agent and granted explicitly.
   - Subject to policy, usage limits, and credentials the extension never sees.
 - **Results:**
-  - Agents act only by issuing typed commands, which the core validates against schema and policy.
+  - Agents act only by submitting change proposals, which the core validates against schema and policy and records in the operational store.
+  - Every proposal requires human approval unless an explicit, narrowly scoped, human-created policy approves it automatically; such approvals are logged. Agents cannot approve proposals, change approval policy, or widen their own permissions.
   - Durable results are recorded in Git and reach the request path through normal ingestion.
 - **Determinism:** Model output is not deterministic. Delivery stays deterministic because it depends only on committed state: an agent result affects the served site only after it has been recorded in Git.
 - **Budgets:** Agent tasks run under their own limits on execution and model usage, separate from request-path budgets.
@@ -151,7 +162,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 | Identity Type | Description |
 | ------------- | ----------- |
 | **System Identity** | Internal processes (server, CLI) using local credentials. |
-| **Admin Identity** | Desktop users authenticated via local OS or Git credentials. |
+| **Admin Identity** | Admin client users on desktop or mobile, authenticated via local OS or device credentials or Git credentials. |
 | **Extension Identity** | Capability-scoped, non-persistent identities within sandbox. Agents act under the identity of their extension. |
 
 - **Authorization Engine:** The policy engine evaluates policies for every sensitive operation, including model access.
@@ -163,7 +174,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Tracing Layers:** Correlate spans across ingress, event, extension, and persistence layers.
 - **Structured Logs:** Every operation emits structured logs for analysis.
 - **Metrics:** Built-in counters for request latency, event processing time, sandbox invocations, agent tasks, and model usage.
-- **Agent Traces:** Each agent task records its trigger, model interactions, commands issued, and outcome.
+- **Agent Traces:** Each agent task records its trigger, model interactions, proposals submitted, and outcome.
 - **Debug Mode:** Extended instrumentation with source-linked spans for developers.
 - **Crash Safety:** Uncaught errors converted to structured error reports and stored in logs.
 
@@ -195,21 +206,46 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Future Consideration:** Internationalization handled as a higher-level plugin capability.
 
 ## 8.14 Testing and Verification
-**Summary:** Determinism allows exhaustive testing and reproducibility.
+**Summary:** Tests verify contracts, not implementations, and cover 100 % of the code through those contracts.
 
-- **Unit Tests:** Validate domain logic and event semantics.
+- **Contracts:** A contract is a public trait or public function signature together with its documented behavior. The contracts of a binary are its CLI and HTTP interfaces. A refactor that keeps every contract intact never requires a test change.
+- **Test Placement:** Tests live in each crate's `tests/` directory or in doctests; no test modules inside `src/`. Tests never reference private items or assert on internal call sequences.
+- **Fakes and Conformance Suites:** Test doubles are fakes implementing port traits. Each port has a conformance suite that every implementation, including fakes, must pass.
+- **Coverage:** 100 % of lines, regions, and functions, reached only through contract tests, merged across the platform matrix, with no exclusions. Code no contract can reach is removed. Scheduled mutation testing detects tests that cover code without asserting on it.
+- **Contract Tests:** Validate domain logic and event semantics through public APIs.
 - **Integration Tests:** Simulate full startup + delivery flows in isolated environments.
 - **Property-Based Tests:** Verify determinism of content serialization and Git commits.
 - **Security Tests:** Sandboxing boundaries fuzz-tested for isolation regressions.
 - **Invariant Tests:** Verify that request-path handlers cannot reach the model gateway.
 - **Benchmark Suites:** Ensure zero-cost abstraction claims hold under load, including the cost of the sandbox boundary.
+- **Unsafe Verification:** The few allowlisted `unsafe` crates run under Miri.
+- **Platform Matrix:** Every component is built and tested on each platform it runs on.
 
-## 8.15 Crosscutting Concept Summary
+## 8.15 Code Conventions
+**Summary:** WhisperCMS is written in safe, idiomatic, functional Rust.
+
+- **Safe Rust:** `unsafe` is forbidden in every crate except a reviewed allowlist, and never permitted in `domain` or `application`. Each allowed use is minimal, documented with its safety invariants, and Miri-tested.
+- **Functional Core, Imperative Shell:** Domain and application logic are pure functions over immutable data; side effects live in adapters behind ports.
+- **Types as Guarantees:** Newtypes and enums make illegal states unrepresentable; input is parsed into validated types at the boundaries.
+- **Total Functions:** Failure is returned as `Result` or `Option`. `unwrap`, `expect`, `panic!`, `unreachable!`, `todo!`, `unimplemented!`, and unchecked indexing are not used outside tests.
+- **Idioms and Lints:** The Rust API Guidelines apply; Clippy's `all` and `pedantic` groups are denied, and every lint exception is scoped to one item with a stated reason.
+- **Documentation:** Every public item documents its contract.
+- **Proven Crates:** Infrastructure comes from de-facto standard or healthily maintained crates; each new dependency is justified in the feature plan.
+
+## 8.16 Platform Portability
+**Summary:** One portable core serves every supported platform.
+
+- **Supported Platforms:** the server on macOS, Windows, and Linux; administration and authoring on macOS, Windows, Linux, Android, iOS, and iPadOS.
+- **Portable Core:** `domain` and `application` compile for every target and contain no target-specific code. Platform differences live only in adapters and binaries.
+- **Platform Rules:** Components honor each platform's execution rules; on iOS and iPadOS the extension sandbox runs without JIT compilation.
+- **Verification:** A platform is supported only when CI builds and tests every component that runs on it, using devices, emulators, or simulators for mobile.
+
+## 8.17 Crosscutting Concept Summary
 | Concept | Core Mechanism |
 | ------- | -------------- |
 | **Safety** | WebAssembly sandbox + policy engine |
 | **Performance** | Async I/O + zero-cost abstractions + model-free request path |
-| **Persistence** | Git + SQLite/LibSQL |
+| **Persistence** | Git + classified embedded stores (derived content index, authoritative operational store) |
 | **Eventing** | Typed event bus |
 | **Extensibility** | Capability-based contracts, manifests, WebAssembly modules |
 | **Agents** | Agent tasks outside the request path + model gateway |
@@ -218,8 +254,11 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 | **Resilience** | Circuit breaking + retry |
 | **Configuration** | Declarative, versioned in Git |
 | **Security** | Secrets store + authorization policies |
+| **Code** | Safe Rust, functional style, static dispatch |
+| **Testing** | Contract tests with 100 % coverage |
+| **Portability** | Platform-independent core + platform adapters |
 
-## 8.16 Summary
+## 8.18 Summary
 **Summary:** Crosscutting concepts unify WhisperCMS’s architectural priorities through reproducible, type-safe mechanisms.
 
 - Safety enforced at every layer.
@@ -228,6 +267,8 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - Agent work hosted by the core and kept out of the request/response cycle.
 - Determinism guaranteed by Git-based version control.
 - Observability and resilience embedded in the runtime.
+- Safe, functional Rust verified through contract tests with complete coverage.
+- One portable core across server and admin platforms.
 
 **Result:**
 WhisperCMS behaves predictably, scales safely, and remains maintainable over time — a content engine engineered for integrity and longevity.

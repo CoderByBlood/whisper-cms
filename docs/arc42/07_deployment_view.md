@@ -4,8 +4,8 @@
 
 The system consists of two primary deployable artifacts:
 
-1. **WhisperCMS Server** â€“ hosts content delivery, extension execution, and public site rendering.
-2. **WhisperCMS Desktop Admin** â€“ provides a local, offline-capable administration environment.
+1. **WhisperCMS Server** â€“ hosts content delivery, extension execution, and public site rendering on macOS, Windows, and Linux.
+2. **WhisperCMS Admin Client** â€“ provides a native, local-first, offline-capable administration and authoring environment on macOS, Windows, Linux, Android, iOS, and iPadOS.
 
 These two components communicate only through **Git repositories**, not through direct API calls.
 Git serves as the **synchronization and audit boundary**, ensuring all configuration and content are versioned and verified.
@@ -25,12 +25,12 @@ Git acts as the **delivery and control channel** between admin and server, repla
 ### External Dependencies
 | Dependency | Required | Used By | Purpose |
 | ---------- | -------- | ------- | ------- |
-| **Git remote** | For synchronization between machines. | Server, Desktop Admin | Carries content, configuration, and extensions. |
-| **Extension marketplace** | No. | Desktop Admin | Extension discovery. |
+| **Git remote** | For synchronization between machines. | Server, Admin Client | Carries content, configuration, and extensions. |
+| **Extension marketplace** | No. | Admin Client | Extension discovery. |
 | **Model endpoint** | No. | Agent tasks | Model interaction for agentic extensions. |
 
 ## 7.3 WhisperCMS Server Deployment
-**Summary:** The server is a standalone Rust binary that runs the ingress controller, the web server, and the core with its extension host, connected to Git and SQLite.
+**Summary:** The server is a standalone Rust binary that runs the ingress controller, the web server, and the core with its extension host, connected to Git and its embedded data stores.
 
 ![WhisperCMS Server Deployment](../diagrams/structurizr-WhisperCMS-Deployment-Server.svg)
 ![WhisperCMS Server Deployment Key](../diagrams/structurizr-WhisperCMS-Deployment-Server-key.svg)
@@ -41,7 +41,8 @@ Git acts as the **delivery and control channel** between admin and server, repla
 | **Binary** | Compiled Rust executable containing the core and the server adapters. |
 | **Ingress Controller** | Edge layer for request validation and forwarding. |
 | **Web Server** | Hosts routes mapped to active Theme handlers. |
-| **SQLite / LibSQL** | File-based local data store for indexing and fast queries. |
+| **Content Index** | Derived embedded store for indexing, queries, and search; rebuildable from Git. |
+| **Operational Store** | Authoritative embedded store for proposals, approvals, audit log, and operational settings, where the server hosts one (see 7.8). |
 | **Local Storage** | For the Git clone, content, templates, and media. |
 | **Extension Sandboxes** | WebAssembly sandboxes, hosted by the server process, that run plugin and theme modules. |
 | **Agent Runtime and Model Gateway** | Host agent tasks and mediate model access; idle when no agentic extension is installed. |
@@ -50,44 +51,47 @@ Git acts as the **delivery and control channel** between admin and server, repla
 
 ### **Deployment Environment**
 - **Host:** bare metal, virtual machine, or container.
+- **Operating system:** macOS, Windows, or Linux.
 - **Networking:**
   - Inbound HTTP/HTTPS on configurable ports.
   - Outbound access to remote Git repositories.
   - Outbound access to a model endpoint, only where agent tasks with a granted model capability run.
 - **Persistence:**
   - Git repository cloned to local storage.
-  - SQLite database on local storage. It is a cache and can be rebuilt from the Git repository.
+  - Content index on local storage. It is derived: never backed up, and rebuildable from the Git repository at any time.
+  - Operational store on local storage, where present. It is authoritative: backed up, with tested restores.
 - **Configuration:** local instance settings identify the repository and the site directory.
 
 ### Lifecycle
 1. Clone or update Git repository on start.
-2. Populate SQLite from repository content.
+2. Update the content index from repository content.
 3. Validate, load, and sandbox plugins/themes.
 4. Start the ingress controller and web server.
 5. Serve requests and dispatch events.
 6. Periodically pull Git updates for content sync.
 
-## 7.4 WhisperCMS Desktop Deployment
-**Summary:** The desktop admin is a cross-platform application whose user interface is separated from a trusted Rust backend.
+## 7.4 WhisperCMS Admin Client Deployment
+**Summary:** The admin client is a native application for desktop and mobile platforms whose user interface is separated from a trusted Rust backend.
 
-![WhisperCMS Desktop Deployment](../diagrams/structurizr-WhisperCMS-Deployment-Desktop.svg)
-![WhisperCMS Desktop Deployment Key](../diagrams/structurizr-WhisperCMS-Deployment-Desktop-key.svg)
+![WhisperCMS Admin Client Deployment](../diagrams/structurizr-WhisperCMS-Deployment-AdminClient.svg)
+![WhisperCMS Admin Client Deployment Key](../diagrams/structurizr-WhisperCMS-Deployment-AdminClient-key.svg)
 
-The diagram shows no model endpoint for the desktop. Whether the desktop runtime runs agent tasks is an open point (see 7.8).
+The diagram shows desktop and mobile admin devices and no model endpoint. Whether admin clients run agent tasks is an open point (see 7.8).
 
 ### Deployment Characteristics
 | Aspect | Description |
 | ------ | ----------- |
-| **Platform** | Windows, macOS, Linux. |
-| **Distribution** | Installable application for each platform. |
-| **Backend** | Rust backend containing the core; executes all privileged operations. |
+| **Platform** | macOS, Windows, Linux, Android, iOS, iPadOS. |
+| **Distribution** | Installable application for each platform: installers on desktop, app stores on mobile. |
+| **Backend** | Rust backend containing the core; executes all privileged operations. `domain` and `application` are identical on every platform; platform differences live in adapters. |
+| **Extension Sandbox** | WebAssembly sandbox for previews and extension configuration. On iOS and iPadOS, which prohibit JIT compilation, it runs without a JIT. |
 | **Frontend** | Admin UI that reaches the backend only through the UI-to-backend bridge. |
 | **Storage** | Local Git repositories on the user's machine. |
 | **Connectivity** | Outbound access to remote Git repositories and, if enabled, the marketplace; no open network ports. |
 | **Security Model** | The UI is isolated from file I/O; all privileged actions are routed through the backend. |
 
 ### Deployment Flow
-1. User installs WhisperCMS Desktop from a release bundle.
+1. User installs the WhisperCMS admin client for their platform.
 2. On first run, the app asks for:
 	- Repository location (local or remote).
 	- Credentials for the remote repository.
@@ -98,7 +102,7 @@ The diagram shows no model endpoint for the desktop. Whether the desktop runtime
 6. Commits pushed to remote Git repository â€” propagating changes to the server.
 
 **Result:**
-Desktop Admin operates fully offline, only requiring Git access for synchronization.
+The admin client operates fully offline on every platform, only requiring Git access for synchronization.
 
 ## 7.5 Git Repository Deployment
 **Summary:** Git repositories form the integration and distribution boundary for configuration, content, and extensions.
@@ -125,13 +129,13 @@ Each branch is auditable; merges correspond to promotion events (e.g., staging â
 **Summary:** WhisperCMS supports three typical deployment topologies.
 
 ### Scenario A: Local-Only (Offline Mode)
-- Desktop Admin and Server both run on the same machine.
+- An admin client and the server run on the same machine (macOS, Windows, or Linux).
 - Useful for single-user or development setups.
 - Git repository is local; no network access required.
 - Agent tasks that need a model can complete offline only if the model endpoint is on the same machine.
 
 ### Scenario B: Distributed Site
-- Desktop Admin on local workstation.
+- Admin client on a workstation, tablet, or phone.
 - Server hosted remotely (e.g., VPS, container, or bare metal).
 - Both share a common Git remote.
 - Admin pushes commits; server pulls updates.
@@ -140,7 +144,7 @@ Each branch is auditable; merges correspond to promotion events (e.g., staging â
 - Multiple WhisperCMS servers (edge nodes) clone from the same Git repository.
 - Each instance serves identical content but operates independently.
 - Suitable for high-availability or CDN-style distribution.
-- SQLite databases remain local per instance; Git ensures eventual consistency.
+- Each instance keeps its own content index, built from Git; Git ensures eventual consistency.
 
 ## 7.7 Container and Cloud Deployment
 **Summary:** WhisperCMS Server can be containerized with minimal dependencies.
@@ -148,13 +152,13 @@ Each branch is auditable; merges correspond to promotion events (e.g., staging â
 ### Containerization
 - Container contents:
 	- Compiled server binary.
-	- Site directory mounted for the Git clone and SQLite.
+	- Site directory mounted for the Git clone and the embedded data stores.
 	- Mounted configuration for the local instance settings.
 - Extension modules are not built into the image. They arrive with the Git repository.
 
 ### Cloud Hosting
 - **Stateless container** model: each instance pulls Git updates and serves locally.
-- **Persistent storage**: use mounted volumes for Git repo and SQLite.
+- **Persistent storage**: use mounted volumes for the Git repo and data stores. The content index may be discarded; the operational store's volume must be backed up.
 - **Scaling**: horizontal scale-out with a shared Git remote ensures consistency.
 - **Monitoring**: expose tracing data and health checks over HTTP endpoints.
 
@@ -169,7 +173,8 @@ Each branch is auditable; merges correspond to promotion events (e.g., staging â
 
 ### Open Points
 These follow from hosting agents in the core and are not yet decided:
-- **Where agent tasks run.** Durable agent results are Git commits. Whether a server instance may create and push such commits, or whether agent tasks with durable results are limited to the desktop runtime, is undecided.
+- **Where agent tasks run.** Agent results are change proposals that become Git commits only after approval. Whether a server instance may run agent tasks and hold their proposals, or whether agent tasks are limited to admin clients, is undecided.
+- **Where the operational store lives.** Visitor submissions and server-side agent proposals arise on servers, while approval happens in local-first admin clients with no remote admin API. Where the authoritative operational store lives, and how proposals reach admin clients, is undecided.
 - **Multi-instance deployments.** Instances are operationally autonomous and are not coordinated. How agent tasks are prevented from running redundantly on several instances is undecided.
 
 ## 7.9 Security and Deployment Boundaries
@@ -181,13 +186,13 @@ These follow from hosting agents in the core and are not yet decided:
 | **Ingress Boundary** | All external HTTP requests validated by the ingress controller before routing. |
 | **Extension Boundary** | Plugins and themes run in WebAssembly sandboxes and cannot access system files or sockets. |
 | **Model Boundary** | Models are reached only through the model gateway, only by agent tasks, and never from the request path. |
-| **Desktop Boundary** | The admin UI is isolated from the backend and cannot invoke privileged operations directly. |
+| **Admin Client Boundary** | The admin UI is isolated from the backend and cannot invoke privileged operations directly. |
 | **Secret Boundary** | Credentials are restricted to specific service layers (never exposed to extensions). |
 
 ## 7.10 Summary
 **Summary:** WhisperCMSâ€™s deployment strategy emphasizes safety, determinism, and simplicity.
-- **Server:** Standalone Rust binary that hosts extensions in WebAssembly sandboxes.
-- **Desktop:** Local-first application managing Git-backed configuration.
+- **Server:** Standalone Rust binary for macOS, Windows, and Linux that hosts extensions in WebAssembly sandboxes.
+- **Admin Client:** Local-first application on desktop and mobile managing Git-backed content and configuration.
 - **Git:** Acts as the synchronization, audit, and distribution mechanism, including for extension modules.
 - **Optional Marketplace:** Distributed as a separate Git source.
 - **Optional Model Endpoint:** Used only by agent tasks.

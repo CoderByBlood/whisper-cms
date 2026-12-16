@@ -1,6 +1,6 @@
 # 05 Building Block View
 ## 5.1 Whitebox Overall System
-**Summary:** WhisperCMS is a modular, hexagonal content engine. A trusted core (kernel) hosts untrusted extensions inside WebAssembly sandboxes and interacts with them only through typed events, commands, and granted capabilities.
+**Summary:** WhisperCMS is a modular content engine built with Clean Architecture and hexagonal ports. A trusted core (kernel) hosts untrusted extensions inside WebAssembly sandboxes and interacts with them only through typed events, commands, and granted capabilities.
 
 ![WhisperCMS Context](../diagrams/structurizr-WhisperCMS-Context.svg)
 ![WhisperCMS Context Key](../diagrams/structurizr-WhisperCMS-Context-key.svg)
@@ -10,7 +10,7 @@ WhisperCMS delivers a secure, extensible architecture for content modeling, publ
 
 Extensions may be **agentic**: they may contain agents that work with AI models. The core hosts those agents, but no model interaction takes place inside the request/response cycle.
 
-Building blocks in this section are named by role. Technology selections are recorded in sections 04 and 09; the only technologies named here are Rust, Git, SQLite/LibSQL, and WebAssembly.
+Building blocks in this section are named by role. Technology selections are recorded in sections 04 and 09; the only technologies named here are Rust, Git, and WebAssembly. Data store engines are chosen per store and recorded in feature plans.
 
 ### **Structure**
 ```
@@ -27,11 +27,12 @@ WhisperCMS
 │    └── Policy and security
 ├── Delivery adapters                trusted
 │    ├── Server runtime              ingress controller and web server
-│    ├── Desktop admin runtime
+│    ├── Admin client runtime        desktop and mobile
 │    └── CLI
 ├── Infrastructure
 │    ├── Git                         system-of-record
-│    ├── SQLite/LibSQL               runtime cache
+│    ├── Content index               derived, rebuildable from Git
+│    ├── Operational store           authoritative, backed up
 │    └── Model endpoint              optional, external to the core
 └── Extensions                       untrusted WebAssembly modules
      ├── Plugins                     logic
@@ -47,16 +48,28 @@ WhisperCMS
 | **Extensions** | Untrusted plugins and themes, delivered as WebAssembly modules. An extension that declares agents is an agentic extension. |
 | **Event Bus** | Routes typed events and commands between trusted and untrusted code. |
 | **Server Runtime** | Web-facing delivery process (ingress controller and web server) that routes requests to theme handlers, serves content, and dispatches events to plugins. |
-| **Desktop Admin Runtime** | Local-first application used for configuration, extension management, and site publishing. |
+| **Admin Client Runtime** | Local-first native application on macOS, Windows, Linux, Android, iOS, and iPadOS, used for authoring, configuration, extension management, proposal review, and site publishing. |
 | **CLI Interface** | Command-line control surface for setup, migration, and maintenance operations. |
-| **Persistence Layer** | Dual data model: Git as system-of-record and SQLite/LibSQL for runtime transactions and indexing. |
+| **Persistence Layer** | Git as system-of-record for content and configuration; a derived content index for queries and search; an authoritative operational store for proposals, approvals, audit log, and operational settings. |
 | **Policy and Security** | Policy engine, secrets store, capability enforcement, and ingress validation. |
 | **Model Gateway** | Outbound port through which agents reach AI models. It is not available on the request path. |
 
-The core and its adapters are implemented in **Rust**. Extensions execute as **WebAssembly** modules inside the extension host.
+The core and its adapters are implemented in safe **Rust**. Extensions execute as **WebAssembly** modules inside the extension host.
+
+### Crate Structure
+The building blocks map onto concentric circles of crates. Source-code dependencies point inward only, and adapters never depend on each other.
+
+| Circle | Crates | Contains |
+| ------ | ------ | -------- |
+| **Domain** | `domain` | Entities, value objects, and domain rules. Pure; no I/O, async runtime, framework, or storage-engine crates. |
+| **Application** | `application` | Use cases and the ports they need, e.g. `ContentRepository`, `IndexStore`, `ProposalQueue`, `Clock`. |
+| **Adapters** | `adapter-git`, `adapter-index`, `adapter-ops`, `adapter-http`, `adapter-models`, … | One crate per external concern, each implementing application ports. |
+| **Binaries** | server, admin clients, CLI | Composition roots that choose and wire concrete adapters. |
+
+Request-path crates never depend on `adapter-models`.
 
 ## 5.2 Level 1: Core Structure and Boundaries
-**Summary:** The system core follows the hexagonal pattern, separating the domain from its adapters and infrastructure.
+**Summary:** The system core follows Clean Architecture with hexagonal ports, separating the domain from its adapters and infrastructure.
 
 ![WhisperCMS Containers](../diagrams/structurizr-WhisperCMS-Containers.svg)
 ![WhisperCMS Containers Key](../diagrams/structurizr-WhisperCMS-Containers-key.svg)
@@ -67,24 +80,25 @@ Defines core concepts:
 - **Workflow**: draft → revision → publish state machine.
 - **Policy**: authorization rules and capability definitions, including model access.
 - **Identity**: administrative, machine, and extension identities.
+- **Proposal**: a change submitted for validation and approval before it is applied.
 
 ### **Application Services**
 Implements:
 - Content modeling, revisioning, and validation.
 - Event dispatching and subscription management.
-- Transaction coordination between Git and SQLite.
+- Coordination between Git, the content index, and the operational store, with no cross-store transactions.
 - Extension hosting: lifecycle, capability enforcement, and scheduling of agent tasks.
 
 ### **Adapters**
 Provide integration with external actors:
 - **Plugins/Themes** → via the Event Bus, across the WebAssembly sandbox boundary.
-- **CLI/Desktop Admin** → via structured commands.
+- **CLI/Admin clients** → via structured commands.
 - **HTTP Server** → via web server routes behind the ingress controller.
 - **Models** → via the model gateway, for agent tasks only.
 
 ### **Infrastructure**
 Implements:
-- Local persistence (SQLite/LibSQL).
+- Embedded data stores (content index and operational store), each owned by one adapter crate.
 - Version control (Git).
 - The WebAssembly runtime that executes extension modules.
 - Telemetry, filesystem I/O, network access, and runtime configuration.
@@ -121,7 +135,8 @@ This overview is simplified: its "Host" is the core with its extension host, and
 | **Agent Runtime** | Schedules and supervises agent tasks outside the request path. |
 | **Template Engine** | Host service that renders precompiled theme templates with a context supplied by the theme. |
 | **Content Repository** | Git-based content store providing immutable commit history and rollback. |
-| **Local Database (SQLite/LibSQL)** | Caches structured content, metadata, and precomputed indexes. |
+| **Content Index** | Derived store holding structured content, metadata, and search indexes, rebuildable from Git. |
+| **Operational Store** | Authoritative store for proposals, approvals, audit log, and operational settings (its placement across runtimes is an open point, see 7.8). |
 | **Security & Policy Layer** | Policy engine and secrets store; enforces policy-based authorization and verifies access scope. |
 | **Model Gateway** | The only route from an agent to a model; not available on the request path. |
 | **Telemetry** | Tracing provides observability across layers. |
@@ -135,11 +150,11 @@ This overview is simplified: its "Host" is the core with its extension host, and
 
 No step in this flow performs or waits for a model interaction. Agent tasks run outside it (see 5.5).
 
-## 5.4 Level 3: Desktop Admin Runtime
-**Summary:** The desktop admin provides a local management interface whose user interface is separated from a trusted backend.
+## 5.4 Level 3: Admin Client Runtime
+**Summary:** The admin client provides a local management and authoring interface on desktop and mobile platforms, whose user interface is separated from a trusted backend.
 
-![WhisperCMS Desktop Admin Runtime](../diagrams/structurizr-WhisperCMS-Component-DesktopAdmin.svg)
-![WhisperCMS Desktop Admin Runtime Key](../diagrams/structurizr-WhisperCMS-Component-DesktopAdmin-key.svg)
+![WhisperCMS Admin Client Runtime](../diagrams/structurizr-WhisperCMS-Component-AdminClient.svg)
+![WhisperCMS Admin Client Runtime Key](../diagrams/structurizr-WhisperCMS-Component-AdminClient-key.svg)
 
 ### **Main Building Blocks**
 | Element | Description |
@@ -151,6 +166,7 @@ No step in this flow performs or waits for a model interaction. Agent tasks run 
 | **Local Persistence** | Manages local instance settings and local Git metadata. |
 | **Marketplace Client** | Queries extension metadata from the optional marketplace. |
 | **Admin Console** | Handles configuration flows for plugins, themes, and the core system, including review of the capabilities an extension requests. |
+| **Proposal Review** | Presents pending change proposals, including agent proposals with their traces, for human approval or rejection. |
 
 ### **Startup Flow**
 1. User opens WhisperCMS → system checks for existing local instance settings.
@@ -243,17 +259,19 @@ Extension code therefore runs in one of two contexts:
 | **Triggered by** | A request routed to the active theme and the events dispatched for it. | Events and commands outside the request path, such as content and system events. |
 | **Model interaction** | Never. | Permitted, only through the model gateway. |
 | **Timing** | Bounded, inside the request/response cycle. | Asynchronous, outside the request/response cycle. |
-| **Result** | Proposals and the response. | Typed commands, validated and applied by the core. |
+| **Result** | Response proposals and the response. | Change proposals, validated by the core and applied only after approval. |
 
 **Model-free request path.** This is an architectural invariant:
 - The model gateway is not available to request-path handlers. A model request made from the request path is denied.
-- The request path never waits for an agent task. It reads only content and metadata already present in the runtime cache.
+- The request path never waits for an agent task. It reads only content and metadata already present in the content index.
 - With no agentic extension installed, the agent runtime and model gateway impose near-zero overhead.
 
 **Agent results.**
-- An agent changes nothing directly. It issues typed commands through its granted capabilities, and the core validates each one against schema and policy before applying it.
+- Agents propose; the core decides; humans approve by default. An agent has no write access to content, configuration, data stores, or Git. Its only action that changes anything is submitting a **change proposal** to the core. (Change proposals are distinct from the response proposals plugins return during a request.)
+- The core validates each proposal against schema and policy and records it, with its author and reasoning, in the operational store.
+- By default every proposal requires human approval. Automatic approval is possible only through an explicit, narrowly scoped policy created by a human, and every automatically approved proposal is logged as such. Agents cannot approve proposals, change approval policy, or widen their own permissions.
 - Model output is untrusted data and is treated like any other extension output.
-- Durable results are recorded as Git commits attributed to the extension identity. Because the runtime cache is rebuilt from Git, a result that should be served must be recorded in Git first; it then reaches the request path through normal ingestion.
+- Approved changes to content or configuration are applied as Git commits attributed to the extension identity. Because the content index is rebuilt from Git, a result reaches the request path only through normal ingestion.
 - Agent-originated commits follow the same branch and promotion rules as any other change.
 
 **Models are optional.** No model is required to run WhisperCMS. Without one, agent tasks cannot complete, and delivery and administration work unchanged.
@@ -273,7 +291,7 @@ Each request produces a structured trace that records:
 
 In development mode, this trace can be returned through diagnostic headers (X-Theme-Trace, X-Proposals-Applied) or logged for interactive replay. A “dry-run” mode allows the host to evaluate Plugin logic without applying proposals, supporting extension testing and tuning.
 
-Each agent task produces its own trace: the trigger, the model interactions made, the commands issued, and the outcome.
+Each agent task produces its own trace: the trigger, the model interactions made, the change proposals submitted, and the outcome.
 
 ### Lifecycle and Isolation
 Extensions are loaded, validated, and registered at startup; activating a new or changed extension requires a restart. All request-scoped state is discarded when the request completes, guaranteeing no cross-request state leakage. Extensions cannot persist state except through capability-gated host interfaces.
@@ -288,23 +306,26 @@ Extension authors work against a clean, predictable interface:
 The design emphasizes power with predictability: developers can observe, compute, and propose freely within the sandbox, while WhisperCMS enforces deterministic and safe application of their work.
 
 ## 5.6 Persistence and Version Control Subsystem
-**Summary:** Persistence is dual-layered — Git for immutability and SQLite/LibSQL for local speed.
+**Summary:** Persistence is layered — Git for immutable content and configuration, plus embedded stores classified as derived or authoritative.
 
 ### **Main Elements**
 | Element | Description |
 | ------- | ----------- |
 | **Git Repository** | Stores site content, configuration, and history; forms the system-of-record. |
-| **SQLite/LibSQL Engine** | Provides fast local querying, indexing, and transaction validation. |
+| **Content Index** | Derived store for fast local querying, indexing, and search. Owned by `adapter-index`; a `rebuild-index` command recreates it from Git, and CI verifies that a rebuild matches the incrementally maintained index. |
+| **Operational Store** | Authoritative store for proposals, approvals, audit log, and operational settings. Owned by `adapter-ops`; uses forward-only migrations and crash-safe durability; backed up with tested restores. |
 | **Sync Engine** | Promotes validated local commits to Git. |
 | **Schema Mapper** | Ensures deterministic serialization of content and metadata. |
 
-**Data Flow**
-1. Author modifies content locally → SQLite transaction created.
-2. Transaction validated and serialized to Git.
-3. Commit pushed to remote repository.
-4. Server or desktop consumes latest Git state at startup.
+Each store is reached only through ports, its engine never leaks into inner crates, and there are no cross-store queries or transactions. Engines are chosen per store, and each new store or engine change is recorded in the plan of the feature that introduces it.
 
-Changes produced by agents enter through the same flow: the core validates them and records them as Git commits before they can be served.
+**Data Flow**
+1. Author modifies content in an admin client; the change is validated against its schema.
+2. The validated change is serialized and committed to Git.
+3. Commit pushed to remote repository.
+4. Server or admin client consumes the latest Git state and updates its content index.
+
+Changes produced by agents enter as change proposals: the core validates them, records them in the operational store, and — after approval — commits them to Git before they can be served.
 
 ## 5.7 Security and Policy Subsystem
 **Summary:** Security spans all layers — policy enforcement, secret isolation, and sandboxing.
@@ -325,7 +346,7 @@ Changes produced by agents enter through the same flow: the core validates them 
 | --------- | ----------- |
 | **Command Interface** | Command definition and parsing for setup and maintenance tasks. |
 | **Git Operations** | Clone, pull, commit, and sync actions. |
-| **Content Scanner** | Parses raw files into structured data for SQLite population. |
+| **Content Scanner** | Parses raw files into structured data for the content index; `rebuild-index` recreates the index from Git. |
 | **Plugin/Theme Manager** | Installs, upgrades, and validates extensions. |
 | **Server Control** | Starts and stops web and ingress services. |
 
@@ -334,9 +355,9 @@ Changes produced by agents enter through the same flow: the core validates them 
 
 - **Core Layer**: Domain logic, application services, and the extension host.
 - **Server Layer**: Ingress, routing, and web delivery.
-- **Desktop Layer**: Local-first admin control and Git synchronization.
+- **Admin Client Layer**: Local-first administration and authoring on desktop and mobile, with Git synchronization.
 - **Extension Layer**: Plugins and themes isolated in WebAssembly sandboxes, some of them agentic.
-- **Persistence Layer**: Git + SQLite ensuring traceability and speed.
+- **Persistence Layer**: Git plus classified embedded stores ensuring traceability and speed.
 - **Security Layer**: Policy engine, secrets management, sandbox enforcement, and the model gateway.
 
 **Result:**

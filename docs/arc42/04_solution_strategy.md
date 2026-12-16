@@ -1,16 +1,17 @@
 # 04 Solution Strategy
 ## 4.1 Architectural Pattern and Core Philosophy
-**Summary:** WhisperCMS applies a strict hexagonal (ports and adapters) architecture to isolate domain logic from delivery and infrastructure.
+**Summary:** WhisperCMS applies Clean Architecture — one crate per concentric circle, with hexagonal ports at the boundaries — to isolate domain logic from delivery and infrastructure.
 
 WhisperCMS is architected as a **content engine**, not a framework.
-Its hexagonal structure separates:
-- **Domain Entities** and **Application Use Cases** (the core logic),
-- **Interfaces and Adapters** (HTTP, CLI, desktop UI),
-- **Infrastructure and Frameworks** (Git, SQLite, OS, and network).
+Its workspace is layered as concentric circles, each a crate or group of crates, with source-code dependencies pointing inward only:
+- **`domain`** — entities, value objects, and domain rules; pure, with no I/O, async runtime, framework, or storage-engine crates.
+- **`application`** — use cases, plus the ports (traits) they need from the outside world, such as `ContentRepository`, `IndexStore`, `ProposalQueue`, and `Clock`.
+- **Adapters** — one crate per external concern (for example `adapter-git`, `adapter-index`, `adapter-ops`, `adapter-http`, `adapter-models`), each implementing ports from `application`. Adapters never depend on each other.
+- **Binaries** — composition roots, the only place where concrete adapters are chosen and wired together (server, admin clients, CLI).
 
 This separation enables:
 - Containment of untrusted extension code (plugins and themes),
-- Parallel evolution of delivery platforms (server, desktop, CLI),
+- Parallel evolution of delivery platforms (server, admin clients, CLI),
 - Infrastructure independence — replacing databases or web frameworks without core changes.
 
 The guiding philosophy: *extensibility without risk, and power without compromise.*
@@ -22,17 +23,21 @@ The guiding philosophy: *extensibility without risk, and power without compromis
    - Extensions run in sandboxed contexts (WebAssembly).
    - Git commits form immutable audit trails.
    - No global mutable state or dynamic code injection.
+   - Safe Rust only: `unsafe` is forbidden except where no safe alternative exists.
 
 2. **Performance:** Responsiveness is achieved through zero-cost abstractions.
    - Rust’s ownership model and predictable memory layout guarantee low overhead.
-   - SQLite/LibSQL provides local transactional performance; Git remains the canonical record.
+   - Embedded data stores — a derived content index and an authoritative operational store — provide fast local reads and operational state; Git remains the canonical record for content and configuration.
+   - Ports are consumed through static dispatch (generics), resolved at compile time.
    - Async I/O and streaming transformations prevent latency amplification.
 
 3. **User Experience (UX):** Predictable, local-first workflows.
-   - The desktop admin console mirrors WordPress familiarity without hidden coupling.
+   - Native admin clients on macOS, Windows, Linux, Android, iOS, and iPadOS mirror WordPress familiarity without hidden coupling.
    - Workflows: configure → edit → preview → publish — no implicit network dependencies.
 
 4. **Developer Experience (DX):** Explicit, typed APIs with safe extension points.
+   - Proven crates over hand-written infrastructure.
+   - Tests verify contracts (public traits and signatures), so implementations can be refactored freely.
 
 > **Cross-cutting rule:** Zero-Cost Abstractions — no generalization or layer is accepted if it adds runtime, memory, or security cost beyond a direct implementation.
 
@@ -44,21 +49,36 @@ WhisperCMS is implemented in **Rust** because it uniquely aligns with the system
 
 Languages traditionally used in CMS ecosystems were explicitly evaluated and rejected because they could not meet WhisperCMS’s priorities under the Zero-Cost Abstraction constraint. **PHP**, while historically dominant in CMSs like WordPress, was excluded due to its weak type system, runtime error handling, and reliance on mutable global state, all of which violate the safety-first mandate and prevent strict sandboxing. **Python** was dismissed because its interpreter and garbage collector impose unavoidable runtime overhead and nondeterministic pauses, undermining predictable budgets and low-latency guarantees, even though it excels at developer ergonomics. **Java** was rejected despite its mature ecosystem because the JVM adds unavoidable runtime cost, garbage collection latencies, and deployment complexity; its object-oriented model encourages inheritance hierarchies that run counter to WhisperCMS’s preference for lightweight functional and actor-oriented designs. **Go** was considered more seriously, but ultimately fell short: while it delivers simplicity and strong concurrency primitives, its garbage collector and lack of generics until recently made it impossible to guarantee zero-cost abstractions and fine-grained resource budget enforcement. In contrast, **Rust uniquely offers memory safety without garbage collection, predictable performance without hidden runtime costs, and compile-time enforcement of invariants that align perfectly with WhisperCMS’s safety and sandboxing requirements**.
 
+### How Rust Is Used
+WhisperCMS uses a deliberate subset of Rust so that the language's guarantees hold everywhere:
+- **Safe Rust:** `unsafe` code opts out of the guarantees that motivated the choice of Rust. It is forbidden in every crate except those on a reviewed allowlist, and never permitted in `domain` or `application`.
+- **Functional style:** domain and application logic are pure functions over immutable data ("functional core, imperative shell"); side effects live in adapters. Types make illegal states unrepresentable, and functions are total — failure is a `Result`, never a panic.
+- **Static dispatch:** ports are consumed through generics resolved at compile time; `dyn` is reserved for cases where static dispatch is impossible, such as extension instances loaded at runtime.
+- **Proven crates:** infrastructure (serialization, HTTP, async runtime, storage engines, Git access, parsing, logging) comes from de-facto standard or well-maintained crates rather than being rewritten.
+
 ## Git: Distributed Version Control
 WhisperCMS uses Git as its canonical source of truth for all configuration, content, and versioned state. Every site instance is backed by a dedicated Git repository that serves as the synchronization and audit boundary between administrators, extensions, and runtime components. Within this context, Git provides immutable version history, branch-based isolation (e.g., main for production, staging for pre-production review, preview for draft changes), and a uniform transport for configuration changes.
 
 The system leverages Git not merely as a developer tool but as a distributed content ledger: each commit represents a deterministic snapshot of the system’s state, ensuring traceability, reversibility, and verifiability across environments. Git therefore defines the outer boundary of the system’s persistence domain—no data mutation is considered durable until it is persisted to and verifiably recorded in the corresponding Git branch.
 
-## SQLite & LibSQL: Local Performant Persistence
-WhisperCMS employs SQLite (or its network-capable variant LibSQL) as the local execution store for fast, isolated, and transactional state management. SQLite/LibSQL provides a zero-configuration, file-backed database engine that aligns with WhisperCMS’s emphasis on simplicity, performance, and determinism. It is not used as a system-wide database service, but rather as a scoped persistence layer whose lifecycle is tied to the corresponding site or process.
+## Embedded Data Stores: Local Performant Persistence
+Alongside Git, WhisperCMS keeps embedded data stores — never a separately operated database service. Every store is classified as exactly one of:
+- **Derived:** fully rebuildable from the Git repository; a disposable cache that is never backed up. The **content index**, used for site indexing, queries, and search, is derived, and a `rebuild-index` command recreates it from Git.
+- **Authoritative:** holds data that cannot be rebuilt from Git and is therefore backed up, with tested restores. The **operational store** holds proposals, approvals, the audit log, and operational settings.
 
-Git remains the system-of-record, while SQLite/LibSQL acts as the runtime cache and query engine that enables efficient reads, content indexing, and transactional validation before promotion to Git. This dual-layer approach ensures local responsiveness and global consistency without introducing external dependencies or operational complexity.
+Each store is owned by one adapter crate and reached only through ports, so the storage engine never leaks into the domain. Engines are chosen per store, in the plan of the feature that introduces it, according to the store's access pattern — for example, a full-text search engine for the content index and an embedded transactional engine for the operational store. Data derivable from Git is never the source of truth in an authoritative store.
+
+## Platform Strategy
+- **Server (the live CMS):** macOS, Windows, and Linux.
+- **Administration and authoring:** macOS, Windows, Linux, Android, iOS, and iPadOS, all with the same local-first workflow.
+
+`domain` and `application` are platform-independent and compile for every target; platform-specific code lives only in adapters and binaries. Each component respects the execution rules of its platform — on iOS and iPadOS, which prohibit JIT compilation, the extension sandbox in the admin client runs without a JIT.
 
 ## 4.4 Runtime Architecture and Interaction Strategy
-**Summary:** Both server and desktop runtimes follow deterministic startup flows and strictly mediated communication paths.
+**Summary:** Both server and admin client runtimes follow deterministic startup flows and strictly mediated communication paths.
 
 ### **Server Runtime**
-1. Clone or scan Git repository → populate SQLite cache.
+1. Clone or scan Git repository → update the content index.
 2. Load configuration.
 3. Register plugins and themes.
 4. Mount web routes to theme handlers.
@@ -67,12 +87,12 @@ Git remains the system-of-record, while SQLite/LibSQL acts as the runtime cache 
 
 **Key property:** Plugins and themes interact only via the event bus — no direct access to core or filesystem.
 
-### **Desktop Runtime**
+### **Admin Client Runtime**
 1. Initialize or connect to a local Git repo.
 2. Load or prompt for configuration.
 3. Present administrative console.
 
-The desktop app is **local-first** and offline-capable; Git provides synchronization and audit history.
+Admin clients are **local-first** and offline-capable on every supported platform; Git provides synchronization and audit history.
 
 ## 4.5 Extensibility Strategy
 **Summary:** Plugins and themes extend functionality within hard safety boundaries using event-driven contracts.
@@ -87,14 +107,14 @@ Boundaries are strictly enforced:
 - Extensions communicate only via structured events and declared capabilities.
 
 ## 4.6 Data and Persistence Strategy
-**Summary:** Git is the version controlled system-of-record; SQLite/LibSQL provides fast local transactional persistence.
+**Summary:** Git is the version-controlled system-of-record for content and configuration; classified embedded stores provide fast local reads and operational state.
 
 - **Git:** Canonical source for configuration, content, and extension state.
   - Branches represent environments (e.g., `main`, `staging`, `preview`).
   - Commits provide traceability, rollback, and verification.
-- **SQLite/LibSQL:** Runtime cache and local query engine.
-  - Enables high-speed reads and transactions.
-- **Dual-layer design:** Combines Git’s auditability with SQLite’s responsiveness — ensuring both global consistency and local determinism.
+- **Content index (derived):** Local query and search engine, rebuildable from Git at any time.
+- **Operational store (authoritative):** Proposals, approvals, audit log, and operational settings; backed up and restore-tested.
+- **Layered design:** Combines Git’s auditability with fast local stores — ensuring both global consistency and local determinism.
 
 ## 4.7 Security and Policy Strategy
 **Summary:** Safety is enforced architecturally through sandboxing, policy engines, and cryptographic integrity.
@@ -108,20 +128,21 @@ Boundaries are strictly enforced:
 ## 4.8 Evolution and Sustainability Strategy
 **Summary:** Domain and infrastructure are decoupled to allow future evolution without violating safety or performance.
 
-Because of the hexagonal pattern:
+Because of the layered crate structure:
 - Domain logic remains independent of transport, storage, or UI layers.
-- Components can evolve individually (e.g., replacing SQLite with a distributed backend).
-- New delivery channels (headless API, mobile admin) can be added as adapters.
-- Strong typing and static analysis ensure long-term maintainability.
+- Components can evolve individually (e.g., replacing a data store's engine behind its port).
+- New delivery channels (e.g., a headless API) can be added as adapters.
+- Strong typing, static analysis, and contract tests covering 100 % of the code ensure long-term maintainability.
 
 Rust’s stable ecosystem and compile-time guarantees provide sustainability for years to come.
 
 ## 4.9 Summary
 WhisperCMS’s solution strategy integrates:
-- A **hexagonal architecture** with strong isolation boundaries.
+- A **Clean Architecture** of crates with hexagonal ports and strong isolation boundaries.
 - A **priority hierarchy**: Safety → Performance → UX → DX.
 - A **zero-cost abstraction** rule across all components.
-- **Git-based immutability** and **Rust-based determinism**.
+- **Git-based immutability** and **safe, functional Rust** for determinism.
+- **Cross-platform reach:** server on three desktop OSes, administration on six desktop and mobile OSes.
 - **Sandboxed, event-driven extensions** for controlled extensibility.
 - Deterministic flows and policies ensuring both trust and speed.
 
