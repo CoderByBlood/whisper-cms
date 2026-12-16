@@ -22,7 +22,7 @@ script = [
     "mv -f ${PLANTUML_INTERMEDIATE}/workspace.json docs/workspace.json",
 
     "echo '🔹 Generating UML Sequence Diagrams from Dynamic Views...'",
-    "python scripts/generate-sequence-diagrams.py docs/workspace.json ${PLANTUML_INTERMEDIATE}",
+    "python3 scripts/generate-sequence-diagrams.py docs/workspace.json ${PLANTUML_INTERMEDIATE}",
 
     "echo '🔹 Copying runtime flow diagrams (docs/flows) to the intermediate folder...'",
     "if ls docs/flows/*.puml >/dev/null 2>&1; then cp docs/flows/*.puml docs/flows/*.iuml ${PLANTUML_INTERMEDIATE}; else echo '   (none found, skipping)'; fi",

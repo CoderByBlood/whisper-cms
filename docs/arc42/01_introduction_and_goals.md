@@ -15,7 +15,7 @@ WhisperCMS exists to address these challenges head-on:
 5. Extensible but contained: Instead of bloating the core with every possible feature, WhisperCMS pushes functionality into plugins and themes, but with strong contracts: safety boundaries, validated markup, and supervised lifecycles.
 
 ## Audience & Scope
-WhisperCMS is designed for individuals and organizations who currently rely on WordPress but want a safer and faster option. It is built for technically oriented users — developers or teams comfortable managing hosting, extensions, and deployment. It is not a turnkey builder like Weebly or Squarespace; it is a content engine for those who need control, extensibility, and long-term resilience.
+WhisperCMS is designed for individuals and organizations who currently rely on WordPress but want a safer and faster option. It is operated by technically oriented people — developers or teams comfortable managing hosting, extensions, and deployment — while authoring and everyday administration stay clear and predictable for non-technical users. It is not a turnkey builder like Weebly or Squarespace; it is a content engine for those who need control, extensibility, and long-term resilience.
 
 ## Value Proposition & Mission
 The current CMS landscape forces a tradeoff:

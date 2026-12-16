@@ -24,6 +24,10 @@ every feature starts as a specification, becomes a plan, then tasks, then code.
 
 ## Workflow
 
+Features are built in the order listed in [`docs/features.md`](docs/features.md). For each one:
+
+0. Create the feature branch from an up-to-date `main` (`git switch -c NNN-short-name`).
+   `/speckit-specify` does not create branches in this repository.
 1. `/speckit-specify <feature description>` — write the specification (what and why).
 2. `/speckit-clarify` *(optional)* — resolve ambiguities in the spec.
 3. `/speckit-plan` — produce the technical plan, including the constitution check.
@@ -34,6 +38,10 @@ every feature starts as a specification, becomes a plan, then tasks, then code.
 
 Amend project principles with `/speckit-constitution`, and update the matching `docs/arc42/`
 section in the same change.
+
+The plan, spec, and tasks templates are customized in `.specify/templates/overrides/`. Overrides
+replace the core templates completely, so after upgrading Spec Kit, compare them with the new core
+templates in `.specify/templates/` and carry over any upstream improvements.
 
 ## Generating architecture diagrams
 

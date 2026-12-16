@@ -128,7 +128,7 @@
 - **Platforms**: [Server (macOS, Windows, Linux) | Administration and authoring (macOS, Windows, Linux, Android, iOS, iPadOS) | both]
 - **Core or extension**: [Core primitive | Delivered as an extension] — confirm the feature is not on the out-of-core-scope list, or justify why the core must provide it
 - **Offline behavior**: [How the feature behaves without a network (administration must work offline except for sync)]
-- **Agents and models**: [N/A | how agent output reaches the site through proposals and human approval; confirm no model is needed to serve requests]
+- **Extensions, agents, and models**: [N/A | which change proposals extensions or agents submit and which approval policies decide them; confirm no model is needed to serve requests]
 - **Quality targets affected**: [e.g. request latency, startup time, offline admin, or none]
 
 ## Assumptions

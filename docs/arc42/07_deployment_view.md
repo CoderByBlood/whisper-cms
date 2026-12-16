@@ -7,10 +7,10 @@ The system consists of two primary deployable artifacts:
 1. **WhisperCMS Server** – hosts content delivery, extension execution, and public site rendering on macOS, Windows, and Linux.
 2. **WhisperCMS Admin Client** – provides a native, local-first, offline-capable administration and authoring environment on macOS, Windows, Linux, Android, iOS, and iPadOS.
 
-These two components communicate only through **Git repositories**, not through direct API calls.
+These two components communicate only through **Git repositories**, not through direct API calls — including change-proposal review, which travels on a dedicated review branch.
 Git serves as the **synchronization and audit boundary**, ensuring all configuration and content are versioned and verified.
 
-Extensions are not deployed as separate processes or services. They are WebAssembly modules that arrive with the Git repository and run inside the sandboxes of the runtime that hosts them.
+Extensions are not deployed as separate processes or services. They are signed WebAssembly modules that arrive with the Git repository and run inside the sandboxes of the runtime that hosts them.
 
 A **model endpoint** is an optional external dependency. It is used only by agent tasks and never by the request/response cycle.
 
@@ -25,12 +25,13 @@ Git acts as the **delivery and control channel** between admin and server, repla
 ### External Dependencies
 | Dependency | Required | Used By | Purpose |
 | ---------- | -------- | ------- | ------- |
-| **Git remote** | For synchronization between machines. | Server, Admin Client | Carries content, configuration, and extensions. |
+| **Git remote** | For synchronization between machines. | Server, Admin Client | Carries content, configuration, extensions, and the review branch. |
 | **Extension marketplace** | No. | Admin Client | Extension discovery. |
 | **Model endpoint** | No. | Agent tasks | Model interaction for agentic extensions. |
+| **Extension-chosen services** | No. | Extensions with a granted outbound network capability | Services such as email delivery or media storage and delivery, provided by extensions. |
 
 ## 7.3 WhisperCMS Server Deployment
-**Summary:** The server is a standalone Rust binary that runs the ingress controller, the web server, and the core with its extension host, connected to Git and its embedded data stores.
+**Summary:** The server is a standalone Rust binary that runs the ingress controller, the web server, the core, and its runtime adapters (extension host, template engine, agent runtime), connected to Git and its embedded data stores.
 
 ![WhisperCMS Server Deployment](../diagrams/structurizr-WhisperCMS-Deployment-Server.svg)
 ![WhisperCMS Server Deployment Key](../diagrams/structurizr-WhisperCMS-Deployment-Server-key.svg)
@@ -42,8 +43,9 @@ Git acts as the **delivery and control channel** between admin and server, repla
 | **Ingress Controller** | Edge layer for request validation and forwarding. |
 | **Web Server** | Hosts routes mapped to active Theme handlers. |
 | **Content Index** | Derived embedded store for indexing, queries, and search; rebuildable from Git. |
-| **Operational Store** | Authoritative embedded store for proposals, approvals, audit log, and operational settings, where the server hosts one (see 7.8). |
-| **Local Storage** | For the Git clone, content, templates, and media. |
+| **Operational Store** | Authoritative embedded store, held by each server, for change proposals, decisions, the audit log, visitor personal data, and operational settings. |
+| **Extension Data Store** | Authoritative embedded store for host-provided per-extension data. |
+| **Local Storage** | For the Git clone, content, and templates. Media is stored and delivered by media provider extensions. |
 | **Extension Sandboxes** | WebAssembly sandboxes, hosted by the server process, that run plugin and theme modules. |
 | **Agent Runtime and Model Gateway** | Host agent tasks and mediate model access; idle when no agentic extension is installed. |
 | **Policy Engine** | Enforces runtime authorization rules. |
@@ -54,21 +56,25 @@ Git acts as the **delivery and control channel** between admin and server, repla
 - **Operating system:** macOS, Windows, or Linux.
 - **Networking:**
   - Inbound HTTP/HTTPS on configurable ports.
-  - Outbound access to remote Git repositories.
+  - Outbound access to remote Git repositories, including pushes to the review branch.
   - Outbound access to a model endpoint, only where agent tasks with a granted model capability run.
+  - Outbound access for extensions only through the capability-gated outbound network service.
 - **Persistence:**
   - Git repository cloned to local storage.
   - Content index on local storage. It is derived: never backed up, and rebuildable from the Git repository at any time.
-  - Operational store on local storage, where present. It is authoritative: backed up, with tested restores.
+  - Operational store and extension data store on local storage. They are authoritative: backed up, with tested restores.
 - **Configuration:** local instance settings identify the repository and the site directory.
 
 ### Lifecycle
-1. Clone or update Git repository on start.
+1. Clone or update Git repository on start, and verify commit signers.
 2. Update the content index from repository content.
-3. Validate, load, and sandbox plugins/themes.
+3. Verify signatures, then validate, load, and sandbox plugins/themes.
 4. Start the ingress controller and web server.
 5. Serve requests and dispatch events.
-6. Periodically pull Git updates for content sync.
+6. Pull Git updates and verify their signers. Content-only commits are re-ingested by the running instance; commits that change configuration, extensions, or policies are applied by starting a new instance and switching traffic to it once it is ready (blue-green). Unauthorized commits are refused and reported.
+7. Push change proposals that require human approval to the review branch, and pull administrators' decisions from it.
+
+Blue-green updates briefly run two instances side by side, so a host needs spare capacity for a second instance (R-19).
 
 ## 7.4 WhisperCMS Admin Client Deployment
 **Summary:** The admin client is a native application for desktop and mobile platforms whose user interface is separated from a trusted Rust backend.
@@ -76,7 +82,7 @@ Git acts as the **delivery and control channel** between admin and server, repla
 ![WhisperCMS Admin Client Deployment](../diagrams/structurizr-WhisperCMS-Deployment-AdminClient.svg)
 ![WhisperCMS Admin Client Deployment Key](../diagrams/structurizr-WhisperCMS-Deployment-AdminClient-key.svg)
 
-The diagram shows desktop and mobile admin devices and no model endpoint. Whether admin clients run agent tasks is an open point (see 7.8).
+The diagram shows desktop and mobile admin devices and no model endpoint. Whether admin clients run agent tasks is an open point (see 7.8). Admin clients hold no operational store; they review change proposals through the review branch.
 
 ### Deployment Characteristics
 | Aspect | Description |
@@ -84,8 +90,8 @@ The diagram shows desktop and mobile admin devices and no model endpoint. Whethe
 | **Platform** | macOS, Windows, Linux, Android, iOS, iPadOS. |
 | **Distribution** | Installable application for each platform: installers on desktop, app stores on mobile. |
 | **Backend** | Rust backend containing the core; executes all privileged operations. `domain` and `application` are identical on every platform; platform differences live in adapters. |
-| **Extension Sandbox** | WebAssembly sandbox for previews and extension configuration. On iOS and iPadOS, which prohibit JIT compilation, it runs without a JIT. |
-| **Frontend** | Admin UI that reaches the backend only through the UI-to-backend bridge. |
+| **Extension Sandbox** | WebAssembly sandbox for previews and extension configuration. On iOS and iPadOS, which prohibit JIT compilation, it runs without a JIT. It may reload when the administrator changes extensions or configuration. |
+| **Frontend** | Admin UI that reaches the backend only through the UI-to-backend bridge. Meets WCAG 2.2 AA; localizable, including right-to-left layouts. |
 | **Storage** | Local Git repositories on the user's machine. |
 | **Connectivity** | Outbound access to remote Git repositories and, if enabled, the marketplace; no open network ports. |
 | **Security Model** | The UI is isolated from file I/O; all privileged actions are routed through the backend. |
@@ -110,11 +116,11 @@ The admin client operates fully offline on every platform, only requiring Git ac
 ### Repository Roles
 | Repository | Purpose |
 | ---------- | ------- |
-| **Content Repository** | Stores site data, configurations, and user-generated content. |
+| **Content Repository** | Stores site data, configurations, and approved user-generated content (without visitor personal data). |
 | **Extension Repository** | Contains extension packages: manifests, WebAssembly modules, and theme templates and assets. |
 | **Remote System-of-Record** | Centralized Git origin used for production deployment. |
 
-Because Git is the only channel between admin and server, an extension module reaches a server through Git. The modules a server runs are therefore determined by the commit it has checked out.
+Because Git is the only channel between admin and server, an extension module reaches a server through Git. The modules a server runs are therefore determined by the commit it has checked out, and a server checks out only commits whose signers it has verified.
 
 ### Example Branch Structure
 | Branch | Purpose |
@@ -122,8 +128,9 @@ Because Git is the only channel between admin and server, an extension module re
 | **main** | Live production state. |
 | **staging** | Pre-production review before promotion to main. |
 | **preview** | Temporary branch for draft changes. |
+| **review** | Pending change proposals and their decisions; exchanged between servers and admin clients and never served. |
 
-Each branch is auditable; merges correspond to promotion events (e.g., staging → production).
+Each branch is auditable; merges correspond to promotion events (e.g., staging → production). Editorial workflow — drafting, review, and publication — follows this branch promotion rather than core content states.
 
 ## 7.6 Deployment Scenarios
 **Summary:** WhisperCMS supports three typical deployment topologies.
@@ -138,13 +145,14 @@ Each branch is auditable; merges correspond to promotion events (e.g., staging �
 - Admin client on a workstation, tablet, or phone.
 - Server hosted remotely (e.g., VPS, container, or bare metal).
 - Both share a common Git remote.
-- Admin pushes commits; server pulls updates.
+- Admin pushes commits; server pulls updates, and both exchange change-proposal review through the review branch.
 
 ### Scenario C: Multi-Instance Deployment
 - Multiple WhisperCMS servers (edge nodes) clone from the same Git repository.
 - Each instance serves identical content but operates independently.
 - Suitable for high-availability or CDN-style distribution.
-- Each instance keeps its own content index, built from Git; Git ensures eventual consistency.
+- Each instance keeps its own content index, built from Git; Git ensures eventual consistency of content and configuration.
+- One **primary instance** per site owns the operational store and the extension data store and is their only writer. Other instances forward change proposals and visitor submissions to it and read a replica of the data they need to render, such as commenters' display details. Scheduled events and agent tasks run only on the primary, so they never run twice (AD-033).
 
 ## 7.7 Container and Cloud Deployment
 **Summary:** WhisperCMS Server can be containerized with minimal dependencies.
@@ -157,34 +165,39 @@ Each branch is auditable; merges correspond to promotion events (e.g., staging �
 - Extension modules are not built into the image. They arrive with the Git repository.
 
 ### Cloud Hosting
-- **Stateless container** model: each instance pulls Git updates and serves locally.
-- **Persistent storage**: use mounted volumes for the Git repo and data stores. The content index may be discarded; the operational store's volume must be backed up.
-- **Scaling**: horizontal scale-out with a shared Git remote ensures consistency.
+- **Container** model: each instance pulls Git updates and serves locally; configuration changes roll out by starting a new container on the new commit and switching traffic to it (blue-green).
+- **Persistent storage**: use mounted volumes for the Git repo and data stores. The content index may be discarded; the volumes of the operational store and extension data store must be backed up.
+- **Scaling**: horizontal scale-out with a shared Git remote keeps content and configuration consistent; one primary instance per site owns the authoritative stores (AD-033). A blue-green swap hands store ownership to the new instance once it is ready.
 - **Monitoring**: expose tracing data and health checks over HTTP endpoints.
 
 ## 7.8 Agent and Model Deployment
 **Summary:** Agents are deployed as part of their extensions. Models are external and optional.
 
 - **Agents:** an agent is part of its extension's WebAssembly module. Deploying an agentic extension is no different from deploying any other extension.
-- **Agent runtime:** part of the core, so it is present in every runtime that hosts extensions. On a server it runs outside the request/response cycle.
-- **Model endpoint:** external to the core, reached only through the model gateway. It may be on the same machine or a remote service.
+- **Agent runtime:** a runtime adapter, present in every runtime that hosts agentic extensions. On a server it runs outside the request/response cycle.
+- **Model endpoint:** external, reached only through the model gateway (`adapter-models`). It may be on the same machine or a remote service.
+- **Agent results:** change proposals decided by the policy engine of the server that runs the task; those that require human approval reach administrators through the review branch.
 - **Credentials:** held by the secrets store of the runtime that executes the agent task; never exposed to extensions.
 - **Unavailability:** if the model endpoint cannot be reached, agent tasks do not complete. Content delivery and administration are unaffected.
 
+### Resolved: Operational Store Placement
+Each server holds its own authoritative operational store, backed up. Pending change proposals, without visitor personal data, are pushed by the server to the review branch, which is never served; admin clients pull it, administrators approve or reject by committing their decisions to that branch, and the server applies approved change proposals and records every decision in its audit log. There is no remote admin API (AD-028).
+
+### Resolved: Multi-Instance Deployments
+One primary instance per site owns the authoritative stores and is their only writer; other instances forward change proposals and visitor submissions to it and read a replica of what they need to render. Scheduled events and agent tasks on servers run only on the primary (AD-033).
+
 ### Open Points
-These follow from hosting agents in the core and are not yet decided:
-- **Where agent tasks run.** Agent results are change proposals that become Git commits only after approval. Whether a server instance may run agent tasks and hold their proposals, or whether agent tasks are limited to admin clients, is undecided.
-- **Where the operational store lives.** Visitor submissions and server-side agent proposals arise on servers, while approval happens in local-first admin clients with no remote admin API. Where the authoritative operational store lives, and how proposals reach admin clients, is undecided.
-- **Multi-instance deployments.** Instances are operationally autonomous and are not coordinated. How agent tasks are prevented from running redundantly on several instances is undecided.
+This follows from hosting agents and is not yet decided:
+- **Where agent tasks run.** Agent results are change proposals that become Git commits only after they are approved. Whether agent tasks may also run in admin clients, or are limited to servers, is undecided.
 
 ## 7.9 Security and Deployment Boundaries
 **Summary:** Deployment boundaries reinforce WhisperCMS’s architectural safety priorities.
 
 | Boundary | Description |
 | -------- | ----------- |
-| **Git Boundary** | The only synchronization channel between admin and server. No RPC or REST APIs. |
+| **Git Boundary** | The only synchronization channel between admin and server, including change-proposal review on the review branch. No RPC or REST APIs. A server serves only commits whose signers it has verified. |
 | **Ingress Boundary** | All external HTTP requests validated by the ingress controller before routing. |
-| **Extension Boundary** | Plugins and themes run in WebAssembly sandboxes and cannot access system files or sockets. |
+| **Extension Boundary** | Plugins and themes are signed, run in WebAssembly sandboxes, and cannot access system files or sockets; outbound network access goes only through the capability-gated host service. |
 | **Model Boundary** | Models are reached only through the model gateway, only by agent tasks, and never from the request path. |
 | **Admin Client Boundary** | The admin UI is isolated from the backend and cannot invoke privileged operations directly. |
 | **Secret Boundary** | Credentials are restricted to specific service layers (never exposed to extensions). |
@@ -193,10 +206,10 @@ These follow from hosting agents in the core and are not yet decided:
 **Summary:** WhisperCMS’s deployment strategy emphasizes safety, determinism, and simplicity.
 - **Server:** Standalone Rust binary for macOS, Windows, and Linux that hosts extensions in WebAssembly sandboxes.
 - **Admin Client:** Local-first application on desktop and mobile managing Git-backed content and configuration.
-- **Git:** Acts as the synchronization, audit, and distribution mechanism, including for extension modules.
+- **Git:** Acts as the synchronization, audit, and distribution mechanism, including for extension modules and change-proposal review.
 - **Optional Marketplace:** Distributed as a separate Git source.
 - **Optional Model Endpoint:** Used only by agent tasks.
-- **Deployment Model:** Scales horizontally with immutable version control as truth.
+- **Deployment Model:** Scales horizontally with immutable version control as truth; configuration changes roll out by blue-green swap.
 
 **Result:**
 A reproducible and decentralized deployment model in which neither extensions nor models add a deployed service to the request path.

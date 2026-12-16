@@ -19,6 +19,7 @@ Quality
 │    ├── Agent and Model Containment
 │    ├── Data Integrity
 │    ├── Policy Enforcement
+│    ├── Privacy
 │    └── Auditability
 ├── Performance
 │    ├── Startup Time
@@ -30,6 +31,8 @@ Quality
 │    ├── Predictable Workflows
 │    ├── Responsiveness
 │    ├── Error Transparency
+│    ├── Accessibility
+│    ├── Admin Localization
 │    └── Local-First Operation
 ├── Developer Experience
 ├── Extensibility
@@ -44,10 +47,13 @@ Quality
 | Priority | Quality Goal | Metric / Target | Verification Method |
 | -------- | ------------ | --------------- | ------------------- |
 | **Safety** | Prevent privilege escalation from extensions. | 100 % of plugin actions executed inside sandbox; 0 privilege violations in penetration tests. | Static audit of sandbox policies + fuzz testing. |
-|  | Ensure content integrity. | All writes represented as signed Git commits; SHA validation per commit. | Git integrity check on startup. |
-|  | Maintain deterministic startup. | Identical checksum of configuration → identical runtime state. | Integration tests with hash verification. |
+|  | Ensure content integrity. | All writes represented as signed Git commits; SHA validation per commit; 100 % of served commits signed by a signer authorized for the paths they change. | Git integrity and signer checks at startup and on every pull. |
+|  | Load only authentic extensions. | 0 unsigned or mismatched extension packages loaded. | Signature verification on install and every load + negative tests. |
+|  | Maintain deterministic startup. | Identical checksum of configuration → identical runtime state; a configuration change is never applied to a running instance. | Integration tests with hash verification + blue-green update tests. |
 |  | Keep model interaction out of the request/response cycle. | 0 model requests served from request-path handlers; 100 % of such attempts denied. | Invariant tests + audit of model gateway traces. |
-|  | Contain agent actions. | 100 % of agent-originated changes arrive as change proposals recorded in the operational store and are applied only after approval, as Git commits attributed to the extension identity. | Integration tests + Git history and audit-log review. |
+|  | Contain agent actions. | 100 % of agent-originated changes arrive as change proposals recorded in the operational store and are applied only once approved — automatically by policy or by an administrator — as Git commits attributed to the extension identity. | Integration tests + Git history and audit-log review. |
+|  | Decide every change proposal by policy, failing closed. | 100 % of change proposals no policy covers are held for human approval; 100 % of decisions recorded with the policy or person that made them. | Policy-engine tests + audit-log review. |
+|  | Keep visitor personal data out of Git. | 0 items of visitor personal data in Git; erasure completes without rewriting history. | Check that rejects visitor personal data in committed content + erasure tests. |
 |  | Keep derived data recoverable. | A `rebuild-index` from Git matches the incrementally maintained content index. | CI equivalence test. |
 |  | Protect irreplaceable operational data. | Operational store backed up; every restore procedure tested. | Scheduled restore tests. |
 |  | Preserve memory safety. | 0 `unsafe` outside allowlisted crates; every allowlisted use documented and Miri-tested. | Workspace lints + `unsafe` allowlist check + Miri in CI. |
@@ -59,12 +65,14 @@ Quality
 |  | Administer and author on every supported platform. | Admin client passes the same acceptance suite on macOS, Windows, Linux, Android, iOS, and iPadOS. | CI platform matrix with devices, emulators, or simulators. |
 |  | Ensure error transparency. | 100 % of recoverable errors produce actionable messages. | Manual and automated UI tests. |
 |  | Keep model access under administrator control. | 100 % of model capabilities granted only after explicit confirmation. | Automated UI tests + manifest audit. |
+|  | Make administration accessible. | Admin clients and the default theme meet WCAG 2.2 AA. | Automated accessibility checks + manual audit with assistive technologies. |
+|  | Localize administration. | Admin client UI fully localizable, including right-to-left layouts; extension SDK supports translatable strings. Multilingual content remains out of core scope. | Automated UI tests in a right-to-left locale + pseudo-localization. |
 | **DX** | Provide type-safe extension API. | 0 runtime panics caused by plugin API misuse. | Compile-time checks + integration tests. |
 |  | Support fast feedback loop. | `cargo test` completes in < 60 s on dev hardware. | CI metrics. |
 |  | Verify every line through contracts. | 100 % line, region, and function coverage reached only through contract tests; no exclusions. | Merged CI coverage across the platform matrix + scheduled mutation testing. |
 |  | Keep code idiomatic and total. | 0 Clippy findings under `all` and `pedantic`; 0 `unwrap`/`expect`/`panic!` in non-test code. | Workspace lint table in CI. |
 |  | Keep the server portable. | Server builds and passes its test suite on macOS, Windows, and Linux. | CI platform matrix. |
-|  | Make agent work traceable. | 100 % of agent tasks record trigger, model interactions, proposals, and outcome. | Integration tests on agent traces. |
+|  | Make agent work traceable. | 100 % of agent tasks record trigger, model interactions, change proposals, and outcome. | Integration tests on agent traces. |
 
 ## 10.4 Quality Scenarios
 
@@ -77,8 +85,12 @@ Quality
 | **S-04** | Unauthorized theme attempts privileged API. | Policy check denies action; incident recorded. |
 | **S-05** | Request-path handler attempts a model request. | Model gateway is not available on the request path; request denied and logged; response completes without model interaction. |
 | **S-06** | Agent requests a model without a granted model capability. | Model gateway denies the request; incident recorded; no credentials exposed. |
-| **S-07** | Model output leads an agent to propose a change outside its extension's capabilities. | Model output treated as untrusted; core rejects the proposal on schema, capability, and policy checks; nothing is applied; failure logged. |
-| **S-08** | An agent attempts to approve its own proposal or widen its permissions. | Denied — agents hold no approval or policy capability; incident recorded; proposal stays pending for human review. |
+| **S-07** | Model output leads an agent to propose a change outside its extension's capabilities. | Model output treated as untrusted; core rejects the change proposal on schema, capability, and policy checks; nothing is applied; failure logged. |
+| **S-08** | An agent attempts to approve its own change proposal or widen its permissions. | Denied — agents hold no approval or policy capability; incident recorded; the change proposal stays pending under the policy engine's decision. |
+| **S-09** | A change proposal arrives that no approval policy covers. | Policy engine fails closed: the change proposal is held for human approval and pushed to the review branch; nothing is applied until an administrator decides. |
+| **S-10** | Someone pushes a commit directly to the Git remote with a key not authorized for the paths it changes. | Server refuses the commit and reports it; it keeps serving the last verified commit. |
+| **S-11** | A tampered or unsigned extension package is placed in the repository. | Signature verification fails on load; the package is not loaded; incident recorded; the site keeps serving. |
+| **S-12** | A visitor submits a comment with name, email, and IP address. | Personal data stored only in the operational store; any committed comment carries only the approved text and a pseudonymous submitter identifier; an erasure request deletes the data without rewriting Git history. |
 
 ### 10.4.2 Performance Scenarios
 | ID | Scenario | Response / Mechanism |
@@ -89,6 +101,7 @@ Quality
 | **P-04** | Large content rebuild (10 000 pages). | Batched content-index updates + incremental Git commits complete within 60 s. |
 | **P-05** | Agent task is slow, or the model endpoint is unavailable, while the site serves traffic. | No request waits on the task; p95 latency stays < 50 ms; task ends within its budget and the failure is logged. |
 | **P-06** | No agentic extension is installed. | Agent runtime and model gateway stay idle; overhead stays within the target for zero-cost optional features. |
+| **P-07** | A commit changes site configuration while the site serves traffic. | A new instance starts on the commit; traffic switches only once it is ready; p95 latency stays within target and the running instance's configuration never changes. |
 
 ### 10.4.3 User Experience Scenarios
 | ID | Scenario | Response / Mechanism |
@@ -100,7 +113,8 @@ Quality
 | **U-05** | Admin enables an agentic extension. | Requested capabilities, including model access for its agents, presented for review; applied only after confirmation and Git commit. |
 | **U-06** | Site runs with no model configured. | Content delivery and administration work unchanged; agent tasks do not complete and the failure is logged. |
 | **U-07** | Author edits a post on an iPad while offline. | Same workflow as on desktop; edits stored locally, committed, and pushed on reconnection. |
-| **U-08** | Agent proposes a content change. | Proposal shown in the admin client with its reasoning, diff, and trace; applied only after the administrator approves it. |
+| **U-08** | Agent proposes a content change that policy holds for human approval. | The change proposal reaches the admin client through the review branch and is shown with its reasoning, diff, and trace; applied only after the administrator commits an approval. |
+| **U-09** | Administrator uses the admin client with a screen reader in a right-to-left locale. | All operations are reachable and announced correctly; layout mirrors; WCAG 2.2 AA met. |
 
 ### 10.4.4 Developer Experience Scenarios
 | ID | Scenario | Response / Mechanism |
@@ -137,9 +151,9 @@ Quality
 **Summary:**  
 WhisperCMS defines measurable quality attributes that reinforce its architectural principles.
 
-- **Safety:** safe Rust, sandboxing, agents that only propose, deterministic startup, verifiable state.  
+- **Safety:** safe Rust, sandboxing, extensions that only propose with policy deciding and failing closed, signed packages and signer-verified commits, visitor personal data outside Git, deterministic startup, verifiable state.  
 - **Performance:** async, zero-cost abstractions, a model-free request path, and minimal latency.  
-- **UX:** predictable, local-first workflows with transparent errors.  
+- **UX:** predictable, local-first, accessible, and localizable workflows with transparent errors.  
 - **DX:** explicit APIs, strong typing, contract tests with complete coverage, and traceable changes.
 - **Portability:** server on three operating systems, administration on six.
 

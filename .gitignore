@@ -1,6 +1,5 @@
 # --- Rust build output (for when implementation begins) ---
 /target/
-debug/
 **/*.rs.bk
 *.pdb
 **/mutants.out*/
@@ -12,12 +11,6 @@ debug/
 *.enc
 !*.enc.example
 /secrets/
-
-# --- Local operational data and generated config ---
-/data/
-/config/admin.toml
-/config/core.toml
-/config/install.json
 
 # --- Profiling output ---
 *.folded
@@ -38,7 +31,7 @@ docs/WhisperCMS Architecture.pdf
 .DS_Store
 .AppleDouble
 .LSOverride
-Icon?
+Icon
 Thumbs.db
 ehthumbs.db
 Desktop.ini

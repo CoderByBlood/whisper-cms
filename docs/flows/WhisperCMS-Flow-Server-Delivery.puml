@@ -17,8 +17,12 @@ if (Path matches a route of the active theme?) then (no)
   :Return a not-found response;
   stop
 else (yes)
-  :Invoke the theme's route handler;
+  :Emit the route's request event;
 endif
+
+|Event Bus|
+:Dispatch the request event to the theme's
+route handler through the extension host;
 
 |Theme (sandbox)|
 :Decide which request, content, and
@@ -41,7 +45,7 @@ metadata, and taxonomies;
 :Propose metadata enrichments or transforms;
 
 |Theme (sandbox)|
-:Accept or discard plugin proposals;
+:Accept or discard plugin response proposals;
 :Supply the rendering context (content + metadata);
 
 |Template Engine|

@@ -6,7 +6,7 @@ WhisperCMS is architected as a **content engine**, not a framework.
 Its workspace is layered as concentric circles, each a crate or group of crates, with source-code dependencies pointing inward only:
 - **`domain`** — entities, value objects, and domain rules; pure, with no I/O, async runtime, framework, or storage-engine crates.
 - **`application`** — use cases, plus the ports (traits) they need from the outside world, such as `ContentRepository`, `IndexStore`, `ProposalQueue`, and `Clock`.
-- **Adapters** — one crate per external concern (for example `adapter-git`, `adapter-index`, `adapter-ops`, `adapter-http`, `adapter-models`), each implementing ports from `application`. Adapters never depend on each other.
+- **Adapters** — one crate per external concern (for example `adapter-git`, `adapter-index`, `adapter-ops`, `adapter-http`, `adapter-models`), each implementing ports from `application`. Adapters never depend on each other. Stateful runtime services — the extension host, the template engine, and the agent runtime — are **runtime adapters** implementing application ports; the model gateway (`adapter-models`) and the policy engine are outbound adapters. The event bus stays in the core only as pure logic: typed events, phase rules, and dispatch order.
 - **Binaries** — composition roots, the only place where concrete adapters are chosen and wired together (server, admin clients, CLI).
 
 This separation enables:
@@ -64,7 +64,7 @@ The system leverages Git not merely as a developer tool but as a distributed con
 ## Embedded Data Stores: Local Performant Persistence
 Alongside Git, WhisperCMS keeps embedded data stores — never a separately operated database service. Every store is classified as exactly one of:
 - **Derived:** fully rebuildable from the Git repository; a disposable cache that is never backed up. The **content index**, used for site indexing, queries, and search, is derived, and a `rebuild-index` command recreates it from Git.
-- **Authoritative:** holds data that cannot be rebuilt from Git and is therefore backed up, with tested restores. The **operational store** holds proposals, approvals, the audit log, and operational settings.
+- **Authoritative:** holds data that cannot be rebuilt from Git and is therefore backed up, with tested restores. The **operational store**, held by each server, holds change proposals, decisions, the audit log, visitor personal data, and operational settings. The **extension data store** holds host-provided per-extension data.
 
 Each store is owned by one adapter crate and reached only through ports, so the storage engine never leaks into the domain. Engines are chosen per store, in the plan of the feature that introduces it, according to the store's access pattern — for example, a full-text search engine for the content index and an embedded transactional engine for the operational store. Data derivable from Git is never the source of truth in an authoritative store.
 
@@ -78,19 +78,24 @@ Each store is owned by one adapter crate and reached only through ports, so the 
 **Summary:** Both server and admin client runtimes follow deterministic startup flows and strictly mediated communication paths.
 
 ### **Server Runtime**
-1. Clone or scan Git repository → update the content index.
-2. Load configuration.
-3. Register plugins and themes.
-4. Mount web routes to theme handlers.
-5. Start ingress controller and web server.
-6. Serve requests through the delivery pipeline.
+1. Read local instance settings, then open or clone the Git repository, verify its integrity, and verify that every new commit is validly signed by a signer authorized for the paths it changes.
+2. Load and validate the site configuration (once; a running instance never changes its configuration).
+3. Ingest content into the content index.
+4. Verify extension package signatures, then register plugins and themes.
+5. Mount theme page routes and plugin endpoint routes.
+6. Start ingress controller and web server.
+7. Serve requests through the delivery pipeline.
 
 **Key property:** Plugins and themes interact only via the event bus — no direct access to core or filesystem.
+
+**Updates:** a pulled commit that changes only content is re-ingested by the running instance; a commit that changes configuration, extensions, or policies is applied by starting a new instance on that commit and switching traffic once it is ready (blue-green).
 
 ### **Admin Client Runtime**
 1. Initialize or connect to a local Git repo.
 2. Load or prompt for configuration.
 3. Present administrative console.
+
+Admin clients may reload their local preview sandbox when the administrator changes extensions or configuration; the startup-only rules govern servers.
 
 Admin clients are **local-first** and offline-capable on every supported platform; Git provides synchronization and audit history.
 
@@ -98,28 +103,34 @@ Admin clients are **local-first** and offline-capable on every supported platfor
 **Summary:** Plugins and themes extend functionality within hard safety boundaries using event-driven contracts.
 
 WhisperCMS supports two extension types:
-- **Plugins** – modify or extend behavior (logic, workflow, content processing).
-- **Themes** – control presentation and routing of rendered content.
+- **Plugins** – change behavior: they answer events with response proposals and may declare endpoint routes of their own (for example webhooks and callbacks).
+- **Themes** – own the site's page routes, request handling (including form submissions), and presentation.
 
 Boundaries are strictly enforced:
 - Plugins cannot modify presentation.
-- Themes cannot perform logic outside rendering.
+- No extension writes anything directly. A persistent change — from a plugin, a theme handling visitor input, or an agent — is a **change proposal** that the core decides through the policy engine: applied automatically, held for human approval, or rejected; a change proposal no policy covers waits for a human.
 - Extensions communicate only via structured events and declared capabilities.
+- Extension packages are signed by their publisher and verified on install and on every load.
+- Capabilities such as outbound network access, per-extension data storage, and media providers are offered as host services behind explicit grants; features such as email and media handling are therefore extensions, not core functions.
 
 ## 4.6 Data and Persistence Strategy
 **Summary:** Git is the version-controlled system-of-record for content and configuration; classified embedded stores provide fast local reads and operational state.
 
 - **Git:** Canonical source for configuration, content, and extension state.
-  - Branches represent environments (e.g., `main`, `staging`, `preview`).
+  - Branches represent environments (e.g., `main`, `staging`, `preview`), plus a review branch for change-proposal review.
+  - Visitor personal data never enters Git; it stays in the operational store, referenced by pseudonymous identifiers.
   - Commits provide traceability, rollback, and verification.
 - **Content index (derived):** Local query and search engine, rebuildable from Git at any time.
-- **Operational store (authoritative):** Proposals, approvals, audit log, and operational settings; backed up and restore-tested.
+- **Operational store (authoritative):** Change proposals, decisions, audit log, visitor personal data, and operational settings; held by each server, backed up and restore-tested.
+- **Extension data store (authoritative):** Host-provided per-extension data, written only through change proposals decided by policy.
+- **Review branch:** Carries pending change proposals and their decisions between servers and admin clients; never served.
 - **Layered design:** Combines Git’s auditability with fast local stores — ensuring both global consistency and local determinism.
 
 ## 4.7 Security and Policy Strategy
 **Summary:** Safety is enforced architecturally through sandboxing, policy engines, and cryptographic integrity.
 
 - **Sandboxed Execution:** isolates plugin logic; extensions cannot access unsafe APIs.
+- **Signed Inputs:** extension packages and Git commits are signature-verified before a server loads or serves them; an unauthorized commit is refused and the last verified commit keeps serving.
 - **Authorization:** provides declarative, policy-based access control.
 - **Secrets Management:** isolates credentials and environment secrets.
 - **Integrity and Auditing:** Git’s commit graph ensures non-repudiation and deterministic recovery.

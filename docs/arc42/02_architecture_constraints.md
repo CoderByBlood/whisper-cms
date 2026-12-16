@@ -54,6 +54,6 @@ The project constitution (`.specify/memory/constitution.md`) is authoritative an
 | **Architecture** | Clean Architecture, one crate per circle, hexagonal ports, dependencies pointing inward; static dispatch by default. |
 | **Dependencies** | Proven, healthily maintained crates before hand-written infrastructure; each new crate justified. |
 | **Persistence** | Git for content and configuration; embedded data stores classified as derived or authoritative, engines chosen per store. |
-| **Agents** | Agents only propose; the core validates; humans approve by default; no model calls on the request path. |
+| **Extensions and Agents** | Extensions, agents included, only propose changes; the core validates each change proposal and its policy engine applies it, holds it for human approval, or rejects it, failing closed to human approval; no model calls on the request path. |
 | **Testing** | Contract tests only, covering 100 % of the code with no exclusions. |
 | **Platforms** | Server on macOS, Windows, and Linux; administration and authoring on those plus Android, iOS, and iPadOS. |

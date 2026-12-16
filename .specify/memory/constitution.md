@@ -1,46 +1,3 @@
-<!--
-Sync Impact Report
-==================
-Version change: 3.0.0 → 3.1.0 (MINOR: five principles added; XII and XIII materially expanded;
-no principle removed or renumbered)
-
-Added principles:
-- XIV. Safe Rust by Default
-- XV. Idiomatic Rust and Functional Style
-- XVI. Tests Verify Contracts, Not Implementations
-- XVII. Complete Coverage Through Contracts
-- XVIII. Supported Platforms
-
-Modified principles:
-- XII. Local-First Administration: desktop-only client → native admin clients on every platform
-  in XVIII (macOS, Windows, Linux, Android, iOS, iPadOS).
-- XIII. Verified, Observable, and Contained: "unit" tests → contract tests governed by XVI/XVII.
-- IV, V: line wrapping only.
-
-Sections changed:
-- Technology constraints: added Platforms and Language subset.
-- Quality targets: added test coverage, unsafe code, platform support.
-- Constitution check: added items 8–10 (unsafe, contracts/tests, platforms).
-- Merge gates: workspace lint table, platform matrix, 100 % merged coverage, no in-src test
-  modules, unsafe allowlist and Miri.
-- Governance: unsafe allowlist added to exception processes.
-
-Added sections: none. Removed sections: none.
-
-Templates requiring updates:
-- ⚠ .specify/templates/tasks-template.md — its examples place unit tests under tests/unit/ and
-  describe them as optional; XVI/XVII make contract tests mandatory and forbid in-src test modules.
-  The plan/tasks commands read the constitution at runtime, so generated output will comply, but
-  the template wording is stale.
-- ✅ .specify/templates/plan-template.md — Constitution Check gate reads this file; no change
-- ✅ .specify/templates/spec-template.md — no change required
-
-Follow-up TODOs:
-- docs/features.md: feature 01 (CI gates) should include the lint table, unsafe allowlist,
-  coverage gate, and platform matrix; feature 30 "Desktop admin shell" must cover mobile clients.
-- docs/arc42 §07 (deployment) and §11 R-10 describe desktop-only administration.
-- Carried over from 3.0.0: docs/features.md and arc42 still name SQLite, index.db, ops.db.
--->
 # WhisperCMS Constitution
 
 WhisperCMS is a content engine, not a framework or site builder: a system for modeling, storing,
@@ -127,8 +84,10 @@ dependency list is reviewed in the pull request.
 2. At minimum the system MUST have:
    - the **content index** (derived): site indexing and search. A `rebuild-index` command
      recreates it from Git.
-   - the **operational store** (authoritative): operational data, including proposals,
-     approvals, audit log, and operational settings.
+   - the **operational store** (authoritative): operational data, including change proposals,
+     approvals, audit log, visitor personal data, and operational settings.
+   - the **extension data store** (authoritative): data that extensions keep and that is not
+     content, isolated per extension and changed only through change proposals (V.2).
 3. Data MUST NOT be written to a derived store unless it can be regenerated from Git. Data that
    can be derived from Git MUST NOT be stored as the source of truth in an authoritative store.
 4. Each store MUST be owned by exactly one adapter crate and reached only through ports. The
@@ -143,6 +102,10 @@ dependency list is reviewed in the pull request.
 7. A new store, or a change of engine for an existing one, MUST have a plan entry stating its
    classification, engine and the reason for choosing it, owner crate, and backup or rebuild
    procedure.
+8. When a site runs on several server instances, exactly one primary instance MUST own the site's
+   authoritative stores and be their only writer. Other instances forward change proposals and
+   visitor submissions to the primary and read a replica of the data they need to render. During
+   a blue-green swap, ownership passes to the new instance only once it is ready.
 
 **Rationale:** Knowing which data is disposable and which is irreplaceable makes backup, recovery,
 and cache invalidation explicit, while leaving each engine choice to the plan that needs it.
@@ -151,34 +114,43 @@ and cache invalidation explicit, while leaving each engine choice to the plan th
 index; restore tests run against operational-store backups; the Principle I dependency test keeps
 engine crates confined to their owning adapter; plan review checks store entries.
 
-### V. Agents Propose; the Core Decides; Humans Approve by Default
+### V. Extensions Propose; the Core Decides; Humans Approve When Policy Requires
 
 1. The core MUST contain no agents and no AI features of its own. Agents belong to extensions, run
    in the extension's sandbox, and receive no additional trust (Principle IX).
-2. Agents MUST have no write access to content, configuration, data stores, or Git. The only
-   action that changes anything is submitting a proposal to the core.
-3. The core MUST validate each proposal against schema and policy, record it with its author and
-   reasoning in the operational store, and apply it only after approval. Applied changes to
-   content or configuration MUST become Git commits attributed to the extension identity.
-4. By default every proposal MUST require human approval. Automatic approval is allowed only
-   through an explicit, narrowly scoped policy that a human created, and every automatically
-   approved proposal MUST be logged as such.
-5. Agents MUST NOT approve proposals, change approval policy, or widen their own permissions.
-6. Every model request MUST go through the core's model gateway and requires a model capability
+2. Extension code (plugins, themes, and agents) MUST have no direct write access to content,
+   configuration, data stores, or Git. The only way extension code changes anything that persists
+   is by submitting a change proposal to the core. A **change proposal** is a request to change
+   content, configuration, or stored data; it is distinct from a response proposal (IX.6), which
+   affects only the response being served and never persists.
+3. The core MUST validate each change proposal against schema and policy, record it with its
+   author and reasoning in the operational store, and apply it only after it is approved. Applied
+   changes to content or configuration MUST become Git commits attributed to the extension
+   identity.
+4. The core is always in the loop; a human is in the loop when policy requires it. For every valid
+   change proposal, the policy engine MUST decide one of: apply automatically, require human
+   approval, or reject. Approval policies are declarative, versioned in Git, and created or changed
+   only by humans. A change proposal that no policy covers MUST require human approval. Every
+   decision, automatic or human, MUST be recorded with the policy or person that made it.
+5. Extensions MUST NOT approve change proposals, change approval policy, or widen their own
+   permissions.
+6. Every model request MUST go through the model gateway and requires a model capability
    declared per agent and explicitly granted by an administrator. Model output is untrusted data.
 7. Agent tasks MUST run under their own execution and model-usage budgets, and every task MUST
-   record its trigger, model interactions, proposals submitted, and outcome.
+   record its trigger, model interactions, change proposals submitted, and outcome.
 
-**Rationale:** An agent combines untrusted code with untrusted model output; routing every change
-through validation and human approval keeps the site owner in control.
+**Rationale:** Extension code, and agents in particular, combine untrusted code with untrusted
+input; routing every persistent change through the core's validation and human-authored policy
+keeps the site owner in control without making a human approve routine, low-risk changes.
 
-**Enforcement:** The capability interface exposed to agents contains no write operation other than
-proposal submission, and tests confirm every other write path rejects agent identities.
+**Enforcement:** The host interface exposed to extensions contains no write operation other than
+change-proposal submission; tests confirm every other write path rejects extension identities, and
+that a change proposal no policy covers is held for human approval.
 
 ### VI. No Model Calls in the Request Path
 
 1. Serving a request MUST NOT wait on, call, or depend on an AI model, local or remote.
-2. Model work MUST run in the background. Its results become proposals (Principle V) or
+2. Model work MUST run in the background. Its results become change proposals (Principle V) or
    precomputed artefacts that are approved before use.
 3. The site MUST serve every request correctly with all model providers unavailable. No model is
    required to run WhisperCMS.
@@ -188,9 +160,10 @@ proposal submission, and tests confirm every other write path rejects agent iden
 **Rationale:** Model calls are the slowest, least predictable, and least deterministic work in the
 system; keeping them out of delivery protects latency and correctness.
 
-**Enforcement:** The dependency rule in Principle I forbids request-path crates from depending on
-`adapter-models`. An acceptance test runs the full suite with model access disabled. Invariant
-tests confirm request-path handlers cannot reach the gateway.
+**Enforcement:** Request-path use cases in `application` take no model-gateway port, and the host
+interface offered to request-path handlers contains no model operation, so the call cannot be
+expressed. An acceptance test runs the full suite with model access disabled. Invariant tests
+confirm request-path handlers cannot reach the gateway.
 
 ### VII. Priority Order: Safety → Performance → UX → DX (NON-NEGOTIABLE)
 
@@ -203,7 +176,7 @@ tests confirm request-path handlers cannot reach the gateway.
       preview, publish, manage.
    4. **Developer Experience (DX):** explicit, typed, and discoverable extension points over
       "magic."
-2. When priorities collide, they MUST be applied top-down. A proposal that weakens Safety is
+2. When priorities collide, they MUST be applied top-down. A design that weakens Safety is
    rejected regardless of other benefits.
 3. When two designs tie on the target priority, the one with less abstraction and fewer new trust
    assumptions SHOULD be chosen.
@@ -241,50 +214,70 @@ profiling runs before releases; plans carry zero-cost evidence for new abstracti
 3. A module MUST have no ambient authority: no filesystem, network, environment, configuration, or
    model access without a capability declared in its manifest and explicitly granted.
    Capabilities MUST be validated at load time and logged for audit.
-4. Secrets, including model credentials, MUST never be exposed to extension contexts.
+4. Secrets, including model and service credentials, MUST never be exposed to extension contexts.
 5. Extensions MUST interact with the core only through typed events and commands on the event
    bus. Core code MUST NOT call untrusted code inline, including on the request path.
-6. Plugins change behavior and answer with proposals; themes own presentation and routing. Plugins
-   MUST NOT modify presentation; themes MUST NOT perform logic outside rendering.
-7. Extensions MUST be loaded only at startup, with semantic-version compatibility checked against
-   the host-interface version they require. No native dynamic linking, runtime reflection,
-   `eval`, or arbitrary template evaluation.
+6. Themes own the site's page routes, request handling, and presentation; they MAY turn validated
+   visitor input into change proposals. Plugins change behavior: they answer events with response
+   proposals, and MAY declare endpoint routes of their own (for example webhooks and callbacks)
+   outside the theme's page routes. Plugins MUST NOT modify presentation, and no extension writes
+   anything directly (V.2).
+7. A server MUST load extensions only at startup, with semantic-version compatibility checked
+   against the host-interface version they require. Admin clients MAY reload extensions in their
+   local preview sandbox when the administrator changes them. No native dynamic linking, runtime
+   reflection, `eval`, or arbitrary template evaluation.
 8. A sandbox fault or exhausted budget MUST end only that invocation; the extension is logged and
    quarantined and the core keeps serving.
 9. Every privileged action, by a system, admin, or extension identity, MUST be authorized by the
    declarative policy engine before it runs, and every commit and model interaction MUST be
    attributable to an identity.
+10. Extension packages MUST be signed by their publisher. The signature MUST be verified on install
+    and on every load, and an unsigned or mismatched package MUST NOT be loaded.
 
 **Rationale:** Third-party code is the primary source of CMS compromise; containment must not
 depend on extension authors behaving well.
 
-**Enforcement:** Load-time capability and version validation; sandbox fuzz and penetration tests
-every release; policy-engine tests for each privileged action; manifest review on install.
+**Enforcement:** Load-time signature, capability, and version validation; sandbox fuzz and
+penetration tests every release; policy-engine tests for each privileged action; manifest review
+on install.
 
 ### X. Git Is the System of Record for Content and Configuration
 
 1. Content, site configuration, and extension state MUST live in a Git repository per site. No
    change to them is durable until it is recorded in the corresponding Git branch.
-2. Branches represent environments (e.g. `main`, `staging`, `preview`); commits MUST be atomic,
-   signed, and attributable.
+2. Branches represent environments (e.g. `main`, `staging`, `preview`), plus a review branch that
+   carries pending change proposals and their decisions and is never served. Only servers may add
+   pending change proposals to the review branch, and only identities that policy authorizes may
+   commit decisions to it. Commits MUST be atomic, signed, and attributable.
 3. Content and configuration MUST be stored in human-readable formats (Markdown, YAML, TOML, JSON,
    UTF-8) so they remain durable, portable, and diffable.
 4. Front matter, content, and configuration MUST be schema-checked; invalid data is rejected before
    persistence. Content-model changes MUST go through explicit, versioned migrations.
 5. Operational data that cannot live in Git is held only in authoritative stores under
    Principle IV.
+6. Visitor personal data (names, email addresses, IP addresses) MUST NOT be committed to Git. It is
+   held only in the operational store and referenced from Git by pseudonymous identifiers, so it
+   can be erased without rewriting history.
+7. A server MUST verify, before serving a commit, that every new commit is validly signed and that
+   its signer is authorized by policy for the paths it changes. An unauthorized commit is refused
+   and reported, and the server keeps serving the last verified commit.
 
 **Rationale:** Git provides immutability, auditability, rollback, and a deployment channel without
 an extra runtime service.
 
-**Enforcement:** Schema validation on ingest; Git integrity check at startup; property-based tests
-for deterministic serialization and commits.
+**Enforcement:** Schema validation on ingest; Git integrity and signer checks at startup and on
+every pull; property-based tests for deterministic serialization and commits; a check that rejects
+visitor personal data in committed content.
 
 ### XI. Deterministic Startup and Delivery
 
 1. Startup and request delivery MUST follow explicit, ordered sequences; all extensions are
    verified and registered before the first request.
-2. Configuration MUST be loaded once at startup; changes require commit and restart.
+2. A server MUST load configuration once, at startup. A pulled commit that changes only content MAY
+   be applied to the running instance by re-ingesting it. A commit that changes configuration,
+   extensions, or policies MUST be applied by starting a new instance on that commit and switching
+   traffic to it only when it is ready (blue-green), so a running instance never changes its
+   configuration.
 3. Identical configuration and content MUST produce identical runtime state, and every request
    path MUST be reproducible from versioned configuration and content.
 4. Event order MUST be deterministic; phase rules prevent re-entrant dispatch and feedback loops.
@@ -294,13 +287,13 @@ for deterministic serialization and commits.
 the system testable and debuggable.
 
 **Enforcement:** Integration tests verify that a configuration checksum maps to an identical
-runtime-state hash.
+runtime-state hash, and that a configuration change is never applied to a running instance.
 
 ### XII. Local-First Administration
 
 1. Administration and authoring MUST be local-first and offline-capable through native admin
    clients on every platform listed in Principle XVIII. There is no remote admin API; admin
-   clients and servers synchronize content and configuration through Git.
+   clients and servers synchronize content, configuration, and change-proposal review through Git.
 2. Every operation except synchronization MUST work without a network connection.
 3. Capability grants, configuration changes, and extension updates MUST be presented for review
    and applied only after explicit confirmation.
@@ -386,7 +379,9 @@ design.
 
 1. A contract is a public trait or a public function or method signature, together with its
    documented behavior: inputs, outputs, errors, and effects observable through ports. The
-   contracts of a binary are its CLI and HTTP interfaces.
+   contracts of a binary are its external interfaces: its CLI and HTTP interfaces and, for an
+   admin client, the commands of its UI-to-backend bridge and the user-visible behavior of its UI,
+   verified by automated UI tests.
 2. Tests MUST exercise code only through contracts. A change that keeps every contract intact
    MUST NOT require changing any test.
 3. Tests MUST NOT reference private items, inspect private state, or assert on internal call
@@ -483,7 +478,7 @@ Specifications and plans MUST state which targets they affect and how they are v
 | Content integrity | All writes are signed Git commits; SHA validated per commit; integrity checked at startup |
 | Determinism | Identical configuration checksum → identical runtime state |
 | Model-free request path | 0 model requests from request-path handlers; full suite passes with model access disabled |
-| Agent containment | 100 % of agent-originated changes arrive as proposals recorded in the operational store |
+| Agent containment | 100 % of agent-originated changes arrive as change proposals recorded in the operational store |
 | Index rebuild | `rebuild-index` output matches the incrementally maintained index |
 | Startup | < 1 s for a medium site (< 1 000 posts) on a 2 GHz 4-core baseline |
 | Request latency | p95 < 50 ms with local cache, including while agent tasks run or the model endpoint is down |
@@ -494,10 +489,13 @@ Specifications and plans MUST state which targets they affect and how they are v
 | Error transparency | 100 % of recoverable errors produce actionable messages |
 | Extension API | 0 runtime panics caused by extension API misuse |
 | Feedback loop | `cargo test` completes in < 60 s on developer hardware |
-| Agent traceability | 100 % of agent tasks record trigger, model interactions, proposals, and outcome |
+| Agent traceability | 100 % of agent tasks record trigger, model interactions, change proposals, and outcome |
 | Test coverage | 100 % of lines, regions, and functions, reached only through contract tests |
 | Unsafe code | 0 `unsafe` outside allowlisted crates; every allowlisted use documented and Miri-tested |
 | Platform support | CI green on every supported platform for each component that runs on it |
+| Accessibility | Admin clients and the default theme meet WCAG 2.2 AA |
+| Admin localization | Admin client UI is fully translatable and supports right-to-left layouts |
+| Privacy | 0 items of visitor personal data in Git; erasure completes without rewriting history |
 
 ## Development Workflow and Quality Gates
 
@@ -519,8 +517,8 @@ Each plan MUST record:
    ourselves (Principle III).
 6. Every new data store or engine change with its classification, engine and rationale, owner
    crate, and backup or rebuild procedure (Principle IV).
-7. Trust boundaries, capabilities, agent write paths, and request-path model exposure it touches
-   (Principles V, VI, IX).
+7. Trust boundaries, capabilities, extension write paths and the approval policies that decide
+   them, and request-path model exposure it touches (Principles V, VI, IX).
 8. Every new `unsafe` use and why no safe alternative exists (Principle XIV).
 9. The contracts it adds or changes and the contract tests that cover them (Principles XVI, XVII).
 10. The platforms each changed component runs on and how each is built and tested
@@ -528,6 +526,9 @@ Each plan MUST record:
 11. Which quality targets it affects and how each is verified.
 
 ### Merge gates
+
+Every gate applies from the first change that creates what it verifies. Until then, the plan's
+constitution check names the gate as not yet applicable and the feature that will introduce it.
 
 - `cargo fmt --check` clean, and `cargo clippy` clean under the workspace lint table
   (Principles XIV, XV).
@@ -564,4 +565,4 @@ open critical risk has been mitigated to Medium or below.
   clarifications and wording.
 - Compliance is reviewed at every pull request and in a quarterly architectural risk audit.
 
-**Version**: 3.1.0 | **Ratified**: 2026-12-14 | **Last Amended**: 2026-12-16
+**Version**: 4.0.0 | **Ratified**: 2026-12-14 | **Last Amended**: 2026-12-16

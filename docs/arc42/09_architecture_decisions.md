@@ -30,13 +30,22 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-015 | Templating | Safe, familiar rendering |
 | AD-016 | Agents hosted as extension code | AI capability without a trusted AI core |
 | AD-017 | Model-free request path | Predictable response time |
-| AD-018 | Core-mediated model access; agents propose, humans approve | Containment and auditability of agent work |
+| AD-018 | Gateway-mediated model access; agents propose, the core decides | Containment and auditability of agent work |
 | AD-019 | Static dispatch by default | No hidden dispatch cost |
 | AD-020 | Proven crates over rewrites | Maturity and reduced supply-chain risk |
 | AD-021 | Safe Rust only | Compiler-guaranteed memory safety |
 | AD-022 | Functional style | Local reasoning and determinism |
 | AD-023 | Contract tests with complete coverage | Refactor-safe, fully verified code |
 | AD-024 | Supported platforms | Administration wherever authors work |
+| AD-025 | Runtime services as adapters behind ports | A pure core and replaceable runtimes |
+| AD-026 | Policy-decided change proposals; human approval when policy requires | The core always in the loop without approval fatigue |
+| AD-027 | Content re-ingest; configuration by blue-green swap | Fresh content without ever mutating a running configuration |
+| AD-028 | Review branch and server-held operational store | Change-proposal review without a remote admin API |
+| AD-029 | Visitor personal data outside Git | Erasure without rewriting history |
+| AD-030 | Server-side commit signer verification | Roles that direct pushes cannot bypass |
+| AD-031 | Signed extension packages | Tamper-evident extension supply chain |
+| AD-032 | Media through extensions | A small core with pluggable media services |
+| AD-033 | One primary instance per site | Consistent authoritative stores; background work runs once |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -67,7 +76,7 @@ Legacy CMS architectures entangle domain, UI, and infrastructure logic, making s
 Layer the workspace as **concentric circles, each a crate or group of crates**, with hexagonal ports at the boundaries:
 - `domain` — entities, value objects, and rules; no I/O, async runtime, framework, or storage-engine crates  
 - `application` — use cases and the ports (traits) they need  
-- Adapters — one crate per external concern (Git, content index, operational store, HTTP, models), each implementing application ports; adapters never depend on each other  
+- Adapters — one crate per external concern (Git, content index, operational store, HTTP, models), each implementing application ports; adapters never depend on each other. Runtime services are adapters too (AD-025)  
 - Binaries — composition roots, the only place concrete adapters are chosen and wired  
 
 Source-code dependencies point inward only. Inner crates define traits; outer crates implement them; inner crates never name an adapter type.
@@ -104,12 +113,12 @@ Use **Git repositories as the primary persistence and synchronization mechanism*
 
 ## 9.5 AD-004 — Classify Data Stores as Derived or Authoritative; Choose Engines per Store
 **Context:**  
-Git is excellent for durability but inefficient for query-heavy workloads, and some operational data — proposals, approvals, the audit log — cannot be derived from Git. An earlier version of this decision fixed SQLite/LibSQL as the single runtime cache; that proved too prescriptive, because the content index and operational data have different access patterns.
+Git is excellent for durability but inefficient for query-heavy workloads, and some operational data — change proposals, decisions, the audit log — cannot be derived from Git. An earlier version of this decision fixed SQLite/LibSQL as the single runtime cache; that proved too prescriptive, because the content index and operational data have different access patterns.
 
 **Decision:**  
 Keep embedded data stores alongside Git, each classified as exactly one of:
 - **Derived:** fully rebuildable from Git; never backed up. The **content index** is derived.  
-- **Authoritative:** holds data that cannot be rebuilt; backed up with tested restores. The **operational store** is authoritative.  
+- **Authoritative:** holds data that cannot be rebuilt; backed up with tested restores. The **operational store** is authoritative, and so is the **extension data store** that holds host-provided per-extension data.  
 
 Each store is owned by one adapter crate and reached only through ports. Engines are embedded and chosen per store, in the plan of the feature that introduces the store.
 
@@ -184,7 +193,7 @@ Mandate **zero-cost abstractions** across all modules.
 Mixing logic and presentation leads to unpredictable interactions and security issues.
 
 **Decision:**  
-Strictly separate **plugins (logic)** from **themes (presentation)**.
+Strictly separate **plugins (behavior)** from **themes (presentation)**. Themes own the site's page routes, request handling (including form submissions), and presentation, and may turn validated visitor input into change proposals. Plugins answer events with response proposals, which the theme accepts or discards, and may declare endpoint routes of their own (for example webhooks and callbacks) outside the theme's page routes. Plugins never modify presentation, and no extension writes anything directly (AD-026).
 
 **Rationale:**  
 - Prevents logic injection through templates.  
@@ -202,7 +211,7 @@ Strictly separate **plugins (logic)** from **themes (presentation)**.
 Typical headless CMSs synchronize admin and delivery through APIs or message queues, which introduce latency and complexity.
 
 **Decision:**  
-Synchronize admin clients and servers exclusively through **Git push/pull operations**.
+Synchronize admin clients and servers exclusively through **Git push/pull operations**, including change-proposal review on the review branch (AD-028).
 
 **Rationale:**  
 - Eliminates runtime network APIs between admin and server.  
@@ -230,7 +239,7 @@ Define **explicit startup and request-delivery sequences**.
 
 **Consequences:**  
 - Slightly slower startup due to explicit checks.  
-- Reduced flexibility for runtime hot-reloads.  
+- A running server never reloads configuration or extensions; such changes are applied by a new instance (AD-027).  
 - Gains full transparency and predictable runtime state.
 
 ## 9.12 AD-011 — Use Declarative Policies for Authorization
@@ -247,6 +256,7 @@ Implement **declarative authorization** through a policy engine.
 - Enables policy-as-code lifecycle with versioning.  
 
 **Consequences:**  
+- Policies also decide change proposals (AD-026) and which commit signers may change which paths (AD-030).  
 - Requires learning syntax for policy authors.  
 - Adds runtime policy evaluation step (minimal cost).  
 - Gains consistency, traceability, and compliance readiness.
@@ -273,7 +283,7 @@ Design WhisperCMS as a **local-first system** where every site is self-contained
 Historical CMS compromises stem from unverified third-party code.
 
 **Decision:**  
-Treat all extensions as **untrusted until proven safe**.
+Treat all extensions as **untrusted, regardless of source**; trust is never earned or granted to extension code.
 
 **Rationale:**  
 - Enforces principle of least privilege.  
@@ -331,11 +341,11 @@ Let extensions declare **agents** (agentic extensions) and have the core **host*
 - Keeps models optional: WhisperCMS runs without one.  
 
 **Consequences:**  
-- The core gains an agent runtime that schedules and supervises agent tasks.  
+- WhisperCMS gains an agent runtime, a runtime adapter (AD-025), that schedules and supervises agent tasks.  
 - Being agentic grants no additional trust; the plugin/theme separation still applies.  
 - Agents must be declared in the manifest and are registered at startup.  
 - With no agentic extension installed, the agent runtime and model gateway impose near-zero overhead.  
-- Which runtime executes agent tasks with durable results, and how tasks are coordinated across instances, is not yet decided (see section 07).
+- Which runtime executes agent tasks with durable results, and how tasks are coordinated across instances, is not yet decided (see 7.8).
 
 ## 9.18 AD-017 — Keep Model Interaction Out of the Request/Response Cycle
 **Context:**  
@@ -354,27 +364,27 @@ Allow **no model interaction inside the request/response cycle**. Agents run as 
 - Agent results reach visitors only after they are approved, recorded in Git, and ingested into the content index.  
 - A response cannot contain output generated by a model during that request.
 
-## 9.19 AD-018 — Mediate Model Access Through the Core; Agents Propose, Humans Approve
+## 9.19 AD-018 — Mediate Model Access Through the Model Gateway; Agents Propose, the Core Decides
 **Context:**  
 An agent combines untrusted extension code with untrusted model output. Direct access to models or direct write access to content would bypass capability checks, the audit trail, and the site owner's control.
 
 **Decision:**  
-Route every model request through a **model gateway** in the core. Give agents no write access to content, configuration, data stores, or Git: their only action that changes anything is submitting a **change proposal**. The core validates each proposal, records it with its author and reasoning in the operational store, and applies it only after approval — **human approval by default**, or automatic approval under an explicit, narrowly scoped, human-created policy that is logged. Applied changes are **Git commits** attributed to the extension identity. Agents can never approve proposals, change approval policy, or widen their own permissions.
+Route every model request through the **model gateway**, an outbound adapter (`adapter-models`) that only agent tasks can reach. Give agents no write access to content, configuration, data stores, or Git: their only action that changes anything is submitting a **change proposal**. The core validates each change proposal, records it with its author and reasoning in the operational store, and the policy engine decides it — apply automatically, require human approval, or reject — under the rule that applies to all extension code (AD-026). Applied changes are **Git commits** attributed to the extension identity. Agents can never approve change proposals, change approval policy, or widen their own permissions.
 
 **Rationale:**  
 - Provides one enforcement point for model capability, policy, usage limits, and credentials.  
 - Keeps model credentials out of extension code.  
 - Treats model output as untrusted data, like any other extension output.  
 - Makes every agent-originated change attributable, reviewable, and reversible.  
-- Keeps a human in control of what reaches the site by default.  
+- Keeps the site owner in control through human-authored policy, with human approval whenever policy requires it or no policy applies.  
 
 **Consequences:**  
 - Model access is a separate capability, declared per agent and granted explicitly.  
 - Agent tasks run under their own budgets, covering execution and model usage.  
-- The capability interface exposed to agents contains no write operation other than proposal submission; tests confirm every other write path rejects agent identities.  
-- Admin clients need a proposal review workflow.  
+- The capability interface exposed to agents contains no write operation other than change-proposal submission; tests confirm every other write path rejects agent identities.  
+- Admin clients need a change-proposal review workflow, which uses the review branch (AD-028).  
 - Agent-originated commits follow the same branch and promotion rules as any other change.  
-- Each agent task records a trace of its trigger, model interactions, proposals, and outcome.
+- Each agent task records a trace of its trigger, model interactions, change proposals, and outcome.
 
 ## 9.20 AD-019 — Static Dispatch by Default
 **Context:**  
@@ -441,7 +451,7 @@ Write domain and application logic as **pure functions over immutable data** ("f
 Tests tied to implementation details break on every refactor and stop protecting behavior, while untested code hides defects.
 
 **Decision:**  
-Test only through **contracts** — public traits and public function signatures with their documented behavior, and the CLI and HTTP interfaces of binaries — and require **100 % line, region, and function coverage** reached through those contract tests alone, with no exclusions.
+Test only through **contracts** — public traits and public function signatures with their documented behavior, and the external interfaces of binaries (CLI, HTTP, and an admin client's bridge commands and UI behavior) — and require **100 % line, region, and function coverage** reached through those contract tests alone, with no exclusions.
 
 **Rationale:**  
 - Implementations can change freely while contracts are guaranteed.  
@@ -449,7 +459,7 @@ Test only through **contracts** — public traits and public function signatures
 
 **Consequences:**  
 - Tests live in each crate's `tests/` directory or in doctests, never in modules inside `src/`.  
-- Test doubles are fakes that implement port traits; each port has a conformance suite.  
+- Test doubles are fakes that implement port traits; each port should have a conformance suite that every implementation passes.  
 - Code no contract can reach is removed.  
 - Coverage is merged across the platform matrix; scheduled mutation testing detects tests without real assertions.
 
@@ -468,3 +478,151 @@ Support the **server** on macOS, Windows, and Linux, and **administration and au
 - CI builds and tests every component on every platform it runs on, using devices, emulators, or simulators for mobile.  
 - On iOS and iPadOS, which prohibit JIT compilation, the extension sandbox runs without a JIT and is slower than on other platforms (TD-12).  
 - Cross-platform release engineering is a standing risk (R-10).
+
+## 9.26 AD-025 — Runtime Services as Adapters Behind Ports
+**Context:**  
+The extension host, template engine, and agent runtime are stateful runtime services that manage sandboxes, threads, and I/O. Placing them in the core would put side effects and runtime crates into `domain` and `application`, contrary to AD-002 and AD-022.
+
+**Decision:**  
+Implement the extension host, the template engine, and the agent runtime as **runtime adapters**: adapter crates implementing application ports. The model gateway (`adapter-models`) and the policy engine are **outbound adapters**. The event bus stays in the core only as pure logic — typed events, phase rules, and dispatch order; executing the handlers is the extension host's job. `domain` and `application` hold only pure rules and ports. The admin client's preview extension host is a runtime adapter too.
+
+**Rationale:**  
+- Keeps the core pure, deterministic, and testable through fakes.  
+- Confines WebAssembly, scheduling, and template crates to the adapters that need them.  
+- Lets server and admin clients use different runtime adapters (for example a sandbox without JIT on iOS and iPadOS) behind the same ports.  
+
+**Consequences:**  
+- The dependency-graph test treats runtime adapters like any other adapter: they never depend on each other, and only binaries wire them.  
+- Request-path use cases still take no model-gateway port (AD-017).  
+- Each runtime adapter needs a port conformance suite.
+
+## 9.27 AD-026 — Extensions Propose; the Core Decides; Humans Approve When Policy Requires
+**Context:**  
+AD-018 originally required human approval for every agent change proposal unless a narrowly scoped policy approved it. Requiring a human for every routine change creates approval fatigue (R-16), and the same containment problem applies to all extension code — plugins, themes handling visitor input, and agents alike.
+
+**Decision:**  
+No extension code has direct write access to content, configuration, data stores, or Git; its only way to change anything that persists is a **change proposal**, distinct from a **response proposal**, which affects only the response being served and never persists. The core validates each change proposal against schema and policy and records it with its author and reasoning. For every valid change proposal the **policy engine decides** one of: **apply automatically**, **require human approval**, or **reject**. Approval policies are declarative, versioned in Git, and created or changed only by humans. A change proposal that **no policy covers requires human approval** (fail closed). Every decision, automatic or human, is recorded with the policy or person that made it. Extensions cannot approve change proposals, change approval policy, or widen their own permissions.
+
+**Rationale:**  
+- The core is always in the loop; a human is in the loop when policy requires it.  
+- Routine, low-risk changes no longer wait for a person, while anything unforeseen still does.  
+- One rule for all extension code keeps the trust model simple.  
+
+**Consequences:**  
+- The host interface exposed to extensions contains no write operation other than change-proposal submission; tests confirm that a change proposal no policy covers is held for human approval.  
+- Policy quality becomes a safety concern: an overly broad auto-apply policy is a risk (R-16).  
+- Supersedes the approval rule originally stated in AD-018, which now refers to this decision.
+
+## 9.28 AD-027 — Re-Ingest Content; Apply Configuration by Blue-Green Swap
+**Context:**  
+Servers must pick up new commits without restarts for every content edit, while AD-010 requires that a running instance's configuration and extensions never change.
+
+**Decision:**  
+A server **loads configuration once, at startup**. A pulled commit that changes **only content** is applied to the running instance by **re-ingesting** it. A commit that changes **configuration, extensions, or policies** is applied by **starting a new instance** on that commit and **switching traffic** to it only when it is ready (**blue-green**). Admin clients may reload their local preview sandbox when the administrator changes extensions or configuration; the startup-only rules govern servers.
+
+**Rationale:**  
+- Content changes, the most frequent kind, go live without downtime.  
+- A running instance never changes its configuration, so identical configuration keeps producing identical runtime state.  
+- A failed new instance never receives traffic; the old one keeps serving.  
+
+**Consequences:**  
+- Hosts need capacity for two instances during a swap (R-19).  
+- Integration tests verify that a configuration change is never applied to a running instance.  
+- Replaces the "safe reload protocol" once planned under TD-01.
+
+## 9.29 AD-028 — Exchange Change Proposals on a Review Branch; Servers Hold the Operational Store
+**Context:**  
+Change proposals arise on servers (visitor submissions, server-side agents, plugins), but human approval happens in local-first admin clients, and there is no remote admin API (AD-006, AD-009). Where the operational store lived, and how change proposals reached administrators, was open (formerly TD-13).
+
+**Decision:**  
+Each **server holds its own operational store** — authoritative and backed up. The server pushes pending change proposals that require human approval, **without visitor personal data**, to a dedicated **review branch** in the site repository that is **never served**. Admin clients pull the review branch; administrators approve or reject by **committing their decisions** to it. The server pulls the decisions, applies approved change proposals, and records every decision in its audit log.
+
+**Rationale:**  
+- Keeps Git as the only channel between admin clients and servers.  
+- Review works offline like every other admin operation and synchronizes when a connection is available.  
+- Decisions are signed, attributable commits.  
+
+**Consequences:**  
+- Servers need push access to the review branch, and policy must restrict which signers may commit decisions to it.  
+- Concurrent decisions can conflict on the review branch (R-18).  
+- When a site runs on several instances, the primary instance holds the operational store (AD-033).
+
+## 9.30 AD-029 — Keep Visitor Personal Data Out of Git
+**Context:**  
+Visitor submissions such as comments carry personal data. Git history is immutable and replicated, so personal data committed to it cannot be erased without rewriting history on every clone.
+
+**Decision:**  
+Never commit visitor personal data (names, email addresses, IP addresses) to Git. Hold it only in the **operational store** and reference it from Git by **pseudonymous identifiers**. An approved comment is committed with only its approved text and a pseudonymous submitter identifier; display data is joined from the operational store when rendering.
+
+**Rationale:**  
+- Erasure deletes the data in one place without rewriting history.  
+- Git stays shareable and replicable without spreading personal data.  
+
+**Consequences:**  
+- Rendering visitor display data needs a lookup in the operational store.  
+- Losing the operational store loses that display data, which raises the importance of its backups (R-15).  
+- A check rejects visitor personal data in committed content.
+
+## 9.31 AD-030 — Verify Commit Signers Before Serving
+**Context:**  
+Admin roles are enforced by admin clients, but anyone with push access to the Git remote could bypass them with a direct push.
+
+**Decision:**  
+Before serving a commit, a server verifies that **every new commit is validly signed** and that its **signer is authorized by policy for the paths it changes**. An unauthorized commit is **refused and reported**, and the server keeps serving the **last verified commit**.
+
+**Rationale:**  
+- Roles hold even when the Git remote is reachable by other tools.  
+- Makes signed commits an enforced control rather than a convention.  
+
+**Consequences:**  
+- Signer-to-path authorization becomes part of the versioned policy.  
+- Integrity and signer checks run at startup and on every pull.  
+- Signing keys must be managed and can be compromised (R-21).
+
+## 9.32 AD-031 — Sign Extension Packages
+**Context:**  
+Extensions arrive through Git or a marketplace. Without signatures, a tampered or substituted package would be indistinguishable from the original.
+
+**Decision:**  
+Extension packages are **signed by their publisher**. The signature is verified **on install and on every load**, and an **unsigned or mismatched package is not loaded**.
+
+**Rationale:**  
+- Detects tampering anywhere between publisher and runtime.  
+- Ties each package to an accountable publisher.  
+
+**Consequences:**  
+- Publishers need signing keys and a way to rotate them (R-21).  
+- Signature verification is part of startup and adds a small, measured cost.  
+- Signing proves origin, not safety: extensions remain untrusted (AD-013).
+
+## 9.33 AD-032 — Provide Media Through Extensions
+**Context:**  
+Media storage, delivery, and transformation vary widely, and many external services already provide them. Large binary files also fit poorly into a Git repository.
+
+**Decision:**  
+Media storage, delivery, and transformation — including image derivatives — are provided by **extensions**, typically backed by external media services. The core provides **typed media references** in content and the **extension points for media providers**.
+
+**Rationale:**  
+- Keeps the core small and the site repository free of large binaries.  
+- Lets site owners choose the media service that fits them.  
+
+**Consequences:**  
+- A site that needs media needs a media provider extension.  
+- Media providers reach external services only through the capability-gated outbound network service.
+
+## 9.34 AD-033 — One Primary Instance per Site Owns the Authoritative Stores
+**Context:**  
+A site may run on several server instances, for scale-out or during a blue-green swap. Each instance holding its own operational store would split visitor personal data and pending change proposals across instances, so no instance could render every comment or see every proposal, and background work would run once per instance.
+
+**Decision:**  
+Each site has exactly one **primary instance**. It owns the operational store and the extension data store and is their only writer. Other instances forward change proposals and visitor submissions to the primary and read a replica of the data they need to render. Scheduled events and agent tasks on servers run only on the primary. During a blue-green swap, store ownership passes to the new instance only once it is ready.
+
+**Rationale:**  
+- A single writer keeps each authoritative store consistent and simple to back up and restore.  
+- Stores stay embedded (Principle IV); no separately operated database service is needed.  
+- Background work runs exactly once.  
+
+**Consequences:**  
+- Instances communicate with the primary through an internal, mutually authenticated channel. It is not an admin API: it carries only forwarded submissions, proposals, and read replicas.  
+- If the primary is unavailable, other instances keep serving content but queue submissions until it returns.  
+- The engine chosen for each authoritative store must support read replicas, or the plan must provide them.  

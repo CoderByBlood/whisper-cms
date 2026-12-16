@@ -17,7 +17,11 @@ partition "1-2. Configuration initialization" {
 
 partition "3. Repository setup (adapter-git)" {
   if (Local repository exists?) then (yes)
-    :Pull latest commits;
+    if (Network available?) then (yes)
+      :Pull latest commits;
+    else (no)
+      :Continue offline with the local repository;
+    endif
   else (no)
     :Clone the remote repository
     (or initialize a new one);
@@ -40,7 +44,8 @@ partition "4. Console startup" {
   endwhile (no)
   :Build or update the local content index;
   :Display the admin dashboard
-  (core, themes, plugins, configuration, pending proposals);
+  (core, themes, plugins, configuration,
+  change proposals waiting for review);
 }
 stop
 
@@ -48,5 +53,7 @@ floating note right
   The UI reaches the backend only through
   the UI-to-backend bridge; it has no direct
   access to the filesystem or Git.
+  Every step except synchronization
+  works offline.
 end note
 @enduml

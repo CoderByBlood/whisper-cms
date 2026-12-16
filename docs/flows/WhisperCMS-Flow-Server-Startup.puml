@@ -21,6 +21,13 @@ partition "2. Repository initialization (adapter-git)" {
     :Ask for remote repository details;
     :Clone the remote repository;
   endif
+  :Verify each unverified commit's signature and
+  that policy authorizes its signer for the paths it changes;
+  :Check out the last verified commit;
+  note right
+    Unauthorized commits are refused and reported;
+    they are never served.
+  end note
 }
 
 partition "3. Configuration validation" {
@@ -46,7 +53,7 @@ partition "4. Content ingestion (adapter-index)" {
 partition "5. Extension registration (extension host)" {
   :Load installed plugins and themes;
   while (Another extension to register?) is (yes)
-    if (Manifest valid and module within granted capabilities?) then (yes)
+    if (Publisher signature, manifest, and module\nvalid within granted capabilities?) then (yes)
       :Prepare the module for execution;
       :Register plugin event subscriptions,
       theme routes, and declared agents;

@@ -8,7 +8,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | ---- | ---------- |
 | **WhisperCMS** | A modern, Rust-based content management engine designed with a *Safety → Performance → UX → DX* priority model. Its goal is to be the safest and fastest CMS by enforcing strong boundaries and deterministic behavior. |
 | **Content Engine** | The foundational runtime that models, stores, and publishes structured content. It is not a framework or page builder but a composable architecture for content-driven systems. |
-| **Core (Kernel)** | The trusted part of WhisperCMS: domain, application services, event bus, and extension host. It hosts extensions, including their agents, and contains no agents of its own. |
+| **Core (Kernel)** | The trusted, pure part of WhisperCMS: domain, application services, and the event bus rules, reaching everything else through ports. Runtime services such as the extension host are adapters. The core contains no agents of its own. |
 | **Zero-Cost Abstractions** | A design rule stating that abstractions are only acceptable if they add negligible runtime, memory, or security cost compared to a direct implementation. |
 | **Priority Model** | The guiding hierarchy for all design decisions: **1) Safety → 2) Performance → 3) User Experience → 4) Developer Experience**. No lower priority may override a higher one. |
 | **Clean Architecture** | WhisperCMS's layering: concentric circles of crates (`domain`, `application`, adapters, binaries) whose source-code dependencies point inward only. |
@@ -17,6 +17,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Composition Root** | A binary crate — the only place where concrete adapters are chosen and wired together. |
 | **Domain Layer** | The inner layer defining core business rules, content models, and policies, independent of delivery or infrastructure. |
 | **Adapter Layer** | Interfaces connecting the domain to the outside world — includes web routes, CLI commands, plugins, and admin client UI interactions. Each external concern has its own adapter crate. |
+| **Runtime Adapter** | An adapter crate implementing application ports for a stateful runtime service: the extension host, the template engine, or the agent runtime. |
 | **Infrastructure Layer** | Provides persistence, network, filesystem, and runtime integrations (e.g., Git, embedded data stores, the WebAssembly runtime). |
 
 ## 12.2 Persistence and Data Terms
@@ -28,10 +29,18 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Derived Store** | A data store fully rebuildable from Git; a disposable cache that is never backed up. |
 | **Authoritative Store** | A data store holding data that cannot be rebuilt from Git; backed up, with tested restores. |
 | **Content Index** | The derived store a runtime builds from the Git repository for queries and search. A `rebuild-index` command recreates it at any time. |
-| **Operational Store** | The authoritative store holding proposals, approvals, the audit log, and operational settings. |
+| **Operational Store** | The authoritative store, held by each server, for change proposals, decisions, the audit log, visitor personal data, and operational settings. |
+| **Extension Data Store** | The authoritative store for host-provided per-extension data. Extensions write to it only through change proposals decided by policy. |
+| **Visitor Personal Data** | Names, email addresses, and IP addresses of site visitors. Held only in the operational store and never committed to Git. |
+| **Primary Instance** | The one server instance of a site that owns its authoritative stores and runs its background work; other instances forward submissions to it and read replicas (AD-033). |
+| **Pseudonymous Identifier** | An identifier that stands in for a visitor in Git; resolvable to personal data only through the operational store, so erasure needs no history rewrite. |
+| **Media Reference** | A typed reference from content to media stored and delivered by a media provider extension. |
 | **System-of-Record** | The authoritative data source. For content, configuration, and extension state it is always Git, and changes are durable only once committed. Operational data that cannot live in Git is held in the authoritative operational store. |
 | **Commit** | A verifiable change recorded in Git that captures a snapshot of content and configuration state. |
 | **Branch** | A named timeline of commits (e.g., *main*, *staging*, *preview*) representing different environments or lifecycles. |
+| **Review Branch** | A dedicated branch in the site repository, never served, on which servers push pending change proposals (without visitor personal data) and administrators commit their approve or reject decisions. |
+| **Commit Signer Verification** | The server check, before serving a commit, that every new commit is validly signed and that its signer is authorized by policy for the paths it changes. |
+| **Blue-Green Swap** | Applying a commit that changes configuration, extensions, or policies by starting a new server instance on it and switching traffic once it is ready. Content-only commits are re-ingested by the running instance instead. |
 | **Configuration Files** | Human-readable files defining instance behavior and extension state: local instance settings and the site configuration. |
 
 ## 12.3 Execution and Runtime Concepts
@@ -39,11 +48,11 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | Term | Definition |
 | ---- | ---------- |
 | **Server Runtime** | The deployed instance that hosts the ingress controller, web server, and extension sandboxes to serve public content. |
-| **Admin Client Runtime** | The native admin application on macOS, Windows, Linux, Android, iOS, or iPadOS for local-first authoring, configuration, proposal review, and publishing via Git. |
+| **Admin Client Runtime** | The native admin application on macOS, Windows, Linux, Android, iOS, or iPadOS for local-first authoring, configuration, change-proposal review, and publishing via Git. |
 | **CLI** | Command-line interface for administration, initialization, and maintenance tasks. |
 | **Ingress Controller** | Edge layer validating HTTP requests before they reach the web server; enforces rate limits, allowed methods, and safety checks. |
-| **Web Server** | HTTP server routing requests to Theme handlers and triggering event dispatch to Plugins. |
-| **Startup Flow** | Deterministic initialization sequence: read configuration → clone Git repo → update the content index → register extensions → start server. |
+| **Web Server** | HTTP server routing page requests to Theme handlers and endpoint routes to Plugins, and triggering event dispatch to Plugins. |
+| **Startup Flow** | Deterministic initialization sequence: read local instance settings → open or clone the Git repository and verify commit signers → validate site configuration → ingest content into the content index → verify and register extensions → start the web server. |
 | **Delivery Flow** | Request-handling lifecycle: ingress validation → theme route match → plugin events → template rendering → response streaming. |
 | **Request/Response Cycle** | The response-time-sensitive handling of a single visitor request, from ingress to the completed response. No model interaction takes place within it. |
 | **Request Path** | The code that executes within the request/response cycle, including the plugin and theme handlers invoked for a request. |
@@ -57,18 +66,21 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 
 | Term | Definition |
 | ---- | ---------- |
-| **Extension** | External module extending or modifying system behavior — either a Plugin (logic) or Theme (presentation). Delivered as a WebAssembly module with a manifest. |
-| **Plugin** | An extension that processes content or alters logic by subscribing to structured events through the Event Bus. Plugins propose changes; they do not write responses. |
-| **Theme** | An extension controlling presentation, routing, and template rendering. Themes cannot change core logic. |
-| **Extension Host** | The part of the core managing sandbox lifecycle, capability enforcement, communication with extensions, and agent hosting. |
-| **Capability** | A declared permission allowing limited access (e.g., filesystem read, HTTP fetch, model access). Managed through manifest and sandbox policy. |
-| **Manifest** | A metadata file describing extension type, capabilities, dependencies, version compatibility, event subscriptions or routes, and agents. |
-| **Event Bus** | The central mechanism for communication between core and extensions, carrying typed events and commands. |
+| **Extension** | External module extending or modifying system behavior — either a Plugin (behavior) or Theme (presentation). Delivered as a publisher-signed package containing a WebAssembly module and a manifest. |
+| **Plugin** | An extension that changes behavior by answering structured events with response proposals, and that may declare endpoint routes of its own. Plugins do not write page responses or modify presentation. |
+| **Theme** | An extension that owns the site's page routes, request handling (including form submissions), and presentation. It may turn validated visitor input into change proposals but never writes directly. |
+| **Endpoint Route** | A route a plugin declares outside the theme's page routes, for example a webhook or callback; registered at startup. |
+| **Extension Host** | The runtime adapter managing package verification, sandbox lifecycle, capability enforcement, host services, and communication with extensions. |
+| **Capability** | A declared permission allowing limited access (e.g., filesystem read, outbound network, extension data storage, model access). Managed through manifest and sandbox policy. |
+| **Outbound Network Service** | The capability-gated host service through which extensions make outbound requests: time-bounded, circuit-broken, outside the request path unless explicitly granted with a strict time budget, and never a route to a model. |
+| **Package Signature** | The publisher's signature over an extension package, verified on install and on every load; an unsigned or mismatched package is not loaded. |
+| **Manifest** | A metadata file describing extension type, capabilities, dependencies, version compatibility, event subscriptions, page or endpoint routes, and agents. |
+| **Event Bus** | Core logic defining typed events and commands, phase rules, and dispatch order; the extension host executes the handlers it selects. |
 | **Event Type** | One of the standardized event categories: Request, Content, Response, or System. |
 | **Handler** | Extension code invoked by the host for an event (plugins) or a route (themes). |
-| **Response Proposal** | A change a plugin suggests for the response during a request (status, header, or transform). The theme decides whether it is applied. |
-| **Change Proposal** | A change to content, configuration, or other state submitted to the core — by an agent or from a visitor submission. The core validates and records it in the operational store and applies it only after approval. |
-| **Approval Policy** | An explicit, narrowly scoped, human-created rule that automatically approves certain change proposals. Every automatic approval is logged. By default, every change proposal needs human approval. |
+| **Response Proposal** | A suggestion a plugin makes for the response being served, such as a status, header, or transform. The theme accepts or discards it; it never persists. |
+| **Change Proposal** | A request to change content, configuration, or stored data, submitted to the core by extension code — a plugin, a theme handling visitor input, or an agent. The core validates and records it in the operational store, and the policy engine decides it. |
+| **Approval Policy** | A declarative rule, versioned in Git and created or changed only by humans, by which the policy engine decides change proposals: apply automatically, require human approval, or reject. A change proposal that no policy covers requires human approval. Every decision is recorded with the policy or person that made it. |
 
 ## 12.5 Agents and Models
 
@@ -77,16 +89,16 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Agent** | Extension logic that carries out a task by interacting with a model and then submitting change proposals. It has no write access of its own. |
 | **Agentic Extension** | An extension whose manifest declares one or more agents. It is subject to the same isolation and capability rules as any other extension. |
 | **Agent Task** | A single execution of an agent, run by the core outside the request/response cycle. |
-| **Agent Runtime** | The part of the extension host that schedules and supervises agent tasks. |
+| **Agent Runtime** | The runtime adapter that schedules and supervises agent tasks. |
 | **Model** | An AI model an agent interacts with. External to the core and optional. |
-| **Model Gateway** | The only route from an agent to a model. It applies capability, policy, credential, and usage controls and is not available on the request path. |
+| **Model Gateway** | The outbound adapter (`adapter-models`) that is the only route from an agent to a model. It applies capability, policy, credential, and usage controls and is not available on the request path. |
 | **Model-Free Request Path** | The invariant that no model interaction takes place within the request/response cycle. |
 
 ## 12.6 Security and Policy Concepts
 
 | Term | Definition |
 | ---- | ---------- |
-| **Policy Engine** | Component providing declarative authorization evaluation (policy-as-code). |
+| **Policy Engine** | Outbound adapter providing declarative authorization evaluation (policy-as-code) and deciding every change proposal. |
 | **Secrets Store** | Component handling encryption, key storage, and secret distribution to trusted components. |
 | **Policy** | A declarative rule controlling what identities can perform which actions under which conditions. |
 | **Identity** | A verified actor — admin user, system process, or extension instance. |
@@ -98,9 +110,9 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 
 | Term | Definition |
 | ---- | ---------- |
-| **Administrator** | Trusted user managing content, configuration, themes, plugins, and proposals through an admin client. |
+| **Administrator** | Trusted user managing content, configuration, themes, plugins, and change proposals through an admin client. |
 | **Site Visitor** | End-user accessing published web content from the server. |
-| **Admin Console** | Admin client UI providing configuration, plugin management, theme control, and proposal review. |
+| **Admin Console** | Admin client UI providing configuration, plugin management, theme control, and change-proposal review. It meets WCAG 2.2 AA and is localizable, including right-to-left layouts. |
 | **Marketplace** | Optional external Git repository indexing publicly available extensions. |
 | **Local-First** | Design approach prioritizing offline functionality with deferred Git synchronization. |
 | **Preview Branch** | Temporary Git branch used to test configuration before publishing to main. |
@@ -120,7 +132,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 
 | Boundary | Description |
 | -------- | ----------- |
-| **Git Boundary** | Separates admin and server runtimes; all synchronization occurs through Git commits, never direct API calls. |
+| **Git Boundary** | Separates admin and server runtimes; all synchronization, including change-proposal review, occurs through Git commits, never direct API calls. |
 | **Ingress Boundary** | Separates external HTTP world from the trusted server runtime. |
 | **Extension Boundary** | Isolates untrusted plugin and theme execution in WebAssembly sandboxes. |
 | **Model Boundary** | Separates models from the system; crossed only by agent tasks through the model gateway. |
@@ -136,9 +148,9 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Static Dispatch** | Resolving trait calls at compile time through generics. The default; `dyn` is used only where it is impossible. |
 | **Functional Core, Imperative Shell** | Pure, immutable domain and application logic, with side effects confined to adapters. |
 | **Total Function** | A function defined for every value of its input types; failure is returned as `Result` or `Option`, never as a panic. |
-| **Contract** | A public trait or public function signature together with its documented behavior; for binaries, their CLI and HTTP interfaces. |
+| **Contract** | A public trait or public function signature together with its documented behavior; for binaries, their external interfaces: CLI, HTTP, and an admin client's bridge commands and UI behavior. |
 | **Contract Test** | A test that exercises code only through contracts, so it keeps passing when the implementation changes but the contract holds. |
-| **Conformance Suite** | A reusable set of contract tests that every implementation of a port, including fakes, must pass. |
+| **Conformance Suite** | A reusable set of contract tests for a port; every implementation of that port, including fakes, must pass it. |
 | **Fake** | A test double that implements a port trait and honors its contract. |
 | **Coverage** | The share of lines, regions, and functions executed by tests. Must be 100 %, reached only through contract tests, with no exclusions. |
 | **Mutation Testing** | Deliberately altering code to check that tests fail, revealing tests that cover code without asserting on it. |
@@ -163,6 +175,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **FFI** | Foreign Function Interface |
 | **JIT** | Just-In-Time compilation |
 | **OS** | Operating System |
+| **WCAG** | Web Content Accessibility Guidelines |
 
 ## 12.12 Summary
 **Summary:**

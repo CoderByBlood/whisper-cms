@@ -8,8 +8,8 @@ Each runtime flow is statically defined to prevent untrusted code from influenci
 Runtime behavior falls into four categories:
 1. **Server Startup Flow** – initialization and registration of core components.
 2. **Server Content Delivery Flow** – user-facing request handling and theme rendering.
-3. **Admin Client Flow** – authoring, configuration, extension management, proposal review, and publishing, on desktop and mobile.
-4. **Agent Task Flow** – agent work hosted by the core, outside the request/response cycle.
+3. **Admin Client Flow** – authoring, configuration, extension management, change-proposal review, and publishing, on desktop and mobile.
+4. **Agent Task Flow** – agent work run by the agent runtime, outside the request/response cycle.
 
 Flows are described by role. Technology selections are recorded in sections 04 and 09.
 The flow diagrams are generated from PlantUML sources in `docs/flows/`; change the source and run `cargo make generate-diagrams` rather than editing the SVGs.
@@ -37,9 +37,10 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 2. **Repository Initialization**
    - If no local Git repo: clone from remote.
    - If existing: verify integrity and update.
+   - Verify that every new commit is validly signed and that its signer is authorized by policy for the paths it changes. An unauthorized commit is refused and reported, and the server starts on the last verified commit.
 
 3. **Configuration Validation**
-   - Parse and validate the site configuration.
+   - Parse and validate the site configuration. It is loaded once; the running instance never changes it.
    - Exit gracefully if missing or invalid.
 
 4. **Content Ingestion**
@@ -49,12 +50,13 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 
 5. **Extension Registration**
    - Load all installed Plugins and Themes.
+   - Verify each package's publisher signature; an unsigned or mismatched package is not loaded.
    - Validate each manifest, and validate each WebAssembly module against the capabilities granted to it.
    - Prepare modules for execution so that per-request work is limited to running handlers.
-   - Register Plugin event subscriptions, Theme routes, and declared agents.
+   - Register Plugin event subscriptions and endpoint routes, Theme page routes, and declared agents.
 
 6. **Web Server Bootstrapping**
-   - Mount Theme routes in the web server.
+   - Mount Theme page routes and Plugin endpoint routes in the web server.
    - Start the event bus and tracing layers.
    - Bind network ports and start the ingress controller.
 
@@ -66,8 +68,14 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 **Key Properties:**
 - Deterministic startup order.
 - No untrusted code execution during initialization.
-- An extension whose manifest or module fails validation is not registered.
-- Git provides a verifiable system baseline at runtime start.
+- An extension whose signature, manifest, or module fails validation is not registered.
+- Git provides a verifiable system baseline at runtime start: only signer-verified commits are served.
+
+### **Updates While Running**
+A running server pulls new commits and verifies their signers as in step 2 before applying them:
+- **Content-only commit:** re-ingested into the running instance's content index; configuration and extensions are untouched.
+- **Commit that changes configuration, extensions, or policies:** a new instance starts on that commit and runs this startup flow; traffic switches to it only once it is ready, and the old instance then stops (blue-green). A running instance never changes its configuration.
+- **Unauthorized commit:** refused and reported; the server keeps serving the last verified commit.
 
 ## 6.3 Server Content Delivery Flow
 **Summary:** The server handles HTTP requests through controlled routing, event dispatch, and template rendering while maintaining sandbox isolation. No model interaction takes place in this flow.
@@ -92,9 +100,10 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
    - Forwards to the web server.
 
 2. **Routing**
-   - The web server matches request paths to the active Theme’s HTTP handlers (GET, POST, HEAD…).
+   - The web server matches request paths to the active Theme’s page routes and HTTP handlers (GET, POST, HEAD…), or to a Plugin's endpoint route.
    - Theme selected based on site configuration and route patterns.
    - The Theme decides whether request, content, and response events are dispatched to Plugins.
+   - A Theme handling a form submission validates the visitor input and may turn it into a change proposal; it never writes directly. Visitor personal data in the submission goes only to the operational store.
 
 3. **Event Dispatch (Request Stage)**
    - Event Bus emits typed request events.
@@ -102,7 +111,8 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 
 4. **Content Resolution**
    - Server queries the content index for relevant content, metadata, and taxonomies.
-   - Content events are dispatched; Plugin proposals may enrich or transform metadata before rendering.
+   - Content events are dispatched; Plugin response proposals may enrich or transform metadata before rendering.
+   - Where content refers to visitor data by pseudonymous identifier (for example an approved comment), display data is joined from the operational store.
 
 5. **Rendering**
    - The Theme supplies the rendering context (content + metadata).
@@ -111,7 +121,7 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 
 6. **Event Dispatch (Response Stage)**
    - Event Bus emits typed response events.
-   - Plugins may propose header or body changes; the Theme decides which to apply.
+   - Plugins may return response proposals for header or body changes; the Theme decides which to apply.
 
 7. **Response Completion**
    - Waits for all plugin event processing to finish or exhaust its budget.
@@ -156,19 +166,21 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
    - Create base configuration if missing.
 
 4. **Console Startup**
-   - Load extensions (themes and plugins) from local repo.
-   - Parse manifests and verify version compatibility.
+   - Load extensions (themes and plugins) from local repo into the preview sandbox.
+   - Verify package signatures, parse manifests, and verify version compatibility.
    - Display admin dashboard (core, themes, plugins, configuration).
 
 5. **Extension Management**
    - User actions (enable, disable, configure, uninstall, upgrade).
-   - Enabling or upgrading an extension presents the capabilities it requests, including model access for its agents, for review. The change is applied only after confirmation.
-   - Each action updates local Git repo and triggers configuration parsing.
+   - Every extension change is presented for review and applied only after confirmation. Enabling or upgrading an extension also presents the capabilities it requests, including model access for its agents.
+   - Each action updates local Git repo and triggers configuration parsing. Unlike a server, the admin client may reload its local preview sandbox to reflect the change.
    - Marketplace search integrates remote extension metadata if enabled.
 
 6. **Proposal Review**
-   - Pending change proposals — from agents, visitor submissions, or other sources — are listed with their author, reasoning, and diff; agent proposals include the agent task trace.
-   - The administrator approves or rejects each one. Approved changes are committed to Git; every decision is recorded in the operational store's audit log.
+   - The admin client pulls the review branch, to which servers push the change proposals that policy holds for human approval, without visitor personal data.
+   - Pending change proposals — from agents, themes handling visitor submissions, plugins, or other sources — are listed with their author, reasoning, and diff; agent change proposals include the agent task trace.
+   - The administrator approves or rejects each one by committing the decision to the review branch and pushing it.
+   - The server pulls the decisions, applies approved change proposals as Git commits, and records every decision in its operational store's audit log.
 
 7. **Publishing Flow**
    - Git pull → merge → commit → push.
@@ -176,27 +188,28 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
    - Ensures all state changes are traceable and reversible.
 
 **Key Properties:**
-- No central API dependency — all actions local-first.
+- No central API dependency — all actions local-first; change-proposal review travels through Git.
 - Git ensures versioned configuration and reproducibility.
 - The UI reaches the backend only through the UI-to-backend bridge.
 - The UI is isolated from the backend and has no direct access to the filesystem or Git.
+- The UI meets WCAG 2.2 AA and is localizable, including right-to-left layouts.
 
 ## 6.5 Event and Extension Runtime Flow
 **Summary:** Events are the communication backbone between core, plugins, and themes.
 
 ### **Actors**
-- **Event Bus**
-- **Extension Host (WebAssembly Sandbox)**
+- **Event Bus** (core rules: subscriptions, phases, dispatch order)
+- **Extension Host (WebAssembly Sandbox)** (runtime adapter that executes the handlers)
 - **Plugin Handlers**
 - **Theme Handlers**
 - **Core Services**
 
 ### **Sequence**
 1. The core emits a typed event (e.g., Request, Content, Response, System).
-2. The Event Bus determines the subscribed handlers from the registrations made at startup.
+2. The Event Bus rules determine the subscribed handlers and their order from the registrations made at startup.
 3. The extension host invokes each handler in its sandbox with bounded memory and execution time.
 4. The handler reads the event data and may call the host interfaces its capabilities allow.
-5. A Plugin handler returns proposals; a Theme handler issues render and write commands.
+5. A Plugin handler returns response proposals; a Theme handler issues render and write commands. Either may submit change proposals, which the core decides through the policy engine (see 6.6, step 6).
 6. The host validates what the handler returns. Calls outside the granted capabilities are denied and logged.
 7. The core waits for the handlers of that stage to complete, or to exhaust their budget, before proceeding to the next stage.
 
@@ -204,11 +217,11 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 - Typed events and commands instead of imperative callbacks or global hooks.
 - Supports local reasoning and verifiable event flow.
 - Phase rules prevent re-entrant dispatch and feedback loops.
-- A handler that exceeds its budget is terminated and its proposals are discarded.
+- A handler that exceeds its budget is terminated and its response proposals are discarded.
 - Handlers in this flow cannot reach the model gateway.
 
 ## 6.6 Agent Task Flow
-**Summary:** Agents run as tasks hosted by the core. Model interaction happens only here, never in the request/response cycle.
+**Summary:** Agents run as tasks scheduled by the agent runtime. Model interaction happens only here, never in the request/response cycle.
 
 ### **Actors**
 - **Agent Runtime**
@@ -236,11 +249,12 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 
 5. **Propose**
    - The agent submits change proposals; it has no other way to change anything.
-   - The core validates each proposal against schema and policy and records it, with its author and reasoning, in the operational store.
+   - The core validates each change proposal against schema and policy and records it, with its author and reasoning, in the operational store.
 
-6. **Approve**
-   - By default a human reviews the proposal in an admin client (see 6.4).
-   - Automatic approval applies only under an explicit, narrowly scoped policy created by a human, and is logged as such.
+6. **Decide**
+   - The policy engine decides each valid change proposal: apply automatically, require human approval, or reject. Approval policies are declarative, versioned in Git, and created only by humans.
+   - A change proposal that no policy covers requires human approval. The server pushes it, without visitor personal data, to the review branch, where an administrator approves or rejects it from an admin client (see 6.4).
+   - Every decision is recorded with the policy or person that made it.
 
 7. **Apply and Record**
    - Approved changes are committed to Git under the extension identity.
@@ -250,10 +264,10 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
    - Once the committed changes are ingested into the content index, they are available to the request path like any other content.
 
 9. **Trace**
-   - The trigger, model interactions, proposals submitted, and outcome are recorded.
+   - The trigger, model interactions, change proposals submitted, and outcome are recorded.
 
 **Failure Handling:**
-- If the model is unavailable, a budget is exhausted, or a proposal fails validation, the task ends and the failure is logged. Rejected proposals are never applied.
+- If the model is unavailable, a budget is exhausted, or a change proposal fails validation, the task ends and the failure is logged. Rejected change proposals are never applied.
 - A failed or slow agent task has no effect on content delivery.
 
 **Key Properties:**
@@ -276,10 +290,10 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 | Layer | Enforcement Mechanism |
 | ----- | --------------------- |
 | **Ingress** | Ingress controller validates request safety (CORS, method, headers). |
-| **Core Execution** | Policy engine evaluates authorization policies before sensitive actions. |
-| **Extension Host** | WebAssembly sandbox enforces isolation; capability-based access to host interfaces. |
+| **Core Execution** | Policy engine evaluates authorization policies before sensitive actions and decides every change proposal; uncovered change proposals require human approval. |
+| **Extension Host** | Package signatures verified on install and every load; WebAssembly sandbox enforces isolation; capability-based access to host interfaces. |
 | **Model Access** | Model gateway is the only route to a model; denied on the request path; subject to capability, policy, and usage limits. |
-| **Persistence** | Git cryptographically secures commits; unauthorized mutations rejected. |
+| **Persistence** | Git cryptographically secures commits; a server serves a commit only after verifying its signature and that its signer is authorized for the paths it changes, so direct pushes cannot bypass roles. Visitor personal data stays out of Git. |
 | **Secrets** | Secrets store holds encrypted secrets accessible only to trusted components. |
 
 These guarantees ensure no untrusted code can alter system behavior outside its declared scope.
@@ -287,11 +301,11 @@ These guarantees ensure no untrusted code can alter system behavior outside its 
 ## 6.9 Summary
 **Summary:** WhisperCMS runtime flows are deterministic, observable, and safe.
 
-- **Startup Flow:** Deterministic initialization and safe registration.
+- **Startup Flow:** Deterministic initialization, signer and signature verification, and safe registration; content updates re-ingested, configuration updates applied by blue-green swap.
 - **Delivery Flow:** Event-driven request handling and templated response generation, with no model interaction.
-- **Admin Client Flow:** Local-first authoring, configuration, extension management, and proposal review on desktop and mobile.
+- **Admin Client Flow:** Local-first authoring, configuration, extension management, and change-proposal review through the review branch on desktop and mobile.
 - **Extension Flow:** Typed, sandboxed event execution with bounded cost.
-- **Agent Task Flow:** Agent work and model interaction hosted by the core, outside the request/response cycle.
+- **Agent Task Flow:** Agent work and model interaction, outside the request/response cycle, with change proposals decided by policy.
 
 **Result:**
 A runtime architecture in which request handling stays predictable and verifiable, and agent work cannot affect response time.

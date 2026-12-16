@@ -1,0 +1,28 @@
+## Description
+
+What does this change do, and why?
+
+## Specification
+
+Spec: `specs/NNN-feature-name/` (spec.md, plan.md, tasks.md) — or "none" for documentation-only
+changes and chores.
+
+## Merge gates
+
+See *Merge gates* in `.specify/memory/constitution.md`. Gates for components that don't exist yet
+are marked not applicable in the plan's constitution check.
+
+- [ ] Complies with the constitution: no Safety trade-offs, and the plan's constitution check passes
+- [ ] All tasks in `tasks.md` are complete
+- [ ] `cargo fmt --check` and `cargo clippy` are clean under the workspace lint table
+- [ ] All tests pass on every supported platform
+- [ ] Merged coverage is 100 %, with no exclusions and no `#[cfg(test)]` modules in `src/`
+- [ ] `dyn` and `unsafe` allowlist checks pass; Miri passes on allowlisted `unsafe` crates
+- [ ] `cargo-deny` and `cargo-audit` pass
+- [ ] No unexplained regression in the benchmark suite
+- [ ] Defect fixes include a test that reproduces the defect
+- [ ] `docs/arc42/` updated if architecture changed; diagrams regenerated (`cargo make check-diagrams`)
+
+## Related issues
+
+Closes #

@@ -18,12 +18,15 @@ workspace {
                 }
 
                 group "Core: domain + application" {
-                    Admin_AppServices = component Admin_AppServices "Admin Backend (domain + application crates: author, configure, review proposals, preview, publish; owns filesystem and Git access)" "Rust" "Component,Application"
-                    Admin_ExtensionHost = component Admin_ExtensionHost "Extension Host for previews (WebAssembly sandbox; no JIT on iOS/iPadOS)" "Rust" "Component,Application"
+                    Admin_AppServices = component Admin_AppServices "Admin Backend (domain + application crates: author, configure, review change proposals, preview, publish; pure logic behind ports)" "Rust" "Component,Application"
+                }
+
+                group "Runtime adapters" {
+                    Admin_ExtensionHost = component Admin_ExtensionHost "Extension Host for previews (WebAssembly sandbox; no JIT on iOS/iPadOS; may reload when the administrator changes extensions)" "Rust" "Component,Adapter,Runtime"
                 }
 
                 group "Outbound adapters" {
-                    Admin_GitAdapter = component Admin_GitAdapter "Git Client (adapter-git: clone/commit/push/pull; staging/preview/main)" "Git" "Component,Adapter,Outbound"
+                    Admin_GitAdapter = component Admin_GitAdapter "Git Client (adapter-git: clone/commit/push/pull of environment branches and the review branch)" "Git" "Component,Adapter,Outbound"
                     Admin_IndexAdapter = component Admin_IndexAdapter "Content Index Adapter (adapter-index; local derived index for preview and search)" "Embedded store" "Component,Adapter,Outbound"
                     Admin_FSAdapter = component Admin_FSAdapter "Local Persistence (local instance settings, site configuration, local repo)" "Filesystem" "Component,Adapter,Outbound"
                     Admin_MarketplaceClient = component Admin_MarketplaceClient "Marketplace Client (query extension metadata)" "" "Component,Adapter,Outbound,Optional"
@@ -32,7 +35,7 @@ workspace {
                 # Dependencies point inward: adapters implement application ports
                 Admin_UI -> Admin_AppServices "Invokes admin commands" "UI-to-backend bridge"
                 Admin_AppServices -> Admin_ExtensionHost "Renders previews in the sandbox"
-                Admin_AppServices -> Admin_GitAdapter "Commit/push/pull changes"
+                Admin_AppServices -> Admin_GitAdapter "Commit/push/pull changes; read pending change proposals and commit review decisions"
                 Admin_AppServices -> Admin_IndexAdapter "Builds and queries the local content index"
                 Admin_AppServices -> Admin_FSAdapter "Read/write local settings & repo state"
                 Admin_AppServices -> Admin_MarketplaceClient "Query extension metadata"
@@ -48,29 +51,35 @@ workspace {
 
                 group "Inbound adapters" {
                     IngressController = component IngressController "Ingress Controller (adapter-http; CORS, methods, headers, rate limits)" "Rust" "Component,Adapter,Inbound"
-                    WebServer = component WebServer "HTTP Router (adapter-http; maps routes to active Theme handlers)" "Rust" "Component,Adapter,Inbound"
+                    WebServer = component WebServer "HTTP Router (adapter-http; maps page routes to the active theme and endpoint routes to plugins)" "Rust" "Component,Adapter,Inbound"
                 }
 
                 # Core (kernel), trusted
                 group "Core: domain + application" {
-                    CoreServices = component CoreServices "Domain and Application Services (domain + application crates: content, revisioning, proposal validation and approval)" "Rust" "Component,Application"
-                    EventBus = component EventBus "Event Bus (typed request/content/response/system events and commands)" "Rust" "Component,Application"
-                    ExtensionHost = component ExtensionHost "Extension Host (manifest validation, sandbox lifecycle, capability enforcement, execution budgets)" "Rust" "Component,Application"
-                    TemplateEngine = component TemplateEngine "Template Engine (host service; renders precompiled theme templates)" "Rust" "Component,Application"
-                    AgentRuntime = component AgentRuntime "Agent Runtime (schedules and supervises agent tasks outside the request path)" "Rust" "Component,Application"
+                    CoreServices = component CoreServices "Domain and Application Services (domain + application crates: content, revisioning, change-proposal validation and policy decisions)" "Rust" "Component,Application"
+                    EventBus = component EventBus "Event Bus (typed request/content/response/system events, phase rules, and dispatch order; pure logic behind ports)" "Rust" "Component,Application"
+                }
+
+                # Stateful runtime services: adapters behind application ports
+                group "Runtime adapters" {
+                    ExtensionHost = component ExtensionHost "Extension Host (adapter crate: package signature and manifest validation, sandbox lifecycle, capability enforcement, execution budgets)" "Rust" "Component,Adapter,Runtime"
+                    TemplateEngine = component TemplateEngine "Template Engine (adapter crate; renders precompiled theme templates)" "Rust" "Component,Adapter,Runtime"
+                    AgentRuntime = component AgentRuntime "Agent Runtime (adapter crate; schedules and supervises agent tasks outside the request path)" "Rust" "Component,Adapter,Runtime"
                 }
 
                 # Extension code, untrusted; runs only inside the sandbox
                 group "WebAssembly sandbox (untrusted)" {
-                    PluginHandlers = component PluginHandlers "Plugin handlers (observe events, return response proposals)" "WebAssembly" "Component,Extension,Untrusted"
-                    ThemeHandlers = component ThemeHandlers "Theme handlers (handle routes, apply proposals, write responses)" "WebAssembly" "Component,Extension,Untrusted"
+                    PluginHandlers = component PluginHandlers "Plugin handlers (observe events, return response proposals, serve plugin endpoints, submit change proposals)" "WebAssembly" "Component,Extension,Untrusted"
+                    ThemeHandlers = component ThemeHandlers "Theme handlers (handle page routes and visitor input, apply response proposals, write responses)" "WebAssembly" "Component,Extension,Untrusted"
                     Agents = component Agents "Agents of agentic extensions (run as agent tasks, never on the request path; can only submit change proposals)" "WebAssembly" "Component,Extension,Untrusted"
                 }
 
                 group "Outbound adapters" {
-                    GitAdapter = component GitAdapter "Content Repository Adapter (adapter-git; content, configuration, and extension packages from Git)" "Git" "Component,Adapter,Outbound"
+                    GitAdapter = component GitAdapter "Content Repository Adapter (adapter-git; content, configuration, and extension packages from Git; commit signer verification; review branch)" "Git" "Component,Adapter,Outbound"
                     IndexAdapter = component IndexAdapter "Content Index Adapter (adapter-index; derived, rebuildable from Git)" "Embedded store" "Component,Adapter,Outbound"
-                    OpsAdapter = component OpsAdapter "Operational Store Adapter (adapter-ops; proposals, approvals, audit log, operational settings)" "Embedded store" "Component,Adapter,Outbound"
+                    ExtDataAdapter = component ExtDataAdapter "Extension Data Adapter (adapter-extdata; per-extension data, isolated per extension; written only through approved change proposals)" "Embedded store" "Component,Adapter,Outbound"
+                    OutboundNetwork = component OutboundNetwork "Outbound Network Service (capability-gated, host-restricted, time-bounded, circuit-broken calls to external services; never a route to a model)" "Rust" "Component,Adapter,Outbound,Security"
+                    OpsAdapter = component OpsAdapter "Operational Store Adapter (adapter-ops; change proposals, decisions, audit log, visitor personal data, operational settings)" "Embedded store" "Component,Adapter,Outbound"
                     PolicyEngine = component PolicyEngine "Policy Engine (declarative authorization)" "Rust" "Component,Adapter,Outbound,Security"
                     Secrets = component Secrets "Secrets Store (credentials, keys; never exposed to extensions)" "Rust" "Component,Adapter,Outbound,Security"
                     ModelGateway = component ModelGateway "Model Gateway (adapter-models; the only route to a model; never a dependency of request-path crates)" "Rust" "Component,Adapter,Outbound,Security"
@@ -83,14 +92,16 @@ workspace {
                 ExtensionHost -> ThemeHandlers "Invokes route handlers (bounded); applies response proposals and takes render and write commands"
                 ExtensionHost -> PluginHandlers "Invokes event handlers (bounded); collects response proposals"
                 ExtensionHost -> TemplateEngine "Renders templates with the theme's context"
-                ExtensionHost -> CoreServices "Serves capability-gated host interfaces (content queries, change-proposal submission)"
+                ExtensionHost -> CoreServices "Serves capability-gated host interfaces (content queries, change-proposal submission, outbound network)"
                 ExtensionHost -> PolicyEngine "Checks capabilities and policies"
                 ExtensionHost -> GitAdapter "Loads extension packages at startup"
                 CoreServices -> EventBus "Emits content and system events"
                 CoreServices -> IndexAdapter "Updates and queries the content index"
-                CoreServices -> OpsAdapter "Records change proposals, approvals, and the audit log"
-                CoreServices -> GitAdapter "Reads content and configuration"
-                CoreServices -> PolicyEngine "Authorizes sensitive actions"
+                CoreServices -> OpsAdapter "Records change proposals, decisions, and the audit log; reads visitor personal data for rendering"
+                CoreServices -> GitAdapter "Reads content and configuration; verifies commit signers; exchanges pending change proposals on the review branch"
+                CoreServices -> PolicyEngine "Authorizes privileged actions and decides change proposals"
+                CoreServices -> ExtDataAdapter "Reads extension data; applies approved changes to it"
+                CoreServices -> OutboundNetwork "Performs granted outbound calls for extensions"
                 CLI -> CoreServices "Invokes setup and maintenance commands"
                 CLI -> IngressController "Starts and stops"
                 CLI -> WebServer "Starts and stops"
@@ -108,11 +119,14 @@ workspace {
 
             # Internal data stores (modeled as containers); engines are chosen per store in feature plans
             ContentIndex = container ContentIndex "Derived store: structured content, metadata, and search indexes; rebuildable from Git, never backed up" "Embedded store" "Container,Database,Derived"
-            OpsStore = container OpsStore "Authoritative store: change proposals, approvals, audit log, operational settings; backed up (placement across runtimes is an open decision)" "Embedded store" "Container,Database,Authoritative"
+            OpsStore = container OpsStore "Authoritative store held by each server: change proposals, decisions, audit log, visitor personal data, operational settings; backed up" "Embedded store" "Container,Database,Authoritative"
+
+            ExtensionData = container ExtensionData "Authoritative store: per-extension data that is not content (counters, subscriber lists, form entries); backed up" "Embedded store" "Container,Database,Authoritative"
 
             # Container-to-container wiring
             Server -> ContentIndex "Updates and queries content and search indexes"
-            Server -> OpsStore "Records change proposals, approvals, and audit log"
+            Server -> OpsStore "Records change proposals, decisions, and the audit log"
+            Server -> ExtensionData "Reads and updates per-extension data"
             AdminClient -> ContentIndex "Builds a local content index for preview and search"
         }
 
@@ -124,6 +138,7 @@ workspace {
 
         
         Marketplace = softwareSystem Marketplace "Index of publicly available extensions (optional)" "External,System,Marketplace,Optional"
+        ExternalServices = softwareSystem ExternalServices "Services that extensions are granted to call: media, email, spam checks, embed providers (optional)" "External,System,Optional"
         ModelEndpoint = softwareSystem ModelEndpoint "AI model used by the agents of agentic extensions (optional)" "External,System,Model,Optional"
 
         # People ↔ Systems
@@ -133,9 +148,10 @@ workspace {
         visitor -> IngressController "Requests pages and assets" "HTTP/HTTPS"
 
         # Systems ↔ External Systems
-        AdminClient -> GitRepo "Commit & push staging/preview/main branches" "Git"
-        Server -> GitRepo "Clone/Pull latest commits on startup/interval" "Git"
+        AdminClient -> GitRepo "Commit & push environment branches; review change proposals on the review branch" "Git"
+        Server -> GitRepo "Pulls and verifies commits (content hot, configuration by blue-green swap); pushes pending change proposals to the review branch" "Git"
         AdminClient -> Marketplace "Search extension metadata" "" "Optional"
+        OutboundNetwork -> ExternalServices "Calls granted hosts for extensions" "HTTPS" "Optional"
         ModelGateway -> ModelEndpoint "Sends model requests for agent tasks; never from the request path" "" "Optional"
 
         deploymentEnvironment Server {
@@ -153,17 +169,18 @@ workspace {
             }
 
             ProdServer = deploymentNode "WhisperCMS Server Node" "Bare metal, VM, or container on macOS, Windows, or Linux" {
-                deploymentNode "Content Delivery Server" "Standalone binary containing the core and the server adapters" "Rust binary" {
+                deploymentNode "Content Delivery Server" "Standalone binary containing the core and the server adapters; configuration changes start a new instance and switch traffic to it (blue-green)" "Rust binary" {
                     containerInstance Server
                 }
                 deploymentNode "Local Storage" "Git clone, content index, and operational store" "Filesystem" {
                     containerInstance ContentIndex
                     containerInstance OpsStore
+                    containerInstance ExtensionData
                 }
             }
 
             # Runtime relationships
-            ProdServer -> GitServer "Pull" "Git"
+            ProdServer -> GitServer "Pull; push the review branch" "Git"
             Edge -> ProdServer "Traffic from visitors on configurable ports" "HTTP/HTTPS"
         }
 
@@ -223,7 +240,7 @@ workspace {
             include IngressController WebServer
             include EventBus ExtensionHost TemplateEngine CoreServices
             include ThemeHandlers PluginHandlers
-            include IndexAdapter OpsAdapter GitAdapter PolicyEngine
+            include IndexAdapter OpsAdapter GitAdapter PolicyEngine ExtDataAdapter
             autolayout lr
             title "WhisperCMS - Server - Request Path (no model interaction)"
         }
@@ -231,7 +248,7 @@ workspace {
         component Server WhisperCMS-Component-Server-AgentPath {
             include EventBus AgentRuntime ExtensionHost Agents
             include CoreServices OpsAdapter
-            include ModelGateway PolicyEngine Secrets ModelEndpoint
+            include ModelGateway PolicyEngine Secrets ModelEndpoint OutboundNetwork ExternalServices
             exclude "EventBus -> ExtensionHost"
             exclude "CoreServices -> EventBus"
             autolayout lr

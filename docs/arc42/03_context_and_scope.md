@@ -2,8 +2,8 @@
 ## Extensions: Plugins and Themes
 Extensibility is central to WhisperCMS, but never at the expense of security. It organizes add-ons into the category of extensions, which come in two types: plugins and themes. Extensions are architected with enforced boundaries that prevent them from compromising security or system integrity.
 - Plugins extend and modify functionality without altering how content is presented.
-- Themes define presentation and user-facing design.
-- Boundaries are enforced so that extensions cannot bleed across responsibilities. Plugins do not silently take over theming, and themes stay focused on delivery.
+- Themes own the site's page routes, request handling, and presentation.
+- Boundaries are enforced so that extensions cannot bleed across responsibilities. Plugins do not take over presentation, and no extension writes anything directly: persistent changes are change proposals that the core decides.
 
 This separation is central to keeping the system predictable and safe, while still giving developers powerful ways to extend behavior.
 
@@ -12,9 +12,9 @@ The WhisperCMS Architecture Specification defines the core functional boundaries
 ### 1. Marketing, Commerce, and Membership Features
 WhisperCMS is a content management system, not a digital experience or e-commerce platform. Features such as cart management, checkout, payments, membership tiers, or subscription handling are intentionally excluded. These can be implemented as extensions or external integrations but will never be part of the core system.
 ### 2. Editorial Workflow Automation
-While the architecture supports drafting, publishing, and versioning, it does not implement full editorial workflows such as multi-step approvals, content assignment, or task automation. These belong to higher-level product layers or third-party extensions. The system provides the primitives (states, versioning, events) but not the workflow logic itself.
+While the architecture supports drafting, publishing, and versioning, it does not implement full editorial workflows such as multi-step approvals, content assignment, or task automation. These belong to higher-level product layers or third-party extensions. Drafting and review are handled through Git branches and promotion between them, not through core content states; the system provides those primitives (branches, versioning, events) but not the workflow logic itself.
 ### 3.  Media Asset Management
-WhisperCMS supports references to static assets (e.g., images, documents, media) but does not include full Digital Asset Management (DAM) capabilities such as transcoding, resizing, tagging, or metadata enrichment. These functions should be handled by extensions or connected external services.
+WhisperCMS provides typed media references in content and the extension points for media providers, but media storage, delivery, and transformation (for example image derivatives, transcoding, resizing, tagging, or metadata enrichment) are provided by extensions, typically backed by external media services. It does not include Digital Asset Management (DAM) capabilities.
 ### 4. Advanced Recommendation Engines
 The architecture provides structured content and queryable metadata. While this enables implementations to add full-text search engines, semantic ranking, and basic personalization, it does not define or include advanced personalization or AI-assisted content recommendation. Implementations may add these capabilities through external search backends or specialized extensions.
 ### 5. Analytics, Reporting, and Dashboards
@@ -28,7 +28,7 @@ WhisperCMS does not directly implement SEO tools, meta tag generators, or social
 ### 9. Live Editing Interfaces
 While the architecture supports themes and content administration, it does not define an interactive live editor, drag-and-drop builder, or visual composer. Those are considered user experience layers that may be built atop the architecture but are not part of it.
 ### 10. AI-Assisted Authoring or Automation
-WhisperCMS does not include AI-based content generation, tagging, or moderation in its core. The core hosts agents that belong to agentic extensions — it provides scheduling, model access mediation, and enforcement, but contains no intelligence of its own. AI capabilities may be introduced as agentic extensions subject to the same isolation, capability, and sandbox constraints as all other untrusted logic.
+WhisperCMS does not include AI-based content generation, tagging, or moderation in its core. WhisperCMS hosts agents that belong to agentic extensions — its agent runtime, model gateway, and extension host provide scheduling, model access mediation, and enforcement — but the core contains no intelligence of its own. AI capabilities may be introduced as agentic extensions subject to the same isolation, capability, and sandbox constraints as all other untrusted logic.
 ### 11. External API Aggregation or Federated Content Sources
 WhisperCMS does not act as a gateway or integrator for external APIs, content feeds, or third-party data sources. While extensions may fetch and transform external data, the core system itself does not manage synchronization, federation, or remote data pipelines.
 ### 12. Workflow Orchestration Across Sites or Tenants
