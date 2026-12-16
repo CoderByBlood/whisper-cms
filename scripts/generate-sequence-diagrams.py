@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 
+import json
 import os
 import sys
-import json
+
 
 def collect_elements_from_element(element, element_map):
     eid = element.get("id")

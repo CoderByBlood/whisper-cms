@@ -1,17 +1,9 @@
----
-name: 🧹 Chore
-about: Minor changes, refactors, or maintenance
-title: "[Chore] "
-labels: chore
----
-
 ## Description
 
 What maintenance or refactor is being done?
 
 ## Checklist
 
-- [ ] Code is formatted (`cargo fmt`)
-- [ ] Lints pass (`cargo clippy`)
+The merge gates in `.github/pull_request_template.md` apply to every pull request.
 
 ## Additional Notes

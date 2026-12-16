@@ -1,0 +1,56 @@
+@startuml WhisperCMS-Flow-AdminClient-Admin
+!include _style.iuml
+title WhisperCMS - Admin Client Administration Flow (arc42 6.4, steps 5-7)
+
+start
+:Admin dashboard;
+repeat
+  switch (Administrator action?)
+  case (Manage extensions)
+    :Search the marketplace (optional) or pick an installed extension;
+    :Choose enable, disable, configure, uninstall, or upgrade;
+    :Present the change for review: configuration changes and,
+    for enable or upgrade, the requested capabilities
+    (including model access for agents);
+    if (Administrator confirms?) then (yes)
+      :Apply the change to the local repository;
+      :Re-parse the site configuration;
+    else (no)
+      :Discard the change;
+    endif
+  case (Review change proposals)
+    :Pull the review branch;
+    :List change proposals that policy sent for human
+    approval, with author, reasoning, and diff;
+    note right
+      Proposals come from plugins, themes (visitor
+      submissions), or agents. Agent proposals
+      include the agent task trace. Visitor
+      personal data is never in the review branch.
+    end note
+    if (Approve?) then (yes)
+      :Commit an approval decision to the review branch;
+    else (no)
+      :Commit a rejection decision to the review branch;
+    endif
+    :Push the review branch;
+    note right
+      The server applies approved proposals and
+      records every decision in its audit log.
+    end note
+  case (Author content)
+    :Edit content;
+    :Preview in the extension host sandbox;
+    :Commit to the local repository;
+  case (Publish)
+    :Pull from the remote repository;
+    if (Merge conflicts?) then (yes)
+      :Resolve conflicts;
+    else (no)
+    endif
+    :Commit the merge;
+    :Push to the remote repository;
+  endswitch
+repeat while (Continue working?) is (yes) not (no)
+stop
+@enduml

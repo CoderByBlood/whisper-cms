@@ -46,12 +46,12 @@ participate in the discussion around bugs and participate in reviewing PRs.
 ### Asking for General Help
 
 If you have reviewed existing documentation and still have questions or are
-having problems, you can [open a discussion] asking for help.
+having problems, you can [open an issue] asking for help.
 
 In exchange for receiving help, we ask that you contribute back a documentation
 PR that helps others avoid the problems that you encountered.
 
-[open a discussion]: https://github.com/CoderByBlood/whisper-cms/issues/new
+[open an issue]: https://github.com/CoderByBlood/whisper-cms/issues/new
 
 ### Submitting a Bug Report
 
@@ -111,11 +111,32 @@ usually a good idea to first open an issue describing the change to solicit
 feedback and guidance. This will increase the likelihood of the PR getting
 merged.
 
+### Spec-driven development
+
+WhisperCMS is built with spec-driven development using
+[GitHub Spec Kit](https://github.com/github/spec-kit). Code changes follow this
+path:
+
+1. Read the [constitution](.specify/memory/constitution.md). It is binding, and
+   every pull request is checked against it.
+2. Pick the next feature from [`docs/features.md`](docs/features.md), or open an
+   issue to propose a new one.
+3. Write the specification, plan, and tasks under `specs/NNN-feature-name/`
+   with the `/speckit-*` commands described in the [README](README.md).
+4. Implement the tasks. Contract tests are always required, and coverage must
+   stay at 100 %.
+5. Open a pull request. The default template lists the merge gates it must
+   pass.
+
+Code without a specification, plan, and tasks is not merged. Documentation
+fixes, defect fixes against an existing specification, and chores don't need a
+new specification.
+
 ## I need a feature
 
-Feature requests from anyone is definitely welcomed! We will implement feature
-proposals if it benefits everyone, but of course code contributions will more
-likely be accepted.
+Feature requests from anyone are definitely welcome! Open an issue describing
+what you need and why. Accepted requests are added to
+[`docs/features.md`](docs/features.md) and specified before they are built.
 
 ## I want to support
 

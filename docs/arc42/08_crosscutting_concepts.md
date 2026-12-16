@@ -2,184 +2,295 @@
 ## 8.1 Overview
 **Summary:** WhisperCMS applies explicit, system-wide concepts to ensure safety, performance, determinism, and extensibility.
 
-Crosscutting concepts are consistent patterns implemented across all system layers — server, desktop, and extension environments.  
+Crosscutting concepts are consistent patterns implemented across all system layers — server, admin client, and extension environments.
 They reinforce WhisperCMS’s priorities: **Safety → Performance → UX → DX**, governed by the **Zero-Cost Abstractions** rule.
+
+Concepts are described by mechanism. Technology selections are recorded in sections 04 and 09.
 
 ## 8.2 Safety and Isolation
 **Summary:** Safety is enforced through process, capability, and trust boundaries.
 
-- **Sandboxed Extensions:**  
-  - All plugins and themes execute within `rhai` sandboxes.  
-  - No direct filesystem, network, or environment access without declared capability.  
+- **Sandboxed Extensions:**
+  - All plugins and themes execute as WebAssembly modules inside sandboxes run by the extension host, a runtime adapter.
+  - A module has no ambient authority: no filesystem, network, or environment access without a declared and granted capability. Network access goes only through the outbound network service: time-bounded, circuit-broken, outside the request path unless explicitly granted with a strict time budget, and never a route to a model.
+  - No extension writes anything directly; persistent changes are change proposals decided by policy (8.5).
+  - Each instance has isolated, bounded memory and a bounded execution time.
   - Capabilities validated at load time and logged for audit.
 
-- **Ingress Safety:**  
-  - `pingora` validates every external request (method, headers, CORS, rate limits).  
-  - Rejects unsafe input before it reaches Axum routes.
+- **Signed Inputs:**
+  - Extension packages are signed by their publisher; the signature is verified on install and on every load, and an unsigned or mismatched package is not loaded.
+  - Before serving a commit, a server verifies that every new commit is validly signed and that its signer is authorized by policy for the paths it changes. An unauthorized commit is refused and reported, and the last verified commit keeps serving, so a direct push to the remote cannot bypass roles.
 
-- **Policy Enforcement:**  
-  - `cedar` evaluates authorization policies declaratively before any privileged action.  
-  - Fine-grained roles for admin, system, and extension identities.
+- **Model Isolation:**
+  - Models are reached only through the model gateway, only by agent tasks.
+  - The request/response cycle has no access to the model gateway.
+  - Model output is untrusted data.
 
-- **Secret Management:**  
-  - `rops` provides encrypted secret storage, isolated per environment.  
-  - Secrets never exposed to extension contexts.
+- **Ingress Safety:**
+  - The ingress controller validates every external request (method, headers, CORS, rate limits).
+  - Rejects unsafe input before it reaches web server routes.
 
-- **Deterministic Execution:**  
-  - No dynamic linking or runtime reflection.  
-  - All execution paths reproducible from versioned configuration and content.
+- **Policy Enforcement:**
+  - The policy engine, an outbound adapter, evaluates authorization policies declaratively before any privileged action.
+  - It decides every change proposal: apply automatically, require human approval, or reject. A change proposal no policy covers requires human approval.
+  - Fine-grained roles for admin, system, and extension identities, including which signers may change which paths.
+
+- **Secret Management:**
+  - Encrypted secret storage, isolated per environment.
+  - Secrets never exposed to extension contexts, including model credentials.
+
+- **Deterministic Execution:**
+  - No native dynamic linking or runtime reflection; a server loads extension modules only at startup. Admin clients may reload their preview sandbox.
+  - All request-handling paths reproducible from versioned configuration and content.
 
 ## 8.3 Performance and Zero-Cost Abstractions
 **Summary:** Every abstraction must add negligible runtime, memory, or security overhead.
 
-- **Language Choice:** Rust guarantees predictable performance without garbage collection.  
-- **Async and Streaming I/O:** `tokio`, `axum`, and `lol_html` enable non-blocking throughput.  
-- **Pay-for-What-You-Use:** Optional features compiled conditionally; unused modules incur no cost.  
-- **Local Reasoning:** Functions and abstractions are small, explicit, and testable in isolation.  
-- **Benchmark Verification:** Profiling and load tests confirm near-zero abstraction tax before merges.  
+- **Language Choice:** Safe Rust guarantees predictable performance without garbage collection.
+- **Static Dispatch:** Ports are consumed through generics resolved at compile time; `dyn` is used only where static dispatch is impossible, and every use is on a reviewed allowlist.
+- **Async and Streaming I/O:** Non-blocking request handling and streaming transformations.
+- **Pay-for-What-You-Use:** Optional features compiled conditionally; unused modules incur no cost. With no agentic extension installed, the agent runtime and model gateway impose near-zero overhead.
+- **Sandbox Boundary Cost:**
+  - Modules are validated and prepared at startup, so per-request work is limited to running handlers.
+  - Extensions exchange small typed values and descriptors with the host; bulk and streaming work stays in the host.
+  - The cost of crossing the boundary is measured against the latency targets in section 10.
+- **Model-Free Request Path:** Model interaction is the slowest and least predictable work in the system, so it is kept out of the request/response cycle entirely.
+- **Local Reasoning:** Functions and abstractions are small, explicit, and testable in isolation.
+- **Benchmark Verification:** Profiling and load tests confirm near-zero abstraction tax before merges.
 
 ## 8.4 Configuration and Environment
 **Summary:** Configuration is explicit, versioned, and human-readable.
 
-- **Primary Config Files:** `settings.toml`, `config.toml` per site instance.  
-- **Version Control:** All configuration stored and versioned via Git.  
-- **Hierarchical Overrides:** Local overrides validated and merged deterministically.  
-- **Immutable Startup:** Configurations loaded once on startup; runtime changes require commit + restart.  
+- **Primary Config Files:** local instance settings and a site configuration per site instance, in human-readable formats.
+- **Version Control:** Site configuration stored and versioned via Git.
+- **Hierarchical Overrides:** Local overrides validated and merged deterministically.
+- **Immutable Startup:** A server loads configuration once, at startup; a running instance never changes it. A commit that changes configuration, extensions, or policies is applied by starting a new instance on that commit and switching traffic to it once it is ready (blue-green). Content-only commits are re-ingested by the running instance.
 - **Cross-Environment Consistency:** Git branches separate staging, preview, and production states.
 
 ## 8.5 Persistence and Data Integrity
-**Summary:** Git provides immutability, SQLite provides performance.
+**Summary:** Git provides immutability for content and configuration; classified embedded stores provide performance and operational state.
 
-- **Dual Persistence Model:**  
-  - **Git:** canonical system-of-record, audit trail, and deployment channel.  
-  - **SQLite / LibSQL:** runtime transactional cache for reads and queries.
+- **Layered Persistence Model:**
+  - **Git:** canonical system-of-record for content, configuration, and extension state; audit trail and deployment channel. A review branch carries pending change proposals and their decisions and is never served.
+  - **Derived stores:** fully rebuildable from Git, never backed up, deletable at any time. The content index is derived, and CI verifies that a `rebuild-index` from Git matches the incrementally maintained index.
+  - **Authoritative stores:** hold data that cannot be rebuilt from Git; backed up and restore-tested. The operational store, held by each server, holds change proposals, decisions, the audit log, visitor personal data, and operational settings. The extension data store holds host-provided per-extension data, written only through change proposals decided by policy.
 
-- **Synchronization:**  
-  - Admin commits changes locally → pushed to remote Git → server pulls and rebuilds cache.  
+- **Store Rules:**
+  - Each store is owned by one adapter crate and reached only through ports; its engine never leaks into inner crates.
+  - Engines are embedded — never a separately operated database service — and chosen per store according to its access pattern.
+  - No cross-store queries or transactions.
+  - Authoritative stores use versioned, forward-only migrations and crash-safe durability; a derived store may apply a schema change by rebuilding from Git.
+  - Data derivable from Git is never the source of truth in an authoritative store.
+
+- **Synchronization:**
+  - Admin commits changes locally → pushed to remote Git → server pulls, verifies commit signers, and re-ingests content-only commits; a commit that changes configuration, extensions, or policies is served by a new instance (blue-green).
+  - Change proposals that require human approval travel server → review branch → admin client, and decisions travel back the same way.
   - No direct remote database writes.
 
-- **Data Validation:**  
-  - Schema-checked serialization using `gray_matter`, `serde_yaml`, and `toml_edit`.  
+- **Data Validation:**
+  - Schema-checked parsing of front matter, content, and configuration.
   - Invalid data rejected before persistence.
 
-- **Durability Guarantees:**  
-  - Git commits atomic and cryptographically signed.  
-  - SQLite transactions ACID-compliant.
+- **Durability Guarantees:**
+  - Git commits atomic and cryptographically signed.
+  - Authoritative stores are crash-safe and backed up; derived stores are recoverable by rebuilding from Git.
+
+- **Visitor Personal Data:**
+  - Names, email addresses, and IP addresses of visitors are never committed to Git. They are held only in the operational store and referenced from Git by pseudonymous identifiers.
+  - Erasure deletes them from the operational store without rewriting Git history.
+  - Approved comments are committed with only their approved text and a pseudonymous submitter identifier; display data is joined from the operational store when rendering.
+
+- **Media:**
+  - Content holds typed media references; media storage, delivery, and transformation, including image derivatives, are provided by media provider extensions.
+
+- **Extension-Originated Changes (including agents):**
+  - Arrive only as change proposals, validated by the core and recorded in the operational store.
+  - Decided by the policy engine — applied automatically, held for human approval, or rejected — with uncovered change proposals held for human approval; durable only once recorded in Git (or, for extension data, in the extension data store).
+  - Every decision recorded with the policy or person that made it; changes attributed to the extension identity that produced them.
 
 ## 8.6 Eventing and Messaging
 **Summary:** Event-driven communication decouples core, plugins, and themes.
 
-- **Event Bus:** Implemented via `leptos_reactive` (reactive signal/effects).  
-- **Event Types:** request, content, response, and system events.  
-- **Reactive Model:**  
-  - Core emits typed signals.  
-  - Plugins register signal in effects.  
-  - Event Bus executes matching plugin effects asynchronously.  
-- **Safety:**  
-  - Plugin timeouts and quotas enforced.  
-  - Event order deterministic; cyclic dependencies are explicit and testable.  
-- **Transparency:**  
-  - All events logged for observability via `tracing`.
+- **Event Bus:** Core logic that defines typed events and commands, phase rules, and dispatch order. It is pure; the extension host, a runtime adapter, executes the handlers it selects.
+- **Event Types:** request, content, response, and system events.
+- **Dispatch Model:**
+  - Core emits typed events.
+  - Extensions declare their subscriptions in their manifests; subscriptions are registered at startup.
+  - The extension host invokes each subscribed handler inside its sandbox.
+  - Plugins answer with response proposals, which the theme accepts or discards and which never persist; themes answer with render and write commands. Either may submit change proposals.
+- **Two Execution Contexts:**
+  - Request, content, and response events dispatched for a visitor request are handled on the request path.
+  - Agent tasks are triggered by events and commands outside the request path.
+- **Safety:**
+  - Handler timeouts and resource limits enforced by the host.
+  - Event order deterministic; phase rules prevent re-entrant dispatch and feedback loops.
+- **Transparency:**
+  - All events logged for observability via tracing.
 
 ## 8.7 Extensibility and Plugins/Themes
 **Summary:** Extensibility is strictly bounded and declarative.
 
-- **Extension Types:**  
-  - **Plugins:** augment behavior, workflows, or content transformations.  
-  - **Themes:** define presentation and routing.
+- **Extension Types:**
+  - **Plugins:** change behavior: answer events with response proposals and may declare endpoint routes of their own (for example webhooks and callbacks) outside the theme's page routes.
+  - **Themes:** own page routes, request handling (including form submissions), and presentation; may turn validated visitor input into change proposals.
 
-- **Manifest-Driven:** Each extension declares:  
-  - Capabilities (filesystem, network, config access).  
-  - Version compatibility and required APIs.  
+- **Packaging:** Each extension is a package containing a manifest, a WebAssembly module, and, for themes, templates and static assets, signed by its publisher.
+
+- **Manifest-Driven:** Each extension declares:
+  - Capabilities (filesystem, outbound network, config access, extension data storage, endpoint routes, model access).
+  - Version compatibility and required host interfaces.
   - Configuration schema.
+  - Event subscriptions, page routes, or endpoint routes.
+  - Agents, if any.
 
-- **Lifecycle:**  
-  1. Installed via Git or marketplace.  
-  2. Verified and loaded at startup.  
-  3. Executed through event subscriptions.  
+- **Host Services:** Capability-gated services the extension host offers: content queries; change-proposal submission; per-extension data storage in the extension data store (an authoritative store; writes only through change proposals decided by policy); plugin endpoint routes registered at startup; an outbound network service (time-bounded, circuit-broken, outside the request path by default, never a route to a model); extension points for media providers; and translatable strings in the extension SDK. Features such as email and media handling are extensions built on these services, not core functions.
+
+- **Lifecycle:**
+  1. Installed via Git or marketplace; publisher signature verified.
+  2. Signature verified again and extension loaded at startup.
+  3. Executed through event subscriptions, routes, and, for agents, agent tasks.
   4. Disabled or removed via Git commit.
 
-- **Hot-Reload Isolation:** Restart required for activation; prevents live-mutation of trusted code.
+- **No Live Mutation:** A running server never changes its loaded extensions; a new or changed extension is activated by starting a new instance and switching traffic to it (blue-green). Admin clients may reload their local preview sandbox when the administrator changes extensions or configuration.
 
-## 8.8 Authentication, Authorization, and Identity
+## 8.8 Agents and Model Interaction
+**Summary:** WhisperCMS hosts agents that belong to extensions. Model interaction is confined to agent tasks and never enters the request/response cycle.
+
+- **Agentic Extensions:** An extension that declares agents. Agents are extension code: same module, same sandbox, same capability rules, no additional trust.
+- **Hosting, Not Intelligence:** The agent runtime (a runtime adapter) schedules agent tasks, the model gateway (an outbound adapter) mediates model access, and the extension host enforces limits. The core contains no agents and no AI features of its own.
+- **Model-Free Request Path:**
+  - Request-path handlers cannot reach the model gateway.
+  - No request waits for an agent task.
+- **Model Access:**
+  - Only through the model gateway.
+  - Requires a model capability, declared per agent and granted explicitly.
+  - Subject to policy, usage limits, and credentials the extension never sees.
+- **Results:**
+  - Agents act only by submitting change proposals, which the core validates against schema and policy and records in the operational store.
+  - The policy engine decides each change proposal like any other extension's: apply automatically, require human approval, or reject; a change proposal no policy covers requires human approval. Agents cannot approve change proposals, change approval policy, or widen their own permissions.
+  - Durable results are recorded in Git and reach the request path through normal ingestion.
+- **Determinism:** Model output is not deterministic. Delivery stays deterministic because it depends only on committed state: an agent result affects the served site only after it has been recorded in Git.
+- **Budgets:** Agent tasks run under their own limits on execution and model usage, separate from request-path budgets.
+- **Optionality:** No model is required to run WhisperCMS. Without one, agent tasks cannot complete and everything else works unchanged.
+
+## 8.9 Authentication, Authorization, and Identity
 **Summary:** Layered identity model separates system, admin, and extension scopes.
 
 | Identity Type | Description |
 | ------------- | ----------- |
 | **System Identity** | Internal processes (server, CLI) using local credentials. |
-| **Admin Identity** | Desktop users authenticated via local OS or Git credentials. |
-| **Extension Identity** | Capability-scoped, non-persistent identities within sandbox. |
+| **Admin Identity** | Admin client users on desktop or mobile, authenticated via local OS or device credentials or Git credentials. Their commits are signed, and policy defines which signers may change which paths. |
+| **Extension Identity** | Capability-scoped, non-persistent identities within sandbox. Agents act under the identity of their extension. Packages are signed by their publisher. |
+| **Pseudonymous Visitor Identifier** | Not an identity that can act: an identifier that stands in for a visitor in Git, resolvable only through the operational store. |
 
-- **Authorization Engine:** `cedar` evaluates policies for every sensitive operation.  
-- **Session Handling:** `tower-sessions` provides HMAC-signed cookies for web sessions.  
-- **Future Integration:** optional `webauthn-rs` planned for hardware-based admin login.
+- **Authorization Engine:** The policy engine evaluates policies for every sensitive operation, including model access.
+- **Attribution:** Every commit and every model interaction is attributable to an identity, and every change-proposal decision to the policy or person that made it.
 
-## 8.9 Observability, Logging, and Telemetry
-**Summary:** Observability is built into the core runtime via `tracing`.
+## 8.10 Observability, Logging, and Telemetry
+**Summary:** Observability is built into the core runtime via tracing.
 
-- **Tracing Layers:** Correlate spans across ingress, event, and persistence layers.  
-- **Structured Logs:** Every operation emits JSON-formatted structured logs for analysis.  
-- **Metrics:** Built-in counters for request latency, event processing time, and sandbox invocations.  
-- **Debug Mode:** Extended instrumentation with source-linked spans for developers.  
-- **Crash Safety:** Uncaught errors converted to structured `snafu` reports and stored in logs.  
+- **Tracing Layers:** Correlate spans across ingress, event, extension, and persistence layers.
+- **Structured Logs:** Every operation emits structured logs for analysis.
+- **Metrics:** Built-in counters for request latency, event processing time, sandbox invocations, agent tasks, and model usage.
+- **Agent Traces:** Each agent task records its trigger, model interactions, change proposals submitted, and outcome.
+- **Debug Mode:** Extended instrumentation with source-linked spans for developers.
+- **Crash Safety:** Uncaught errors converted to structured error reports and stored in logs.
 
-## 8.10 Error Handling and Resilience
+## 8.11 Error Handling and Resilience
 **Summary:** Faults are isolated and contained to preserve uptime.
 
-- **Error Typing:** `snafu` provides typed, contextual errors.  
-- **Circuit Breaking:** `failsafe` and `tower-resilience-circuitbreaker` protect external calls.  
-- **Retry Policies:** deterministic retry with exponential backoff for transient Git or I/O errors.  
-- **Containment:** Plugin failures logged and quarantined; core continues unaffected.  
-- **Graceful Shutdown:** Interrupt signals cause controlled teardown and sync before exit.  
+- **Error Typing:** Typed, contextual errors.
+- **Circuit Breaking:** Protects external calls, including Git remotes, model endpoints, and extensions' outbound network requests.
+- **Retry Policies:** deterministic retry with exponential backoff for transient Git or I/O errors.
+- **Containment:** Extension failures logged and quarantined; core continues unaffected. A sandbox fault or exhausted budget ends only that invocation.
+- **Agent Failures:** A failed or slow agent task, or an unavailable model, has no effect on content delivery.
+- **Graceful Shutdown:** Interrupt signals cause controlled teardown and sync before exit.
 
-## 8.11 Versioning and Evolution
+## 8.12 Versioning and Evolution
 **Summary:** All change is explicit and traceable through Git.
 
-- **Git Commits:** Represent atomic state transitions.  
-- **Schema Stability:** Content models versioned through migrations, never implicit changes.  
-- **Extension Compatibility:** Semantic versioning enforced at load time.  
-- **Upgrade Path:** CLI tools validate and upgrade configuration schemas safely.  
-- **Backward Compatibility:** Maintained at the API boundary; adapters bridge older plugin versions.  
+- **Git Commits:** Represent atomic state transitions.
+- **Schema Stability:** Content models versioned through migrations, never implicit changes.
+- **Extension Compatibility:** Semantic versioning enforced at load time, including the version of the host interfaces a module requires.
+- **Upgrade Path:** CLI tools validate and upgrade configuration schemas safely.
+- **Backward Compatibility:** Maintained at the host interface boundary; adapters bridge older extension versions.
 
-## 8.12 Internationalization (L10N/I18N)
+## 8.13 Internationalization (L10N/I18N)
 **Summary:** WhisperCMS is locale-neutral at its core.
 
-- **Core Independence:** No built-in multilingual assumption.  
-- **Optional Support:** Provided through themes or extensions.  
-- **Storage:** Content stored in UTF-8, no locale-specific transformations.  
+- **Core Independence:** No built-in multilingual assumption; multilingual content remains out of core scope.
+- **Optional Support:** Provided through themes or extensions.
+- **Admin Localization:** The admin client UI is localizable, including right-to-left layouts, and the extension SDK supports translatable strings.
+- **Accessibility:** Admin clients and the default theme meet WCAG 2.2 AA.
+- **Storage:** Content stored in UTF-8, no locale-specific transformations.
 - **Future Consideration:** Internationalization handled as a higher-level plugin capability.
 
-## 8.13 Testing and Verification
-**Summary:** Determinism allows exhaustive testing and reproducibility.
+## 8.14 Testing and Verification
+**Summary:** Tests verify contracts, not implementations, and cover 100 % of the code through those contracts.
 
-- **Unit Tests:** Validate domain logic and event semantics.  
-- **Integration Tests:** Simulate full startup + delivery flows in isolated environments.  
-- **Property-Based Tests:** Verify determinism of content serialization and Git commits.  
-- **Security Tests:** Sandboxing boundaries fuzz-tested for isolation regressions.  
-- **Benchmark Suites:** Ensure zero-cost abstraction claims hold under load.
+- **Contracts:** A contract is a public trait or public function signature together with its documented behavior. The contracts of a binary are its external interfaces: its CLI and HTTP interfaces and, for an admin client, its UI-to-backend bridge commands and the user-visible behavior of its UI, verified by automated UI tests. A refactor that keeps every contract intact never requires a test change.
+- **Test Placement:** Tests live in each crate's `tests/` directory or in doctests; no test modules inside `src/`. Tests never reference private items or assert on internal call sequences.
+- **Fakes and Conformance Suites:** Test doubles are fakes implementing port traits. Each port should have a conformance suite, and every implementation, including fakes, must pass it. Shared fakes and suites live in the `testkit` crate, which other crates use only as a dev-dependency (AD-035).
+- **Tooling:** The tools, lints, and CI configuration that enforce these rules are named in [`docs/engineering-standards.md`](../engineering-standards.md) (AD-040).
+- **Coverage:** 100 % of lines, regions, and functions, reached only through contract tests, merged across the platform matrix, with no exclusions. Code no contract can reach is removed. Scheduled mutation testing detects tests that cover code without asserting on it.
+- **Contract Tests:** Validate domain logic and event semantics through public APIs.
+- **Integration Tests:** Simulate full startup + delivery flows in isolated environments.
+- **Property-Based Tests:** Verify determinism of content serialization and Git commits.
+- **Security Tests:** Sandboxing boundaries fuzz-tested for isolation regressions.
+- **Invariant Tests:** Verify that request-path handlers cannot reach the model gateway, that every write path other than change-proposal submission rejects extension identities, that a change proposal no policy covers is held for human approval, that a configuration change is never applied to a running instance, and that committed content contains no visitor personal data.
+- **Benchmark Suites:** Ensure zero-cost abstraction claims hold under load, including the cost of the sandbox boundary.
+- **Unsafe Verification:** The few allowlisted `unsafe` crates run under Miri.
+- **Platform Matrix:** Every component is built and tested on each platform it runs on.
 
-## 8.14 Crosscutting Concept Summary
-| Concept | Core Mechanism | Primary Crates / Technologies |
-| ------- | -------------- | ----------------------------- |
-| **Safety** | Sandbox + Policy Engine | `rhai`, `cedar`, `rops` |
-| **Performance** | Async + Zero-Cost Abstractions | `tokio`, `axum`, `lol_html` |
-| **Persistence** | Git + SQLite | `libsql`, `sqlx`, `gray_matter` |
-| **Eventing** | Reactive-based Event Bus | `leptos_reactive` |
-| **Extensibility** | Capability-based Contracts | `rhai`, Git manifests |
-| **Observability** | Distributed Tracing | `tracing` |
-| **Error Handling** | Typed Contextual Errors | `snafu` |
-| **Resilience** | Circuit Breaking + Retry | `failsafe`, `tower-resilience-circuitbreaker` |
-| **Configuration** | Declarative, Versioned | `toml_edit`, Git |
-| **Security** | Secrets + Authorization | `rops`, `cedar` |
+## 8.15 Code Conventions
+**Summary:** WhisperCMS is written in safe, idiomatic, functional Rust.
 
-## 8.15 Summary
+- **Safe Rust:** `unsafe` is forbidden in every crate except a reviewed allowlist, and never permitted in `domain` or `application`. Each allowed use is minimal, documented with its safety invariants, and Miri-tested.
+- **Functional Core, Imperative Shell:** Domain and application logic are pure functions over immutable data; side effects live in adapters behind ports.
+- **Types as Guarantees:** Newtypes and enums make illegal states unrepresentable; input is parsed into validated types at the boundaries.
+- **Total Functions:** Failure is returned as `Result` or `Option`. `unwrap`, `expect`, `panic!`, `unreachable!`, `todo!`, `unimplemented!`, and unchecked indexing are not used outside tests.
+- **Idioms and Lints:** The Rust API Guidelines apply; Clippy's `all` and `pedantic` groups are denied, and every lint exception is scoped to one item with a stated reason.
+- **Documentation:** Every public item documents its contract.
+- **Proven Crates:** Infrastructure comes from de-facto standard or healthily maintained crates; each new dependency is justified in the feature plan.
+
+## 8.16 Platform Portability
+**Summary:** One portable core serves every supported platform.
+
+- **Supported Platforms:** the server on macOS, Windows, and Linux; administration and authoring on macOS, Windows, Linux, Android, iOS, and iPadOS.
+- **Portable Core:** `domain` and `application` compile for every target and contain no target-specific code. Platform differences live only in adapters and binaries.
+- **Platform Rules:** Components honor each platform's execution rules; on iOS and iPadOS the extension sandbox runs without JIT compilation.
+- **Verification:** A platform is supported only when CI builds and tests every component that runs on it, using devices, emulators, or simulators for mobile.
+
+## 8.17 Crosscutting Concept Summary
+| Concept | Core Mechanism |
+| ------- | -------------- |
+| **Safety** | WebAssembly sandbox + policy engine |
+| **Performance** | Async I/O + zero-cost abstractions + model-free request path |
+| **Persistence** | Git + classified embedded stores (derived content index, authoritative operational store and extension data store); visitor personal data outside Git |
+| **Eventing** | Typed event bus |
+| **Extensibility** | Capability-based contracts, manifests, WebAssembly modules |
+| **Agents** | Agent tasks outside the request path + model gateway |
+| **Observability** | Tracing |
+| **Error Handling** | Typed contextual errors |
+| **Resilience** | Circuit breaking + retry |
+| **Configuration** | Declarative, versioned in Git |
+| **Security** | Secrets store + authorization policies + signed packages and signer-verified commits |
+| **Change Control** | Change proposals decided by policy; human approval when policy requires or no policy applies |
+| **Code** | Safe Rust, functional style, static dispatch |
+| **Testing** | Contract tests with 100 % coverage |
+| **Portability** | Platform-independent core + platform adapters |
+
+## 8.18 Summary
 **Summary:** Crosscutting concepts unify WhisperCMS’s architectural priorities through reproducible, type-safe mechanisms.
 
-- Safety enforced at every layer.  
-- Performance ensured through zero-cost abstractions.  
-- Extensibility achieved via sandboxed, event-driven design.  
-- Determinism guaranteed by Git-based version control.  
+- Safety enforced at every layer.
+- Performance ensured through zero-cost abstractions and a model-free request path.
+- Extensibility achieved via sandboxed, event-driven design.
+- Agent work hosted by the agent runtime and kept out of the request/response cycle.
+- Determinism guaranteed by Git-based version control.
 - Observability and resilience embedded in the runtime.
+- Safe, functional Rust verified through contract tests with complete coverage.
+- One portable core across server and admin platforms.
 
-**Result:**  
+**Result:**
 WhisperCMS behaves predictably, scales safely, and remains maintainable over time — a content engine engineered for integrity and longevity.

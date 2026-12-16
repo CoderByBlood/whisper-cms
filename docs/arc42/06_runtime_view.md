@@ -1,230 +1,311 @@
 # 06 Runtime View
 ## 6.1 Overview
-**Summary:** WhisperCMS defines explicit, deterministic runtime sequences for startup, content delivery, and administrative workflows.
+**Summary:** WhisperCMS defines explicit, deterministic runtime sequences for startup, content delivery, and administrative workflows, and runs agent tasks in a separate flow outside the request/response cycle.
 
 WhisperCMS emphasizes **predictability, traceability, and isolation** during execution.
 Each runtime flow is statically defined to prevent untrusted code from influencing core initialization, I/O, or content delivery paths.
 
-Runtime behavior falls into three categories:
+Runtime behavior falls into four categories:
 1. **Server Startup Flow** – initialization and registration of core components.
 2. **Server Content Delivery Flow** – user-facing request handling and theme rendering.
-3. **Desktop Administration Flow** – configuration, extension management, and publishing.
+3. **Admin Client Flow** – authoring, configuration, extension management, change-proposal review, and publishing, on desktop and mobile.
+4. **Agent Task Flow** – agent work run by the agent runtime, outside the request/response cycle.
 
-Each flow maps directly to the architectural diagrams and enforces the system’s safety priorities.
+Flows are described by role. Technology selections are recorded in sections 04 and 09.
+The flow diagrams are generated from PlantUML sources in `docs/flows/`; change the source and run `cargo make generate-diagrams` rather than editing the SVGs.
 
 ## 6.2 Server Startup Flow
-**Summary:** The server runtime initializes by establishing configuration, synchronizing repositories, and registering extensions within sandboxed contexts.
+**Summary:** The server runtime initializes by establishing configuration, synchronizing repositories, and registering extensions for sandboxed execution.
 
 ### **Primary Actors**
 - **User / Administrator**
 - **CLI / WhisperCMS Server Process**
 - **Git Repository**
-- **SQLite/LibSQL Database**
-- **Plugin and Theme Loaders**
-- **Web Server (Axum)**
-- **Ingress Controller (Pingora)**
+- **Content Index**
+- **Extension Host**
+- **Web Server**
+- **Ingress Controller**
 
 ### **Sequence**
 
-![WhisperCMS Server Startup](../images/WhisperCMS-server-startup-flow.png)
-
-(derived from *WhisperCMS-server-startup-flow.pdf*)
+![WhisperCMS Server Startup](../diagrams/WhisperCMS-Flow-Server-Startup.svg)
 
 1. **Start CLI or Server Process**
-   - Entry point via `whispercms` binary (`clap`-based).
-   - Reads or generates `settings.toml`.
+   - Entry point via the WhisperCMS command-line binary.
+   - Reads or creates the local instance settings.
 
 2. **Repository Initialization**
-   - If no local Git repo: clone from remote via SSH.
-   - If existing: verify integrity and update configuration.
+   - If no local Git repo: clone from remote.
+   - If existing: verify integrity and update.
+   - Verify that every new commit is validly signed and that its signer is authorized by policy for the paths it changes. An unauthorized commit is refused and reported, and the server starts on the last verified commit.
 
 3. **Configuration Validation**
-   - Parse and validate `config.toml`.
+   - Parse and validate the site configuration. It is loaded once; the running instance never changes it.
    - Exit gracefully if missing or invalid.
 
 4. **Content Ingestion**
    - Scan content directories.
-   - Split metadata (frontmatter) from markdown, JSON, HTML, or AsciiDoc using `gray_matter`.
-   - Populate SQLite/LibSQL with structured data and metadata.
+   - Split metadata (front matter) from the content body.
+   - Update the content index with structured data and metadata. The index is derived: a full rebuild from Git is always possible and yields the same result as incremental ingestion.
 
 5. **Extension Registration**
    - Load all installed Plugins and Themes.
-   - Register Plugin event handlers and Theme command routes.
-   - Each extension runs in a **sandboxed Rhai VM** with explicit capabilities.
+   - Verify each package's publisher signature; an unsigned or mismatched package is not loaded.
+   - Validate each manifest, and validate each WebAssembly module against the capabilities granted to it.
+   - Prepare modules for execution so that per-request work is limited to running handlers.
+   - Register Plugin event subscriptions and endpoint routes, Theme page routes, and declared agents.
 
 6. **Web Server Bootstrapping**
-   - Mount Theme routes in Axum web server.
-   - Bind network ports and initialize Pingora ingress controller.
-   - Start event bus (Ascent) and tracing layers.
+   - Mount Theme page routes and Plugin endpoint routes in the web server.
+   - Start the event bus and tracing layers.
+   - Bind network ports and start the ingress controller.
 
 7. **Ready State**
    - WhisperCMS listens for incoming requests.
    - System guarantees that no extension executes before the server is fully initialized.
+   - The agent runtime accepts agent tasks only from this point on.
 
 **Key Properties:**
 - Deterministic startup order.
 - No untrusted code execution during initialization.
-- Git provides a verifiable system baseline at runtime start.
+- An extension whose signature, manifest, or module fails validation is not registered.
+- Git provides a verifiable system baseline at runtime start: only signer-verified commits are served.
+
+### **Updates While Running**
+A running server pulls new commits and verifies their signers as in step 2 before applying them:
+- **Content-only commit:** re-ingested into the running instance's content index; configuration and extensions are untouched.
+- **Commit that changes configuration, extensions, or policies:** a new instance starts on that commit and runs this startup flow; traffic switches to it only once it is ready, and the old instance then stops (blue-green). A running instance never changes its configuration.
+- **Unauthorized commit:** refused and reported; the server keeps serving the last verified commit.
 
 ## 6.3 Server Content Delivery Flow
-**Summary:** The server handles HTTP requests through controlled routing, event dispatch, and template rendering while maintaining sandbox isolation.
+**Summary:** The server handles HTTP requests through controlled routing, event dispatch, and template rendering while maintaining sandbox isolation. No model interaction takes place in this flow.
 
 ### **Primary Actors**
 - **End User (Browser)**
-- **Ingress Controller (Pingora)**
-- **Web Server (Axum)**
-- **Theme Engine**
-- **Plugin Runtime**
+- **Ingress Controller**
+- **Web Server**
+- **Theme Handlers**
+- **Plugin Handlers**
 - **Event Bus**
-- **Persistence Layer (SQLite + Git)**
+- **Extension Host**
+- **Persistence Layer (content index + Git)**
 
 ### **Sequence**
 
-![WhisperCMS Server Delivery](../images/WhisperCMS-server-delivery-flow.png)
-
-(derived from *WhisperCMS-server-delivery-flow.pdf*)
+![WhisperCMS Server Delivery](../diagrams/WhisperCMS-Flow-Server-Delivery.svg)
 
 1. **Ingress Validation**
-   - Pingora receives the HTTP request.
+   - The ingress controller receives the HTTP request.
    - Validates against safety rules (e.g., rate limits, allowed methods).
-   - Forwards to the Axum web server.
+   - Forwards to the web server.
 
 2. **Routing**
-   - Axum matches request paths to the active Theme’s HTTP handlers (GET, POST, HEAD…).
+   - The web server matches request paths to the active Theme’s page routes and HTTP handlers (GET, POST, HEAD…), or to a Plugin's endpoint route.
    - Theme selected based on site configuration and route patterns.
+   - The Theme decides whether request, content, and response events are dispatched to Plugins.
+   - A Theme handling a form submission validates the visitor input and may turn it into a change proposal; it never writes directly. Visitor personal data in the submission goes only to the operational store.
 
 3. **Event Dispatch (Request Stage)**
-   - Event Bus emits “request received” as state changes into a reactive system.
-   - Plugins subscribed to request/content events execute asynchronously in Rhai sandboxes.
+   - Event Bus emits typed request events.
+   - Plugins subscribed to those events handle them in their sandboxes, under the host's execution budget.
 
 4. **Content Resolution**
-   - Server queries SQLite for relevant content, metadata, and taxonomies.
-   - Plugin events may enrich or transform metadata before rendering.
+   - Server queries the content index for relevant content, metadata, and taxonomies.
+   - Content events are dispatched; Plugin response proposals may enrich or transform metadata before rendering.
+   - Where content refers to visitor data by pseudonymous identifier (for example an approved comment), display data is joined from the operational store.
 
 5. **Rendering**
-   - Theme loads associated template (Minijinja).
-   - Applies context data (content + metadata).
-   - Generates HTML stream using `lol_html` for transformations.
+   - The Theme supplies the rendering context (content + metadata).
+   - The host renders the associated precompiled template.
+   - The host applies accepted transforms to the HTML stream.
 
 6. **Event Dispatch (Response Stage)**
-   - Event Bus emits “response prepared” events.
-   - Plugins may alter headers or streaming body segments.
+   - Event Bus emits typed response events.
+   - Plugins may return response proposals for header or body changes; the Theme decides which to apply.
 
 7. **Response Completion**
-   - Axum writes headers and body to the response stream.
-   - Waits for all plugin event processing to finish.
+   - Waits for all plugin event processing to finish or exhaust its budget.
+   - The web server writes headers and body to the response stream.
    - Returns finalized response to the user.
 
 **Key Safeguards:**
-- Plugin execution isolated from core logic.
+- Extension execution isolated from core logic in WebAssembly sandboxes.
 - Events are typed and time-bounded.
 - No blocking or unsafe thread access to runtime state.
+- No model interaction: request-path handlers cannot reach the model gateway, and the flow never waits for an agent task.
 - Tracing spans capture end-to-end diagnostics for observability.
 
-## 6.4 Desktop Administration Flow
-**Summary:** The desktop runtime provides a local-first administrative workflow using Tauri and Svelte, backed by Git synchronization.
+## 6.4 Admin Client Flow
+**Summary:** Admin clients on macOS, Windows, Linux, Android, iOS, and iPadOS provide the same local-first administrative and authoring workflow, backed by Git synchronization.
 
 ### **Primary Actors**
 - **User / Administrator**
-- **Tauri Runtime (Rust Backend)**
-- **Leptos WebView (Frontend)**
+- **Admin Backend**
+- **Admin UI**
 - **Git Repositories (Content and Extensions)**
 - **Local Filesystem**
 - **Extension Marketplace (optional)**
 
 ### **Sequence**
 
-![WhisperCMS Desktop Startup](../images/WhisperCMS-desktop-startup-flow.png)
+![WhisperCMS Admin Client Startup](../diagrams/WhisperCMS-Flow-AdminClient-Startup.svg)
 
-![WhisperCMS Desktop Admin](../images/WhisperCMS-desktop-admin-flow.png)
-
-(derived from *WhisperCMS-desktop-startup-flow.pdf* and *WhisperCMS-desktop-admin-flow.pdf*)
+![WhisperCMS Admin Client Administration](../diagrams/WhisperCMS-Flow-AdminClient-Admin.svg)
 
 1. **Application Launch**
-   - User opens WhisperCMS Desktop.
-   - System checks for existing `settings.toml` under `[basedir]`.
+   - User opens the WhisperCMS admin client on a desktop or mobile device.
+   - System checks for existing local instance settings.
 
 2. **Configuration Initialization**
-   - If file exists: load configuration.
-   - If not: prompt user for remote Git repository details (SSH, mount path, permissions).
+   - If settings exist: load configuration.
+   - If not: prompt user for remote Git repository details.
 
 3. **Repository Setup**
    - Clone or initialize local Git repo.
-   - Parse `config.toml`.
+   - Parse the site configuration.
    - Create base configuration if missing.
 
 4. **Console Startup**
-   - Load extensions (themes and plugins) from local repo.
-   - Parse manifests and verify version compatibility.
+   - Load extensions (themes and plugins) from local repo into the preview sandbox.
+   - Verify package signatures, parse manifests, and verify version compatibility.
    - Display admin dashboard (core, themes, plugins, configuration).
 
 5. **Extension Management**
    - User actions (enable, disable, configure, uninstall, upgrade).
-   - Each action updates local Git repo and triggers configuration parsing.
+   - Every extension change is presented for review and applied only after confirmation. Enabling or upgrading an extension also presents the capabilities it requests, including model access for its agents.
+   - Each action updates local Git repo and triggers configuration parsing. Unlike a server, the admin client may reload its local preview sandbox to reflect the change.
    - Marketplace search integrates remote extension metadata if enabled.
 
-6. **Publishing Flow**
+6. **Proposal Review**
+   - The admin client pulls the review branch, to which servers push the change proposals that policy holds for human approval, without visitor personal data.
+   - Pending change proposals — from agents, themes handling visitor submissions, plugins, or other sources — are listed with their author, reasoning, and diff; agent change proposals include the agent task trace.
+   - The administrator approves or rejects each one by committing the decision to the review branch and pushing it.
+   - The server pulls the decisions, applies approved change proposals as Git commits, and records every decision in its operational store's audit log.
+
+7. **Publishing Flow**
    - Git pull → merge → commit → push.
    - Synchronizes local configuration with remote repository.
    - Ensures all state changes are traceable and reversible.
 
 **Key Properties:**
-- No central API dependency — all actions local-first.
+- No central API dependency — all actions local-first; change-proposal review travels through Git.
 - Git ensures versioned configuration and reproducibility.
-- UI communicates with backend through the `wcms:` custom scheme only.
-- Tauri enforces process sandboxing between JS UI and Rust logic.
+- The UI reaches the backend only through the UI-to-backend bridge.
+- The UI is isolated from the backend and has no direct access to the filesystem or Git.
+- The UI meets WCAG 2.2 AA and is localizable, including right-to-left layouts.
 
 ## 6.5 Event and Extension Runtime Flow
 **Summary:** Events are the communication backbone between core, plugins, and themes.
 
 ### **Actors**
-- **Event Bus (Leptos Reactive)**
-- **Plugin Runtime (Rhai)**
+- **Event Bus** (core rules: subscriptions, phases, dispatch order)
+- **Extension Host (WebAssembly Sandbox)** (runtime adapter that executes the handlers)
+- **Plugin Handlers**
 - **Theme Handlers**
 - **Core Services**
 
 ### **Sequence**
-1. Event emitted (e.g., Request, Content, Response).
-2. Event Bus provides reactive signals.
-3. Matching plugin effects are triggered.
-4. Each plugin executes in isolated Rhai VM with bounded runtime and resource quotas.
-5. Plugin may additional effects by modifying context objects (e.g., metadata).
-6. Core waits for event completion of effects before proceeding to next stage.
+1. The core emits a typed event (e.g., Request, Content, Response, System).
+2. The Event Bus rules determine the subscribed handlers and their order from the registrations made at startup.
+3. The extension host invokes each handler in its sandbox with bounded memory and execution time.
+4. The handler reads the event data and may call the host interfaces its capabilities allow.
+5. A Plugin handler returns response proposals; a Theme handler issues render and write commands. Either may submit change proposals, which the core decides through the policy engine (see 6.6, step 6).
+6. The host validates what the handler returns. Calls outside the granted capabilities are denied and logged.
+7. The core waits for the handlers of that stage to complete, or to exhaust their budget, before proceeding to the next stage.
 
 **Properties:**
-- Reactive signals instead of imperative callbacks.
+- Typed events and commands instead of imperative callbacks or global hooks.
 - Supports local reasoning and verifiable event flow.
-- Explicit cyclic or re-entrant behavior.
+- Phase rules prevent re-entrant dispatch and feedback loops.
+- A handler that exceeds its budget is terminated and its response proposals are discarded.
+- Handlers in this flow cannot reach the model gateway.
 
-## 6.6 Error Handling and Resilience
+## 6.6 Agent Task Flow
+**Summary:** Agents run as tasks scheduled by the agent runtime. Model interaction happens only here, never in the request/response cycle.
+
+### **Actors**
+- **Agent Runtime**
+- **Agent (in the extension's WebAssembly sandbox)**
+- **Model Gateway**
+- **Model**
+- **Policy Engine**
+- **Core Services**
+- **Git Repository**
+
+### **Sequence**
+1. **Trigger**
+   - An event or command outside the request path matches a trigger declared for an agent.
+
+2. **Schedule**
+   - The agent runtime queues the task and applies the agent budget and concurrency limits.
+
+3. **Run**
+   - The extension host invokes the agent in its extension's sandbox.
+
+4. **Model Interaction**
+   - The agent sends model requests through the model gateway.
+   - The gateway checks the agent's model capability and policy, applies usage limits, and attaches credentials that the extension never sees.
+   - Model output is returned to the agent as untrusted data.
+
+5. **Propose**
+   - The agent submits change proposals; it has no other way to change anything.
+   - The core validates each change proposal against schema and policy and records it, with its author and reasoning, in the operational store.
+
+6. **Decide**
+   - The policy engine decides each valid change proposal: apply automatically, require human approval, or reject. Approval policies are declarative, versioned in Git, and created only by humans.
+   - A change proposal that no policy covers requires human approval. The server pushes it, without visitor personal data, to the review branch, where an administrator approves or rejects it from an admin client (see 6.4).
+   - Every decision is recorded with the policy or person that made it.
+
+7. **Apply and Record**
+   - Approved changes are committed to Git under the extension identity.
+   - These commits follow the same branch and promotion rules as any other change.
+
+8. **Serve**
+   - Once the committed changes are ingested into the content index, they are available to the request path like any other content.
+
+9. **Trace**
+   - The trigger, model interactions, change proposals submitted, and outcome are recorded.
+
+**Failure Handling:**
+- If the model is unavailable, a budget is exhausted, or a change proposal fails validation, the task ends and the failure is logged. Rejected change proposals are never applied.
+- A failed or slow agent task has no effect on content delivery.
+
+**Key Properties:**
+- No step of this flow runs inside a request/response cycle, and no request waits on it.
+- An agent holds no privilege beyond the capabilities granted to its extension.
+- Without a configured model, agent tasks cannot complete; all other flows are unaffected.
+
+## 6.7 Error Handling and Resilience
 **Summary:** Error handling follows the “fail-fast, isolate, recover” principle.
 
-- **Snafu** ensures typed and contextual error propagation.
-- **Failsafe** and **tower-resilience-circuitbreaker** prevent cascading failures.
+- **Typed errors** ensure contextual error propagation.
+- **Circuit breaking** prevents cascading failures from external calls such as Git remotes and model endpoints.
 - **Tracing** captures spans for structured logging and observability.
-- **Recovery:** Failed plugin execution is contained and logged; core continues processing safely.
+- **Recovery:** Failed extension execution, including agent tasks, is contained and logged; core continues processing safely.
 - **Verification:** Configuration, content parsing, and persistence operations validated before commit.
 
-## 6.7 Security and Policy Enforcement
+## 6.8 Security and Policy Enforcement
 **Summary:** Runtime safety is maintained through layered enforcement mechanisms.
 
 | Layer | Enforcement Mechanism |
 | ----- | --------------------- |
-| **Ingress** | Pingora validates request safety (CORS, method, headers). |
-| **Core Execution** | Cedar evaluates authorization policies before sensitive actions. |
-| **Extension Host** | Rhai VM enforces sandbox boundaries; capability-based access. |
-| **Persistence** | Git cryptographically secures commits; unauthorized mutations rejected. |
-| **Secrets** | ROPS manages encrypted secrets accessible only to trusted components. |
+| **Ingress** | Ingress controller validates request safety (CORS, method, headers). |
+| **Core Execution** | Policy engine evaluates authorization policies before sensitive actions and decides every change proposal; uncovered change proposals require human approval. |
+| **Extension Host** | Package signatures verified on install and every load; WebAssembly sandbox enforces isolation; capability-based access to host interfaces. |
+| **Model Access** | Model gateway is the only route to a model; denied on the request path; subject to capability, policy, and usage limits. |
+| **Persistence** | Git cryptographically secures commits; a server serves a commit only after verifying its signature and that its signer is authorized for the paths it changes, so direct pushes cannot bypass roles. Visitor personal data stays out of Git. |
+| **Secrets** | Secrets store holds encrypted secrets accessible only to trusted components. |
 
 These guarantees ensure no untrusted code can alter system behavior outside its declared scope.
 
-## 6.8 Summary
+## 6.9 Summary
 **Summary:** WhisperCMS runtime flows are deterministic, observable, and safe.
 
-- **Startup Flow:** Deterministic initialization and safe registration.
-- **Delivery Flow:** Event-driven request handling and templated response generation.
-- **Admin Flow:** Local-first configuration and extension management.
+- **Startup Flow:** Deterministic initialization, signer and signature verification, and safe registration; content updates re-ingested, configuration updates applied by blue-green swap.
+- **Delivery Flow:** Event-driven request handling and templated response generation, with no model interaction.
+- **Admin Client Flow:** Local-first authoring, configuration, extension management, and change-proposal review through the review branch on desktop and mobile.
 - **Extension Flow:** Typed, sandboxed event execution with bounded cost.
+- **Agent Task Flow:** Agent work and model interaction, outside the request/response cycle, with change proposals decided by policy.
 
 **Result:**
-A runtime architecture that is *predictable, verifiable, and secure by design* — supporting the project’s core mission: *Safety first, zero-cost abstractions everywhere.*
+A runtime architecture in which request handling stays predictable and verifiable, and agent work cannot affect response time.

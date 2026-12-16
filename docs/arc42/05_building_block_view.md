@@ -1,275 +1,379 @@
 # 05 Building Block View
 ## 5.1 Whitebox Overall System
-**Summary:** WhisperCMS is a modular, hexagonal content engine composed of isolated domains communicating through typed events and versioned storage.
-
-![WhisperCMS Hexagonal Clean Architecture](../images/WhisperCMS-hexagonal-clean-architecture.png)
+**Summary:** WhisperCMS is a modular content engine built with Clean Architecture and hexagonal ports. A trusted core (kernel) hosts untrusted extensions inside WebAssembly sandboxes and interacts with them only through typed events, commands, and granted capabilities.
 
 ![WhisperCMS Context](../diagrams/structurizr-WhisperCMS-Context.svg)
 ![WhisperCMS Context Key](../diagrams/structurizr-WhisperCMS-Context-key.svg)
 
 ### **Purpose**
-WhisperCMS delivers a secure, extensible architecture for content modeling, publishing, and site delivery. It is divided into **core**, **extension**, and **interface** layers — all governed by strict safety and abstraction rules.
+WhisperCMS delivers a secure, extensible architecture for content modeling, publishing, and site delivery. It is divided into **core**, **extension**, and **interface** layers, all governed by strict safety and abstraction rules.
+
+Extensions may be **agentic**: they may contain agents that work with AI models. WhisperCMS hosts those agents in the extension's sandbox, but no model interaction takes place inside the request/response cycle.
+
+Building blocks in this section are named by role. Technology selections are recorded in sections 04 and 09; the only technologies named here are Rust, Git, and WebAssembly. Data store engines are chosen per store and recorded in feature plans.
+
+### **Structure**
+```
+WhisperCMS
+├── Core (kernel)                    trusted; pure logic and ports only
+│    ├── Domain                      entities, value objects, domain rules
+│    ├── Application services        use cases, change-proposal handling, ports
+│    └── Event bus                   typed events, phase rules, dispatch order
+├── Runtime adapters                 trusted; implement application ports
+│    ├── Extension host
+│    │    ├── Package validator      signature, manifest, capabilities
+│    │    └── WebAssembly sandbox    runs all extension code
+│    ├── Template engine             renders precompiled theme templates
+│    └── Agent runtime               runs agent tasks outside the request path
+├── Delivery adapters                trusted
+│    ├── Server runtime              ingress controller and web server
+│    └── Admin client runtime        desktop and mobile
+├── Outbound adapters                trusted
+│    ├── Git, store, and network adapters
+│    ├── Policy and security         policy engine, secrets store
+│    └── Model gateway               the only route from an agent to a model
+├── Binaries                         composition roots: server, admin clients, CLI
+├── Test kit                         port fakes and conformance suites; tests only
+├── Infrastructure
+│    ├── Git                         system-of-record, including the review branch
+│    ├── Content index               derived, rebuildable from Git
+│    ├── Operational store           authoritative, held by the primary instance, backed up
+│    ├── Extension data store        authoritative, per-extension data, backed up
+│    └── Model endpoint              optional, external
+└── Extensions                       untrusted, signed WebAssembly modules
+     ├── Plugins                     behavior: response proposals, endpoint routes
+     └── Themes                      page routes, request handling, presentation
+```
 
 ### **Top-Level Components**
 
 | Component | Description |
 | --------- | ----------- |
-| **Core Engine** | Domain layer that defines content entities, workflows, metadata, and taxonomy. Manages persistence, revisioning, and policy enforcement. |
-| **Server Runtime** | Web-facing delivery process (Pingora + Axum) that hosts themes, serves content, and dispatches events to plugins. |
-| **Desktop Admin Runtime** | Local-first Tauri + Leptos application used for configuration, extension management, and site publishing. |
-| **Extension Host** | Isolated execution environment for plugins and themes, with Rhai sandbox and capability-based API. |
-| **Persistence Layer** | Dual data model: Git as system-of-record and SQLite/LibSQL for runtime transactions and indexing. |
-| **Event Bus** | Reactive message broker (Leptos Reactive) that routes events and commands between trusted and untrusted code. |
-| **Policy and Security** | Cedar and ROPS enforce authorization and secure secret handling. |
+| **Core (Kernel)** | Trusted domain and application layer. Defines content entities, metadata, taxonomy, typed media references, identity, policy rules, and the handling of change proposals as pure logic; reaches persistence, extension execution, and policy evaluation only through ports. |
+| **Runtime Adapters** | Stateful runtime services implementing application ports: the extension host, the template engine, and the agent runtime. |
+| **Extension Host** | Runtime adapter that verifies, loads, sandboxes, and supervises extensions: package signature and manifest validation, WebAssembly execution, capability enforcement, execution budgets, and the host services offered to extensions. |
+| **Extensions** | Untrusted, publisher-signed plugins and themes, delivered as WebAssembly modules. An extension that declares agents is an agentic extension. |
+| **Event Bus** | Pure core logic defining typed events and commands, phase rules, and dispatch order; the extension host executes the handlers it selects. |
+| **Server Runtime** | Web-facing delivery process (ingress controller and web server) that routes page requests to theme handlers and plugin endpoint routes to plugin handlers, serves content, and dispatches events to plugins. |
+| **Admin Client Runtime** | Local-first native application on macOS, Windows, Linux, Android, iOS, and iPadOS, used for authoring, configuration, extension management, change-proposal review, and site publishing. It meets WCAG 2.2 AA and its UI is localizable, including right-to-left layouts. |
 | **CLI Interface** | Command-line control surface for setup, migration, and maintenance operations. |
+| **Persistence Layer** | Git as system-of-record for content and configuration, plus a review branch for pending change proposals that is never served; a derived content index for queries and search; an authoritative operational store, held by each server, for change proposals, decisions, the audit log, visitor personal data, and operational settings; an authoritative extension data store for per-extension data. |
+| **Policy and Security** | Outbound adapters: the policy engine (authorization and change-proposal decisions) and the secrets store; plus capability enforcement, signature verification, and ingress validation. |
+| **Model Gateway** | Outbound adapter (`adapter-models`) through which agents reach AI models. It is not available on the request path. |
 
-All these components are implemented in **Rust**, ensuring type safety and zero-cost interaction.
+The core and its adapters are implemented in safe **Rust**. Extensions execute as **WebAssembly** modules inside the extension host.
+
+### Crate Structure
+The building blocks map onto concentric circles of crates. Source-code dependencies point inward only, and adapters never depend on each other.
+
+| Circle | Crates | Contains |
+| ------ | ------ | -------- |
+| **Domain** | `domain` | Entities, value objects, and domain rules. Pure; no I/O, async runtime, framework, or storage-engine crates. |
+| **Application** | `application` | Use cases and the ports they need, e.g. `ContentRepository`, `IndexStore`, `ProposalQueue`, `Clock`, plus the pure event-bus rules. |
+| **Adapters** | `adapter-git`, `adapter-index`, `adapter-ops`, `adapter-http`, `adapter-models`, … | One crate per external concern, each implementing application ports. Runtime adapters (extension host, template engine, agent runtime) are adapter crates too; the model gateway and policy engine are outbound adapters. |
+| **Binaries** | server, admin clients, CLI | Composition roots that choose and wire concrete adapters. |
+| **Test kit** | `testkit` | In-memory fakes of the ports and their conformance suites. Depends on `domain` and `application`; other crates use it only as a dev-dependency, so it is never part of a shipped binary (AD-035). |
+
+Request-path use cases take no model-gateway port, and the host interface offered to request-path handlers has no model operation, so no request can reach a model.
 
 ## 5.2 Level 1: Core Structure and Boundaries
-**Summary:** The system core follows the hexagonal pattern, separating the domain from its adapters and infrastructure.
+**Summary:** The system core follows Clean Architecture with hexagonal ports, separating the domain from its adapters and infrastructure.
 
-![WhisperCMS Context](../diagrams/structurizr-WhisperCMS-Containers.svg)
-![WhisperCMS Context Key](../diagrams/structurizr-WhisperCMS-Containers-key.svg)
+![WhisperCMS Containers](../diagrams/structurizr-WhisperCMS-Containers.svg)
+![WhisperCMS Containers Key](../diagrams/structurizr-WhisperCMS-Containers-key.svg)
 
 ### **Domain Layer**
 Defines core concepts:
 - **Content Entity**: text, metadata, and taxonomy models.
-- **Workflow**: draft → revision → publish state machine.
-- **Policy**: authorization rules and capability definitions.
-- **Identity**: administrative, machine, and extension identities.
+- **Revision**: versions of content and their promotion between environment branches. Editorial states such as drafts and pending review are expressed through Git branches and promotion, not core content states.
+- **Media Reference**: a typed reference from content to media held by a media provider extension.
+- **Policy**: authorization rules, approval policies, and capability definitions, including model access.
+- **Identity**: administrative, machine, and extension identities, plus pseudonymous identifiers that stand in for visitors in Git.
+- **Change Proposal**: a persistent change submitted by extension code, decided by policy, and applied only when approved.
 
 ### **Application Services**
 Implements:
 - Content modeling, revisioning, and validation.
-- Event dispatching and subscription management.
-- Transaction coordination between Git and SQLite.
+- Event dispatch rules: subscription registry, phase rules, and dispatch order. Handlers are executed by the extension host, not by the core.
+- Change-proposal handling: validation, a decision through the policy-engine port, recording, and application.
+- Coordination between Git, the content index, the operational store, and the extension data store, with no cross-store transactions.
+- The ports implemented by the runtime adapters: extension execution, template rendering, and agent scheduling.
 
 ### **Adapters**
 Provide integration with external actors:
-- **Plugins/Themes** → via the Event Bus.
-- **CLI/Desktop Admin** → via structured commands.
-- **HTTP Server** → via Axum routes and Pingora ingress.
+- **Plugins/Themes** → via the extension host (a runtime adapter), across the WebAssembly sandbox boundary, in the order the event bus rules determine.
+- **CLI/Admin clients** → via structured commands.
+- **HTTP Server** → via web server routes behind the ingress controller: theme page routes and plugin endpoint routes.
+- **Models** → via the model gateway (`adapter-models`), for agent tasks only.
+- **Policy** → via the policy engine, an outbound adapter.
 
 ### **Infrastructure**
 Implements:
-- Local persistence (SQLite/LibSQL).
+- Embedded data stores (content index, operational store, and extension data store), each owned by one adapter crate.
 - Version control (Git).
-- Telemetry, filesystem I/O, and runtime configuration.
+- The WebAssembly runtime that executes extension modules.
+- Telemetry, filesystem I/O, network access, and runtime configuration.
+
+### **Trust Boundaries**
+| Zone | Contents | Trust |
+| ---- | -------- | ----- |
+| **Core and adapters** | Domain, application services, runtime adapters, inbound and outbound adapters. | Trusted. |
+| **WebAssembly sandbox** | Plugin and theme code, including agents. | Untrusted. |
+| **Outside the system** | Visitor requests, Git remotes and their commits, extension packages, marketplace metadata, model output. | Untrusted input, validated at the boundary: commits are signer-verified before a server serves them, and packages are signature-verified on install and every load. |
 
 ## 5.3 Level 2: Server Runtime
 **Summary:** The server runtime orchestrates ingress, routing, extension dispatch, and response generation.
 
-![WhisperCMS Server Architecture](../images/WhisperCMS-server-architecture.png)
+The server's components are shown in views drawn from the same model, one per runtime path, plus an operations view for the CLI (see 5.8). All three group components by Clean Architecture circle — binaries (composition roots), inbound adapters, the core (domain and application), runtime adapters, the WebAssembly sandbox, and outbound adapters — so every dependency can be checked to point inward, or outward only from a binary.
 
-![WhisperCMS Server Runtime](../diagrams/structurizr-WhisperCMS-Component-Server.svg)
-![WhisperCMS Server Runtime Key](../diagrams/structurizr-WhisperCMS-Component-Server-key.svg)
+**Request path** (see 6.3). The agent runtime, agents, and model gateway do not appear: no model interaction takes place on this path.
+
+![WhisperCMS Server Request Path](../diagrams/structurizr-WhisperCMS-Component-Server-RequestPath.svg)
+![WhisperCMS Server Request Path Key](../diagrams/structurizr-WhisperCMS-Component-Server-RequestPath-key.svg)
+
+**Agent path** (see 6.6). Agent tasks run outside the request path, reach a model only through the model gateway, and change nothing except by submitting change proposals.
+
+![WhisperCMS Server Agent Path](../diagrams/structurizr-WhisperCMS-Component-Server-AgentPath.svg)
+![WhisperCMS Server Agent Path Key](../diagrams/structurizr-WhisperCMS-Component-Server-AgentPath-key.svg)
 
 ### **Main Building Blocks**
 | Element | Description |
 | ------- | ----------- |
-| **Ingress Controller (Pingora)** | Edge entry point; validates request safety and forwards traffic to the web server. |
-| **Web Server (Axum)** | Core HTTP router that maps routes to themes and triggers event dispatches. |
-| **Theme Engine** | Theme packages handle presentation logic via HTTP method handlers (GET, POST, etc.). |
-| **Plugin Runtime** | Sandboxed Rhai environment executing event-driven plugins. |
-| **Event Bus (Leptos Reactivity)** | Connects server requests and extension actions through facts and rules. |
-| **Content Repository** | Git-based content store providing immutable commit history and rollback. |
-| **Local Database (SQLite/LibSQL)** | Caches structured content, metadata, and precomputed indexes. |
-| **Security & Policy Layer** | Enforces Cedar-based authorization and verifies access scope. |
-| **Telemetry** | Tracing crate provides observability across layers. |
+| **CLI** | Command-line entry point for setup, maintenance, and server control. |
+| **Ingress Controller** | Edge entry point; validates request safety and forwards traffic to the web server. |
+| **Web Server** | HTTP router that maps page routes to the active theme's handlers and endpoint routes to the plugins that declared them, and triggers event dispatches. |
+| **Theme Handlers** | Theme code, running in the sandbox, that owns page routes and request handling (GET, POST, etc., including form submissions), applies response proposals, and controls presentation. It may turn validated visitor input into change proposals. |
+| **Plugin Handlers** | Plugin code, running in the sandbox, that reacts to events with response proposals, serves the plugin's own endpoint routes (for example webhooks and callbacks), and may submit change proposals. |
+| **Agents** | Agent code of agentic extensions, running in the sandbox as agent tasks and never on the request path. |
+| **Event Bus** | Pure core logic: typed events and commands, phase rules, and dispatch order. The extension host executes the handlers. |
+| **Core Services** | Domain and application services: content, revisioning, change-proposal validation, and policy decisions. |
+| **Extension Host** | Runtime adapter: verifies package signatures, validates manifests, manages the sandbox lifecycle, enforces capabilities and execution budgets, and serves the capability-gated host services. |
+| **Agent Runtime** | Runtime adapter that schedules and supervises agent tasks outside the request path. |
+| **Template Engine** | Runtime adapter that renders precompiled theme templates with a context supplied by the theme. |
+| **Content Repository** | Git adapter providing content, configuration, and extension packages with immutable commit history and rollback; verifies commit signers and exchanges pending change proposals on the review branch. |
+| **Content Index** | Derived store holding structured content, metadata, and search indexes, rebuildable from Git. |
+| **Operational Store** | Authoritative store held by each server for change proposals, decisions, the audit log, visitor personal data, and operational settings. |
+| **Extension Data Store** | Authoritative store for host-provided per-extension data; written only through change proposals decided by policy. |
+| **Security & Policy Layer** | Outbound adapters: the policy engine, which authorizes privileged actions and decides change proposals, and the secrets store. |
+| **Model Gateway** | Outbound adapter (`adapter-models`); the only route from an agent to a model; not available on the request path. |
+| **Telemetry** | Tracing provides observability across layers. |
 
 ### **Runtime Flow (from delivery diagram)**
-1. Request arrives → Ingress validates → Theme route matched.
+1. Request arrives → Ingress validates → Theme page route matched.
 2. Theme dispatches request events to plugins.
-3. Plugins may emit content, metadata, or response modifications.
-4. Theme renders via Minijinja templates.
+3. Plugins return response proposals, such as metadata enrichment or response modifications.
+4. Theme renders via templates; validated visitor input (for example a form submission) may become a change proposal.
 5. Response written to stream → Plugin processing finalized.
 
-## 5.4 Level 3: Desktop Admin Runtime
-**Summary:** The desktop admin provides a local management interface built with Tauri and Svelte, communicating through a secure custom protocol.
+A request to a plugin endpoint route passes the same ingress validation and is handled by that plugin under the same budgets. No step in this flow performs or waits for a model interaction. Agent tasks run outside it (see 5.5).
 
-![WhisperCMS Desktop Architecture](../images/WhisperCMS-desktop-architecture.png)
+## 5.4 Level 3: Admin Client Runtime
+**Summary:** The admin client provides a local management and authoring interface on desktop and mobile platforms, whose user interface is separated from a trusted backend.
 
-![WhisperCMS Desktop Admin Runtime](../diagrams/structurizr-WhisperCMS-Component-DesktopAdmin.svg)
-![WhisperCMS Desktop Admin Runtime Key](../diagrams/structurizr-WhisperCMS-Component-DesktopAdmin-key.svg)
+![WhisperCMS Admin Client Runtime](../diagrams/structurizr-WhisperCMS-Component-AdminClient.svg)
+![WhisperCMS Admin Client Runtime Key](../diagrams/structurizr-WhisperCMS-Component-AdminClient-key.svg)
 
 ### **Main Building Blocks**
 | Element | Description |
 | ------- | ----------- |
-| **Tauri Core** | Rust application container managing the WebView, filesystem, and Git commands. |
-| **Leptos UI** | Web-based administrative interface for content and extension management. |
-| **Custom Scheme (`wcms:`)** | Secure protocol bridging the Svelte frontend to Rust backend commands. |
-| **Git Client** | Clones, commits, and synchronizes repositories for configuration and content. |
-| **Local Persistence** | Manages site settings via `settings.toml` and local Git metadata. |
-| **Admin Console** | Handles configuration flows for plugins, themes, and core system. |
+| **Admin Backend** | Trusted application services that execute admin commands and own filesystem and Git access. |
+| **Admin UI** | Administrative interface for content and extension management. It cannot perform privileged operations itself. It meets WCAG 2.2 AA and is localizable, including right-to-left layouts. |
+| **UI-to-Backend Bridge** | The single mediated channel through which the UI invokes backend commands. |
+| **Git Client** | Clones, commits, and synchronizes environment branches for configuration and content, and the review branch for change proposals. |
+| **Preview Extension Host** | Runtime adapter that runs extensions in a local WebAssembly sandbox for previews (no JIT on iOS and iPadOS). Unlike a server, it may reload when the administrator changes extensions or configuration. |
+| **Local Persistence** | Manages local instance settings and local Git metadata. |
+| **Marketplace Client** | Queries extension metadata from the optional marketplace. |
+| **Admin Console** | Handles configuration flows for plugins, themes, and the core system, including review of the capabilities an extension requests. |
+| **Proposal Review** | Presents the change proposals that policy holds for human approval, pulled from the review branch, including agent change proposals with their traces; commits each approve or reject decision to the review branch. |
 
 ### **Startup Flow**
-1. User opens WhisperCMS → system checks for existing `settings.toml`.
+1. User opens WhisperCMS → system checks for existing local instance settings.
 2. Initializes Git repository or connects to remote.
 3. Loads configuration and extensions.
 4. Displays admin console (themes, plugins, site settings).
-5. Executes admin actions through local Rust backend.
+5. Executes admin actions through the local backend.
 
 ## 5.5 Extension Subsystem
-**Summary:** Extensions are untrusted modules that interact only through event-driven APIs within secure sandboxes.
+**Summary:** Extensions are untrusted WebAssembly modules. They take part in request handling through typed events and commands, and they may contain agents, which the agent runtime runs outside the request/response cycle.
 
 ### **Key Components**
 | Component | Description |
 | --------- | ----------- |
-| **Extension Host** | Manages sandbox creation, lifecycle, and communication. |
-| **Rhai VM** | Sandboxed scripting environment executing plugin logic. |
-| **Manifest Parser** | Validates declared capabilities and version compatibility. |
-| **Event Interface** | Exposes structured event types: request, content, response. |
-| **Theme Adapter** | Bridges theme commands (HTTP handlers) to content templates. |
-| **Plugin Adapter** | Subscribes to content and response events for controlled modification. |
+| **Extension Host** | Runtime adapter that manages extension loading, sandbox lifecycle, host services, and communication. |
+| **Package Validator** | Verifies each package's publisher signature on install and on every load, then validates declared capabilities, version compatibility, event subscriptions, page and endpoint routes, and agents. An unsigned or mismatched package is not loaded. |
+| **WebAssembly Sandbox** | Executes extension modules with isolated memory, bounded resources, and only the host interfaces their capabilities allow. |
+| **Event Interface** | Exposes structured event types: request, content, response, and system. |
+| **Theme Adapter** | Bridges theme commands (HTTP handlers) to templates and the response. |
+| **Plugin Adapter** | Delivers events to plugin handlers, collects their response proposals, and invokes their endpoint routes. |
+| **Agent Runtime** | Runtime adapter that schedules and supervises agent tasks outside the request path. |
+| **Model Gateway** | Outbound adapter (`adapter-models`); the only route from an agent to a model; applies capability, policy, credential, and usage controls. |
+
+### Extension Package
+An extension is delivered as a package containing:
+- a **manifest** describing its type, version compatibility, capabilities, configuration schema, event subscriptions, page or endpoint routes, and any agents;
+- a **WebAssembly module** containing all of its executable logic;
+- for themes, **templates and static assets**;
+- the **publisher's signature** over the package.
+
+How modules are built and which source languages are supported is not specified here.
+
+### Isolation by WebAssembly
+The WebAssembly sandbox is the isolation boundary for all extension code.
+- **No ambient authority:** a module has no filesystem, network, clock, or environment access of its own. It can only call host interfaces, and only those its granted capabilities allow.
+- **Isolated memory:** each instance has its own bounded memory. It cannot address host memory or the memory of another extension.
+- **Bounded execution:** the host limits the memory and execution time of every invocation.
+- **Contained failure:** a fault or exhausted budget ends only that invocation. The core logs it, quarantines the extension if needed, and continues serving.
+- **Validated before use:** package signatures are verified on install and on every load, and modules are validated at startup. A module that requires a host interface it has not been granted is rejected.
+- **Typed boundary:** data crosses the boundary as typed values that are copied, never shared.
 
 ### **Extension Boundaries**
-- No direct access to filesystem or network unless declared.
-- No reflection or dynamic linking.
+- No direct access to filesystem or network unless declared and granted; network access goes only through the outbound network service.
+- No reflection or native dynamic linking. A server loads extensions only at startup; an admin client may reload its preview sandbox.
+- No direct writes: anything that persists is a change proposal.
 - Capability declarations verified at load time.
-- Communication via event and command facts only.
-
-### Extension Architecture Overview
-WhisperCMS extensions operate within a reactive runtime powered by Leptos and scripted through Rhai. This design unifies Plugins and Themes under a single, safe, high-performance execution model, while providing developers with expressive power similar to WordPress — without its runtime hazards. The architecture defines a strict boundary between what extensions can observe, compute, and propose, and what only the host can ultimately apply or write. All reactive state flows through typed signals, and all data transformations occur through host-provided transform functions that operate on those signals.
-
-### Reactive Foundation
-Every extension—Plugin or Theme—executes inside a Leptos reactive runtime hosted by WhisperCMS. The host provides a finite, type-safe set of signals that represent the state of a request and its associated content:
-- Request signals (method, path, version, headers, body)
-- Content signals (metadata, body)
-- Response signals (status, headers, body – read-only to plugins)
-- Proposal signals (aggregated plugin proposals – visible to themes)
-- Auxiliary signals
-
-Each signal represents a reactive source managed by the host. When a signal changes — for example, when new content metadata is loaded or response headers are updated — any reactive effects depending on that signal automatically re-execute.
-
-### Execution Context and Rhai Safety
-Both Plugins and Themes run as Rhai scripts. Each script executes under strict Rhai budgets that cap operation count, recursion depth, string and array size, and map complexity. These limits are set once at the engine level and apply uniformly to all extensions. They ensure scripts cannot monopolize CPU or memory while avoiding extension-specific quota systems. Because all DB, HTTP, Filesystem, and transformation work is initiated through Rhai functions, the same Rhai budgets naturally govern both computation and orchestration logic. The host enforces no additional quotas beyond Rhai’s own sandbox limits.
-
-### Signals, Accessors, and Transforms
-A core principle of the design is that Rhai itself performs all logical comparisons and conditional reasoning, while the host performs only necessary transformations.
-
-### Signal Accessors
-A single per-request instance, sig, returns typed handles to existing reactive sources (no creation happens—just cheap, cloned handles to host-owned signals).
-
-#### sig.req.*(request)
-- method() -> StringSignal
-- path() -> StringSignal
-- version() -> StringSignal
-- headers() -> MapSignal
-- body() -> BodySignal
-#### sig.content.*(content)
-- meta() -> MapSignal  ← the only content “header-ish” map
-- body() -> BodySignal
-#### sig.resp.*(response; read-only for plugins)
-- status() -> I64Signal
-- headers() -> MapSignal
-- body() -> BodySignal
-#### (Theme-only) sig.plugins.* → aggregated plugin proposals
-- status() -> I64Signal(or Option-like wrapper, depending on your design)
-- headers() -> ArraySignal<Map>(if you expose as a small array)
-- transforms() -> ArraySignal<Map>
-#### Typed handles & methods
-- StringSignal: .get() -> String
-- I64Signal: .get() -> i64
-- MapSignal (generic map view):
-	- .get_str(key) -> String
-	- .get_bool(key) -> bool
-	- .get_i64(key) -> i64
-	- .has(key) -> bool
-- BodySignal: no direct .get(); but transform methods that return primitives.
-
-All reads happen inside create_effect, so Leptos dependency tracking “just works”. With these accessors, Rhai scripts can perform ordinary comparisons and conditional logic natively (e.g., if method.get() == "GET" && path.get().starts_with("/blog/") { … }).
-
-### Transform Methods
-Where a computation requires heavy processing or stream inspection, the signal exposes transform methods. These methods always return primitives — never new signals or streams. They encapsulate work that would otherwise force the extension to materialize large bodies in memory and serialize across the boundary.
-
-Examples include:
-- Counting words in a streamed body
-- Matching a regular expression across an HTML or JSON stream
-- Computing a hash or checksum
-- Counting nodes matching a CSS selector within HTML
-- Checking for the existence of a JSON pointer
-
-Each transform runs inside the Leptos effect, reads its input signal to register dependencies, performs its work efficiently in the host, and yields a primitive result back to Rhai. This keeps extensions lightweight while preserving full reactivity.
+- Communication with the core and with other extensions only through events, commands, and granted host interfaces.
+- Extension code is never called inline by core code; the extension host invokes it inside the sandbox, in the order the event bus rules determine.
+- No model interaction on the request path.
 
 ### Plugins vs. Themes
-WhisperCMS distinguishes between Plugins and Themes by capability rather than language or structure.
+WhisperCMS distinguishes between Plugins and Themes by capability rather than by packaging or structure. Both are WebAssembly modules running in the same kind of sandbox.
 
-### Plugins — Reactive Observers and Proposers
-Plugins observe signals, perform analysis via accessors and transforms, and propose changes to the eventual response. They cannot directly modify the response stream or headers. Plugins submit three kinds of proposals, all represented as small, serialized primitives:
-1. Status suggestions - propose_status(code)
-2. Header additions - propose_header(name, value)
-3. Transform descriptors - propose_transform(map)
+### Plugins — Observers and Proposers
+Plugins change behavior. They observe events, analyze them, and answer with **response proposals**: suggestions for the response being served, which the theme accepts or discards and which never persist. They cannot directly modify the response stream or headers. Response proposals are small typed values, such as:
+- status suggestions
+- header additions
+- transform descriptors
 
-Transform descriptors define what modification a Plugin suggests (for example, “insert this HTML snippet before </head>”) but not how or when it executes. Each descriptor is a simple map specifying the operation type, selector, insertion position, and conditions such as content type or path prefix. Plugins can use full CSS-style selectors inspired by lol_html, with complexity bounded by Rhai’s string and array limits.
+Plugins may also declare **endpoint routes** of their own, such as webhooks and callbacks, outside the theme's page routes. Endpoint routes are registered at startup and pass through the same ingress validation and budgets as page routes. A plugin that needs to change anything that persists submits a change proposal (see Change Proposals below).
 
-### Themes — Reactive Executors and Writers
-Themes are the only extensions permitted to read the request, apply proposals, and write responses. A Theme reads Plugin proposals through dedicated signals (aggregated by the host), filters them according to policy, and applies them using specialized engines:
-- HTML transforms via `lol_html`
-- JSON transforms via `jaq`
-- Templating and layout via `minijinja`
+Transform descriptors define what modification a Plugin suggests (for example, “insert this HTML snippet before `</head>`”) but not how or when it executes. Each descriptor specifies the operation type, selector, insertion position, and conditions such as content type or path prefix. The host bounds descriptor size and complexity.
 
-Themes may also render layouts, set the response status and headers, and control the final response stream. All of these are actions rather than transforms; they operate at write time and do not return data to Rhai. This division of responsibility preserves safety: Plugins can never directly mutate output, and Themes retain complete control over what actually reaches the client.
+### Themes — Executors and Writers
+Themes own the site's page routes and request handling, including form submissions, and are the only extensions permitted to apply response proposals and write page responses. A theme may turn validated visitor input, such as a comment, into a change proposal; it never writes anything directly. A Theme reads the Plugin response proposals aggregated by the host, filters them according to policy, and applies them through host services:
+- HTML and JSON transforms
+- Templating and layout, using precompiled templates and a context supplied by the theme
 
-### Phases of Execution
+Themes may also set the response status and headers and control the final response stream. This division of responsibility preserves safety: Plugins can never directly mutate page output, and Themes retain complete control over what actually reaches the client.
+
+Bulk and streaming work stays in the host. Extensions exchange small typed values and descriptors with the host instead of whole bodies, which keeps the cost of crossing the sandbox boundary low.
+
+### Phases of Request Handling
 Each request passes through four conceptual phases:
-1. Observe — Signals are created and populated.
-2. Propose — Plugins execute reactive effects, analyze signals, and propose changes.
-3. Apply — The Theme reads aggregated proposals, resolves order and conflicts, and applies them using its transformation engines.
-4. Finalize — The Theme writes the completed response stream and closes the reactivity scope.
+1. Observe — The host publishes typed request and content events.
+2. Propose — Plugins handle those events in their sandboxes and return response proposals.
+3. Apply — The Theme reads the aggregated response proposals, resolves order and conflicts, and applies them through host services.
+4. Finalize — The response stream is written and all request-scoped state is discarded.
 
-Effects run only in their appropriate phase; invoking actions out of phase yields a clear error, ensuring predictable ordering and preventing feedback loops.
+Handlers run only in their appropriate phase; invoking actions out of phase yields a clear error, ensuring predictable ordering and preventing feedback loops.
+
+### Change Proposals
+No extension code — plugin, theme, or agent — has direct write access to content, configuration, data stores, or Git. The only way extension code changes anything that persists is by submitting a **change proposal** to the core. A change proposal is distinct from a response proposal, which affects only the response being served and never persists.
+1. **Validate and record.** The core validates each change proposal against schema and policy and records it, with its author and reasoning, in the operational store.
+2. **Decide.** For every valid change proposal, the policy engine decides one of: apply automatically, require human approval, or reject. Approval policies are declarative, versioned in Git, and created or changed only by humans. A change proposal that no policy covers requires human approval (fail closed).
+3. **Review.** A server pushes the change proposals that require human approval, without visitor personal data, to the review branch, which is never served. Administrators approve or reject them from an admin client by committing their decisions to that branch (see 6.4).
+4. **Apply.** Approved changes to content or configuration become Git commits attributed to the extension identity; approved writes to the extension data store are applied by the host. Every decision, automatic or human, is recorded in the audit log with the policy or person that made it.
+
+The core is always in the loop; a human is in the loop when policy requires it. Extensions cannot approve change proposals, change approval policy, or widen their own permissions.
+
+### Agentic Extensions
+An agentic extension is an extension whose manifest declares one or more **agents**. An agent is extension logic that carries out a task by interacting with a model and then acting through the capabilities granted to its extension.
+
+Agents are packaged in the same WebAssembly module, run in the same sandbox, and are subject to the same boundaries as all other extension code. Being agentic grants no additional trust, and the plugin/theme separation still applies.
+
+WhisperCMS provides the hosting, not the intelligence. The agent runtime schedules agent tasks, the model gateway mediates model access, and the extension host enforces limits; the core contains no agents and no AI features of its own (see section 03). What an agent does is defined by its extension.
+
+Extension code therefore runs in one of two contexts:
+
+| | Request-path handlers | Agent tasks |
+| --- | --- | --- |
+| **Purpose** | Serve a visitor request. | Carry out agent work. |
+| **Triggered by** | A request routed to the active theme and the events dispatched for it. | Events and commands outside the request path, such as content and system events. |
+| **Model interaction** | Never. | Permitted, only through the model gateway. |
+| **Timing** | Bounded, inside the request/response cycle. | Asynchronous, outside the request/response cycle. |
+| **Result** | Response proposals and the response; change proposals from validated visitor input. | Change proposals, validated by the core and decided by policy. |
+
+**Model-free request path.** This is an architectural invariant:
+- The model gateway is not available to request-path handlers. A model request made from the request path is denied.
+- The request path never waits for an agent task. It reads only content and metadata already present in the content index.
+- With no agentic extension installed, the agent runtime and model gateway impose near-zero overhead.
+
+**Agent results.**
+- Agents propose; the core decides; humans approve when policy requires. Like all extension code, an agent has no write access to content, configuration, data stores, or Git. Its only action that changes anything is submitting a **change proposal**, which follows the flow in Change Proposals above.
+- The policy engine decides an agent's change proposals like any other; one that no policy covers waits for human approval. Agents cannot approve change proposals, change approval policy, or widen their own permissions.
+- Model output is untrusted data and is treated like any other extension output.
+- Approved changes to content or configuration are applied as Git commits attributed to the extension identity. Because the content index is rebuilt from Git, a result reaches the request path only through normal ingestion.
+- Agent-originated commits follow the same branch and promotion rules as any other change.
+
+**Models are optional.** No model is required to run WhisperCMS. Without one, agent tasks cannot complete, and delivery and administration work unchanged.
+
+### Execution Budgets
+Every invocation runs under host-enforced limits on memory and execution time. Limits for request-path handlers are set once at the host level and apply uniformly to all extensions, which avoids extension-specific quota systems. Agent tasks run under separate budgets that also cover model usage.
 
 ### Capability Manifests
-Every extension declares a Capability Manifest specifying which signal domains it may read and which APIs it may call. The manifest is checked at load time and used to register only the relevant host functions into that extension’s Rhai environment. This limits the accessible surface area without creating bespoke quotas or per-extension rules. Capabilities are additive but not hierarchical—Themes require write:* capabilities, whereas Plugins maybe restricted to read:* and propose:*.
+Every extension declares a Capability Manifest specifying which events it may observe and which host interfaces it may call. The manifest is checked at load time, and only the granted host interfaces are made available to that extension’s module. Capabilities are additive but not hierarchical — Themes require response-writing capabilities, whereas Plugins may be restricted to read and response-proposal capabilities. No capability grants a direct persistent write; persistent changes are always change proposals. Endpoint routes, per-extension data storage, and outbound network access are separate capabilities. Model access is a separate capability that must be declared per agent and granted explicitly.
+
+### Host Services for Extensions
+The extension host offers these services to extension code, each only with the corresponding granted capability:
+
+| Service | Description |
+| ------- | ----------- |
+| **Content queries** | Read access to content and metadata in the content index. |
+| **Change-proposal submission** | The only write path for extension code (see Change Proposals). |
+| **Extension data storage** | Host-provided per-extension storage in the extension data store, an authoritative store under the same rules as the operational store. Writes happen only through change proposals decided by policy. |
+| **Endpoint routes** | Plugin routes such as webhooks and callbacks, outside the theme's page routes, registered at startup. |
+| **Outbound network** | Time-bounded, circuit-broken outbound requests. Outside the request path by default; request-path use needs an explicit grant and a strict time budget. Never a route to a model — models are reached only through the model gateway. Services such as email are provided by extensions through it. |
+| **Media providers** | Extension points through which media provider extensions store, deliver, and transform media, including image derivatives, often backed by external media services. Content holds typed media references. |
+| **Translatable strings** | The extension SDK supports translatable strings, so extension-provided admin text follows the admin client's locale. |
 
 ### Observability and Traceability
 Each request produces a structured trace that records:
-- All signals read by each extension
-- Proposals submitted (status, headers, transforms)
+- All events delivered to each extension
+- Response proposals submitted (such as status, headers, transforms)
 - Filters and ordering decisions made by the Theme
 - Final applied operations and results
 
-In development mode, this trace can be returned through diagnostic headers (X-Theme-Trace, X-Proposals-Applied) or logged for interactive replay. A “dry-run” mode allows the host to evaluate Plugin logic without applying proposals, supporting extension testing and tuning.
+In development mode, this trace can be returned through diagnostic headers (X-Theme-Trace, X-Proposals-Applied) or logged for interactive replay. A “dry-run” mode allows the host to evaluate Plugin logic without applying response proposals, supporting extension testing and tuning.
 
-###  Lifecycle and Isolation
-All signals, effects, and Rhai contexts are scoped to a single request. When the request completes, the Leptos runtime and all signals are disposed, guaranteeing no cross-request state leakage. Extensions cannot persist runtime state except through explicit database writes (subject to read-only or safe-write policies).
+Each agent task produces its own trace: the trigger, the model interactions made, the change proposals submitted, and the outcome. Every change-proposal decision is recorded with the policy or person that made it.
 
-###  Developer Experience
-Extension authors work in Rhai exclusively, using a clean, predictable API surface:
-- Simple introspection through signal accessors
-- Efficient analysis through host transforms returning primitives
-- Safe participation via proposals
-- Automatic reactivity without manual event wiring
+### Lifecycle and Isolation
+On a server, extensions are verified, loaded, and registered at startup; a new or changed extension is activated by starting a new instance on the commit that contains it and switching traffic to it once it is ready (blue-green, see 6.2). Admin clients may reload their local preview sandbox when the administrator changes extensions or configuration. All request-scoped state is discarded when the request completes, guaranteeing no cross-request state leakage. Extensions cannot persist state except through change proposals, including writes to their data in the extension data store.
 
-The design emphasizes power with predictability: developers can observe, compute, and propose freely within Rhai’s sandbox, while WhisperCMS enforces deterministic, reactive, and safe application of their work.
+### Developer Experience
+Extension authors work against a clean, predictable interface:
+- Typed events and commands instead of global hooks
+- Efficient analysis through host services that return small typed values
+- Safe participation via response proposals and change proposals
+- Agents that are declared in the manifest and scheduled by the host
 
-### Benefits
-This approach delivers a reactive, type-safe, and sandboxed extension framework where:
-- The host defines a finite, typed set of reactive signals.
-- Rhai scripts perform all ordinary logic and comparisons locally.
-- The host provides only true transforms (signal → primitive) for heavy work.
-- Plugins remain pure proposers; Themes are the sole writers.
-- Rhai budgets provide universal resource limits.
-- The system is fully observable, deterministic, and phase-safe.
-
-It preserves the expressive freedom that made WordPress extensible while eliminating its runtime fragility, giving developers power bounded by clear, enforceable safety guarantees.
+The design emphasizes power with predictability: developers can observe, compute, and propose freely within the sandbox, while WhisperCMS enforces deterministic and safe application of their work.
 
 ## 5.6 Persistence and Version Control Subsystem
-**Summary:** Persistence is dual-layered — Git for immutability and SQLite/LibSQL for local speed.
+**Summary:** Persistence is layered — Git for immutable content and configuration, plus embedded stores classified as derived or authoritative.
 
 ### **Main Elements**
 | Element | Description |
 | ------- | ----------- |
-| **Git Repository** | Stores site content, configuration, and history; forms the system-of-record. |
-| **SQLite/LibSQL Engine** | Provides fast local querying, indexing, and transaction validation. |
-| **Sync Engine** | Promotes validated local commits to Git. |
+| **Git Repository** | Stores site content, configuration, extension packages, and history; forms the system-of-record. A review branch carries pending change proposals and their decisions and is never served. |
+| **Content Index** | Derived store for fast local querying, indexing, and search. Owned by `adapter-index`; a `rebuild-index` command recreates it from Git, and CI verifies that a rebuild matches the incrementally maintained index. |
+| **Operational Store** | Authoritative store, held by each server, for change proposals, decisions, the audit log, visitor personal data, and operational settings. Owned by `adapter-ops`; uses forward-only migrations and crash-safe durability; backed up with tested restores. |
+| **Extension Data Store** | Authoritative store for host-provided per-extension data, written only through change proposals decided by policy. Owned by one adapter crate; same migration, durability, and backup rules as the operational store. |
+| **Sync Engine** | Promotes validated local commits to Git and exchanges the review branch. |
 | **Schema Mapper** | Ensures deterministic serialization of content and metadata. |
 
+Each store is reached only through ports, its engine never leaks into inner crates, and there are no cross-store queries or transactions. Engines are chosen per store, and each new store or engine change is recorded in the plan of the feature that introduces it.
+
 **Data Flow**
-1. Author modifies content locally → SQLite transaction created.
-2. Transaction validated and serialized to Git.
+1. Author modifies content in an admin client; the change is validated against its schema.
+2. The validated change is serialized and committed to Git.
 3. Commit pushed to remote repository.
-4. Server or desktop consumes latest Git state at startup.
+4. An admin client pulls the latest Git state and updates its local content index. A server first verifies that every new commit is validly signed and that its signer is authorized by policy for the paths it changes; it refuses and reports an unauthorized commit and keeps serving the last verified one. It re-ingests a content-only commit into the running instance; a commit that changes configuration, extensions, or policies is served by a new instance (blue-green, see 6.2).
+
+Changes produced by extension code, including agents and themes handling visitor input, enter as change proposals: the core validates them, records them in the operational store, and the policy engine decides them; approved changes are committed to Git before they can be served.
+
+**Visitor personal data.** Names, email addresses, and IP addresses of visitors are never committed to Git. They are held only in the operational store and referenced from Git by pseudonymous identifiers, so erasure deletes them there without rewriting history. An approved comment, for example, is committed with only its approved text and a pseudonymous submitter identifier; display data is joined from the operational store when the page is rendered.
+
+**Media.** Media files are not part of the core's persistence: content holds typed media references, and media provider extensions store, deliver, and transform the media.
 
 ## 5.7 Security and Policy Subsystem
 **Summary:** Security spans all layers — policy enforcement, secret isolation, and sandboxing.
@@ -277,10 +381,11 @@ It preserves the expressive freedom that made WordPress extensible while elimina
 ### **Core Components**
 | Component | Description |
 | --------- | ----------- |
-| **Cedar Policy Engine** | Evaluates fine-grained authorization policies. |
-| **ROPS Secrets Manager** | Manages encrypted secrets, keys, and tokens. |
-| **Session Management** | Uses HMAC-signed cookies (`tower-sessions`) for authentication. |
-| **Sandbox Enforcer** | Mediates plugin and theme capability scope. |
+| **Policy Engine** | Outbound adapter that evaluates fine-grained, declarative authorization policies and decides each change proposal: apply automatically, require human approval, or reject. |
+| **Signature Verifier** | Verifies extension package signatures on install and every load, and, before a server serves a commit, that the commit is validly signed by a signer authorized for the paths it changes. |
+| **Secrets Manager** | Manages encrypted secrets, keys, and tokens. Secrets are never handed to extension code. |
+| **Sandbox Enforcer** | Mediates plugin and theme capability scope at the WebAssembly boundary. |
+| **Model Gateway** | Outbound adapter (`adapter-models`) that mediates all model access for agents and denies it on the request path. |
 | **Ingress Validator** | Verifies all external inputs before routing to themes. |
 
 ## 5.8 CLI Subsystem
@@ -288,21 +393,27 @@ It preserves the expressive freedom that made WordPress extensible while elimina
 
 | Component | Description |
 | --------- | ----------- |
-| **Clap Interface** | Command definition and parsing for setup and maintenance tasks. |
+| **Command Interface** | Command definition and parsing for setup and maintenance tasks. |
 | **Git Operations** | Clone, pull, commit, and sync actions. |
-| **Content Scanner** | Parses raw files into structured data for SQLite population. |
-| **Plugin/Theme Manager** | Installs, upgrades, and validates extensions. |
+| **Content Scanner** | Parses raw files into structured data for the content index; `rebuild-index` recreates the index from Git. |
+| **Plugin/Theme Manager** | Installs, upgrades, and validates extensions, including their publisher signatures. |
 | **Server Control** | Starts and stops web and ingress services. |
+
+The operations view shows how CLI commands reach the rest of the server. The CLI is a binary — a composition root — so, unlike an adapter, it may depend on adapters directly. Setup and maintenance commands go through the domain and application services, which authorize them and then use the same outbound adapters as the server. Server control starts and stops the ingress controller and web server, and extension management goes to the extension host, which verifies package signatures, validates manifests and modules, and checks capabilities with the policy engine. The CLI has no direct access to the stores or to Git.
+
+![WhisperCMS Server Operations](../diagrams/structurizr-WhisperCMS-Component-Server-Operations.svg)
+![WhisperCMS Server Operations Key](../diagrams/structurizr-WhisperCMS-Component-Server-Operations-key.svg)
 
 ## 5.9 Summary
 **Summary:** The building block view defines WhisperCMS as a layered, event-driven, and sandboxed CMS engine.
 
-- **Core Layer**: Domain logic and application services.
+- **Core Layer**: Domain logic, application services, and the event bus rules — pure logic behind ports.
+- **Runtime Adapters**: Extension host, template engine, and agent runtime.
 - **Server Layer**: Ingress, routing, and web delivery.
-- **Desktop Layer**: Local-first admin control and Git synchronization.
-- **Extension Layer**: Sandboxed plugins and themes with reactive events.
-- **Persistence Layer**: Git + SQLite ensuring traceability and speed.
-- **Security Layer**: Cedar, ROPS, and sandbox enforcement.
+- **Admin Client Layer**: Local-first administration and authoring on desktop and mobile, with Git synchronization.
+- **Extension Layer**: Plugins and themes isolated in WebAssembly sandboxes, some of them agentic.
+- **Persistence Layer**: Git plus classified embedded stores ensuring traceability and speed.
+- **Security Layer**: Policy engine, secrets management, sandbox enforcement, signature verification, and the model gateway.
 
 **Result:**
-A modular, verifiable system that delivers performance and extensibility without violating safety or determinism.
+A modular system in which extension code, including agents, stays behind one isolation boundary, and the request/response cycle stays free of model interaction.

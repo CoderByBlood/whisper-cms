@@ -3,63 +3,131 @@ workspace {
     model {
 
         # People
-        admin = person Admin "Configures site, manages extensions, publishes changes" "Person,Admin"
-        author = person Author "Creates and edits content locally" "Person,Author"
+        admin = person Admin "Configures site, manages extensions, reviews proposals, publishes changes" "Person,Admin"
+        author = person Author "Creates and edits content locally on desktop or mobile" "Person,Author"
         visitor = person Visitor "Browses published site content" "Person,Visitor"
 
         # Core System
-        WhisperCMS = softwareSystem WhisperCMS "Rust-based content engine with strict boundaries and Git as the system-of-record" "WhisperCMS,System" {
+        WhisperCMS = softwareSystem WhisperCMS "Rust-based content engine that hosts untrusted extensions in WebAssembly sandboxes, with Git as the system-of-record" "WhisperCMS,System" {
 
             # ===== Authoring & Administration =====
-            DesktopAdmin = container DesktopAdmin "Local-first admin app (Tauri + Leptos). Uses a custom 'wcms:' scheme to call the Rust backend." "Tauri, Leptos, Rust" "Container,Desktop" {
-                Desktop_UI = component Desktop_UI "Admin UI (WebView)" "Leptos" "Component,Adapter,Inbound"
-                Desktop_AppServices = component Desktop_AppServices "Admin Application Services (configure, preview, publish)" "Rust" "Component,Application"
-                Desktop_GitAdapter = component Desktop_GitAdapter "Git Adapter (commit/push/pull; admin/preview/main)" "git2-rs/CLI" "Component,Adapter,Outbound"
-                Desktop_FSAdapter = component Desktop_FSAdapter "Filesystem Adapter (settings.toml, config.toml, local repo)" "Filesystem" "Component,Adapter,Outbound"
-                Desktop_MarketplaceClient = component Desktop_MarketplaceClient "Marketplace Client (query extension metadata)" "HTTP" "Component,Adapter,Outbound,Optional"
+            AdminClient = container AdminClient "Native, local-first admin and authoring app for macOS, Windows, Linux, Android, iOS, and iPadOS: content editing, configuration, extension management, proposal review, and publishing. The UI reaches the trusted backend only through a mediated bridge." "Rust" "Container,AdminClient" {
+                # Clean Architecture circles (constitution Principle I): dependencies point inward
+                group "Inbound adapters" {
+                    Admin_UI = component Admin_UI "Admin UI (admin console and proposal review; cannot perform privileged operations)" "" "Component,Adapter,Inbound"
+                }
 
-                # Hexagonal dependencies (inward)
-                Desktop_UI -> Desktop_AppServices "Invokes admin commands via wcms: protocol" "wcms://"
-                Desktop_AppServices -> Desktop_GitAdapter "Commit/push/pull changes" "SSH/HTTPS"
-                Desktop_AppServices -> Desktop_FSAdapter "Read/write local config & repo state"
-                Desktop_AppServices -> Desktop_MarketplaceClient "Query extension metadata" "HTTPS"
+                group "Core: domain + application" {
+                    Admin_AppServices = component Admin_AppServices "Admin Backend (domain + application crates: author, configure, review change proposals, preview, publish; pure logic behind ports)" "Rust" "Component,Application"
+                }
+
+                group "Runtime adapters" {
+                    Admin_ExtensionHost = component Admin_ExtensionHost "Extension Host for previews (WebAssembly sandbox; no JIT on iOS/iPadOS; may reload when the administrator changes extensions)" "Rust" "Component,Adapter,Runtime"
+                }
+
+                group "Outbound adapters" {
+                    Admin_GitAdapter = component Admin_GitAdapter "Git Client (adapter-git: clone/commit/push/pull of environment branches and the review branch)" "Git" "Component,Adapter,Outbound"
+                    Admin_IndexAdapter = component Admin_IndexAdapter "Content Index Adapter (adapter-index; local derived index for preview and search)" "Embedded store" "Component,Adapter,Outbound"
+                    Admin_FSAdapter = component Admin_FSAdapter "Local Persistence (local instance settings, site configuration, local repo)" "Filesystem" "Component,Adapter,Outbound"
+                    Admin_MarketplaceClient = component Admin_MarketplaceClient "Marketplace Client (query extension metadata)" "" "Component,Adapter,Outbound,Optional"
+                }
+
+                # Dependencies point inward: adapters implement application ports
+                Admin_UI -> Admin_AppServices "Invokes admin commands" "UI-to-backend bridge"
+                Admin_AppServices -> Admin_ExtensionHost "Renders previews in the sandbox"
+                Admin_AppServices -> Admin_GitAdapter "Commit/push/pull changes; read pending change proposals and commit review decisions"
+                Admin_AppServices -> Admin_IndexAdapter "Builds and queries the local content index"
+                Admin_AppServices -> Admin_FSAdapter "Read/write local settings & repo state"
+                Admin_AppServices -> Admin_MarketplaceClient "Query extension metadata"
             }
 
             # ===== Publishing & Delivery =====
-            Server = container Server "Hosts themes, serves content, dispatches events to plugins" "Rust, Pingora, Axum" "Container,Server" {
-                # Inbound adapters
-                IngressController = component IngressController "Ingress Controller (CORS, methods, rate limits)" "Pingora" "Component,Adapter,Inbound"
-                WebServer = component WebServer "HTTP Router (maps routes to active Theme handlers)" "Axum" "Component,Adapter,Inbound"
+            Server = container Server "Serves content on macOS, Windows, or Linux, hosts plugins and themes in WebAssembly sandboxes, and runs agent tasks outside the request/response cycle" "Rust" "Container,Server" {
+                # Clean Architecture circles (constitution Principle I): dependencies point inward,
+                # except from binaries, which are composition roots and may depend on adapters
+                group "Binaries (composition roots)" {
+                    CLI = component CLI "Command-line interface (setup, maintenance, server control; wires and starts the server)" "Rust" "Component,Binary"
+                }
 
-                # Application/use-case core
-                EventBus = component EventBus "Reactive Event Bus (request/content/response events)" "leptos_reactive" "Component,Application"
-                ThemeEngine = component ThemeEngine "Theme Engine (executes commands, renders templates)" "Minijinja, lol_html" "Component,Application"
-                PluginRuntime = component PluginRuntime "Plugin Runtime (sandbox; untrusted, capped resources)" "Rhai" "Component,Adapter,Untrusted"
+                group "Inbound adapters" {
+                    IngressController = component IngressController "Ingress Controller (adapter-http; CORS, methods, headers, rate limits)" "Rust" "Component,Adapter,Inbound"
+                    WebServer = component WebServer "HTTP Router (adapter-http; maps page routes to the active theme and endpoint routes to plugins)" "Rust" "Component,Adapter,Inbound"
+                }
 
-                # Outbound adapters
-                GitAdapter = component GitAdapter "Content Repository Adapter (read content/config from Git)" "git2-rs" "Component,Adapter,Outbound"
-                SQLiteAdapter = component SQLiteAdapter "Persistence Adapter (local cache & indexing)" "SQLite/LibSQL" "Component,Adapter,Outbound"
-                PolicyEngine = component PolicyEngine "Policy & Authorization (Cedar)" "Cedar" "Component,Adapter,Outbound,Security"
-                Secrets = component Secrets "Secrets Management (credentials, keys)" "ROPS" "Component,Adapter,Outbound,Security"
+                # Core (kernel), trusted
+                group "Core: domain + application" {
+                    CoreServices = component CoreServices "Domain and Application Services (domain + application crates: content, revisioning, change-proposal validation and policy decisions)" "Rust" "Component,Application"
+                    EventBus = component EventBus "Event Bus (typed request/content/response/system events, phase rules, and dispatch order; pure logic behind ports)" "Rust" "Component,Application"
+                }
 
-                # Hexagonal dependencies (inward)
+                # Stateful runtime services: adapters behind application ports
+                group "Runtime adapters" {
+                    ExtensionHost = component ExtensionHost "Extension Host (adapter crate: package signature and manifest validation, sandbox lifecycle, capability enforcement, execution budgets)" "Rust" "Component,Adapter,Runtime"
+                    TemplateEngine = component TemplateEngine "Template Engine (adapter crate; renders precompiled theme templates)" "Rust" "Component,Adapter,Runtime"
+                    AgentRuntime = component AgentRuntime "Agent Runtime (adapter crate; schedules and supervises agent tasks outside the request path)" "Rust" "Component,Adapter,Runtime"
+                }
+
+                # Extension code, untrusted; runs only inside the sandbox
+                group "WebAssembly sandbox (untrusted)" {
+                    PluginHandlers = component PluginHandlers "Plugin handlers (observe events, return response proposals, serve plugin endpoints, submit change proposals)" "WebAssembly" "Component,Extension,Untrusted"
+                    ThemeHandlers = component ThemeHandlers "Theme handlers (handle page routes and visitor input, apply response proposals, write responses)" "WebAssembly" "Component,Extension,Untrusted"
+                    Agents = component Agents "Agents of agentic extensions (run as agent tasks, never on the request path; can only submit change proposals)" "WebAssembly" "Component,Extension,Untrusted"
+                }
+
+                group "Outbound adapters" {
+                    GitAdapter = component GitAdapter "Content Repository Adapter (adapter-git; content, configuration, and extension packages from Git; commit signer verification; review branch)" "Git" "Component,Adapter,Outbound"
+                    IndexAdapter = component IndexAdapter "Content Index Adapter (adapter-index; derived, rebuildable from Git)" "Embedded store" "Component,Adapter,Outbound"
+                    ExtDataAdapter = component ExtDataAdapter "Extension Data Adapter (adapter-extdata; per-extension data, isolated per extension; written only through approved change proposals)" "Embedded store" "Component,Adapter,Outbound"
+                    OutboundNetwork = component OutboundNetwork "Outbound Network Service (capability-gated, host-restricted, time-bounded, circuit-broken calls to external services; never a route to a model)" "Rust" "Component,Adapter,Outbound,Security"
+                    OpsAdapter = component OpsAdapter "Operational Store Adapter (adapter-ops; change proposals, decisions, audit log, visitor personal data, operational settings)" "Embedded store" "Component,Adapter,Outbound"
+                    PolicyEngine = component PolicyEngine "Policy Engine (declarative authorization)" "Rust" "Component,Adapter,Outbound,Security"
+                    Secrets = component Secrets "Secrets Store (credentials, keys; never exposed to extensions)" "Rust" "Component,Adapter,Outbound,Security"
+                    ModelGateway = component ModelGateway "Model Gateway (adapter-models; the only route to a model; never a dependency of request-path crates)" "Rust" "Component,Adapter,Outbound,Security"
+                }
+
+                # Request path (no model interaction)
                 IngressController -> WebServer "Forwards validated HTTP traffic" "HTTP"
-                WebServer -> EventBus "Emit request events"
-                EventBus -> PluginRuntime "Dispatch plugin effects (bounded)"
-                EventBus -> ThemeEngine "Provide aggregated plugin proposals"
-                ThemeEngine -> SQLiteAdapter "Query structured content/metadata"
-                ThemeEngine -> GitAdapter "Read template assets/content if needed"
-                PluginRuntime -> PolicyEngine "Check capabilities / policies"
-                PluginRuntime -> Secrets "Access secrets when required"
-                ThemeEngine -> Secrets "Access secrets when required"
+                WebServer -> EventBus "Matches the theme route and emits request events"
+                EventBus -> ExtensionHost "Dispatches events to subscribed handlers"
+                ExtensionHost -> ThemeHandlers "Invokes route handlers (bounded); applies response proposals and takes render and write commands"
+                ExtensionHost -> PluginHandlers "Invokes event handlers (bounded); collects response proposals"
+                ExtensionHost -> TemplateEngine "Renders templates with the theme's context"
+                ExtensionHost -> CoreServices "Serves capability-gated host interfaces (content queries, change-proposal submission, outbound network)"
+                ExtensionHost -> PolicyEngine "Checks capabilities and policies"
+                ExtensionHost -> GitAdapter "Loads extension packages at startup"
+                CoreServices -> EventBus "Emits content and system events"
+                CoreServices -> IndexAdapter "Updates and queries the content index"
+                CoreServices -> OpsAdapter "Records change proposals, decisions, and the audit log; reads visitor personal data for rendering"
+                CoreServices -> GitAdapter "Reads content and configuration; verifies commit signers; exchanges pending change proposals on the review branch"
+                CoreServices -> PolicyEngine "Authorizes privileged actions and decides change proposals"
+                CoreServices -> ExtDataAdapter "Reads extension data; applies approved changes to it"
+                CoreServices -> OutboundNetwork "Performs granted outbound calls for extensions"
+                CLI -> CoreServices "Invokes setup and maintenance commands"
+                CLI -> IngressController "Starts and stops"
+                CLI -> WebServer "Starts and stops"
+                CLI -> ExtensionHost "Installs, upgrades, and validates extensions"
+
+                # Agent tasks (outside the request path)
+                EventBus -> AgentRuntime "Delivers agent triggers from outside the request path"
+                AgentRuntime -> ExtensionHost "Schedules agent tasks to run in the extension's sandbox"
+                ExtensionHost -> Agents "Invokes agents (agent budget)"
+                Agents -> ModelGateway "Sends model requests (requires a granted model capability)"
+                Agents -> ExtensionHost "Submit change proposals (no other write access)"
+                ModelGateway -> PolicyEngine "Checks model capability and policy"
+                ModelGateway -> Secrets "Obtains model credentials"
             }
 
-            # Internal data store (modeled as a container)
-            ContentDB = container ContentDB "Local read-optimized cache for structured content and indexes" "SQLite/LibSQL" "Container,Database"
+            # Internal data stores (modeled as containers); engines are chosen per store in feature plans
+            ContentIndex = container ContentIndex "Derived store: structured content, metadata, and search indexes; rebuildable from Git, never backed up" "Embedded store" "Container,Database,Derived"
+            OpsStore = container OpsStore "Authoritative store held by each server: change proposals, decisions, audit log, visitor personal data, operational settings; backed up" "Embedded store" "Container,Database,Authoritative"
 
+            ExtensionData = container ExtensionData "Authoritative store: per-extension data that is not content (counters, subscriber lists, form entries); backed up" "Embedded store" "Container,Database,Authoritative"
 
             # Container-to-container wiring
-            Server -> ContentDB "Reads/Writes cached content & indexes" "SQL"
+            Server -> ContentIndex "Updates and queries content and search indexes"
+            Server -> OpsStore "Records change proposals, decisions, and the audit log"
+            Server -> ExtensionData "Reads and updates per-extension data"
+            AdminClient -> ContentIndex "Builds a local content index for preview and search"
         }
 
         # External Systems
@@ -69,21 +137,26 @@ workspace {
         VisitorDesktop = softwareSystem VisitorDesktop "The browsers that visitors use from their desktops" "Browser,Windows,MacOS,iOS,Android"
 
         
-        Marketplace = softwareSystem Marketplace "Catalog of plugin/theme manifests (optional)" "External,System,Marketplace,Optional"
+        Marketplace = softwareSystem Marketplace "Index of publicly available extensions (optional)" "External,System,Marketplace,Optional"
+        ExternalServices = softwareSystem ExternalServices "Services that extensions are granted to call: media, email, spam checks, embed providers (optional)" "External,System,Optional"
+        ModelEndpoint = softwareSystem ModelEndpoint "AI model used by the agents of agentic extensions (optional)" "External,System,Model,Optional"
 
         # People ↔ Systems
-        admin -> DesktopAdmin "Configures site, manages extensions" "Local UI"
-        author -> DesktopAdmin "Creates and edits content" "Local UI"
-        visitor -> Server "Requests pages and assets" "HTTPS"
+        admin -> AdminClient "Configures site, manages extensions, reviews proposals" "Local UI"
+        admin -> CLI "Sets up and maintains server instances" "Command line"
+        author -> AdminClient "Creates and edits content" "Local UI"
+        visitor -> IngressController "Requests pages and assets" "HTTP/HTTPS"
 
         # Systems ↔ External Systems
-        DesktopAdmin -> GitRepo "Commit & push admin/preview/main branches" "SSH/HTTPS"
-        Server -> GitRepo "Clone/Pull latest commits on startup/interval" "SSH/HTTPS"
-        DesktopAdmin -> Marketplace "Search extension metadata" "HTTPS" "Optional"
+        AdminClient -> GitRepo "Commit & push environment branches; review change proposals on the review branch" "Git"
+        Server -> GitRepo "Pulls and verifies commits (content hot, configuration by blue-green swap); pushes pending change proposals to the review branch" "Git"
+        AdminClient -> Marketplace "Search extension metadata" "" "Optional"
+        OutboundNetwork -> ExternalServices "Calls granted hosts for extensions" "HTTPS" "Optional"
+        ModelGateway -> ModelEndpoint "Sends model requests for agent tasks; never from the request path" "" "Optional"
 
         deploymentEnvironment Server {
 
-            GitServer = deploymentNode "Git Remote" "GitHub/Gitea/self-hosted" {
+            GitServer = deploymentNode "Git Remote" "Hosted or self-hosted Git service" {
                 softwareSystemInstance GitRepo
             }
 
@@ -91,33 +164,54 @@ workspace {
                 softwareSystemInstance VisitorDesktop
             }
 
-            ProdServer = deploymentNode "WhisperCMS Server Node" "Linux VM/Container/Bare metal" {
-                deploymentNode "Content Delivery Server" "Runtime container for WhisperCMS" "Rust binary" {
+            ModelHost = deploymentNode "Model Endpoint" "Optional; same machine or remote service" {
+                softwareSystemInstance ModelEndpoint
+            }
+
+            ProdServer = deploymentNode "WhisperCMS Server Node" "Bare metal, VM, or container on macOS, Windows, or Linux" {
+                deploymentNode "Content Delivery Server" "Standalone binary containing the core and the server adapters; configuration changes start a new instance and switch traffic to it (blue-green)" "Rust binary" {
                     containerInstance Server
-                    containerInstance ContentDB
                 }
-                deploymentNode "ContentDB" "Content database" "SQLite"
+                deploymentNode "Local Storage" "Git clone, content index, and operational store" "Filesystem" {
+                    containerInstance ContentIndex
+                    containerInstance OpsStore
+                    containerInstance ExtensionData
+                }
             }
 
             # Runtime relationships
-            ProdServer -> GitServer "Pull" "SSH/HTTPS"
-            Edge -> ProdServer "HTTPS traffic from visitors" "443/TLS"
+            ProdServer -> GitServer "Pull; push the review branch" "Git"
+            Edge -> ProdServer "Traffic from visitors on configurable ports" "HTTP/HTTPS"
         }
 
-        deploymentEnvironment Desktop {
+        deploymentEnvironment Admin {
 
-            # Top-level runtime environment
-            AdminMachine = deploymentNode "Admin Workstation" "Windows/macOS/Linux" {
-                # Could host AdminTheme SPA locally if desired
-                containerInstance DesktopAdmin
+            # Admin clients run on desktop and mobile platforms
+            AdminMachine = deploymentNode "Admin Workstation" "macOS/Windows/Linux" {
+                containerInstance AdminClient
+                deploymentNode "Local Storage" "Git clone and local content index" "Filesystem" {
+                    containerInstance ContentIndex
+                }
             }
 
-            GitRemote = deploymentNode "Git Remote" "GitHub/Gitea/self-hosted" {
+            AdminMobile = deploymentNode "Admin Mobile Device" "Android/iOS/iPadOS" {
+                containerInstance AdminClient
+                deploymentNode "App Storage" "Git clone and local content index" "App sandbox" {
+                    containerInstance ContentIndex
+                }
+            }
+
+            GitRemote = deploymentNode "Git Remote" "Hosted or self-hosted Git service" {
                 softwareSystemInstance GitRepo
             }
 
+            MarketplaceHost = deploymentNode "Extension Marketplace" "Optional" {
+                softwareSystemInstance Marketplace
+            }
+
             # Runtime relationships
-            AdminMachine -> GitRemote "Push/Pull" "SSH/HTTPS"
+            AdminMachine -> GitRemote "Push/Pull" "Git"
+            AdminMobile -> GitRemote "Push/Pull" "Git"
 
         }
     }
@@ -138,17 +232,43 @@ workspace {
             title "WhisperCMS - Container Diagram"
         }
 
-        # Component views (Hexagonal)
-        component Server WhisperCMS-Component-Server {
-            include *
+        # Component views (Clean Architecture with hexagonal ports)
+        # The server's components are shown in three small views drawn from the same model:
+        # the request path (arc42 6.3), the agent path (arc42 6.6), and CLI operations (arc42 5.8).
+        component Server WhisperCMS-Component-Server-RequestPath {
+            include visitor
+            include IngressController WebServer
+            include EventBus ExtensionHost TemplateEngine CoreServices
+            include ThemeHandlers PluginHandlers
+            include IndexAdapter OpsAdapter GitAdapter PolicyEngine ExtDataAdapter
             autolayout lr
-            title "WhisperCMS - Server - Component Diagram"
+            title "WhisperCMS - Server - Request Path (no model interaction)"
         }
 
-        component DesktopAdmin WhisperCMS-Component-DesktopAdmin {
+        component Server WhisperCMS-Component-Server-AgentPath {
+            include EventBus AgentRuntime ExtensionHost Agents
+            include CoreServices OpsAdapter
+            include ModelGateway PolicyEngine Secrets ModelEndpoint OutboundNetwork ExternalServices
+            exclude "EventBus -> ExtensionHost"
+            exclude "CoreServices -> EventBus"
+            autolayout lr
+            title "WhisperCMS - Server - Agent Path (outside the request path)"
+        }
+
+        component Server WhisperCMS-Component-Server-Operations {
+            include admin CLI CoreServices
+            include IngressController WebServer ExtensionHost
+            include GitAdapter IndexAdapter OpsAdapter PolicyEngine
+            exclude "IngressController -> WebServer"
+            exclude "ExtensionHost -> CoreServices"
+            autolayout lr
+            title "WhisperCMS - Server - Operations (CLI setup and maintenance)"
+        }
+
+        component AdminClient WhisperCMS-Component-AdminClient {
             include *
             autolayout lr
-            title "WhisperCMS - DesktopAdmin - Component Diagram"
+            title "WhisperCMS - Admin Client - Component Diagram"
         }
         deployment WhisperCMS Server WhisperCMS-Deployment-Server {
             include *
@@ -156,10 +276,10 @@ workspace {
             title "WhisperCMS - Deployment - Server"
         }
 
-        deployment WhisperCMS Desktop WhisperCMS-Deployment-Desktop {
+        deployment WhisperCMS Admin WhisperCMS-Deployment-AdminClient {
             include *
             autolayout lr
-            title "WhisperCMS - Deployment - Desktop"
+            title "WhisperCMS - Deployment - Admin Client"
         }
 
         # Styles (template style)
@@ -214,8 +334,9 @@ workspace {
             element "router" {
                 shape Pipe
             }
+            element "Database" {
+                shape Cylinder
+            }
         }
-
-        theme default
     }
 }

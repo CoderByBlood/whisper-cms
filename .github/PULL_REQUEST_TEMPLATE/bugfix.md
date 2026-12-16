@@ -1,21 +1,18 @@
----
-name: 🐛 Bug Fix
-about: Fix a bug in WhisperCMS
-title: "[Bugfix] "
-labels: bug
----
-
 ## Description
 
 What bug does this fix? Include context and details.
+
+## Specification
+
+Spec: `specs/NNN-feature-name/` — or the spec whose behavior this restores
 
 ## Steps to Reproduce (if applicable)
 
 ## Checklist
 
-- [ ] Tests added or updated
-- [ ] Code is formatted (`cargo fmt`)
-- [ ] Lints pass (`cargo clippy`)
+The merge gates in `.github/pull_request_template.md` apply to every pull request. In addition:
+
+- [ ] A test reproduces the defect and now passes
 
 ## Related Issues
 

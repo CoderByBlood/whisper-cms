@@ -43,3 +43,17 @@ What this means in practice
   - Cross-cutting mechanisms that complicate error handling or rollback.
 
 WhisperCMS is guided by Priorities—Safety → Performance → UX → DX—that may not be traded off out of order. Over all of it sits Zero-Cost Abstractions: no feature or layer is acceptable if it meaningfully costs more (in speed, memory, or risk) than a direct, purpose-built implementation. This combination keeps the engine safe, fast, pleasant to use, and sustainable to build on.
+
+## Technical Constraints
+The project constitution (`.specify/memory/constitution.md`) is authoritative and fixes these constraints for every design:
+
+| Constraint | Rule |
+| ---------- | ---- |
+| **Language** | Safe Rust; `unsafe` only in reviewed, allowlisted crates and never in `domain` or `application`. |
+| **Style** | Idiomatic, functional Rust: pure domain logic, immutable data, total functions, Clippy `all` + `pedantic`. |
+| **Architecture** | Clean Architecture, one crate per circle, hexagonal ports, dependencies pointing inward; static dispatch by default. |
+| **Dependencies** | Proven, healthily maintained crates before hand-written infrastructure; each new crate justified. |
+| **Persistence** | Git for content and configuration; embedded data stores classified as derived or authoritative, engines chosen per store. |
+| **Extensions and Agents** | Extensions, agents included, only propose changes; the core validates each change proposal and its policy engine applies it, holds it for human approval, or rejects it, failing closed to human approval; no model calls on the request path. |
+| **Testing** | Contract tests only, covering 100 % of the code with no exclusions. |
+| **Platforms** | Server on macOS, Windows, and Linux; administration and authoring on those plus Android, iOS, and iPadOS. |

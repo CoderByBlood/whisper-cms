@@ -6,7 +6,9 @@ PLANTUML_INTERMEDIATE = "docs/diagrams/.plantuml"
 
 [tasks.generate-diagrams]
 workspace = false
-description = "Export Structurizr DSL to PlantUML C4 and UML Sequence Diagrams"
+description = "Render C4 views from the Structurizr DSL and runtime flows from docs/flows"
+# Clean first: stale intermediates from renamed or deleted views would otherwise be re-rendered.
+dependencies = ["clean-diagrams"]
 script = [
     "echo '🔹 Ensure output folders exist...'",
     "mkdir -p ${PLANTUML_INTERMEDIATE}",
@@ -20,10 +22,10 @@ script = [
     "mv -f ${PLANTUML_INTERMEDIATE}/workspace.json docs/workspace.json",
 
     "echo '🔹 Generating UML Sequence Diagrams from Dynamic Views...'",
-    "python scripts/generate-sequence-diagrams.py docs/workspace.json ${PLANTUML_INTERMEDIATE}",
+    "python3 scripts/generate-sequence-diagrams.py docs/workspace.json ${PLANTUML_INTERMEDIATE}",
 
-    "echo '🔹 Copying UML Diagrams to Intermediate Folder...'",
-    "if ls docs/*.puml >/dev/null 2>&1; then cp docs/*.puml ${PLANTUML_INTERMEDIATE}; else echo '   (none found, skipping)'; fi",
+    "echo '🔹 Copying runtime flow diagrams (docs/flows) to the intermediate folder...'",
+    "if ls docs/flows/*.puml >/dev/null 2>&1; then cp docs/flows/*.puml docs/flows/*.iuml ${PLANTUML_INTERMEDIATE}; else echo '   (none found, skipping)'; fi",
 
     "echo '🔹 Rendering PlantUML diagrams to SVG...'",
     "java -jar ${PLANTUML_JAR} -tsvg ${PLANTUML_INTERMEDIATE}/*.puml -o ../"
@@ -35,6 +37,16 @@ description = "Validate Structurizr DSL workspace"
 script = [
     "echo '🔹 Validating Structurizr workspace.dsl...'",
     "${STRUCTURIZR_CLI} validate -workspace docs/workspace.dsl"
+]
+
+[tasks.check-diagrams]
+workspace = false
+description = "Regenerate diagrams and fail if the committed SVGs are out of date"
+dependencies = ["generate-diagrams"]
+script = [
+    "echo '🔹 Checking that committed diagrams match their sources...'",
+    "if ! git diff --quiet -- docs/diagrams || [ -n \"$(git ls-files --others --exclude-standard -- docs/diagrams)\" ]; then git status --short -- docs/diagrams; echo '❌ Diagrams are out of date: stage and commit the regenerated SVGs.'; exit 1; fi",
+    "echo '✅ Diagrams are up to date.'"
 ]
 
 [tasks.clean-diagrams]

@@ -1,0 +1,13 @@
+' Shared style for WhisperCMS runtime flow diagrams (included, not rendered on its own)
+skinparam defaultFontName Helvetica
+skinparam shadowing false
+skinparam ArrowColor #333333
+skinparam ActivityBackgroundColor #F5F5F5
+skinparam ActivityBorderColor #666666
+skinparam ActivityDiamondBackgroundColor #FFFFFF
+skinparam ActivityDiamondBorderColor #666666
+skinparam PartitionBorderColor #438DD5
+skinparam PartitionFontColor #08427B
+skinparam SwimlaneTitleFontColor #08427B
+skinparam NoteBackgroundColor #FFF8DC
+skinparam NoteBorderColor #C8B560

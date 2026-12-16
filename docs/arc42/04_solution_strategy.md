@@ -1,16 +1,18 @@
 # 04 Solution Strategy
 ## 4.1 Architectural Pattern and Core Philosophy
-**Summary:** WhisperCMS applies a strict hexagonal (ports and adapters) architecture to isolate domain logic from delivery and infrastructure.
+**Summary:** WhisperCMS applies Clean Architecture — one crate per concentric circle, with hexagonal ports at the boundaries — to isolate domain logic from delivery and infrastructure.
 
 WhisperCMS is architected as a **content engine**, not a framework.
-Its hexagonal structure separates:
-- **Domain Entities** and **Application Use Cases** (the core logic),
-- **Interfaces and Adapters** (HTTP, CLI, desktop UI),
-- **Infrastructure and Frameworks** (Git, SQLite, OS, and network).
+Its workspace is layered as concentric circles, each a crate or group of crates, with source-code dependencies pointing inward only:
+- **`domain`** — entities, value objects, and domain rules; pure, with no I/O, async runtime, framework, or storage-engine crates.
+- **`application`** — use cases, plus the ports (traits) they need from the outside world, such as `ContentRepository`, `IndexStore`, `ProposalQueue`, and `Clock`.
+- **Adapters** — one crate per external concern (for example `adapter-git`, `adapter-index`, `adapter-ops`, `adapter-http`, `adapter-models`), each implementing ports from `application`. Adapters never depend on each other. Stateful runtime services — the extension host, the template engine, and the agent runtime — are **runtime adapters** implementing application ports; the model gateway (`adapter-models`) and the policy engine are outbound adapters. The event bus stays in the core only as pure logic: typed events, phase rules, and dispatch order.
+- **Binaries** — composition roots, the only place where concrete adapters are chosen and wired together (server, admin clients, CLI).
+- **`testkit`** — in-memory fakes of the ports and their conformance suites, used by other crates only as a dev-dependency (AD-035).
 
 This separation enables:
 - Containment of untrusted extension code (plugins and themes),
-- Parallel evolution of delivery platforms (server, desktop, CLI),
+- Parallel evolution of delivery platforms (server, admin clients, CLI),
 - Infrastructure independence — replacing databases or web frameworks without core changes.
 
 The guiding philosophy: *extensibility without risk, and power without compromise.*
@@ -19,22 +21,24 @@ The guiding philosophy: *extensibility without risk, and power without compromis
 **Summary:** System behavior and trade-offs follow non-negotiable priorities: Safety → Performance → UX → DX, enforced by zero-cost abstractions.
 
 1. **Safety:** No feature may widen trust boundaries or compromise data integrity.
-   - Extensions run in sandboxed contexts (`rhai`).
+   - Extensions run in sandboxed contexts (WebAssembly).
    - Git commits form immutable audit trails.
    - No global mutable state or dynamic code injection.
+   - Safe Rust only: `unsafe` is forbidden except where no safe alternative exists.
 
 2. **Performance:** Responsiveness is achieved through zero-cost abstractions.
    - Rust’s ownership model and predictable memory layout guarantee low overhead.
-   - SQLite/LibSQL provides local transactional performance; Git remains the canonical record.
+   - Embedded data stores — a derived content index and an authoritative operational store — provide fast local reads and operational state; Git remains the canonical record for content and configuration.
+   - Ports are consumed through static dispatch (generics), resolved at compile time.
    - Async I/O and streaming transformations prevent latency amplification.
 
 3. **User Experience (UX):** Predictable, local-first workflows.
-   - The desktop admin console (Tauri + Svelte) mirrors WordPress familiarity without hidden coupling.
+   - Native admin clients on macOS, Windows, Linux, Android, iOS, and iPadOS mirror WordPress familiarity without hidden coupling.
    - Workflows: configure → edit → preview → publish — no implicit network dependencies.
 
 4. **Developer Experience (DX):** Explicit, typed APIs with safe extension points.
-   - `rhai` scripting with constrained capabilities replaces untyped hooks.
-   - Events and commands (via `leptos_reactive` signal/effect engine) replace global hooks.
+   - Proven crates over hand-written infrastructure.
+   - Tests verify contracts (public traits and signatures), so implementations can be refactored freely.
 
 > **Cross-cutting rule:** Zero-Cost Abstractions — no generalization or layer is accepted if it adds runtime, memory, or security cost beyond a direct implementation.
 
@@ -42,98 +46,115 @@ The guiding philosophy: *extensibility without risk, and power without compromis
 **Summary:** Rust and its ecosystem are chosen for type safety, performance, and isolation; all technologies adhere to the zero-cost constraint.
 
 ### Language Selection
-WhisperCMS is implemented in **Rust** because it uniquely aligns with the system’s safety-first mandate and zero-cost abstraction constraint. Rust’s ownership and borrowing model enforces memory safety and eliminates entire classes of vulnerabilities such as buffer overflows and use-after-free, allowing WhisperCMS to fail closed without relying on garbage collectors or runtime checks. Its strong type system and trait-based generics enable expressive APIs that can be audited at compile time, ensuring extension authors cannot bypass sandbox boundaries. At the same time, Rust’s performance is on par with C and C++, giving predictable low-latency execution paths while still maintaining concurrency via async and actor models without data races. Rust’s ecosystem — from `tokio` for async runtimes to `snafu` for structured error handling and `ractor` for supervision trees — provides the building blocks needed for safe, actorized concurrency without runtime overhead. Choosing Rust also improves developer experience by providing deterministic builds, strong compiler guarantees, and a rapidly growing ecosystem of crates, while aligning with long-term maintainability and cross-platform portability. In short, Rust allows WhisperCMS to honor Safety, Performance, DX, and UX simultaneously under the uncompromising constraint of Zero-Cost Abstractions.
+WhisperCMS is implemented in **Rust** because it uniquely aligns with the system’s safety-first mandate and zero-cost abstraction constraint. Rust’s ownership and borrowing model enforces memory safety and eliminates entire classes of vulnerabilities such as buffer overflows and use-after-free, allowing WhisperCMS to fail closed without relying on garbage collectors or runtime checks. Its strong type system and trait-based generics enable expressive APIs that can be audited at compile time, ensuring extension authors cannot bypass sandbox boundaries. At the same time, Rust’s performance is on par with C and C++, giving predictable low-latency execution paths while still maintaining concurrency via async and actor models without data races. Rust’s ecosystem — with mature libraries for async runtimes, structured error handling, and supervision trees — provides the building blocks needed for safe, actorized concurrency without runtime overhead. Choosing Rust also improves developer experience by providing deterministic builds, strong compiler guarantees, and a rapidly growing ecosystem of crates, while aligning with long-term maintainability and cross-platform portability. In short, Rust allows WhisperCMS to honor Safety, Performance, DX, and UX simultaneously under the uncompromising constraint of Zero-Cost Abstractions.
 
 Languages traditionally used in CMS ecosystems were explicitly evaluated and rejected because they could not meet WhisperCMS’s priorities under the Zero-Cost Abstraction constraint. **PHP**, while historically dominant in CMSs like WordPress, was excluded due to its weak type system, runtime error handling, and reliance on mutable global state, all of which violate the safety-first mandate and prevent strict sandboxing. **Python** was dismissed because its interpreter and garbage collector impose unavoidable runtime overhead and nondeterministic pauses, undermining predictable budgets and low-latency guarantees, even though it excels at developer ergonomics. **Java** was rejected despite its mature ecosystem because the JVM adds unavoidable runtime cost, garbage collection latencies, and deployment complexity; its object-oriented model encourages inheritance hierarchies that run counter to WhisperCMS’s preference for lightweight functional and actor-oriented designs. **Go** was considered more seriously, but ultimately fell short: while it delivers simplicity and strong concurrency primitives, its garbage collector and lack of generics until recently made it impossible to guarantee zero-cost abstractions and fine-grained resource budget enforcement. In contrast, **Rust uniquely offers memory safety without garbage collection, predictable performance without hidden runtime costs, and compile-time enforcement of invariants that align perfectly with WhisperCMS’s safety and sandboxing requirements**.
 
-| Concern | Technology / Crate | Purpose |
-| ------- | ------------------ | ------- |
-| **Web & Networking** | `pingora`, `axum` | Ingress controller and HTTP server |
-| **Event System** | `leptos_reactive` | Reactive-based (signal/effect) event bus |
-| **Extension Runtime** | `rhai` | Sandboxed scripting engine |
-| **Data Access** | `libsql`, `sqlx` | Database engine and async access |
-| **Templating & Parsing** | `minijinja`, `comrak`, `lol_html`, `jaq` | Rendering, markdown, HTML, and JSON transforms |
-| **Serialization** | `gray_matter`, `toml_edit`, `serde_yaml` | Metadata and configuration |
-| **Resilience & Errors** | `failsafe`, `tower-resilience-circuitbreaker`, `snafu` | Fault tolerance and error handling |
-| **Security & Policy** | `cedar`, `rops` | Authorization and secrets management |
-| **Desktop Admin** | `tauri`, custom `wcms:` scheme, `Leptos` | Local UI and backend bridge |
+### How Rust Is Used
+WhisperCMS uses a deliberate subset of Rust so that the language's guarantees hold everywhere:
+- **Safe Rust:** `unsafe` code opts out of the guarantees that motivated the choice of Rust. It is forbidden in every crate except those on a reviewed allowlist, and never permitted in `domain` or `application`.
+- **Functional style:** domain and application logic are pure functions over immutable data ("functional core, imperative shell"); side effects live in adapters. Types make illegal states unrepresentable, and functions are total — failure is a `Result`, never a panic.
+- **Static dispatch:** ports are consumed through generics resolved at compile time; `dyn` is reserved for cases where static dispatch is impossible, such as extension instances loaded at runtime.
+- **Proven crates:** infrastructure (serialization, HTTP, async runtime, storage engines, Git access, parsing, logging) comes from de-facto standard or well-maintained crates rather than being rewritten.
 
-Each crate is selected for **safety, determinism, and cost predictability**, aligning with the architectural constraints.
+## Git: Distributed Version Control
+WhisperCMS uses Git as its canonical source of truth for all configuration, content, and versioned state. Every site instance is backed by a dedicated Git repository that serves as the synchronization and audit boundary between administrators, extensions, and runtime components. Within this context, Git provides immutable version history, branch-based isolation (e.g., main for production, staging for pre-production review, preview for draft changes), and a uniform transport for configuration changes.
+
+The system leverages Git not merely as a developer tool but as a distributed content ledger: each commit represents a deterministic snapshot of the system’s state, ensuring traceability, reversibility, and verifiability across environments. Git therefore defines the outer boundary of the system’s persistence domain—no data mutation is considered durable until it is persisted to and verifiably recorded in the corresponding Git branch.
+
+## Embedded Data Stores: Local Performant Persistence
+Alongside Git, WhisperCMS keeps embedded data stores — never a separately operated database service. Every store is classified as exactly one of:
+- **Derived:** fully rebuildable from the Git repository; a disposable cache that is never backed up. The **content index**, used for site indexing, queries, and search, is derived, and a `rebuild-index` command recreates it from Git.
+- **Authoritative:** holds data that cannot be rebuilt from Git and is therefore backed up, with tested restores. The **operational store**, held by each server, holds change proposals, decisions, the audit log, visitor personal data, and operational settings. The **extension data store** holds host-provided per-extension data.
+
+Each store is owned by one adapter crate and reached only through ports, so the storage engine never leaks into the domain. Engines are chosen per store, in the plan of the feature that introduces it, according to the store's access pattern — for example, a full-text search engine for the content index and an embedded transactional engine for the operational store. Data derivable from Git is never the source of truth in an authoritative store.
+
+## Platform Strategy
+- **Server (the live CMS):** macOS, Windows, and Linux.
+- **Administration and authoring:** macOS, Windows, Linux, Android, iOS, and iPadOS, all with the same local-first workflow.
+
+`domain` and `application` are platform-independent and compile for every target; platform-specific code lives only in adapters and binaries. Each component respects the execution rules of its platform — on iOS and iPadOS, which prohibit JIT compilation, the extension sandbox in the admin client runs without a JIT.
 
 ## 4.4 Runtime Architecture and Interaction Strategy
-**Summary:** Both server and desktop runtimes follow deterministic startup flows and strictly mediated communication paths.
+**Summary:** Both server and admin client runtimes follow deterministic startup flows and strictly mediated communication paths.
 
 ### **Server Runtime**
-1. Clone or scan Git repository → populate SQLite cache.
-2. Load configuration (`settings.toml`).
-3. Register plugins and themes.
-4. Mount web routes to theme handlers.
-5. Start ingress controller (`pingora`) and web server (`axum`).
-6. Serve requests through the delivery pipeline:
-   - Ingress validation → route match → plugin event dispatch → template rendering → response stream.
+1. Read local instance settings, then open or clone the Git repository, verify its integrity, and verify that every new commit is validly signed by a signer authorized for the paths it changes.
+2. Load and validate the site configuration (once; a running instance never changes its configuration).
+3. Ingest content into the content index.
+4. Verify extension package signatures, then register plugins and themes.
+5. Mount theme page routes and plugin endpoint routes.
+6. Start ingress controller and web server.
+7. Serve requests through the delivery pipeline.
 
 **Key property:** Plugins and themes interact only via the event bus — no direct access to core or filesystem.
 
-### **Desktop Runtime**
-1. Initialize or connect to a local Git repo.
-2. Load or prompt for configuration (`settings.toml`).
-3. Present administrative console (Tauri + Svelte WebView).
-4. Execute `wcms:` protocol calls to the local Rust backend for all privileged operations.
+**Updates:** a pulled commit that changes only content is re-ingested by the running instance; a commit that changes configuration, extensions, or policies is applied by starting a new instance on that commit and switching traffic once it is ready (blue-green).
 
-The desktop app is **local-first** and offline-capable; Git provides synchronization and audit history.
+### **Admin Client Runtime**
+1. Initialize or connect to a local Git repo.
+2. Load or prompt for configuration.
+3. Present administrative console.
+
+Admin clients may reload their local preview sandbox when the administrator changes extensions or configuration; the startup-only rules govern servers.
+
+Admin clients are **local-first** and offline-capable on every supported platform; Git provides synchronization and audit history.
 
 ## 4.5 Extensibility Strategy
 **Summary:** Plugins and themes extend functionality within hard safety boundaries using event-driven contracts.
 
 WhisperCMS supports two extension types:
-- **Plugins** – modify or extend behavior (logic, workflow, content processing).
-- **Themes** – control presentation and routing of rendered content.
+- **Plugins** – change behavior: they answer events with response proposals and may declare endpoint routes of their own (for example webhooks and callbacks).
+- **Themes** – own the site's page routes, request handling (including form submissions), and presentation.
 
 Boundaries are strictly enforced:
 - Plugins cannot modify presentation.
-- Themes cannot perform logic outside rendering.
+- No extension writes anything directly. A persistent change — from a plugin, a theme handling visitor input, or an agent — is a **change proposal** that the core decides through the policy engine: applied automatically, held for human approval, or rejected; a change proposal no policy covers waits for a human.
 - Extensions communicate only via structured events and declared capabilities.
-
-Each extension is version-controlled via Git and can be sourced locally or from a marketplace.
-Configuration and state are atomic and reversible.
+- Extension packages are signed by their publisher and verified on install and on every load.
+- Capabilities such as outbound network access, per-extension data storage, and media providers are offered as host services behind explicit grants; features such as email and media handling are therefore extensions, not core functions.
 
 ## 4.6 Data and Persistence Strategy
-**Summary:** Git is the version controlled system-of-record; SQLite/LibSQL provides fast local transactional persistence.
+**Summary:** Git is the version-controlled system-of-record for content and configuration; classified embedded stores provide fast local reads and operational state.
 
 - **Git:** Canonical source for configuration, content, and extension state.
-  - Branches represent environments (e.g., `main`, `admin`, `preview`).
+  - Branches represent environments (e.g., `main`, `staging`, `preview`), plus a review branch for change-proposal review.
+  - Visitor personal data never enters Git; it stays in the operational store, referenced by pseudonymous identifiers.
   - Commits provide traceability, rollback, and verification.
-- **SQLite/LibSQL:** Runtime cache and local query engine.
-  - Enables high-speed reads and transactions.
-  - Ensures consistency before committing to Git.
-- **Dual-layer design:** Combines Git’s auditability with SQLite’s responsiveness — ensuring both global consistency and local determinism.
+- **Content index (derived):** Local query and search engine, rebuildable from Git at any time.
+- **Operational store (authoritative):** Change proposals, decisions, audit log, visitor personal data, and operational settings; held by each server, backed up and restore-tested.
+- **Extension data store (authoritative):** Host-provided per-extension data, written only through change proposals decided by policy.
+- **Review branch:** Carries pending change proposals and their decisions between servers and admin clients; never served.
+- **Layered design:** Combines Git’s auditability with fast local stores — ensuring both global consistency and local determinism.
 
 ## 4.7 Security and Policy Strategy
 **Summary:** Safety is enforced architecturally through sandboxing, policy engines, and cryptographic integrity.
 
-- **Sandboxed Execution:** `rhai` isolates plugin logic; extensions cannot access unsafe APIs.
-- **Authorization:** `cedar` provides declarative, policy-based access control.
-- **Secrets Management:** `rops` isolates credentials and environment secrets.
+- **Sandboxed Execution:** isolates plugin logic; extensions cannot access unsafe APIs.
+- **Signed Inputs:** extension packages and Git commits are signature-verified before a server loads or serves them; an unauthorized commit is refused and the last verified commit keeps serving.
+- **Authorization:** provides declarative, policy-based access control.
+- **Secrets Management:** isolates credentials and environment secrets.
 - **Integrity and Auditing:** Git’s commit graph ensures non-repudiation and deterministic recovery.
-- **Event Isolation:** All plugin communication occurs via typed events; untrusted code never runs inline in the request path.
+- **Event Isolation:** All plugin communication occurs via typed events. Untrusted code runs only inside the sandbox and is invoked through the event bus; core code never calls it inline, including on the request path.
 
 ## 4.8 Evolution and Sustainability Strategy
 **Summary:** Domain and infrastructure are decoupled to allow future evolution without violating safety or performance.
 
-Because of the hexagonal pattern:
+Because of the layered crate structure:
 - Domain logic remains independent of transport, storage, or UI layers.
-- Components can evolve individually (e.g., replacing SQLite with a distributed backend).
-- New delivery channels (headless API, mobile admin) can be added as adapters.
-- Strong typing and static analysis ensure long-term maintainability.
+- Components can evolve individually (e.g., replacing a data store's engine behind its port).
+- New delivery channels (e.g., a headless API) can be added as adapters.
+- Strong typing, static analysis, and contract tests covering 100 % of the code ensure long-term maintainability.
 
 Rust’s stable ecosystem and compile-time guarantees provide sustainability for years to come.
 
 ## 4.9 Summary
 WhisperCMS’s solution strategy integrates:
-- A **hexagonal architecture** with strong isolation boundaries.
+- A **Clean Architecture** of crates with hexagonal ports and strong isolation boundaries.
 - A **priority hierarchy**: Safety → Performance → UX → DX.
 - A **zero-cost abstraction** rule across all components.
-- **Git-based immutability** and **Rust-based determinism**.
+- **Git-based immutability** and **safe, functional Rust** for determinism.
+- **Cross-platform reach:** server on three desktop OSes, administration on six desktop and mobile OSes.
 - **Sandboxed, event-driven extensions** for controlled extensibility.
 - Deterministic flows and policies ensuring both trust and speed.
 
