@@ -73,6 +73,7 @@ The building blocks map onto concentric circles of crates. Source-code dependenc
 | **Adapters** | `adapter-git`, `adapter-index`, `adapter-ops`, `adapter-http`, `adapter-models`, … | One crate per external concern, each implementing application ports. Runtime adapters (extension host, template engine, agent runtime) are adapter crates too; the model gateway and policy engine are outbound adapters. |
 | **Binaries** | server, admin clients, CLI | Composition roots that choose and wire concrete adapters. |
 | **Test kit** | `testkit` | In-memory fakes of the ports and their conformance suites. Depends on `domain` and `application`; other crates use it only as a dev-dependency, so it is never part of a shipped binary (AD-035). |
+| **Development tooling** | `xtask` | The local guardrails behind `cargo xtask check` (AD-041). Outside the circles: it depends on no workspace crate, and no crate may depend on it, so it is never part of a shipped binary. |
 
 Request-path use cases take no model-gateway port, and the host interface offered to request-path handlers has no model operation, so no request can reach a model.
 

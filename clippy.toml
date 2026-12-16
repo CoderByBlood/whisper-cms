@@ -1,0 +1,9 @@
+# A failed assertion is how a test reports failure, so these are allowed inside #[test] functions
+# only (AD-036). Test helpers and conformance suites still use assertions or return Result.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+
+# Project names that are not code identifiers.
+doc-valid-idents = ["WhisperCMS", ".."]

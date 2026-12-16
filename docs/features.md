@@ -66,7 +66,7 @@ The parity matrix at the end lists each one and what replaces it.
 
 ### 01. Workspace skeleton and local guardrails
 
-**Status:** Planned
+**Status:** Implemented — specs/001-workspace-guardrails/
 
 Create the Cargo workspace with the `domain`, `application`, and `testkit` crates and the `whisper`
 binary (composition root) with a command-line entry point that later features extend. Pin the
@@ -99,7 +99,8 @@ command, and make each one a required check on `main`:
 - Miri on any allowlisted `unsafe` crate
 - scheduled mutation testing and dependency audits against `main`
 
-*(XVI, XVII, XVIII)*
+It also proves that the local check passes on a fresh clone on each desktop platform (feature 01's
+SC-001). *(XVI, XVII, XVIII)*
 
 ### 03. Observability and typed errors
 

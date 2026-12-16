@@ -1,0 +1,12 @@
+[package]
+name = "adapter-a"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+domain = { path = "../domain" }
+application = { path = "../application" }
+
+[dev-dependencies]
+testkit = { path = "../testkit" }

@@ -53,6 +53,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-038 | Licence allowlist including MPL-2.0 | Broad crate choice without copyleft obligations on WhisperCMS code |
 | AD-039 | GitHub Actions CI; mobile tests deferred | Merge gates enforced; the CI feature stays achievable |
 | AD-040 | Engineering standards outside the constitution | Tools change without amending principles |
+| AD-041 | Local guardrails in an `xtask` crate | One command runs every guardrail, locally and in CI |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -97,7 +98,7 @@ Source-code dependencies point inward only. Inner crates define traits; outer cr
 **Consequences:**  
 - Additional boilerplate for adapter boundaries.  
 - Higher upfront design cost.  
-- A workspace test reads `cargo metadata` and fails on any dependency edge not in the allowed list, and on any I/O, async-runtime, framework, or storage-engine crate reachable from `domain` or `application`.  
+- The `dependency-graph` guardrail of `cargo xtask check` (AD-041) reads `cargo metadata` and fails on any dependency edge not in the allowed list, and on any I/O, async-runtime, framework, or storage-engine crate reachable from `domain` or `application`.  
 - Strong long-term maintainability and refactor safety.
 
 ## 9.4 AD-003 — Git as the Canonical System-of-Record
@@ -711,4 +712,21 @@ The constitution states rules and what enforces them in general terms. [`docs/en
 
 **Consequences:**  
 - Tool changes are ordinary pull requests.  
-- Reviewers must check that a standards change keeps every rule enforced.  
+- Reviewers must check that a standards change keeps every rule enforced.
+
+## 9.42 AD-041 — Run Local Guardrails from an `xtask` Crate
+**Context:**  
+The constitution's guardrails combine external tools (rustfmt, Clippy, cargo-llvm-cov, cargo-deny, cargo-audit) with checks no tool provides: allowed dependency edges, banned crates reachable from the core, the `dyn` and `unsafe` allowlist, and source rules such as no test modules in `src/`. Contributors need one command that runs all of them, and CI must run the same command so the two never disagree.
+
+**Decision:**  
+A Rust crate, `xtask`, run as `cargo xtask check`, implements the custom checks by parsing `cargo metadata` and the sources with `syn`, and runs the external tools after checking that each is installed at its minimum version. It reports every guardrail as passed, failed, or not applicable, never stops at the first failure, and exits non-zero if any failed. `xtask` sits outside the circles of AD-002: it depends on no workspace crate, and no crate may depend on it. It is held to the same lints, contract tests, and 100 % coverage as product code.
+
+**Rationale:**  
+- One portable command on macOS, Windows, and Linux, with no shell scripts or extra runtimes.  
+- Parsing the syntax tree finds `dyn`, `unsafe`, and `cfg` exactly, with no false hits in comments or strings.  
+- The custom checks are pure functions tested against fixture workspaces.
+
+**Consequences:**  
+- The dependency-graph test of AD-002 is the `dependency-graph` guardrail, and the CI scripts the engineering standards once named are the `source-rules` guardrail.  
+- A new guardrail is added to `xtask`, with contract tests, rather than to CI configuration alone.  
+- The tools' versions are pinned in the engineering standards and verified by `xtask` before use.  

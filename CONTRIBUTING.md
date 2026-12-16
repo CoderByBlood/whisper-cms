@@ -125,12 +125,44 @@ path:
    with the `/speckit-*` commands described in the [README](README.md).
 4. Implement the tasks. Contract tests are always required, and coverage must
    stay at 100 %.
-5. Open a pull request. The default template lists the merge gates it must
+5. Run `cargo xtask check` (see [Running the local check](#running-the-local-check))
+   until every guardrail passes.
+6. Open a pull request. The default template lists the merge gates it must
    pass.
 
 Code without a specification, plan, and tasks is not merged. Documentation
 fixes, defect fixes against an existing specification, and chores don't need a
 new specification.
+
+### Running the local check
+
+One command runs every guardrail the constitution requires, the same way CI
+does:
+
+```sh
+cargo xtask check
+```
+
+It reports each guardrail as `PASS`, `FAIL`, or `N/A`, keeps going after a
+failure so you see every problem at once, and exits with status 1 if anything
+failed. Run a subset with `--only`, for example
+`cargo xtask check --only fmt clippy`. The guardrails and the tools behind them
+are listed in [`docs/engineering-standards.md`](docs/engineering-standards.md).
+
+Before the first run, install the tools:
+
+1. [rustup](https://rustup.rs/). The repository's `rust-toolchain.toml` selects
+   the pinned Rust release, with `rustfmt`, `clippy`, and `llvm-tools-preview`,
+   the first time you build.
+2. The guardrail tools:
+
+   ```sh
+   cargo install --locked cargo-llvm-cov cargo-deny cargo-audit
+   ```
+
+The check tells you if a tool is missing or too old, with the command that
+installs it. The `deny` and `audit` guardrails download the RustSec advisory
+database, so they need a network connection.
 
 ## I need a feature
 

@@ -1,0 +1,5 @@
+//! The domain circle of WhisperCMS: entities, value objects, and domain rules.
+//!
+//! This crate is pure (Principle I): it performs no I/O, uses no async runtime, and depends on no
+//! framework, storage-engine, or other workspace crate. It compiles for every supported platform
+//! without target-specific code (Principle XVIII). Later features add the entities and rules.

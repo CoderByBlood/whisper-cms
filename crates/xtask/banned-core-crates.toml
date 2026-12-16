@@ -1,0 +1,91 @@
+# Crates that must never be reachable from `domain` or `application` through normal or build
+# dependencies (Principle I, FR-006). Categories: async-runtime, io, framework, storage-engine, git,
+# wasm-runtime. Add a crate with a pull request; the dependency-graph guardrail reads this file.
+
+[[crate]]
+name = "tokio"
+category = "async-runtime"
+
+[[crate]]
+name = "async-std"
+category = "async-runtime"
+
+[[crate]]
+name = "smol"
+category = "async-runtime"
+
+[[crate]]
+name = "mio"
+category = "io"
+
+[[crate]]
+name = "hyper"
+category = "framework"
+
+[[crate]]
+name = "axum"
+category = "framework"
+
+[[crate]]
+name = "actix-web"
+category = "framework"
+
+[[crate]]
+name = "rocket"
+category = "framework"
+
+[[crate]]
+name = "warp"
+category = "framework"
+
+[[crate]]
+name = "tower"
+category = "framework"
+
+[[crate]]
+name = "reqwest"
+category = "io"
+
+[[crate]]
+name = "sqlx"
+category = "storage-engine"
+
+[[crate]]
+name = "diesel"
+category = "storage-engine"
+
+[[crate]]
+name = "rusqlite"
+category = "storage-engine"
+
+[[crate]]
+name = "sled"
+category = "storage-engine"
+
+[[crate]]
+name = "redb"
+category = "storage-engine"
+
+[[crate]]
+name = "tantivy"
+category = "storage-engine"
+
+[[crate]]
+name = "git2"
+category = "git"
+
+[[crate]]
+name = "gix"
+category = "git"
+
+[[crate]]
+name = "wasmtime"
+category = "wasm-runtime"
+
+[[crate]]
+name = "wasmer"
+category = "wasm-runtime"
+
+[[crate]]
+name = "wasmi"
+category = "wasm-runtime"
