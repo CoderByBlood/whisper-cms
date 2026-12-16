@@ -18,7 +18,7 @@
   them unless the constitution is amended.
 -->
 
-**Language/Version**: Rust (stable), safe Rust only (Principle XIV), functional style (Principle XV)
+**Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV), functional style (Principle XV); tooling per `docs/engineering-standards.md`
 
 **Primary Dependencies**: [Crates added or used, each justified in the Dependency Register below (Principle III), or NEEDS CLARIFICATION]
 
@@ -57,7 +57,7 @@
 | 13 | Tracing, typed errors, and containment for new code paths | XIII | [Yes/No] |
 | 14 | Every new `unsafe` use and why no safe alternative exists | XIV | [none / Unsafe Register] |
 | 15 | Domain/application logic pure; no `unwrap`/`expect`/`panic!`/`unreachable!`/`todo!`/`unimplemented!`/unchecked indexing; illegal states unrepresentable; public items documented | XV | [Yes/No] |
-| 16 | Contracts added or changed, and the contract tests that cover them | XVI | [list] |
+| 16 | Contracts added or changed, and the contract tests that cover them; each new port has a fake and a conformance suite in `testkit` | XVI | [list] |
 | 17 | 100 % coverage reachable through contracts alone; no exclusions | XVII | [Yes/No] |
 | 18 | Platforms each changed component runs on, and how each is built and tested in CI | XVIII | [list] |
 | 19 | Within core scope (not on the out-of-core-scope list), or justified as a core primitive | Scope | [Yes/justification] |
@@ -131,7 +131,10 @@ crates/
 │   └── tests/              # contract tests for public domain API
 ├── application/            # use cases + port traits
 │   ├── src/
-│   └── tests/              # contract tests incl. port conformance suites and fakes
+│   └── tests/              # contract tests for use cases, using testkit fakes
+├── testkit/                # port fakes + conformance suites; dev-dependency only
+│   ├── src/                # fakes/[port].rs, conformance/[port].rs
+│   └── tests/              # runs each conformance suite against its fake
 ├── adapter-[concern]/      # implements application ports (e.g. adapter-git, adapter-index)
 │   ├── src/
 │   └── tests/              # runs the port conformance suite against this adapter

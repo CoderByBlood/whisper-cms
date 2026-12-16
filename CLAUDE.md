@@ -22,7 +22,11 @@ This repository uses spec-driven development with GitHub Spec Kit.
 - Do not create specs unless asked.
 - Tests are never optional, whatever a Spec Kit skill says: every task list includes contract
   tests (constitution XVI, XVII). Tests live in each crate's `tests/` directory or in doctests;
-  never write `#[cfg(test)]` modules in `src/`.
+  never write `#[cfg(test)]` modules in `src/`. Shared port fakes and conformance suites live in
+  the `testkit` crate, which other crates use only as a dev-dependency.
+- `docs/engineering-standards.md` names the toolchain, lints, dependency policy, allowlists, and
+  CI that enforce the constitution; follow it, and never change it in a way that stops a MUST rule
+  from being enforced.
 - After amending the constitution with `/speckit-constitution`, review its Sync Impact Report and
   then delete it from the file before committing.
 - Architecture-affecting changes must update the matching `docs/arc42/` section in the same change.

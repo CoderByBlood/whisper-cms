@@ -51,21 +51,24 @@ The parity matrix at the end lists each one and what replaces it.
 
 **Status:** Planned
 
-Create the Cargo workspace with the `domain` and `application` crates and a server binary
-(composition root) with a command-line entry point that later features extend. Add the CI gates
-the constitution requires from the start:
+Create the Cargo workspace with the `domain`, `application`, and `testkit` crates and a server
+binary (composition root) with a command-line entry point that later features extend. Pin the
+toolchain and add the CI gates the constitution requires from the start, configured as
+`docs/engineering-standards.md` describes:
 
 - a `cargo metadata` test that fails on any disallowed dependency edge
-- the `dyn` and `unsafe` allowlist checks, with Miri for any allowlisted `unsafe` crate
-- `cargo-deny` configuration covering advisories, licences, bans, duplicates, and the ban on
-  I/O crates in `domain`
-- a workspace lint table that enforces every lint Principles XIV and XV require (taken from the
-  constitution, not restated here)
+- the `dyn` and `unsafe` allowlist checks against `allowlist.toml`, with Miri for any
+  allowlisted `unsafe` crate
+- dependency policy covering advisories, licences, bans, and duplicates, and the ban on I/O
+  crates in `domain` and `application`
+- the workspace lint table, with panicking constructs allowed only in `#[test]` functions
 - a coverage gate: 100 % of lines, regions, and functions, merged across platforms, with no
   exclusions; a check that fails on `#[cfg(test)]` modules in `src/`; scheduled mutation testing
-- a platform build and test matrix: macOS, Windows, and Linux for server crates, plus Android,
-  iOS, and iPadOS (devices, emulators, or simulators) for crates used by admin clients
-- `fmt` and `cargo-audit`
+- a platform matrix that builds and tests every crate on macOS, Windows, and Linux, and builds
+  the crates used by admin clients for Android, iOS, and iPadOS (their tests start running on
+  those platforms in 33)
+- formatting and dependency audit checks
+- GitHub Actions workflows that run every gate as a required check on `main`
 
 Every later feature lands inside these guardrails. Merge gates that verify something not yet built
 (benchmarks, the index-rebuild test, request-path invariants, the model-disabled suite) are switched
@@ -389,19 +392,29 @@ Provide the `whisper` CLI with these commands:
 
 The CLI is the scriptable admin surface, the equivalent of WP-CLI.
 
-### 33. Admin client shell
+### 33. Mobile build and test pipeline
+
+**Status:** Planned
+
+Run the test suites of every crate used by admin clients on Android, iOS, and iPadOS in CI, on
+devices, emulators, or simulators, and merge any coverage of platform-specific code into the
+workspace coverage gate. Until this feature, those crates only build for the mobile targets (01).
+Confirm that coverage can be collected for mobile platform-specific code, or record how the gap is
+closed (R-24). *(XVII, XVIII)*
+
+### 34. Admin client shell
 
 **Status:** Planned
 
 Build the native admin client for macOS, Windows, Linux, Android, iOS, and iPadOS, meeting WCAG 2.2
-AA. A trusted Rust
-backend (the same `domain` and `application` crates on every platform) holds all filesystem and
-Git access, and the UI reaches it only through a single bridge. The first-run flow opens or
-clones a site repository, and the app shows a dashboard of the site's state. It works fully
-offline on every platform. The extension sandbox used for previews runs without a JIT on iOS
-and iPadOS. *(XII, XVIII)*
+AA. A trusted Rust backend (the same `domain` and `application` crates on every platform) holds all
+filesystem and Git access, and the UI reaches it only through a single bridge. The first-run flow
+opens or clones a site repository, and the app shows a dashboard of the site's state. It works fully
+offline on every platform. The extension sandbox used for previews runs without a JIT on iOS and
+iPadOS, and its use is checked against the app stores' rules on downloaded code (R-23).
+*(XII, XVIII)*
 
-### 34. Content editor
+### 35. Content editor
 
 **Status:** Planned
 
@@ -409,7 +422,7 @@ Create, edit, and trash posts, pages, and custom types in the admin client. Fron
 generated from content type schemas, alongside Markdown editing with live preview, taxonomy and
 featured image pickers, local autosave, and search, filter, and bulk actions in content lists.
 
-### 35. Revisions and history
+### 36. Revisions and history
 
 **Status:** Planned
 
@@ -417,7 +430,7 @@ Show the revision history of any content item or setting from Git. Compare any t
 restore an earlier one as a new commit. This is the equivalent of WordPress revisions, with full
 diff and audit.
 
-### 36. Preview, staging, and publishing
+### 37. Preview, staging, and publishing
 
 **Status:** Planned
 
@@ -426,7 +439,7 @@ synchronize with the remote (pull, merge, commit, push). Conflicts are detected,
 plain language, and resolved with guidance. Nothing publishes without an explicit commit.
 *(X, XII)*
 
-### 37. Media management
+### 38. Media management
 
 **Status:** Planned
 
@@ -434,7 +447,7 @@ Upload and import media through the site's media provider from the admin client,
 mobile devices' photo libraries. The app provides a browsable media library, alt text and caption
 metadata, and reports of unused media.
 
-### 38. Extension management
+### 39. Extension management
 
 **Status:** Planned
 
@@ -443,7 +456,7 @@ change is committed, the app shows the capabilities the extension requests and t
 changes for review. This is the equivalent of the WordPress Plugins and Themes screens.
 *(IX, XII)*
 
-### 39. Theme switching and customizer
+### 40. Theme switching and customizer
 
 **Status:** Planned
 
@@ -451,7 +464,7 @@ Switch the active theme and edit theme configuration (colors, logo, header, menu
 placement) with a live local preview, then commit. This is the equivalent of the WordPress
 Customizer.
 
-### 40. Declarative admin UI for extensions
+### 41. Declarative admin UI for extensions
 
 **Status:** Planned
 
@@ -459,7 +472,7 @@ Let extensions contribute settings pages, list views, and forms to the admin cli
 declarative UI descriptors rendered by the host. Extensions never run arbitrary code in the
 admin. This is the safe equivalent of WordPress plugin admin pages and meta boxes.
 
-### 41. Site settings
+### 42. Site settings
 
 **Status:** Planned
 
@@ -467,7 +480,7 @@ Edit site-wide settings in the admin client: title, tagline, front page choice, 
 permalink structure, media settings, timezone, and date formats. Every
 change is validated and committed.
 
-### 42. Admin client localization
+### 43. Admin client localization
 
 **Status:** Planned
 
@@ -475,7 +488,7 @@ Make the admin client translatable, with right-to-left layouts and a site langua
 let extension admin UI use translatable strings from the SDK. Multilingual content stays out of
 core scope. *(XII)*
 
-### 43. Admin user and role management
+### 44. Admin user and role management
 
 **Status:** Planned
 
@@ -487,7 +500,7 @@ out of core scope. *(IX)*
 
 ## Phase 4 — Operational Data and Visitor Interaction
 
-### 44. Operational store
+### 45. Operational store
 
 **Status:** Planned
 
@@ -497,7 +510,7 @@ operational settings. It is reached only through ports and comes with backups, t
 forward-only migrations, and crash-safe durability. The plan chooses an embedded engine and records
 why. *(IV)*
 
-### 45. Change proposals, policy decisions, and review
+### 46. Change proposals, policy decisions, and review
 
 **Status:** Planned
 
@@ -509,7 +522,7 @@ review branch, where administrators approve or reject them in the admin client. 
 become attributed Git commits, and every decision, automatic or human, is recorded in the audit
 log with the policy or person that made it. *(V, X, XII)*
 
-### 46. Extension data storage
+### 47. Extension data storage
 
 **Status:** Planned
 
@@ -519,7 +532,7 @@ adapter crate, backed up, and isolated per extension. Extensions read their own 
 granted capability and change it only through change proposals, which approval policies usually
 apply automatically. *(IV, V, IX)*
 
-### 47. Visitor submissions
+### 48. Visitor submissions
 
 **Status:** Planned
 
@@ -529,7 +542,7 @@ pseudonymous identifier, never committed to Git. Rate limiting applies, and plug
 spam verdicts that approval policies use. This is the primitive that comments, contact forms, and
 similar extensions build on. *(V, IX, X)*
 
-### 48. Comments
+### 49. Comments
 
 **Status:** Planned
 
@@ -539,7 +552,7 @@ display through the theme. An approved comment's text is committed with a pseudo
 identifier and served from the index like other content; the commenter's display details are joined
 from the operational store when rendering.
 
-### 49. Privacy tools
+### 50. Privacy tools
 
 **Status:** Planned
 
@@ -551,7 +564,7 @@ WordPress's privacy export and erase tools. *(X)*
 
 ## Phase 5 — Automation and Agents
 
-### 50. Scheduled system events
+### 51. Scheduled system events
 
 **Status:** Planned
 
@@ -559,7 +572,7 @@ Emit time-based system events that extensions can subscribe to outside the reque
 cases include digests, cleanup, and reindexing. Events run under budgets and are traced. This
 covers what WP-Cron does, without being triggered by visitor requests. *(VI, XI)*
 
-### 51. Agent runtime and model gateway
+### 52. Agent runtime and model gateway
 
 **Status:** Planned
 
@@ -568,7 +581,7 @@ request path, with execution and model-usage budgets and full traces. All model 
 through `adapter-models` behind the gateway, with per-agent capability grants and credentials
 the extensions never see. An acceptance suite runs with all model access disabled. *(V, VI)*
 
-### 52. Agent work review
+### 53. Agent work review
 
 **Status:** Planned
 
@@ -580,7 +593,7 @@ trace: trigger, model interactions, reasoning, and diff. *(V)*
 
 ## Phase 6 — Ecosystem and Operations
 
-### 53. WordPress import
+### 54. WordPress import
 
 **Status:** Planned
 
@@ -588,14 +601,14 @@ Import a WordPress export (WXR) into Markdown content in Git. The import covers 
 custom post types, taxonomies, authors, media references, menus, comments, and redirects from old
 permalinks. It is the migration path for existing WordPress sites.
 
-### 54. Export and static snapshot
+### 55. Export and static snapshot
 
 **Status:** Planned
 
 Export site content in portable formats (WXR and plain files), and produce a static HTML snapshot
 of the site for archival or static hosting.
 
-### 55. Headless read API
+### 56. Headless read API
 
 **Status:** Planned
 
@@ -603,7 +616,7 @@ Serve published content as read-only JSON, with filtering,
 pagination, and taxonomy queries. This is the equivalent of the read side of the WordPress REST
 API. It has no write endpoints. *(XII)*
 
-### 56. Embeds
+### 57. Embeds
 
 **Status:** Planned
 
@@ -611,7 +624,7 @@ Resolve external embeds (oEmbed providers such as video and social posts) throug
 outside the request path, and store the results as committed artefacts. Pages never fetch
 remote embed data while serving a request. *(VI)*
 
-### 57. Site health and diagnostics
+### 58. Site health and diagnostics
 
 **Status:** Planned
 
@@ -620,7 +633,7 @@ backup status, quarantined extensions, refused commits, pending configuration sw
 overruns. Results are available in the admin client
 and through the CLI. This is the equivalent of WordPress Site Health.
 
-### 58. Updates
+### 59. Updates
 
 **Status:** Planned
 
@@ -628,14 +641,14 @@ Detect and apply updates to extensions (and notify about core releases) from the
 update's publisher signature is verified, it shows its capability and configuration changes, it is
 applied only after confirmation and a commit, and it can be rolled back through Git.
 
-### 59. Extension marketplace
+### 60. Extension marketplace
 
 **Status:** Planned
 
 Let administrators discover extensions through one or more optional registries. Search, extension
 details, and capability summaries appear before installation.
 
-### 60. Multiple sites per server
+### 61. Multiple sites per server
 
 **Status:** Planned
 
@@ -655,66 +668,66 @@ Cross-site orchestration is out of scope.
 | Permalinks, slug redirects | 12 |
 | Themes, template hierarchy | 17, 24 |
 | Child themes | 25 |
-| Customizer, theme options | 21, 39 |
+| Customizer, theme options | 21, 40 |
 | Menus | 26 |
 | Widgets, sidebars | 27 |
 | Shortcodes, blocks, patterns | 28 |
 | Plugins, actions, and filters | 15, 16, 18 |
 | Plugin REST routes, webhooks | 19 |
 | HTTP API for plugins (`wp_remote_*`) | 20 |
-| Plugin data (options, custom tables) | 21, 46 |
-| Plugin and theme integrity | 15, 58 (signed packages) |
-| Settings API, plugin options | 21, 40 |
-| Plugin admin pages | 40 |
-| Media library | 29, 37 (storage and delivery by media-provider plugins) |
+| Plugin data (options, custom tables) | 21, 47 |
+| Plugin and theme integrity | 15, 59 (signed packages) |
+| Settings API, plugin options | 21, 41 |
+| Plugin admin pages | 41 |
+| Media library | 29, 38 (storage and delivery by media-provider plugins) |
 | Search | 23 |
 | RSS/Atom feeds, sitemaps, robots.txt | 30 |
 | Drafts, scheduled posts, private posts | 09 |
-| Pending review, editorial workflow | Git branches and promotion (36), with roles from 04 |
+| Pending review, editorial workflow | Git branches and promotion (37), with roles from 04 |
 | Password-protected posts | **Not provided in core.** Extension, using 19 (visitor identity is out of core scope) |
-| Revisions | 35 |
-| Preview | 36 |
-| Users and roles (admin) | 04, 43 |
-| General, reading, discussion, and permalink settings | 41, 48 |
-| Admin languages, right-to-left layouts | 42 |
-| Accessibility | 24, 33 (WCAG 2.2 AA) |
-| Comments and moderation | 47, 48 |
-| Privacy export and erase | 49 |
-| WP-Cron | 50 |
+| Revisions | 36 |
+| Preview | 37 |
+| Users and roles (admin) | 04, 44 |
+| General, reading, discussion, and permalink settings | 42, 49 |
+| Admin languages, right-to-left layouts | 43 |
+| Accessibility | 24, 34 (WCAG 2.2 AA) |
+| Comments and moderation | 48, 49 |
+| Privacy export and erase | 50 |
+| WP-Cron | 51 |
 | WP-CLI | 32 |
-| Import and export | 53, 54 |
-| REST API (read) | 55 |
-| oEmbed | 56 |
-| Site Health | 57 |
-| Plugin and theme updates | 58 |
+| Import and export | 54, 55 |
+| REST API (read) | 56 |
+| oEmbed | 57 |
+| Site Health | 58 |
+| Plugin and theme updates | 59 |
 | Automatic background updates | **Not provided.** Every update is reviewed and confirmed (XII) |
-| Plugin and theme directory | 59 |
-| Multisite (isolated sites) | 60 |
-| AI features (via plugins) | 51, 52 |
+| Plugin and theme directory | 60 |
+| Multisite (isolated sites) | 61 |
+| AI features (via plugins) | 52, 53 |
 | SEO plugins | Extension, using 18, 21, 30 |
-| Contact forms | Extension, using 47, 19, 46 |
-| Email (`wp_mail`) | Extension, using 20, 50 |
-| E-commerce, membership | Extension, using 47 (out of core scope) |
+| Contact forms | Extension, using 48, 19, 47 |
+| Email (`wp_mail`) | Extension, using 20, 51 |
+| E-commerce, membership | Extension, using 48 (out of core scope) |
 | Multilingual plugins | Extension, using 11, 21 (core is locale-neutral) |
 | Image resizing, thumbnails | Extension (media provider), using 29 |
 | Analytics | External integration (out of core scope) |
-| Page builders, visual block editor | Extension admin UI, using 28, 40 (live editors are out of core scope) |
+| Page builders, visual block editor | Extension admin UI, using 28, 41 (live editors are out of core scope) |
 | REST API writes, XML-RPC, application passwords | **Not provided.** Administration is local-first through Git (XII) |
 | Visitor registration and login | **Not provided in core.** An extension can integrate an identity provider |
 | Installing plugins at runtime, uploading PHP | **Not provided.** Extensions load only at startup, from Git (IX, XI) |
-| Pingbacks and trackbacks | **Not provided in core.** Possible as an extension, using 47 |
+| Pingbacks and trackbacks | **Not provided in core.** Possible as an extension, using 48 |
 | Network admin (cross-site management) | **Not provided.** Out of core scope |
 
 ## Open decisions to resolve during specification
 
 This point is still open. Resolve it with `/speckit-clarify` in the first spec that touches it.
 
-- **Whether agent tasks may also run in admin clients (51).** On servers they run only on the
+- **Whether agent tasks may also run in admin clients (52).** On servers they run only on the
   site's primary instance.
 
 Earlier open points are decided and recorded in the constitution and in arc42 section 09: the site's
 primary server instance holds its operational store, other instances forward to it, and it exchanges
-change proposals with admin clients through a review branch (44, 45); visitor personal data stays
-out of Git (47–49); media is handled by media-provider extensions (29, 37); content changes are
+change proposals with admin clients through a review branch (45, 46); visitor personal data stays
+out of Git (48–50); media is handled by media-provider extensions (29, 38); content changes are
 applied live while configuration changes use a blue-green swap (31); and servers verify commit
 signers before serving (31).

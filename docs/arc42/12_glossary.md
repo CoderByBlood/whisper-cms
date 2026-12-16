@@ -151,7 +151,9 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Contract** | A public trait or public function signature together with its documented behavior; for binaries, their external interfaces: CLI, HTTP, and an admin client's bridge commands and UI behavior. |
 | **Contract Test** | A test that exercises code only through contracts, so it keeps passing when the implementation changes but the contract holds. |
 | **Conformance Suite** | A reusable set of contract tests for a port; every implementation of that port, including fakes, must pass it. |
+| **Engineering Standards** | `docs/engineering-standards.md`: the tools, lints, configuration, and CI that enforce the constitution (AD-040). |
 | **Fake** | A test double that implements a port trait and honors its contract. |
+| **Test Kit** | The `testkit` crate: port fakes and conformance suites, used by other crates only as a dev-dependency (AD-035). |
 | **Coverage** | The share of lines, regions, and functions executed by tests. Must be 100 %, reached only through contract tests, with no exclusions. |
 | **Mutation Testing** | Deliberately altering code to check that tests fail, revealing tests that cover code without asserting on it. |
 | **Supported Platform** | A platform on which CI builds and tests a component: macOS, Windows, and Linux for the server; those plus Android, iOS, and iPadOS for admin clients. |

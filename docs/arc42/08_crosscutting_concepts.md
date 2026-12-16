@@ -230,7 +230,8 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 
 - **Contracts:** A contract is a public trait or public function signature together with its documented behavior. The contracts of a binary are its external interfaces: its CLI and HTTP interfaces and, for an admin client, its UI-to-backend bridge commands and the user-visible behavior of its UI, verified by automated UI tests. A refactor that keeps every contract intact never requires a test change.
 - **Test Placement:** Tests live in each crate's `tests/` directory or in doctests; no test modules inside `src/`. Tests never reference private items or assert on internal call sequences.
-- **Fakes and Conformance Suites:** Test doubles are fakes implementing port traits. Each port should have a conformance suite, and every implementation, including fakes, must pass it.
+- **Fakes and Conformance Suites:** Test doubles are fakes implementing port traits. Each port should have a conformance suite, and every implementation, including fakes, must pass it. Shared fakes and suites live in the `testkit` crate, which other crates use only as a dev-dependency (AD-035).
+- **Tooling:** The tools, lints, and CI configuration that enforce these rules are named in [`docs/engineering-standards.md`](../engineering-standards.md) (AD-040).
 - **Coverage:** 100 % of lines, regions, and functions, reached only through contract tests, merged across the platform matrix, with no exclusions. Code no contract can reach is removed. Scheduled mutation testing detects tests that cover code without asserting on it.
 - **Contract Tests:** Validate domain logic and event semantics through public APIs.
 - **Integration Tests:** Simulate full startup + delivery flows in isolated environments.

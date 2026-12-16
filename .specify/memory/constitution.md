@@ -25,9 +25,13 @@ e.g. `IV.3`. When principles pull in different directions, Principle VII decides
       ports from `application`.
    4. Binaries (composition roots): the only place where concrete adapters are chosen and wired
       together.
+   5. `testkit`: in-memory fakes of the port traits and their conformance suites (Principle XVI).
+      It MAY depend on `domain` and `application`. Other crates MAY use it only as a
+      dev-dependency; no crate's normal build depends on it.
 2. Source-code dependencies MUST point inward only: an outer crate may depend on an inner one,
    never the reverse. `domain` MUST depend on no workspace crate; `application` MUST depend only
-   on `domain`; adapters MUST NOT depend on each other.
+   on `domain`; adapters MUST NOT depend on each other. Dev-dependencies on `testkit` are the
+   only exception.
 3. Ports MUST follow hexagonal architecture: inner layers define the trait, outer layers implement
    it. Inner crates MUST NOT name an adapter type.
 4. Ports and extension-facing interfaces MUST be strongly typed; string-keyed hooks MUST NOT be
@@ -36,8 +40,9 @@ e.g. `IV.3`. When principles pull in different directions, Principle VII decides
 **Rationale:** Inward-only dependencies keep domain rules testable in isolation and let
 infrastructure be replaced without touching the core.
 
-**Enforcement:** A workspace test reads `cargo metadata` and fails on any dependency edge not in
-the allowed list. `cargo-deny` bans I/O and framework crates from `domain`.
+**Enforcement:** A workspace dependency-graph test fails on any dependency edge not in the allowed
+list, and on any I/O, async-runtime, framework, or storage-engine crate reachable from `domain` or
+`application`.
 
 ### II. Static Dispatch by Default
 
@@ -71,8 +76,8 @@ reviewed in the pull request.
 **Rationale:** Mature crates carry years of fixes we would otherwise have to rediscover, while a
 deliberate selection bar limits supply-chain risk.
 
-**Enforcement:** `cargo-deny` checks advisories, licences, bans, and duplicate versions; the plan's
-dependency list is reviewed in the pull request.
+**Enforcement:** Dependency policy checks cover advisories, licences, bans, and duplicate versions;
+the plan's dependency list is reviewed in the pull request.
 
 ### IV. Data Stores Are Classified as Derived or Authoritative
 
@@ -332,16 +337,16 @@ messages.
    documented API and MUST deny `unsafe_op_in_unsafe_fn`.
 4. Every `unsafe` block MUST carry a `// SAFETY:` comment stating the invariants that make it
    sound, and every `unsafe fn` MUST document them in a `# Safety` section.
-5. Every `unsafe` use MUST be listed in the plan and exercised under Miri wherever Miri supports
-   the code.
+5. Every `unsafe` use MUST be listed in the plan and exercised under an undefined-behavior checker
+   wherever the checker supports the code.
 6. When two crates otherwise tie under Principle III, the one that forbids `unsafe` SHOULD be
    chosen.
 
 **Rationale:** `unsafe` opts out of the compiler guarantees that are the reason Rust was chosen.
 
 **Enforcement:** The workspace lint table forbids `unsafe_code`, overridden only for allowlisted
-crates; `clippy::undocumented_unsafe_blocks` and `clippy::missing_safety_doc` are denied; CI runs
-Miri on allowlisted crates.
+crates, and denies undocumented `unsafe` blocks and functions; CI checks allowlisted crates for
+undefined behavior.
 
 ### XV. Idiomatic Rust and Functional Style
 
@@ -369,11 +374,8 @@ Miri on allowlisted crates.
 **Rationale:** Pure, strongly typed code is easy to reason about locally, to test through its
 contracts, and to keep deterministic (Principle XI).
 
-**Enforcement:** The workspace lint table denies `clippy::all`, `clippy::pedantic`,
-`clippy::unwrap_used`, `clippy::expect_used`, `clippy::panic`, `clippy::unreachable`,
-`clippy::todo`, `clippy::unimplemented`, `clippy::indexing_slicing`,
-`clippy::allow_attributes_without_reason`, and `missing_docs`; reviews check purity and type
-design.
+**Enforcement:** The workspace lint table denies every construct that rules 1, 5, and 7 forbid;
+reviews check purity and type design.
 
 ### XVI. Tests Verify Contracts, Not Implementations
 
@@ -389,7 +391,8 @@ design.
 4. Test doubles MUST be fakes that implement port traits and honor their contracts. They MUST NOT
    verify call counts or ordering unless the trait documents them.
 5. Tests MUST live outside the implementation, in each crate's `tests/` directory or as doctests.
-   `#[cfg(test)]` modules inside `src/` MUST NOT be used.
+   `#[cfg(test)]` modules inside `src/` MUST NOT be used. Fakes and conformance suites shared
+   between crates MUST live in `testkit` (Principle I).
 6. Each port trait SHOULD have a reusable conformance suite that every implementation, including
    fakes, MUST pass. Laws such as round-trip serialization and idempotence SHOULD be expressed as
    property-based tests.
@@ -416,8 +419,8 @@ public API; reviews reject tests that pin implementation details.
 behavior and removes code nobody can reach.
 
 **Enforcement:** CI merges coverage across the platform matrix and fails below 100 %; CI fails on
-coverage-exclusion attributes and ignore patterns; mutation testing (e.g. `cargo-mutants`) runs on
-a schedule to detect tests that cover code without asserting on it.
+coverage-exclusion attributes and ignore patterns; mutation testing runs on a schedule to detect
+tests that cover code without asserting on it.
 
 ### XVIII. Supported Platforms
 
@@ -431,7 +434,9 @@ a schedule to detect tests that cover code without asserting on it.
    the extension sandbox used by admin clients MUST NOT depend on JIT compilation on platforms
    that prohibit it (iOS, iPadOS).
 5. A platform counts as supported only when CI builds and tests every component that runs on it,
-   on a device, emulator, or simulator for mobile platforms.
+   on a device, emulator, or simulator for mobile platforms. Mobile testing applies from the
+   feature that sets it up for the first admin client; until then, crates used by admin clients
+   MUST build for every mobile target.
 
 **Rationale:** Site owners administer and write from wherever they work; consistent support
 requires a portable core with platform differences confined to adapters.
@@ -454,6 +459,7 @@ that runs on it; the Principle I dependency test plus a check for target-specifi
 - **Platforms:** server on macOS, Windows, and Linux; administration and authoring on those plus
   Android, iOS, and iPadOS (Principle XVIII).
 - **Language subset:** safe Rust (Principle XIV), written in a functional style (Principle XV).
+- **Toolchain:** one pinned stable Rust release; nightly only for verification tools.
 - Dependencies are selected per Principle III, pinned, and continuously audited.
 
 ### Out of core scope
@@ -491,7 +497,7 @@ Specifications and plans MUST state which targets they affect and how they are v
 | Feedback loop | `cargo test` completes in < 60 s on developer hardware |
 | Agent traceability | 100 % of agent tasks record trigger, model interactions, change proposals, and outcome |
 | Test coverage | 100 % of lines, regions, and functions, reached only through contract tests |
-| Unsafe code | 0 `unsafe` outside allowlisted crates; every allowlisted use documented and Miri-tested |
+| Unsafe code | 0 `unsafe` outside allowlisted crates; every allowlisted use documented and checked for undefined behavior |
 | Platform support | CI green on every supported platform for each component that runs on it |
 | Accessibility | Admin clients and the default theme meet WCAG 2.2 AA |
 | Admin localization | Admin client UI is fully translatable and supports right-to-left layouts |
@@ -525,6 +531,12 @@ Each plan MUST record:
     (Principle XVIII).
 11. Which quality targets it affects and how each is verified.
 
+### Engineering standards
+
+`docs/engineering-standards.md` names the tools, lints, configuration, and CI that enforce this
+constitution. It changes through a reviewed pull request without an amendment, but a change MUST
+NOT stop enforcing any MUST rule here. Where the two disagree, this constitution wins.
+
 ### Merge gates
 
 Every gate applies from the first change that creates what it verifies. Until then, the plan's
@@ -532,14 +544,14 @@ constitution check names the gate as not yet applicable and the feature that wil
 
 - `cargo fmt --check` clean, and `cargo clippy` clean under the workspace lint table
   (Principles XIV, XV).
-- All tests pass on every supported platform, including: the `cargo metadata` dependency-graph
-  test; invariant tests for the model-free request path; the model-disabled acceptance suite; the
-  index-rebuild equivalence test.
+- All tests pass on every supported platform, including: the dependency-graph test; invariant
+  tests for the model-free request path; the model-disabled acceptance suite; the index-rebuild
+  equivalence test.
 - Merged coverage is 100 % with no exclusions, and no `#[cfg(test)]` module exists in `src/`
   (Principles XVI, XVII).
-- `dyn` and `unsafe` checks pass against their reviewed allowlists; Miri passes on allowlisted
-  `unsafe` crates.
-- `cargo-deny` (advisories, licences, bans, duplicates) and `cargo-audit` pass.
+- `dyn` and `unsafe` checks pass against their reviewed allowlists; the undefined-behavior check
+  passes on allowlisted `unsafe` crates.
+- Dependency policy checks (advisories, licences, bans, duplicates) pass.
 - No unexplained regression in the performance benchmark suite.
 - Every defect fix is linked to a commit and a test that reproduces it.
 - Architecture-affecting changes update the relevant `docs/arc42/` section in the same change.
@@ -565,4 +577,4 @@ open critical risk has been mitigated to Medium or below.
   clarifications and wording.
 - Compliance is reviewed at every pull request and in a quarterly architectural risk audit.
 
-**Version**: 4.0.0 | **Ratified**: 2026-12-14 | **Last Amended**: 2026-12-16
+**Version**: 4.1.0 | **Ratified**: 2026-12-14 | **Last Amended**: 2026-12-16

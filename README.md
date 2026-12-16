@@ -16,6 +16,8 @@ every feature starts as a specification, becomes a plan, then tasks, then code.
 | `.specify/scripts/` | Helper scripts used by the Spec Kit commands. |
 | `.claude/skills/` | Spec Kit commands for Claude Code (`/speckit-*`). |
 | `specs/` | Feature specifications, one directory per feature (created by `/speckit-specify`). |
+| `docs/features.md` | The ordered feature roadmap, with each feature's status. |
+| `docs/engineering-standards.md` | Tools, lints, and CI configuration that enforce the constitution. |
 | `docs/arc42/` | Architecture documentation (arc42) — the rationale behind the constitution. |
 | `docs/workspace.dsl` | Structurizr C4 model (context, container, component, and deployment views). |
 | `docs/flows/` | PlantUML activity diagrams for the runtime flows in arc42 section 06. |
@@ -48,6 +50,22 @@ section in the same change.
 The plan, spec, and tasks templates are customized in `.specify/templates/overrides/`. Overrides
 replace the core templates completely, so after upgrading Spec Kit, compare them with the new core
 templates in `.specify/templates/` and carry over any upstream improvements.
+
+### Spec Kit CLI
+
+The `/speckit-*` skills need no CLI, but upgrading Spec Kit or adding its extensions does. Install
+the CLI with [uv](https://docs.astral.sh/uv/), pinned to the version recorded in
+`.specify/init-options.json`:
+
+```sh
+uv tool install specify-cli --from "git+https://github.com/github/spec-kit.git@v1.5.0"
+specify check
+```
+
+To upgrade, reinstall with `--force` at the new version tag, run
+`specify init --here --integration claude` to refresh the scripts, templates, and skills, review
+the diff (keep `.specify/memory/constitution.md` and the overrides), and update
+`speckit_version` in `.specify/init-options.json`.
 
 ## Generating architecture diagrams
 

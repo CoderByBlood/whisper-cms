@@ -150,7 +150,8 @@ user approves, check off **spec approved by the user**. Do not plan before that.
 1. Run the `speckit-tasks` skill. Its wording says tests are optional, but this project requires
    them. Make sure `tasks.md` has contract tests for every contract in the plan, written before
    their implementation, placed in `crates/<crate>/tests/` or as doctests, with no `#[cfg(test)]`
-   in `src/`. Add any that are missing, then check off **tasks**.
+   in `src/`. Each new port needs a fake and a conformance suite in `crates/testkit/`. Add any
+   that are missing, then check off **tasks**.
 2. Run the `speckit-analyze` skill. Fix every CRITICAL and HIGH finding in the spec, plan, or tasks,
    then run it again. If a finding needs a decision only the user can make, stop and ask. When no
    CRITICAL or HIGH findings remain, check off **analyze**, noting what was fixed.
@@ -167,9 +168,9 @@ off **implement**.
 ## 8. Verify and finish
 
 1. Run every merge gate that applies to this feature, as listed in the plan's Constitution Check
-   (row 21) and in *Merge gates* in the constitution. Run the gates the way CI runs them, using the
-   project's own commands (for example its `cargo make` tasks or CI scripts) once feature 01 has
-   created them. Report each gate as passed, failed, or not yet applicable.
+   (row 21) and in *Merge gates* in the constitution. Run the gates the way CI runs them, with the
+   tools and commands in `docs/engineering-standards.md` and the project's CI workflows once
+   feature 01 has created them. Report each gate as passed, failed, or not yet applicable.
 2. If any applicable gate fails or any task is unchecked, the feature is not done. Fix it, or
    report what is blocking it, and leave both the status and **gates verified** unchanged.
 3. Update the `docs/arc42/` sections the plan named, and regenerate diagrams if the model or flows

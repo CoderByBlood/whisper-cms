@@ -46,6 +46,13 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-031 | Signed extension packages | Tamper-evident extension supply chain |
 | AD-032 | Media through extensions | A small core with pluggable media services |
 | AD-033 | One primary instance per site | Consistent authoritative stores; background work runs once |
+| AD-034 | Pinned stable toolchain | Reproducible builds and CI results |
+| AD-035 | Shared test kit crate | One conformance suite per port, reusable by every implementation |
+| AD-036 | Panic lints relaxed in `#[test]` functions | Idiomatic tests without weakening production rules |
+| AD-037 | TOML allowlists for `dyn` and `unsafe` | Reviewable, machine-checked exceptions |
+| AD-038 | Licence allowlist including MPL-2.0 | Broad crate choice without copyleft obligations on WhisperCMS code |
+| AD-039 | GitHub Actions CI; mobile tests deferred | Merge gates enforced; feature 01 stays buildable |
+| AD-040 | Engineering standards outside the constitution | Tools change without amending principles |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -90,7 +97,7 @@ Source-code dependencies point inward only. Inner crates define traits; outer cr
 **Consequences:**  
 - Additional boilerplate for adapter boundaries.  
 - Higher upfront design cost.  
-- A workspace test reads `cargo metadata` and fails on any dependency edge not in the allowed list; `cargo-deny` bans I/O and framework crates from `domain`.  
+- A workspace test reads `cargo metadata` and fails on any dependency edge not in the allowed list, and on any I/O, async-runtime, framework, or storage-engine crate reachable from `domain` or `application`.  
 - Strong long-term maintainability and refactor safety.
 
 ## 9.4 AD-003 — Git as the Canonical System-of-Record
@@ -626,3 +633,82 @@ Each site has exactly one **primary instance**. It owns the operational store an
 - Instances communicate with the primary through an internal, mutually authenticated channel. It is not an admin API: it carries only forwarded submissions, proposals, and read replicas.  
 - If the primary is unavailable, other instances keep serving content but queue submissions until it returns.  
 - The engine chosen for each authoritative store must support read replicas, or the plan must provide them.  
+
+## 9.35 AD-034 — Pin One Stable Rust Toolchain
+**Context:**  
+Rust releases every six weeks. Unpinned builds can change results between CI runs when a new release ships, such as a new Clippy lint failing a denied group.
+
+**Decision:**  
+`rust-toolchain.toml` pins one specific stable release; edition 2024; the minimum supported Rust version equals the pinned release. The pin changes only in its own pull request that passes every merge gate. A pinned nightly is used only for verification tools (Miri, and coverage features that need it), never to build the product.
+
+**Consequences:**  
+- CI results are reproducible.  
+- Toolchain updates are deliberate, small pull requests.  
+
+## 9.36 AD-035 — Share Fakes and Conformance Suites Through a `testkit` Crate
+**Context:**  
+Each port should have one conformance suite that every implementation, including fakes, passes (Principle XVI). Tests may live only in each crate's `tests/` directory, and one crate's `tests/` cannot be imported by another, so suites written there could not be reused by adapters.
+
+**Decision:**  
+Add a `testkit` crate holding in-memory fakes of the ports and their conformance suites as public functions. It depends on `domain` and `application`; every other crate may use it only as a dev-dependency. The dependency-graph test enforces both rules.
+
+**Rationale:**  
+- One suite per port, written once and run by every implementation.  
+- Shipped binaries never contain test code.  
+
+**Consequences:**  
+- `testkit` is workspace code, so it is covered at 100 % by its own `tests/`, which run every suite against its fake.  
+- `application` dev-depends on `testkit`, which depends on `application`. Cargo allows this cycle for integration tests, which link the same library build.  
+
+## 9.37 AD-036 — Allow Panicking Constructs Only in `#[test]` Functions
+**Context:**  
+Principle XV bans `unwrap`, `expect`, `panic!`, and unchecked indexing in non-test code. In tests, a failed assertion or `unwrap` is how failure is reported.
+
+**Decision:**  
+`clippy.toml` allows `unwrap`, `expect`, `panic!`, and indexing inside `#[test]` functions. Test helpers and conformance suites, which are not `#[test]` functions, use assertion macros or return `Result`. Every other lint applies to test code unchanged.
+
+**Consequences:**  
+- Tests stay short and idiomatic; production rules are not weakened.  
+
+## 9.38 AD-037 — Keep the `dyn` and `unsafe` Allowlists in TOML
+**Context:**  
+Principles II and XIV allow `dyn` and `unsafe` only through reviewed allowlists, which CI must check.
+
+**Decision:**  
+`allowlist.toml` in the repository root holds `[[dyn]]` and `[[unsafe]]` entries, each naming the location, the reason, and the plan that approved it. CI fails on any use that is not listed and on any entry that no longer matches the code.
+
+**Consequences:**  
+- Every exception is reviewed in a pull request and traceable to a plan.  
+
+## 9.39 AD-038 — Allow Permissive Licences and MPL-2.0
+**Context:**  
+WhisperCMS is Apache-2.0. Dependencies must not impose obligations on WhisperCMS code.
+
+**Decision:**  
+`cargo-deny` allows MIT, Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0, and MPL-2.0. MPL-2.0 crates are used unmodified; its copyleft applies only to changed MPL-2.0 files. Any other licence needs a pull request that changes the list.
+
+**Consequences:**  
+- Widely used MPL-2.0 crates remain available.  
+- Modifying an MPL-2.0 crate's files requires publishing those changes.  
+
+## 9.40 AD-039 — Run CI on GitHub Actions, and Test on Mobile from the First Admin Client
+**Context:**  
+The repository is hosted on GitHub, which offers macOS, Windows, and Linux runners as well as Android emulators and iOS simulators. Running test suites and collecting coverage on mobile emulators and simulators is the hardest CI work in the project, yet no code runs on mobile until the first admin client exists.
+
+**Decision:**  
+CI runs on GitHub Actions, and every merge gate is a required status check on `main`. From feature 01, every crate is built and tested on macOS, Windows, and Linux, and the crates used by admin clients are built for Android, iOS, and iPadOS. Running their tests on mobile devices, emulators, or simulators starts with feature 33, before the first admin client (Principle XVIII.5).
+
+**Consequences:**  
+- Feature 01 is achievable without mobile test infrastructure.  
+- Until feature 33, a mobile-only defect in shared crates can be caught only by building, not by tests (R-24).  
+
+## 9.41 AD-040 — Name Tools in Engineering Standards, Not the Constitution
+**Context:**  
+The constitution named specific lints and tools. Replacing a tool, such as a different coverage or audit tool, would have required a constitutional amendment, even though the rule it enforces did not change.
+
+**Decision:**  
+The constitution states rules and what enforces them in general terms. [`docs/engineering-standards.md`](../engineering-standards.md) names the tools, lints, configuration, and CI. It changes through a reviewed pull request, but a change must not stop enforcing any MUST rule, and the constitution wins any conflict.
+
+**Consequences:**  
+- Tool changes are ordinary pull requests.  
+- Reviewers must check that a standards change keeps every rule enforced.  

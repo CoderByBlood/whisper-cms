@@ -21,7 +21,8 @@ description: "Task list template for feature implementation (WhisperCMS override
 
 ## Path Conventions
 
-- Workspace crates live under `crates/` and are layered per Principle I: `domain` → `application` → `adapter-*` → binaries.
+- Workspace crates live under `crates/` and are layered per Principle I: `domain` → `application` → `adapter-*` → binaries. Shared port fakes and conformance suites live in `crates/testkit/`, a dev-dependency only.
+- Tools, lints, and CI configuration follow `docs/engineering-standards.md`.
 - Source: `crates/[crate]/src/`
 - Tests: `crates/[crate]/tests/` (contract tests) and doctests on public items. `#[cfg(test)]` modules inside `src/` are not allowed (Principle XVI.5).
 - Paths shown below are examples; use the crates named in plan.md.
@@ -49,8 +50,8 @@ description: "Task list template for feature implementation (WhisperCMS override
 
 **Purpose**: Crate scaffolding and guardrails for this feature
 
-- [ ] T001 Create or extend crates named in plan.md under `crates/`, inheriting the workspace lint table (forbid `unsafe_code`, clippy `all` + `pedantic`, `missing_docs`)
-- [ ] T002 Register new dependency edges in the allowed list for the `cargo metadata` dependency test (Principle I)
+- [ ] T001 Create or extend crates named in plan.md under `crates/`, inheriting the workspace lint table (`[lints] workspace = true`; see `docs/engineering-standards.md`)
+- [ ] T002 Register new dependency edges in the allowed list for the dependency-graph test (Principle I)
 - [ ] T003 [P] Add new dependencies with `cargo-deny` passing (Principle III)
 
 ---
@@ -66,7 +67,7 @@ Examples of foundational tasks (adjust based on plan.md):
 - [ ] T004 [P] Define validated domain types (newtypes, enums) in `crates/domain/src/[module].rs`
 - [ ] T005 [P] Contract tests for the domain types' public API in `crates/domain/tests/[module].rs`
 - [ ] T006 Define port trait(s) in `crates/application/src/ports/[port].rs` with documented contracts
-- [ ] T007 Write the port conformance suite and an in-memory fake in `crates/application/tests/support/[port].rs`
+- [ ] T007 Write the port conformance suite in `crates/testkit/src/conformance/[port].rs` and an in-memory fake in `crates/testkit/src/fakes/[port].rs`, with `crates/testkit/tests/[port].rs` running the suite against the fake
 - [ ] T008 Add tracing spans and typed errors for new paths (Principle XIII)
 
 **Checkpoint**: Foundation ready - user story implementation can now begin in parallel

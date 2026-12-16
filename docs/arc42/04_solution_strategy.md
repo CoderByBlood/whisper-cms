@@ -8,6 +8,7 @@ Its workspace is layered as concentric circles, each a crate or group of crates,
 - **`application`** — use cases, plus the ports (traits) they need from the outside world, such as `ContentRepository`, `IndexStore`, `ProposalQueue`, and `Clock`.
 - **Adapters** — one crate per external concern (for example `adapter-git`, `adapter-index`, `adapter-ops`, `adapter-http`, `adapter-models`), each implementing ports from `application`. Adapters never depend on each other. Stateful runtime services — the extension host, the template engine, and the agent runtime — are **runtime adapters** implementing application ports; the model gateway (`adapter-models`) and the policy engine are outbound adapters. The event bus stays in the core only as pure logic: typed events, phase rules, and dispatch order.
 - **Binaries** — composition roots, the only place where concrete adapters are chosen and wired together (server, admin clients, CLI).
+- **`testkit`** — in-memory fakes of the ports and their conformance suites, used by other crates only as a dev-dependency (AD-035).
 
 This separation enables:
 - Containment of untrusted extension code (plugins and themes),
