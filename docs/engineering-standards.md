@@ -71,7 +71,7 @@ code unchanged.
 path = "crates/adapter-http/src/router.rs"   # file containing the use
 item = "Box<dyn Handler>"                     # the trait object
 reason = "Handlers are chosen per route at runtime"
-plan = "specs/014-server-runtime/plan.md"     # plan that approved it
+plan = "specs/018-server-runtime/plan.md"     # plan that approved it
 
 [[unsafe]]
 crate = "adapter-example"
@@ -122,8 +122,8 @@ CI runs on GitHub Actions. Every merge gate in the constitution is a required st
 | Linux | `ubuntu-latest` | Build, test, coverage; formatting, lints, dependency policy, allowlists, Miri |
 | macOS | `macos-latest` | Build, test, coverage |
 | Windows | `windows-latest` | Build, test, coverage |
-| Android | `ubuntu-latest` | Build crates used by admin clients; tests on an emulator from feature 33 |
-| iOS, iPadOS | `macos-latest` | Build crates used by admin clients; tests on simulators from feature 33 |
+| Android | `ubuntu-latest` | Build crates used by admin clients; tests on an emulator from feature 41 |
+| iOS, iPadOS | `macos-latest` | Build crates used by admin clients; tests on simulators from feature 41 |
 
 Coverage reports from every platform are merged before the 100 % threshold is checked. Scheduled
 jobs run mutation testing and a dependency audit against `main`.

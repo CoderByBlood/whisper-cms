@@ -51,7 +51,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-036 | Panic lints relaxed in `#[test]` functions | Idiomatic tests without weakening production rules |
 | AD-037 | TOML allowlists for `dyn` and `unsafe` | Reviewable, machine-checked exceptions |
 | AD-038 | Licence allowlist including MPL-2.0 | Broad crate choice without copyleft obligations on WhisperCMS code |
-| AD-039 | GitHub Actions CI; mobile tests deferred | Merge gates enforced; feature 01 stays buildable |
+| AD-039 | GitHub Actions CI; mobile tests deferred | Merge gates enforced; the CI feature stays achievable |
 | AD-040 | Engineering standards outside the constitution | Tools change without amending principles |
 
 **Result:**  
@@ -696,11 +696,11 @@ WhisperCMS is Apache-2.0. Dependencies must not impose obligations on WhisperCMS
 The repository is hosted on GitHub, which offers macOS, Windows, and Linux runners as well as Android emulators and iOS simulators. Running test suites and collecting coverage on mobile emulators and simulators is the hardest CI work in the project, yet no code runs on mobile until the first admin client exists.
 
 **Decision:**  
-CI runs on GitHub Actions, and every merge gate is a required status check on `main`. From feature 01, every crate is built and tested on macOS, Windows, and Linux, and the crates used by admin clients are built for Android, iOS, and iPadOS. Running their tests on mobile devices, emulators, or simulators starts with feature 33, before the first admin client (Principle XVIII.5).
+CI runs on GitHub Actions, and every merge gate is a required status check on `main`. From feature 02, every crate is built and tested on macOS, Windows, and Linux, and the crates used by admin clients are built for Android, iOS, and iPadOS. Running their tests on mobile devices, emulators, or simulators starts with feature 41, before the first admin client (Principle XVIII.5).
 
 **Consequences:**  
-- Feature 01 is achievable without mobile test infrastructure.  
-- Until feature 33, a mobile-only defect in shared crates can be caught only by building, not by tests (R-24).  
+- The CI feature (02) is achievable without mobile test infrastructure.  
+- Until feature 41, a mobile-only defect in shared crates can be caught only by building, not by tests (R-24).  
 
 ## 9.41 AD-040 — Name Tools in Engineering Standards, Not the Constitution
 **Context:**  

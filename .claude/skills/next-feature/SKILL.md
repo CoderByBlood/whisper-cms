@@ -104,7 +104,7 @@ records how the feature was built.
 2. Check that the working tree is clean (`git status --porcelain`). If it isn't, stop and ask the
    user what to do with the changes. Then update `main` and branch from it: `git switch main`,
    `git pull --ff-only`, `git switch -c 0NN-short-name`. Make the short name 2–4 lowercase,
-   hyphenated words from the feature title (feature 14 "Server runtime" → `014-server-runtime`). If
+   hyphenated words from the feature title (feature 18 "Server runtime" → `018-server-runtime`). If
    `main` has no upstream or the pull fails, tell the user and ask how to proceed.
 3. Right away, before any slower work, so an interrupted run can be resumed:
    - create `specs/0NN-short-name/progress.md` as shown above;
@@ -170,7 +170,7 @@ off **implement**.
 1. Run every merge gate that applies to this feature, as listed in the plan's Constitution Check
    (row 21) and in *Merge gates* in the constitution. Run the gates the way CI runs them, with the
    tools and commands in `docs/engineering-standards.md` and the project's CI workflows once
-   feature 01 has created them. Report each gate as passed, failed, or not yet applicable.
+   features 01 and 02 have created them. Report each gate as passed, failed, or not yet applicable.
 2. If any applicable gate fails or any task is unchecked, the feature is not done. Fix it, or
    report what is blocking it, and leave both the status and **gates verified** unchanged.
 3. Update the `docs/arc42/` sections the plan named, and regenerate diagrams if the model or flows
