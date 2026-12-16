@@ -1,0 +1,260 @@
+//! Contract tests for `source_rule_findings` and the `source-rules` guardrail (research R5): no
+//! test modules in `src/`, no target-specific code in the core, no coverage exclusions.
+
+#[path = "support/temp.rs"]
+mod temp;
+
+use xtask::{
+    ConfigFile, GuardrailName, Outcome, ProcessRunner, SourceFile, check, source_rule_findings,
+};
+
+use temp::temp_workspace;
+
+fn source_findings(path: &str, text: &str) -> Vec<(String, String)> {
+    source_rule_findings(&[SourceFile::new(path, text)], &[])
+        .into_iter()
+        .map(|f| (f.rule, f.location))
+        .collect()
+}
+
+fn finding(rule: &str, location: &str) -> (String, String) {
+    (format!("source-rules: {rule}"), location.into())
+}
+
+#[test]
+fn cfg_test_in_src_is_a_finding_in_every_form() {
+    let cases = [
+        "#[cfg(test)]\nmod tests {}\n",
+        "#[cfg(any(unix, test))]\nmod tests {}\n",
+        "#[cfg(all(feature = \"x\", not(test)))]\nfn f() {}\n",
+        "#[cfg_attr(test, derive(Debug))]\nstruct S;\n",
+        "fn f() -> bool {\n    cfg!(test)\n}\n",
+    ];
+    for (index, text) in cases.iter().enumerate() {
+        let line = if index == 4 { 2 } else { 1 };
+        assert_eq!(
+            source_findings("crates/adapter-x/src/lib.rs", text),
+            vec![finding(
+                "test code in src/",
+                &format!("crates/adapter-x/src/lib.rs:{line}")
+            )],
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn cfg_test_outside_src_is_allowed() {
+    let text = "#[cfg(test)]\nmod helpers {}\n";
+    assert_eq!(
+        source_findings("crates/adapter-x/tests/it.rs", text),
+        Vec::new()
+    );
+    assert_eq!(
+        source_findings("crates/adapter-x/build.rs", text),
+        Vec::new()
+    );
+    assert_eq!(source_findings("build.rs", text), Vec::new());
+}
+
+#[test]
+fn other_cfg_predicates_in_src_are_allowed() {
+    let text = "#[cfg(feature = \"test\")]\nfn f() {}\n#[cfg_attr(docsrs, doc = \"test\")]\nfn g() {}\n#[derive(Debug)]\nstruct S;\nfn h() {\n    println!(\"test\");\n}\n";
+    assert_eq!(
+        source_findings("crates/adapter-x/src/lib.rs", text),
+        Vec::new()
+    );
+}
+
+#[test]
+fn target_specific_cfg_in_the_core_is_a_finding() {
+    let cases = [
+        "#[cfg(target_os = \"linux\")]\nfn f() {}\n",
+        "#[cfg(target_family = \"wasm\")]\nfn f() {}\n",
+        "#[cfg(not(target_arch = \"x86_64\"))]\nfn f() {}\n",
+        "#[cfg(unix)]\nfn f() {}\n",
+        "#[cfg(windows)]\nfn f() {}\n",
+        "#[cfg_attr(windows, path = \"win.rs\")]\nmod imp;\n",
+        "fn f() -> bool {\n    cfg!(target_os = \"ios\")\n}\n",
+    ];
+    for crate_name in ["domain", "application"] {
+        for (index, text) in cases.iter().enumerate() {
+            let line = if index == 6 { 2 } else { 1 };
+            let path = format!("crates/{crate_name}/src/lib.rs");
+            assert_eq!(
+                source_findings(&path, text),
+                vec![finding(
+                    "target-specific code in the core",
+                    &format!("{path}:{line}")
+                )],
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn target_specific_cfg_in_core_tests_is_a_finding_too() {
+    let text = "#[cfg(unix)]\n#[test]\nfn f() {}\n";
+    assert_eq!(
+        source_findings("crates/domain/tests/platform.rs", text),
+        vec![finding(
+            "target-specific code in the core",
+            "crates/domain/tests/platform.rs:1"
+        )]
+    );
+}
+
+#[test]
+fn target_specific_cfg_outside_the_core_is_allowed() {
+    let text = "#[cfg(target_os = \"linux\")]\nfn f() {}\n#[cfg(windows)]\nfn g() {}\n";
+    assert_eq!(
+        source_findings("crates/adapter-fs/src/lib.rs", text),
+        Vec::new()
+    );
+    assert_eq!(
+        source_findings("crates/whisper/src/main.rs", text),
+        Vec::new()
+    );
+}
+
+#[test]
+fn a_predicate_breaking_both_rules_gives_both_findings() {
+    assert_eq!(
+        source_findings(
+            "crates/domain/src/lib.rs",
+            "#[cfg(all(test, unix))]\nmod t {}\n"
+        ),
+        vec![
+            finding("test code in src/", "crates/domain/src/lib.rs:1"),
+            finding(
+                "target-specific code in the core",
+                "crates/domain/src/lib.rs:1"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn coverage_attributes_anywhere_under_crates_are_findings() {
+    let cases = [
+        (
+            "crates/adapter-x/src/lib.rs",
+            "#[coverage(off)]\nfn f() {}\n",
+        ),
+        (
+            "crates/adapter-x/src/lib.rs",
+            "#![coverage(off)]\nfn f() {}\n",
+        ),
+        (
+            "crates/adapter-x/tests/it.rs",
+            "#[no_coverage]\nfn f() {}\n",
+        ),
+        (
+            "crates/adapter-x/src/lib.rs",
+            "#[cfg_attr(coverage_nightly, coverage(off))]\nfn f() {}\n",
+        ),
+    ];
+    for (path, text) in cases {
+        assert_eq!(
+            source_findings(path, text),
+            vec![finding("coverage exclusion", &format!("{path}:1"))],
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn coverage_text_inside_a_string_literal_is_not_a_finding() {
+    let text = "const S: &str = \"#[coverage(off)] ignore-filename-regex\";\n";
+    assert_eq!(
+        source_findings("crates/adapter-x/src/lib.rs", text),
+        Vec::new()
+    );
+}
+
+#[test]
+fn ignore_filename_regex_in_a_config_file_is_a_finding() {
+    let configs = [
+        ConfigFile::new("Cargo.toml", "[workspace]\n"),
+        ConfigFile::new(
+            ".cargo/config.toml",
+            "[alias]\ncov = \"llvm-cov --ignore-filename-regex main\"\n",
+        ),
+        ConfigFile::new(
+            "Makefile.toml",
+            "[tasks.cov]\nargs = [\"--ignore-filename-regex\", \"x\"]\n",
+        ),
+        ConfigFile::new("crates/x/Cargo.toml", "[package]\nname = \"x\"\n"),
+    ];
+    let found: Vec<(String, String)> = source_rule_findings(&[], &configs)
+        .into_iter()
+        .map(|f| (f.rule, f.location))
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            finding("coverage exclusion", ".cargo/config.toml:2"),
+            finding("coverage exclusion", "Makefile.toml:2"),
+        ]
+    );
+}
+
+#[test]
+fn an_unparsable_source_is_a_finding_not_a_panic() {
+    assert_eq!(
+        source_findings("crates/domain/src/lib.rs", "fn f( {\n"),
+        vec![finding("unparsable file", "crates/domain/src/lib.rs:1")]
+    );
+}
+
+fn guardrail(root: &std::path::Path) -> Outcome {
+    check(root, &[GuardrailName::SourceRules], &ProcessRunner)
+        .results()
+        .first()
+        .map_or(Outcome::Passed, |r| r.outcome.clone())
+}
+
+#[test]
+fn the_guardrail_reads_sources_and_configuration_files() -> Result<(), String> {
+    let clean = temp_workspace(
+        "rules-clean",
+        &[
+            ("Cargo.toml", b"[workspace]\n"),
+            ("crates/domain/src/lib.rs", b"pub fn f() {}\n"),
+            (
+                "crates/domain/tests/fixtures/w/src/lib.rs",
+                b"#[cfg(test)]\nmod t {}\n",
+            ),
+        ],
+    )?;
+    assert_eq!(guardrail(&clean), Outcome::Passed);
+    let failing = temp_workspace(
+        "rules-config",
+        &[
+            ("Makefile.toml", b"args = [\"--ignore-filename-regex\"]\n"),
+            ("crates/domain/src/lib.rs", b"pub fn f() {}\n"),
+        ],
+    )?;
+    assert!(matches!(guardrail(&failing), Outcome::Failed(_)));
+    Ok(())
+}
+
+#[test]
+fn the_guardrail_fails_when_the_workspace_cannot_be_read() -> Result<(), String> {
+    let no_crates = temp_workspace("rules-nocrates", &[("Cargo.toml", b"[workspace]\n")])?;
+    let bad_source = temp_workspace("rules-utf8", &[("crates/domain/src/lib.rs", b"\xff")])?;
+    for root in [no_crates, bad_source] {
+        let outcome = guardrail(&root);
+        let Outcome::Failed(findings) = &outcome else {
+            panic!("expected a failure for {}, got {outcome:?}", root.display());
+        };
+        assert!(
+            findings
+                .iter()
+                .all(|f| f.rule == "workspace: unreadable file"),
+            "{findings:?}"
+        );
+    }
+    Ok(())
+}

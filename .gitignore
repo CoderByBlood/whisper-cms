@@ -3,6 +3,9 @@
 **/*.rs.bk
 *.pdb
 **/mutants.out*/
+*.profraw
+*.profdata
+lcov.info
 
 # --- Environment and secrets ---
 .env
@@ -31,7 +34,8 @@ docs/WhisperCMS Architecture.pdf
 .DS_Store
 .AppleDouble
 .LSOverride
-Icon
+Icon
+
 Thumbs.db
 ehthumbs.db
 Desktop.ini

@@ -1,0 +1,53 @@
+# Dependency policy for cargo-deny 0.22 (docs/engineering-standards.md, Dependency policy; AD-038).
+# Run it with `cargo xtask check --only deny`, or `cargo deny check`.
+
+[graph]
+# Check every target and feature, so a platform-only dependency cannot slip through.
+all-features = true
+
+[advisories]
+# Vulnerabilities and unsound crates always fail. Unmaintained crates fail anywhere in the graph,
+# and so do yanked versions.
+unmaintained = "all"
+yanked = "deny"
+# Each ignore needs a reason that ends with its expiry date, e.g.
+# { id = "RUSTSEC-0000-0000", reason = "no fix released yet; expires 2027-01-31" }.
+ignore = []
+
+[licenses]
+# The licence allowlist. Adding a licence needs a pull request that also changes the list in
+# docs/engineering-standards.md.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "MPL-2.0",
+]
+confidence-threshold = 0.93
+# The allowlist is policy, not an inventory: an allowed licence nothing uses yet is not a problem.
+unused-allowed-license = "allow"
+
+[licenses.private]
+# The workspace's own crates are not published; their licence is checked like any other crate's.
+ignore = false
+
+[bans]
+# Two versions of one crate fail; a reviewed exception goes in `skip` with a reason.
+multiple-versions = "deny"
+wildcards = "deny"
+# Path dependencies inside the workspace are not wildcards.
+allow-wildcard-paths = true
+highlight = "all"
+skip = []
+
+[sources]
+# crates.io only; any other registry or git source needs review.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

@@ -1,0 +1,6 @@
+# Pinned toolchain (AD-034). Change only in its own pull request that passes every merge gate.
+# Mobile targets are added by feature 02, which first builds for them.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy", "llvm-tools-preview"]
+profile = "minimal"

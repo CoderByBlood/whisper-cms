@@ -1,0 +1,5 @@
+# Reviewed exceptions to Principle II (`dyn`) and Principle XIV (`unsafe`).
+#
+# Format and matching rules: specs/001-workspace-guardrails/contracts/allowlist-format.md.
+# Every entry needs a reason and the plan that approved it. The `allowlist` guardrail fails on any
+# unlisted use and on any entry that matches nothing. There are no entries yet.

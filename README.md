@@ -22,6 +22,8 @@ every feature starts as a specification, becomes a plan, then tasks, then code.
 | `docs/workspace.dsl` | Structurizr C4 model (context, container, component, and deployment views). |
 | `docs/flows/` | PlantUML activity diagrams for the runtime flows in arc42 section 06. |
 | `docs/diagrams/` | Rendered SVGs — generated, never edited by hand. |
+| `crates/` | The Cargo workspace: `domain`, `application`, `testkit`, the `whisper` binary, and `xtask` (the local guardrails). |
+| `allowlist.toml`, `deny.toml` | Reviewed `dyn` and `unsafe` uses, and the dependency policy. |
 | `scripts/` | Documentation and project tooling. |
 
 ## Workflow
@@ -43,6 +45,9 @@ steps by hand:
 6. `/speckit-analyze` *(optional)* — cross-check spec, plan, and tasks for consistency.
 7. `/speckit-implement` — execute the tasks, then set the feature's status to `Implemented` in
    the same pull request once every applicable merge gate passes.
+
+`cargo xtask check` runs every guardrail locally, the same way CI does; see
+[CONTRIBUTING](CONTRIBUTING.md#running-the-local-check) for the tools it needs.
 
 Amend project principles with `/speckit-constitution`, and update the matching `docs/arc42/`
 section in the same change.
