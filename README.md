@@ -17,7 +17,9 @@ every feature starts as a specification, becomes a plan, then tasks, then code.
 | `.claude/skills/` | Spec Kit commands for Claude Code (`/speckit-*`). |
 | `specs/` | Feature specifications, one directory per feature (created by `/speckit-specify`). |
 | `docs/arc42/` | Architecture documentation (arc42) — the rationale behind the constitution. |
-| `docs/workspace.dsl`, `docs/diagrams/` | Structurizr C4 model and rendered diagrams. |
+| `docs/workspace.dsl` | Structurizr C4 model (context, container, component, and deployment views). |
+| `docs/flows/` | PlantUML activity diagrams for the runtime flows in arc42 section 06. |
+| `docs/diagrams/` | Rendered SVGs — generated, never edited by hand. |
 | `scripts/` | Documentation and project tooling. |
 
 ## Workflow
@@ -41,7 +43,8 @@ Diagram generation uses [cargo-make](https://github.com/sagiegurari/cargo-make) 
 ```sh
 cp .env.example .env        # then set PLANTUML_JAR and STRUCTURIZR_CLI
 cargo make validate-diagrams
-cargo make generate-diagrams
+cargo make generate-diagrams   # cleans, then renders docs/workspace.dsl and docs/flows/*.puml
+cargo make check-diagrams      # fails if committed SVGs are out of date with their sources
 ```
 
 Requires [PlantUML](https://plantuml.com/download), the

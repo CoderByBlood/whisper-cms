@@ -1,0 +1,74 @@
+@startuml WhisperCMS-Flow-Server-Delivery
+!include _style.iuml
+title WhisperCMS - Server Content Delivery Flow (arc42 6.3)
+
+|Ingress Controller|
+start
+:Receive the HTTP request;
+if (Passes safety rules?\n(rate limits, methods, CORS, headers)) then (no)
+  :Reject the request;
+  stop
+else (yes)
+  :Forward to the web server;
+endif
+
+|Web Server|
+if (Path matches a route of the active theme?) then (no)
+  :Return a not-found response;
+  stop
+else (yes)
+  :Invoke the theme's route handler;
+endif
+
+|Theme (sandbox)|
+:Decide which request, content, and
+response events go to plugins;
+
+|Event Bus|
+:Emit typed request events;
+
+|Plugins (sandbox)|
+:Handle request events within the execution budget;
+
+|Core Services|
+:Query the content index for content,
+metadata, and taxonomies;
+
+|Event Bus|
+:Emit typed content events;
+
+|Plugins (sandbox)|
+:Propose metadata enrichments or transforms;
+
+|Theme (sandbox)|
+:Accept or discard plugin proposals;
+:Supply the rendering context (content + metadata);
+
+|Template Engine|
+:Render the precompiled template;
+:Apply accepted transforms to the HTML stream;
+
+|Event Bus|
+:Emit typed response events;
+
+|Plugins (sandbox)|
+:Propose header or body changes;
+
+|Theme (sandbox)|
+:Decide which changes to apply;
+
+|Web Server|
+:Wait until every handler finishes or exhausts its budget;
+note right
+  A handler that exceeds its budget is
+  terminated and its proposals are discarded.
+end note
+:Write headers and body to the response stream;
+stop
+
+floating note left
+  No model interaction on this path:
+  request-path handlers cannot reach the
+  model gateway, and never wait on an agent task.
+end note
+@enduml

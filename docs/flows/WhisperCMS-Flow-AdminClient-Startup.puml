@@ -1,0 +1,52 @@
+@startuml WhisperCMS-Flow-AdminClient-Startup
+!include _style.iuml
+title WhisperCMS - Admin Client Startup Flow (arc42 6.4, steps 1-4)
+
+start
+:Open the admin client
+(macOS, Windows, Linux, Android, iOS, or iPadOS);
+
+partition "1-2. Configuration initialization" {
+  if (Local instance settings exist?) then (yes)
+    :Load local instance settings;
+  else (no)
+    :Ask for remote Git repository details;
+    :Write local instance settings;
+  endif
+}
+
+partition "3. Repository setup (adapter-git)" {
+  if (Local repository exists?) then (yes)
+    :Pull latest commits;
+  else (no)
+    :Clone the remote repository
+    (or initialize a new one);
+  endif
+  :Parse the site configuration;
+  if (Site configuration exists?) then (no)
+    :Create a base configuration;
+  else (yes)
+  endif
+}
+
+partition "4. Console startup" {
+  :Load themes and plugins from the local repository;
+  while (Another extension to check?) is (yes)
+    if (Manifest valid and version compatible?) then (yes)
+      :Make the extension available;
+    else (no)
+      :Flag the extension as incompatible;
+    endif
+  endwhile (no)
+  :Build or update the local content index;
+  :Display the admin dashboard
+  (core, themes, plugins, configuration, pending proposals);
+}
+stop
+
+floating note right
+  The UI reaches the backend only through
+  the UI-to-backend bridge; it has no direct
+  access to the filesystem or Git.
+end note
+@enduml

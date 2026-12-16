@@ -113,9 +113,7 @@ Implements:
 ## 5.3 Level 2: Server Runtime
 **Summary:** The server runtime orchestrates ingress, routing, extension dispatch, and response generation.
 
-![WhisperCMS Server Architecture](../images/WhisperCMS-server-architecture.png)
-
-This overview is simplified: its "Host" is the core with its extension host, and it does not show the agent runtime or the model gateway. The component diagram below shows both.
+The component diagram groups the server's components by Clean Architecture circle — inbound adapters, the core (domain and application), the WebAssembly sandbox, and outbound adapters — so every dependency can be checked to point inward.
 
 ![WhisperCMS Server Runtime](../diagrams/structurizr-WhisperCMS-Component-Server.svg)
 ![WhisperCMS Server Runtime Key](../diagrams/structurizr-WhisperCMS-Component-Server-key.svg)

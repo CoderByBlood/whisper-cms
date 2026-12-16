@@ -12,13 +12,22 @@ workspace {
 
             # ===== Authoring & Administration =====
             AdminClient = container AdminClient "Native, local-first admin and authoring app for macOS, Windows, Linux, Android, iOS, and iPadOS: content editing, configuration, extension management, proposal review, and publishing. The UI reaches the trusted backend only through a mediated bridge." "Rust" "Container,AdminClient" {
-                Admin_UI = component Admin_UI "Admin UI (admin console and proposal review; cannot perform privileged operations)" "" "Component,Adapter,Inbound"
-                Admin_AppServices = component Admin_AppServices "Admin Backend (domain + application crates: author, configure, review proposals, preview, publish; owns filesystem and Git access)" "Rust" "Component,Application"
-                Admin_ExtensionHost = component Admin_ExtensionHost "Extension Host for previews (WebAssembly sandbox; no JIT on iOS/iPadOS)" "Rust" "Component,Application"
-                Admin_GitAdapter = component Admin_GitAdapter "Git Client (adapter-git: clone/commit/push/pull; staging/preview/main)" "Git" "Component,Adapter,Outbound"
-                Admin_IndexAdapter = component Admin_IndexAdapter "Content Index Adapter (adapter-index; local derived index for preview and search)" "Embedded store" "Component,Adapter,Outbound"
-                Admin_FSAdapter = component Admin_FSAdapter "Local Persistence (local instance settings, site configuration, local repo)" "Filesystem" "Component,Adapter,Outbound"
-                Admin_MarketplaceClient = component Admin_MarketplaceClient "Marketplace Client (query extension metadata)" "" "Component,Adapter,Outbound,Optional"
+                # Clean Architecture circles (constitution Principle I): dependencies point inward
+                group "Inbound adapters" {
+                    Admin_UI = component Admin_UI "Admin UI (admin console and proposal review; cannot perform privileged operations)" "" "Component,Adapter,Inbound"
+                }
+
+                group "Core: domain + application" {
+                    Admin_AppServices = component Admin_AppServices "Admin Backend (domain + application crates: author, configure, review proposals, preview, publish; owns filesystem and Git access)" "Rust" "Component,Application"
+                    Admin_ExtensionHost = component Admin_ExtensionHost "Extension Host for previews (WebAssembly sandbox; no JIT on iOS/iPadOS)" "Rust" "Component,Application"
+                }
+
+                group "Outbound adapters" {
+                    Admin_GitAdapter = component Admin_GitAdapter "Git Client (adapter-git: clone/commit/push/pull; staging/preview/main)" "Git" "Component,Adapter,Outbound"
+                    Admin_IndexAdapter = component Admin_IndexAdapter "Content Index Adapter (adapter-index; local derived index for preview and search)" "Embedded store" "Component,Adapter,Outbound"
+                    Admin_FSAdapter = component Admin_FSAdapter "Local Persistence (local instance settings, site configuration, local repo)" "Filesystem" "Component,Adapter,Outbound"
+                    Admin_MarketplaceClient = component Admin_MarketplaceClient "Marketplace Client (query extension metadata)" "" "Component,Adapter,Outbound,Optional"
+                }
 
                 # Dependencies point inward: adapters implement application ports
                 Admin_UI -> Admin_AppServices "Invokes admin commands" "UI-to-backend bridge"
@@ -31,17 +40,21 @@ workspace {
 
             # ===== Publishing & Delivery =====
             Server = container Server "Serves content on macOS, Windows, or Linux, hosts plugins and themes in WebAssembly sandboxes, and runs agent tasks outside the request/response cycle" "Rust" "Container,Server" {
-                # Inbound adapters
-                CLI = component CLI "Command-line interface (setup, maintenance, server control)" "Rust" "Component,Adapter,Inbound"
-                IngressController = component IngressController "Ingress Controller (adapter-http; CORS, methods, headers, rate limits)" "Rust" "Component,Adapter,Inbound"
-                WebServer = component WebServer "HTTP Router (adapter-http; maps routes to active Theme handlers)" "Rust" "Component,Adapter,Inbound"
+                # Clean Architecture circles (constitution Principle I): dependencies point inward
+                group "Inbound adapters" {
+                    CLI = component CLI "Command-line interface (setup, maintenance, server control)" "Rust" "Component,Adapter,Inbound"
+                    IngressController = component IngressController "Ingress Controller (adapter-http; CORS, methods, headers, rate limits)" "Rust" "Component,Adapter,Inbound"
+                    WebServer = component WebServer "HTTP Router (adapter-http; maps routes to active Theme handlers)" "Rust" "Component,Adapter,Inbound"
+                }
 
                 # Core (kernel), trusted
-                CoreServices = component CoreServices "Domain and Application Services (domain + application crates: content, revisioning, proposal validation and approval)" "Rust" "Component,Application"
-                EventBus = component EventBus "Event Bus (typed request/content/response/system events and commands)" "Rust" "Component,Application"
-                ExtensionHost = component ExtensionHost "Extension Host (manifest validation, sandbox lifecycle, capability enforcement, execution budgets)" "Rust" "Component,Application"
-                TemplateEngine = component TemplateEngine "Template Engine (host service; renders precompiled theme templates)" "Rust" "Component,Application"
-                AgentRuntime = component AgentRuntime "Agent Runtime (schedules and supervises agent tasks outside the request path)" "Rust" "Component,Application"
+                group "Core: domain + application" {
+                    CoreServices = component CoreServices "Domain and Application Services (domain + application crates: content, revisioning, proposal validation and approval)" "Rust" "Component,Application"
+                    EventBus = component EventBus "Event Bus (typed request/content/response/system events and commands)" "Rust" "Component,Application"
+                    ExtensionHost = component ExtensionHost "Extension Host (manifest validation, sandbox lifecycle, capability enforcement, execution budgets)" "Rust" "Component,Application"
+                    TemplateEngine = component TemplateEngine "Template Engine (host service; renders precompiled theme templates)" "Rust" "Component,Application"
+                    AgentRuntime = component AgentRuntime "Agent Runtime (schedules and supervises agent tasks outside the request path)" "Rust" "Component,Application"
+                }
 
                 # Extension code, untrusted; runs only inside the sandbox
                 group "WebAssembly sandbox (untrusted)" {
@@ -50,13 +63,14 @@ workspace {
                     Agents = component Agents "Agents of agentic extensions (run as agent tasks, never on the request path; can only submit change proposals)" "WebAssembly" "Component,Extension,Untrusted"
                 }
 
-                # Outbound adapters
-                GitAdapter = component GitAdapter "Content Repository Adapter (adapter-git; content, configuration, and extension packages from Git)" "Git" "Component,Adapter,Outbound"
-                IndexAdapter = component IndexAdapter "Content Index Adapter (adapter-index; derived, rebuildable from Git)" "Embedded store" "Component,Adapter,Outbound"
-                OpsAdapter = component OpsAdapter "Operational Store Adapter (adapter-ops; proposals, approvals, audit log, operational settings)" "Embedded store" "Component,Adapter,Outbound"
-                PolicyEngine = component PolicyEngine "Policy Engine (declarative authorization)" "Rust" "Component,Adapter,Outbound,Security"
-                Secrets = component Secrets "Secrets Store (credentials, keys; never exposed to extensions)" "Rust" "Component,Adapter,Outbound,Security"
-                ModelGateway = component ModelGateway "Model Gateway (adapter-models; the only route to a model; never a dependency of request-path crates)" "Rust" "Component,Adapter,Outbound,Security"
+                group "Outbound adapters" {
+                    GitAdapter = component GitAdapter "Content Repository Adapter (adapter-git; content, configuration, and extension packages from Git)" "Git" "Component,Adapter,Outbound"
+                    IndexAdapter = component IndexAdapter "Content Index Adapter (adapter-index; derived, rebuildable from Git)" "Embedded store" "Component,Adapter,Outbound"
+                    OpsAdapter = component OpsAdapter "Operational Store Adapter (adapter-ops; proposals, approvals, audit log, operational settings)" "Embedded store" "Component,Adapter,Outbound"
+                    PolicyEngine = component PolicyEngine "Policy Engine (declarative authorization)" "Rust" "Component,Adapter,Outbound,Security"
+                    Secrets = component Secrets "Secrets Store (credentials, keys; never exposed to extensions)" "Rust" "Component,Adapter,Outbound,Security"
+                    ModelGateway = component ModelGateway "Model Gateway (adapter-models; the only route to a model; never a dependency of request-path crates)" "Rust" "Component,Adapter,Outbound,Security"
+                }
 
                 # Request path (no model interaction)
                 IngressController -> WebServer "Forwards validated HTTP traffic" "HTTP"

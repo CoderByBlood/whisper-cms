@@ -12,6 +12,7 @@ Runtime behavior falls into four categories:
 4. **Agent Task Flow** – agent work hosted by the core, outside the request/response cycle.
 
 Flows are described by role. Technology selections are recorded in sections 04 and 09.
+The flow diagrams are generated from PlantUML sources in `docs/flows/`; change the source and run `cargo make generate-diagrams` rather than editing the SVGs.
 
 ## 6.2 Server Startup Flow
 **Summary:** The server runtime initializes by establishing configuration, synchronizing repositories, and registering extensions for sandboxed execution.
@@ -27,7 +28,7 @@ Flows are described by role. Technology selections are recorded in sections 04 a
 
 ### **Sequence**
 
-![WhisperCMS Server Startup](../images/WhisperCMS-server-startup-flow.png)
+![WhisperCMS Server Startup](../diagrams/WhisperCMS-Flow-Server-Startup.svg)
 
 1. **Start CLI or Server Process**
    - Entry point via the WhisperCMS command-line binary.
@@ -83,7 +84,7 @@ Flows are described by role. Technology selections are recorded in sections 04 a
 
 ### **Sequence**
 
-![WhisperCMS Server Delivery](../images/WhisperCMS-server-delivery-flow.png)
+![WhisperCMS Server Delivery](../diagrams/WhisperCMS-Flow-Server-Delivery.svg)
 
 1. **Ingress Validation**
    - The ingress controller receives the HTTP request.
@@ -137,9 +138,9 @@ Flows are described by role. Technology selections are recorded in sections 04 a
 
 ### **Sequence**
 
-![WhisperCMS Desktop Startup](../images/WhisperCMS-desktop-startup-flow.png)
+![WhisperCMS Admin Client Startup](../diagrams/WhisperCMS-Flow-AdminClient-Startup.svg)
 
-![WhisperCMS Desktop Admin](../images/WhisperCMS-desktop-admin-flow.png)
+![WhisperCMS Admin Client Administration](../diagrams/WhisperCMS-Flow-AdminClient-Admin.svg)
 
 1. **Application Launch**
    - User opens the WhisperCMS admin client on a desktop or mobile device.

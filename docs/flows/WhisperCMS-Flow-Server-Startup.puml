@@ -1,0 +1,74 @@
+@startuml WhisperCMS-Flow-Server-Startup
+!include _style.iuml
+title WhisperCMS - Server Startup Flow (arc42 6.2)
+
+start
+:Start the WhisperCMS CLI or server process;
+
+partition "1. Local instance settings" {
+  if (Local instance settings exist?) then (yes)
+    :Read local instance settings;
+  else (no)
+    :Ask the administrator for settings;
+    :Write local instance settings;
+  endif
+}
+
+partition "2. Repository initialization (adapter-git)" {
+  if (Local Git repository initialized?) then (yes)
+    :Verify integrity and pull latest commits;
+  else (no)
+    :Ask for remote repository details;
+    :Clone the remote repository;
+  endif
+}
+
+partition "3. Configuration validation" {
+  :Parse the site configuration;
+  if (Site configuration exists and is valid?) then (no)
+    :Log the validation error;
+    end
+  else (yes)
+  endif
+}
+
+partition "4. Content ingestion (adapter-index)" {
+  :Scan content directories;
+  :Split front matter from the content body;
+  :Update the content index with structured data and metadata;
+  note right
+    The content index is derived:
+    a full rebuild from Git yields the
+    same result as incremental ingestion.
+  end note
+}
+
+partition "5. Extension registration (extension host)" {
+  :Load installed plugins and themes;
+  while (Another extension to register?) is (yes)
+    if (Manifest valid and module within granted capabilities?) then (yes)
+      :Prepare the module for execution;
+      :Register plugin event subscriptions,
+      theme routes, and declared agents;
+    else (no)
+      :Log the failure; do not register;
+    endif
+  endwhile (no)
+  note right
+    No extension code executes
+    before the server is ready.
+  end note
+}
+
+partition "6. Web server bootstrapping (adapter-http)" {
+  :Mount theme routes in the web server;
+  :Start the event bus and tracing layers;
+  :Bind network ports and start the ingress controller;
+}
+
+partition "7. Ready" {
+  :Listen for incoming requests;
+  :Agent runtime starts accepting agent tasks;
+}
+stop
+@enduml
