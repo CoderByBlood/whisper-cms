@@ -28,7 +28,7 @@ WhisperCMS
 ├── Delivery adapters                trusted
 │    ├── Server runtime              ingress controller and web server
 │    ├── Admin client runtime        desktop and mobile
-│    └── CLI
+│    └── CLI                         binary (composition root)
 ├── Infrastructure
 │    ├── Git                         system-of-record
 │    ├── Content index               derived, rebuildable from Git
@@ -113,10 +113,17 @@ Implements:
 ## 5.3 Level 2: Server Runtime
 **Summary:** The server runtime orchestrates ingress, routing, extension dispatch, and response generation.
 
-The component diagram groups the server's components by Clean Architecture circle — inbound adapters, the core (domain and application), the WebAssembly sandbox, and outbound adapters — so every dependency can be checked to point inward.
+The server's components are shown in views drawn from the same model, one per runtime path, plus an operations view for the CLI (see 5.8). Both group components by Clean Architecture circle — inbound adapters, the core (domain and application), the WebAssembly sandbox, and outbound adapters — so every dependency can be checked to point inward.
 
-![WhisperCMS Server Runtime](../diagrams/structurizr-WhisperCMS-Component-Server.svg)
-![WhisperCMS Server Runtime Key](../diagrams/structurizr-WhisperCMS-Component-Server-key.svg)
+**Request path** (see 6.3). The agent runtime, agents, and model gateway do not appear: no model interaction takes place on this path.
+
+![WhisperCMS Server Request Path](../diagrams/structurizr-WhisperCMS-Component-Server-RequestPath.svg)
+![WhisperCMS Server Request Path Key](../diagrams/structurizr-WhisperCMS-Component-Server-RequestPath-key.svg)
+
+**Agent path** (see 6.6). Agent tasks run outside the request path, reach a model only through the model gateway, and change nothing except by submitting proposals.
+
+![WhisperCMS Server Agent Path](../diagrams/structurizr-WhisperCMS-Component-Server-AgentPath.svg)
+![WhisperCMS Server Agent Path Key](../diagrams/structurizr-WhisperCMS-Component-Server-AgentPath-key.svg)
 
 ### **Main Building Blocks**
 | Element | Description |
@@ -347,6 +354,11 @@ Changes produced by agents enter as change proposals: the core validates them, r
 | **Content Scanner** | Parses raw files into structured data for the content index; `rebuild-index` recreates the index from Git. |
 | **Plugin/Theme Manager** | Installs, upgrades, and validates extensions. |
 | **Server Control** | Starts and stops web and ingress services. |
+
+The operations view shows how CLI commands reach the rest of the server. The CLI is a binary — a composition root — so, unlike an adapter, it may depend on adapters directly. Setup and maintenance commands go through the domain and application services, which authorize them and then use the same outbound adapters as the server. Server control starts and stops the ingress controller and web server, and extension management goes to the extension host, which validates manifests and modules and checks capabilities with the policy engine. The CLI has no direct access to the stores or to Git.
+
+![WhisperCMS Server Operations](../diagrams/structurizr-WhisperCMS-Component-Server-Operations.svg)
+![WhisperCMS Server Operations Key](../diagrams/structurizr-WhisperCMS-Component-Server-Operations-key.svg)
 
 ## 5.9 Summary
 **Summary:** The building block view defines WhisperCMS as a layered, event-driven, and sandboxed CMS engine.

@@ -40,9 +40,13 @@ workspace {
 
             # ===== Publishing & Delivery =====
             Server = container Server "Serves content on macOS, Windows, or Linux, hosts plugins and themes in WebAssembly sandboxes, and runs agent tasks outside the request/response cycle" "Rust" "Container,Server" {
-                # Clean Architecture circles (constitution Principle I): dependencies point inward
+                # Clean Architecture circles (constitution Principle I): dependencies point inward,
+                # except from binaries, which are composition roots and may depend on adapters
+                group "Binaries (composition roots)" {
+                    CLI = component CLI "Command-line interface (setup, maintenance, server control; wires and starts the server)" "Rust" "Component,Binary"
+                }
+
                 group "Inbound adapters" {
-                    CLI = component CLI "Command-line interface (setup, maintenance, server control)" "Rust" "Component,Adapter,Inbound"
                     IngressController = component IngressController "Ingress Controller (adapter-http; CORS, methods, headers, rate limits)" "Rust" "Component,Adapter,Inbound"
                     WebServer = component WebServer "HTTP Router (adapter-http; maps routes to active Theme handlers)" "Rust" "Component,Adapter,Inbound"
                 }
@@ -88,6 +92,9 @@ workspace {
                 CoreServices -> GitAdapter "Reads content and configuration"
                 CoreServices -> PolicyEngine "Authorizes sensitive actions"
                 CLI -> CoreServices "Invokes setup and maintenance commands"
+                CLI -> IngressController "Starts and stops"
+                CLI -> WebServer "Starts and stops"
+                CLI -> ExtensionHost "Installs, upgrades, and validates extensions"
 
                 # Agent tasks (outside the request path)
                 EventBus -> AgentRuntime "Delivers agent triggers from outside the request path"
@@ -123,7 +130,7 @@ workspace {
         admin -> AdminClient "Configures site, manages extensions, reviews proposals" "Local UI"
         admin -> CLI "Sets up and maintains server instances" "Command line"
         author -> AdminClient "Creates and edits content" "Local UI"
-        visitor -> Server "Requests pages and assets" "HTTP/HTTPS"
+        visitor -> IngressController "Requests pages and assets" "HTTP/HTTPS"
 
         # Systems ↔ External Systems
         AdminClient -> GitRepo "Commit & push staging/preview/main branches" "Git"
@@ -209,10 +216,36 @@ workspace {
         }
 
         # Component views (Clean Architecture with hexagonal ports)
-        component Server WhisperCMS-Component-Server {
-            include *
+        # The server's components are shown in three small views drawn from the same model:
+        # the request path (arc42 6.3), the agent path (arc42 6.6), and CLI operations (arc42 5.8).
+        component Server WhisperCMS-Component-Server-RequestPath {
+            include visitor
+            include IngressController WebServer
+            include EventBus ExtensionHost TemplateEngine CoreServices
+            include ThemeHandlers PluginHandlers
+            include IndexAdapter OpsAdapter GitAdapter PolicyEngine
             autolayout lr
-            title "WhisperCMS - Server - Component Diagram"
+            title "WhisperCMS - Server - Request Path (no model interaction)"
+        }
+
+        component Server WhisperCMS-Component-Server-AgentPath {
+            include EventBus AgentRuntime ExtensionHost Agents
+            include CoreServices OpsAdapter
+            include ModelGateway PolicyEngine Secrets ModelEndpoint
+            exclude "EventBus -> ExtensionHost"
+            exclude "CoreServices -> EventBus"
+            autolayout lr
+            title "WhisperCMS - Server - Agent Path (outside the request path)"
+        }
+
+        component Server WhisperCMS-Component-Server-Operations {
+            include admin CLI CoreServices
+            include IngressController WebServer ExtensionHost
+            include GitAdapter IndexAdapter OpsAdapter PolicyEngine
+            exclude "IngressController -> WebServer"
+            exclude "ExtensionHost -> CoreServices"
+            autolayout lr
+            title "WhisperCMS - Server - Operations (CLI setup and maintenance)"
         }
 
         component AdminClient WhisperCMS-Component-AdminClient {
