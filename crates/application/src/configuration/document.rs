@@ -17,6 +17,32 @@ impl Position {
     pub const fn new(line: u32, column: u32) -> Self {
         Self { line, column }
     }
+
+    /// The position of byte `offset` of `text`. An offset inside a character counts as that
+    /// character; one past the end is the position after the last character.
+    ///
+    /// ```
+    /// # use application::configuration::Position;
+    /// assert_eq!(Position::at("ab\ncé d", 6), Position::new(2, 3));
+    /// ```
+    #[must_use]
+    pub fn at(text: &str, offset: usize) -> Self {
+        let before: String = text
+            .char_indices()
+            .take_while(|(index, c)| index + c.len_utf8() <= offset)
+            .map(|(_, c)| c)
+            .collect();
+        let line = before.matches('\n').count() + 1;
+        let column = before
+            .rsplit('\n')
+            .next()
+            .map_or(0, |last| last.chars().count())
+            + 1;
+        Self::new(
+            u32::try_from(line).unwrap_or(u32::MAX),
+            u32::try_from(column).unwrap_or(u32::MAX),
+        )
+    }
 }
 
 /// A value in a parsed file, and where it starts.

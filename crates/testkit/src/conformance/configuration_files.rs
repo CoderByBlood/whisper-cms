@@ -6,7 +6,11 @@ use application::configuration::{
     ConfigurationFiles, Links, Overrides, Prepared, ReadError, WriteErrorKind, validate_settings,
     validate_site,
 };
+use application::policy::{
+    IDENTITIES_FILE, Identities, POLICY_DIRECTORY, ROLES_FILE, validate_policy_files,
+};
 use domain::configuration::{InstanceSettings, SiteConfiguration};
+use domain::policy::PolicySet;
 
 use super::verdict;
 
@@ -119,6 +123,119 @@ pub fn check(
             (
                 tree_removed,
                 "a removed directory and its contents must no longer exist",
+            ),
+        ],
+    )
+}
+
+/// Checks `list` and `read_text` through the port only. `directory` must hold exactly the text
+/// files `files` (path and text) and, if given, the link `link`, which must be among `files`'
+/// paths or point to a text file; `missing` must not exist. Listing `missing` fails with
+/// `NotFound`; listing `directory` gives exactly its entries, sorted; each file reads back as its
+/// text; reading `link` with links refused fails with `IsLink`, and with links allowed succeeds.
+///
+/// # Errors
+///
+/// A message naming each part of the contract that does not hold.
+pub fn check_listing(
+    files: &impl ConfigurationFiles,
+    directory: &Path,
+    entries: &[(&Path, &str)],
+    link: Option<&Path>,
+    missing: &Path,
+) -> Result<(), String> {
+    let mut expected: Vec<std::path::PathBuf> = entries
+        .iter()
+        .map(|(path, _)| path.to_path_buf())
+        .chain(link.map(Path::to_path_buf))
+        .collect();
+    expected.sort();
+    expected.dedup();
+    let listed = files.list(directory) == Ok(expected);
+    let not_found = files.list(missing) == Err(ReadError::NotFound)
+        && files.read_text(missing, Links::Allowed) == Err(ReadError::NotFound);
+    let texts = entries
+        .iter()
+        .all(|(path, text)| files.read_text(path, Links::Refused).as_deref() == Ok(*text));
+    let links = link.is_none_or(|link| {
+        files.read_text(link, Links::Refused) == Err(ReadError::IsLink)
+            && files.read_text(link, Links::Allowed).is_ok()
+    });
+    verdict(
+        "ConfigurationFiles",
+        [
+            (
+                listed,
+                "listing a directory must give exactly its entries, in order",
+            ),
+            (
+                not_found,
+                "listing or reading a missing path must fail with NotFound",
+            ),
+            (texts, "a text file must read back as its text"),
+            (
+                links,
+                "reading a link as text must fail with IsLink when links are refused, and succeed when allowed",
+            ),
+        ],
+    )
+}
+
+/// Checks `write_roles` and `write_identities` through the port only, under `root`, an existing
+/// empty directory: each writes a new file in a missing `policy` directory, the two read back and
+/// validate to `set`, and neither may write over an existing file. `set`'s roles must be defined
+/// in `policy/roles.toml`.
+///
+/// # Errors
+///
+/// A message naming each part of the contract that does not hold.
+pub fn check_policy_writes(
+    files: &impl ConfigurationFiles,
+    root: &Path,
+    set: &PolicySet,
+) -> Result<(), String> {
+    let directory = root.join(POLICY_DIRECTORY);
+    let roles_file = directory.join(ROLES_FILE);
+    let identities_file = directory.join(IDENTITIES_FILE);
+    let roles: Vec<_> = set.roles().cloned().collect();
+    let identities = Identities::of(set);
+    let kind = |e: application::configuration::WriteError| e.kind;
+    let roles_written = files.write_roles(&roles_file, &roles) == Ok(());
+    let identities_written = files.write_identities(&identities_file, &identities) == Ok(());
+    let read: Result<Vec<_>, _> = [&roles_file, &identities_file]
+        .into_iter()
+        .map(|path| files.read(path, Links::Refused))
+        .collect();
+    let same = read
+        .ok()
+        .and_then(|read| validate_policy_files(&directory, &read).ok())
+        .as_ref()
+        == Some(set);
+    let roles_kept =
+        files.write_roles(&roles_file, &roles).map_err(kind) == Err(WriteErrorKind::AlreadyExists);
+    let identities_kept = files
+        .write_identities(&identities_file, &identities)
+        .map_err(kind)
+        == Err(WriteErrorKind::AlreadyExists);
+    verdict(
+        "ConfigurationFiles",
+        [
+            (
+                roles_written,
+                "writing new roles must create a missing parent directory",
+            ),
+            (identities_written, "writing new identities must succeed"),
+            (
+                same,
+                "written roles and identities must read back to the same policy set",
+            ),
+            (
+                roles_kept,
+                "writing over a roles file must fail with AlreadyExists",
+            ),
+            (
+                identities_kept,
+                "writing over an identities file must fail with AlreadyExists",
             ),
         ],
     )

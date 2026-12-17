@@ -1,0 +1,230 @@
+# Identities, roles, and policy
+
+Every privileged action in WhisperCMS is taken by an **identity** and allowed only by **policy**
+(Principles V and IX). Policy lives in the site repository, in `policy/`, so every change to it is
+versioned, signed, and reviewed like content (Principle X). Each decision names the identity, the
+action, the rule that decided it, and the fingerprint of the policy in force.
+
+`whisper init <DIR> --admin <NAME>` writes the default policy for a new site, and
+`whisper policy validate` checks it (`whisper validate` checks it too, after the configuration).
+
+## Where policy lives
+
+```text
+<repository>/
+├── site.toml
+└── policy/
+    ├── roles.toml          roles and what they grant (kind = "roles")
+    ├── identities.toml     admins, system identities, extensions, and their roles
+    └── *.cedar             optional Cedar policies, for rules the TOML cannot express
+```
+
+Every `*.toml` file in `policy/` is read, and each says what it holds with `kind`; roles and
+identities may be split across several files. Every `*.cedar` file is read as Cedar policy. Any
+other entry is a problem (`unexpected-file`), and so is a link: policy files must be regular files.
+Each file must be UTF-8 without a byte-order mark and at most 1 MiB.
+
+## Identities
+
+| Kind | Identifier | Who |
+| ---- | ---------- | --- |
+| admin | `admin:<name>` | A person who administers or writes the site. |
+| system | `system:<name>` | Part of WhisperCMS itself. `system:server` is the only one so far. |
+| extension | `extension:<publisher>/<name>` | An installed extension. |
+
+A name is 1 to 64 lowercase letters, digits, `-`, `_`, and `.`, starting with a letter or digit.
+Display names (an admin's `name`) are shown to people only: they never appear in decisions, logs,
+metrics, or traces.
+
+Whatever any policy says, these rules always hold:
+
+- an identity that is not in the policy is denied everything;
+- a disabled admin is denied everything;
+- an extension may only ever be allowed `proposal.submit`; a system identity only
+  `proposal.record` and `proposal.apply`; and everything else only an admin;
+- a policy must give at least one enabled admin `policy.change`, so it can always be changed.
+
+## Actions
+
+| Action | Kind | Acts on | Description |
+| ------ | ---- | ------- | ----------- |
+| `content.create` | admin | item | Create a post or page. |
+| `content.edit` | admin | item | Edit a post or page. |
+| `content.publish` | admin | item | Publish or schedule a post or page. |
+| `content.unpublish` | admin | item | Withdraw a published post or page. |
+| `content.delete` | admin | item | Delete a post or page. |
+| `media.upload` | admin | site | Upload a media file. |
+| `media.delete` | admin | item | Delete a media file. |
+| `taxonomy.manage` | admin | site | Create, rename, and delete categories and tags. |
+| `proposal.decide` | admin | site | Approve or reject a change proposal. |
+| `configuration.change` | admin | site | Change the site configuration. |
+| `extension.manage` | admin | site | Install, enable, disable, and remove extensions. |
+| `identity.manage` | admin | site | Add, change, and disable identities. |
+| `policy.change` | admin | site | Change roles and policies. |
+| `proposal.submit` | extension | site | Submit a change proposal. |
+| `proposal.record` | system | site | Record a change proposal in the operational store. |
+| `proposal.apply` | system | site | Apply an approved change proposal to the site repository. |
+
+An item action is about one item, which has a kind (`post`, `page`, or `media`), an owner (an
+identity), and a status (`draft`, `scheduled`, `published`, or `private`). A grant of an item
+action can be limited to items the acting identity owns, and to some kinds and statuses.
+
+## Roles
+
+A role grants actions, and may include other roles, whose grants it then also has. A role's grants
+are all it allows: nothing is allowed unless a grant allows it.
+
+```toml
+schema = 1
+kind = "roles"
+
+# Writes and edits their own draft posts, but cannot publish them.
+[roles.contributor]
+description = "Writes and edits their own draft posts, but cannot publish them."
+includes = []
+grants = [
+  { action = "content.create", own = true, kinds = ["post"] },
+  { action = "content.edit", own = true, kinds = ["post"], statuses = ["draft"] },
+  { action = "content.delete", own = true, kinds = ["post"], statuses = ["draft"] },
+]
+```
+
+| Setting | Type | Required | Default | Meaning |
+| ------- | ---- | -------- | ------- | ------- |
+| `schema` | integer | yes | — | The schema version of this file. |
+| `kind` | string | yes | — | What the file defines: `roles` or `identities`. |
+| `roles.<name>` | table | yes | — | A role; the file must define at least one. |
+| `roles.<name>.description` | string | no | — | What the role is for. |
+| `roles.<name>.includes` | array of strings | no | `[]` | Roles whose grants this role also has. |
+| `roles.<name>.grants` | array of tables | no | `[]` | The actions the role allows. |
+| `roles.<name>.grants[].action` | string | yes | — | The action allowed, from the action catalogue. |
+| `roles.<name>.grants[].own` | boolean | no | `false` | Only items the acting identity owns; item actions only. |
+| `roles.<name>.grants[].kinds` | array of strings | no | `any` | Only items of these kinds; item actions only. |
+| `roles.<name>.grants[].statuses` | array of strings | no | `any` | Only items in these statuses; item actions only. |
+
+Roles may not include each other in a cycle, and a role that grants an action may only be given
+to the kinds of identity the action allows.
+
+### The default roles
+
+`whisper init` writes four admin roles equivalent to WordPress's, and one role each for the
+server and for extensions:
+
+| Action | Contributor | Author | Editor | Administrator |
+| ------ | ----------- | ------ | ------ | ------------- |
+| `content.create` | own posts | own posts | posts and pages | posts and pages |
+| `content.edit` | own draft posts | own posts | posts and pages | posts and pages |
+| `content.publish` | — | own posts | posts and pages | posts and pages |
+| `content.unpublish` | — | own posts | posts and pages | posts and pages |
+| `content.delete` | own draft posts | own posts | posts and pages | posts and pages |
+| `media.upload` | — | yes | yes | yes |
+| `media.delete` | — | own media | any | any |
+| `taxonomy.manage` | — | — | yes | yes |
+| `proposal.decide` | — | — | yes | yes |
+| `configuration.change` | — | — | — | yes |
+| `extension.manage` | — | — | — | yes |
+| `identity.manage` | — | — | — | yes |
+| `policy.change` | — | — | — | yes |
+
+Each role includes the one to its left. The `server` role grants `proposal.record` and
+`proposal.apply`, and the `extension` role grants `proposal.submit`.
+
+## Identities file
+
+```toml
+schema = 1
+kind = "identities"
+
+[admins.ana]
+name = "Ana Lima"
+roles = ["administrator"]
+
+[systems.server]
+roles = ["server"]
+
+[extensions."*"]
+roles = ["extension"]
+```
+
+| Setting | Type | Required | Default | Meaning |
+| ------- | ---- | -------- | ------- | ------- |
+| `schema` | integer | yes | — | The schema version of this file. |
+| `kind` | string | yes | — | What the file defines: `roles` or `identities`. |
+| `admins.<name>` | table | no | — | An admin identity, `admin:<name>`. |
+| `admins.<name>.name` | string | yes | — | The admin's name as shown to people. |
+| `admins.<name>.roles` | array of strings | yes | — | The roles the admin holds. |
+| `admins.<name>.disabled` | boolean | no | `false` | Whether the admin is denied everything. |
+| `systems.<name>` | table | no | — | A system identity, `system:<name>`; `server` is the only one. |
+| `systems.<name>.roles` | array of strings | yes | — | The roles the system identity holds. |
+| `extensions.<id>` | table | no | — | An extension, `publisher/name`, or `"*"` for every extension. |
+| `extensions.<id>.roles` | array of strings | yes | — | The roles the extension holds. |
+
+An extension holds the roles given to `"*"` and those given to it by name.
+
+## Cedar policies
+
+Roles cover most needs. For rules they cannot express, such as forbidding something whatever any
+role grants, add `*.cedar` files to `policy/`. WhisperCMS evaluates every question with
+[Cedar](https://www.cedarpolicy.com/): the roles are translated into Cedar `permit` policies, and
+the Cedar files are evaluated with them. A `forbid` that applies always wins over any `permit`.
+
+```cedar
+// Pages are never deleted, whatever a role grants.
+@id("no-page-deletes")
+forbid(principal, action == Whisper::Action::"content.delete", resource)
+when { context.item.kind == "page" };
+```
+
+Each policy is named by its `@id` annotation, or else as `policy/<file>.cedar#<n>` for the n-th
+policy of its file; names must differ. Policies are checked against this schema in Cedar's strict
+mode:
+
+```cedar
+namespace Whisper {
+  entity Role in [Role];
+  entity Admin in [Role] { id: String };
+  entity System in [Role] { id: String };
+  entity Extension in [Role] { id: String };
+  entity Site;
+  type Item = { kind: String, owner: String, status: String };
+  action "content.edit" appliesTo { principal: [Admin], resource: [Site], context: { item: Item } };
+  action "media.upload" appliesTo { principal: [Admin], resource: [Site], context: {} };
+  // … one action per entry of the action catalogue, each for the kinds it allows.
+}
+```
+
+- A role is `Whisper::Role::"<name>"`, and an identity is a member of the roles it holds and,
+  through them, of the roles they include.
+- An identity's `id` is its identifier, such as `"admin:ana"`; an item's `owner` is one too, so
+  `context.item.owner == principal.id` means "the acting identity owns the item".
+- The only resource is `Whisper::Site::"site"`.
+- Cedar's extension functions (`ip`, `decimal`, `datetime`, `duration`) are not available.
+- A `permit` for extension or system identities of an action they may never be allowed is
+  refused, as it is in a role.
+
+## The policy fingerprint
+
+`whisper validate` and `whisper policy validate` print the policy fingerprint,
+`sha256:<64 hex digits>`. It depends only on the rules: comments, formatting, and the order of
+files, roles, grants, and identities never change it, and any change to a rule does. Every decision
+names the fingerprint of the policy that made it.
+
+## Problems
+
+Problems are reported like configuration problems ([configuration](configuration.md#problems)),
+with these codes as well:
+
+| Code | Meaning |
+| ---- | ------- |
+| `unsupported-kind` | A policy file's `kind` is not `roles` or `identities`. |
+| `unexpected-file` | An entry in `policy/` that is not a `*.toml` or `*.cedar` file. |
+| `unknown-action` | A grant names an action that is not in the catalogue; a close name is suggested. |
+| `unknown-role` | A role is included or given but not defined; a close name is suggested. |
+| `duplicate-role` | Two roles have the same name. |
+| `duplicate-identity` | An identity is defined twice. |
+| `role-cycle` | Roles include each other in a cycle. |
+| `forbidden-grant` | A role is given to a kind of identity that may never be allowed one of its actions. |
+| `condition-on-site-action` | `own`, `kinds`, or `statuses` limit a grant of an action that is not about an item. |
+| `no-administrator` | No enabled admin may perform `policy.change`. |
+| `cedar-syntax` | A Cedar file is not valid Cedar. |
+| `cedar-invalid` | A Cedar policy does not fit the schema, uses an extension function, shares a name, or permits what the constitution forbids. |

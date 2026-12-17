@@ -105,7 +105,12 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Policy Engine** | Outbound adapter providing declarative authorization evaluation (policy-as-code) and deciding every change proposal. |
 | **Secrets Store** | Component handling encryption, key storage, and secret distribution to trusted components. |
 | **Policy** | A declarative rule controlling what identities can perform which actions under which conditions. |
-| **Identity** | A verified actor — admin user, system process, or extension instance. |
+| **Identity** | A verified actor — admin user, system process, or extension instance — written `admin:<name>`, `system:<name>`, or `extension:<publisher>/<name>`. |
+| **Action Catalogue** | The list of privileged actions, each with its scope and the identity kinds that may ever be allowed it. |
+| **Role** | A named set of grants, which may include other roles, held by identities. |
+| **Grant** | Permission in a role to perform one action, optionally only on owned items and on some kinds and statuses. |
+| **Decision** | The outcome of an authorization question: allowed or denied, why, the deciding rule, and the policy fingerprint. |
+| **Policy Fingerprint** | A SHA-256 hash of the policy's canonical form, which comments, formatting, and order never change. |
 | **Authorization** | The process of verifying whether an identity may perform an action, enforced by the policy engine. |
 | **Ingress Boundary** | Network layer boundary that filters and validates all external requests. |
 | **Extension Boundary** | Sandbox boundary ensuring no untrusted code escapes its declared capability scope. |

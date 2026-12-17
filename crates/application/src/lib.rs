@@ -5,4 +5,5 @@
 //! code (Principle XVIII).
 
 pub mod configuration;
+pub mod policy;
 pub mod telemetry;

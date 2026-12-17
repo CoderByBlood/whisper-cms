@@ -58,6 +58,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-043 | Observe through `tracing`, a metrics port, and OTLP push | One instrumentation API, a pure core, and any collector |
 | AD-044 | Configuration in TOML, validated in the application circle | Every problem reported with its position; the format stays replaceable |
 | AD-045 | Use gitoxide (`gix`) for Git | Pure Rust on every platform, and deterministic repositories |
+| AD-046 | Cedar evaluates policy; owners author TOML | A verified engine decides; simple roles stay simple to write |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -803,3 +804,20 @@ Both files are TOML with a `schema` version. `adapter-config` parses them with t
 - `gix` brings duplicate versions of a few small crates; each is a reviewed `skip` in `deny.toml` with a reason.  
 - Only `adapter-git` depends on `gix`, and the `dependency-graph` guardrail keeps Git out of `domain` and `application`.  
 - Later Git features (reading, signature verification, synchronization) grow the same crate.
+
+## 9.47 AD-046 — Cedar Evaluates Policy; Owners Author TOML
+**Context:**  
+Every privileged action is authorized by policy versioned in the site repository (Principles V, IX, X). Site owners must be able to read and change roles without learning a policy language, yet some rules, such as "pages are never deleted", go beyond what roles can say. Decisions must be fast, deterministic, and explainable.
+
+**Decision:**  
+`adapter-policy` implements the `PolicyEngine` port with Cedar (`cedar-policy`, default features off). Owners write roles and identities in TOML, which is translated to Cedar `permit` policies, and may add `.cedar` files, including `forbid` policies; Cedar evaluates them all against a schema generated from the action catalogue, in strict mode. `application` validates the TOML, enforces the identity invariants before the engine is asked, and computes the policy fingerprint from a canonical form. Specification: `specs/005-policy-engine/research.md` R1, R6, R7.
+
+**Rationale:**  
+- Cedar is a policy language with a formally verified evaluator and validator, written in Rust, with `forbid`-overrides-`permit` semantics.  
+- TOML roles cover what most sites need and read like WordPress's roles; Cedar is there when they do not.  
+- Hand-written evaluation would need its own proof of correctness; OPA/Rego needs a Go or WebAssembly runtime.
+
+**Consequences:**  
+- `cedar-policy` needs `stacker`, which compiles assembly with each target's C toolchain, so `adapter-policy` is not yet in the `mobile` guardrail (TD-15).  
+- Cedar's extension functions are refused, and an owner's Cedar `permit` cannot allow an identity kind an action outside its set.  
+- Only `adapter-policy` depends on Cedar; the `policy-engine` banned category keeps it out of `domain` and `application`.

@@ -1,31 +1,59 @@
-//! `whisper validate`: checks the configuration and reports every problem
-//! (contracts/whisper-cli.md).
+//! `whisper validate` and `whisper policy validate`: check the configuration and the policy, and
+//! report every problem (contracts/whisper-cli.md).
 
 use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::path::PathBuf;
 
 use adapter_config::TomlFiles;
+use adapter_policy::CedarEngine;
 use application::configuration::{Invalid, Problem, load, load_site};
+use application::policy::load_policy;
 use application::telemetry::Metrics;
 use domain::configuration::{Fingerprint, SITE_CONFIGURATION_FILE};
+use domain::policy::PolicyFingerprint;
 
 use crate::cli::{ReportFormat, ValidateArgs};
 use crate::instance::{current_directory, overrides, settings_location};
-use crate::report::{self, ExitStatus};
+use crate::report::ExitStatus;
 
-/// The files read and the site configuration's fingerprint, or every problem found.
-type Outcome = Result<(Vec<PathBuf>, Fingerprint), Invalid>;
+/// What to check.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Check {
+    /// The configuration, then the policy: `whisper validate`.
+    All,
+    /// Only the policy: `whisper policy validate`.
+    Policy,
+}
 
-/// Runs `validate` and writes its report.
-pub fn run(args: &ValidateArgs, metrics: &impl Metrics) -> ExitStatus {
+/// What was found valid.
+struct Checked {
+    /// The files read, in order.
+    files: Vec<PathBuf>,
+    /// The site configuration's fingerprint, when the configuration was checked.
+    configuration: Option<Fingerprint>,
+    /// The policy fingerprint.
+    policy: PolicyFingerprint,
+}
+
+/// What was checked, or every problem found and what was invalid: `configuration` or `policy`.
+type Outcome = Result<Checked, (Invalid, &'static str)>;
+
+/// Runs `validate` or `policy validate` and writes its report.
+pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitStatus {
     let base = current_directory();
-    let outcome = match &args.site {
+    let site = match &args.site {
         Some(repository) => {
             let repository = base.join(repository);
-            load_site(&TomlFiles, metrics, &repository).map(|(_, fingerprint)| {
-                (vec![repository.join(SITE_CONFIGURATION_FILE)], fingerprint)
-            })
+            match check {
+                Check::All => {
+                    load_site(&TomlFiles, metrics, &repository).map(|(_, fingerprint)| {
+                        let files = vec![repository.join(SITE_CONFIGURATION_FILE)];
+                        (files, Some(fingerprint), repository)
+                    })
+                }
+                Check::Policy => Ok((Vec::new(), None, repository)),
+            }
         }
         None => match settings_location(args.instance.settings.as_deref(), &base) {
             Ok(location) => load(
@@ -34,10 +62,30 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics) -> ExitStatus {
                 &location,
                 &overrides(&args.instance, base),
             )
-            .map(|loaded| (loaded.files, loaded.fingerprint)),
+            .map(|loaded| {
+                let repository = loaded.settings.site_directory().repository();
+                let fingerprint = (check == Check::All).then_some(loaded.fingerprint);
+                let files = if check == Check::All {
+                    loaded.files
+                } else {
+                    Vec::new()
+                };
+                (files, fingerprint, repository)
+            }),
             Err(error) => return crate::fail(&error, ExitStatus::Usage),
         },
     };
+    let outcome: Outcome = site.map_err(|invalid| (invalid, "configuration")).and_then(
+        |(files, configuration, repository)| {
+            load_policy(&TomlFiles, &CedarEngine, metrics, &repository)
+                .map(|policy| Checked {
+                    files: files.into_iter().chain(policy.files).collect(),
+                    configuration,
+                    policy: policy.fingerprint,
+                })
+                .map_err(|invalid| (invalid, "policy"))
+        },
+    );
     let status = if outcome.is_ok() {
         ExitStatus::Success
     } else {
@@ -55,15 +103,21 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics) -> ExitStatus {
 /// Writes the human report: the result on standard output, or the problems on standard error.
 fn human(outcome: &Outcome) {
     match outcome {
-        Ok((files, fingerprint)) => {
+        Ok(checked) => {
             let mut text = String::new();
-            for file in files {
+            for file in &checked.files {
                 let _ = writeln!(text, "checked {}", file.display());
             }
-            let _ = write!(text, "configuration is valid\nfingerprint {fingerprint}\n");
+            match checked.configuration {
+                Some(fingerprint) => {
+                    let _ = write!(text, "configuration is valid\nfingerprint {fingerprint}\n");
+                }
+                None => text.push_str("policy is valid\n"),
+            }
+            let _ = writeln!(text, "policy fingerprint {}", checked.policy);
             let _ = io::stdout().write_all(text.as_bytes());
         }
-        Err(invalid) => {
+        Err((invalid, subject)) => {
             let mut text = String::new();
             for (file, problems) in &invalid.files {
                 for problem in problems.iter() {
@@ -78,7 +132,7 @@ fn human(outcome: &Outcome) {
                     );
                 }
             }
-            text.push_str(&report::render(invalid));
+            let _ = writeln!(text, "error: {}", invalid.summary(subject));
             let _ = io::stderr().write_all(text.as_bytes());
         }
     }
@@ -99,14 +153,18 @@ fn problem_lines(problem: &Problem) -> String {
     text
 }
 
-/// The JSON report, format 1.
+/// The JSON report, format 1. `fingerprint` is the configuration's for `validate` and the
+/// policy's for `policy validate`.
 fn json(outcome: &Outcome) -> serde_json::Value {
     match outcome {
-        Ok((files, fingerprint)) => serde_json::json!({
+        Ok(checked) => serde_json::json!({
             "format": 1,
             "valid": true,
-            "fingerprint": fingerprint.to_string(),
-            "files": files
+            "fingerprint": checked
+                .configuration
+                .map_or_else(|| checked.policy.to_string(), |f| f.to_string()),
+            "policy_fingerprint": checked.policy.to_string(),
+            "files": checked.files
                 .iter()
                 .map(|file| serde_json::json!({
                     "path": file.display().to_string(),
@@ -115,10 +173,11 @@ fn json(outcome: &Outcome) -> serde_json::Value {
                 }))
                 .collect::<Vec<_>>(),
         }),
-        Err(invalid) => serde_json::json!({
+        Err((invalid, _)) => serde_json::json!({
             "format": 1,
             "valid": false,
             "fingerprint": null,
+            "policy_fingerprint": null,
             "files": invalid
                 .files
                 .iter()

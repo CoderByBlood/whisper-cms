@@ -6,4 +6,4 @@ allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
 
 # Project names that are not code identifiers.
-doc-valid-idents = ["WhisperCMS", ".."]
+doc-valid-idents = ["WhisperCMS", "WordPress", ".."]

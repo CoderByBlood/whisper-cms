@@ -5,8 +5,13 @@
 
 mod configuration_files;
 mod metrics;
+mod policy_engine;
 mod repository_initializer;
 
-pub use configuration_files::{FakeConfigurationFiles, Step, settings_document, site_document};
+pub use configuration_files::{
+    FakeConfigurationFiles, Step, identities_document, roles_document, settings_document,
+    site_document,
+};
 pub use metrics::{FakeMetrics, Recorded};
+pub use policy_engine::FakePolicyEngine;
 pub use repository_initializer::FakeRepositoryInitializer;

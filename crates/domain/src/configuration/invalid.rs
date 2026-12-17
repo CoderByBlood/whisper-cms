@@ -3,8 +3,9 @@
 use std::fmt;
 
 use super::EnvironmentName;
+use crate::policy::{Action, IdentityId, IdentityKind, RoleName, SystemIdentity};
 
-/// The rule a configuration value broke. Messages complete the sentence "the value …" and never
+/// The rule a configuration or policy value broke. Messages complete the sentence "the value …" and never
 /// contain the rejected value.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum InvalidValue {
@@ -80,6 +81,103 @@ pub enum InvalidValue {
         /// The newest version this release reads.
         newest: u32,
     },
+    /// Not an identity identifier.
+    #[error("must be `admin:<name>`, `system:<name>`, or `extension:<publisher>/<name>`")]
+    NotAnIdentity,
+    /// Not an action in the catalogue.
+    #[error("is not an action in the catalogue")]
+    UnknownAction,
+    /// Not one of the system identities.
+    #[error("is not a system identity; system identities are {}", SystemNames)]
+    UnknownSystemIdentity,
+    /// A role that is not defined.
+    #[error("names role `{role}`, which is not defined")]
+    UnknownRole {
+        /// The role named.
+        role: RoleName,
+    },
+    /// A role defined more than once.
+    #[error("defines role `{role}` more than once")]
+    DuplicateRole {
+        /// The role.
+        role: RoleName,
+    },
+    /// An identity defined more than once.
+    #[error("defines identity `{identity}` more than once")]
+    DuplicateIdentity {
+        /// The identity.
+        identity: IdentityId,
+    },
+    /// Roles that include each other.
+    #[error("makes roles include each other: {}", Cycle(roles))]
+    RoleCycle {
+        /// The roles of the cycle, in include order, starting with the first in name order.
+        roles: Vec<RoleName>,
+    },
+    /// A role given to a kind of identity that may never be allowed one of its actions.
+    #[error(
+        "gives role `{role}`, which grants `{action}`, to {kind} identities; only {} identities \
+         may ever be allowed `{action}`",
+        Kinds(action.allowed_kinds())
+    )]
+    ForbiddenGrant {
+        /// The role given.
+        role: RoleName,
+        /// The action it grants, directly or through an included role.
+        action: Action,
+        /// The kind of identity it is given to.
+        kind: IdentityKind,
+    },
+    /// A condition on an action that acts on the whole site.
+    #[error(
+        "limits a site action with `own`, `kinds`, or `statuses`, which apply only to item \
+         actions"
+    )]
+    ConditionOnSiteAction,
+    /// No enabled admin may change policy.
+    #[error(
+        "leaves no enabled admin identity whose roles grant `policy.change`, so no one could \
+         ever change policy again"
+    )]
+    NoAdministrator,
+}
+
+/// Formats the system identities as `` `server` ``.
+struct SystemNames;
+
+impl fmt::Display for SystemNames {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names: Vec<String> = SystemIdentity::ALL
+            .iter()
+            .map(|s| format!("`{s}`"))
+            .collect();
+        f.write_str(&names.join(", "))
+    }
+}
+
+/// Formats a cycle of roles as `a → b → a`.
+struct Cycle<'a>(&'a [RoleName]);
+
+impl fmt::Display for Cycle<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names: Vec<&str> = self
+            .0
+            .iter()
+            .chain(self.0.first())
+            .map(RoleName::as_str)
+            .collect();
+        f.write_str(&names.join(" → "))
+    }
+}
+
+/// Formats identity kinds as `admin` or `admin and system`.
+struct Kinds(&'static [IdentityKind]);
+
+impl fmt::Display for Kinds {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names: Vec<&str> = self.0.iter().map(|k| k.as_str()).collect();
+        f.write_str(&names.join(" and "))
+    }
 }
 
 /// Formats a list of schemes as `` `a` or `b` ``.

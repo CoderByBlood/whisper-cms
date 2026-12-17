@@ -225,7 +225,10 @@ fn help_for(error: &InvalidValue, time_zone: Option<&str>) -> Option<String> {
 }
 
 /// The candidate most like `name`, if it is similar enough.
-fn suggestion<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+pub(crate) fn suggestion<'a>(
+    name: &str,
+    candidates: impl Iterator<Item = &'a str>,
+) -> Option<&'a str> {
     candidates
         .map(|candidate| (strsim::jaro_winkler(name, candidate), candidate))
         .filter(|(score, _)| *score >= SUGGESTION_THRESHOLD)

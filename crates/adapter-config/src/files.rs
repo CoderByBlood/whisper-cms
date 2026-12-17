@@ -7,10 +7,12 @@ use std::path::{Path, PathBuf};
 use application::configuration::{
     ConfigurationFiles, Links, Prepared, ReadError, SourceFile, WriteError, WriteErrorKind,
 };
+use application::policy::Identities;
 use domain::configuration::{InstanceSettings, SiteConfiguration};
+use domain::policy::Role;
 
 use crate::parse::{Lines, parse};
-use crate::render::{render_settings, render_site_configuration};
+use crate::render::{render_identities, render_roles, render_settings, render_site_configuration};
 
 /// The largest configuration file read, in bytes: 1 MiB.
 pub const MAX_FILE_SIZE: u64 = 1024 * 1024;
@@ -28,17 +30,32 @@ pub struct TomlFiles;
 
 impl ConfigurationFiles for TomlFiles {
     fn read(&self, path: &Path, links: Links) -> Result<SourceFile, ReadError> {
-        let metadata = fs::symlink_metadata(path).map_err(|e| read_error(&e))?;
-        if links == Links::Refused && metadata.file_type().is_symlink() {
-            return Err(ReadError::IsLink);
-        }
-        let bytes = fs::File::open(path)
-            .and_then(read_limited)
-            .map_err(|e| read_error(&e))?;
-        decode(&bytes).map(|root| SourceFile {
-            path: path.to_path_buf(),
-            root,
+        let bytes = read_bytes(path, links)?;
+        text(&bytes).and_then(|text| {
+            parse(text)
+                .map_err(ReadError::Syntax)
+                .map(|root| SourceFile {
+                    path: path.to_path_buf(),
+                    root,
+                })
         })
+    }
+
+    fn read_text(&self, path: &Path, links: Links) -> Result<String, ReadError> {
+        let bytes = read_bytes(path, links)?;
+        text(&bytes).map(str::to_owned)
+    }
+
+    fn list(&self, directory: &Path) -> Result<Vec<PathBuf>, ReadError> {
+        let mut paths = fs::read_dir(directory)
+            .and_then(|entries| {
+                entries
+                    .map(|entry| entry.map(|entry| entry.path()))
+                    .collect::<io::Result<Vec<_>>>()
+            })
+            .map_err(|e| read_error(&e))?;
+        paths.sort();
+        Ok(paths)
     }
 
     fn exists(&self, path: &Path) -> bool {
@@ -75,10 +92,15 @@ impl ConfigurationFiles for TomlFiles {
     }
 
     fn write_settings(&self, path: &Path, settings: &InstanceSettings) -> Result<(), WriteError> {
-        path.parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| write_new(path, &render_settings(settings)))
-            .map_err(|e| write_error(path, &e))
+        write_with_parent(path, &render_settings(settings))
+    }
+
+    fn write_roles(&self, path: &Path, roles: &[Role]) -> Result<(), WriteError> {
+        write_with_parent(path, &render_roles(roles))
+    }
+
+    fn write_identities(&self, path: &Path, identities: &Identities) -> Result<(), WriteError> {
+        write_with_parent(path, &render_identities(identities))
     }
 
     fn remove_file(&self, path: &Path) -> Result<(), WriteError> {
@@ -90,6 +112,25 @@ impl ConfigurationFiles for TomlFiles {
     }
 }
 
+/// Writes `text` to a new file at `path`, creating missing parent directories.
+fn write_with_parent(path: &Path, text: &str) -> Result<(), WriteError> {
+    path.parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| write_new(path, text))
+        .map_err(|e| write_error(path, &e))
+}
+
+/// The bytes of the file at `path`, refusing a link when `links` is [`Links::Refused`].
+fn read_bytes(path: &Path, links: Links) -> Result<Vec<u8>, ReadError> {
+    let metadata = fs::symlink_metadata(path).map_err(|e| read_error(&e))?;
+    if links == Links::Refused && metadata.file_type().is_symlink() {
+        return Err(ReadError::IsLink);
+    }
+    fs::File::open(path)
+        .and_then(read_limited)
+        .map_err(|e| read_error(&e))
+}
+
 /// Reads at most one byte more than [`MAX_FILE_SIZE`], enough to tell that a file is too large.
 fn read_limited(file: fs::File) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
@@ -98,8 +139,8 @@ fn read_limited(file: fs::File) -> io::Result<Vec<u8>> {
         .map(|_| bytes)
 }
 
-/// Checks the size, byte-order mark, and encoding of `bytes`, then parses them.
-fn decode(bytes: &[u8]) -> Result<application::configuration::Node, ReadError> {
+/// Checks the size, byte-order mark, and encoding of `bytes`, and gives them as text.
+fn text(bytes: &[u8]) -> Result<&str, ReadError> {
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_FILE_SIZE {
         return Err(ReadError::TooLarge {
             limit: MAX_FILE_SIZE,
@@ -108,14 +149,13 @@ fn decode(bytes: &[u8]) -> Result<application::configuration::Node, ReadError> {
     if bytes.starts_with(BYTE_ORDER_MARK) {
         return Err(ReadError::ByteOrderMark);
     }
-    let text = std::str::from_utf8(bytes).map_err(|e| {
+    std::str::from_utf8(bytes).map_err(|e| {
         let valid = bytes.get(..e.valid_up_to()).unwrap_or_default();
         let prefix = String::from_utf8_lossy(valid);
         ReadError::NotUtf8 {
             position: Lines::new(&prefix).position(prefix.len()),
         }
-    })?;
-    parse(text).map_err(ReadError::Syntax)
+    })
 }
 
 /// Writes `text` to a new file at `path`, through a temporary file beside it.

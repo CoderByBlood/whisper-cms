@@ -57,6 +57,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Model-Free Request Path:** Model interaction is the slowest and least predictable work in the system, so it is kept out of the request/response cycle entirely.
 - **Local Reasoning:** Functions and abstractions are small, explicit, and testable in isolation.
 - **Benchmark Verification:** Profiling and load tests confirm near-zero abstraction tax before merges.
+- **Policy Evaluation:** Policy is compiled once when it is loaded, and the policies that could apply are prepared per role set and per action, so a decision evaluates only those. A decision takes a few microseconds; it is measured against SC-003 of feature 05 and, from feature 10, by the benchmarks.
 
 ## 8.4 Configuration and Environment
 **Summary:** Configuration is explicit, versioned, and human-readable.
@@ -184,9 +185,15 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 | **System Identity** | Internal processes (server, CLI) using local credentials. |
 | **Admin Identity** | Admin client users on desktop or mobile, authenticated via local OS or device credentials or Git credentials. Their commits are signed, and policy defines which signers may change which paths. |
 | **Extension Identity** | Capability-scoped, non-persistent identities within sandbox. Agents act under the identity of their extension. Packages are signed by their publisher. |
+
+Identities are written `admin:<name>`, `system:<name>`, and `extension:<publisher>/<name>`. Admins have a display name, shown to people only and never recorded with a decision.
 | **Pseudonymous Visitor Identifier** | Not an identity that can act: an identifier that stands in for a visitor in Git, resolvable only through the operational store. |
 
 - **Authorization Engine:** The policy engine evaluates policies for every sensitive operation, including model access.
+- **Action Catalogue:** Every privileged action has a name (`content.publish`), a scope (the site or one item), and the identity kinds that may ever be allowed it: extensions only `proposal.submit`, system identities only `proposal.record` and `proposal.apply`, and everything else only admins. Later features add actions to the catalogue.
+- **Roles and Policy:** Policy is versioned in `policy/` in the site repository. Roles grant actions, optionally only on owned items and on some kinds and statuses, and may include other roles; nothing is allowed unless a grant allows it. Roles are TOML, translated to Cedar; Cedar files add what roles cannot express, and a `forbid` always wins (AD-046). Default roles match WordPress's Administrator, Editor, Author, and Contributor.
+- **Invariants:** Whatever the policy says, unknown and disabled identities are denied everything, no identity is allowed an action outside its kind's set, and a valid policy always lets an enabled admin change policy.
+- **Decisions:** Each decision names the identity, the action, the outcome and reason, the deciding rule, and the policy fingerprint, which comments, formatting, and order never change. The reference is [docs/policy.md](../policy.md).
 - **Attribution:** Every commit and every model interaction is attributable to an identity, and every change-proposal decision to the policy or person that made it.
 
 ## 8.10 Observability, Logging, and Telemetry

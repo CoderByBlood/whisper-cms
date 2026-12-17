@@ -44,10 +44,14 @@ pub struct Cli {
 /// The commands. Each later feature adds variants without changing the existing ones.
 #[derive(Subcommand)]
 pub enum Command {
-    /// Checks the local instance settings and the site configuration, and reports every problem.
+    /// Checks the local instance settings, the site configuration, and the policy, and reports
+    /// every problem.
     Validate(ValidateArgs),
+    /// Works with the site's identities, roles, and policies.
+    #[command(subcommand)]
+    Policy(PolicyCommand),
     /// Creates a new site: its directory, an empty Git repository, a starter site configuration,
-    /// and the local instance settings.
+    /// the default roles with one administrator, and the local instance settings.
     Init(InitArgs),
     /// Exercises diagnostics, metrics, and error reporting; for testing.
     #[command(hide = true)]
@@ -59,10 +63,18 @@ impl Command {
     pub const fn name(&self) -> &'static str {
         match self {
             Self::Validate(_) => "validate",
+            Self::Policy(PolicyCommand::Validate(_)) => "policy-validate",
             Self::Init(_) => "init",
             Self::SelfTest(_) => "self-test",
         }
     }
+}
+
+/// The `policy` commands.
+#[derive(Subcommand)]
+pub enum PolicyCommand {
+    /// Checks only the policy files of the site, and reports every problem.
+    Validate(ValidateArgs),
 }
 
 /// Options of `self-test`.
@@ -113,8 +125,7 @@ pub struct ValidateArgs {
     #[command(flatten)]
     pub instance: InstanceArgs,
 
-    /// Check only the site configuration of this repository, without any local settings, as a
-    /// site's own CI does.
+    /// Check only this repository, without any local settings, as a site's own CI does.
     #[arg(
         long,
         value_name = "REPOSITORY",
@@ -147,6 +158,15 @@ pub struct InitArgs {
     /// platform's location].
     #[arg(long, value_name = "FILE")]
     pub settings: Option<PathBuf>,
+
+    /// The first administrator's name, giving the identity `admin:<NAME>`: lowercase letters,
+    /// digits, `-`, `_`, and `.`.
+    #[arg(long, value_name = "NAME")]
+    pub admin: String,
+
+    /// The administrator's name as shown to people [default: the value of --admin].
+    #[arg(long, value_name = "TEXT")]
+    pub admin_name: Option<String>,
 
     /// The site's title [default: the directory's name].
     #[arg(long, value_name = "TEXT")]

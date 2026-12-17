@@ -41,7 +41,8 @@ command, so local and CI results agree. The `xtask` crate implements it
 - `mobile` builds the library of each crate in `admin-client-crates` (`[workspace.metadata.xtask]`
   in the root `Cargo.toml`, currently `domain`, `application`, and `adapter-config`) for every target pinned in
   `rust-toolchain.toml`. Libraries are not linked, so no Android or Apple SDK is needed and it
-  runs on every desktop platform.
+  runs on every desktop platform. `adapter-policy` is not in the list yet: whether `cedar-policy`
+  builds for every mobile target is checked by feature 41, which adds it (TD-15).
 - `miri` runs the tests of each crate with an `[[unsafe]]` allowlist entry under Miri on the
   pinned nightly; it is not applicable while there are none.
 - `source-rules` also requires every `uses:` in `.github/workflows/*.yml` and
@@ -147,7 +148,8 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   async-runtime, framework, storage-engine, Git, WebAssembly-runtime, or telemetry-backend crate,
   and names the path. The list is `crates/xtask/banned-core-crates.toml`; its
   `telemetry-backend` category holds `tracing-subscriber`, `opentelemetry_sdk`,
-  `opentelemetry-otlp`, and `tracing-opentelemetry`, which only `adapter-telemetry` uses.
+  `opentelemetry-otlp`, and `tracing-opentelemetry`, which only `adapter-telemetry` uses; its
+  `policy-engine` category holds `cedar-policy`, which only `adapter-policy` uses.
 - **Telemetry and errors:** `tracing` (the instrumentation facade) and `thiserror` (typed errors)
   may be used by any crate except that `domain` stays free of `tracing`. The OpenTelemetry crates
   are pinned to one minor release together, with OTLP over HTTP through a blocking `reqwest`
@@ -159,6 +161,10 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   `adapter-config` parses TOML (`toml`), and only `adapter-git` uses Git (`gix`, default features
   off, with `sha1`), so the file format and the Git library stay replaceable. The rules for the
   files themselves are in [configuration.md](configuration.md).
+- **Policy:** only `adapter-policy` uses Cedar (`cedar-policy`, default features off, so its
+  extension functions and partial evaluation are out; `miette` reads the positions of its
+  errors), so the policy engine stays replaceable behind the `PolicyEngine` port. The policy files
+  and how Cedar evaluates them are in [policy.md](policy.md).
 - **Advisory ignores:** each `ignore` entry in `deny.toml` gives a reason that ends with its expiry
   date; reviewers reject an entry without one.
 

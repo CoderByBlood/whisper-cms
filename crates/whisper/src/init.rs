@@ -8,10 +8,12 @@ use std::path::Path;
 use adapter_config::TomlFiles;
 use adapter_git::GixRepositories;
 use application::configuration::{CreatedSite, NewSite, Origin, init, starter_title};
+use application::policy::Identities;
 use domain::configuration::{
     BaseAddress, BranchName, EnvironmentName, Environments, InvalidValue, RepositorySource,
     SiteConfiguration, SiteDirectory, SiteTitle, TimeZoneName,
 };
+use domain::policy::{DisplayName, IdentityId, IdentityName};
 
 use crate::cli::InitArgs;
 use crate::instance::{current_directory, settings_location};
@@ -44,8 +46,15 @@ pub fn run(args: &InitArgs) -> ExitStatus {
     };
     match init(&TomlFiles, &GixRepositories, &request) {
         Ok(created) => {
-            let _ = io::stdout()
-                .write_all(output(&created, location.origin == Origin::Default).as_bytes());
+            let administrator = request
+                .identities
+                .admins
+                .first()
+                .map_or_else(String::new, |admin| {
+                    IdentityId::Admin(admin.name().clone()).to_string()
+                });
+            let default = location.origin == Origin::Default;
+            let _ = io::stdout().write_all(output(&created, &administrator, default).as_bytes());
             ExitStatus::Success
         }
         Err(error) => crate::fail(&error, ExitStatus::CannotCreate),
@@ -65,6 +74,9 @@ fn request(args: &InitArgs, base: &Path, settings: &Path) -> Result<NewSite, Inv
     };
     let base_address = BaseAddress::parse(&args.base_address).map_err(refused("--base-address"))?;
     let time_zone = TimeZoneName::parse(&args.time_zone).map_err(refused("--time-zone"))?;
+    let admin = IdentityName::new(args.admin.as_str()).map_err(refused("--admin"))?;
+    let display = DisplayName::new(args.admin_name.as_deref().unwrap_or(&args.admin))
+        .map_err(refused("--admin-name"))?;
     let repository = args
         .repository
         .as_deref()
@@ -78,6 +90,7 @@ fn request(args: &InitArgs, base: &Path, settings: &Path) -> Result<NewSite, Inv
             site: SiteConfiguration::new(title, None, base_address, time_zone, environments),
             settings_path: settings.to_path_buf(),
             repository,
+            identities: Identities::starter(admin, display),
         })
         .map_err(refused("<DIRECTORY>"))
 }
@@ -90,7 +103,7 @@ fn starter_environments() -> Result<Environments, InvalidValue> {
 }
 
 /// What was created, then the next steps.
-fn output(created: &CreatedSite, default_settings: bool) -> String {
+fn output(created: &CreatedSite, administrator: &str, default_settings: bool) -> String {
     let directory = created.site_directory.path().display();
     let repository = created.repository.display();
     let mut text = String::new();
@@ -109,6 +122,11 @@ fn output(created: &CreatedSite, default_settings: bool) -> String {
         "created site configuration {}",
         created.site_configuration.display()
     );
+    let _ = writeln!(
+        text,
+        "created policy {} (administrator {administrator})",
+        created.policy.display()
+    );
     let _ = writeln!(text, "created settings {}", created.settings.display());
     let validate = if default_settings {
         "whisper validate".to_owned()
@@ -117,10 +135,11 @@ fn output(created: &CreatedSite, default_settings: bool) -> String {
     };
     let _ = write!(
         text,
-        "\nnext steps:\n  1. review {}\n  2. make the first signed commit:\n       git -C \
-         {repository} add site.toml\n       git -C {repository} commit -S -m \"Create site\"\n  \
-         3. {validate}\n",
-        created.site_configuration.display()
+        "\nnext steps:\n  1. review {} and {}\n  2. make the first signed commit:\n       git -C \
+         {repository} add site.toml policy\n       git -C {repository} commit -S -m \"Create \
+         site\"\n  3. {validate}\n",
+        created.site_configuration.display(),
+        created.policy.display()
     );
     text
 }

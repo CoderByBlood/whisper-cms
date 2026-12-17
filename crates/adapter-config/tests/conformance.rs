@@ -118,3 +118,74 @@ fn any_other_failure_is_an_input_or_output_error_with_its_reason() {
     );
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
 }
+
+/// Makes a link at `link` to `target`, or returns `false` where links cannot be made, as on
+/// Windows without the privilege.
+fn link(target: &std::path::Path, link: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    let made = std::os::windows::fs::symlink_file(target, link);
+    made.is_ok()
+}
+
+#[test]
+fn toml_files_pass_the_listing_suite() {
+    let dir = tempfile::tempdir().unwrap();
+    let policy = dir.path().join("policy");
+    fs::create_dir(&policy).unwrap();
+    let texts = [policy.join("roles.toml"), policy.join("extra.cedar")];
+    for path in &texts {
+        fs::write(path, "text = \"é\"\n").unwrap();
+    }
+    let linked = policy.join("linked.toml");
+    let linked = link(&texts[0], &linked).then_some(linked);
+    let entries: Vec<(&std::path::Path, &str)> = texts
+        .iter()
+        .map(|path| (path.as_path(), "text = \"é\"\n"))
+        .collect();
+    assert_eq!(
+        configuration_files::check_listing(
+            &TomlFiles,
+            &policy,
+            &entries,
+            linked.as_deref(),
+            &dir.path().join("missing"),
+        ),
+        Ok(())
+    );
+}
+
+#[test]
+fn toml_files_pass_the_policy_writes_suite() {
+    use application::policy::{Identities, default_roles};
+    use domain::policy::{DisplayName, IdentityName, PolicySet};
+    let dir = tempfile::tempdir().unwrap();
+    let identities = Identities::starter(
+        IdentityName::new("ana").unwrap(),
+        DisplayName::new("Ana Lima").unwrap(),
+    );
+    let set = PolicySet::new(
+        default_roles(),
+        identities.admins,
+        identities.systems,
+        identities.extensions,
+    )
+    .unwrap();
+    assert_eq!(
+        configuration_files::check_policy_writes(&TomlFiles, dir.path(), &set),
+        Ok(())
+    );
+}
+
+#[test]
+fn reading_text_checks_the_encoding() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bad.cedar");
+    fs::write(&path, b"\xEF\xBB\xBFpermit").unwrap();
+    assert_eq!(
+        TomlFiles.read_text(&path, application::configuration::Links::Refused),
+        Err(application::configuration::ReadError::ByteOrderMark)
+    );
+    assert!(TomlFiles.list(&path).is_err());
+}

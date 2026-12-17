@@ -3,7 +3,9 @@
 use std::fmt::Write as _;
 
 use application::configuration::{Field, SETTINGS_SCHEMA, SITE_SCHEMA};
+use application::policy::Identities;
 use domain::configuration::{InstanceSettings, RepositorySource, SiteConfiguration};
+use domain::policy::{ExtensionSelector, Grant, POLICY_SCHEMA, Role, RoleName};
 
 /// The starter site configuration for `site`: every setting with a comment saying what it is,
 /// and commented-out examples of a description and a second environment.
@@ -98,4 +100,127 @@ fn comment(text: &mut String, schema: &[Field], name: &str) {
 /// `value` as a TOML basic string.
 fn quote(value: &str) -> String {
     toml::Value::String(value.to_owned()).to_string()
+}
+
+/// A policy file of `kind = "roles"` defining `roles`, each with its description as a comment.
+#[must_use]
+pub fn render_roles(roles: &[Role]) -> String {
+    let mut text = format!(
+        "# WhisperCMS roles. A role allows actions, and may include the grants of other roles.\n\
+         # Only what a role grants is allowed. Reference: docs/policy.md\n\
+         schema = {POLICY_SCHEMA}\nkind = \"roles\"\n"
+    );
+    for role in roles {
+        let comment = role
+            .description()
+            .map_or_else(String::new, |d| format!("# {}\n", d.as_str()));
+        let _ = write!(text, "\n{comment}[roles.{}]\n", key(role.name().as_str()));
+        if let Some(description) = role.description() {
+            let _ = writeln!(text, "description = {}", quote(description.as_str()));
+        }
+        let _ = writeln!(
+            text,
+            "includes = {}",
+            list(role.includes().iter().map(RoleName::as_str))
+        );
+        text.push_str("grants = [\n");
+        for grant in role.grants() {
+            let _ = writeln!(text, "  {},", grant_table(grant));
+        }
+        text.push_str("]\n");
+    }
+    text
+}
+
+/// A policy file of `kind = "identities"` holding `identities`.
+#[must_use]
+pub fn render_identities(identities: &Identities) -> String {
+    let mut text = format!(
+        "# WhisperCMS identities and the roles they hold. Every privileged action is attributed\n\
+         # to one of them. Reference: docs/policy.md\n\
+         schema = {POLICY_SCHEMA}\nkind = \"identities\"\n\n\
+         # Admins: the people who administer and write the site. `disabled = true` denies an\n\
+         # admin everything.\n"
+    );
+    for admin in &identities.admins {
+        let _ = write!(
+            text,
+            "[admins.{}]\nname = {}\nroles = {}\n",
+            key(admin.name().as_str()),
+            quote(admin.display().as_str()),
+            list(admin.roles().iter().map(RoleName::as_str))
+        );
+        if admin.disabled() {
+            text.push_str("disabled = true\n");
+        }
+        text.push('\n');
+    }
+    text.push_str("# System identities: parts of WhisperCMS itself.\n");
+    for (system, roles) in &identities.systems {
+        let _ = write!(
+            text,
+            "[systems.{}]\nroles = {}\n\n",
+            key(system.as_str()),
+            list(roles.iter().map(RoleName::as_str))
+        );
+    }
+    text.push_str(
+        "# Extensions, by `publisher/name`, or \"*\" for every extension. Extensions may only ever\n\
+         # submit change proposals.\n",
+    );
+    for (selector, roles) in &identities.extensions {
+        let name = match selector {
+            ExtensionSelector::All => "*".to_owned(),
+            ExtensionSelector::One(id) => id.to_string(),
+        };
+        let _ = write!(
+            text,
+            "[extensions.{}]\nroles = {}\n\n",
+            key(&name),
+            list(roles.iter().map(RoleName::as_str))
+        );
+    }
+    text.truncate(text.trim_end().len());
+    text.push('\n');
+    text
+}
+
+/// `grant` as an inline table, with only the limits it has.
+fn grant_table(grant: &Grant) -> String {
+    let condition = grant.condition();
+    let mut fields = vec![format!("action = {}", quote(grant.action().as_str()))];
+    if condition.own {
+        fields.push("own = true".to_owned());
+    }
+    if !condition.kinds.is_empty() {
+        fields.push(format!(
+            "kinds = {}",
+            list(condition.kinds.iter().map(|k| k.as_str()))
+        ));
+    }
+    if !condition.statuses.is_empty() {
+        fields.push(format!(
+            "statuses = {}",
+            list(condition.statuses.iter().map(|s| s.as_str()))
+        ));
+    }
+    format!("{{ {} }}", fields.join(", "))
+}
+
+/// `values` as a TOML array of strings.
+fn list<'a>(values: impl Iterator<Item = &'a str>) -> String {
+    let quoted: Vec<String> = values.map(quote).collect();
+    format!("[{}]", quoted.join(", "))
+}
+
+/// `name` as a TOML key: bare when it may be, else quoted.
+fn key(name: &str) -> String {
+    if name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        name.to_owned()
+    } else {
+        quote(name)
+    }
 }

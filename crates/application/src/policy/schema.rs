@@ -1,0 +1,143 @@
+//! The schemas of the policy files, as data (data-model.md "Policy files"). The reference tables
+//! in docs/policy.md list the same fields, which a test checks. `<name>` and `<id>` stand for keys
+//! the owner chooses; `[]` for each entry of an array.
+
+use crate::configuration::{Field, FieldKind};
+
+/// Settings every policy file has.
+pub const COMMON_SCHEMA: &[Field] = &[
+    Field {
+        name: "schema",
+        kind: FieldKind::Integer,
+        required: true,
+        default: None,
+        summary: "The schema version of this file.",
+    },
+    Field {
+        name: "kind",
+        kind: FieldKind::String,
+        required: true,
+        default: None,
+        summary: "What the file defines: `roles` or `identities`.",
+    },
+];
+
+/// A file of `kind = "roles"`.
+pub const ROLES_SCHEMA: &[Field] = &[
+    Field {
+        name: "roles.<name>",
+        kind: FieldKind::Table,
+        required: true,
+        default: None,
+        summary: "A role; the file must define at least one.",
+    },
+    Field {
+        name: "roles.<name>.description",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "What the role is for.",
+    },
+    Field {
+        name: "roles.<name>.includes",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: Some("[]"),
+        summary: "Roles whose grants this role also has.",
+    },
+    Field {
+        name: "roles.<name>.grants",
+        kind: FieldKind::TableArray,
+        required: false,
+        default: Some("[]"),
+        summary: "The actions the role allows.",
+    },
+    Field {
+        name: "roles.<name>.grants[].action",
+        kind: FieldKind::String,
+        required: true,
+        default: None,
+        summary: "The action allowed, from the action catalogue.",
+    },
+    Field {
+        name: "roles.<name>.grants[].own",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("false"),
+        summary: "Only items the acting identity owns; item actions only.",
+    },
+    Field {
+        name: "roles.<name>.grants[].kinds",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: Some("any"),
+        summary: "Only items of these kinds; item actions only.",
+    },
+    Field {
+        name: "roles.<name>.grants[].statuses",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: Some("any"),
+        summary: "Only items in these statuses; item actions only.",
+    },
+];
+
+/// A file of `kind = "identities"`.
+pub const IDENTITIES_SCHEMA: &[Field] = &[
+    Field {
+        name: "admins.<name>",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "An admin identity, `admin:<name>`.",
+    },
+    Field {
+        name: "admins.<name>.name",
+        kind: FieldKind::String,
+        required: true,
+        default: None,
+        summary: "The admin's name as shown to people.",
+    },
+    Field {
+        name: "admins.<name>.roles",
+        kind: FieldKind::StringArray,
+        required: true,
+        default: None,
+        summary: "The roles the admin holds.",
+    },
+    Field {
+        name: "admins.<name>.disabled",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("false"),
+        summary: "Whether the admin is denied everything.",
+    },
+    Field {
+        name: "systems.<name>",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "A system identity, `system:<name>`; `server` is the only one.",
+    },
+    Field {
+        name: "systems.<name>.roles",
+        kind: FieldKind::StringArray,
+        required: true,
+        default: None,
+        summary: "The roles the system identity holds.",
+    },
+    Field {
+        name: "extensions.<id>",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "An extension, `publisher/name`, or `\"*\"` for every extension.",
+    },
+    Field {
+        name: "extensions.<id>.roles",
+        kind: FieldKind::StringArray,
+        required: true,
+        default: None,
+        summary: "The roles the extension holds.",
+    },
+];

@@ -45,6 +45,7 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
    - Parse and validate `site.toml` from the site repository against its schema. It is loaded once; the running instance never changes it.
    - Report every problem with its file, line, and column, and exit with status 78 before any other work if the configuration is missing or invalid.
    - Compute the configuration fingerprint, a hash of the values that does not depend on formatting, so instances of one site can show they run the same configuration.
+   - Load the policy in `policy/` the same way: validate the TOML and Cedar files, compile them once, and compute the policy fingerprint. Invalid policy also exits with status 78 before any other work. The rules are in [docs/policy.md](../policy.md).
 
 4. **Content Ingestion**
    - Scan content directories.
@@ -293,7 +294,7 @@ A running server pulls new commits and verifies their signers as in step 2 befor
 | Layer | Enforcement Mechanism |
 | ----- | --------------------- |
 | **Ingress** | Ingress controller validates request safety (CORS, method, headers). |
-| **Core Execution** | Policy engine evaluates authorization policies before sensitive actions and decides every change proposal; uncovered change proposals require human approval. |
+| **Core Execution** | Policy engine evaluates authorization policies before sensitive actions and decides every change proposal; uncovered change proposals require human approval. Unknown and disabled identities, and actions outside an identity kind's allowed set, are denied before the engine is asked. Each decision names the identity, the action, the deciding rule, and the policy fingerprint. |
 | **Extension Host** | Package signatures verified on install and every load; WebAssembly sandbox enforces isolation; capability-based access to host interfaces. |
 | **Model Access** | Model gateway is the only route to a model; denied on the request path; subject to capability, policy, and usage limits. |
 | **Persistence** | Git cryptographically secures commits; a server serves a commit only after verifying its signature and that its signer is authorized for the paths it changes, so direct pushes cannot bypass roles. Visitor personal data stays out of Git. |

@@ -6,6 +6,7 @@
 
 pub mod configuration_files;
 pub mod metrics;
+pub mod policy_engine;
 pub mod repository_initializer;
 
 /// `Ok` when every check holds, else a message naming the port and each check that failed.

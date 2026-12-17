@@ -127,6 +127,8 @@ for durations and sizes), or a `Gauge` (a current value).
 | ------ | ---- | ---- | ------ | ------- |
 | `whisper.command.duration` | histogram | `s` | `command`, `outcome` | Wall time of one `whisper` command; `outcome` is `success` or the failure kind (`usage`, `invalid_input`, `invalid_configuration`, `cannot_create`, `unavailable`, `failure`). |
 | `whisper.configuration.load.duration` | histogram | `s` | `outcome` | Time to read and validate configuration once; `outcome` is `valid` or `invalid`. Recorded inside span `whisper.configuration.load`, whose `layer` is `instance` or `site`. |
+| `whisper.policy.load.duration` | histogram | `s` | `outcome` | Time to load, validate, and compile the policy set once; `outcome` is `valid` or `invalid`. Recorded inside span `whisper.policy.load`. |
+| `whisper.policy.decisions` | counter | `1` | `outcome`, `reason` | Authorization decisions; `outcome` is `allow` or `deny`, and `reason` is `granted`, `not-granted`, `forbidden-by-policy`, `forbidden`, `disabled`, `unknown-identity`, or `wrong-resource`. Each decision also emits a `debug` event, `policy decision`, with the identity, action, outcome, reason, deciding rule, and policy fingerprint; never a display name. |
 
 ## Instrumenting a use case
 

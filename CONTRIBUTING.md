@@ -180,7 +180,16 @@ local instance settings file on each machine. Their schemas, locations, preceden
 and problem codes are in [`docs/configuration.md`](docs/configuration.md), and a test
 keeps its tables in step with the schemas in
 `crates/application/src/configuration/schema.rs`. To try them, run
-`whisper init <dir>` and then `whisper validate`.
+`whisper init <dir> --admin <name>` and then `whisper validate`.
+
+### Policy
+
+Every privileged action is allowed only by the site's policy: the roles and identities in
+`policy/*.toml` in the site repository, and optional Cedar policies in `policy/*.cedar`. The
+files, the action catalogue, the default roles, and the problem codes are in
+[`docs/policy.md`](docs/policy.md), and a test keeps its tables in step with
+`crates/application/src/policy/schema.rs` and the action catalogue in `domain`. Only
+`adapter-policy` uses Cedar. To try it, run `whisper policy validate`.
 
 ### Continuous integration
 

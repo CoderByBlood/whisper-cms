@@ -92,3 +92,126 @@ fn the_settings_file_validates_back_to_the_same_values() {
         }
     }
 }
+
+/// A policy set of `roles` with the starter identities of `admin:<admin>`, an extension of its
+/// own, and a second, disabled admin.
+fn policy_set(
+    roles: Vec<domain::policy::Role>,
+    admin: &str,
+) -> Result<(domain::policy::PolicySet, application::policy::Identities), String> {
+    use domain::policy::{
+        AdminIdentity, DisplayName, ExtensionId, ExtensionSelector, IdentityName, PolicySet,
+        RoleName,
+    };
+    let text = |e: InvalidValue| e.to_string();
+    let mut identities = application::policy::Identities::starter(
+        IdentityName::new(admin).map_err(text)?,
+        DisplayName::new("Ana \"the admin\" Lima ☕").map_err(text)?,
+    );
+    identities.admins.push(AdminIdentity::new(
+        IdentityName::new("old").map_err(text)?,
+        DisplayName::new("Old").map_err(text)?,
+        [RoleName::new("author").map_err(text)?].into(),
+        true,
+    ));
+    identities.extensions.insert(
+        ExtensionSelector::One(ExtensionId::parse("acme/seo.tools").map_err(text)?),
+        [RoleName::new("extension").map_err(text)?].into(),
+    );
+    let set = PolicySet::new(
+        roles,
+        identities.admins.clone(),
+        identities.systems.clone(),
+        identities.extensions.clone(),
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    Ok((set, identities))
+}
+
+#[test]
+fn the_starter_policy_validates_back_to_the_same_values() {
+    use adapter_config::{render_identities, render_roles};
+    use application::policy::{default_roles, validate_policy_files};
+    for admin in ["ana", "ana.lima", "0-admin_x"] {
+        let (set, identities) = policy_set(default_roles(), admin).unwrap();
+        let roles = render_roles(&default_roles());
+        let people = render_identities(&identities);
+        let files = [
+            file("/s/policy/roles.toml", &roles).unwrap(),
+            file("/s/policy/identities.toml", &people).unwrap(),
+        ];
+        let read = validate_policy_files(Path::new("/s/policy"), &files).unwrap();
+        assert_eq!(read, set, "{roles}\n{people}");
+        assert_eq!(render_roles(&default_roles()), roles, "rendering is stable");
+    }
+}
+
+#[test]
+fn the_starter_policy_explains_each_role_and_section() {
+    use adapter_config::{render_identities, render_roles};
+    use application::policy::default_roles;
+    let roles = render_roles(&default_roles());
+    for role in default_roles() {
+        let description = role.description().unwrap().as_str();
+        assert!(
+            roles.contains(&format!("# {description}\n[roles.{}]", role.name())),
+            "{}",
+            role.name()
+        );
+    }
+    assert!(roles.contains("Reference: docs/policy.md"));
+    let (_, identities) = policy_set(default_roles(), "ana").unwrap();
+    let people = render_identities(&identities);
+    for section in [
+        "# Admins:",
+        "# System identities:",
+        "# Extensions, by `publisher/name`",
+    ] {
+        assert!(people.contains(section), "{section}\n{people}");
+    }
+    assert!(
+        people.contains("[extensions.\"acme/seo.tools\"]"),
+        "{people}"
+    );
+    assert!(
+        people.contains("[admins.old]\nname = \"Old\"\nroles = [\"author\"]\ndisabled = true"),
+        "{people}"
+    );
+}
+
+#[test]
+fn roles_without_descriptions_render_and_validate_back() {
+    use adapter_config::{render_identities, render_roles};
+    use application::policy::{default_roles, validate_policy_files};
+    use domain::policy::{DisplayName, Role};
+    let roles: Vec<Role> = default_roles()
+        .into_iter()
+        .enumerate()
+        .map(|(n, role)| {
+            let description = match n {
+                0 => None,
+                1 => Some(DisplayName::new("Says \"hi\" ☕").unwrap()),
+                _ => role.description().cloned(),
+            };
+            Role::new(
+                role.name().clone(),
+                description,
+                role.includes().clone(),
+                role.grants().cloned().collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    let (set, identities) = policy_set(roles.clone(), "ana").unwrap();
+    let text = render_roles(&roles);
+    assert!(!text.contains("# \n"), "{text}");
+    assert!(text.contains("\n\n[roles.contributor]\nincludes"), "{text}");
+    assert!(text.contains("# Says \"hi\" ☕\n[roles.author]"), "{text}");
+    let files = [
+        file("/s/policy/roles.toml", &text).unwrap(),
+        file("/s/policy/identities.toml", &render_identities(&identities)).unwrap(),
+    ];
+    assert_eq!(
+        validate_policy_files(Path::new("/s/policy"), &files).unwrap(),
+        set
+    );
+}

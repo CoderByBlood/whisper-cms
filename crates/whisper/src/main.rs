@@ -21,7 +21,7 @@ use application::telemetry::catalogue::COMMAND_DURATION;
 use application::telemetry::{Label, Metrics};
 use clap::Parser;
 
-use crate::cli::{Cli, Command};
+use crate::cli::{Cli, Command, PolicyCommand};
 use crate::report::ExitStatus;
 
 /// How long exported telemetry may take to flush at exit (SC-008).
@@ -101,7 +101,10 @@ impl From<EndpointError> for EndpointRefused {
 fn execute(command: &Command, metrics: &OtelMetrics) -> ExitStatus {
     let _span = tracing::info_span!("whisper.command", command = command.name()).entered();
     match command {
-        Command::Validate(args) => validate::run(args, metrics),
+        Command::Validate(args) => validate::run(args, metrics, validate::Check::All),
+        Command::Policy(PolicyCommand::Validate(args)) => {
+            validate::run(args, metrics, validate::Check::Policy)
+        }
         Command::Init(args) => init::run(args),
         Command::SelfTest(args) => match self_test::run(args) {
             Ok(()) => {

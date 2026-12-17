@@ -1,0 +1,812 @@
+//! Contract tests for `domain::policy` (contracts/library-api.md; data-model.md "Domain types").
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use domain::configuration::InvalidValue;
+use domain::policy::{
+    Action, AdminIdentity, Condition, DEFAULT_ROLES_FILE, Decision, DisplayName, ExtensionId,
+    ExtensionSelector, Grant, IdentityId, IdentityKind, IdentityName, ItemKind, Member,
+    POLICY_SCHEMA, PolicySet, Question, Reason, Resource, Role, RoleName, RuleId, Scope, Status,
+    SystemIdentity,
+};
+
+type TestResult = Result<(), InvalidValue>;
+
+fn role_name(name: &str) -> Result<RoleName, InvalidValue> {
+    RoleName::new(name)
+}
+
+fn names(names: &[&str]) -> Result<BTreeSet<RoleName>, InvalidValue> {
+    names.iter().map(|n| RoleName::new(*n)).collect()
+}
+
+fn grant(action: Action) -> Result<Grant, InvalidValue> {
+    Grant::new(action, Condition::default())
+}
+
+fn role(name: &str, includes: &[&str], actions: &[Action]) -> Result<Role, InvalidValue> {
+    Ok(Role::new(
+        role_name(name)?,
+        None,
+        names(includes)?,
+        actions
+            .iter()
+            .map(|a| grant(*a))
+            .collect::<Result<Vec<_>, _>>()?,
+    ))
+}
+
+fn admin(name: &str, roles: &[&str], disabled: bool) -> Result<AdminIdentity, InvalidValue> {
+    Ok(AdminIdentity::new(
+        IdentityName::new(name)?,
+        DisplayName::new("Secret Person")?,
+        names(roles)?,
+        disabled,
+    ))
+}
+
+fn set(
+    roles: Vec<Role>,
+    admins: Vec<AdminIdentity>,
+    systems: &[(SystemIdentity, &[&str])],
+    extensions: &[(ExtensionSelector, &[&str])],
+) -> Result<Result<PolicySet, Vec<InvalidValue>>, InvalidValue> {
+    let systems = systems
+        .iter()
+        .map(|(s, r)| Ok((*s, names(r)?)))
+        .collect::<Result<BTreeMap<_, _>, InvalidValue>>()?;
+    let extensions = extensions
+        .iter()
+        .map(|(e, r)| Ok((e.clone(), names(r)?)))
+        .collect::<Result<BTreeMap<_, _>, InvalidValue>>()?;
+    Ok(PolicySet::new(roles, admins, systems, extensions))
+}
+
+/// A valid set: an administrator, a writer included by an editor, the server, and extensions.
+fn valid_set() -> Result<PolicySet, InvalidValue> {
+    let roles = vec![
+        role("administrator", &["editor"], &[Action::PolicyChange])?,
+        role("editor", &["writer"], &[Action::TaxonomyManage])?,
+        role("writer", &[], &[Action::MediaUpload])?,
+        role(
+            "server",
+            &[],
+            &[Action::ProposalRecord, Action::ProposalApply],
+        )?,
+        role("extension", &[], &[Action::ProposalSubmit])?,
+    ];
+    let admins = vec![
+        admin("ana", &["administrator"], false)?,
+        admin("bo", &["writer"], true)?,
+    ];
+    set(
+        roles,
+        admins,
+        &[(SystemIdentity::Server, &["server"])],
+        &[(ExtensionSelector::All, &["extension"])],
+    )?
+    .map_err(|errors| errors.into_iter().next().unwrap_or(InvalidValue::Empty))
+}
+
+fn errors_of(result: Result<PolicySet, Vec<InvalidValue>>) -> Vec<InvalidValue> {
+    result.err().unwrap_or_default()
+}
+
+#[test]
+fn identity_and_role_names_follow_the_identifier_rule() -> TestResult {
+    for valid in ["ana", "a", "9lives", "ana.b-c_d", &"a".repeat(64)] {
+        assert_eq!(IdentityName::new(valid)?.as_str(), valid);
+        assert_eq!(RoleName::new(valid)?.to_string(), valid);
+    }
+    assert_eq!(IdentityName::new(""), Err(InvalidValue::Empty));
+    assert_eq!(
+        RoleName::new("a".repeat(65)),
+        Err(InvalidValue::TooLong { max: 64, found: 65 })
+    );
+    for invalid in ["Ana", "-ana", ".ana", "_a", "a b", "a/b", "a:b", "é"] {
+        let error = IdentityName::new(invalid).err();
+        assert!(
+            matches!(error, Some(InvalidValue::Malformed { .. })),
+            "{invalid}"
+        );
+        assert!(RoleName::new(invalid).is_err(), "{invalid}");
+    }
+    Ok(())
+}
+
+#[test]
+fn extension_ids_are_publisher_and_name() -> TestResult {
+    let id = ExtensionId::parse("acme/seo")?;
+    assert_eq!(id.publisher().as_str(), "acme");
+    assert_eq!(id.name().as_str(), "seo");
+    assert_eq!(id.to_string(), "acme/seo");
+    for invalid in ["acme", "acme/seo/x", "/seo", "acme/", "Acme/seo"] {
+        assert!(ExtensionId::parse(invalid).is_err(), "{invalid}");
+    }
+    assert_eq!(
+        ExtensionId::parse("acme"),
+        Err(InvalidValue::Malformed {
+            reason: "must be `publisher/name`"
+        })
+    );
+    Ok(())
+}
+
+#[test]
+fn identities_parse_and_display_as_kind_and_name() -> TestResult {
+    for (text, kind) in [
+        ("admin:ana", IdentityKind::Admin),
+        ("system:server", IdentityKind::System),
+        ("extension:acme/seo", IdentityKind::Extension),
+    ] {
+        let id = IdentityId::parse(text)?;
+        assert_eq!(id.kind(), kind);
+        assert_eq!(id.to_string(), text);
+        assert!(text.starts_with(kind.as_str()));
+        assert_eq!(kind.to_string(), kind.as_str());
+    }
+    assert_eq!(IdentityKind::ALL.len(), 3);
+    for invalid in ["ana", "user:ana", "admin", ":ana"] {
+        assert_eq!(IdentityId::parse(invalid), Err(InvalidValue::NotAnIdentity));
+    }
+    assert_eq!(
+        IdentityId::parse("system:cron"),
+        Err(InvalidValue::UnknownSystemIdentity)
+    );
+    assert!(IdentityId::parse("admin:Ana").is_err());
+    assert!(IdentityId::parse("extension:acme").is_err());
+    Ok(())
+}
+
+#[test]
+fn system_identities_are_a_fixed_set() -> TestResult {
+    assert_eq!(SystemIdentity::parse("server")?, SystemIdentity::Server);
+    assert_eq!(SystemIdentity::Server.to_string(), "server");
+    assert_eq!(SystemIdentity::ALL, [SystemIdentity::Server]);
+    let error = SystemIdentity::parse("cron").err();
+    assert_eq!(error, Some(InvalidValue::UnknownSystemIdentity));
+    assert!(
+        error
+            .map(|e| e.to_string())
+            .is_some_and(|m| m.contains("`server`"))
+    );
+    Ok(())
+}
+
+#[test]
+fn display_names_are_checked_and_never_shown_by_debug() -> TestResult {
+    let name = DisplayName::new("Ana Example")?;
+    assert_eq!(name.as_str(), "Ana Example");
+    assert_eq!(format!("{name:?}"), "DisplayName(..)");
+    assert_eq!(DisplayName::new(""), Err(InvalidValue::Empty));
+    assert_eq!(
+        DisplayName::new(" Ana"),
+        Err(InvalidValue::SurroundingWhitespace)
+    );
+    assert_eq!(
+        DisplayName::new("A\nB"),
+        Err(InvalidValue::ControlCharacter)
+    );
+    assert_eq!(
+        DisplayName::new("a".repeat(201)),
+        Err(InvalidValue::TooLong {
+            max: 200,
+            found: 201
+        })
+    );
+    assert!(DisplayName::new("a".repeat(200)).is_ok());
+    let admin = admin("ana", &["writer"], false)?;
+    assert!(!format!("{admin:?}").contains("Secret Person"));
+    Ok(())
+}
+
+#[test]
+fn the_action_catalogue_matches_research_r8() {
+    let expected = [
+        ("content.create", Scope::Item, IdentityKind::Admin),
+        ("content.edit", Scope::Item, IdentityKind::Admin),
+        ("content.publish", Scope::Item, IdentityKind::Admin),
+        ("content.unpublish", Scope::Item, IdentityKind::Admin),
+        ("content.delete", Scope::Item, IdentityKind::Admin),
+        ("media.upload", Scope::Site, IdentityKind::Admin),
+        ("media.delete", Scope::Item, IdentityKind::Admin),
+        ("taxonomy.manage", Scope::Site, IdentityKind::Admin),
+        ("proposal.decide", Scope::Site, IdentityKind::Admin),
+        ("configuration.change", Scope::Site, IdentityKind::Admin),
+        ("extension.manage", Scope::Site, IdentityKind::Admin),
+        ("identity.manage", Scope::Site, IdentityKind::Admin),
+        ("policy.change", Scope::Site, IdentityKind::Admin),
+        ("proposal.submit", Scope::Site, IdentityKind::Extension),
+        ("proposal.record", Scope::Site, IdentityKind::System),
+        ("proposal.apply", Scope::Site, IdentityKind::System),
+    ];
+    assert_eq!(Action::ALL.len(), expected.len());
+    for (action, (name, scope, kind)) in Action::ALL.into_iter().zip(expected) {
+        assert_eq!(action.as_str(), name);
+        assert_eq!(action.to_string(), name);
+        assert_eq!(Action::parse(name), Some(action));
+        assert_eq!(action.scope(), scope, "{name}");
+        assert_eq!(action.allowed_kinds(), [kind], "{name}");
+        assert!(action.description().ends_with('.'), "{name}");
+    }
+    assert_eq!(Action::parse("content.publsh"), None);
+}
+
+#[test]
+fn item_kinds_and_statuses_parse_their_names() {
+    for kind in ItemKind::ALL {
+        assert_eq!(ItemKind::parse(kind.as_str()), Some(kind));
+        assert_eq!(kind.to_string(), kind.as_str());
+    }
+    for status in Status::ALL {
+        assert_eq!(Status::parse(status.as_str()), Some(status));
+        assert_eq!(status.to_string(), status.as_str());
+    }
+    assert_eq!(
+        ItemKind::ALL.map(ItemKind::as_str),
+        ["post", "page", "media"]
+    );
+    assert_eq!(
+        Status::ALL.map(Status::as_str),
+        ["draft", "scheduled", "published", "private"]
+    );
+    assert_eq!(ItemKind::parse("posts"), None);
+    assert_eq!(Status::parse("live"), None);
+}
+
+#[test]
+fn conditions_apply_only_to_item_actions() -> TestResult {
+    let own = Condition {
+        own: true,
+        ..Condition::default()
+    };
+    assert!(Condition::default().is_any());
+    assert!(!own.is_any());
+    assert_eq!(
+        Grant::new(Action::PolicyChange, own.clone()),
+        Err(InvalidValue::ConditionOnSiteAction)
+    );
+    let grant = Grant::new(Action::ContentEdit, own.clone())?;
+    assert_eq!(grant.action(), Action::ContentEdit);
+    assert_eq!(grant.condition(), &own);
+    Ok(())
+}
+
+#[test]
+fn grants_allow_questions_that_meet_their_condition() -> TestResult {
+    let ana = IdentityId::parse("admin:ana")?;
+    let bo = IdentityId::parse("admin:bo")?;
+    let item = |owner: &IdentityId, kind, status| Resource::Item {
+        kind,
+        owner: owner.clone(),
+        status,
+    };
+    let ask = |action, resource| Question {
+        identity: ana.clone(),
+        action,
+        resource,
+    };
+    let limited = Grant::new(
+        Action::ContentEdit,
+        Condition {
+            own: true,
+            kinds: BTreeSet::from([ItemKind::Post]),
+            statuses: BTreeSet::from([Status::Draft]),
+        },
+    )?;
+    assert!(limited.allows(&ask(
+        Action::ContentEdit,
+        item(&ana, ItemKind::Post, Status::Draft)
+    )));
+    for denied in [
+        item(&bo, ItemKind::Post, Status::Draft),
+        item(&ana, ItemKind::Page, Status::Draft),
+        item(&ana, ItemKind::Post, Status::Published),
+    ] {
+        assert!(!limited.allows(&ask(Action::ContentEdit, denied)));
+    }
+    assert!(!limited.allows(&ask(
+        Action::ContentDelete,
+        item(&ana, ItemKind::Post, Status::Draft)
+    )));
+    let any = grant(Action::ContentEdit)?;
+    assert!(any.allows(&ask(
+        Action::ContentEdit,
+        item(&bo, ItemKind::Page, Status::Private)
+    )));
+    assert!(grant(Action::MediaUpload)?.allows(&ask(Action::MediaUpload, Resource::Site)));
+    Ok(())
+}
+
+#[test]
+fn rule_ids_name_the_grant_by_what_it_says() -> TestResult {
+    let publish = Grant::new(
+        Action::ContentPublish,
+        Condition {
+            own: true,
+            kinds: BTreeSet::from([ItemKind::Page, ItemKind::Post]),
+            statuses: BTreeSet::from([Status::Scheduled, Status::Draft]),
+        },
+    )?;
+    let upload = grant(Action::MediaUpload)?;
+    let author = Role::new(
+        role_name("author")?,
+        Some(DisplayName::new("Writes")?),
+        names(&["contributor"])?,
+        [upload.clone(), publish.clone(), upload.clone()],
+    );
+    assert_eq!(author.source(), DEFAULT_ROLES_FILE);
+    assert_eq!(author.grants().count(), 2, "a repeated grant counts once");
+    assert_eq!(
+        author.rule(&publish).as_str(),
+        "policy/roles.toml#author:content.publish[own,kinds=post|page,statuses=draft|scheduled]"
+    );
+    let moved = author.clone().defined_in("policy/team.toml");
+    assert_eq!(moved.source(), "policy/team.toml");
+    assert_eq!(
+        moved.rule(&upload).to_string(),
+        "policy/team.toml#author:media.upload"
+    );
+    assert_eq!(author.name().as_str(), "author");
+    assert_eq!(
+        author.description().map(DisplayName::as_str),
+        Some("Writes")
+    );
+    assert_eq!(author.includes(), &names(&["contributor"])?);
+    let kinds_only = Grant::new(
+        Action::ContentEdit,
+        Condition {
+            kinds: BTreeSet::from([ItemKind::Media]),
+            ..Condition::default()
+        },
+    )?;
+    assert_eq!(
+        author.rule(&kinds_only).as_str(),
+        "policy/roles.toml#author:content.edit[kinds=media]"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_valid_set_answers_who_holds_what() -> TestResult {
+    let set = valid_set()?;
+    assert_eq!(set.roles().count(), 5);
+    assert_eq!(set.admins().count(), 2);
+    assert!(set.role(&role_name("editor")?).is_some());
+    assert!(set.role(&role_name("ghost")?).is_none());
+    assert_eq!(
+        set.identity(&IdentityId::parse("admin:ana")?),
+        Some(Member {
+            roles: names(&["administrator"])?,
+            disabled: false
+        })
+    );
+    assert_eq!(
+        set.identity(&IdentityId::parse("admin:bo")?)
+            .map(|m| m.disabled),
+        Some(true)
+    );
+    assert_eq!(set.identity(&IdentityId::parse("admin:cy")?), None);
+    assert_eq!(
+        set.identity(&IdentityId::parse("system:server")?)
+            .map(|m| m.roles),
+        Some(names(&["server"])?)
+    );
+    assert_eq!(
+        set.identity(&IdentityId::parse("extension:acme/seo")?)
+            .map(|m| m.roles),
+        Some(names(&["extension"])?)
+    );
+    let held: Vec<Action> = set
+        .grants_of(&names(&["administrator"])?)
+        .into_iter()
+        .map(|(_, g)| g.action())
+        .collect();
+    assert_eq!(
+        held,
+        [
+            Action::PolicyChange,
+            Action::TaxonomyManage,
+            Action::MediaUpload
+        ]
+    );
+    // A role reached twice counts once.
+    assert_eq!(
+        set.grants_of(&names(&["administrator", "writer"])?).len(),
+        3
+    );
+    assert_eq!(set.systems().len(), 1);
+    assert_eq!(set.extensions().len(), 1);
+    Ok(())
+}
+
+#[test]
+fn extensions_hold_the_roles_of_every_extension_and_their_own() -> TestResult {
+    let acme = ExtensionId::parse("acme/seo")?;
+    let roles = vec![
+        role("administrator", &[], &[Action::PolicyChange])?,
+        role("submit", &[], &[Action::ProposalSubmit])?,
+        role("also", &[], &[Action::ProposalSubmit])?,
+    ];
+    let admins = vec![admin("ana", &["administrator"], false)?];
+    let only_one = set(
+        roles.clone(),
+        admins.clone(),
+        &[],
+        &[(ExtensionSelector::One(acme.clone()), &["submit"])],
+    )?
+    .map_err(|_| InvalidValue::Empty)?;
+    assert_eq!(
+        only_one
+            .identity(&IdentityId::Extension(acme.clone()))
+            .map(|m| m.roles),
+        Some(names(&["submit"])?)
+    );
+    assert_eq!(
+        only_one.identity(&IdentityId::parse("extension:other/x")?),
+        None
+    );
+    assert_eq!(
+        only_one.identity(&IdentityId::parse("system:server")?),
+        None
+    );
+    let both = set(
+        roles,
+        admins,
+        &[],
+        &[
+            (ExtensionSelector::All, &["also"]),
+            (ExtensionSelector::One(acme.clone()), &["submit"]),
+        ],
+    )?
+    .map_err(|_| InvalidValue::Empty)?;
+    assert_eq!(
+        both.identity(&IdentityId::Extension(acme)).map(|m| m.roles),
+        Some(names(&["also", "submit"])?)
+    );
+    Ok(())
+}
+
+#[test]
+fn duplicates_and_unknown_roles_are_refused() -> TestResult {
+    let errors = errors_of(set(
+        vec![
+            role("administrator", &["ghost"], &[Action::PolicyChange])?,
+            role("administrator", &[], &[Action::PolicyChange])?,
+            // Of two definitions, the later is kept: `ghost` is not reported.
+        ],
+        vec![
+            admin("ana", &["administrator"], false)?,
+            admin("ana", &["administrator", "phantom"], false)?,
+        ],
+        &[(SystemIdentity::Server, &["spectre"])],
+        &[(ExtensionSelector::All, &["wraith"])],
+    )?);
+    let role = |n: &str| role_name(n);
+    assert_eq!(
+        errors,
+        vec![
+            InvalidValue::DuplicateRole {
+                role: role("administrator")?
+            },
+            InvalidValue::DuplicateIdentity {
+                identity: IdentityId::parse("admin:ana")?
+            },
+            InvalidValue::UnknownRole {
+                role: role("phantom")?
+            },
+            InvalidValue::UnknownRole {
+                role: role("spectre")?
+            },
+            InvalidValue::UnknownRole {
+                role: role("wraith")?
+            },
+        ]
+    );
+    let messages: Vec<String> = errors.iter().map(ToString::to_string).collect();
+    assert_eq!(messages[0], "defines role `administrator` more than once");
+    assert_eq!(messages[1], "defines identity `admin:ana` more than once");
+    assert_eq!(messages[2], "names role `phantom`, which is not defined");
+    Ok(())
+}
+
+#[test]
+fn cycles_are_reported_once_each_naming_their_roles() -> TestResult {
+    let errors = errors_of(set(
+        vec![
+            role("administrator", &[], &[Action::PolicyChange])?,
+            role("b", &["a"], &[])?,
+            role("a", &["b", "c"], &[])?,
+            role("c", &["a"], &[])?,
+            role("self", &["self"], &[])?,
+        ],
+        vec![admin("ana", &["administrator"], false)?],
+        &[],
+        &[],
+    )?);
+    assert_eq!(
+        errors,
+        vec![
+            InvalidValue::RoleCycle {
+                roles: vec![role_name("a")?, role_name("b")?]
+            },
+            InvalidValue::RoleCycle {
+                roles: vec![role_name("a")?, role_name("c")?]
+            },
+            InvalidValue::RoleCycle {
+                roles: vec![role_name("self")?]
+            },
+        ]
+    );
+    assert_eq!(
+        errors.first().map_or_else(String::new, ToString::to_string),
+        "makes roles include each other: a → b → a"
+    );
+    Ok(())
+}
+
+#[test]
+fn roles_that_grant_a_kind_what_the_constitution_forbids_are_refused() -> TestResult {
+    let errors = errors_of(set(
+        vec![
+            role("administrator", &[], &[Action::PolicyChange])?,
+            role("editor", &["base"], &[Action::ProposalDecide])?,
+            role("base", &[], &[Action::ContentEdit])?,
+            role("submitter", &[], &[Action::ProposalSubmit])?,
+        ],
+        vec![admin("ana", &["administrator", "submitter"], false)?],
+        &[(SystemIdentity::Server, &["editor"])],
+        &[(ExtensionSelector::All, &["editor", "submitter"])],
+    )?);
+    let forbidden = |role: &str, action, kind| -> Result<InvalidValue, InvalidValue> {
+        Ok(InvalidValue::ForbiddenGrant {
+            role: role_name(role)?,
+            action,
+            kind,
+        })
+    };
+    assert_eq!(
+        errors,
+        vec![
+            forbidden("editor", Action::ContentEdit, IdentityKind::System)?,
+            forbidden("editor", Action::ContentEdit, IdentityKind::Extension)?,
+            forbidden("editor", Action::ProposalDecide, IdentityKind::System)?,
+            forbidden("editor", Action::ProposalDecide, IdentityKind::Extension)?,
+            forbidden("submitter", Action::ProposalSubmit, IdentityKind::Admin)?,
+        ]
+    );
+    assert_eq!(
+        errors.last().map_or_else(String::new, ToString::to_string),
+        "gives role `submitter`, which grants `proposal.submit`, to admin identities; only \
+         extension identities may ever be allowed `proposal.submit`"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_set_needs_an_enabled_admin_who_may_change_policy() -> TestResult {
+    let roles = || -> Result<Vec<Role>, InvalidValue> {
+        Ok(vec![
+            role("administrator", &[], &[Action::PolicyChange])?,
+            role("writer", &[], &[Action::MediaUpload])?,
+        ])
+    };
+    for admins in [
+        vec![],
+        vec![admin("ana", &["writer"], false)?],
+        vec![admin("ana", &["administrator"], true)?],
+    ] {
+        let errors = errors_of(set(roles()?, admins, &[], &[])?);
+        assert_eq!(errors, vec![InvalidValue::NoAdministrator]);
+    }
+    // When another rule is broken, the missing administrator is not reported as well.
+    let errors = errors_of(set(
+        roles()?,
+        vec![admin("ana", &["adminstrator"], false)?],
+        &[],
+        &[],
+    )?);
+    assert_eq!(
+        errors,
+        vec![InvalidValue::UnknownRole {
+            role: role_name("adminstrator")?
+        }]
+    );
+    Ok(())
+}
+
+#[test]
+fn every_policy_error_names_its_rule_without_a_display_name() -> TestResult {
+    let errors = [
+        InvalidValue::UnknownRole {
+            role: role_name("ghost")?,
+        },
+        InvalidValue::DuplicateRole {
+            role: role_name("ghost")?,
+        },
+        InvalidValue::DuplicateIdentity {
+            identity: IdentityId::parse("system:server")?,
+        },
+        InvalidValue::RoleCycle {
+            roles: vec![role_name("a")?, role_name("b")?, role_name("c")?],
+        },
+        InvalidValue::ForbiddenGrant {
+            role: role_name("a")?,
+            action: Action::ProposalApply,
+            kind: IdentityKind::Extension,
+        },
+        InvalidValue::NotAnIdentity,
+        InvalidValue::UnknownAction,
+        InvalidValue::UnknownSystemIdentity,
+        InvalidValue::ConditionOnSiteAction,
+        InvalidValue::NoAdministrator,
+    ];
+    for error in errors {
+        let message = error.to_string();
+        assert_ne!(message, "");
+        assert!(!message.contains("Secret Person"));
+        assert!(std::error::Error::source(&error).is_none());
+        assert_eq!(error.clone(), error);
+        assert_ne!(format!("{error:?}"), "");
+    }
+    assert_eq!(
+        InvalidValue::UnknownSystemIdentity.to_string(),
+        "is not a system identity; system identities are `server`"
+    );
+    assert_eq!(
+        InvalidValue::RoleCycle {
+            roles: vec![role_name("a")?, role_name("b")?, role_name("c")?],
+        }
+        .to_string(),
+        "makes roles include each other: a → b → c → a"
+    );
+    Ok(())
+}
+
+#[test]
+fn decisions_allow_only_granted_questions() -> TestResult {
+    let set = valid_set()?;
+    let question = Question {
+        identity: IdentityId::parse("admin:ana")?,
+        action: Action::MediaUpload,
+        resource: Resource::Site,
+    };
+    let fingerprint = set.fingerprint(&[]);
+    let rule = RuleId::new("policy/roles.toml#writer:media.upload");
+    let reasons = [
+        (
+            Reason::Granted { rule: rule.clone() },
+            true,
+            "granted",
+            true,
+        ),
+        (Reason::NotGranted, false, "not-granted", false),
+        (
+            Reason::ForbiddenByPolicy { rule: rule.clone() },
+            false,
+            "forbidden-by-policy",
+            true,
+        ),
+        (Reason::Forbidden, false, "forbidden", false),
+        (Reason::Disabled, false, "disabled", false),
+        (Reason::UnknownIdentity, false, "unknown-identity", false),
+        (Reason::WrongResource, false, "wrong-resource", false),
+    ];
+    for (reason, allowed, name, has_rule) in reasons {
+        let decision = Decision::new(question.clone(), reason.clone(), fingerprint);
+        assert_eq!(decision.allowed(), allowed, "{name}");
+        assert_eq!(decision.reason().as_str(), name);
+        assert_eq!(decision.reason().rule().is_some(), has_rule);
+        assert_eq!(decision.question(), &question);
+        assert_eq!(decision.policy(), fingerprint);
+    }
+    assert_eq!(rule.to_string(), rule.as_str());
+    assert_eq!(Resource::Site.scope(), Scope::Site);
+    assert_eq!(
+        Resource::Item {
+            kind: ItemKind::Post,
+            owner: IdentityId::parse("admin:ana")?,
+            status: Status::Draft
+        }
+        .scope(),
+        Scope::Item
+    );
+    Ok(())
+}
+
+#[test]
+fn the_fingerprint_depends_only_on_meaning() -> TestResult {
+    let policy = valid_set()?;
+    let fingerprint = policy.fingerprint(&["b".to_owned(), "a".to_owned()]);
+    assert_eq!(
+        fingerprint,
+        policy.fingerprint(&["a".to_owned(), "b".to_owned()])
+    );
+    assert_ne!(fingerprint, policy.fingerprint(&["a".to_owned()]));
+    assert_ne!(fingerprint, policy.fingerprint(&[]));
+    let text = fingerprint.to_string();
+    assert!(text.starts_with("sha256:"));
+    assert_eq!(text.len(), 7 + 64);
+    assert_eq!(fingerprint.as_bytes().len(), 32);
+    // Built in another order, the set is the same.
+    let reordered = set(
+        valid_set()?
+            .roles()
+            .cloned()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect(),
+        valid_set()?
+            .admins()
+            .cloned()
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect(),
+        &[(SystemIdentity::Server, &["server"])],
+        &[(ExtensionSelector::All, &["extension"])],
+    )?
+    .map_err(|_| InvalidValue::Empty)?;
+    assert_eq!(reordered.fingerprint(&[]), policy.fingerprint(&[]));
+    // Any changed value changes it: a display name, a disabled flag, a role's description.
+    let changed = |admins: Vec<AdminIdentity>, roles: Vec<Role>| -> Result<_, InvalidValue> {
+        Ok(set(
+            roles,
+            admins,
+            &[(SystemIdentity::Server, &["server"])],
+            &[(
+                ExtensionSelector::One(ExtensionId::parse("acme/seo")?),
+                &["extension"],
+            )],
+        )?
+        .map_err(|_| InvalidValue::Empty)?
+        .fingerprint(&[]))
+    };
+    let roles: Vec<Role> = policy.roles().cloned().collect();
+    let admins: Vec<AdminIdentity> = policy.admins().cloned().collect();
+    let one_extension = changed(admins.clone(), roles.clone())?;
+    assert_ne!(one_extension, policy.fingerprint(&[]));
+    let renamed = vec![
+        AdminIdentity::new(
+            IdentityName::new("ana")?,
+            DisplayName::new("Other Name")?,
+            names(&["administrator"])?,
+            false,
+        ),
+        admin("bo", &["writer"], true)?,
+    ];
+    assert_ne!(changed(renamed, roles.clone())?, one_extension);
+    let enabled = vec![
+        admin("ana", &["administrator"], false)?,
+        admin("bo", &["writer"], false)?,
+    ];
+    assert_ne!(changed(enabled, roles.clone())?, one_extension);
+    let described: Vec<Role> = roles
+        .iter()
+        .map(|r| {
+            Ok(Role::new(
+                r.name().clone(),
+                Some(DisplayName::new("Described")?),
+                r.includes().clone(),
+                r.grants().cloned(),
+            ))
+        })
+        .collect::<Result<_, InvalidValue>>()?;
+    assert_ne!(changed(admins, described)?, one_extension);
+    Ok(())
+}
+
+#[test]
+fn the_fingerprint_encoding_is_stable() -> TestResult {
+    // A golden value: a change here changes every site's policy fingerprint, so it must be
+    // deliberate (research R9).
+    assert_eq!(
+        valid_set()?
+            .fingerprint(&["{\"effect\":\"forbid\"}".to_owned()])
+            .to_string(),
+        "sha256:aaf6953eeb7fe5d6cdc95e909ca938816d8b0a494ee831bcdf444f35c00d07d9"
+    );
+    assert_eq!(POLICY_SCHEMA, 1);
+    Ok(())
+}

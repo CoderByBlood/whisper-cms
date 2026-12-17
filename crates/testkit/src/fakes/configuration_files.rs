@@ -8,7 +8,9 @@ use application::configuration::{
     ConfigurationFiles, Key, Links, Node, Position, Prepared, ReadError, SourceFile, Value,
     WriteError, WriteErrorKind,
 };
+use application::policy::Identities;
 use domain::configuration::{InstanceSettings, RepositorySource, SiteConfiguration};
+use domain::policy::{ExtensionSelector, POLICY_SCHEMA, Role, RoleName};
 
 /// An operation of [`FakeConfigurationFiles`] that [`FakeConfigurationFiles::fail_on`] can make
 /// fail.
@@ -22,6 +24,10 @@ pub enum Step {
     WriteSiteConfiguration,
     /// `write_settings`.
     WriteSettings,
+    /// `write_roles`.
+    WriteRoles,
+    /// `write_identities`.
+    WriteIdentities,
 }
 
 /// What the fake holds at a path.
@@ -29,6 +35,7 @@ pub enum Step {
 enum Entry {
     Directory,
     File(Result<SourceFile, ReadError>),
+    Text(String),
 }
 
 #[derive(Debug, Default)]
@@ -68,6 +75,25 @@ impl FakeConfigurationFiles {
         self.lock()
             .entries
             .insert(path.to_path_buf(), Entry::File(Ok(file)));
+        self
+    }
+
+    /// A fake in which `path` is a file of `text`, as `read_text` gives it. Its parent
+    /// directories exist.
+    #[must_use]
+    pub fn with_text(self, path: &Path, text: &str) -> Self {
+        {
+            let mut state = self.lock();
+            for ancestor in path.ancestors().skip(1) {
+                state
+                    .entries
+                    .entry(ancestor.to_path_buf())
+                    .or_insert(Entry::Directory);
+            }
+            state
+                .entries
+                .insert(path.to_path_buf(), Entry::Text(text.to_owned()));
+        }
         self
     }
 
@@ -133,11 +159,14 @@ impl FakeConfigurationFiles {
             return Err(error(path, WriteErrorKind::AlreadyExists));
         }
         if create_parents {
-            for ancestor in parent.ancestors() {
-                state
-                    .entries
-                    .entry(ancestor.to_path_buf())
-                    .or_insert(Entry::Directory);
+            // Like `create_dir_all`: only the missing ancestors, up to the nearest one there.
+            let missing: Vec<PathBuf> = parent
+                .ancestors()
+                .take_while(|ancestor| !state.entries.contains_key(*ancestor))
+                .map(Path::to_path_buf)
+                .collect();
+            for ancestor in missing {
+                state.entries.insert(ancestor, Entry::Directory);
             }
         } else if !matches!(state.entries.get(&parent), Some(Entry::Directory)) {
             return Err(error(path, WriteErrorKind::NotADirectory));
@@ -173,8 +202,39 @@ impl ConfigurationFiles for FakeConfigurationFiles {
         }
         match state.entries.get(path) {
             Some(Entry::File(result)) => result.clone(),
-            Some(Entry::Directory) => Err(ReadError::Unreadable {
-                reason: "it is a directory".to_owned(),
+            Some(Entry::Directory | Entry::Text(_)) => Err(ReadError::Unreadable {
+                reason: "it is not a configuration document".to_owned(),
+            }),
+            None => Err(ReadError::NotFound),
+        }
+    }
+
+    fn read_text(&self, path: &Path, links: Links) -> Result<String, ReadError> {
+        let state = self.lock();
+        if links == Links::Refused && state.links.contains(path) {
+            return Err(ReadError::IsLink);
+        }
+        match state.entries.get(path) {
+            Some(Entry::Text(text)) => Ok(text.clone()),
+            Some(Entry::File(Err(error))) => Err(error.clone()),
+            Some(_) => Err(ReadError::Unreadable {
+                reason: "it is not a text file".to_owned(),
+            }),
+            None => Err(ReadError::NotFound),
+        }
+    }
+
+    fn list(&self, directory: &Path) -> Result<Vec<PathBuf>, ReadError> {
+        let state = self.lock();
+        match state.entries.get(directory) {
+            Some(Entry::Directory) => Ok(state
+                .entries
+                .keys()
+                .filter(|path| path.parent() == Some(directory))
+                .cloned()
+                .collect()),
+            Some(_) => Err(ReadError::Unreadable {
+                reason: "it is not a directory".to_owned(),
             }),
             None => Err(ReadError::NotFound),
         }
@@ -234,6 +294,16 @@ impl ConfigurationFiles for FakeConfigurationFiles {
     fn write_settings(&self, path: &Path, settings: &InstanceSettings) -> Result<(), WriteError> {
         self.call("write_settings", Step::WriteSettings, path)?;
         self.write(path, settings_document(settings), true)
+    }
+
+    fn write_roles(&self, path: &Path, roles: &[Role]) -> Result<(), WriteError> {
+        self.call("write_roles", Step::WriteRoles, path)?;
+        self.write(path, roles_document(roles), true)
+    }
+
+    fn write_identities(&self, path: &Path, identities: &Identities) -> Result<(), WriteError> {
+        self.call("write_identities", Step::WriteIdentities, path)?;
+        self.write(path, identities_document(identities), true)
     }
 
     fn remove_file(&self, path: &Path) -> Result<(), WriteError> {
@@ -335,4 +405,104 @@ pub fn settings_document(settings: &InstanceSettings) -> Node {
         ("repository", Value::String(value))
     }));
     node(table(fields))
+}
+
+/// An array of text values.
+fn texts<'a>(values: impl Iterator<Item = &'a str>) -> Value {
+    Value::Array(values.map(|v| node(text(v))).collect())
+}
+
+/// The document written roles read back as.
+#[must_use]
+pub fn roles_document(roles: &[Role]) -> Node {
+    let roles = roles
+        .iter()
+        .map(|role| {
+            let mut fields = Vec::new();
+            fields.extend(
+                role.description()
+                    .map(|d| ("description", text(d.as_str()))),
+            );
+            fields.push((
+                "includes",
+                texts(role.includes().iter().map(RoleName::as_str)),
+            ));
+            let grants = role
+                .grants()
+                .map(|grant| {
+                    let condition = grant.condition();
+                    node(table(vec![
+                        ("action", text(grant.action().as_str())),
+                        ("own", Value::Boolean(condition.own)),
+                        ("kinds", texts(condition.kinds.iter().map(|k| k.as_str()))),
+                        (
+                            "statuses",
+                            texts(condition.statuses.iter().map(|s| s.as_str())),
+                        ),
+                    ]))
+                })
+                .collect();
+            fields.push(("grants", Value::Array(grants)));
+            (role.name().as_str(), table(fields))
+        })
+        .collect();
+    node(table(vec![
+        ("schema", Value::Integer(i64::from(POLICY_SCHEMA))),
+        ("kind", text("roles")),
+        ("roles", table(roles)),
+    ]))
+}
+
+/// The document written identities read back as.
+#[must_use]
+pub fn identities_document(identities: &Identities) -> Node {
+    let admins = identities
+        .admins
+        .iter()
+        .map(|admin| {
+            (
+                admin.name().as_str(),
+                table(vec![
+                    ("name", text(admin.display().as_str())),
+                    ("roles", texts(admin.roles().iter().map(RoleName::as_str))),
+                    ("disabled", Value::Boolean(admin.disabled())),
+                ]),
+            )
+        })
+        .collect();
+    let systems = identities
+        .systems
+        .iter()
+        .map(|(system, roles)| {
+            (
+                system.as_str(),
+                table(vec![("roles", texts(roles.iter().map(RoleName::as_str)))]),
+            )
+        })
+        .collect();
+    let names: Vec<(String, Value)> = identities
+        .extensions
+        .iter()
+        .map(|(selector, roles)| {
+            let name = match selector {
+                ExtensionSelector::All => "*".to_owned(),
+                ExtensionSelector::One(id) => id.to_string(),
+            };
+            (
+                name,
+                table(vec![("roles", texts(roles.iter().map(RoleName::as_str)))]),
+            )
+        })
+        .collect();
+    let extensions = names
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.clone()))
+        .collect();
+    node(table(vec![
+        ("schema", Value::Integer(i64::from(POLICY_SCHEMA))),
+        ("kind", text("identities")),
+        ("admins", table(admins)),
+        ("systems", table(systems)),
+        ("extensions", table(extensions)),
+    ]))
 }
