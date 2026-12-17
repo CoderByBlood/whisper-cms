@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use domain::configuration::EnvironmentName;
+use domain::configuration::{EnvironmentName, InvalidValue};
 use domain::secrets::SecretName;
 
 /// Why a secrets operation failed (data-model.md `SecretsError`). Messages name the environment,
@@ -70,6 +70,16 @@ pub enum SecretsError {
         /// The site's environments, in name order.
         defined: Vec<EnvironmentName>,
     },
+    /// No repository exists yet to define the site's environments, and the name given is not a
+    /// valid environment name (spec FR-016b).
+    #[error("`{environment}` is not a valid environment name")]
+    InvalidEnvironment {
+        /// The environment named.
+        environment: String,
+        /// Why it is invalid.
+        #[source]
+        reason: InvalidValue,
+    },
     /// The store holds as many secrets as it may.
     #[error("the secrets store already holds {max} secrets, the most it may")]
     Full {
@@ -105,6 +115,7 @@ impl SecretsError {
             Self::UnsupportedVersion { .. } => "unsupported_version",
             Self::Missing { .. } => "missing",
             Self::UnknownEnvironment { .. } => "unknown_environment",
+            Self::InvalidEnvironment { .. } => "invalid_environment",
             Self::Full { .. } => "full",
             Self::KeyNotReplaceable => "key_not_replaceable",
             Self::Io { .. } => "io",

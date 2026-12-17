@@ -156,3 +156,29 @@ fn an_unknown_secrets_setting_is_reported() {
     assert_eq!(problem.code, ProblemCode::UnknownSetting);
     assert_eq!(problem.setting.as_deref(), Some("secrets.value"));
 }
+
+#[test]
+fn a_repository_certificate_is_resolved_against_the_settings_file() {
+    let read = |entries: Vec<(Key, Node)>| {
+        let mut top = vec![
+            entry(1, "schema", Value::Integer(1)),
+            entry(2, "site_directory", text(abs("/site"))),
+        ];
+        top.extend(entries);
+        validate_settings(Some(&file(settings(), top)), &Overrides::default())
+    };
+    let none = read(vec![]).unwrap();
+    assert_eq!(none.repository_certificate(), None);
+    let given = read(vec![entry(3, "repository_certificate", text("git.pem"))]).unwrap();
+    assert_eq!(
+        given.repository_certificate(),
+        Some(PathBuf::from(abs("/home/me/git.pem")).as_path())
+    );
+    let problem = one_problem(read(vec![entry(
+        3,
+        "repository_certificate",
+        Value::Integer(1),
+    )]))
+    .unwrap();
+    assert_eq!(problem.setting.as_deref(), Some("repository_certificate"));
+}

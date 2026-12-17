@@ -6,8 +6,8 @@ mod support;
 
 use adapter_secrets::{EnvironmentKey, FileKey};
 use application::secrets::{
-    KeySource, NewSecret, SecretsError, TrustedReader, list_secrets, read_secret, rekey,
-    remove_secret, set_secret,
+    KeySource, NewSecret, SecretsError, SiteEnvironments, TrustedReader, list_secrets, read_secret,
+    rekey, remove_secret, set_secret,
 };
 use domain::configuration::EnvironmentName;
 use domain::secrets::{SecretName, SecretValue};
@@ -56,11 +56,20 @@ fn no_value_or_key_reaches_telemetry_errors_or_the_file() {
             &site.store,
             &keys,
             metrics,
-            &environments,
+            SiteEnvironments::Defined(&environments),
             new("production"),
         )
         .unwrap();
-        errors.extend(set_secret(&site.store, &keys, metrics, &environments, new("staging")).err());
+        errors.extend(
+            set_secret(
+                &site.store,
+                &keys,
+                metrics,
+                SiteEnvironments::Defined(&environments),
+                new("staging"),
+            )
+            .err(),
+        );
         list_secrets(&site.store, &keys, metrics).unwrap();
         let read = read_secret(
             &site.store,

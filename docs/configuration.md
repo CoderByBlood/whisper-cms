@@ -120,14 +120,15 @@ repository = "https://git.example.com/example.git"
 | ------- | ---- | -------- | ------- | -------------- |
 | `schema` | integer | yes | — | `1`. |
 | `site_directory` | string | yes | — | A path. A relative path is relative to the settings file's directory. |
-| `repository` | string | no | — | A path, or a remote address: `https://host/path` without a user name or password, `ssh://[user@]host[:port]/path`, or `user@host:path`. `http://` and `git://` are refused. |
+| `repository` | string | no | — | A path, or a remote address: `https://host/path` without a user name or password, `ssh://[user@]host[:port]/path`, or `user@host:path`. `http://` and `git://` are refused. `whisper pull` clones and pulls from paths (which need the `git` program) and `https://` addresses; SSH addresses are refused there until a later release. |
+| `repository_certificate` | string | no | — | A PEM file holding the certificate authority of a self-hosted HTTPS Git server, trusted besides the platform's trust store; relative to the settings file's directory. `whisper pull` refuses a file it cannot read or that holds no certificate (exit 78). |
 | `secrets.key` | string | no | `"platform"` | Where the secrets store's protection key comes from: `"platform"` (the platform's credential store), `"file"` (`secrets.key_file`), or `"environment"` (the `WHISPER_SECRETS_KEY` variable). See [Secrets](secrets.md). |
 | `secrets.key_file` | string | no | — | Required when `secrets.key` is `"file"`, and refused otherwise. A path outside the site directory, relative to the settings file's directory; on Unix the file must not be readable or writable by its group or others. |
 
 Site settings (`site`, `title`, `description`, `base_address`, `time_zone`, `environments`) are
 refused here: change them in `site.toml`, where they are versioned.
 
-Each setting except `schema` can also be given for one command, and then wins over the file:
+These settings can also be given for one command, and then win over the file:
 
 | Setting | Option | Variable |
 | ------- | ------ | -------- |

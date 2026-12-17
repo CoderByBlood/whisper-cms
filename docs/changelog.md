@@ -27,6 +27,20 @@
 - `whisper secret set`, `list`, `remove`, `rekey`, and `new-key` manage the store. No command
   takes a value as an argument or prints one. A wrong protection key exits with the new status 77.
 - The secrets store is documented in `docs/secrets.md`.
+- `whisper pull` clones the site repository when the site directory has none, from a local path
+  or an `https://` address, then brings every environment branch up to date and updates the
+  working copy. Branches only fast-forward: one whose remote history was rewritten is refused
+  (exit 65) while the others still move. A private remote gets the instance's `git.remote.token`,
+  read only when the remote asks for credentials. SSH addresses are refused for now. No Git hook,
+  filter, or user or system Git configuration is ever used.
+- `whisper integrity` checks the site repository without changing it: every environment branch,
+  every object in their histories, and the working copy. It exits 65 when the repository is not
+  sound and with the new status 66 when there is no repository.
+- The new optional `repository_certificate` setting trusts a self-hosted Git server's private
+  certificate authority.
+- `whisper secret` works before the first clone, accepting any valid `--environment`, so a private
+  remote's token can be stored first.
+- Both commands are documented in `docs/usage.md`.
 
 ## v0.0.1
 

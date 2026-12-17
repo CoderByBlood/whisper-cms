@@ -46,6 +46,25 @@ pub const SECRETS_OPERATIONS: Counter = Counter::new(
     &["operation", "outcome"],
 );
 
+/// Operations on the site repository; `operation` is `open`, `clone`, `pull`, `verify`, `read`,
+/// or `list`, and `outcome` is `success` or the kind of error. Paths and addresses are never
+/// labels.
+pub const GIT_OPERATIONS: Counter = Counter::new(
+    "whisper.git.operations",
+    Unit::Count,
+    "Operations on the site repository.",
+    &["operation", "outcome"],
+);
+
+/// Time to clone, pull, or verify the site repository; `operation` is `clone`, `pull`, or
+/// `verify`.
+pub const GIT_DURATION: Histogram = Histogram::new(
+    "whisper.git.duration",
+    Unit::Seconds,
+    "Time to clone, pull, or verify the site repository.",
+    &["operation"],
+);
+
 /// Every metric. A metric not listed here is not exported.
 pub const CATALOGUE: &[Metric] = &[
     COMMAND_DURATION.metric(),
@@ -53,6 +72,8 @@ pub const CATALOGUE: &[Metric] = &[
     POLICY_LOAD_DURATION.metric(),
     POLICY_DECISIONS.metric(),
     SECRETS_OPERATIONS.metric(),
+    GIT_OPERATIONS.metric(),
+    GIT_DURATION.metric(),
 ];
 
 /// Name endings that repeat the unit, which the unit field already gives.

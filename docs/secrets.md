@@ -57,6 +57,10 @@ Every command finds the instance as `whisper validate` does: `--settings`, `--si
 `--repository`, and their variables. It loads the configuration first, and exits 78 if that is
 invalid. `--environment` may be left out when `site.toml` defines one environment.
 
+Before the site directory holds a repository there is no `site.toml`, so no environment is known
+yet: `set`, `list`, and `remove` then accept any valid environment name, and `--environment` is
+required. This is how the token for a private remote is stored before the first `whisper pull`.
+
 ```sh
 whisper secret set git.remote.token --environment production    # reads the value
 whisper secret list [--format human|json]
@@ -84,6 +88,23 @@ whisper secret new-key /run/keys/whisper.key
 
 A secret name is 1 to 128 lowercase letters, digits, `.`, `_`, and `-`, starting with a lowercase
 letter, such as `git.remote.token`.
+
+## The Git remote's token
+
+`git.remote.token` is the token `whisper pull` sends to an HTTPS remote that asks for credentials,
+as the password of the user `x-access-token`, which GitHub and GitLab accept for access tokens
+(Bitbucket needs another user name, which a later release adds). It is read only when the remote
+asks, so a public remote never sees it. `whisper pull --environment NAME` chooses whose token is
+sent; `--environment` may be left out when `site.toml` defines one environment.
+
+```sh
+whisper secret set git.remote.token --environment production   # before the first clone too
+whisper pull --environment production
+```
+
+If the first clone's `site.toml` does not define the environment named, `whisper pull` warns that
+its token stays stored until removed with `whisper secret remove`. A token never appears in
+output, logs, telemetry, the repository's files, or an error message.
 
 ## Backup and restore
 

@@ -145,7 +145,7 @@ to extensions. *(IX)*
 
 ### 07. Git repository access
 
-**Status:** Planned
+**Status:** Implemented — specs/007-git-repository-access/
 
 Implement the read side of `adapter-git` behind application ports: open, clone, and pull a site
 repository, verify its integrity, and read the branches that represent environments, as mapped in

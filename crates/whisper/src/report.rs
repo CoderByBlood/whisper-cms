@@ -14,6 +14,8 @@ pub enum ExitStatus {
     Usage,
     /// Invalid input data (`EX_DATAERR`).
     InvalidInput,
+    /// An input does not exist (`EX_NOINPUT`): no site repository to check.
+    NoInput,
     /// An external resource is unavailable (`EX_UNAVAILABLE`).
     Unavailable,
     /// Invalid configuration (`EX_CONFIG`).
@@ -25,11 +27,12 @@ pub enum ExitStatus {
 }
 
 /// The `outcome` label of each status, for `whisper.command.duration`.
-const OUTCOMES: [(ExitStatus, &str); 8] = [
+const OUTCOMES: [(ExitStatus, &str); 9] = [
     (ExitStatus::Success, "success"),
     (ExitStatus::Failure, "failure"),
     (ExitStatus::Usage, "usage"),
     (ExitStatus::InvalidInput, "invalid_input"),
+    (ExitStatus::NoInput, "no_input"),
     (ExitStatus::Unavailable, "unavailable"),
     (ExitStatus::InvalidConfiguration, "invalid_configuration"),
     (ExitStatus::CannotCreate, "cannot_create"),
@@ -52,6 +55,7 @@ impl ExitStatus {
             Self::Failure => 1,
             Self::Usage => 2,
             Self::InvalidInput => 65,
+            Self::NoInput => 66,
             Self::Unavailable => 69,
             Self::InvalidConfiguration => 78,
             Self::CannotCreate => 73,

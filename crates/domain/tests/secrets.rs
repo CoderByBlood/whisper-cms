@@ -391,3 +391,12 @@ fn a_key_file_must_be_absolute_and_outside_the_site_directory() -> TestResult {
     assert_eq!(settings.site_directory(), &site);
     Ok(())
 }
+
+#[test]
+fn the_git_remote_token_has_a_well_known_valid_name() -> TestResult {
+    assert_eq!(
+        SecretName::git_remote_token(),
+        SecretName::new("git.remote.token")?
+    );
+    Ok(())
+}

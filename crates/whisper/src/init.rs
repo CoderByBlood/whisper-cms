@@ -44,7 +44,7 @@ pub fn run(args: &InitArgs) -> ExitStatus {
         Ok(request) => request,
         Err(error) => return crate::fail(&error, ExitStatus::Usage),
     };
-    match init(&TomlFiles, &GixRepositories, &request) {
+    match init(&TomlFiles, &GixRepositories::default(), &request) {
         Ok(created) => {
             let administrator = request
                 .identities

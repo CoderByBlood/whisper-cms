@@ -307,6 +307,12 @@ impl BranchName {
     }
 }
 
+impl fmt::Display for BranchName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// The branch-name rules other than length.
 #[expect(
     clippy::case_sensitive_file_extension_comparisons,

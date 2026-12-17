@@ -150,6 +150,15 @@ pub fn validate_settings(
         },
         &mut problems,
     );
+    let certificate = take(
+        Some(
+            walk.as_ref()
+                .and_then(|w| w.leaf("repository_certificate"))
+                .map(|l| l.string().map(|s| directory.join(s)))
+                .transpose(),
+        ),
+        &mut problems,
+    );
     let secrets = take(
         Some(key_source(
             walk.as_ref(),
@@ -173,7 +182,9 @@ pub fn validate_settings(
     }
     match (problems.is_empty(), site_directory, repository, secrets) {
         (true, Some(site_directory), Some(repository), Some(secrets)) => {
-            Ok(InstanceSettings::new(site_directory, repository).with_secrets(secrets))
+            Ok(InstanceSettings::new(site_directory, repository)
+                .with_repository_certificate(certificate.flatten())
+                .with_secrets(secrets))
         }
         _ => Err(Invalid::new(problems)),
     }

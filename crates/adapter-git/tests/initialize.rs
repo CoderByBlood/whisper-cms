@@ -8,7 +8,7 @@ use application::configuration::RepositoryInitializer;
 fn a_new_repository_is_on_main_with_no_commits() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("repository");
-    GixRepositories.initialize(&path).unwrap();
+    GixRepositories::default().initialize(&path).unwrap();
     assert!(path.join(".git").is_dir());
 
     let repository = gix::open_opts(&path, gix::open::Options::isolated()).unwrap();
@@ -26,7 +26,7 @@ fn an_error_names_the_path_and_a_reason() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("file");
     std::fs::write(&file, "x").unwrap();
-    let error = GixRepositories
+    let error = GixRepositories::default()
         .initialize(&file.join("repository"))
         .unwrap_err();
     assert_eq!(error.path, file.join("repository"));

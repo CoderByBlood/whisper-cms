@@ -21,6 +21,7 @@ every feature starts as a specification, becomes a plan, then tasks, then code.
 | `docs/configuration.md` | The site configuration and local instance settings: schemas, locations, and problem codes. |
 | `docs/policy.md` | Identities, roles, the action catalogue, Cedar policies, and the policy files' problem codes. |
 | `docs/secrets.md` | The secrets store, where its protection key comes from, the `whisper secret` commands, backup, and exit statuses. |
+| `docs/usage.md` | Using the `whisper` commands, including `whisper pull` and `whisper integrity` for the site repository. |
 | `docs/observability.md` | Errors, logs, metrics, and exit statuses. |
 | `docs/arc42/` | Architecture documentation (arc42) — the rationale behind the constitution. |
 | `docs/workspace.dsl` | Structurizr C4 model (context, container, component, and deployment views). |

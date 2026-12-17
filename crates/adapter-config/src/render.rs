@@ -80,6 +80,13 @@ pub fn render_settings(settings: &InstanceSettings) -> String {
     );
     text.push_str(&repository);
     text.push('\n');
+    if let Some(path) = settings.repository_certificate() {
+        let path = quote(&path.to_string_lossy());
+        setting(&mut text, SETTINGS_SCHEMA, "repository_certificate", &path);
+    } else {
+        comment(&mut text, SETTINGS_SCHEMA, "repository_certificate");
+        text.push_str("# repository_certificate = \"/etc/ssl/git-authority.pem\"\n");
+    }
     text.push_str("\n[secrets]\n");
     let (key, file) = match settings.secrets() {
         KeySourceSettings::Platform => ("platform", None),

@@ -139,14 +139,17 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
 - **Licences:** allowed are MIT, Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-2-Clause,
   BSD-3-Clause, ISC, Zlib, Unicode-3.0, and MPL-2.0. MPL-2.0 crates are used unmodified; a change
   to an MPL-2.0 file must be published under MPL-2.0. Adding a licence needs a pull request that
-  changes this list.
+  changes this list. A licence accepted for one crate only is a `deny.toml` exception, listed here:
+  `webpki-root-certs` (CDLA-Permissive-2.0), Mozilla's root certificate data, used by
+  `rustls-platform-verifier` where a platform has no usable trust store.
 - **Bans:** wildcard versions and git dependencies from unreviewed sources are denied. Duplicate
   versions are denied except for reviewed `skip` entries with a reason. The current skips are
   `syn` 2, used by `prost-derive` next to the workspace's `syn` 3; the `windows-sys` and
   `windows-link` releases that the exporter's HTTP stack uses next to the ones `clap` uses; the
   `parking_lot` 0.12 and `hashbrown` 0.16 families that parts of `gix` use next to its newer ones;
-  and `rand_core` 0.9 and `getrandom` 0.3, which `opentelemetry_sdk` uses next to the 0.10 and 0.4
-  generation of `gix` and `proptest`.
+  `rand_core` 0.9 and `getrandom` 0.3, which `opentelemetry_sdk` uses next to the 0.10 and 0.4
+  generation of `gix` and `proptest`; `hashbrown` 0.14, under `gix`'s temporary-file registry;
+  and `windows-link` 0.100, under `rustls-platform-verifier`'s Android path.
 - **Crate placement:** the `dependency-graph` guardrail fails if `domain` or `application`
   depends, directly or transitively, through normal or build dependencies, on an I/O,
   async-runtime, framework, storage-engine, Git, WebAssembly-runtime, or telemetry-backend crate,
@@ -157,13 +160,18 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
 - **Telemetry and errors:** `tracing` (the instrumentation facade) and `thiserror` (typed errors)
   may be used by any crate except that `domain` stays free of `tracing`. The OpenTelemetry crates
   are pinned to one minor release together, with OTLP over HTTP through a blocking `reqwest`
-  client and no TLS stack (TD-14). `testkit`'s test collector is the only
+  client; `https` collectors are refused (TD-14), although `reqwest`'s rustls stack is now in the
+  tree for Git. `testkit`'s test collector is the only
   crate that depends on `opentelemetry-proto` and `prost` directly. Conventions for using them are in [observability.md](observability.md).
 - **Configuration and Git:** `domain` uses `url` (base and repository addresses), `jiff` with its
   bundled time zone database (so every platform accepts the same names), and `sha2` (the
   configuration fingerprint); `application` uses `strsim` for "did you mean" suggestions. Only
   `adapter-config` parses TOML (`toml`), and only `adapter-git` uses Git (`gix`, default features
-  off, with `sha1`), so the file format and the Git library stay replaceable. The rules for the
+  off, with `sha1`, `index`, `fsck`, `credentials`, and the blocking network client over
+  `reqwest` with rustls, `aws-lc-rs`, and the platform's trust store), so the file format and the
+  Git library stay replaceable. `adapter-git` also uses `reqwest` directly, to trust one extra root
+  certificate. `testkit`'s HTTPS Git server uses `tiny_http`, `rustls`, and `rcgen` (default
+  features off, with `aws_lc_rs` and `pem`), and runs Git's own `git http-backend`. The rules for the
   files themselves are in [configuration.md](configuration.md).
 - **Policy:** only `adapter-policy` uses Cedar (`cedar-policy`, default features off, so its
   extension functions and partial evaluation are out; `miette` reads the positions of its

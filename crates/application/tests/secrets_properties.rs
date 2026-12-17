@@ -2,7 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use application::secrets::{NewSecret, SecretsError, TrustedReader, read_secret, set_secret};
+use application::secrets::{
+    NewSecret, SecretsError, SiteEnvironments, TrustedReader, read_secret, set_secret,
+};
 use domain::configuration::EnvironmentName;
 use domain::secrets::{SecretName, SecretValue};
 use jiff::Timestamp;
@@ -46,7 +48,7 @@ proptest! {
                     value: SecretValue::new(value(&names[index], name)).unwrap(),
                     now: Timestamp::UNIX_EPOCH,
                 };
-                set_secret(&store, &keys, &metrics, &environments, new).unwrap();
+                set_secret(&store, &keys, &metrics, SiteEnvironments::Defined(&environments), new).unwrap();
             }
         }
         for (name, stored) in &secrets {

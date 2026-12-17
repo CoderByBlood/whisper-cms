@@ -1,30 +1,248 @@
-//! The Git adapter: creating site repositories with `gix`, isolated from any user or system Git
-//! configuration (research R8). Feature 07 adds reading.
+//! The Git adapter: creating, opening, cloning, pulling, verifying, and reading site repositories
+//! with `gix`, isolated from any user or system Git configuration (specs/007-git-repository-access
+//! research R1–R9). It never runs hooks, filters, or credential helpers, and never writes a token
+//! into a repository.
 
-use std::path::Path;
+mod branches;
+mod remote;
+mod tree;
+mod verify;
+mod working_copy;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use application::configuration::{InitializeError, RepositoryInitializer};
+use application::repository::{
+    BranchMove, GitError, RemoteCredentials, SiteRepositories, SiteRepository, TreeReadError,
+};
+use domain::configuration::{BranchName, Environments, RepositorySource};
+use domain::repository::{
+    CheckedOut, CommitId, IntegrityReport, RepositoryPath, TreeEntry, WorkingCopyUpdate,
+};
 
-/// Creates site repositories with `gix`.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct GixRepositories;
+/// Creates, opens, and clones site repositories with `gix`.
+#[derive(Clone, Debug, Default)]
+pub struct GixRepositories {
+    /// One more root certificate, in PEM, trusted for HTTPS remotes.
+    trusted: Option<Arc<[u8]>>,
+    /// Stops each working-copy update after its record and this many files (crash tests).
+    interrupt_after: Option<usize>,
+}
+
+impl GixRepositories {
+    /// These repositories, trusting the PEM certificate `pem` as a root for HTTPS remotes, in
+    /// addition to those the platform trusts (research R3).
+    ///
+    /// # Errors
+    ///
+    /// [`GitError::InvalidCertificate`] when `pem` is not a PEM certificate.
+    pub fn with_trusted_certificate(self, pem: &str) -> Result<Self, GitError> {
+        // Building a client makes the TLS stack parse each certificate as a trust anchor.
+        reqwest::Certificate::from_pem_bundle(pem.as_bytes())
+            .map_err(text)
+            .and_then(|certificates| {
+                if certificates.is_empty() {
+                    Err("no PEM certificate found".to_owned())
+                } else {
+                    reqwest::blocking::Client::builder()
+                        .tls_certs_merge(certificates)
+                        .build()
+                        .map_err(text)
+                }
+            })
+            .map(|_| Self {
+                trusted: Some(Arc::from(pem.as_bytes())),
+                ..self
+            })
+            .map_err(|reason| GitError::InvalidCertificate { reason })
+    }
+
+    /// These repositories, stopping each working-copy update after its record and `files`
+    /// files with [`GitError::Io`], as a crash would. For crash tests only.
+    #[must_use]
+    pub fn interrupted(self, files: usize) -> Self {
+        Self {
+            interrupt_after: Some(files),
+            ..self
+        }
+    }
+}
+
+/// The options every repository is opened with: no system, user, or environment configuration,
+/// no reflog, and a fixed identity for the reflog-free reference updates (research R8).
+fn open_options() -> gix::open::Options {
+    gix::open::Options::isolated().config_overrides([
+        "core.logAllRefUpdates=false",
+        "user.name=WhisperCMS",
+        "user.email=whisper@localhost",
+    ])
+}
+
+/// An I/O failure at `path`, for `map_err`.
+fn io_error<E: ToString>(path: &Path) -> impl FnOnce(E) -> GitError {
+    let path = path.to_path_buf();
+    move |error| GitError::Io {
+        path,
+        reason: error.to_string(),
+    }
+}
+
+/// An error's text, for `map_err`.
+#[expect(clippy::needless_pass_by_value, reason = "passed to `map_err` by name")]
+fn text(error: impl ToString) -> String {
+    error.to_string()
+}
+
+/// A repository that `gix` cannot read, for `map_err`.
+#[expect(clippy::needless_pass_by_value, reason = "passed to `map_err` by name")]
+fn damaged(error: impl ToString) -> GitError {
+    GitError::Damaged {
+        reason: error.to_string(),
+    }
+}
 
 impl RepositoryInitializer for GixRepositories {
     fn initialize(&self, path: &Path) -> Result<(), InitializeError> {
-        let options = gix::create::Options {
-            destination_must_be_empty: Some(true),
-            ..gix::create::Options::default()
-        };
-        gix::ThreadSafeRepository::init_opts(
-            path,
-            gix::create::Kind::WithWorktree,
-            options,
-            gix::open::Options::isolated(),
-        )
-        .map(drop)
-        .map_err(|e| InitializeError {
+        create(path).map(drop).map_err(|e| InitializeError {
             path: path.to_path_buf(),
             reason: e.to_string(),
         })
+    }
+}
+
+/// Creates an empty repository with a working copy at `path`, which must be missing or empty.
+fn create(path: &Path) -> gix::Result<gix::Repository> {
+    let options = gix::create::Options {
+        destination_must_be_empty: Some(true),
+        ..gix::create::Options::default()
+    };
+    gix::ThreadSafeRepository::init_opts(
+        path,
+        gix::create::Kind::WithWorktree,
+        options,
+        open_options(),
+    )
+    .map(Into::into)
+}
+
+/// A site repository opened with `gix`.
+#[derive(Debug)]
+pub struct GixRepository {
+    repository: gix::Repository,
+    path: PathBuf,
+    options: GixRepositories,
+}
+
+impl SiteRepositories for GixRepositories {
+    type Repository = GixRepository;
+
+    fn open(&self, path: &Path) -> Result<Option<GixRepository>, GitError> {
+        // A site repository always has a working copy, so its `.git` says it is there.
+        if !path.join(".git").exists() {
+            return Ok(None);
+        }
+        gix::open_opts(path, open_options())
+            .map(|repository| {
+                Some(GixRepository {
+                    repository,
+                    path: path.to_path_buf(),
+                    options: self.clone(),
+                })
+            })
+            .map_err(damaged)
+    }
+
+    fn clone_from(
+        &self,
+        source: &RepositorySource,
+        path: &Path,
+        credentials: &impl RemoteCredentials,
+    ) -> Result<GixRepository, GitError> {
+        let existed = path.exists();
+        let empty = fs::read_dir(path).map_or(!existed, |mut entries| entries.next().is_none());
+        if !empty {
+            return Err(GitError::DestinationNotEmpty {
+                path: path.to_path_buf(),
+            });
+        }
+        let cloned = create(path)
+            .map_err(io_error(path))
+            .map(|repository| GixRepository {
+                repository,
+                path: path.to_path_buf(),
+                options: self.clone(),
+            })
+            .and_then(|clone| remote::clone_into(&clone, source, credentials).map(|()| clone));
+        if cloned.is_err() {
+            remove_clone(path, existed);
+        }
+        cloned
+    }
+}
+
+/// Removes what a failed clone left at `path`: everything, or only its contents when the
+/// directory `existed` before.
+fn remove_clone(path: &Path, existed: bool) {
+    if existed {
+        let entries = fs::read_dir(path).into_iter().flatten().flatten();
+        for entry in entries {
+            let _ = fs::remove_dir_all(entry.path()).or_else(|_| fs::remove_file(entry.path()));
+        }
+    } else {
+        let _ = fs::remove_dir_all(path);
+    }
+}
+
+impl SiteRepository for GixRepository {
+    fn head(&self, branch: &BranchName) -> Result<Option<CommitId>, GitError> {
+        branches::head(&self.repository, branch)
+    }
+
+    fn checked_out(&self) -> Result<Option<CheckedOut>, GitError> {
+        branches::checked_out(&self.repository)
+    }
+
+    fn fetch(
+        &self,
+        source: &RepositorySource,
+        branches: &[BranchName],
+        credentials: &impl RemoteCredentials,
+    ) -> Result<Vec<(BranchName, Option<CommitId>)>, GitError> {
+        remote::fetch(self, source, branches, credentials)
+    }
+
+    fn contains(&self, descendant: &CommitId, ancestor: &CommitId) -> Result<bool, GitError> {
+        branches::contains(&self.repository, descendant, ancestor)
+    }
+
+    fn move_branches(&self, moves: &[BranchMove]) -> Result<(), GitError> {
+        branches::move_branches(&self.repository, &self.path, moves)
+    }
+
+    fn update_working_copy(&self) -> Result<WorkingCopyUpdate, GitError> {
+        working_copy::update(self)
+    }
+
+    fn verify(&self, environments: &Environments) -> Result<IntegrityReport, GitError> {
+        verify::verify(self, environments)
+    }
+
+    fn list(
+        &self,
+        commit: &CommitId,
+        path: &RepositoryPath,
+    ) -> Result<Vec<TreeEntry>, TreeReadError> {
+        tree::list(&self.repository, commit, path)
+    }
+
+    fn read(
+        &self,
+        commit: &CommitId,
+        path: &RepositoryPath,
+        limit: u64,
+    ) -> Result<Vec<u8>, TreeReadError> {
+        tree::read(&self.repository, commit, path, limit)
     }
 }

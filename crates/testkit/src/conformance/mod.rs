@@ -8,6 +8,7 @@ pub mod configuration_files;
 pub mod key_source;
 pub mod metrics;
 pub mod policy_engine;
+pub mod repository;
 pub mod repository_initializer;
 pub mod secrets_store;
 

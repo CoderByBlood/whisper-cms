@@ -6,17 +6,19 @@ use std::fmt::Write as _;
 use std::io::{self, IsTerminal, Read, Write};
 
 use adapter_config::TomlFiles;
+use adapter_git::GixRepositories;
 use adapter_secrets::{
     AnyKeySource, EnvironmentKey, FileKey, FileSecretsStore, KEY_VARIABLE, PlatformKeys,
     write_new_key,
 };
-use application::configuration::load;
+use application::configuration::{load_settings, load_site};
+use application::repository::SiteRepositories;
 use application::secrets::{
-    KeySource, NewSecret, SecretsError, list_secrets, rekey, remove_secret, set_secret,
-    site_environment,
+    KeySource, NewSecret, SecretsError, SiteEnvironments, list_secrets, rekey, remove_secret,
+    set_secret, site_environment,
 };
 use application::telemetry::Metrics;
-use domain::configuration::{EnvironmentName, InvalidValue, KeySourceSettings};
+use domain::configuration::{EnvironmentName, InstanceSettings, InvalidValue, KeySourceSettings};
 use domain::secrets::{SecretName, SecretRecord, SecretValue};
 use zeroize::Zeroizing;
 
@@ -55,6 +57,12 @@ enum Refused {
     /// The site has several environments and none was chosen.
     #[error("the site has several environments ({defined}); choose one with --environment")]
     ChooseEnvironment { defined: String },
+    /// The site directory holds no repository yet, so no environment is known (FR-016b).
+    #[error(
+        "the site directory holds no repository yet, so its environments are not known; name \
+         the environment with --environment"
+    )]
+    EnvironmentRequired,
     /// The new key file could not be written.
     #[error(transparent)]
     NewKey(#[from] adapter_secrets::NewKeyError),
@@ -67,18 +75,29 @@ impl Refused {
             Self::Secrets(error) => secrets_status(error),
             Self::Unreadable { .. } => ExitStatus::Failure,
             Self::NewKey(_) => ExitStatus::CannotCreate,
-            Self::Name { .. } | Self::Value { .. } | Self::ChooseEnvironment { .. } => {
-                ExitStatus::Usage
-            }
+            Self::Name { .. }
+            | Self::Value { .. }
+            | Self::ChooseEnvironment { .. }
+            | Self::EnvironmentRequired => ExitStatus::Usage,
         }
     }
 }
 
-/// The instance a command works on: its store, its key source, and its site's environments.
+/// The instance a command works on: its store, its key source, and its site's environments,
+/// `None` until the site directory holds a repository.
 struct Site {
     store: FileSecretsStore,
     keys: AnyKeySource,
-    environments: Vec<EnvironmentName>,
+    environments: Option<Vec<EnvironmentName>>,
+}
+
+impl Site {
+    /// The environments a secret may be stored for.
+    fn environments(&self) -> SiteEnvironments<'_> {
+        self.environments
+            .as_deref()
+            .map_or(SiteEnvironments::Unknown, SiteEnvironments::Defined)
+    }
 }
 
 /// Runs a `secret` command and writes its result.
@@ -96,39 +115,52 @@ pub fn run(command: &SecretCommand, metrics: &impl Metrics) -> ExitStatus {
     }
 }
 
-/// Loads the configuration of the instance `instance` names, and opens its secrets store and key
-/// source. Reports a failure and returns its status.
+/// Loads the settings of the instance `instance` names, and its site configuration when its site
+/// directory holds a repository, and opens its secrets store and key source. Reports a failure
+/// and returns its status.
 fn open(instance: &InstanceArgs, metrics: &impl Metrics) -> Result<Site, ExitStatus> {
     let base = current_directory();
     let location = settings_location(instance.settings.as_deref(), &base)
         .map_err(|error| crate::fail(&error, ExitStatus::Usage))?;
-    let loaded =
-        load(&TomlFiles, metrics, &location, &overrides(instance, base)).map_err(|invalid| {
-            report_invalid(&invalid, "configuration");
-            ExitStatus::InvalidConfiguration
-        })?;
-    let directory = loaded.settings.site_directory().path();
-    let keys = match loaded.settings.secrets() {
+    let invalid = |invalid| {
+        report_invalid(&invalid, "configuration");
+        ExitStatus::InvalidConfiguration
+    };
+    let settings = load_settings(&TomlFiles, metrics, &location, &overrides(instance, base))
+        .map_err(invalid)?;
+    let repository = settings.site_directory().repository();
+    let environments = if matches!(GixRepositories::default().open(&repository), Ok(None)) {
+        None
+    } else {
+        let (site, _) = load_site(&TomlFiles, metrics, &repository).map_err(invalid)?;
+        Some(
+            site.environments()
+                .iter()
+                .map(|(name, _)| name.clone())
+                .collect(),
+        )
+    };
+    Ok(Site {
+        store: FileSecretsStore::new(settings.site_directory().path()),
+        keys: key_source(&settings),
+        environments,
+    })
+}
+
+/// The protection key's source that `settings` name.
+pub fn key_source(settings: &InstanceSettings) -> AnyKeySource {
+    let directory = settings.site_directory().path();
+    match settings.secrets() {
         KeySourceSettings::Platform => AnyKeySource::Platform(PlatformKeys::new(directory)),
         KeySourceSettings::File(path) => AnyKeySource::File(FileKey::new(path)),
         KeySourceSettings::Environment => AnyKeySource::Environment(EnvironmentKey::from_variable(
             variable(KEY_VARIABLE).and_then(|value| value.into_string().ok()),
         )),
-    };
-    Ok(Site {
-        store: FileSecretsStore::new(directory),
-        keys,
-        environments: loaded
-            .site
-            .environments()
-            .iter()
-            .map(|(name, _)| name.clone())
-            .collect(),
-    })
+    }
 }
 
 /// The exit status for `error` (data-model.md `SecretsError`).
-const fn secrets_status(error: &SecretsError) -> ExitStatus {
+pub const fn secrets_status(error: &SecretsError) -> ExitStatus {
     match error {
         SecretsError::KeyUnavailable { .. } => ExitStatus::Unavailable,
         SecretsError::KeyInvalid { .. } | SecretsError::KeyFileExposed { .. } => {
@@ -138,9 +170,9 @@ const fn secrets_status(error: &SecretsError) -> ExitStatus {
         SecretsError::Damaged { .. }
         | SecretsError::UnsupportedVersion { .. }
         | SecretsError::Missing { .. } => ExitStatus::InvalidInput,
-        SecretsError::UnknownEnvironment { .. } | SecretsError::KeyNotReplaceable => {
-            ExitStatus::Usage
-        }
+        SecretsError::UnknownEnvironment { .. }
+        | SecretsError::InvalidEnvironment { .. }
+        | SecretsError::KeyNotReplaceable => ExitStatus::Usage,
         SecretsError::Full { .. } => ExitStatus::CannotCreate,
         SecretsError::Io { .. } => ExitStatus::Failure,
     }
@@ -167,16 +199,18 @@ fn name(name: &str) -> Result<SecretName, Refused> {
 
 /// The environment `option` names, or the site's only environment.
 fn environment(site: &Site, option: Option<&str>) -> Result<String, Refused> {
-    match (option, site.environments.as_slice()) {
-        (Some(environment), _) => Ok(environment.to_owned()),
-        (None, [only]) => Ok(only.to_string()),
-        (None, defined) => Err(Refused::ChooseEnvironment {
+    let environments = site.environments();
+    match (option, environments, environments.only()) {
+        (Some(environment), _, _) => Ok(environment.to_owned()),
+        (None, _, Some(only)) => Ok(only.to_string()),
+        (None, SiteEnvironments::Defined(defined), None) => Err(Refused::ChooseEnvironment {
             defined: defined
                 .iter()
                 .map(EnvironmentName::as_str)
                 .collect::<Vec<_>>()
                 .join(", "),
         }),
+        (None, SiteEnvironments::Unknown, None) => Err(Refused::EnvironmentRequired),
     }
 }
 
@@ -212,7 +246,7 @@ fn read_value(prompt: &str) -> Result<SecretValue, Refused> {
 fn target(site: &Site, args: &SecretArgs) -> Result<(SecretName, EnvironmentName), Refused> {
     let name = name(&args.name)?;
     let environment = environment(site, args.environment.as_deref())?;
-    Ok((name, site_environment(&site.environments, &environment)?))
+    Ok((name, site_environment(site.environments(), &environment)?))
 }
 
 /// `secret set`.
@@ -226,7 +260,13 @@ fn set(site: &Site, args: &SecretArgs, metrics: &impl Metrics) -> ExitStatus {
             value,
             now: jiff::Timestamp::now(),
         };
-        set_secret(&site.store, &site.keys, metrics, &site.environments, secret)?;
+        set_secret(
+            &site.store,
+            &site.keys,
+            metrics,
+            site.environments(),
+            secret,
+        )?;
         Ok(shown)
     });
     result.map_or_else(|error| failed(&error), |shown| print(&shown))

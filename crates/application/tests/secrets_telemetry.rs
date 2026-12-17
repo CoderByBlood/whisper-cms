@@ -3,7 +3,8 @@
 //! otherwise race with the capture (docs/observability.md). FR-015, FR-019.
 
 use application::secrets::{
-    NewSecret, TrustedReader, list_secrets, read_secret, rekey, remove_secret, set_secret,
+    NewSecret, SiteEnvironments, TrustedReader, list_secrets, read_secret, rekey, remove_secret,
+    set_secret,
 };
 use domain::configuration::EnvironmentName;
 use domain::secrets::{SecretName, SecretValue};
@@ -29,7 +30,7 @@ fn each_operation_opens_one_span_with_its_kind_and_outcome_and_no_value() {
             &store,
             &keys,
             metrics,
-            std::slice::from_ref(&production),
+            SiteEnvironments::Defined(std::slice::from_ref(&production)),
             new,
         )
         .unwrap();
@@ -124,7 +125,7 @@ fn finishing_an_interrupted_re_key_is_reported() {
             &store,
             &keys,
             metrics,
-            std::slice::from_ref(&production),
+            SiteEnvironments::Defined(std::slice::from_ref(&production)),
             new,
         )
         .unwrap();

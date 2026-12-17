@@ -99,6 +99,12 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Schema-checked parsing of front matter, content, and configuration.
   - Invalid data rejected before persistence.
 
+- **Repository Integrity (AD-048):**
+  - Pulls only fast-forward. A branch whose remote history was rewritten is refused and reported, and the other branches still move; all branches that move do so in one reference transaction.
+  - `whisper integrity` checks that each environment branch exists, that every object in their histories is present, hashes to its id, and decodes, and that the working copy matches the checked-out commit. It never writes.
+  - The working copy belongs to WhisperCMS: it is written from Git objects through temporary files and renames, a record makes an interrupted update finishable, and a file changed by hand stops the update instead of being overwritten.
+  - Reads of an environment's files come from its branch's commit, never from the working copy, and are limited to 16 MiB.
+
 - **Durability Guarantees:**
   - Git commits atomic and cryptographically signed.
   - Authoritative stores are crash-safe and backed up; derived stores are recoverable by rebuilding from Git.

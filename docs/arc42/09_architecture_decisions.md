@@ -60,6 +60,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-045 | Use gitoxide (`gix`) for Git | Pure Rust on every platform, and deterministic repositories |
 | AD-046 | Cedar evaluates policy; owners author TOML | A verified engine decides; simple roles stay simple to write |
 | AD-047 | Seal each instance's secrets in one authenticated file under a platform or operator key | Tampering is detected, credentials stay per instance, and extensions cannot reach them |
+| AD-048 | Read Git through `gix` with our own working-copy writer; pulls only fast-forward | Damage and rewritten history are caught, and no repository code or Git configuration runs |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -844,3 +845,23 @@ Each instance needs credentials, such as a Git remote token, a commit signing ke
 - Android has no platform key store until the admin client in feature 41; a key file is used meanwhile (TD-16).  
 - Linux CI runs the check inside a D-Bus session with an unlocked GNOME Keyring so the platform-key tests reach a real Secret Service, and Linux contributors need a running Secret Service.  
 - A wrong key exits with the new status 77 (`EX_NOPERM`).
+
+## 9.49 AD-048 — Read Git Through `gix` With Our Own Working-Copy Writer; Pulls Only Fast-Forward
+**Context:**  
+Servers and admin clients clone and update the site repository and read each environment's branch. Git is the system of record, so a damaged object or a rewritten history must not be served, and nothing in a repository or in the machine's Git configuration may run code or change behaviour (Principles I, IX, X). A private remote needs the instance's token, which must never be logged or stored outside the secrets store (AD-047).
+
+**Decision:**  
+`adapter-git` implements the `SiteRepositories` and `SiteRepository` ports with `gix` 0.91 (AD-045), opened in isolated mode. Clone and fetch use `gix`'s own transports: local paths through `git-upload-pack`, and HTTPS through `reqwest` with rustls, checked against the platform's trust store plus an optional extra authority. The token comes through the `RemoteCredentials` port, read from the secrets store only when the remote asks for credentials, as the password of `x-access-token`. SSH is refused. `pull` decides each environment branch in the application circle (current, created, fast-forward, missing, refused) and moves every branch that moves in one reference transaction. The working copy is written by our own code from Git objects, with no checkout filters, attributes, or hooks; links are written as files holding their targets. An update records its target first and removes the record last, so it can be finished after a crash. Integrity is checked by walking every object reachable from each environment branch, hashing and decoding each. Specification: `specs/007-git-repository-access/research.md` R1–R13.
+
+**Rationale:**  
+- `gix` stays pure Rust on every platform, and isolated mode ignores the user's and the system's configuration, so `url.insteadOf`, credential helpers, and hooks cannot redirect or run anything.  
+- `gix`'s checkout applies attributes and filters; writing the few file kinds a site needs ourselves keeps committed bytes exactly as committed and keeps repository-configured programs out.  
+- Fast-forward-only pulls turn a force-push or a compromised remote into a refusal the operator sees, instead of silently replacing history that was already served.  
+- Walking each environment's history ourselves checks exactly the objects that can be served, hashing and decoding each, and names the environment of every missing one.  
+- Rejected: running the `git` program for every operation (reads configuration, runs hooks, needs Git installed); `git2` (C, AD-045); fetching every branch at clone (environments are known only once `site.toml` is read).
+
+**Consequences:**  
+- Cloning from a local path needs the `git` program; HTTPS needs nothing installed.  
+- rustls with `aws-lc-rs` joins the tree; `webpki-root-certs` adds a CDLA-Permissive-2.0 licence exception in `deny.toml`.  
+- SSH remotes (TD-17) and Bitbucket's token user name (TD-18) wait for later features.  
+- `whisper pull` and `whisper integrity` are added; `whisper integrity` exits with the new status 66 when there is no repository.

@@ -37,7 +37,11 @@ url = "2.5"
 jiff = { version = "1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 sha2 = "0.11"
 strsim = "0.11"
-gix = { version = "0.91", default-features = false, features = ["sha1"] }
+# Git read side (specs/007-git-repository-access/research.md R1, R3, R11).
+gix = { version = "0.91", default-features = false, features = ["sha1", "blocking-network-client", "blocking-http-transport-reqwest-rust-tls", "index", "credentials"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+rustls = "0.23"
 proptest = "1"
 tempfile = "3"
 # Policy (specs/005-policy-engine/plan.md, Dependency Register).
