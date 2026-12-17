@@ -152,8 +152,9 @@ are listed in [`docs/engineering-standards.md`](docs/engineering-standards.md).
 Before the first run, install the tools:
 
 1. [rustup](https://rustup.rs/). The repository's `rust-toolchain.toml` selects
-   the pinned Rust release, with `rustfmt`, `clippy`, and `llvm-tools-preview`,
-   the first time you build.
+   the pinned Rust release, with `rustfmt`, `clippy`, `llvm-tools-preview`, and
+   the Android and iOS targets the `mobile` guardrail builds for, the first time
+   you build.
 2. The guardrail tools:
 
    ```sh
@@ -163,6 +164,38 @@ Before the first run, install the tools:
 The check tells you if a tool is missing or too old, with the command that
 installs it. The `deny` and `audit` guardrails download the RustSec advisory
 database, so they need a network connection.
+
+### Continuous integration
+
+Every pull request runs four required checks, and `main` accepts a pull request
+only when all of them pass:
+
+- `check (linux)`, `check (macos)`, and `check (windows)` run `cargo xtask check`
+  on a fresh checkout of each platform. A failure shows the same report you get
+  locally, so reproduce it with `cargo xtask check`, or with
+  `cargo xtask check --only <guardrail>` for the guardrail that failed. A failure
+  on another platform than yours is usually a path or line-ending difference.
+- `coverage` merges the coverage of the three platforms and requires 100 % of
+  lines, regions, and functions. It lists each uncovered `path:line:column`.
+  Reproduce it locally with
+  `cargo xtask coverage export --output cov.json && cargo xtask coverage merge cov.json`
+  after a `cargo xtask check`. It also fails whenever a `check` job failed.
+
+Pushing again to a pull request cancels the checks still running for the older
+commit.
+
+Two scheduled jobs watch `main`: a daily dependency audit and weekly mutation
+testing. Each keeps one issue, labelled `scheduled-audit` or
+`scheduled-mutants`, open while it finds something. A maintainer can start them
+from the repository's Actions tab (**Scheduled** → **Run workflow**), or preview
+them locally with `cargo xtask scheduled audit --dry-run` or
+`cargo xtask scheduled mutants --dry-run` (the second needs
+`cargo install --locked cargo-mutants`).
+
+The required checks are listed in `.github/required-checks.toml`. After changing
+that file, a maintainer with administrator rights applies it with
+`cargo xtask required-checks apply`; `--dry-run` shows the ruleset it would
+write, and `cargo xtask required-checks show` compares the file with GitHub.
 
 ## I need a feature
 

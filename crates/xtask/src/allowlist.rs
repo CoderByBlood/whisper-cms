@@ -375,7 +375,7 @@ fn stale(entry: &str) -> Finding {
 }
 
 /// Reads and parses `allowlist.toml` at `root`.
-fn read_allowlist(root: &Path) -> Result<Allowlist, Vec<Finding>> {
+pub(crate) fn read_allowlist(root: &Path) -> Result<Allowlist, Vec<Finding>> {
     let text = fs::read_to_string(root.join(FILE)).map_err(|error| {
         vec![Finding::new(
             "allowlist: missing file",
@@ -392,21 +392,4 @@ pub(crate) fn guardrail(root: &Path) -> Outcome {
         read_workspace(root).map(|files| allowlist_findings(&files.sources, &allowlist))
     });
     Outcome::from_findings(findings.unwrap_or_else(|findings| findings))
-}
-
-/// The `miri` guardrail: not applicable until `allowlist.toml` has an `[[unsafe]]` entry, then
-/// failed until a Miri run is implemented (research R11).
-pub(crate) fn miri(root: &Path) -> Outcome {
-    match read_allowlist(root) {
-        Err(findings) => Outcome::from_findings(findings),
-        Ok(allowlist) if allowlist.unsafe_entries.is_empty() => {
-            Outcome::NotApplicable("no [[unsafe]] entries in allowlist.toml".to_owned())
-        }
-        Ok(_) => Outcome::failed(Finding::new(
-            "miri: not implemented",
-            FILE,
-            "allowlist.toml has [[unsafe]] entries, but the Miri run is not implemented yet; the \
-             feature that adds unsafe code must add it (research R11)",
-        )),
-    }
 }

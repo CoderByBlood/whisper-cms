@@ -1,0 +1,9 @@
+# The checks `main` requires before a pull request can merge (FR-008, research R8).
+# Apply after changing this file, with administrator rights on the repository:
+#   cargo xtask required-checks apply --dry-run   # review the ruleset it would write
+#   cargo xtask required-checks apply
+# Every name must be a job that reports on every pull request (.github/workflows/ci.yml).
+repository = "CoderByBlood/whisper-cms"
+ruleset = "protect main"
+integration-id = 15368 # GitHub Actions
+checks = ["check (linux)", "check (macos)", "check (windows)", "coverage"]

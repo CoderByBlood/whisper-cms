@@ -1,0 +1,95 @@
+# Runs the local check on every desktop platform, then merges coverage across them
+# (specs/002-ci-pipeline/contracts/workflows.md). Every step that decides anything is a
+# `cargo xtask` command, so CI and local results agree. Actions are pinned to commits (research R3).
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: check (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            runner: ubuntu-latest
+          - platform: macos
+            runner: macos-latest
+          - platform: windows
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-llvm-cov@0.9.4,cargo-deny@0.22.3,cargo-audit@0.23.0
+      - name: Install the Miri toolchain when allowlist.toml has [[unsafe]] entries
+        shell: bash
+        run: |
+          if grep -q '^\[\[unsafe\]\]' allowlist.toml; then
+            toolchain=$(sed -n 's/^miri-toolchain = "\(.*\)"/\1/p' Cargo.toml)
+            rustup toolchain install "$toolchain" --profile minimal --component miri
+          fi
+      - name: cargo xtask check
+        run: cargo xtask check
+      - name: Export coverage
+        run: cargo xtask coverage export --output coverage-${{ matrix.platform }}.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ matrix.platform }}
+          path: coverage-${{ matrix.platform }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  coverage:
+    needs: check
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Every platform's check passed
+        if: needs.check.result != 'success'
+        run: |
+          echo "::error::the check failed on at least one platform (result: ${{ needs.check.result }}); merged coverage needs every platform"
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-*
+          path: coverage
+          merge-multiple: true
+      - name: Merge coverage and check 100 %
+        run: >-
+          cargo xtask coverage merge
+          coverage/coverage-linux.json
+          coverage/coverage-macos.json
+          coverage/coverage-windows.json

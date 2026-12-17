@@ -19,8 +19,16 @@ clap = { version = "4.6", features = ["derive"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 syn = { version = "3", features = ["full", "visit", "parsing"] }
 toml = "1.2"
+
+# Settings read by `cargo xtask` (specs/002-ci-pipeline/data-model.md).
+[workspace.metadata.xtask]
+# Crates used by admin clients: built for every mobile target in rust-toolchain.toml.
+admin-client-crates = ["domain", "application"]
+# The nightly that runs Miri on allowlisted `unsafe` crates; never used to build the product.
+miri-toolchain = "nightly-2026-12-14"
 
 # The lint table every crate inherits (docs/engineering-standards.md, Principles XIV and XV).
 [workspace.lints.rust]

@@ -1,6 +1,14 @@
 # Pinned toolchain (AD-034). Change only in its own pull request that passes every merge gate.
-# Mobile targets are added by feature 02, which first builds for them.
+# The targets are the mobile platforms the admin-client crates must build for (Principle XVIII.5);
+# the `mobile` guardrail builds for each of them. iPadOS uses the iOS targets.
 [toolchain]
 channel = "1.100.1"
 components = ["rustfmt", "clippy", "llvm-tools-preview"]
+targets = [
+    "aarch64-linux-android",
+    "x86_64-linux-android",
+    "aarch64-apple-ios",
+    "aarch64-apple-ios-sim",
+    "x86_64-apple-ios",
+]
 profile = "minimal"

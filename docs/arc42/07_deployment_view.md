@@ -202,7 +202,20 @@ This follows from hosting agents and is not yet decided:
 | **Admin Client Boundary** | The admin UI is isolated from the backend and cannot invoke privileged operations directly. |
 | **Secret Boundary** | Credentials are restricted to specific service layers (never exposed to extensions). |
 
-## 7.10 Summary
+## 7.10 Build and Verification Infrastructure
+**Summary:** Every change is built and verified on GitHub-hosted runners before it reaches `main` (AD-039, AD-042).
+
+| Node | Runner | Role |
+| ---- | ------ | ---- |
+| Linux CI | `ubuntu-latest` | `cargo xtask check` on a fresh checkout; merges the platforms' coverage; scheduled audit and mutation testing against `main` |
+| macOS CI | `macos-latest` | `cargo xtask check` on a fresh checkout |
+| Windows CI | `windows-latest` | `cargo xtask check` on a fresh checkout |
+
+- Each check runs every guardrail, including builds of the admin-client crates for the Android and iOS/iPadOS targets. Tests on mobile emulators and simulators join from feature 41.
+- CI holds no deployment credentials and uses no stored secrets; only the scheduled jobs may write, and only issues.
+- Nothing is deployed from CI: the server and admin client are built by their operators from a verified commit.
+
+## 7.11 Summary
 **Summary:** WhisperCMS’s deployment strategy emphasizes safety, determinism, and simplicity.
 - **Server:** Standalone Rust binary for macOS, Windows, and Linux that hosts extensions in WebAssembly sandboxes.
 - **Admin Client:** Local-first application on desktop and mobile managing Git-backed content and configuration.

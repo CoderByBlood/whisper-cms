@@ -2,13 +2,21 @@
 //!
 //! `xtask` sits outside the architecture's circles: it depends on no workspace crate and nothing
 //! may depend on it. Its public items are the contracts in
-//! `specs/001-workspace-guardrails/contracts/xtask-lib.md`. Pure functions turn inputs (metadata,
+//! `specs/001-workspace-guardrails/contracts/xtask-lib.md` and
+//! `specs/002-ci-pipeline/contracts/xtask-lib.md`. Pure functions turn inputs (metadata,
 //! sources, allowlist, tool output) into findings; external programs run through [`ToolRunner`].
 
 mod allowlist;
+mod commands;
+mod coverage;
 mod dependency_graph;
+mod miri;
+mod mobile;
 mod report;
+mod required_checks;
 mod runner;
+mod scheduled;
+mod settings;
 mod source_rules;
 mod tools;
 mod workspace;
@@ -17,11 +25,26 @@ use std::path::Path;
 use std::time::Instant;
 
 pub use allowlist::{Allowlist, DynEntry, UnsafeEntry, allowlist_findings, parse_allowlist};
+pub use coverage::{
+    CoverageExport, CoverageRegion, MergedCoverage, Metric, coverage_export_command,
+    coverage_merge_command, export_from_json, export_from_llvm_json, export_to_json,
+    merge_coverage, merge_coverage_files, write_coverage_export,
+};
 pub use dependency_graph::{
     BANNED_CORE_CRATES, BannedList, Category, dependency_graph_findings, parse_banned_list,
 };
 pub use report::{Finding, Findings, GuardrailName, GuardrailResult, Outcome, Report};
+pub use required_checks::{
+    REQUIRED_CHECKS_FILE, RequiredChecks, RulesetUpdate, apply_required_checks,
+    parse_required_checks, required_checks_command, ruleset_checks, ruleset_with_checks,
+    unreported_checks,
+};
 pub use runner::{ProcessRunner, ToolError, ToolOutput, ToolRunner};
+pub use scheduled::{
+    IssueAction, OpenIssue, ScheduledJob, describe_action, issue_action, mutant_findings,
+    run_scheduled, scheduled_command, sync_issue,
+};
+pub use settings::{XtaskSettings, parse_settings, toolchain_targets};
 pub use source_rules::source_rule_findings;
 pub use workspace::{ConfigFile, SourceFile};
 
@@ -78,11 +101,12 @@ fn run<R: ToolRunner>(
         GuardrailName::Tests => tools::tests(root, runner),
         GuardrailName::Doctests => tools::doctests(root, runner),
         GuardrailName::Coverage => tools::coverage(root, runner, tests_ran),
+        GuardrailName::Mobile => mobile::guardrail(root, runner),
         GuardrailName::DependencyGraph => dependency_graph::guardrail(root, runner, banned_list),
         GuardrailName::Allowlist => allowlist::guardrail(root),
         GuardrailName::SourceRules => source_rules::guardrail(root),
         GuardrailName::Deny => tools::deny(root, runner),
         GuardrailName::Audit => tools::audit(root, runner),
-        GuardrailName::Miri => allowlist::miri(root),
+        GuardrailName::Miri => miri::guardrail(root, runner),
     }
 }
