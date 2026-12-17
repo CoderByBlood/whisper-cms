@@ -55,8 +55,10 @@ pub fn default_settings_path(
                 .join("WhisperCMS")
         }),
         Platform::Windows => get("APPDATA").map(|data| data.join("WhisperCMS")),
+        // `has_root`, not `is_absolute`: a Unix path is absolute when it starts with `/`, and
+        // `is_absolute` would also demand a drive letter when this runs on Windows.
         Platform::Other => get("XDG_CONFIG_HOME")
-            .filter(|path| path.is_absolute())
+            .filter(|path| path.has_root())
             .or_else(|| get("HOME").map(|home| home.join(".config")))
             .map(|config| config.join("whispercms")),
     }
