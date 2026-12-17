@@ -101,3 +101,9 @@ fn read(root: &Path, file: &str, rule: &str) -> Result<String, Finding> {
     fs::read_to_string(root.join(file))
         .map_err(|error| Finding::new(rule, file, format!("could not be read: {error}")))
 }
+
+/// Deliberately untested: proves CI fails on uncovered code (feature 02, SC-004). Never merge.
+#[must_use]
+pub fn untested_for_ci_check() -> u32 {
+    42
+}

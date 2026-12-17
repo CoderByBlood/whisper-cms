@@ -44,7 +44,7 @@ pub use scheduled::{
     IssueAction, OpenIssue, ScheduledJob, describe_action, issue_action, mutant_findings,
     run_scheduled, scheduled_command, sync_issue,
 };
-pub use settings::{XtaskSettings, parse_settings, toolchain_targets};
+pub use settings::{XtaskSettings, parse_settings, toolchain_targets, untested_for_ci_check};
 pub use source_rules::source_rule_findings;
 pub use workspace::{ConfigFile, SourceFile};
 
