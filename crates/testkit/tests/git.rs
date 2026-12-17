@@ -21,12 +21,21 @@ fn served(git: &Git, scratch: &Path) -> Result<(), String> {
 }
 
 /// Clones `url` into `scratch/name` with `git`, trusting the server's authority.
+/// Git for Windows checks certificates with schannel, which ignores `GIT_SSL_CAINFO`; its OpenSSL
+/// backend honours it, as Git does elsewhere.
+const TLS_BACKEND: &[&str] = if cfg!(windows) {
+    &["-c", "http.sslBackend=openssl"]
+} else {
+    &[]
+};
+
 fn clone(git: &Git, scratch: &Path, server: &HttpsServer, url: &str, name: &str) -> bool {
     let authority = scratch.join("authority.pem");
     fs::write(&authority, server.authority()).is_ok()
         && git
             .command(scratch)
             .env("GIT_SSL_CAINFO", &authority)
+            .args(TLS_BACKEND)
             .args(["clone", "--quiet", url, name])
             .stderr(Stdio::null())
             .status()
