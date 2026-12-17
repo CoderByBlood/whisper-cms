@@ -121,6 +121,8 @@ repository = "https://git.example.com/example.git"
 | `schema` | integer | yes | — | `1`. |
 | `site_directory` | string | yes | — | A path. A relative path is relative to the settings file's directory. |
 | `repository` | string | no | — | A path, or a remote address: `https://host/path` without a user name or password, `ssh://[user@]host[:port]/path`, or `user@host:path`. `http://` and `git://` are refused. |
+| `secrets.key` | string | no | `"platform"` | Where the secrets store's protection key comes from: `"platform"` (the platform's credential store), `"file"` (`secrets.key_file`), or `"environment"` (the `WHISPER_SECRETS_KEY` variable). See [Secrets](secrets.md). |
+| `secrets.key_file` | string | no | — | Required when `secrets.key` is `"file"`, and refused otherwise. A path outside the site directory, relative to the settings file's directory; on Unix the file must not be readable or writable by its group or others. |
 
 Site settings (`site`, `title`, `description`, `base_address`, `time_zone`, `environments`) are
 refused here: change them in `site.toml`, where they are versioned.

@@ -74,6 +74,7 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 - No untrusted code execution during initialization.
 - An extension whose signature, manifest, or module fails validation is not registered.
 - Git provides a verifiable system baseline at runtime start: only signer-verified commits are served.
+- The secrets store is not opened during startup. It is opened when a trusted component first needs a secret, such as the Git remote's token, so an instance with no secrets needs no protection key. The commands that manage secrets are described in 6.8.
 
 ### **Updates While Running**
 A running server pulls new commits and verifies their signers as in step 2 before applying them:
@@ -298,9 +299,21 @@ A running server pulls new commits and verifies their signers as in step 2 befor
 | **Extension Host** | Package signatures verified on install and every load; WebAssembly sandbox enforces isolation; capability-based access to host interfaces. |
 | **Model Access** | Model gateway is the only route to a model; denied on the request path; subject to capability, policy, and usage limits. |
 | **Persistence** | Git cryptographically secures commits; a server serves a commit only after verifying its signature and that its signer is authorized for the paths it changes, so direct pushes cannot bypass roles. Visitor personal data stays out of Git. |
-| **Secrets** | Secrets store holds encrypted secrets accessible only to trusted components. |
+| **Secrets** | Each instance's secrets store is one authenticated, encrypted file; a change to any byte is detected before any secret is used, and a wrong key is told apart from an altered file. Values are read only through `read_secret` by a trusted reader (Git remote, commit signer, model gateway); no adapter, including the extension host, can depend on the store's adapter. No output, log, metric, trace, or error contains a value. |
 
 These guarantees ensure no untrusted code can alter system behavior outside its declared scope.
+
+### **Secrets Store Operations**
+The `whisper secret` commands find the instance and load its configuration as `whisper validate` does, so environment names come from `site.toml`. The rules and exit statuses are in [docs/secrets.md](../secrets.md).
+
+- **Storing a secret (`whisper secret set`):**
+  1. Read the value from standard input, or from a prompt that does not echo; never from an argument.
+  2. Get the protection key from the configured source. With the platform source, the first secret stored creates the key.
+  3. Take the exclusive lock `secrets/lock`, open the store, and check the key against the key check in its header.
+  4. Decrypt and authenticate the store, add or replace the secret, and seal it again with a new random nonce.
+  5. Write a temporary file, sync it, rename it over `secrets/store`, and on Unix sync the directory, so a crash leaves the old store or the new one.
+  6. Record the `whisper.secrets.operation` span and the `whisper.secrets.operations` counter, with the environment and name but never the value.
+- **Re-keying (`whisper secret rekey`):** with the platform source, a new key is saved beside the current one as a pending entry, the store is re-sealed under it, and only then is the pending key made current. If the re-key is interrupted, the next command that opens the store finds that the pending key opens it and finishes the re-key. With `--new-key-file`, the store is re-sealed under the key in that file, and the operator then points the settings or variable at it. Either way the old key no longer opens the store.
 
 ## 6.9 Summary
 **Summary:** WhisperCMS runtime flows are deterministic, observable, and safe.

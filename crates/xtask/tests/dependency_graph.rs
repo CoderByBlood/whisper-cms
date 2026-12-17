@@ -85,6 +85,19 @@ fn each_disallowed_edge_is_reported_with_its_kind() -> Result<(), String> {
     Ok(())
 }
 
+/// FR-016 of feature 06: an extension host is an adapter, so it can never reach the secrets
+/// adapter; only the binary composes the two (specs/006-secrets-store research R8).
+#[test]
+fn an_extension_host_cannot_depend_on_the_secrets_adapter() -> Result<(), String> {
+    assert_eq!(
+        findings("extension-host-depends-on-secrets")?,
+        vec![edge(
+            "adapter-extensions -> adapter-secrets (normal dependency)"
+        )]
+    );
+    Ok(())
+}
+
 #[test]
 fn a_disallowed_edge_says_what_is_allowed() -> Result<(), String> {
     let banned = parse_banned_list(BANNED_CORE_CRATES).map_err(|f| format!("{f:?}"))?;

@@ -134,6 +134,12 @@ pub enum InvalidValue {
          actions"
     )]
     ConditionOnSiteAction,
+    /// A secret's value is empty or larger than 64 KiB.
+    #[error("must be between 1 byte and 64 KiB long")]
+    SecretValueSize,
+    /// A protection key that is not 64 hexadecimal characters.
+    #[error("must be 64 hexadecimal characters")]
+    ProtectionKeyText,
     /// No enabled admin may change policy.
     #[error(
         "leaves no enabled admin identity whose roles grant `policy.change`, so no one could \

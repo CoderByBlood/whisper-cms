@@ -1,0 +1,69 @@
+//! The name of a secret.
+
+use std::fmt;
+
+use crate::configuration::InvalidValue;
+
+/// The name of a secret, such as `git.remote.token`: 1–128 characters, a lowercase ASCII letter
+/// first, then lowercase letters, digits, `.`, `-`, or `_` (FR-003). Names are not secret and may
+/// be shown and logged.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SecretName(String);
+
+impl SecretName {
+    /// The most characters a name may have.
+    pub const MAX: usize = 128;
+
+    /// Checks a secret name.
+    ///
+    /// ```
+    /// use domain::secrets::SecretName;
+    ///
+    /// assert!(SecretName::new("git.remote.token").is_ok());
+    /// assert!(SecretName::new("Git").is_err());
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::Empty`], [`InvalidValue::TooLong`], or [`InvalidValue::Malformed`]; none of
+    /// them contains the text.
+    pub fn new(value: impl Into<String>) -> Result<Self, InvalidValue> {
+        Self::checked(value.into())
+    }
+
+    /// The checks of [`SecretName::new`], kept out of the generic function.
+    fn checked(value: String) -> Result<Self, InvalidValue> {
+        let length = value.chars().count();
+        let well_formed = value.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+            && value.chars().all(|c| {
+                c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-' | '_')
+            });
+        if length == 0 {
+            Err(InvalidValue::Empty)
+        } else if length > Self::MAX {
+            Err(InvalidValue::TooLong {
+                max: Self::MAX,
+                found: length,
+            })
+        } else if well_formed {
+            Ok(Self(value))
+        } else {
+            Err(InvalidValue::Malformed {
+                reason: "must start with a lowercase letter and contain only lowercase letters, \
+                         digits, `.`, `-`, and `_`",
+            })
+        }
+    }
+
+    /// The name.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for SecretName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}

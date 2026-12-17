@@ -1,0 +1,121 @@
+# Secrets
+
+Each WhisperCMS instance keeps the credentials it needs, such as a Git remote token, a commit
+signing key, or a model provider's key, in an encrypted **secrets store** (Principle IX). Each
+secret belongs to one of the site's environments, so production and staging hold different values
+under the same name. Only trusted components inside WhisperCMS read values: the Git remote, the
+commit signer, and the model gateway. Extensions can never reach the store. No command prints a
+value, and no log, metric, trace, or error message contains one.
+
+The store is local to the instance. It is never committed and never copied by Git, and each
+instance holds its own (Principle IV).
+
+## Where the store lives
+
+```text
+<site directory>/
+├── repository/         the site repository: never holds a secret
+└── secrets/            readable by its owner only on Unix (0700)
+    ├── store           the encrypted store (0600)
+    └── lock            held while a change is written
+```
+
+The store is one file, sealed as a whole with XChaCha20-Poly1305 under a 256-bit **protection
+key**. A new random nonce is drawn for every write, and the header (format version and key check)
+is authenticated with the contents. A change to any byte of the file is detected before any secret
+is used. A change is written to a temporary file, synced, and renamed over the store, so a crash
+leaves either the old store or the new one, never a mix. Two commands that change the store at the
+same time are applied one after the other.
+
+On Unix, WhisperCMS warns if the store can be read by its group or others. The key, not the file
+mode, is what protects the values.
+
+## Choosing where the key comes from
+
+The `[secrets]` table of the local instance settings says where the protection key comes from
+([configuration](configuration.md)):
+
+| `secrets.key` | The key is | Use it on |
+| ------------- | ---------- | --------- |
+| `"platform"` (default) | in the platform's credential store: the macOS or iOS Keychain, Windows Credential Manager, or the Linux Secret Service (GNOME Keyring, KWallet). It is created the first time a secret is stored, under the service `WhisperCMS secrets` and an account naming the site directory. | Desktops and laptops |
+| `"file"` | in the file `secrets.key_file`: 64 hexadecimal characters, outside the site directory. On Unix the file must be readable by its owner only, or WhisperCMS refuses it. | Servers and containers, from a mounted secret |
+| `"environment"` | in the `WHISPER_SECRETS_KEY` variable: 64 hexadecimal characters. | Containers and CI, where the platform injects it |
+
+```toml
+[secrets]
+key = "file"
+key_file = "/run/secrets/whisper.key"
+```
+
+`whisper secret new-key <PATH>` writes a new random key to a new file, readable by its owner only.
+It never replaces an existing file. Android has no platform store until the admin client arrives
+(feature 41), so use a key file there.
+
+## Commands
+
+Every command finds the instance as `whisper validate` does: `--settings`, `--site-dir`,
+`--repository`, and their variables. It loads the configuration first, and exits 78 if that is
+invalid. `--environment` may be left out when `site.toml` defines one environment.
+
+```sh
+whisper secret set git.remote.token --environment production    # reads the value
+whisper secret list [--format human|json]
+whisper secret remove git.remote.token --environment staging
+whisper secret rekey [--new-key-file PATH]
+whisper secret new-key /run/keys/whisper.key
+```
+
+- **`set`** reads the value from standard input, up to its end, or, when standard input is a
+  terminal, from a prompt that does not echo what is typed. One final line ending is removed. No
+  command takes a value as an argument, so a value never reaches shell history or the process
+  list. A value is 1 byte to 64 KiB. A store holds at most 1,024 secrets.
+- **`list`** shows each secret's environment, name, and the time it last changed, sorted by name
+  and then environment. It shows no value, length, or hash. With no store it prints `no secrets`
+  and needs no key. `--format json` prints
+  `{"format":1,"secrets":[{"environment":…,"name":…,"changed":…}]}`.
+- **`remove`** removes one secret from one environment.
+- **`rekey`** re-seals the store under a new key without changing any secret. Afterwards the old
+  key no longer opens it.
+  - With `--new-key-file PATH`, the new key is the one in that file, made by `new-key`. Then point
+    `secrets.key_file` or `WHISPER_SECRETS_KEY` at it.
+  - Without `--new-key-file`, `secrets.key` must be `"platform"`. A new key is saved as a pending
+    entry, the store is re-sealed, and only then does the new key replace the old one. If the
+    re-key is interrupted, the next command finishes it.
+
+A secret name is 1 to 128 lowercase letters, digits, `.`, `_`, and `-`, starting with a lowercase
+letter, such as `git.remote.token`.
+
+## Backup and restore
+
+Back up `secrets/store` together with the key, kept apart from each other. A copy of the store
+opens anywhere with the same key, and with no other. Without the key the store cannot be
+recovered: WhisperCMS has no way around the encryption.
+
+- **Platform key:** export the Keychain or credential entry `WhisperCMS secrets`, or move to a key
+  file first with `new-key` and `rekey --new-key-file`.
+- **Key file or variable:** keep the key wherever the deployment keeps its other secrets.
+
+To restore, put `store` back in `secrets/` and make the same key available.
+
+## Exit statuses
+
+| Status | When |
+| ------ | ---- |
+| 0 | Success. |
+| 1 | The store cannot be read or written, or the value cannot be read from standard input. |
+| 2 | A bad secret name, an unknown or missing `--environment`, an empty or oversized value, a value given on the command line, or `rekey` without `--new-key-file` when the key is supplied by a file or variable. |
+| 65 | The store is altered or damaged, its format version is newer than this release reads, or `remove` names a secret that is not stored. |
+| 69 | The protection key is unavailable: no platform store, no saved key while a store exists, an unset variable, or an unreadable key file. |
+| 73 | The store already holds 1,024 secrets, or `new-key` cannot create its file (including when the file exists). |
+| 77 | The protection key is the wrong one: it does not open the store. |
+| 78 | Invalid configuration, including the `[secrets]` settings, a key that is not 64 hexadecimal characters, and a key file that its group or others can read or write (Unix). |
+
+Errors name the environment and the secret, and never the value or the key.
+
+## What is recorded
+
+Every operation opens a `whisper.secrets.operation` span, with fields `operation` (`set`, `list`,
+`remove`, `read`, `rekey`), `environment`, `name`, `reader` (for reads: `git_remote`,
+`commit_signer`, `model_gateway`), and `outcome`. It also adds one to the
+`whisper.secrets.operations` counter, labelled `operation` and `outcome`
+([observability](observability.md)). Values and keys are never recorded.

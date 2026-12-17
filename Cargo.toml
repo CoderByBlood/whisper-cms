@@ -43,11 +43,20 @@ tempfile = "3"
 # Policy (specs/005-policy-engine/plan.md, Dependency Register).
 cedar-policy = { version = "4.16", default-features = false }
 miette = { version = "7", default-features = false }
+# Secrets (specs/006-secrets-store/plan.md, Dependency Register).
+zeroize = "1"
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "getrandom", "zeroize"] }
+security-framework = { version = "3", default-features = false }
+keyring-core = "1"
+windows-native-keyring-store = "1"
+secret-service = { version = "6", features = ["crypto-rust"] }
+rpassword = "7"
+portable-pty = "0.9"
 
 # Settings read by `cargo xtask` (specs/002-ci-pipeline/data-model.md).
 [workspace.metadata.xtask]
 # Crates used by admin clients: built for every mobile target in rust-toolchain.toml.
-admin-client-crates = ["domain", "application", "adapter-config"]
+admin-client-crates = ["domain", "application", "adapter-config", "adapter-secrets"]
 # The nightly that runs Miri on allowlisted `unsafe` crates; never used to build the product.
 miri-toolchain = "nightly-2026-12-14"
 

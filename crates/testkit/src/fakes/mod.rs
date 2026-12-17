@@ -4,14 +4,18 @@
 //! conformance suite proves it.
 
 mod configuration_files;
+mod key_source;
 mod metrics;
 mod policy_engine;
 mod repository_initializer;
+mod secrets_store;
 
 pub use configuration_files::{
     FakeConfigurationFiles, Step, identities_document, roles_document, settings_document,
     site_document,
 };
+pub use key_source::FakeKeySource;
 pub use metrics::{FakeMetrics, Recorded};
 pub use policy_engine::FakePolicyEngine;
 pub use repository_initializer::FakeRepositoryInitializer;
+pub use secrets_store::FakeSecretsStore;

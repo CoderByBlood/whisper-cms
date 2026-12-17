@@ -6,4 +6,5 @@
 
 pub mod configuration;
 pub mod policy;
+pub mod secrets;
 pub mod telemetry;

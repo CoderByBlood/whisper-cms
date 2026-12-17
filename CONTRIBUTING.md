@@ -191,6 +191,33 @@ files, the action catalogue, the default roles, and the problem codes are in
 `crates/application/src/policy/schema.rs` and the action catalogue in `domain`. Only
 `adapter-policy` uses Cedar. To try it, run `whisper policy validate`.
 
+### Secrets
+
+Each instance keeps its credentials in an encrypted secrets store, `secrets/store` in its site
+directory, never in Git. Only `adapter-secrets` encrypts or reaches a credential store, and only
+trusted core components read values. The store, the key sources, the commands, and the exit
+statuses are in [`docs/secrets.md`](docs/secrets.md). To try it, run
+`whisper secret set <name>`, `whisper secret list`, `whisper secret remove <name>`,
+`whisper secret rekey`, and `whisper secret new-key <path>`.
+
+The platform-key tests in `adapter-secrets` use your machine's real credential store, and
+remove every entry they create:
+
+- **macOS:** your login Keychain. It must be unlocked, which it is in a normal session.
+- **Windows:** Credential Manager; nothing to set up.
+- **Linux:** a running Secret Service, such as GNOME Keyring or KWallet, which a desktop session
+  provides. Without a desktop session, run the check in a D-Bus session with an unlocked GNOME
+  Keyring, as CI does:
+
+  ```sh
+  dbus-run-session -- sh -c \
+    'printf whisper | gnome-keyring-daemon --unlock --components=secrets > /dev/null && cargo xtask check'
+  ```
+
+  The password is a throwaway, but it must not be empty: with an empty one the daemon creates no
+  login keyring, so there is no default collection and the platform-key tests fail. Without a
+  Secret Service the platform-key tests fail and coverage stays below 100 %.
+
 ### Continuous integration
 
 Every pull request runs four required checks, and `main` accepts a pull request

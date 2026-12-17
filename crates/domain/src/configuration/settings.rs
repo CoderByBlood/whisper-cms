@@ -167,23 +167,73 @@ fn is_remote(value: &str) -> bool {
             .is_some_and(|(before, _)| before.chars().count() > 1 && !before.contains(['/', '\\']))
 }
 
-/// One instance's machine-specific settings: its site directory and, optionally, where its site
-/// repository comes from. Never committed to the site repository.
+/// Where the protection key of the instance's secrets store comes from (the `[secrets]` settings;
+/// specs/006-secrets-store research R5).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum KeySourceSettings {
+    /// The platform's credential store, under an entry naming the site directory.
+    #[default]
+    Platform,
+    /// A file of 64 hexadecimal characters, outside the site directory.
+    File(PathBuf),
+    /// The `WHISPER_SECRETS_KEY` environment variable.
+    Environment,
+}
+
+impl KeySourceSettings {
+    /// A key file at `path`, for the site in `site_directory`.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::NotAbsolute`] for a relative path, and [`InvalidValue::Malformed`] for one
+    /// inside the site directory, where a copy of the directory would carry the key with the
+    /// store it protects.
+    pub fn file(path: PathBuf, site_directory: &SiteDirectory) -> Result<Self, InvalidValue> {
+        if !path.is_absolute() {
+            Err(InvalidValue::NotAbsolute)
+        } else if path.starts_with(site_directory.path()) {
+            Err(InvalidValue::Malformed {
+                reason: "must be outside the site directory, so the key is not kept beside the \
+                         store it protects",
+            })
+        } else {
+            Ok(Self::File(path))
+        }
+    }
+}
+
+/// One instance's machine-specific settings: its site directory, optionally where its site
+/// repository comes from, and where its secrets' protection key comes from. Never committed to the
+/// site repository.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct InstanceSettings {
     site_directory: SiteDirectory,
     repository: Option<RepositorySource>,
+    secrets: KeySourceSettings,
 }
 
 impl InstanceSettings {
     /// Settings for the site in `site_directory`, whose repository comes from `repository` or,
-    /// when `None`, is the working copy itself.
+    /// when `None`, is the working copy itself. Its protection key is in the platform's store.
     #[must_use]
     pub const fn new(site_directory: SiteDirectory, repository: Option<RepositorySource>) -> Self {
         Self {
             site_directory,
             repository,
+            secrets: KeySourceSettings::Platform,
         }
+    }
+
+    /// These settings with the protection key coming from `secrets`.
+    #[must_use]
+    pub fn with_secrets(self, secrets: KeySourceSettings) -> Self {
+        Self { secrets, ..self }
+    }
+
+    /// Where the protection key of the secrets store comes from.
+    #[must_use]
+    pub const fn secrets(&self) -> &KeySourceSettings {
+        &self.secrets
     }
 
     /// The site directory.

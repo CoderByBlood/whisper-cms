@@ -37,12 +37,22 @@ pub const POLICY_DECISIONS: Counter = Counter::new(
     &["outcome", "reason"],
 );
 
+/// Operations on the secrets store; `operation` is `set`, `list`, `remove`, `read`, or `rekey`,
+/// and `outcome` is `success` or the kind of error. Names and values are never labels.
+pub const SECRETS_OPERATIONS: Counter = Counter::new(
+    "whisper.secrets.operations",
+    Unit::Count,
+    "Operations on the secrets store.",
+    &["operation", "outcome"],
+);
+
 /// Every metric. A metric not listed here is not exported.
 pub const CATALOGUE: &[Metric] = &[
     COMMAND_DURATION.metric(),
     CONFIGURATION_LOAD_DURATION.metric(),
     POLICY_LOAD_DURATION.metric(),
     POLICY_DECISIONS.metric(),
+    SECRETS_OPERATIONS.metric(),
 ];
 
 /// Name endings that repeat the unit, which the unit field already gives.

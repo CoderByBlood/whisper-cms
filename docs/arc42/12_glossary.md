@@ -103,7 +103,10 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | Term | Definition |
 | ---- | ---------- |
 | **Policy Engine** | Outbound adapter providing declarative authorization evaluation (policy-as-code) and deciding every change proposal. |
-| **Secrets Store** | Component handling encryption, key storage, and secret distribution to trusted components. |
+| **Secrets Store** | An instance's encrypted, authoritative store of credentials, one file in `secrets/` in the site directory, never in Git. Each secret belongs to one environment, and only trusted readers read values. |
+| **Protection Key** | The 256-bit key that seals the secrets store, kept apart from it in the platform's credential store, a key file, or the `WHISPER_SECRETS_KEY` variable. |
+| **Key Check** | A SHA-256 hash of a fixed label and the protection key, kept in the secrets store's header, that tells a wrong key from an altered store. |
+| **Trusted Reader** | One of the core components allowed to read a secret's value: the Git remote, the commit signer, or the model gateway. Extensions are never trusted readers. |
 | **Policy** | A declarative rule controlling what identities can perform which actions under which conditions. |
 | **Identity** | A verified actor — admin user, system process, or extension instance — written `admin:<name>`, `system:<name>`, or `extension:<publisher>/<name>`. |
 | **Action Catalogue** | The list of privileged actions, each with its scope and the identity kinds that may ever be allowed it. |

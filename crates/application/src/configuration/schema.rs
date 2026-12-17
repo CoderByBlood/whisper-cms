@@ -135,6 +135,20 @@ pub const SETTINGS_SCHEMA: &[Field] = &[
         default: None,
         summary: "Where the site repository comes from: a path or a remote address.",
     },
+    Field {
+        name: "secrets.key",
+        kind: FieldKind::String,
+        required: false,
+        default: Some("\"platform\""),
+        summary: "Where the secrets store's protection key comes from: `platform`, `file`, or `environment`.",
+    },
+    Field {
+        name: "secrets.key_file",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The key file when `secrets.key` is `file`; relative to this file, outside the site directory.",
+    },
 ];
 
 /// Names that belong to the site configuration and must not appear in local settings.

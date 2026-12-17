@@ -49,6 +49,7 @@ changes meaning once released; a new kind of failure uses an existing status or 
 | 65 | Invalid input data (`EX_DATAERR`). |
 | 69 | An external resource is unavailable (`EX_UNAVAILABLE`). |
 | 73 | A file or directory could not be created (`EX_CANTCREAT`), as when `whisper init` meets a non-empty directory or an existing settings file. |
+| 77 | Permission denied (`EX_NOPERM`): the protection key does not open the secrets store. |
 | 78 | Invalid configuration (`EX_CONFIG`). |
 
 ## Output
@@ -129,6 +130,7 @@ for durations and sizes), or a `Gauge` (a current value).
 | `whisper.configuration.load.duration` | histogram | `s` | `outcome` | Time to read and validate configuration once; `outcome` is `valid` or `invalid`. Recorded inside span `whisper.configuration.load`, whose `layer` is `instance` or `site`. |
 | `whisper.policy.load.duration` | histogram | `s` | `outcome` | Time to load, validate, and compile the policy set once; `outcome` is `valid` or `invalid`. Recorded inside span `whisper.policy.load`. |
 | `whisper.policy.decisions` | counter | `1` | `outcome`, `reason` | Authorization decisions; `outcome` is `allow` or `deny`, and `reason` is `granted`, `not-granted`, `forbidden-by-policy`, `forbidden`, `disabled`, `unknown-identity`, or `wrong-resource`. Each decision also emits a `debug` event, `policy decision`, with the identity, action, outcome, reason, deciding rule, and policy fingerprint; never a display name. |
+| `whisper.secrets.operations` | counter | `1` | `operation`, `outcome` | Operations on the secrets store; `operation` is `set`, `list`, `remove`, `read`, or `rekey`, and `outcome` is `success` or the kind of error (`key_unavailable`, `key_invalid`, `key_file_exposed`, `wrong_key`, `damaged`, `unsupported_version`, `missing`, `unknown_environment`, `full`, `key_not_replaceable`, `io`). Each operation runs in span `whisper.secrets.operation` with its `operation`, `outcome`, and, where they apply, `environment`, `name`, and `reader`; never a value, its length, or a hash of it (docs/secrets.md). |
 
 ## Instrumenting a use case
 
