@@ -32,6 +32,13 @@ confidence-threshold = 0.93
 # The allowlist is policy, not an inventory: an allowed licence nothing uses yet is not a problem.
 unused-allowed-license = "allow"
 
+# One-crate exceptions: the licence is accepted for that crate only, not added to the allowlist.
+exceptions = [
+    # Mozilla's root certificate data, used by rustls-platform-verifier where the platform has no
+    # usable trust store (specs/007-git-repository-access/research.md R2).
+    { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
+]
+
 [licenses.private]
 # The workspace's own crates are not published; their licence is checked like any other crate's.
 ignore = false
@@ -72,6 +79,11 @@ skip = [
     { crate = "hashbrown@0.15", reason = "petgraph 0.8, under lalrpop (cedar-policy-core's build), uses hashbrown 0.15; remove when it moves on" },
     { crate = "foldhash@0.1", reason = "follows hashbrown 0.15; remove with that skip" },
     { crate = "unicode-width@0.1", reason = "miette 7, used by cedar-policy for diagnostics, uses unicode-width 0.1; remove when miette moves to 0.2" },
+    # gix's network client (adapter-git, specs/007-git-repository-access/research.md R2): its
+    # tempfile registry uses dashmap 6, which uses hashbrown 0.14; rustls-platform-verifier's
+    # Android path uses jni 0.22, which uses windows-link 0.100.
+    { crate = "hashbrown@0.14", reason = "dashmap 6, under gix-tempfile, uses hashbrown 0.14; remove when gix moves off dashmap 6" },
+    { crate = "windows-link@0.100", reason = "jni 0.22, under rustls-platform-verifier, uses windows-link 0.100; remove when jni follows windows-sys" },
 ]
 
 [sources]

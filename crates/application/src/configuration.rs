@@ -15,7 +15,9 @@ pub(crate) mod validate;
 
 pub use document::{Key, Node, Position, SourceFile, Value};
 pub use init::{CreatedSite, InitError, NewSite, init, starter_title};
-pub use load::{LoadedConfiguration, Origin, Overrides, SettingsLocation, load, load_site};
+pub use load::{
+    LoadedConfiguration, Origin, Overrides, SettingsLocation, load, load_settings, load_site,
+};
 pub use ports::{
     ConfigurationFiles, InitializeError, Links, Prepared, ReadError, RepositoryInitializer,
     WriteError, WriteErrorKind,

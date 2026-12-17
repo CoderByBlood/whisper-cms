@@ -377,6 +377,64 @@ fn a_site_with_several_environments_needs_one_chosen() {
 }
 
 #[test]
+fn before_a_repository_exists_any_named_environment_is_accepted() {
+    // FR-016b, amended: the token for the first clone is stored before `site.toml` exists.
+    let instance = Instance::with_environment_key().unwrap();
+    fs::remove_dir_all(instance.site.join("repository")).unwrap();
+    let output = instance
+        .secret(&["set", "git.remote.token"], Some(b"v"))
+        .unwrap();
+    assert_status(&output, 2);
+    assert!(
+        text(&output.stderr).contains("no repository yet"),
+        "{}",
+        text(&output.stderr)
+    );
+    let output = instance
+        .secret(&["set", "token", "--environment", "Not Valid"], Some(b"v"))
+        .unwrap();
+    assert_status(&output, 2);
+    assert!(
+        text(&output.stderr).contains("not a valid environment name"),
+        "{}",
+        text(&output.stderr)
+    );
+    let output = instance
+        .secret(
+            &["set", "git.remote.token", "--environment", "anywhere"],
+            Some(b"t"),
+        )
+        .unwrap();
+    assert_status(&output, 0);
+    assert_eq!(
+        instance.read("anywhere", "git.remote.token"),
+        Ok(b"t".to_vec())
+    );
+    let output = instance.secret(&["list"], None).unwrap();
+    assert_status(&output, 0);
+    assert!(text(&output.stdout).contains("anywhere"));
+    let output = instance
+        .secret(
+            &["remove", "git.remote.token", "--environment", "anywhere"],
+            None,
+        )
+        .unwrap();
+    assert_status(&output, 0);
+    let output = instance
+        .secret(&["remove", "git.remote.token"], None)
+        .unwrap();
+    assert_status(&output, 2);
+}
+
+#[test]
+fn a_repository_without_a_valid_site_configuration_is_invalid_configuration() {
+    let instance = Instance::with_environment_key().unwrap();
+    fs::remove_file(instance.site.join("repository").join("site.toml")).unwrap();
+    let output = instance.secret(&["list"], None).unwrap();
+    assert_status(&output, 78);
+}
+
+#[test]
 fn list_shows_names_environments_and_times_but_never_values() {
     let instance = Instance::with_environment_key().unwrap();
     let output = instance.secret(&["list"], None).unwrap();

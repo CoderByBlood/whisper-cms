@@ -38,6 +38,9 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **System-of-Record** | The authoritative data source. For content, configuration, and extension state it is always Git, and changes are durable only once committed. Operational data that cannot live in Git is held in the authoritative operational store. |
 | **Commit** | A verifiable change recorded in Git that captures a snapshot of content and configuration state. |
 | **Branch** | A named timeline of commits (e.g., *main*, *staging*, *preview*) representing different environments or lifecycles. |
+| **Environment Branch** | The branch `site.toml`'s `[environments]` maps an environment to, such as `production = "main"`; what that environment serves. |
+| **Fast-Forward** | Moving a branch to a commit whose history contains the branch's current commit. Pulls only fast-forward, so a rewritten remote history is refused. |
+| **Working-Copy Record** | `.git/whisper/checkout`, written before WhisperCMS changes any file of the working copy and removed after; if it remains, the update was interrupted and the next pull finishes it. |
 | **Review Branch** | A dedicated branch in the site repository, never served, on which servers push pending change proposals (without visitor personal data) and administrators commit their approve or reject decisions. |
 | **Commit Signer Verification** | The server check, before serving a commit, that every new commit is validly signed and that its signer is authorized by policy for the paths it changes. |
 | **Blue-Green Swap** | Applying a commit that changes configuration, extensions, or policies by starting a new server instance on it and switching traffic once it is ready. Content-only commits are re-ingested by the running instance instead. |

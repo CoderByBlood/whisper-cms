@@ -54,6 +54,12 @@ pub enum Command {
     /// command takes a value as an argument or prints one.
     #[command(subcommand)]
     Secret(SecretCommand),
+    /// Clones the site repository if the site directory has none, pulls every environment
+    /// branch, refusing any whose history was rewritten, and updates the working copy.
+    Pull(PullArgs),
+    /// Checks the site repository without changing it: every environment branch, every object
+    /// in their histories, and the working copy.
+    Integrity(IntegrityArgs),
     /// Creates a new site: its directory, an empty Git repository, a starter site configuration,
     /// the default roles with one administrator, and the local instance settings.
     Init(InitArgs),
@@ -73,6 +79,8 @@ impl Command {
             Self::Secret(SecretCommand::Remove(_)) => "secret-remove",
             Self::Secret(SecretCommand::Rekey(_)) => "secret-rekey",
             Self::Secret(SecretCommand::NewKey(_)) => "secret-new-key",
+            Self::Pull(_) => "pull",
+            Self::Integrity(_) => "integrity",
             Self::Init(_) => "init",
             Self::SelfTest(_) => "self-test",
         }
@@ -150,6 +158,35 @@ pub struct NewKeyArgs {
     /// The new key file; it must not exist.
     #[arg(value_name = "PATH")]
     pub path: PathBuf,
+}
+
+/// Options of `pull`.
+#[derive(Args)]
+pub struct PullArgs {
+    /// Which site.
+    #[command(flatten)]
+    pub instance: InstanceArgs,
+
+    /// The environment whose `git.remote.token` is sent if the remote asks for credentials
+    /// [default: the only one, when there is one]. Before the first clone, any name is accepted.
+    #[arg(long, value_name = "ENV")]
+    pub environment: Option<String>,
+
+    /// How to write the result.
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    pub format: ReportFormat,
+}
+
+/// Options of `integrity`.
+#[derive(Args)]
+pub struct IntegrityArgs {
+    /// Which site.
+    #[command(flatten)]
+    pub instance: InstanceArgs,
+
+    /// How to write the report.
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    pub format: ReportFormat,
 }
 
 /// Options of `self-test`.

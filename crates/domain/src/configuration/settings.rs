@@ -209,6 +209,7 @@ impl KeySourceSettings {
 pub struct InstanceSettings {
     site_directory: SiteDirectory,
     repository: Option<RepositorySource>,
+    repository_certificate: Option<PathBuf>,
     secrets: KeySourceSettings,
 }
 
@@ -220,6 +221,7 @@ impl InstanceSettings {
         Self {
             site_directory,
             repository,
+            repository_certificate: None,
             secrets: KeySourceSettings::Platform,
         }
     }
@@ -228,6 +230,23 @@ impl InstanceSettings {
     #[must_use]
     pub fn with_secrets(self, secrets: KeySourceSettings) -> Self {
         Self { secrets, ..self }
+    }
+
+    /// These settings with HTTPS remotes also trusting the certificate authority in the PEM file
+    /// at `path`.
+    #[must_use]
+    pub fn with_repository_certificate(self, path: Option<PathBuf>) -> Self {
+        Self {
+            repository_certificate: path,
+            ..self
+        }
+    }
+
+    /// The PEM file of a certificate authority HTTPS remotes are also trusted by, besides the
+    /// platform's trust store: for a self-hosted Git server with a private authority.
+    #[must_use]
+    pub fn repository_certificate(&self) -> Option<&Path> {
+        self.repository_certificate.as_deref()
     }
 
     /// Where the protection key of the secrets store comes from.

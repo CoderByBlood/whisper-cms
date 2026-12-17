@@ -6,6 +6,7 @@ mod cli;
 mod init;
 mod instance;
 mod report;
+mod repository;
 mod secret;
 mod self_test;
 mod validate;
@@ -107,6 +108,8 @@ fn execute(command: &Command, metrics: &OtelMetrics) -> ExitStatus {
             validate::run(args, metrics, validate::Check::Policy)
         }
         Command::Secret(command) => secret::run(command, metrics),
+        Command::Pull(args) => repository::run(args, metrics),
+        Command::Integrity(args) => repository::integrity(args, metrics),
         Command::Init(args) => init::run(args),
         Command::SelfTest(args) => match self_test::run(args) {
             Ok(()) => {

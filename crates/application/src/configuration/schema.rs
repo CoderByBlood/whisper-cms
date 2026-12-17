@@ -136,6 +136,13 @@ pub const SETTINGS_SCHEMA: &[Field] = &[
         summary: "Where the site repository comes from: a path or a remote address.",
     },
     Field {
+        name: "repository_certificate",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "A PEM file of the certificate authority a self-hosted HTTPS Git server uses, trusted besides the platform's; relative to this file.",
+    },
+    Field {
         name: "secrets.key",
         kind: FieldKind::String,
         required: false,

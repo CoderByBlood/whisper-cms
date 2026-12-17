@@ -1,0 +1,273 @@
+//! Writing the working copy from a commit's tree, without filters, attributes, hooks, or links
+//! (research R6).
+//!
+//! The index is the record of what the working copy holds: an update compares it with the target
+//! commit's tree, deletes the files that left, writes the files that are new or changed, each
+//! through a temporary file and a rename, and then rebuilds the index from the tree. Before it
+//! changes any file it records the target in `.git/whisper/checkout`, and removes the record only
+//! once the index is written, so an interrupted update is finished by the next one. The commit
+//! the working copy holds is kept in `.git/whisper/working-copy`.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use application::repository::GitError;
+use domain::repository::{CommitId, IntegrityProblem, WorkingCopyUpdate};
+use gix::bstr::{BString, ByteSlice};
+use gix::index::entry::Mode;
+
+use crate::branches::{checked_out, object_id};
+use crate::{GixRepository, damaged, io_error};
+
+/// A tracked path's blob and mode.
+type Entries = BTreeMap<BString, (gix::ObjectId, Mode)>;
+
+/// The record of an update in progress.
+fn record(clone: &GixRepository) -> PathBuf {
+    clone.repository.git_dir().join("whisper").join("checkout")
+}
+
+/// The file naming the commit the working copy holds.
+fn held(clone: &GixRepository) -> PathBuf {
+    clone
+        .repository
+        .git_dir()
+        .join("whisper")
+        .join("working-copy")
+}
+
+/// The commit a record file names, if it exists and names one.
+fn read_commit(path: &Path) -> Option<CommitId> {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| CommitId::parse(text.trim()).ok())
+}
+
+/// The target of an interrupted update, if one was interrupted.
+pub fn unfinished(clone: &GixRepository) -> Option<CommitId> {
+    read_commit(&record(clone))
+}
+
+/// The tracked entries of `index`, without submodules.
+fn entries(index: &gix::index::State) -> Entries {
+    index
+        .entries()
+        .iter()
+        .filter(|entry| entry.mode != Mode::COMMIT)
+        .map(|entry| (entry.path(index).to_owned(), (entry.id, entry.mode)))
+        .collect()
+}
+
+/// The path of the tracked path `path` in the working copy.
+fn on_disk(clone: &GixRepository, path: &BString) -> PathBuf {
+    path.split_str("/").fold(clone.path.clone(), |disk, part| {
+        disk.join(part.to_str_lossy().as_ref())
+    })
+}
+
+/// The tracked files whose content on disk is not their blob: `(changed, missing)`.
+fn differences(clone: &GixRepository, tracked: &Entries) -> (Vec<String>, Vec<String>) {
+    let mut changed = Vec::new();
+    let mut missing = Vec::new();
+    for (path, (id, _)) in tracked {
+        let name = path.to_str_lossy().into_owned();
+        match fs::read(on_disk(clone, path)) {
+            Ok(bytes) if blob_id(&bytes) == Some(*id) => {}
+            Ok(_) => changed.push(name),
+            Err(_) => missing.push(name),
+        }
+    }
+    (changed, missing)
+}
+
+/// The id of a blob holding `bytes`.
+fn blob_id(bytes: &[u8]) -> Option<gix::ObjectId> {
+    gix::objs::compute_hash(gix::hash::Kind::Sha1, gix::objs::Kind::Blob, bytes).ok()
+}
+
+/// The working copy's problems: changed and missing tracked files, and an interrupted update
+/// (FR-008).
+pub fn problems(clone: &GixRepository) -> Result<Vec<IntegrityProblem>, GitError> {
+    clone
+        .repository
+        .index_or_empty()
+        .map_err(damaged)
+        .map(|index| {
+            let (changed, missing) = differences(clone, &entries(&index));
+            changed
+                .into_iter()
+                .map(|path| IntegrityProblem::ChangedFile { path })
+                .chain(
+                    missing
+                        .into_iter()
+                        .map(|path| IntegrityProblem::MissingFile { path }),
+                )
+                .chain(
+                    unfinished(clone).map(|target| IntegrityProblem::UnfinishedUpdate { target }),
+                )
+                .collect()
+        })
+}
+
+/// Moves the working copy to the checked-out branch's commit (FR-006, FR-007).
+pub fn update(clone: &GixRepository) -> Result<WorkingCopyUpdate, GitError> {
+    checked_out(&clone.repository).and_then(|checked| {
+        checked.map_or(Ok(WorkingCopyUpdate::Unchanged), |checked| {
+            update_to(clone, checked.commit)
+        })
+    })
+}
+
+/// Moves the working copy to `target`.
+fn update_to(clone: &GixRepository, target: CommitId) -> Result<WorkingCopyUpdate, GitError> {
+    let repository = &clone.repository;
+    let interrupted = unfinished(clone).is_some();
+    let old = repository.index_or_empty().map_err(damaged)?;
+    let new = repository
+        .find_commit(object_id(&target))
+        .and_then(|commit| commit.tree_id())
+        .map_err(damaged)
+        .and_then(|tree| repository.index_from_tree(&tree).map_err(damaged))?;
+    let (before, after) = (entries(&old), entries(&new));
+    if !interrupted && before == after && read_commit(&held(clone)).as_ref() == Some(&target) {
+        return Ok(WorkingCopyUpdate::Unchanged);
+    }
+    let (changed, missing) = differences(clone, &before);
+    if !interrupted && (!changed.is_empty() || !missing.is_empty()) {
+        let mut paths: Vec<String> = changed.into_iter().chain(missing).collect();
+        paths.sort();
+        return Err(GitError::WorkingCopyChanged { paths });
+    }
+    let from = read_commit(&held(clone));
+    write_text(&record(clone), target.as_str())?;
+    for path in before.keys().filter(|path| !after.contains_key(*path)) {
+        remove(clone, path)?;
+    }
+    let mut written = 0;
+    for (path, (id, mode)) in &after {
+        if before.get(path) != Some(&(*id, *mode)) {
+            if clone.options.interrupt_after == Some(written) {
+                return Err(GitError::Io {
+                    path: on_disk(clone, path),
+                    reason: "the update was interrupted".to_owned(),
+                });
+            }
+            write_blob(clone, path, *id, *mode)?;
+            written += 1;
+        }
+    }
+    write_index(repository, &new)
+        .and_then(|()| write_text(&held(clone), target.as_str()))
+        .and_then(|()| fs::remove_file(record(clone)).map_err(io_error(&record(clone))))
+        .map(|()| {
+            if interrupted {
+                WorkingCopyUpdate::Finished { to: target }
+            } else {
+                WorkingCopyUpdate::Updated { from, to: target }
+            }
+        })
+}
+
+/// Replaces the repository's index with `index` through a temporary file and a rename.
+fn write_index(repository: &gix::Repository, index: &gix::index::File) -> Result<(), GitError> {
+    let path = repository.index_path();
+    let temporary = path.with_extension("whisper");
+    fs::File::create(&temporary)
+        .map_err(io_error(&temporary))
+        .and_then(|file| {
+            index
+                .write_to(
+                    std::io::BufWriter::new(file),
+                    gix::index::write::Options::default(),
+                )
+                .map_err(io_error(&temporary))
+        })
+        .and_then(|_| fs::rename(&temporary, &path).map_err(io_error(&path)))
+}
+
+/// Writes `text` to `path`, creating its directory.
+fn write_text(path: &Path, text: &str) -> Result<(), GitError> {
+    path.parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::write(path, text))
+        .map_err(io_error(path))
+}
+
+/// Deletes the tracked file `path`, and the directories it leaves empty.
+fn remove(clone: &GixRepository, path: &BString) -> Result<(), GitError> {
+    let disk = on_disk(clone, path);
+    match fs::remove_file(&disk) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(io_error(&disk)(error)),
+        _ => {
+            let mut directory = disk.parent();
+            while let Some(parent) = directory.filter(|parent| *parent != clone.path) {
+                if fs::remove_dir(parent).is_err() {
+                    break;
+                }
+                directory = parent.parent();
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Writes the blob `id` to the tracked file `path` through a temporary file and a rename, with
+/// the executable bit on Unix when `mode` says so. A link is written as a file holding its
+/// target.
+fn write_blob(
+    clone: &GixRepository,
+    path: &BString,
+    id: gix::ObjectId,
+    mode: Mode,
+) -> Result<(), GitError> {
+    let disk = on_disk(clone, path);
+    let temporary = disk.with_file_name(format!(
+        ".{}.whisper",
+        disk.file_name()
+            .map_or_default(|name| name.to_string_lossy())
+    ));
+    clone
+        .repository
+        .find_blob(id)
+        .map_err(damaged)
+        .and_then(|blob| {
+            disk.parent()
+                .map_or(Ok(()), fs::create_dir_all)
+                .and_then(|()| fs::write(&temporary, &blob.data))
+                .and_then(|()| permissions(&temporary, mode))
+                .and_then(|()| {
+                    // A directory in the way goes only if it is empty: untracked files in it
+                    // stop the update rather than being lost.
+                    if disk.is_dir() {
+                        fs::remove_dir(&disk)
+                    } else {
+                        Ok(())
+                    }
+                })
+                .and_then(|()| fs::rename(&temporary, &disk))
+                .map_err(io_error(&disk))
+        })
+}
+
+/// Sets the mode of a written file: 0755 for executables, 0644 otherwise.
+#[cfg(unix)]
+fn permissions(path: &Path, mode: Mode) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let bits = if mode == Mode::FILE_EXECUTABLE {
+        0o755
+    } else {
+        0o644
+    };
+    fs::set_permissions(path, fs::Permissions::from_mode(bits))
+}
+
+/// Windows has no executable bit.
+#[cfg(not(unix))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "has the Unix version's signature, which can fail"
+)]
+fn permissions(_: &Path, _: Mode) -> std::io::Result<()> {
+    Ok(())
+}

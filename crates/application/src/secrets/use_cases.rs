@@ -60,7 +60,7 @@ pub fn set_secret(
     store: &impl SecretsStore,
     keys: &impl KeySource,
     metrics: &impl Metrics,
-    environments: &[EnvironmentName],
+    environments: SiteEnvironments<'_>,
     secret: NewSecret<'_>,
 ) -> Result<(), SecretsError> {
     let NewSecret {
@@ -220,23 +220,54 @@ pub fn rekey(
     result
 }
 
-/// The environment named `name`, if the site, whose environments are `environments`, defines it.
+/// The environments a secret may be stored for (spec FR-016b).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SiteEnvironments<'a> {
+    /// The environments the site's `site.toml` defines.
+    Defined(&'a [EnvironmentName]),
+    /// No repository exists yet, so none is known: any valid name is accepted, and none is the
+    /// default.
+    Unknown,
+}
+
+impl SiteEnvironments<'_> {
+    /// The environment to use when none is named: the site's only one, if it defines exactly
+    /// one.
+    #[must_use]
+    pub const fn only(&self) -> Option<&EnvironmentName> {
+        match self {
+            Self::Defined([only]) => Some(only),
+            _ => None,
+        }
+    }
+}
+
+/// The environment named `name`, if `environments` accepts it.
 ///
 /// # Errors
 ///
-/// [`SecretsError::UnknownEnvironment`], naming the environments the site defines.
+/// [`SecretsError::UnknownEnvironment`], naming the environments the site defines, or, when no
+/// environment is known yet, [`SecretsError::InvalidEnvironment`] for a name that is not valid.
 pub fn site_environment(
-    environments: &[EnvironmentName],
+    environments: SiteEnvironments<'_>,
     name: &str,
 ) -> Result<EnvironmentName, SecretsError> {
-    environments
-        .iter()
-        .find(|environment| environment.as_str() == name)
-        .cloned()
-        .ok_or_else(|| SecretsError::UnknownEnvironment {
-            environment: name.to_owned(),
-            defined: environments.to_vec(),
-        })
+    match environments {
+        SiteEnvironments::Defined(defined) => defined
+            .iter()
+            .find(|environment| environment.as_str() == name)
+            .cloned()
+            .ok_or_else(|| SecretsError::UnknownEnvironment {
+                environment: name.to_owned(),
+                defined: defined.to_vec(),
+            }),
+        SiteEnvironments::Unknown => {
+            EnvironmentName::new(name).map_err(|reason| SecretsError::InvalidEnvironment {
+                environment: name.to_owned(),
+                reason,
+            })
+        }
+    }
 }
 
 /// The key that opens the existing store, or a new key when there is no store yet.

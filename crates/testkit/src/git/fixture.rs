@@ -1,0 +1,166 @@
+//! Git fixtures built with the `git` program.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use domain::repository::CommitId;
+
+/// Runs the `git` program isolated from the user's and the system's configuration: no system
+/// file, an empty global file, no terminal prompts, and a fixed author, committer, and date.
+#[derive(Clone, Debug)]
+pub struct Git {
+    global: PathBuf,
+}
+
+impl Git {
+    /// A runner whose empty global configuration file lives in `scratch`.
+    ///
+    /// # Errors
+    ///
+    /// A message when the file cannot be written.
+    pub fn new(scratch: &Path) -> Result<Self, String> {
+        let global = scratch.join("gitconfig");
+        fs::write(&global, "")
+            .map(|()| Self { global })
+            .map_err(|error| format!("cannot write {}: {error}", scratch.display()))
+    }
+
+    /// An isolated `git` command run in `directory`.
+    #[must_use]
+    pub fn command(&self, directory: &Path) -> Command {
+        let mut command = Command::new("git");
+        command
+            .current_dir(directory)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", &self.global)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_AUTHOR_NAME", "Fixture")
+            .env("GIT_AUTHOR_EMAIL", "fixture@example.com")
+            .env("GIT_COMMITTER_NAME", "Fixture")
+            .env("GIT_COMMITTER_EMAIL", "fixture@example.com")
+            .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
+            .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z");
+        command
+    }
+
+    /// Runs `git args` in `directory` and returns its standard output, trimmed.
+    ///
+    /// # Errors
+    ///
+    /// A message naming the command and, when it ran, its standard error.
+    pub fn run(&self, directory: &Path, args: &[&str]) -> Result<String, String> {
+        self.command(directory)
+            .args(args)
+            .output()
+            .map_err(|error| error.to_string())
+            .and_then(|output| succeeded(&output))
+            .map_err(|error| format!("`git {}` failed: {error}", args.join(" ")))
+    }
+
+    /// Creates a repository at `directory` whose first branch is `branch`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Git::run`].
+    pub fn init(&self, directory: &Path, branch: &str) -> Result<(), String> {
+        fs::create_dir_all(directory)
+            .map_err(|error| error.to_string())
+            .and_then(|()| self.run(directory, &["init", "--quiet", "-b", branch]))
+            .map(drop)
+    }
+
+    /// Commits `files` (added or replaced) on `branch` of the repository at `directory`, creating
+    /// the branch from the current one when it is new, then checks the first branch out again.
+    /// Returns the new commit.
+    ///
+    /// # Errors
+    ///
+    /// As [`Git::run`], or a message when a file cannot be written.
+    pub fn commit(
+        &self,
+        directory: &Path,
+        branch: &str,
+        files: &[(&str, &[u8])],
+        message: &str,
+    ) -> Result<CommitId, String> {
+        self.on_branch(directory, branch, |git| {
+            files
+                .iter()
+                .try_for_each(|(path, content)| write(&directory.join(path), content))
+                .and_then(|()| git.run(directory, &["add", "--all"]))
+                .and_then(|_| git.run(directory, &["commit", "--quiet", "-m", message]))
+        })
+    }
+
+    /// Replaces the last commit of `branch` with one holding the same files and another
+    /// message, as `git commit --amend` does. Returns the new commit.
+    ///
+    /// # Errors
+    ///
+    /// As [`Git::run`].
+    pub fn rewrite(&self, directory: &Path, branch: &str) -> Result<CommitId, String> {
+        self.on_branch(directory, branch, |git| {
+            git.run(
+                directory,
+                &["commit", "--quiet", "--amend", "-m", "rewritten history"],
+            )
+        })
+    }
+
+    /// Runs `change` with `branch` checked out (created when new), reads the branch's commit,
+    /// and checks out the branch that was current before.
+    fn on_branch(
+        &self,
+        directory: &Path,
+        branch: &str,
+        change: impl FnOnce(&Self) -> Result<String, String>,
+    ) -> Result<CommitId, String> {
+        self.run(directory, &["symbolic-ref", "--short", "HEAD"])
+            .and_then(|previous| {
+                let exists = self
+                    .run(directory, &["rev-parse", "--verify", "--quiet", branch])
+                    .is_ok();
+                let switch = if exists {
+                    vec!["switch", "--quiet", branch]
+                } else {
+                    vec!["switch", "--quiet", "-c", branch]
+                };
+                self.run(directory, &switch)
+                    .and_then(|_| change(self))
+                    .and_then(|_| self.head(directory, branch))
+                    .and_then(|commit| {
+                        self.run(directory, &["switch", "--quiet", &previous])
+                            .map(|_| commit)
+                    })
+            })
+    }
+
+    /// The commit `revision` names in the repository at `directory`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Git::run`], or a message when the output is not a commit id.
+    pub fn head(&self, directory: &Path, revision: &str) -> Result<CommitId, String> {
+        self.run(directory, &["rev-parse", revision])
+            .and_then(|id| CommitId::parse(&id).map_err(|error| format!("`{id}` {error}")))
+    }
+}
+
+/// The standard output of `output`, trimmed, when it succeeded; its standard error otherwise.
+fn succeeded(output: &Output) -> Result<String, String> {
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_owned();
+    if output.status.success() {
+        Ok(text(&output.stdout))
+    } else {
+        Err(text(&output.stderr))
+    }
+}
+
+/// Writes `content` to `path`, creating its directories.
+fn write(path: &Path, content: &[u8]) -> Result<(), String> {
+    path.parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::write(path, content))
+        .map_err(|error| format!("cannot write {}: {error}", path.display()))
+}

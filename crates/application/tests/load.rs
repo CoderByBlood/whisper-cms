@@ -1,4 +1,4 @@
-//! Contract tests of `load` and `load_site` with the fakes (data-model.md "Load states";
+//! Contract tests of `load`, `load_settings`, and `load_site` with the fakes (data-model.md "Load states";
 //! FR-011 to FR-016).
 
 mod support;
@@ -6,7 +6,8 @@ mod support;
 use std::path::{Path, PathBuf};
 
 use application::configuration::{
-    Invalid, Origin, Overrides, Position, ProblemCode, ReadError, SettingsLocation, load, load_site,
+    Invalid, Origin, Overrides, Position, ProblemCode, ReadError, SettingsLocation, load,
+    load_settings, load_site,
 };
 use application::telemetry::MetricKind;
 use support::{abs, settings, settings_file, site, site_file};
@@ -261,4 +262,60 @@ fn load_site_checks_only_the_repository() {
         outcomes(&metrics).last().map(|(_, labels)| labels.clone()),
         Some(vec![("outcome", "invalid")])
     );
+}
+
+#[test]
+fn load_settings_needs_no_site_configuration() {
+    let metrics = FakeMetrics::default();
+    let files =
+        FakeConfigurationFiles::default().with_file(Path::new(settings()), settings_file().root);
+    let loaded = load_settings(
+        &files,
+        &metrics,
+        &location(Origin::Option),
+        &Overrides::default(),
+    )
+    .unwrap();
+    assert_eq!(loaded.site_directory().path(), Path::new(abs("/site")));
+    assert_eq!(
+        outcomes(&metrics),
+        vec![(
+            "whisper.configuration.load.duration",
+            vec![("outcome", "valid")]
+        )]
+    );
+}
+
+#[test]
+fn load_settings_reports_what_load_reports_for_the_settings() {
+    let metrics = FakeMetrics::default();
+    let files = FakeConfigurationFiles::default().with_read_error(
+        Path::new(settings()),
+        ReadError::Syntax(vec![(Position::new(1, 3), "expected `=`".to_owned())]),
+    );
+    let overrides = Overrides::default();
+    let invalid =
+        load_settings(&files, &metrics, &location(Origin::Option), &overrides).unwrap_err();
+    let from_load = load(&files, &metrics, &location(Origin::Option), &overrides).unwrap_err();
+    assert_eq!(codes(&invalid), codes(&from_load));
+    assert_eq!(
+        codes(&invalid),
+        vec![(PathBuf::from(settings()), ProblemCode::Syntax)]
+    );
+    assert_eq!(
+        outcomes(&metrics).first().map(|(_, labels)| labels.clone()),
+        Some(vec![("outcome", "invalid")])
+    );
+    let missing = load_settings(
+        &FakeConfigurationFiles::default(),
+        &metrics,
+        &location(Origin::Default),
+        &Overrides {
+            base: PathBuf::from(abs("/work")),
+            site_directory: Some(PathBuf::from(abs("/site"))),
+            repository: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(missing.site_directory().path(), Path::new(abs("/site")));
 }

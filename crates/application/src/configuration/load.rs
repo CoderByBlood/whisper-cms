@@ -83,25 +83,57 @@ pub fn load(
     );
     let _entered = span.enter();
     let started = Instant::now();
+    let result = read_settings(files, location, overrides).and_then(|(file, settings)| {
+        let path = settings.site_directory().site_configuration();
+        read_site(files, &path).map(|(site, fingerprint)| LoadedConfiguration {
+            files: file.map(|f| f.path).into_iter().chain([path]).collect(),
+            settings,
+            site,
+            fingerprint,
+        })
+    });
+    finish(metrics, &span, started, result.is_ok());
+    result
+}
+
+/// Loads only the local instance settings from `location` and `overrides`, with the same rules,
+/// span, and metric as [`load`], for a site directory that holds no repository yet, so has no
+/// site configuration to read (specs/007-git-repository-access/data-model.md `load_settings`).
+///
+/// # Errors
+///
+/// [`Invalid`] with every problem in the settings.
+pub fn load_settings(
+    files: &impl ConfigurationFiles,
+    metrics: &impl Metrics,
+    location: &SettingsLocation,
+    overrides: &Overrides,
+) -> Result<InstanceSettings, Invalid> {
+    let span = tracing::info_span!(
+        "whisper.configuration.load",
+        layer = "instance",
+        outcome = tracing::field::Empty
+    );
+    let _entered = span.enter();
+    let started = Instant::now();
+    let result = read_settings(files, location, overrides).map(|(_, settings)| settings);
+    finish(metrics, &span, started, result.is_ok());
+    result
+}
+
+/// Reads and validates the local instance settings.
+fn read_settings(
+    files: &impl ConfigurationFiles,
+    location: &SettingsLocation,
+    overrides: &Overrides,
+) -> Result<(Option<SourceFile>, InstanceSettings), Invalid> {
     tracing::debug!(path = %location.path.display(), "reading local instance settings");
-    let settings_file = settings_file(
+    settings_file(
         files.read(&location.path, Links::Allowed),
         location,
         overrides,
-    );
-    let result = settings_file
-        .and_then(|file| validate_settings(file.as_ref(), overrides).map(|s| (file, s)))
-        .and_then(|(file, settings)| {
-            let path = settings.site_directory().site_configuration();
-            read_site(files, &path).map(|(site, fingerprint)| LoadedConfiguration {
-                files: file.map(|f| f.path).into_iter().chain([path]).collect(),
-                settings,
-                site,
-                fingerprint,
-            })
-        });
-    finish(metrics, &span, started, result.is_ok());
-    result
+    )
+    .and_then(|file| validate_settings(file.as_ref(), overrides).map(|s| (file, s)))
 }
 
 /// Loads only the site configuration of the repository at `repository`, for checking a site in

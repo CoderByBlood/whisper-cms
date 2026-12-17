@@ -140,6 +140,15 @@ pub enum InvalidValue {
     /// A protection key that is not 64 hexadecimal characters.
     #[error("must be 64 hexadecimal characters")]
     ProtectionKeyText,
+    /// Not a Git object id.
+    #[error("must be 40 lowercase hexadecimal characters")]
+    ObjectId,
+    /// Not a plain relative path inside a repository.
+    #[error("must be a plain relative path inside the repository: {reason}")]
+    RepositoryPath {
+        /// The rule broken, as a sentence ending.
+        reason: &'static str,
+    },
     /// No enabled admin may change policy.
     #[error(
         "leaves no enabled admin identity whose roles grant `policy.change`, so no one could \

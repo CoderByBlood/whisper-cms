@@ -143,7 +143,7 @@ fn a_store_that_cannot_be_read_is_an_io_error() {
 /// store exists yet.
 #[test]
 fn a_store_at_a_path_the_platform_refuses_is_an_io_error() {
-    use application::secrets::{NewSecret, SecretsError, set_secret};
+    use application::secrets::{NewSecret, SecretsError, SiteEnvironments, set_secret};
     let site = tempfile::tempdir().unwrap();
     let store = FileSecretsStore::new(&site.path().join("bad\0name"));
     let exists = store.exists();
@@ -161,7 +161,7 @@ fn a_store_at_a_path_the_platform_refuses_is_an_io_error() {
         &store,
         &adapter_secrets::EnvironmentKey::from_variable(Some("ab".repeat(32))),
         &testkit::fakes::FakeMetrics::default(),
-        &environments,
+        SiteEnvironments::Defined(&environments),
         NewSecret {
             environment: "production",
             name: domain::secrets::SecretName::new("token").unwrap(),

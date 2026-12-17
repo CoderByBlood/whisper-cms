@@ -80,8 +80,15 @@ fn the_settings_file_validates_back_to_the_same_values() {
         KeySourceSettings::file(key_file, &directory).unwrap(),
         KeySourceSettings::Environment,
     ];
-    for (repository, secrets) in sources.into_iter().zip(keys) {
-        let settings = InstanceSettings::new(directory.clone(), repository).with_secrets(secrets);
+    let certificates = [
+        None,
+        Some(std::env::temp_dir().join("git \"authority\".pem")),
+        None,
+    ];
+    for ((repository, secrets), certificate) in sources.into_iter().zip(keys).zip(certificates) {
+        let settings = InstanceSettings::new(directory.clone(), repository)
+            .with_repository_certificate(certificate)
+            .with_secrets(secrets);
         let text = render_settings(&settings);
         let path = std::env::temp_dir().join("instance.toml");
         let read = validate_settings(

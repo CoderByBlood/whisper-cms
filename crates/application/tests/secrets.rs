@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use application::secrets::{
-    KeySource, NewSecret, SecretsError, SecretsStore, TrustedReader, list_secrets, read_secret,
-    rekey, remove_secret, set_secret, site_environment,
+    KeySource, NewSecret, SecretsError, SecretsStore, SiteEnvironments, TrustedReader,
+    list_secrets, read_secret, rekey, remove_secret, set_secret, site_environment,
 };
 use domain::configuration::{EnvironmentName, InvalidValue};
 use domain::secrets::{ProtectionKey, SecretName, SecretValue, Secrets};
@@ -86,7 +86,13 @@ fn set(
         now: at(seconds),
     };
     let environments = environments().map_err(|_| SecretsError::WrongKey)?;
-    set_secret(store, keys, &FakeMetrics::default(), &environments, new)
+    set_secret(
+        store,
+        keys,
+        &FakeMetrics::default(),
+        SiteEnvironments::Defined(&environments),
+        new,
+    )
 }
 
 /// Reads `secret` in `environment` as text.
@@ -230,10 +236,10 @@ fn an_environment_the_site_does_not_define_is_refused_when_added() -> TestResult
     assert!(!store.exists()?);
     assert_eq!(keys.current(), None);
     assert_eq!(
-        site_environment(&environments()?, "staging")?,
+        site_environment(SiteEnvironments::Defined(&environments()?), "staging")?,
         env("staging")?
     );
-    assert!(site_environment(&environments()?, "Staging").is_err());
+    assert!(site_environment(SiteEnvironments::Defined(&environments()?), "Staging").is_err());
     Ok(())
 }
 
@@ -497,7 +503,13 @@ fn every_operation_is_counted_by_kind_and_outcome() -> TestResult {
         value: SecretValue::new(b"v".to_vec())?,
         now: at(1),
     };
-    set_secret(&store, &keys, &metrics, &environments()?, new)?;
+    set_secret(
+        &store,
+        &keys,
+        &metrics,
+        SiteEnvironments::Defined(&environments()?),
+        new,
+    )?;
     list_secrets(&store, &keys, &metrics)?;
     let missing = read_secret(
         &store,
@@ -609,5 +621,45 @@ fn every_error_has_a_kind_and_a_message_without_secrets() -> TestResult {
         assert_eq!(error.kind(), kind);
         assert!(error.to_string().contains(text), "{error}");
     }
+    Ok(())
+}
+
+#[test]
+fn before_a_repository_exists_any_valid_environment_is_accepted() -> TestResult {
+    assert_eq!(
+        site_environment(SiteEnvironments::Unknown, "anywhere")?,
+        env("anywhere")?
+    );
+    assert!(matches!(
+        site_environment(SiteEnvironments::Unknown, "Not Valid"),
+        Err(SecretsError::InvalidEnvironment { .. })
+    ));
+    assert_eq!(SiteEnvironments::Unknown.only(), None);
+    let one = [env("production")?];
+    assert_eq!(SiteEnvironments::Defined(&one).only(), Some(&one[0]));
+    assert_eq!(SiteEnvironments::Defined(&environments()?).only(), None);
+    let store = FakeSecretsStore::default();
+    let keys = FakeKeySource::platform();
+    let new = NewSecret {
+        environment: "anywhere",
+        name: name("git.remote.token")?,
+        value: SecretValue::new(b"t".to_vec()).map_err(|_| SecretsError::WrongKey)?,
+        now: at(0),
+    };
+    set_secret(
+        &store,
+        &keys,
+        &FakeMetrics::default(),
+        SiteEnvironments::Unknown,
+        new,
+    )?;
+    assert_eq!(
+        SecretsError::InvalidEnvironment {
+            environment: "x".to_owned(),
+            reason: domain::configuration::InvalidValue::Empty
+        }
+        .kind(),
+        "invalid_environment"
+    );
     Ok(())
 }

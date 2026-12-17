@@ -55,6 +55,13 @@ impl SecretName {
         }
     }
 
+    /// `git.remote.token`: the token for the site's Git remote, which only the Git remote's
+    /// trusted reader reads (specs/007-git-repository-access, FR-016b).
+    #[must_use]
+    pub fn git_remote_token() -> Self {
+        Self("git.remote.token".to_owned())
+    }
+
     /// The name.
     #[must_use]
     pub fn as_str(&self) -> &str {
