@@ -12,8 +12,13 @@ Branch: `003-observability-errors`
   added `OtelMetrics::new`, test via the SDK in-memory exporter) and 3 MEDIUM/LOW (multi-line JSON
   edge case untested; memory bounds undocumented; FR/SC references missing in tasks); re-run found
   no CRITICAL or HIGH
-- [ ] implement
-- [ ] gates verified
+- [x] implement — 2026-12-17: T001–T042 done; T042 verified on PR #56
+- [x] gates verified — 2026-12-17: on PR #56, `check (linux)`, `check (macos)`, `check (windows)`
+  and merged `coverage` pass (fmt, clippy, tests and doctests on every desktop platform, merged
+  coverage 100 % of 3,127 lines, 3,383 regions and 606 functions, no exclusions or `#[cfg(test)]`,
+  `mobile` builds, dependency graph, allowlists including the one new `dyn`, source rules
+  including `untyped-error` and `direct-print`, deny, audit); Miri not applicable (no `unsafe`);
+  no benchmark suite yet
 
 ## Notes
 

@@ -189,7 +189,7 @@ documented exit status, and offers human and JSON formats with filtering.
 - [X] T039 [P] Update `docs/engineering-standards.md`: dependency notes (telemetry crates, `syn` 2 skip), the `telemetry-backend` banned category, and the conventions link; update `CONTRIBUTING.md` with a pointer to `docs/observability.md`
 - [X] T040 Run `cargo xtask check`; fix every finding until all guardrails pass with merged-equivalent 100 % coverage locally
 - [X] T041 Run quickstart.md §1–§6 by hand on macOS and record the results in `progress.md` Notes
-- [ ] T042 Verify on GitHub after the user approves pushing: CI `check (linux)`, `check (macos)`, `check (windows)`, and `coverage` pass on the pull request
+- [X] T042 Verify on GitHub after the user approves pushing: CI `check (linux)`, `check (macos)`, `check (windows)`, and `coverage` pass on the pull request
 
 ---
 
