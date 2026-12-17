@@ -51,6 +51,17 @@
   change which paths. `whisper init` writes `policy/signers.toml`, which lets administrators change
   everything, and takes the first administrator's key with `--signing-key`.
 - `whisper integrity` also reports a branch that is at an unverified commit.
+- Posts and pages: a site's content is Markdown files under `content/posts/` and `content/pages/`
+  in its repository, each starting with front matter in TOML (`+++`) or YAML (`---`): title, slug,
+  status (`draft` or `published`), author, dates, excerpt, featured image, `sticky` for posts, and
+  `parent` for pages. YAML means what the same TOML means; anchors, aliases, tags, and merge keys
+  are refused.
+- `whisper validate` checks every content file after the configuration and the policy: each file
+  on its own, then unique slugs and paths, that every author is an admin in the policy, and that
+  pages form a hierarchy without loops, at most 10 levels deep. Every problem is reported with its
+  file, line, column, and fix; the valid report counts the posts and pages, and the JSON report
+  gains `content`. Policy and content problems are reported in one run.
+- Content is documented in `docs/content.md`.
 
 ## v0.0.1
 

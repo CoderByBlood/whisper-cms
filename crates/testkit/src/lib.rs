@@ -6,6 +6,7 @@
 
 pub mod collector;
 pub mod conformance;
+pub mod content;
 pub mod fakes;
 pub mod git;
 pub mod telemetry;

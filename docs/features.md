@@ -166,7 +166,7 @@ commit is checked out instead. This applies at startup and to every later pull. 
 
 ### 09. Posts and pages
 
-**Status:** Planned
+**Status:** Implemented — specs/009-posts-and-pages/
 
 Define the core content entities: posts (dated, listed in archives) and pages (hierarchical,
 standalone). Each is a Markdown file with schema-checked front matter covering title, slug,

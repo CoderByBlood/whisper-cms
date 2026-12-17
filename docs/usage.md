@@ -26,6 +26,25 @@ Sign commits with the same key: `git config gpg.format ssh` and
 `git config user.signingkey ~/.ssh/id_ed25519.pub`, then `git commit -S`. Give the id of the first
 commit to each instance as its `trusted_commit`.
 
+## Writing content
+
+Posts go in `content/posts/` and pages in `content/pages/` in the site repository, one Markdown
+file each, starting with front matter in TOML or YAML ([Content](content.md)). Check them with
+`whisper validate`, which checks the configuration and the policy first, then every content file:
+
+```text
+$ whisper validate
+checked /sites/blog/repository/site.toml
+…
+checked 12 posts and 3 pages
+configuration is valid
+```
+
+Each problem names its file, line, and column, and how to fix it; the last line names what is
+invalid (`policy`, `content`, or `policy and content`), and the exit status is 78. With
+`--format json` the report gains `"content": {"posts": 12, "pages": 3}`, or `null` when anything
+is invalid. `whisper policy validate` does not check content.
+
 ## The site repository
 
 The site lives in a Git repository at `<site directory>/repository`. Two commands work with it;

@@ -54,7 +54,7 @@ pub struct Node {
     pub value: Value,
 }
 
-/// The kinds of value a configuration file can hold.
+/// The kinds of value a configuration file or front matter can hold.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     /// Text.
@@ -71,6 +71,8 @@ pub enum Value {
     Array(Vec<Node>),
     /// Keys and their values, in file order.
     Table(Vec<(Key, Node)>),
+    /// No value: what YAML gives for an empty value, `~`, or `null`. No setting or field takes it.
+    Nothing,
 }
 
 impl Value {
@@ -85,6 +87,7 @@ impl Value {
             Self::DateTime(_) => "a date-time",
             Self::Array(_) => "an array",
             Self::Table(_) => "a table",
+            Self::Nothing => "an empty value",
         }
     }
 }

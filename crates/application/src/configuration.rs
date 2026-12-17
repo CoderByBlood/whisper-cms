@@ -12,6 +12,7 @@ mod ports;
 mod problem;
 mod schema;
 pub(crate) mod validate;
+pub(crate) mod walk;
 
 pub use document::{Key, Node, Position, SourceFile, Value};
 pub use init::{CreatedSite, InitError, NewSite, init, starter_title};

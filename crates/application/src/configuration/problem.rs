@@ -1,5 +1,6 @@
 //! Problems found in configuration, and how they are grouped by file (data-model.md).
 
+use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -68,6 +69,22 @@ pub enum ProblemCode {
     CedarSyntax,
     /// A Cedar policy does not validate against the schema, or breaks a policy rule.
     CedarInvalid,
+    /// A content file does not start with front matter, or never closes it.
+    MissingFrontMatter,
+    /// A field of the other kind of content: `sticky` on a page, `parent` on a post.
+    FieldOfOtherKind,
+    /// Two posts, or two pages with the same parent, share a slug.
+    DuplicateSlug,
+    /// Two content files whose paths differ only in case or Unicode composed form.
+    DuplicatePath,
+    /// An author who is not an admin in the policy.
+    UnknownAuthor,
+    /// A parent that is not a page.
+    UnknownParent,
+    /// A page that is its own ancestor.
+    PageCycle,
+    /// A page more than ten levels deep.
+    PageTooDeep,
 }
 
 impl ProblemCode {
@@ -103,6 +120,14 @@ impl ProblemCode {
             Self::UnexpectedFile => "unexpected-file",
             Self::CedarSyntax => "cedar-syntax",
             Self::CedarInvalid => "cedar-invalid",
+            Self::MissingFrontMatter => "missing-front-matter",
+            Self::FieldOfOtherKind => "field-of-other-kind",
+            Self::DuplicateSlug => "duplicate-slug",
+            Self::DuplicatePath => "duplicate-path",
+            Self::UnknownAuthor => "unknown-author",
+            Self::UnknownParent => "unknown-parent",
+            Self::PageCycle => "page-cycle",
+            Self::PageTooDeep => "page-too-deep",
         }
     }
 }
@@ -232,10 +257,13 @@ impl Invalid {
     #[must_use]
     pub fn new(problems: Vec<Problem>) -> Self {
         let mut groups: Vec<(PathBuf, Vec<Problem>)> = Vec::new();
+        let mut index: HashMap<PathBuf, usize> = HashMap::new();
         for problem in problems {
-            match groups.iter_mut().find(|(file, _)| *file == problem.file) {
-                Some((_, group)) => group.push(problem),
-                None => groups.push((problem.file.clone(), vec![problem])),
+            if let Some((_, group)) = index.get(&problem.file).and_then(|&i| groups.get_mut(i)) {
+                group.push(problem);
+            } else {
+                index.insert(problem.file.clone(), groups.len());
+                groups.push((problem.file.clone(), vec![problem]));
             }
         }
         Self {
@@ -262,13 +290,19 @@ impl Invalid {
     }
 
     /// `<subject> is invalid (N problems in M files)`, such as `policy is invalid (1 problem in
-    /// 1 file)`. The error's own message uses the subject `configuration`.
+    /// 1 file)`, or `are invalid` when the subject names two things with `and`. The error's own
+    /// message uses the subject `configuration`.
     #[must_use]
     pub fn summary(&self, subject: &str) -> String {
         let problems = self.total();
         let files = self.files.len();
         format!(
-            "{subject} is invalid ({problems} {} in {files} {})",
+            "{subject} {} invalid ({problems} {} in {files} {})",
+            if subject.contains(" and ") {
+                "are"
+            } else {
+                "is"
+            },
             plural(problems, "problem", "problems"),
             plural(files, "file", "files")
         )

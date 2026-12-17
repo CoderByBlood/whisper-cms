@@ -11,6 +11,7 @@ repository.workspace = true
 [dependencies]
 application = { path = "../application" }
 domain = { path = "../domain" }
+saphyr-parser.workspace = true
 toml.workspace = true
 
 [dev-dependencies]

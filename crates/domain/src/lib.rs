@@ -5,6 +5,7 @@
 //! without target-specific code (Principle XVIII). Later features add the entities and rules.
 
 pub mod configuration;
+pub mod content;
 pub mod policy;
 pub mod repository;
 pub mod secrets;

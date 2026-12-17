@@ -34,6 +34,10 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Visitor Personal Data** | Names, email addresses, and IP addresses of site visitors. Held only in the operational store and never committed to Git. |
 | **Primary Instance** | The one server instance of a site that owns its authoritative stores and runs its background work; other instances forward submissions to it and read replicas (AD-033). |
 | **Pseudonymous Identifier** | An identifier that stands in for a visitor in Git; resolvable to personal data only through the operational store, so erasure needs no history rewrite. |
+| **Content Item** | A post or a page: a Markdown file under `content/posts/` or `content/pages/` whose front matter is valid for its kind (AD-050). |
+| **Content Identity** | An item's kind and its path in its kind's folder without `.md`, such as the post `2026/hello`. Paths are compared in Unicode composed form. |
+| **Front Matter** | The fields at the start of a content file, in TOML between `+++` lines or YAML between `---` lines. The rest of the file is the body. |
+| **Content Set** | The items of a site that fit together: unique slugs and paths, known authors, and a page hierarchy without loops, at most 10 levels deep. |
 | **Media Reference** | A typed reference from content to media stored and delivered by a media provider extension. |
 | **System-of-Record** | The authoritative data source. For content, configuration, and extension state it is always Git, and changes are durable only once committed. Operational data that cannot live in Git is held in the authoritative operational store. |
 | **Commit** | A verifiable change recorded in Git that captures a snapshot of content and configuration state. |

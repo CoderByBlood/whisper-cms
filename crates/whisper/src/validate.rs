@@ -1,16 +1,18 @@
-//! `whisper validate` and `whisper policy validate`: check the configuration and the policy, and
-//! report every problem (contracts/whisper-cli.md).
+//! `whisper validate` and `whisper policy validate`: check the configuration, the policy, and the
+//! content, and report every problem (contracts/whisper-cli.md;
+//! specs/009-posts-and-pages/contracts/whisper-cli.md).
 
 use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::path::PathBuf;
 
-use adapter_config::TomlFiles;
+use adapter_config::{ContentDirectory, DocumentFrontMatter, TomlFiles};
 use adapter_policy::CedarEngine;
 use application::configuration::{Invalid, Problem, load, load_site};
+use application::content::{CheckedContent, check_content};
 use application::policy::load_policy;
 use application::telemetry::Metrics;
-use domain::configuration::{Fingerprint, SITE_CONFIGURATION_FILE};
+use domain::configuration::{Fingerprint, SITE_CONFIGURATION_FILE, TimeZoneName};
 use domain::policy::PolicyFingerprint;
 
 use crate::cli::{ReportFormat, ValidateArgs};
@@ -20,7 +22,7 @@ use crate::report::ExitStatus;
 /// What to check.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Check {
-    /// The configuration, then the policy: `whisper validate`.
+    /// The configuration, then the policy, then the content: `whisper validate`.
     All,
     /// Only the policy: `whisper policy validate`.
     Policy,
@@ -34,25 +36,33 @@ struct Checked {
     configuration: Option<Fingerprint>,
     /// The policy fingerprint.
     policy: PolicyFingerprint,
+    /// How many posts and pages, when the content was checked.
+    content: Option<(usize, usize)>,
 }
 
-/// What was checked, or every problem found and what was invalid: `configuration` or `policy`.
+/// What was checked, or every problem found and what was invalid: `configuration`, `policy`,
+/// `content`, or `policy and content`.
 type Outcome = Result<Checked, (Invalid, &'static str)>;
+
+/// What the configuration gave: the files read, its fingerprint when checked, the repository,
+/// and the site's time zone.
+type Site = (Vec<PathBuf>, Option<Fingerprint>, PathBuf, TimeZoneName);
 
 /// Runs `validate` or `policy validate` and writes its report.
 pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitStatus {
     let base = current_directory();
-    let site = match &args.site {
+    let site: Result<Site, Invalid> = match &args.site {
         Some(repository) => {
             let repository = base.join(repository);
             match check {
                 Check::All => {
-                    load_site(&TomlFiles, metrics, &repository).map(|(_, fingerprint)| {
+                    load_site(&TomlFiles, metrics, &repository).map(|(site, fingerprint)| {
                         let files = vec![repository.join(SITE_CONFIGURATION_FILE)];
-                        (files, Some(fingerprint), repository)
+                        let zone = site.time_zone().clone();
+                        (files, Some(fingerprint), repository, zone)
                     })
                 }
-                Check::Policy => Ok((Vec::new(), None, repository)),
+                Check::Policy => Ok((Vec::new(), None, repository, TimeZoneName::utc())),
             }
         }
         None => match settings_location(args.instance.settings.as_deref(), &base) {
@@ -70,20 +80,26 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
                 } else {
                     Vec::new()
                 };
-                (files, fingerprint, repository)
+                (
+                    files,
+                    fingerprint,
+                    repository,
+                    loaded.site.time_zone().clone(),
+                )
             }),
             Err(error) => return crate::fail(&error, ExitStatus::Usage),
         },
     };
     let outcome: Outcome = site.map_err(|invalid| (invalid, "configuration")).and_then(
-        |(files, configuration, repository)| {
-            load_policy(&TomlFiles, &CedarEngine, metrics, &repository)
-                .map(|policy| Checked {
-                    files: files.into_iter().chain(policy.files).collect(),
-                    configuration,
-                    policy: policy.fingerprint,
-                })
-                .map_err(|invalid| (invalid, "policy"))
+        |(files, configuration, repository, zone)| {
+            let policy = load_policy(&TomlFiles, &CedarEngine, metrics, &repository);
+            let content = (check == Check::All).then(|| {
+                let set = policy.as_ref().ok().map(|policy| &policy.set);
+                let (files, front_matter) = (&ContentDirectory, &DocumentFrontMatter);
+                check_content(files, front_matter, metrics, &repository, &zone, set)
+            });
+            let policy = policy.map(|policy| (policy.fingerprint, policy.files));
+            combine(files, configuration, policy, content)
         },
     );
     let status = if outcome.is_ok() {
@@ -94,10 +110,39 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
     match args.format {
         ReportFormat::Human => human(&outcome),
         ReportFormat::Json => {
-            let _ = writeln!(io::stdout(), "{}", json(&outcome));
+            let _ = writeln!(io::stdout(), "{}", json(&outcome, check));
         }
     }
     status
+}
+
+/// The outcome of the policy and the content, checked after a valid configuration: both their
+/// problems in one report when both are invalid.
+fn combine(
+    files: Vec<PathBuf>,
+    configuration: Option<Fingerprint>,
+    policy: Result<(PolicyFingerprint, Vec<PathBuf>), Invalid>,
+    content: Option<CheckedContent>,
+) -> Outcome {
+    let counts = content
+        .as_ref()
+        .map(|checked| (checked.set.posts().count(), checked.set.pages().count()));
+    match (policy, content.and_then(|checked| checked.invalid)) {
+        (Ok((policy, policy_files)), None) => Ok(Checked {
+            files: files.into_iter().chain(policy_files).collect(),
+            configuration,
+            policy,
+            content: counts,
+        }),
+        (Ok(_), Some(content)) => Err((content, "content")),
+        (Err(policy), None) => Err((policy, "policy")),
+        (Err(policy), Some(content)) => Err((
+            Invalid {
+                files: policy.files.into_iter().chain(content.files).collect(),
+            },
+            "policy and content",
+        )),
+    }
 }
 
 /// Writes the human report: the result on standard output, or the problems on standard error.
@@ -107,6 +152,15 @@ fn human(outcome: &Outcome) {
             let mut text = String::new();
             for file in &checked.files {
                 let _ = writeln!(text, "checked {}", file.display());
+            }
+            if let Some((posts, pages)) = checked.content {
+                let noun = |count, one, many| if count == 1 { one } else { many };
+                let _ = writeln!(
+                    text,
+                    "checked {posts} {} and {pages} {}",
+                    noun(posts, "post", "posts"),
+                    noun(pages, "page", "pages")
+                );
             }
             match checked.configuration {
                 Some(fingerprint) => {
@@ -157,8 +211,25 @@ fn problem_lines(problem: &Problem) -> String {
 }
 
 /// The JSON report, format 1. `fingerprint` is the configuration's for `validate` and the
-/// policy's for `policy validate`.
-fn json(outcome: &Outcome) -> serde_json::Value {
+/// policy's for `policy validate`; `content` counts the posts and pages of a valid site, is
+/// `null` when anything is invalid, and is absent from `policy validate`.
+fn json(outcome: &Outcome, check: Check) -> serde_json::Value {
+    let mut report = report_json(outcome);
+    if check == Check::All
+        && let Some(fields) = report.as_object_mut()
+    {
+        let content = outcome.as_ref().ok().and_then(|checked| checked.content);
+        let content = content.map_or(
+            serde_json::Value::Null,
+            |(posts, pages)| serde_json::json!({ "posts": posts, "pages": pages }),
+        );
+        fields.insert("content".to_owned(), content);
+    }
+    report
+}
+
+/// The report's fields common to both commands.
+fn report_json(outcome: &Outcome) -> serde_json::Value {
     match outcome {
         Ok(checked) => serde_json::json!({
             "format": 1,

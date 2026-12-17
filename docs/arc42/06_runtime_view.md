@@ -48,8 +48,9 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
    - Load the policy in `policy/` the same way: validate the TOML and Cedar files, compile them once, and compute the policy fingerprint. Invalid policy also exits with status 78 before any other work. The rules are in [docs/policy.md](../policy.md).
 
 4. **Content Ingestion**
-   - Scan content directories.
-   - Split metadata (front matter) from the content body.
+   - Scan content directories: `content/posts/` and `content/pages/`, never following links and ignoring names that start with `.`.
+   - Split metadata (front matter) from the content body: the first line chooses TOML (`+++`) or YAML (`---`), and sizes are checked before anything is parsed.
+   - Check each file against its kind's schema, then the whole set: unique slugs and paths, authors who are admins in the policy, and a page hierarchy without loops, at most 10 levels deep. Every problem is reported with its file, line, column, and fix; `whisper validate` runs these checks today (AD-050, [docs/content.md](../content.md)).
    - Update the content index with structured data and metadata. The index is derived: a full rebuild from Git is always possible and yields the same result as incremental ingestion.
 
 5. **Extension Registration**
