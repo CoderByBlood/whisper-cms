@@ -25,6 +25,7 @@ tracing.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+portable-pty.workspace = true
 tempfile.workspace = true
 testkit = { path = "../testkit" }
 

@@ -129,7 +129,7 @@ story uses them.
   - `whisper secret set NAME` with the value piped on standard input prints `stored NAME for ENV` and exits 0;
   - the value reaches the store: with `secrets.key = "environment"` and a known `WHISPER_SECRETS_KEY`, the test opens the store through `adapter-secrets` (a dev-dependency of `whisper`) and reads the value back;
   - `set` with no `--environment` works on a one-environment site;
-  - on Unix, `set` run under `script` (a pseudo-terminal, no new dependency) prompts on standard error, does not echo what is typed, and stores the value (SC-004); this covers the prompt branch;
+  - `set` run in a pseudo-terminal (`portable-pty`: a pty on Unix, ConPTY on Windows) prompts on standard error, does not echo what is typed, and stores the value (SC-004); this covers the prompt branch on every platform. (First written with `script` on Unix only; changed after Windows CI showed the prompt uncovered there.);
   - the store is written under `<site directory>/secrets/`, nothing under `<site directory>/repository/` or in the settings file changes, and `git status` in the repository stays clean (FR-002);
   - there is no option that takes a value (contracts/whisper-cli.md).
 

@@ -108,8 +108,16 @@ impl Instance {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| e.to_string())?;
+        // A command that refuses its arguments may exit before reading its input: the pipe is then
+        // closed, which is not a failure of the test.
         if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
-            stdin.write_all(input).map_err(|e| e.to_string())?;
+            stdin
+                .write_all(input)
+                .or_else(|error| match error.kind() {
+                    std::io::ErrorKind::BrokenPipe => Ok(()),
+                    _ => Err(error),
+                })
+                .map_err(|e| e.to_string())?;
         }
         child.wait_with_output().map_err(|e| e.to_string())
     }
@@ -566,9 +574,47 @@ fn invalid_settings_or_no_settings_location_stop_before_the_store() {
     assert!(text(&output.stderr).contains("default settings location is unknown"));
 }
 
+#[test]
+fn a_key_file_protects_the_store() {
+    let temporary = tempfile::tempdir().unwrap();
+    let key_file = temporary.path().join("site.key");
+    fs::write(&key_file, KEY).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&key_file, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let instance = Instance::new(&format!(
+        "key = \"file\"\nkey_file = {:?}",
+        key_file.display().to_string()
+    ))
+    .unwrap();
+    let output = instance.secret(&["set", "token"], Some(b"v")).unwrap();
+    assert_status(&output, 0);
+    assert_eq!(instance.read("production", "token"), Ok(b"v".to_vec()));
+
+    // Standard input that cannot be read is a failure: a directory on Unix, and on Windows a file
+    // opened only for writing.
+    let unreadable = if cfg!(windows) {
+        fs::OpenOptions::new().write(true).open(&key_file).unwrap()
+    } else {
+        fs::File::open(temporary.path()).unwrap()
+    };
+    let output = command(
+        &["secret", "set", "token", "--settings", "settings.toml"],
+        &[],
+    )
+    .current_dir(&instance.work)
+    .stdin(unreadable)
+    .output()
+    .unwrap();
+    assert_status(&output, 1);
+    assert!(text(&output.stderr).contains("could not be read from standard input"));
+}
+
 #[cfg(unix)]
 #[test]
-fn a_key_file_others_can_read_is_refused_and_unreadable_input_is_a_failure() {
+fn a_key_file_others_can_read_is_refused() {
     use std::os::unix::fs::PermissionsExt;
     let temporary = tempfile::tempdir().unwrap();
     let key_file = temporary.path().join("site.key");
@@ -587,19 +633,6 @@ fn a_key_file_others_can_read_is_refused_and_unreadable_input_is_a_failure() {
         text(&output.stderr)
     );
     assert!(!instance.store_file().exists());
-    fs::set_permissions(&key_file, fs::Permissions::from_mode(0o600)).unwrap();
-
-    // A directory as standard input cannot be read.
-    let output = command(
-        &["secret", "set", "token", "--settings", "settings.toml"],
-        &[],
-    )
-    .current_dir(&instance.work)
-    .stdin(fs::File::open(temporary.path()).unwrap())
-    .output()
-    .unwrap();
-    assert_status(&output, 1);
-    assert!(text(&output.stderr).contains("could not be read from standard input"));
 }
 
 #[test]
@@ -825,52 +858,110 @@ fn no_value_reaches_any_output_or_exported_telemetry() {
     }
 }
 
-/// On Unix, `set` from a terminal prompts on standard error, does not echo what is typed, and
-/// stores it (SC-004). `script` gives the command a pseudo-terminal.
-#[cfg(unix)]
+/// `set` from a terminal prompts on standard error, does not echo what is typed, and stores it
+/// (SC-004). A pseudo-terminal gives the command its terminal: a pty on Unix, and a pseudo-console
+/// (`ConPTY`) on Windows.
 #[test]
 fn set_prompts_without_echo_on_a_terminal() {
+    use portable_pty::{CommandBuilder, PtySize, native_pty_system};
     use std::io::Read as _;
+    use std::time::Duration;
     let instance = Instance::with_environment_key().unwrap();
-    let whisper = env!("CARGO_BIN_EXE_whisper");
-    let line = format!("'{whisper}' secret set token --settings settings.toml");
-    let mut script = std::process::Command::new("script");
-    if cfg!(target_os = "linux") {
-        script.args(["-qec", &line, "/dev/null"]);
-    } else {
-        script.args(["-q", "/dev/null", "sh", "-c", &line]);
+    let size = PtySize {
+        rows: 24,
+        cols: 200,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    let pair = native_pty_system().openpty(size).unwrap();
+    let mut whisper = CommandBuilder::new(env!("CARGO_BIN_EXE_whisper"));
+    whisper.args(["secret", "set", "token", "--settings", "settings.toml"]);
+    whisper.cwd(&instance.work);
+    for variable in process::VARIABLES.iter().chain(&process::LOCATIONS) {
+        whisper.env_remove(variable);
     }
-    let mut child = script
-        .current_dir(&instance.work)
-        .env("WHISPER_SECRETS_KEY", KEY)
-        .env("NO_COLOR", "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut stdout = child.stdout.take().unwrap();
+    whisper.env("WHISPER_SECRETS_KEY", KEY);
+    whisper.env("NO_COLOR", "1");
+    let mut child = pair.slave.spawn_command(whisper).unwrap();
+    drop(pair.slave);
+    // The terminal's output is read on another thread: it ends only when the terminal closes.
+    let mut reader = pair.master.try_clone_reader().unwrap();
+    let (sender, received) = std::sync::mpsc::channel();
+    let reading = std::thread::spawn(move || {
+        let mut buffer = [0; 256];
+        while let Ok(read @ 1..) = reader.read(&mut buffer) {
+            if sender.send(buffer[..read].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
     let mut seen = Vec::new();
-    let mut buffer = [0; 256];
+    while !plain(&seen).contains("value for token (production): ") {
+        match received.recv_timeout(Duration::from_secs(30)) {
+            Ok(bytes) => seen.extend(bytes),
+            Err(error) => panic!("no prompt ({error}): {:?}", plain(&seen)),
+        }
+    }
     // Type once the prompt is shown and echo is off: the prompt comes just before echo is turned
     // off, so wait a moment after it too, as a person typing would.
-    while !text(&seen).contains("value for token (production): ") {
-        let read = stdout.read(&mut buffer).unwrap();
-        assert!(read > 0, "no prompt: {}", text(&seen));
-        seen.extend_from_slice(&buffer[..read]);
-    }
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    let mut stdin = child.stdin.take().unwrap();
-    stdin.write_all(format!("{VALUE}\n").as_bytes()).unwrap();
-    stdout.read_to_end(&mut seen).unwrap();
-    drop(stdin);
+    std::thread::sleep(Duration::from_millis(500));
+    let mut keyboard = pair.master.take_writer().unwrap();
+    keyboard.write_all(format!("{VALUE}\r").as_bytes()).unwrap();
+    keyboard.flush().unwrap();
     let status = child.wait().unwrap();
-    let shown = text(&seen);
-    assert!(status.success(), "{shown}");
-    assert!(shown.contains("stored token for production"), "{shown}");
-    assert!(!shown.contains(VALUE), "the value was echoed: {shown}");
+    // Collect what is left before closing the terminal, which ends the reader.
+    std::thread::sleep(Duration::from_millis(500));
+    drop(keyboard);
+    drop(pair.master);
+    reading.join().unwrap();
+    seen.extend(received.try_iter().flatten());
+    let shown = plain(&seen);
+    assert!(status.success(), "{shown:?}");
+    assert!(shown.contains("stored token for production"), "{shown:?}");
+    assert!(!shown.contains(VALUE), "the value was echoed: {shown:?}");
     assert_eq!(
         instance.read("production", "token"),
         Ok(VALUE.as_bytes().to_vec())
     );
+}
+
+/// The text a terminal shows for `output`: control sequences are removed, and a cursor move to the
+/// right (which a Windows pseudo-console writes for spaces) becomes that many spaces.
+fn plain(output: &[u8]) -> String {
+    let output = text(output);
+    let mut plain = String::new();
+    let mut characters = output.chars();
+    while let Some(character) = characters.next() {
+        if character != '\u{1b}' {
+            plain.push(character);
+            continue;
+        }
+        match characters.next() {
+            Some('[') => {
+                let mut parameters = String::new();
+                let mut last = None;
+                for character in characters.by_ref() {
+                    if ('@'..='~').contains(&character) {
+                        last = Some(character);
+                        break;
+                    }
+                    parameters.push(character);
+                }
+                if last == Some('C') {
+                    let spaces = parameters.parse().unwrap_or(1);
+                    plain.extend(std::iter::repeat_n(' ', spaces));
+                }
+            }
+            Some(']') => {
+                let ended = characters
+                    .by_ref()
+                    .find(|c| matches!(c, '\u{7}' | '\u{1b}'));
+                if ended == Some('\u{1b}') {
+                    characters.next();
+                }
+            }
+            _ => {}
+        }
+    }
+    plain
 }

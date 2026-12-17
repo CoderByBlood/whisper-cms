@@ -138,6 +138,7 @@ Research otherwise kept the spec as approved.
 | `keyring-core` 1, `windows-native-keyring-store` 1 | adapter-secrets (Windows) | Credential Manager | the `keyring` project's maintained split crates; MIT OR Apache-2.0; FFI in the store crate; used with explicit stores only |
 | `secret-service` 6 (`crypto-rust`) | adapter-secrets (Linux) | Secret Service over D-Bus | on `zbus` 6 (pure Rust, no `libdbus`); MIT OR Apache-2.0; no advisories (the older zbus versions are flagged unmaintained); about 75 crates on Linux only |
 | `rpassword` 7 | whisper | Read a value from the terminal without echo | maintained, small; Apache-2.0; uses `libc` or `windows-sys` |
+| `portable-pty` 0.9 (dev-dependency) | whisper tests | Give the prompt test a terminal on every platform: a pty on Unix, a pseudo-console (ConPTY) on Windows, so the prompt is covered on Windows too | wezterm's crate, maintained; MIT; `cargo deny` passes; test-only, never in the product. Added during implementation with the user's approval, after Windows CI showed the prompt uncovered there |
 | `sha2`, `tempfile` | adapter-secrets | Key check; atomic replace | already in the workspace |
 
 ## Dispatch and Unsafe Register
@@ -146,7 +147,7 @@ Research otherwise kept the spec as approved.
 |----------|-------------------|-----------------------------------------------|---------------------------------|
 | — | — | — | — |
 
-No `dyn` and no `unsafe` in workspace code.
+No `dyn` and no `unsafe` in workspace code. The prompt test uses `portable-pty`'s boxed trait objects (`Box<dyn MasterPty>` and others) through type inference only; no trait-object type is written in workspace code, so the `allowlist` guardrail has nothing to match and needs no entry (an entry that matches nothing fails it).
 
 ## Project Structure
 

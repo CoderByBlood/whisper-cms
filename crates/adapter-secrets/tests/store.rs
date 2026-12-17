@@ -126,3 +126,14 @@ fn a_store_in_a_directory_that_cannot_be_created_is_an_io_error() {
         );
     }
 }
+
+#[test]
+fn a_store_that_cannot_be_read_is_an_io_error() {
+    let site = site().unwrap();
+    std::fs::create_dir_all(site.store_file()).unwrap();
+    let loaded = site.store.load(&key(1)).map(|secrets| secrets.len());
+    assert!(
+        matches!(&loaded, Err(application::secrets::SecretsError::Io { .. })),
+        "{loaded:?}"
+    );
+}

@@ -23,4 +23,16 @@ Branch: `006-secrets-store`
   without a file then 2. The quickstart's prerequisites were corrected to keep the real `HOME`
   (macOS needs it for the login keychain), and its `grep` to read the binary store (`-a`). The
   Keychain entry was removed afterwards.
-
+- 2026-12-17, after the first CI run of PR #59:
+  - Linux: CI's GNOME Keyring was started with an empty password, which creates no login keyring
+    and so no default collection; every Secret Service call failed. The CI command (and
+    CONTRIBUTING, engineering standards) now uses a throwaway non-empty password. Reproduced and
+    confirmed fixed with the full gate in a local Ubuntu 24.04 container (Podman).
+  - Windows: tests passed, but the per-platform coverage check found five places only Unix tests
+    reached. Fixed with cross-platform tests (a store path that is a directory, a key file in the
+    CLI, unreadable standard input), a key-file privacy check with no Windows-only branch, and, with
+    the user's approval, the `portable-pty` dev-dependency so the prompt test runs in a ConPTY on
+    Windows (and a pty on Unix, replacing the `script` test). No `allowlist.toml` entry was needed:
+    no trait-object type is written in workspace code.
+  - A test helper now ignores a broken pipe when `whisper` exits before reading its input (a race
+    seen once in the Linux container).

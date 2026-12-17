@@ -194,37 +194,41 @@ impl Supplied for FileKey {
         let origin = path.display().to_string();
         File::open(path)
             .and_then(|file| {
-                let exposed = exposed(&file);
+                let private = private(&file, path);
                 let mut text = Zeroizing::new(Vec::new());
                 file.take(MAX_KEY_FILE)
                     .read_to_end(&mut text)
-                    .map(|_| (exposed, text))
+                    .map(|_| (private, text))
             })
             .map_err(|error| SecretsError::KeyUnavailable {
                 reason: format!("the key file {origin} cannot be read: {error}"),
             })
-            .and_then(|(exposed, text)| {
-                if exposed {
-                    Err(SecretsError::KeyFileExposed { path: path.clone() })
-                } else {
-                    parse(&text, &origin)
-                }
-            })
+            .and_then(|(private, text)| private.and_then(|()| parse(&text, &origin)))
     }
 }
 
-/// Whether `file` may be read or written by its group or by others.
+/// Refuses the key file at `path` when its group or others may read or write it.
 #[cfg(unix)]
-fn exposed(file: &File) -> bool {
+fn private(file: &File, path: &Path) -> Result<(), SecretsError> {
     use std::os::unix::fs::PermissionsExt;
-    file.metadata()
-        .is_ok_and(|metadata| metadata.permissions().mode() & 0o077 != 0)
+    let exposed = file
+        .metadata()
+        .is_ok_and(|metadata| metadata.permissions().mode() & 0o077 != 0);
+    (!exposed)
+        .then_some(())
+        .ok_or_else(|| SecretsError::KeyFileExposed {
+            path: path.to_path_buf(),
+        })
 }
 
 /// Windows files have access control lists rather than modes; the site directory's are inherited.
 #[cfg(not(unix))]
-fn exposed(_: &File) -> bool {
-    false
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as the Unix check, which can refuse the file"
+)]
+fn private(_: &File, _: &Path) -> Result<(), SecretsError> {
+    Ok(())
 }
 
 /// The key in the `WHISPER_SECRETS_KEY` variable, read once.

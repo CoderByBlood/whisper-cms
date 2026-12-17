@@ -174,8 +174,9 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   `getrandom`, and `zeroize`) and reaches the platform credential stores: `security-framework` on Apple
   platforms, `keyring-core` with `windows-native-keyring-store` on Windows (always through an
   explicit store, never the global default), and `secret-service` with `crypto-rust` on Linux.
-  `whisper` uses `rpassword` to read a value at a prompt without echo. The store and its keys are
-  described in [secrets.md](secrets.md).
+  `whisper` uses `rpassword` to read a value at a prompt without echo; its tests use
+  `portable-pty` (dev-dependency only) to give that prompt a terminal on every platform. The store
+  and its keys are described in [secrets.md](secrets.md).
 - **Advisory ignores:** each `ignore` entry in `deny.toml` gives a reason that ends with its expiry
   date; reviewers reject an entry without one.
 
@@ -213,8 +214,9 @@ commands, so a failing check is reproduced locally with the same command.
 - The platform-key tests of `adapter-secrets` use each runner's real credential store: the
   Keychain on macOS and Credential Manager on Windows. On Linux, the `check` job installs
   `gnome-keyring` and runs `cargo xtask check` inside `dbus-run-session` with a GNOME Keyring
-  Secret Service unlocked with an empty password (`.github/workflows/ci.yml`). Linux contributors
-  need a running Secret Service to reach 100 % coverage locally.
+  Secret Service whose login keyring is created with a throwaway, non-empty password
+  (`.github/workflows/ci.yml`). Linux contributors need a running Secret Service to reach 100 %
+  coverage locally.
 - Jobs get `contents: read` only, use no secrets, and check out without persisting credentials.
   Third-party actions are pinned to commits, which `source-rules` enforces. The build cache is
   written only from `main`. A newer push to a pull request cancels the older run.

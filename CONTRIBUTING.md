@@ -211,10 +211,12 @@ remove every entry they create:
 
   ```sh
   dbus-run-session -- sh -c \
-    'printf "" | gnome-keyring-daemon --unlock --components=secrets > /dev/null && cargo xtask check'
+    'printf whisper | gnome-keyring-daemon --unlock --components=secrets > /dev/null && cargo xtask check'
   ```
 
-  Without a Secret Service the platform-key tests fail and coverage stays below 100 %.
+  The password is a throwaway, but it must not be empty: with an empty one the daemon creates no
+  login keyring, so there is no default collection and the platform-key tests fail. Without a
+  Secret Service the platform-key tests fail and coverage stays below 100 %.
 
 ### Continuous integration
 
