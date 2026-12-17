@@ -18,11 +18,13 @@ every feature starts as a specification, becomes a plan, then tasks, then code.
 | `specs/` | Feature specifications, one directory per feature (created by `/speckit-specify`). |
 | `docs/features.md` | The ordered feature roadmap, with each feature's status. |
 | `docs/engineering-standards.md` | Tools, lints, and CI configuration that enforce the constitution. |
+| `docs/configuration.md` | The site configuration and local instance settings: schemas, locations, and problem codes. |
+| `docs/observability.md` | Errors, logs, metrics, and exit statuses. |
 | `docs/arc42/` | Architecture documentation (arc42) — the rationale behind the constitution. |
 | `docs/workspace.dsl` | Structurizr C4 model (context, container, component, and deployment views). |
 | `docs/flows/` | PlantUML activity diagrams for the runtime flows in arc42 section 06. |
 | `docs/diagrams/` | Rendered SVGs — generated, never edited by hand. |
-| `crates/` | The Cargo workspace: `domain`, `application`, `testkit`, the `whisper` binary, and `xtask` (the local guardrails). |
+| `crates/` | The Cargo workspace: `domain`, `application`, the adapters (`adapter-config`, `adapter-git`, `adapter-telemetry`), `testkit`, the `whisper` binary, and `xtask` (the local guardrails). |
 | `allowlist.toml`, `deny.toml` | Reviewed `dyn` and `unsafe` uses, and the dependency policy. |
 | `scripts/` | Documentation and project tooling. |
 

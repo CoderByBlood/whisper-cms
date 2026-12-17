@@ -41,6 +41,9 @@ Each feature carries one status line, which is the only record of its progress:
 The next feature to build is the first one that is not Implemented. Each feature's branch and spec
 folder use its number from this file (feature 14 → `014-short-name`), so the two always match.
 The status is updated in the feature's own pull request, so it merges together with the feature.
+It is set to Implemented before the pull request is pushed, once every task is done and every gate
+passes locally; the required CI checks must then pass before the pull request merges, so the status
+reaches `main` only with CI's confirmation. A failing check is fixed on the same branch.
 Within a feature, `specs/0NN-short-name/progress.md` records each finished SDD step and the user's
 approvals of the spec and plan. Run `/next-feature` to start the next feature, or to resume one
 in progress at the step where it stopped.
@@ -111,7 +114,7 @@ every crate follows. Later features add their own spans and metrics to this base
 
 ### 04. Site configuration and local instance settings
 
-**Status:** Planned
+**Status:** Implemented — specs/004-site-configuration/
 
 Define and load the two configuration layers:
 

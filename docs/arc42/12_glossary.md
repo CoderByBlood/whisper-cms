@@ -42,6 +42,10 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Commit Signer Verification** | The server check, before serving a commit, that every new commit is validly signed and that its signer is authorized by policy for the paths it changes. |
 | **Blue-Green Swap** | Applying a commit that changes configuration, extensions, or policies by starting a new server instance on it and switching traffic once it is ready. Content-only commits are re-ingested by the running instance instead. |
 | **Configuration Files** | Human-readable files defining instance behavior and extension state: local instance settings and the site configuration. |
+| **Site Configuration** | `site.toml` at the root of the site repository: the site's title, description, base address, time zone, and environments. Versioned in Git and shared by every instance of the site. |
+| **Local Instance Settings** | A TOML file belonging to one machine that names the site directory and, optionally, the remote repository. Never committed; found through `--settings`, `WHISPER_SETTINGS`, or the platform's default location. |
+| **Site Directory** | The directory an instance works in for one site; the site repository is its `repository/` subdirectory. |
+| **Configuration Fingerprint** | A SHA-256 hash of a canonical encoding of the site configuration's values, written `sha256:<hex>`. Formatting and comments never change it, so instances can show they run the same configuration. |
 
 ## 12.3 Execution and Runtime Concepts
 

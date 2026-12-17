@@ -48,6 +48,7 @@ changes meaning once released; a new kind of failure uses an existing status or 
 | 2 | Usage error: invalid options, arguments, or settings values. |
 | 65 | Invalid input data (`EX_DATAERR`). |
 | 69 | An external resource is unavailable (`EX_UNAVAILABLE`). |
+| 73 | A file or directory could not be created (`EX_CANTCREAT`), as when `whisper init` meets a non-empty directory or an existing settings file. |
 | 78 | Invalid configuration (`EX_CONFIG`). |
 
 ## Output
@@ -124,7 +125,8 @@ for durations and sizes), or a `Gauge` (a current value).
 
 | Metric | Kind | Unit | Labels | Meaning |
 | ------ | ---- | ---- | ------ | ------- |
-| `whisper.command.duration` | histogram | `s` | `command`, `outcome` | Wall time of one `whisper` command; `outcome` is `success` or the failure kind (`invalid_input`, `invalid_configuration`, `unavailable`, `failure`). |
+| `whisper.command.duration` | histogram | `s` | `command`, `outcome` | Wall time of one `whisper` command; `outcome` is `success` or the failure kind (`usage`, `invalid_input`, `invalid_configuration`, `cannot_create`, `unavailable`, `failure`). |
+| `whisper.configuration.load.duration` | histogram | `s` | `outcome` | Time to read and validate configuration once; `outcome` is `valid` or `invalid`. Recorded inside span `whisper.configuration.load`, whose `layer` is `instance` or `site`. |
 
 ## Instrumenting a use case
 

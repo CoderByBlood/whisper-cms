@@ -173,6 +173,15 @@ Every crate follows the conventions in
 and recorded through the `Metrics` port, and `Sensitive` for secrets. Library
 code never prints; the `source-rules` guardrail checks this.
 
+### Configuration
+
+A site has two layers of configuration: `site.toml` in the site repository, and the
+local instance settings file on each machine. Their schemas, locations, precedence,
+and problem codes are in [`docs/configuration.md`](docs/configuration.md), and a test
+keeps its tables in step with the schemas in
+`crates/application/src/configuration/schema.rs`. To try them, run
+`whisper init <dir>` and then `whisper validate`.
+
 ### Continuous integration
 
 Every pull request runs four required checks, and `main` accepts a pull request

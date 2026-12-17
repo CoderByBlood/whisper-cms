@@ -1,0 +1,120 @@
+//! The `ConfigurationFiles` conformance suite against `TomlFiles` on a temporary directory, and
+//! write failures the suite does not cover.
+
+use std::collections::BTreeMap;
+use std::fs;
+
+use adapter_config::TomlFiles;
+use application::configuration::{ConfigurationFiles, Prepared, WriteErrorKind};
+use domain::configuration::{
+    BaseAddress, BranchName, EnvironmentName, Environments, InstanceSettings, InvalidValue,
+    RepositorySource, SiteConfiguration, SiteDirectory, SiteTitle, TimeZoneName,
+};
+use testkit::conformance::configuration_files;
+
+fn site() -> Result<SiteConfiguration, InvalidValue> {
+    Ok(SiteConfiguration::new(
+        SiteTitle::new("Conformance")?,
+        None,
+        BaseAddress::parse("https://example.com/")?,
+        TimeZoneName::utc(),
+        Environments::new(BTreeMap::from([(
+            EnvironmentName::new("production")?,
+            BranchName::new("main")?,
+        )]))?,
+    ))
+}
+
+#[test]
+fn toml_files_pass_the_conformance_suite() {
+    let dir = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let settings = InstanceSettings::new(
+        SiteDirectory::new(elsewhere.path().join("site")).unwrap(),
+        Some(RepositorySource::Local(elsewhere.path().join("repo"))),
+    );
+    assert_eq!(
+        configuration_files::check(&TomlFiles, dir.path(), &site().unwrap(), &settings),
+        Ok(())
+    );
+    let leftovers: Vec<_> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert!(
+        leftovers
+            .iter()
+            .all(|name| !name.to_string_lossy().ends_with(".new")),
+        "{leftovers:?}"
+    );
+}
+
+#[test]
+fn preparing_a_file_path_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("file");
+    fs::write(&file, "x").unwrap();
+    assert!(TomlFiles.prepare_directory(&file).is_err());
+    assert!(
+        TomlFiles
+            .write_settings(&file.join("instance.toml"), &settings(dir.path()).unwrap())
+            .is_err()
+    );
+}
+
+fn settings(base: &std::path::Path) -> Result<InstanceSettings, InvalidValue> {
+    Ok(InstanceSettings::new(
+        SiteDirectory::new(base.join("site"))?,
+        None,
+    ))
+}
+
+#[test]
+fn removing_what_is_not_there_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing");
+    assert!(TomlFiles.remove_file(&missing).is_err());
+    assert!(TomlFiles.remove_directory(&missing).is_err());
+    assert_eq!(
+        TomlFiles.prepare_directory(&dir.path().join("new")),
+        Ok(Prepared::Created)
+    );
+}
+
+#[test]
+fn writing_into_a_read_only_directory_fails_and_leaves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let locked = dir.path().join("locked");
+    fs::create_dir(&locked).unwrap();
+    let original = fs::metadata(&locked).unwrap().permissions();
+    let mut permissions = original.clone();
+    permissions.set_readonly(true);
+    fs::set_permissions(&locked, permissions).unwrap();
+    // Some systems (Windows directories, or running as root) ignore the read-only flag.
+    let probe = fs::write(locked.join("probe"), "x");
+    if probe.is_ok() {
+        fs::remove_file(locked.join("probe")).unwrap();
+    } else {
+        let error = TomlFiles
+            .write_site_configuration(&locked.join("site.toml"), &site().unwrap())
+            .unwrap_err();
+        assert!(matches!(error.kind, WriteErrorKind::Io { .. }), "{error:?}");
+        assert_eq!(fs::read_dir(&locked).unwrap().count(), 0);
+    }
+    fs::set_permissions(&locked, original).unwrap();
+}
+
+#[test]
+fn any_other_failure_is_an_input_or_output_error_with_its_reason() {
+    // Every platform refuses a NUL byte in a file name, so this reaches the general case
+    // wherever the read-only test above is skipped.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("nul\0name");
+    let error = TomlFiles.create_directory(&path).unwrap_err();
+    assert_eq!(error.path, path);
+    assert!(
+        matches!(&error.kind, WriteErrorKind::Io { reason } if !reason.is_empty()),
+        "{error:?}"
+    );
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}

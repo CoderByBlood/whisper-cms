@@ -18,16 +18,19 @@ pub enum ExitStatus {
     Unavailable,
     /// Invalid configuration (`EX_CONFIG`).
     InvalidConfiguration,
+    /// A file or directory could not be created (`EX_CANTCREAT`).
+    CannotCreate,
 }
 
 /// The `outcome` label of each status, for `whisper.command.duration`.
-const OUTCOMES: [(ExitStatus, &str); 6] = [
+const OUTCOMES: [(ExitStatus, &str); 7] = [
     (ExitStatus::Success, "success"),
     (ExitStatus::Failure, "failure"),
     (ExitStatus::Usage, "usage"),
     (ExitStatus::InvalidInput, "invalid_input"),
     (ExitStatus::Unavailable, "unavailable"),
     (ExitStatus::InvalidConfiguration, "invalid_configuration"),
+    (ExitStatus::CannotCreate, "cannot_create"),
 ];
 
 impl ExitStatus {
@@ -48,6 +51,7 @@ impl ExitStatus {
             Self::InvalidInput => 65,
             Self::Unavailable => 69,
             Self::InvalidConfiguration => 78,
+            Self::CannotCreate => 73,
         }
     }
 }

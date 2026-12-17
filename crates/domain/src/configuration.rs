@@ -1,0 +1,31 @@
+//! Site configuration and local instance settings as checked values (Principles X and XI;
+//! specs/004-site-configuration/data-model.md).
+//!
+//! Every type here is built only through a constructor that checks its rules, so an invalid value
+//! cannot exist. Constructors fail with [`InvalidValue`], which names the broken rule and never
+//! contains the rejected value, so a credential typed into the wrong setting is never echoed.
+
+mod fingerprint;
+mod invalid;
+mod settings;
+mod site;
+
+pub use fingerprint::Fingerprint;
+pub use invalid::InvalidValue;
+pub use settings::{InstanceSettings, RemoteAddress, RepositorySource, SiteDirectory};
+pub use site::{
+    BaseAddress, BranchName, EnvironmentName, Environments, SchemaVersion, SiteConfiguration,
+    SiteDescription, SiteTitle, TimeZoneName, time_zone_names,
+};
+
+/// The newest schema version of the site configuration this release reads and writes.
+pub const SITE_SCHEMA: u32 = 1;
+
+/// The newest schema version of the local instance settings this release reads and writes.
+pub const SETTINGS_SCHEMA: u32 = 1;
+
+/// The name of the site configuration file, at the root of the site repository.
+pub const SITE_CONFIGURATION_FILE: &str = "site.toml";
+
+/// The name of the instance's working copy of the site repository, inside the site directory.
+pub const REPOSITORY_DIRECTORY: &str = "repository";

@@ -3,19 +3,33 @@
 use std::process::{Command, Output, Stdio};
 
 /// Every environment variable `whisper` reads; tests start with none of them set.
-pub const VARIABLES: [&str; 5] = [
+pub const VARIABLES: [&str; 8] = [
     "WHISPER_LOG",
     "WHISPER_LOG_FORMAT",
     "WHISPER_OTLP_ENDPOINT",
     "WHISPER_OTLP_SPANS",
     "WHISPER_OTLP_ALLOW_INSECURE_REMOTE",
+    "WHISPER_SETTINGS",
+    "WHISPER_SITE_DIR",
+    "WHISPER_REPOSITORY",
+];
+
+/// The variables the default settings location and Git read, so that no test touches the real
+/// user's files; tests that need them set them to temporary directories.
+pub const LOCATIONS: [&str; 6] = [
+    "HOME",
+    "APPDATA",
+    "XDG_CONFIG_HOME",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
 ];
 
 /// A `whisper` command with `args`, the variables in `env`, and none of the others.
 pub fn command(args: &[&str], env: &[(&str, &str)]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_whisper"));
     command.args(args);
-    for variable in VARIABLES {
+    for variable in VARIABLES.iter().chain(&LOCATIONS) {
         command.env_remove(variable);
     }
     command.env("NO_COLOR", "1");

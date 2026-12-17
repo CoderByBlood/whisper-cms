@@ -70,7 +70,7 @@ The building blocks map onto concentric circles of crates. Source-code dependenc
 | ------ | ------ | -------- |
 | **Domain** | `domain` | Entities, value objects, and domain rules. Pure; no I/O, async runtime, framework, or storage-engine crates. |
 | **Application** | `application` | Use cases and the ports they need, e.g. `ContentRepository`, `IndexStore`, `ProposalQueue`, `Clock`, plus the pure event-bus rules. |
-| **Adapters** | `adapter-telemetry`, `adapter-git`, `adapter-index`, `adapter-ops`, `adapter-http`, `adapter-models`, … | One crate per external concern, each implementing application ports. Runtime adapters (extension host, template engine, agent runtime) are adapter crates too; the model gateway and policy engine are outbound adapters. `adapter-telemetry` builds the diagnostics subscriber, implements the `Metrics` port with OpenTelemetry, and exports over OTLP (AD-043). |
+| **Adapters** | `adapter-telemetry`, `adapter-config`, `adapter-git`, `adapter-index`, `adapter-ops`, `adapter-http`, `adapter-models`, … | One crate per external concern, each implementing application ports. Runtime adapters (extension host, template engine, agent runtime) are adapter crates too; the model gateway and policy engine are outbound adapters. `adapter-telemetry` builds the diagnostics subscriber, implements the `Metrics` port with OpenTelemetry, and exports over OTLP (AD-043). `adapter-config` reads and writes the configuration files in TOML, and `adapter-git` creates and (later) reads site repositories with `gix` (AD-044, AD-045). |
 | **Binaries** | server, admin clients, CLI | Composition roots that choose and wire concrete adapters. |
 | **Test kit** | `testkit` | In-memory fakes of the ports and their conformance suites. Depends on `domain` and `application`; other crates use it only as a dev-dependency, so it is never part of a shipped binary (AD-035). |
 | **Development tooling** | `xtask` | The local guardrails behind `cargo xtask check` (AD-041). Outside the circles: it depends on no workspace crate, and no crate may depend on it, so it is never part of a shipped binary. |
@@ -182,7 +182,7 @@ A request to a plugin endpoint route passes the same ingress validation and is h
 | **UI-to-Backend Bridge** | The single mediated channel through which the UI invokes backend commands. |
 | **Git Client** | Clones, commits, and synchronizes environment branches for configuration and content, and the review branch for change proposals. |
 | **Preview Extension Host** | Runtime adapter that runs extensions in a local WebAssembly sandbox for previews (no JIT on iOS and iPadOS). Unlike a server, it may reload when the administrator changes extensions or configuration. |
-| **Local Persistence** | Manages local instance settings and local Git metadata. |
+| **Local Persistence** | Manages the local instance settings file and local Git metadata, through the `ConfigurationFiles` and `RepositoryInitializer` ports (`adapter-config`, `adapter-git`). |
 | **Marketplace Client** | Queries extension metadata from the optional marketplace. |
 | **Admin Console** | Handles configuration flows for plugins, themes, and the core system, including review of the capabilities an extension requests. |
 | **Proposal Review** | Presents the change proposals that policy holds for human approval, pulled from the review branch, including agent change proposals with their traces; commits each approve or reject decision to the review branch. |

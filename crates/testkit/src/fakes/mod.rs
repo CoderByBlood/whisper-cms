@@ -3,6 +3,10 @@
 //! Each fake implements its port trait and honors the port's documented contract; the matching
 //! conformance suite proves it.
 
+mod configuration_files;
 mod metrics;
+mod repository_initializer;
 
+pub use configuration_files::{FakeConfigurationFiles, Step, settings_document, site_document};
 pub use metrics::{FakeMetrics, Recorded};
+pub use repository_initializer::FakeRepositoryInitializer;

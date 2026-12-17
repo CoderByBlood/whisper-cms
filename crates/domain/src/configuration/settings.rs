@@ -1,0 +1,200 @@
+//! Local instance settings and their values (data-model.md "Local instance settings").
+
+use std::path::{Path, PathBuf};
+
+use super::{InvalidValue, REPOSITORY_DIRECTORY, SITE_CONFIGURATION_FILE};
+
+/// The local directory that holds an instance's working copy of the site repository and, in later
+/// features, its data stores. Always absolute.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SiteDirectory(PathBuf);
+
+impl SiteDirectory {
+    /// Checks a site directory.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::Empty`] for an empty path and [`InvalidValue::NotAbsolute`] for a relative
+    /// one.
+    pub fn new(path: PathBuf) -> Result<Self, InvalidValue> {
+        if path.as_os_str().is_empty() {
+            Err(InvalidValue::Empty)
+        } else if path.is_absolute() {
+            Ok(Self(path))
+        } else {
+            Err(InvalidValue::NotAbsolute)
+        }
+    }
+
+    /// The directory.
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    /// The working copy of the site repository: `<site directory>/repository`.
+    #[must_use]
+    pub fn repository(&self) -> PathBuf {
+        self.0.join(REPOSITORY_DIRECTORY)
+    }
+
+    /// The site configuration file: `<site directory>/repository/site.toml`.
+    #[must_use]
+    pub fn site_configuration(&self) -> PathBuf {
+        self.repository().join(SITE_CONFIGURATION_FILE)
+    }
+}
+
+/// The address of a remote site repository (research R11): `https://host/path` without a user
+/// name or password, `ssh://[user@]host[:port]/path`, or the short SSH form `user@host:path`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RemoteAddress(String);
+
+/// The schemes a remote repository address may use.
+const REMOTE_SCHEMES: &[&str] = &["https", "ssh"];
+
+impl RemoteAddress {
+    /// Checks a remote repository address.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::Empty`]; [`InvalidValue::Insecure`] for `http://` and `git://`;
+    /// [`InvalidValue::Scheme`] for any other scheme; [`InvalidValue::Credentials`] for a password,
+    /// or a user name in an `https` address; [`InvalidValue::Malformed`] otherwise.
+    pub fn parse(value: &str) -> Result<Self, InvalidValue> {
+        if value.is_empty() {
+            Err(InvalidValue::Empty)
+        } else if value.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            Err(InvalidValue::Malformed {
+                reason: "must not contain spaces or control characters",
+            })
+        } else if value.contains("://") {
+            Self::url(value)
+        } else {
+            Self::short_ssh(value)
+        }
+    }
+
+    /// An address with a scheme.
+    fn url(value: &str) -> Result<Self, InvalidValue> {
+        let address = url::Url::parse(value).map_err(|_| InvalidValue::Malformed {
+            reason: "must be an address such as `https://host/path` or `ssh://host/path`",
+        })?;
+        let scheme = address.scheme();
+        let has_host = address.host_str().is_some_and(|host| !host.is_empty());
+        if matches!(scheme, "http" | "git") {
+            Err(InvalidValue::Insecure)
+        } else if !REMOTE_SCHEMES.contains(&scheme) {
+            Err(InvalidValue::Scheme {
+                allowed: REMOTE_SCHEMES,
+            })
+        } else if address.password().is_some()
+            || (scheme == "https" && !address.username().is_empty())
+        {
+            Err(InvalidValue::Credentials)
+        } else if !has_host {
+            Err(InvalidValue::Malformed {
+                reason: "must name a host",
+            })
+        } else {
+            Ok(Self(value.to_owned()))
+        }
+    }
+
+    /// The short SSH form, `[user@]host:path`.
+    fn short_ssh(value: &str) -> Result<Self, InvalidValue> {
+        let well_formed = value.split_once(':').is_some_and(|(user_host, path)| {
+            let host = user_host
+                .rsplit_once('@')
+                .map_or(user_host, |(_, host)| host);
+            !host.is_empty() && !path.is_empty()
+        });
+        if well_formed {
+            Ok(Self(value.to_owned()))
+        } else {
+            Err(InvalidValue::Malformed {
+                reason: "must be an address such as `git@host:path`",
+            })
+        }
+    }
+
+    /// The address, as given.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Where an instance's site repository comes from.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RepositorySource {
+    /// A repository on this machine, by absolute path.
+    Local(PathBuf),
+    /// A remote repository.
+    Remote(RemoteAddress),
+}
+
+impl RepositorySource {
+    /// Reads a `repository` value. A value with `://`, or of the short SSH form `host:path` whose
+    /// part before the first `:` is longer than one character and has no `/` or `\`, is a remote
+    /// address; anything else is a path, resolved against `base`.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::Empty`], [`InvalidValue::NotAbsolute`] when a path stays relative, or the
+    /// errors of [`RemoteAddress::parse`].
+    pub fn parse(value: &str, base: &Path) -> Result<Self, InvalidValue> {
+        if value.is_empty() {
+            Err(InvalidValue::Empty)
+        } else if is_remote(value) {
+            RemoteAddress::parse(value).map(Self::Remote)
+        } else {
+            let path = base.join(value);
+            if path.is_absolute() {
+                Ok(Self::Local(path))
+            } else {
+                Err(InvalidValue::NotAbsolute)
+            }
+        }
+    }
+}
+
+/// Whether `value` looks like a remote address rather than a path.
+fn is_remote(value: &str) -> bool {
+    value.contains("://")
+        || value
+            .split_once(':')
+            .is_some_and(|(before, _)| before.chars().count() > 1 && !before.contains(['/', '\\']))
+}
+
+/// One instance's machine-specific settings: its site directory and, optionally, where its site
+/// repository comes from. Never committed to the site repository.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct InstanceSettings {
+    site_directory: SiteDirectory,
+    repository: Option<RepositorySource>,
+}
+
+impl InstanceSettings {
+    /// Settings for the site in `site_directory`, whose repository comes from `repository` or,
+    /// when `None`, is the working copy itself.
+    #[must_use]
+    pub const fn new(site_directory: SiteDirectory, repository: Option<RepositorySource>) -> Self {
+        Self {
+            site_directory,
+            repository,
+        }
+    }
+
+    /// The site directory.
+    #[must_use]
+    pub const fn site_directory(&self) -> &SiteDirectory {
+        &self.site_directory
+    }
+
+    /// Where the site repository comes from, if not the working copy itself.
+    #[must_use]
+    pub const fn repository(&self) -> Option<&RepositorySource> {
+        self.repository.as_ref()
+    }
+}

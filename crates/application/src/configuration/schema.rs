@@ -1,0 +1,131 @@
+//! The schemas of the two configuration layers, as data (research R2, R12). The reference tables
+//! in docs/configuration.md list the same fields, which a test checks.
+
+/// The kind of value a setting takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldKind {
+    /// A whole number.
+    Integer,
+    /// Text.
+    String,
+    /// A table whose values are all text.
+    StringTable,
+}
+
+impl FieldKind {
+    /// The kind's name, as the reference documentation writes it.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Integer => "integer",
+            Self::String => "string",
+            Self::StringTable => "table of strings",
+        }
+    }
+
+    /// The kind's name with an article, for messages.
+    #[must_use]
+    pub const fn article(self) -> &'static str {
+        match self {
+            Self::Integer => "an integer",
+            Self::String => "a string",
+            Self::StringTable => "a table of strings",
+        }
+    }
+}
+
+/// One setting of a schema.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Field {
+    /// The setting's full dotted name, such as `site.title`.
+    pub name: &'static str,
+    /// The kind of value it takes.
+    pub kind: FieldKind,
+    /// Whether a file must give it.
+    pub required: bool,
+    /// Its default, as the reference documentation writes it, if it has one.
+    pub default: Option<&'static str>,
+    /// What it is, in one sentence.
+    pub summary: &'static str,
+}
+
+/// The site configuration, `site.toml` (data-model.md "Site configuration").
+pub const SITE_SCHEMA: &[Field] = &[
+    Field {
+        name: "schema",
+        kind: FieldKind::Integer,
+        required: true,
+        default: None,
+        summary: "The schema version of this file.",
+    },
+    Field {
+        name: "site.title",
+        kind: FieldKind::String,
+        required: true,
+        default: None,
+        summary: "The site's title.",
+    },
+    Field {
+        name: "site.description",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "A short description of the site.",
+    },
+    Field {
+        name: "site.base_address",
+        kind: FieldKind::String,
+        required: true,
+        default: None,
+        summary: "The public address the site is served from.",
+    },
+    Field {
+        name: "site.time_zone",
+        kind: FieldKind::String,
+        required: false,
+        default: Some("\"UTC\""),
+        summary: "The IANA time zone dates are shown in.",
+    },
+    Field {
+        name: "environments",
+        kind: FieldKind::StringTable,
+        required: true,
+        default: None,
+        summary: "Each environment's name and the branch that holds it.",
+    },
+];
+
+/// The local instance settings (data-model.md "Local instance settings").
+pub const SETTINGS_SCHEMA: &[Field] = &[
+    Field {
+        name: "schema",
+        kind: FieldKind::Integer,
+        required: true,
+        default: None,
+        summary: "The schema version of this file.",
+    },
+    Field {
+        name: "site_directory",
+        kind: FieldKind::String,
+        required: true,
+        default: None,
+        summary: "The directory that holds the site's repository; relative to this file.",
+    },
+    Field {
+        name: "repository",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "Where the site repository comes from: a path or a remote address.",
+    },
+];
+
+/// Names that belong to the site configuration and must not appear in local settings.
+pub(crate) const SITE_SETTING_NAMES: &[&str] = &[
+    "site",
+    "title",
+    "description",
+    "base_address",
+    "time_zone",
+    "environments",
+];

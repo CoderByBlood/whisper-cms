@@ -39,7 +39,7 @@ command, so local and CI results agree. The `xtask` crate implements it
 (`specs/001-workspace-guardrails/contracts/`, `specs/002-ci-pipeline/contracts/`).
 
 - `mobile` builds the library of each crate in `admin-client-crates` (`[workspace.metadata.xtask]`
-  in the root `Cargo.toml`, currently `domain` and `application`) for every target pinned in
+  in the root `Cargo.toml`, currently `domain`, `application`, and `adapter-config`) for every target pinned in
   `rust-toolchain.toml`. Libraries are not linked, so no Android or Apple SDK is needed and it
   runs on every desktop platform.
 - `miri` runs the tests of each crate with an `[[unsafe]]` allowlist entry under Miri on the
@@ -137,8 +137,11 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   changes this list.
 - **Bans:** wildcard versions and git dependencies from unreviewed sources are denied. Duplicate
   versions are denied except for reviewed `skip` entries with a reason. The current skips are
-  `syn` 2, used by `prost-derive` next to the workspace's `syn` 3, and the `windows-sys` and
-  `windows-link` releases that the exporter's HTTP stack uses next to the ones `clap` uses.
+  `syn` 2, used by `prost-derive` next to the workspace's `syn` 3; the `windows-sys` and
+  `windows-link` releases that the exporter's HTTP stack uses next to the ones `clap` uses; the
+  `parking_lot` 0.12 and `hashbrown` 0.16 families that parts of `gix` use next to its newer ones;
+  and `rand_core` 0.9 and `getrandom` 0.3, which `opentelemetry_sdk` uses next to the 0.10 and 0.4
+  generation of `gix` and `proptest`.
 - **Crate placement:** the `dependency-graph` guardrail fails if `domain` or `application`
   depends, directly or transitively, through normal or build dependencies, on an I/O,
   async-runtime, framework, storage-engine, Git, WebAssembly-runtime, or telemetry-backend crate,
@@ -150,6 +153,12 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   are pinned to one minor release together, with OTLP over HTTP through a blocking `reqwest`
   client and no TLS stack (TD-14). `testkit`'s test collector is the only
   crate that depends on `opentelemetry-proto` and `prost` directly. Conventions for using them are in [observability.md](observability.md).
+- **Configuration and Git:** `domain` uses `url` (base and repository addresses), `jiff` with its
+  bundled time zone database (so every platform accepts the same names), and `sha2` (the
+  configuration fingerprint); `application` uses `strsim` for "did you mean" suggestions. Only
+  `adapter-config` parses TOML (`toml`), and only `adapter-git` uses Git (`gix`, default features
+  off, with `sha1`), so the file format and the Git library stay replaceable. The rules for the
+  files themselves are in [configuration.md](configuration.md).
 - **Advisory ignores:** each `ignore` entry in `deny.toml` gives a reason that ends with its expiry
   date; reviewers reject an entry without one.
 

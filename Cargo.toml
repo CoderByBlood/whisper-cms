@@ -32,11 +32,19 @@ opentelemetry-otlp = { version = "0.33.1", default-features = false, features = 
 tracing-opentelemetry = { version = "0.34.0", default-features = false }
 opentelemetry-proto = { version = "0.33.1", default-features = false, features = ["gen-tonic-messages", "trace", "metrics"] }
 prost = "0.14"
+# Configuration (specs/004-site-configuration/plan.md, Dependency Register).
+url = "2.5"
+jiff = { version = "1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
+sha2 = "0.11"
+strsim = "0.11"
+gix = { version = "0.91", default-features = false, features = ["sha1"] }
+proptest = "1"
+tempfile = "3"
 
 # Settings read by `cargo xtask` (specs/002-ci-pipeline/data-model.md).
 [workspace.metadata.xtask]
 # Crates used by admin clients: built for every mobile target in rust-toolchain.toml.
-admin-client-crates = ["domain", "application"]
+admin-client-crates = ["domain", "application", "adapter-config"]
 # The nightly that runs Miri on allowlisted `unsafe` crates; never used to build the product.
 miri-toolchain = "nightly-2026-12-14"
 

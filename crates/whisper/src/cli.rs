@@ -1,5 +1,7 @@
 //! The command line (contracts/whisper-cli.md).
 
+use std::path::PathBuf;
+
 use adapter_telemetry::{LogFilter, LogFormat};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
@@ -42,6 +44,11 @@ pub struct Cli {
 /// The commands. Each later feature adds variants without changing the existing ones.
 #[derive(Subcommand)]
 pub enum Command {
+    /// Checks the local instance settings and the site configuration, and reports every problem.
+    Validate(ValidateArgs),
+    /// Creates a new site: its directory, an empty Git repository, a starter site configuration,
+    /// and the local instance settings.
+    Init(InitArgs),
     /// Exercises diagnostics, metrics, and error reporting; for testing.
     #[command(hide = true)]
     SelfTest(SelfTestArgs),
@@ -51,6 +58,8 @@ impl Command {
     /// The command's name, as typed.
     pub const fn name(&self) -> &'static str {
         match self {
+            Self::Validate(_) => "validate",
+            Self::Init(_) => "init",
             Self::SelfTest(_) => "self-test",
         }
     }
@@ -75,4 +84,84 @@ pub enum FailKind {
     Unavailable,
     /// An internal error (exit status 1).
     Internal,
+}
+
+/// The options that say which site this instance uses. Each overrides its environment variable,
+/// which overrides the settings file; an empty variable counts as unset.
+#[derive(Args)]
+pub struct InstanceArgs {
+    /// The local instance settings file [env: `WHISPER_SETTINGS`] [default: the platform's
+    /// location, in docs/configuration.md].
+    #[arg(long, value_name = "FILE")]
+    pub settings: Option<PathBuf>,
+
+    /// The site directory, instead of the settings file's `site_directory` [env:
+    /// `WHISPER_SITE_DIR`].
+    #[arg(long, value_name = "DIR")]
+    pub site_dir: Option<PathBuf>,
+
+    /// Where the site repository comes from, instead of the settings file's `repository`: a path
+    /// or a remote address [env: `WHISPER_REPOSITORY`].
+    #[arg(long, value_name = "SOURCE")]
+    pub repository: Option<String>,
+}
+
+/// Options of `validate`.
+#[derive(Args)]
+pub struct ValidateArgs {
+    /// Which site to check.
+    #[command(flatten)]
+    pub instance: InstanceArgs,
+
+    /// Check only the site configuration of this repository, without any local settings, as a
+    /// site's own CI does.
+    #[arg(
+        long,
+        value_name = "REPOSITORY",
+        conflicts_with_all = ["settings", "site_dir", "repository"]
+    )]
+    pub site: Option<PathBuf>,
+
+    /// How to write the report.
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    pub format: ReportFormat,
+}
+
+/// The formats of the `validate` report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum ReportFormat {
+    /// Lines for people: problems on standard error, the result on standard output.
+    Human,
+    /// One JSON document on standard output (docs/configuration.md).
+    Json,
+}
+
+/// Options of `init`.
+#[derive(Args)]
+pub struct InitArgs {
+    /// The site directory to create; it must be missing or empty, and its parent must exist.
+    #[arg(value_name = "DIRECTORY")]
+    pub directory: PathBuf,
+
+    /// Where to write the local instance settings [env: `WHISPER_SETTINGS`] [default: the
+    /// platform's location].
+    #[arg(long, value_name = "FILE")]
+    pub settings: Option<PathBuf>,
+
+    /// The site's title [default: the directory's name].
+    #[arg(long, value_name = "TEXT")]
+    pub title: Option<String>,
+
+    /// The public address the site is served from.
+    #[arg(long, value_name = "URL", default_value = "http://localhost:8080/")]
+    pub base_address: String,
+
+    /// The IANA time zone dates are shown in.
+    #[arg(long, value_name = "NAME", default_value = "UTC")]
+    pub time_zone: String,
+
+    /// Where the site repository comes from, if not this new working copy: a path or a remote
+    /// address.
+    #[arg(long, value_name = "SOURCE")]
+    pub repository: Option<String>,
 }

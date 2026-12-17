@@ -53,6 +53,19 @@ skip = [
     { crate = "windows-sys@0.61", reason = "tokio and mio still depend on windows-sys 0.61; remove when they upgrade" },
     { crate = "windows-link@0.2", reason = "windows-sys 0.61 depends on windows-link 0.2; remove with the windows-sys skip" },
     { crate = "syn@2", reason = "prost-derive 0.14 still depends on syn 2; remove when it moves to syn 3" },
+    # gix 0.91 (adapter-git, specs/004-site-configuration/research.md R8) mixes versions inside its
+    # own tree: prodash 31 (gix-utils' progress) uses parking_lot 0.12 and clru 0.6 (gix-pack's
+    # cache) uses hashbrown 0.16, while gix-hashtable uses parking_lot 0.13 and hashbrown 0.17.
+    { crate = "parking_lot@0.12", reason = "prodash 31, under gix-utils, uses parking_lot 0.12; remove when gix aligns on 0.13" },
+    { crate = "parking_lot_core@0.9", reason = "follows parking_lot 0.12; remove with that skip" },
+    { crate = "lock_api@0.4", reason = "follows parking_lot 0.12; remove with that skip" },
+    { crate = "redox_syscall@0.5", reason = "follows parking_lot_core 0.9 (Redox only); remove with the parking_lot skip" },
+    { crate = "hashbrown@0.16", reason = "clru 0.6, under gix-pack, uses hashbrown 0.16; remove when gix aligns on 0.17" },
+    # opentelemetry_sdk 0.33 uses rand 0.9, while gix and proptest (a dev-dependency) use the
+    # rand_core 0.10 / getrandom 0.4 generation.
+    { crate = "rand_core@0.9", reason = "opentelemetry_sdk 0.33 uses rand 0.9; remove when it moves to rand 0.10" },
+    { crate = "getrandom@0.3", reason = "follows rand_core 0.9 under opentelemetry_sdk; remove with that skip" },
+    { crate = "r-efi@5", reason = "follows getrandom 0.3 (UEFI only); remove with that skip" },
 ]
 
 [sources]

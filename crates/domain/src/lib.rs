@@ -4,6 +4,7 @@
 //! framework, storage-engine, or other workspace crate. It compiles for every supported platform
 //! without target-specific code (Principle XVIII). Later features add the entities and rules.
 
+pub mod configuration;
 mod sensitive;
 
 pub use sensitive::{REDACTED, Sensitive};

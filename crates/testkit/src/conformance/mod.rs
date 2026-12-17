@@ -4,4 +4,23 @@
 //! port's documented contract. Every adapter's `tests/` directory runs the suites for the ports it
 //! implements, and this crate's own tests run each suite against its fake.
 
+pub mod configuration_files;
 pub mod metrics;
+pub mod repository_initializer;
+
+/// `Ok` when every check holds, else a message naming the port and each check that failed.
+fn verdict<const N: usize>(port: &str, checks: [(bool, &str); N]) -> Result<(), String> {
+    let failed: Vec<&str> = checks
+        .into_iter()
+        .filter(|(held, _)| !held)
+        .map(|(_, rule)| rule)
+        .collect();
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "the {port} contract does not hold:\n  {}",
+            failed.join("\n  ")
+        ))
+    }
+}

@@ -9,15 +9,18 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+adapter-config = { path = "../adapter-config" }
+adapter-git = { path = "../adapter-git" }
 adapter-telemetry = { path = "../adapter-telemetry" }
 application = { path = "../application" }
 clap = { workspace = true, features = ["env"] }
 domain = { path = "../domain" }
+serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
+tempfile.workspace = true
 testkit = { path = "../testkit" }
 
 [lints]
