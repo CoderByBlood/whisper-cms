@@ -103,3 +103,18 @@ fn writing_into_a_read_only_directory_fails_and_leaves_nothing() {
     }
     fs::set_permissions(&locked, original).unwrap();
 }
+
+#[test]
+fn any_other_failure_is_an_input_or_output_error_with_its_reason() {
+    // Every platform refuses a NUL byte in a file name, so this reaches the general case
+    // wherever the read-only test above is skipped.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("nul\0name");
+    let error = TomlFiles.create_directory(&path).unwrap_err();
+    assert_eq!(error.path, path);
+    assert!(
+        matches!(&error.kind, WriteErrorKind::Io { reason } if !reason.is_empty()),
+        "{error:?}"
+    );
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
