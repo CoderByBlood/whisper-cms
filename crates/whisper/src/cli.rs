@@ -50,6 +50,10 @@ pub enum Command {
     /// Works with the site's identities, roles, and policies.
     #[command(subcommand)]
     Policy(PolicyCommand),
+    /// Stores, lists, and removes the instance's secrets, and replaces their protection key. No
+    /// command takes a value as an argument or prints one.
+    #[command(subcommand)]
+    Secret(SecretCommand),
     /// Creates a new site: its directory, an empty Git repository, a starter site configuration,
     /// the default roles with one administrator, and the local instance settings.
     Init(InitArgs),
@@ -64,6 +68,11 @@ impl Command {
         match self {
             Self::Validate(_) => "validate",
             Self::Policy(PolicyCommand::Validate(_)) => "policy-validate",
+            Self::Secret(SecretCommand::Set(_)) => "secret-set",
+            Self::Secret(SecretCommand::List(_)) => "secret-list",
+            Self::Secret(SecretCommand::Remove(_)) => "secret-remove",
+            Self::Secret(SecretCommand::Rekey(_)) => "secret-rekey",
+            Self::Secret(SecretCommand::NewKey(_)) => "secret-new-key",
             Self::Init(_) => "init",
             Self::SelfTest(_) => "self-test",
         }
@@ -75,6 +84,72 @@ impl Command {
 pub enum PolicyCommand {
     /// Checks only the policy files of the site, and reports every problem.
     Validate(ValidateArgs),
+}
+
+/// The `secret` commands (specs/006-secrets-store/contracts/whisper-cli.md).
+#[derive(Subcommand)]
+pub enum SecretCommand {
+    /// Stores a secret, replacing any value it had in its environment. The value is read from
+    /// standard input, or typed at a prompt that does not echo it.
+    Set(SecretArgs),
+    /// Lists what is stored: each secret's environment, name, and when it changed; never a value.
+    List(ListArgs),
+    /// Removes a secret from one environment.
+    Remove(SecretArgs),
+    /// Re-seals the secrets store with a new protection key; the old key no longer opens it.
+    Rekey(RekeyArgs),
+    /// Writes a new random protection key to a new file, readable by its owner only.
+    NewKey(NewKeyArgs),
+}
+
+/// Options of `secret set` and `secret remove`.
+#[derive(Args)]
+pub struct SecretArgs {
+    /// Which site.
+    #[command(flatten)]
+    pub instance: InstanceArgs,
+
+    /// The secret's name: lowercase letters, digits, `.`, `_`, and `-`, such as
+    /// `git.remote.token`.
+    #[arg(value_name = "NAME")]
+    pub name: String,
+
+    /// The environment, as `site.toml` names it [default: the only one, when there is one].
+    #[arg(long, value_name = "ENV")]
+    pub environment: Option<String>,
+}
+
+/// Options of `secret list`.
+#[derive(Args)]
+pub struct ListArgs {
+    /// Which site.
+    #[command(flatten)]
+    pub instance: InstanceArgs,
+
+    /// How to write the list.
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    pub format: ReportFormat,
+}
+
+/// Options of `secret rekey`.
+#[derive(Args)]
+pub struct RekeyArgs {
+    /// Which site.
+    #[command(flatten)]
+    pub instance: InstanceArgs,
+
+    /// Re-seal with the key in this file, made by `secret new-key`, instead of a new key saved
+    /// in the platform's credential store.
+    #[arg(long, value_name = "PATH")]
+    pub new_key_file: Option<PathBuf>,
+}
+
+/// Options of `secret new-key`.
+#[derive(Args)]
+pub struct NewKeyArgs {
+    /// The new key file; it must not exist.
+    #[arg(value_name = "PATH")]
+    pub path: PathBuf,
 }
 
 /// Options of `self-test`.
@@ -138,7 +213,7 @@ pub struct ValidateArgs {
     pub format: ReportFormat,
 }
 
-/// The formats of the `validate` report.
+/// The formats of the `validate` report and the `secret list` output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum ReportFormat {
     /// Lines for people: problems on standard error, the result on standard output.

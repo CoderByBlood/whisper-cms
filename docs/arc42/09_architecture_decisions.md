@@ -59,6 +59,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-044 | Configuration in TOML, validated in the application circle | Every problem reported with its position; the format stays replaceable |
 | AD-045 | Use gitoxide (`gix`) for Git | Pure Rust on every platform, and deterministic repositories |
 | AD-046 | Cedar evaluates policy; owners author TOML | A verified engine decides; simple roles stay simple to write |
+| AD-047 | Seal each instance's secrets in one authenticated file under a platform or operator key | Tampering is detected, credentials stay per instance, and extensions cannot reach them |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -821,3 +822,25 @@ Every privileged action is authorized by policy versioned in the site repository
 - `cedar-policy` needs `stacker`, which compiles assembly with each target's C toolchain, so `adapter-policy` is not yet in the `mobile` guardrail (TD-15).  
 - Cedar's extension functions are refused, and an owner's Cedar `permit` cannot allow an identity kind an action outside its set.  
 - Only `adapter-policy` depends on Cedar; the `policy-engine` banned category keeps it out of `domain` and `application`.
+
+## 9.48 AD-047 — Seal Each Instance's Secrets in One Authenticated File Under a Platform or Operator Key
+**Context:**  
+Each instance needs credentials, such as a Git remote token, a commit signing key, or a model provider's key, that must never reach Git, output, telemetry, or extensions (Principle IX.4). Production and staging hold different values under the same names. Desktops have a credential store in the user's session; servers and containers run unattended and get their secrets from the operator. Every store outside Git must be classified, owned by one adapter, and crash-safe (Principle IV).
+
+**Decision:**  
+`adapter-secrets` implements the `SecretsStore` and `KeySource` ports. Each instance keeps one file, `secrets/store` in its site directory beside the repository, sealed as a whole with XChaCha20-Poly1305 (`chacha20poly1305`) under a 256-bit protection key, with a random 24-byte nonce for every write. The header (magic, format version, key check, nonce) is the associated data; the key check is SHA-256 of a fixed label and the key. Changes are written to a temporary file, synced, and renamed over the store under an exclusive lock. The key comes from the platform's credential store (Keychain, Credential Manager, Secret Service), a key file, or the `WHISPER_SECRETS_KEY` variable, as the `[secrets]` instance settings choose. A platform re-key stages the new key as a pending entry before re-sealing and promotes it after. Values are read only through `read_secret` by a closed set of trusted readers. The store is authoritative and per instance, not owned by the site's primary instance (plan Complexity Tracking, IV.8). Specification: `specs/006-secrets-store/research.md` R1–R8, R12.
+
+**Rationale:**  
+- One sealed body hides names and environments on disk, and one tag covers the whole file, so entries cannot be swapped, dropped, or replayed one at a time.  
+- The key check tells a wrong key from an altered file, and makes the scheme key-committing, which a bare AEAD is not.  
+- XChaCha20's 192-bit nonces are safe to draw at random, and ChaCha20 is constant-time in software, including on phones without AES instructions.  
+- Platform stores protect the key with the user's session; a key file or variable is what servers and container platforms already supply.  
+- Secrets belong to the instance: replicating one store to every instance would give staging servers production credentials.  
+- Rejected: AES-256-GCM (96-bit random nonces are riskier, and it is constant-time only with hardware AES); encrypting each entry separately (names, count, and order unauthenticated); `age` (a format for people, with scrypt and X25519 not needed here); a data key wrapped by the protection key (re-keying must replace the data key anyway); JSON, TOML, or an embedded database inside the ciphertext (dead weight for four fields); the `keyring` crates' Secret Service stores (unmaintained `zbus` dependencies or the C `libdbus`); Linux kernel keyrings (lost on reboot); calling the platform APIs directly (needs `unsafe` FFI the maintained crates already hold).
+
+**Consequences:**  
+- Only `adapter-secrets` encrypts or reaches a credential store. No adapter may depend on another, so the extension host can never reach it; only a binary composes it (FR-016).  
+- Without the key the store cannot be recovered. The store and its key are backed up separately, and a copy opens anywhere with the same key.  
+- Android has no platform key store until the admin client in feature 41; a key file is used meanwhile (TD-16).  
+- Linux CI runs the check inside a D-Bus session with an unlocked GNOME Keyring so the platform-key tests reach a real Secret Service, and Linux contributors need a running Secret Service.  
+- A wrong key exits with the new status 77 (`EX_NOPERM`).

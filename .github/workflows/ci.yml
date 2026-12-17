@@ -54,8 +54,20 @@ jobs:
             toolchain=$(sed -n 's/^miri-toolchain = "\(.*\)"/\1/p' Cargo.toml)
             rustup toolchain install "$toolchain" --profile minimal --component miri
           fi
+      # The secrets adapter's tests use the real platform key store (specs/006-secrets-store,
+      # research R7). macOS and Windows runners have one; Linux gets a Secret Service, unlocked
+      # with an empty password, inside a private D-Bus session.
+      - name: Install a Secret Service (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gnome-keyring dbus-x11
       - name: cargo xtask check
+        if: runner.os != 'Linux'
         run: cargo xtask check
+      - name: cargo xtask check (in a D-Bus session with a Secret Service)
+        if: runner.os == 'Linux'
+        run: >-
+          dbus-run-session -- sh -c
+          'printf "" | gnome-keyring-daemon --unlock --components=secrets > /dev/null && cargo xtask check'
       - name: Export coverage
         run: cargo xtask coverage export --output coverage-${{ matrix.platform }}.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

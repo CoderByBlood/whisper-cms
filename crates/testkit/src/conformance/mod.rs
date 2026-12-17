@@ -5,9 +5,11 @@
 //! implements, and this crate's own tests run each suite against its fake.
 
 pub mod configuration_files;
+pub mod key_source;
 pub mod metrics;
 pub mod policy_engine;
 pub mod repository_initializer;
+pub mod secrets_store;
 
 /// `Ok` when every check holds, else a message naming the port and each check that failed.
 fn verdict<const N: usize>(port: &str, checks: [(bool, &str); N]) -> Result<(), String> {

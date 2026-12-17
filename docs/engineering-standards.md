@@ -39,10 +39,12 @@ command, so local and CI results agree. The `xtask` crate implements it
 (`specs/001-workspace-guardrails/contracts/`, `specs/002-ci-pipeline/contracts/`).
 
 - `mobile` builds the library of each crate in `admin-client-crates` (`[workspace.metadata.xtask]`
-  in the root `Cargo.toml`, currently `domain`, `application`, and `adapter-config`) for every target pinned in
+  in the root `Cargo.toml`, currently `domain`, `application`, `adapter-config`, and `adapter-secrets`) for every target pinned in
   `rust-toolchain.toml`. Libraries are not linked, so no Android or Apple SDK is needed and it
   runs on every desktop platform. `adapter-policy` is not in the list yet: whether `cedar-policy`
   builds for every mobile target is checked by feature 41, which adds it (TD-15).
+  `adapter-secrets` builds for Android, but has no platform key source there until feature 41
+  (TD-16).
 - `miri` runs the tests of each crate with an `[[unsafe]]` allowlist entry under Miri on the
   pinned nightly; it is not applicable while there are none.
 - `source-rules` also requires every `uses:` in `.github/workflows/*.yml` and
@@ -66,7 +68,9 @@ command, so local and CI results agree. The `xtask` crate implements it
 `testkit` is a dev-dependency only: any crate MAY list it under `[dev-dependencies]`, and no crate
 MAY list it under `[dependencies]` or `[build-dependencies]`. No crate MAY depend on `xtask`.
 Dev-dependencies may use a crate's normal set plus `testkit`. The `dependency-graph` guardrail
-enforces the table above.
+enforces the table above. Because no adapter may depend on another, an extension host (an
+adapter) can never reach `adapter-secrets`: only a binary composes the two, which is how secrets
+stay out of extensions' reach (feature 06, FR-016).
 
 - Fakes live in `crates/testkit/src/fakes/<port>.rs`; each implements one port trait in memory.
 - A conformance suite lives in `crates/testkit/src/conformance/<port>.rs` as public functions
@@ -165,6 +169,13 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   extension functions and partial evaluation are out; `miette` reads the positions of its
   errors), so the policy engine stays replaceable behind the `PolicyEngine` port. The policy files
   and how Cedar evaluates them are in [policy.md](policy.md).
+- **Secrets:** `domain` uses `zeroize` so that values and keys are wiped when dropped. Only
+  `adapter-secrets` encrypts (`chacha20poly1305`, default features off, with `alloc`,
+  `getrandom`, and `zeroize`) and reaches the platform credential stores: `security-framework` on Apple
+  platforms, `keyring-core` with `windows-native-keyring-store` on Windows (always through an
+  explicit store, never the global default), and `secret-service` with `crypto-rust` on Linux.
+  `whisper` uses `rpassword` to read a value at a prompt without echo. The store and its keys are
+  described in [secrets.md](secrets.md).
 - **Advisory ignores:** each `ignore` entry in `deny.toml` gives a reason that ends with its expiry
   date; reviewers reject an entry without one.
 
@@ -199,6 +210,11 @@ commands, so a failing check is reproduced locally with the same command.
   covered when any platform ran it (AD-042).
 - Android and iOS/iPadOS: the `mobile` guardrail builds the admin-client crates for their targets on
   every runner; tests on an emulator or simulator start with feature 41.
+- The platform-key tests of `adapter-secrets` use each runner's real credential store: the
+  Keychain on macOS and Credential Manager on Windows. On Linux, the `check` job installs
+  `gnome-keyring` and runs `cargo xtask check` inside `dbus-run-session` with a GNOME Keyring
+  Secret Service unlocked with an empty password (`.github/workflows/ci.yml`). Linux contributors
+  need a running Secret Service to reach 100 % coverage locally.
 - Jobs get `contents: read` only, use no secrets, and check out without persisting credentials.
   Third-party actions are pinned to commits, which `source-rules` enforces. The build cache is
   written only from `main`. A newer push to a pull request cancels the older run.

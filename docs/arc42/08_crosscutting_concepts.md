@@ -36,8 +36,12 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Fine-grained roles for admin, system, and extension identities, including which signers may change which paths.
 
 - **Secret Management:**
-  - Encrypted secret storage, isolated per environment.
-  - Secrets never exposed to extension contexts, including model credentials.
+  - Each instance keeps its credentials in its own secrets store, `secrets/store` in the site directory. The store is never in Git and never copied to another instance; each secret belongs to one of the site's environments (AD-047).
+  - The store is one file sealed with XChaCha20-Poly1305 under a 256-bit protection key, with a new random nonce for every write. Its header, including a key check, is authenticated with the contents, so a change to any byte is detected before any secret is used, and a wrong key is told apart from an altered file.
+  - The protection key comes from the platform's credential store on desktops, or from a key file or the `WHISPER_SECRETS_KEY` variable on servers and containers, as the `[secrets]` instance settings choose. Settings and site configuration never hold a key.
+  - Changes are written atomically under a lock, and a re-key is crash-safe. Re-keying replaces the key, so the old key no longer opens the store.
+  - Only trusted components read values, through `read_secret` with a trusted reader: the Git remote, the commit signer, and the model gateway. Secrets never reach extension contexts, including model credentials: no adapter may depend on another, so the extension host cannot reach the store's adapter.
+  - A value is `Sensitive`, cannot be compared, cloned, or serialized, and is wiped from memory when dropped. No command prints a value, and no log, metric, trace, or error contains one. The reference is [docs/secrets.md](../secrets.md).
 
 - **Deterministic Execution:**
   - No native dynamic linking or runtime reflection; a server loads extension modules only at startup. Admin clients may reload their preview sandbox.
@@ -62,7 +66,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 ## 8.4 Configuration and Environment
 **Summary:** Configuration is explicit, versioned, and human-readable.
 
-- **Two layers:** the site configuration (`site.toml` at the root of the site repository: title, description, base address, time zone, environments) is versioned in Git and shared by every instance of the site. The local instance settings file (the site directory and an optional remote repository address) belongs to one machine and is never committed. A site setting in the local file, and a credential in any address, are refused (AD-044).
+- **Two layers:** the site configuration (`site.toml` at the root of the site repository: title, description, base address, time zone, environments) is versioned in Git and shared by every instance of the site. The local instance settings file (the site directory, an optional remote repository address, and where the secrets protection key comes from) belongs to one machine and is never committed. A site setting in the local file, and a credential in any address, are refused (AD-044).
 - **Format and schema:** both files are TOML and carry a `schema` version; a version this release does not support is refused with a message saying so. The schema is data in `application`, which validates a format-neutral document, so `domain` holds the value rules and only `adapter-config` knows TOML. Validation reports every problem in a file in one run (at most 50), each with its position, what was expected, and a suggestion for a misspelled name.
 - **Deterministic overrides:** for each local setting, a command-line option beats an environment variable, which beats the file, which beats the default. An empty variable counts as unset. Relative paths resolve against the current directory for options and variables and against the file's directory for the file.
 - **Fingerprint:** a SHA-256 hash of a canonical encoding of the site configuration's values. Formatting, comments, key order, and equivalent spellings never change it, and it is the same on every platform.
@@ -77,7 +81,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Layered Persistence Model:**
   - **Git:** canonical system-of-record for content, configuration, and extension state; audit trail and deployment channel. A review branch carries pending change proposals and their decisions and is never served.
   - **Derived stores:** fully rebuildable from Git, never backed up, deletable at any time. The content index is derived, and CI verifies that a `rebuild-index` from Git matches the incrementally maintained index.
-  - **Authoritative stores:** hold data that cannot be rebuilt from Git; backed up and restore-tested. The operational store, held by each server, holds change proposals, decisions, the audit log, visitor personal data, and operational settings. The extension data store holds host-provided per-extension data, written only through change proposals decided by policy.
+  - **Authoritative stores:** hold data that cannot be rebuilt from Git; backed up and restore-tested. The operational store, held by each server, holds change proposals, decisions, the audit log, visitor personal data, and operational settings. The extension data store holds host-provided per-extension data, written only through change proposals decided by policy. The secrets store holds one instance's credentials; it belongs to the instance rather than the site, so each instance keeps its own and it is backed up with its protection key kept apart (AD-047).
 
 - **Store Rules:**
   - Each store is owned by one adapter crate and reached only through ports; its engine never leaks into inner crates.

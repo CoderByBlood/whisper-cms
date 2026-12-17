@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use domain::configuration::{
     BaseAddress, BranchName, EnvironmentName, Environments, InstanceSettings, InvalidValue,
-    RepositorySource, SchemaVersion, SiteConfiguration, SiteDescription, SiteDirectory, SiteTitle,
-    TimeZoneName, time_zone_names,
+    KeySourceSettings, RepositorySource, SchemaVersion, SiteConfiguration, SiteDescription,
+    SiteDirectory, SiteTitle, TimeZoneName, time_zone_names,
 };
 
 use super::schema::SITE_SETTING_NAMES;
@@ -150,6 +150,14 @@ pub fn validate_settings(
         },
         &mut problems,
     );
+    let secrets = take(
+        Some(key_source(
+            walk.as_ref(),
+            &directory,
+            site_directory.as_ref(),
+        )),
+        &mut problems,
+    );
     if walk.is_none() && site_directory.is_none() && problems.is_empty() {
         problems.push(
             Problem::new(
@@ -163,11 +171,58 @@ pub fn validate_settings(
             )),
         );
     }
-    match (problems.is_empty(), site_directory, repository) {
-        (true, Some(site_directory), Some(repository)) => {
-            Ok(InstanceSettings::new(site_directory, repository))
+    match (problems.is_empty(), site_directory, repository, secrets) {
+        (true, Some(site_directory), Some(repository), Some(secrets)) => {
+            Ok(InstanceSettings::new(site_directory, repository).with_secrets(secrets))
         }
         _ => Err(Invalid::new(problems)),
+    }
+}
+
+/// The `[secrets]` settings: where the protection key comes from (specs/006-secrets-store
+/// data-model.md "Settings"). Relative key files are resolved against `directory`.
+fn key_source(
+    walk: Option<&Walk<'_>>,
+    directory: &Path,
+    site_directory: Option<&SiteDirectory>,
+) -> Result<KeySourceSettings, Vec<Problem>> {
+    let key = walk.and_then(|w| w.leaf("secrets.key"));
+    let key_file = walk.and_then(|w| w.leaf("secrets.key_file"));
+    let kind = key.map_or(Ok("platform"), Leaf::string)?;
+    match (kind, key, key_file) {
+        ("file", _, Some(leaf)) => {
+            let path = directory.join(leaf.string()?);
+            leaf.check(
+                site_directory.map_or(Ok(KeySourceSettings::File(path.clone())), |site| {
+                    KeySourceSettings::file(path, site)
+                }),
+            )
+        }
+        ("platform", _, None) => Ok(KeySourceSettings::Platform),
+        ("environment", _, None) => Ok(KeySourceSettings::Environment),
+        ("platform" | "environment", _, Some(leaf)) => {
+            Err(vec![leaf.problem(&InvalidValue::Malformed {
+                reason: "is used only when `secrets.key` is \"file\"",
+            })])
+        }
+        ("file", Some(leaf), None) => Err(vec![
+            Problem::new(
+                ProblemCode::MissingSetting,
+                leaf.file,
+                "the setting `secrets.key_file` is required when `secrets.key` is \"file\"",
+            )
+            .at(leaf.node.position)
+            .setting("secrets.key_file")
+            .expected(FieldKind::String.article()),
+        ]),
+        (_, leaf, _) => Err(leaf
+            .map(|leaf| {
+                leaf.problem(&InvalidValue::Malformed {
+                    reason: "must be \"platform\", \"file\", or \"environment\"",
+                })
+            })
+            .into_iter()
+            .collect()),
     }
 }
 

@@ -12,13 +12,17 @@ repository.workspace = true
 adapter-config = { path = "../adapter-config" }
 adapter-git = { path = "../adapter-git" }
 adapter-policy = { path = "../adapter-policy" }
+adapter-secrets = { path = "../adapter-secrets" }
 adapter-telemetry = { path = "../adapter-telemetry" }
 application = { path = "../application" }
 clap = { workspace = true, features = ["env"] }
 domain = { path = "../domain" }
+jiff.workspace = true
+rpassword.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

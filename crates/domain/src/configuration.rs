@@ -12,7 +12,9 @@ mod site;
 
 pub use fingerprint::Fingerprint;
 pub use invalid::InvalidValue;
-pub use settings::{InstanceSettings, RemoteAddress, RepositorySource, SiteDirectory};
+pub use settings::{
+    InstanceSettings, KeySourceSettings, RemoteAddress, RepositorySource, SiteDirectory,
+};
 pub(crate) use site::text;
 pub use site::{
     BaseAddress, BranchName, EnvironmentName, Environments, SchemaVersion, SiteConfiguration,

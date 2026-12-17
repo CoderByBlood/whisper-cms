@@ -11,6 +11,7 @@ repository.workspace = true
 [dependencies]
 application = { path = "../application" }
 domain = { path = "../domain" }
+jiff.workspace = true
 opentelemetry-proto.workspace = true
 prost.workspace = true
 tracing.workspace = true

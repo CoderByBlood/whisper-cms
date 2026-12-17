@@ -19,6 +19,14 @@
 - `whisper policy validate` checks the policy and prints its fingerprint; `whisper validate`
   checks it too, after the configuration.
 - The policy files are documented in `docs/policy.md`.
+- Secrets store: each instance keeps credentials, per environment, in one encrypted file in
+  `secrets/` in its site directory, never in Git. Its protection key comes from the platform's
+  credential store (Keychain, Credential Manager, or the Linux Secret Service), a key file, or the
+  `WHISPER_SECRETS_KEY` variable, as the new `[secrets]` instance settings choose. Only trusted
+  core components read values, and extensions can never reach them.
+- `whisper secret set`, `list`, `remove`, `rekey`, and `new-key` manage the store. No command
+  takes a value as an argument or prints one. A wrong protection key exits with the new status 77.
+- The secrets store is documented in `docs/secrets.md`.
 
 ## v0.0.1
 

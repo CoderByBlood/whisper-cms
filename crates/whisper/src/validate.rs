@@ -117,25 +117,28 @@ fn human(outcome: &Outcome) {
             let _ = writeln!(text, "policy fingerprint {}", checked.policy);
             let _ = io::stdout().write_all(text.as_bytes());
         }
-        Err((invalid, subject)) => {
-            let mut text = String::new();
-            for (file, problems) in &invalid.files {
-                for problem in problems.iter() {
-                    text.push_str(&problem_lines(problem));
-                }
-                if problems.omitted() > 0 {
-                    let _ = writeln!(
-                        text,
-                        "… and {} more problems in {}",
-                        problems.omitted(),
-                        file.display()
-                    );
-                }
-            }
-            let _ = writeln!(text, "error: {}", invalid.summary(subject));
-            let _ = io::stderr().write_all(text.as_bytes());
+        Err((invalid, subject)) => report_invalid(invalid, subject),
+    }
+}
+
+/// Writes every problem in `invalid` to standard error, then the summary for `subject`.
+pub fn report_invalid(invalid: &Invalid, subject: &str) {
+    let mut text = String::new();
+    for (file, problems) in &invalid.files {
+        for problem in problems.iter() {
+            text.push_str(&problem_lines(problem));
+        }
+        if problems.omitted() > 0 {
+            let _ = writeln!(
+                text,
+                "… and {} more problems in {}",
+                problems.omitted(),
+                file.display()
+            );
         }
     }
+    let _ = writeln!(text, "error: {}", invalid.summary(subject));
+    let _ = io::stderr().write_all(text.as_bytes());
 }
 
 /// One problem: its code and message, where it is, and what was expected and how to fix it.

@@ -50,7 +50,7 @@ Git acts as the **delivery and control channel** between admin and server, repla
 | **Extension Sandboxes** | WebAssembly sandboxes, hosted by the server process, that run plugin and theme modules. |
 | **Agent Runtime and Model Gateway** | Host agent tasks and mediate model access; idle when no agentic extension is installed. |
 | **Policy Engine** | Enforces runtime authorization rules. |
-| **Secrets Store** | Manages credentials and keys securely. |
+| **Secrets Store** | Authoritative, per-instance encrypted file, `secrets/store` in the site directory beside the Git clone and never in Git, holding this instance's credentials (AD-047). Its protection key is kept apart from it (see Persistence). |
 
 ### **Deployment Environment**
 - **Host:** bare metal, virtual machine, or container.
@@ -65,6 +65,8 @@ Git acts as the **delivery and control channel** between admin and server, repla
   - Git repository cloned to local storage.
   - Content index on local storage. It is derived: never backed up, and rebuildable from the Git repository at any time.
   - Operational store and extension data store on local storage. They are authoritative: backed up, with tested restores.
+  - Secrets store in `secrets/` in the site directory, owner-only on Unix. It is authoritative and belongs to the instance, not the site: each instance holds only its own environments' credentials, and it is never replicated to other instances. Back it up, and back up its protection key separately.
+  - Protection key: on a server, in a key file outside the site directory that only its owner can read (`secrets.key = "file"`), or in the `WHISPER_SECRETS_KEY` variable (`"environment"`). Where the host has a user session with a credential store, the platform store also works (`"platform"`).
 - **Configuration:** local instance settings identify the repository and the site directory.
 
 ### Lifecycle
@@ -94,7 +96,7 @@ The diagram shows desktop and mobile admin devices and no model endpoint. Whethe
 | **Backend** | Rust backend containing the core; executes all privileged operations. `domain` and `application` are identical on every platform; platform differences live in adapters. |
 | **Extension Sandbox** | WebAssembly sandbox for previews and extension configuration. On iOS and iPadOS, which prohibit JIT compilation, it runs without a JIT. It may reload when the administrator changes extensions or configuration. |
 | **Frontend** | Admin UI that reaches the backend only through the UI-to-backend bridge. Meets WCAG 2.2 AA; localizable, including right-to-left layouts. |
-| **Storage** | Local Git repositories on the user's machine. |
+| **Storage** | Local Git repositories on the user's machine. The instance's secrets store sits in the site directory; its protection key is in the platform's credential store: Keychain on macOS, iOS, and iPadOS, Credential Manager on Windows, and the Secret Service on Linux. Android uses a key file until feature 41 (TD-16). |
 | **Connectivity** | Outbound access to remote Git repositories and, if enabled, the marketplace; no open network ports. |
 | **Security Model** | The UI is isolated from file I/O; all privileged actions are routed through the backend. |
 
@@ -164,11 +166,12 @@ Each branch is auditable; merges correspond to promotion events (e.g., staging â
 	- Compiled server binary.
 	- Site directory mounted for the Git clone and the embedded data stores.
 	- Mounted configuration for the local instance settings.
+	- The secrets protection key, from a mounted secret file (`secrets.key = "file"`) or the `WHISPER_SECRETS_KEY` variable injected by the platform; never built into the image.
 - Extension modules are not built into the image. They arrive with the Git repository.
 
 ### Cloud Hosting
 - **Container** model: each instance pulls Git updates and serves locally; configuration changes roll out by starting a new container on the new commit and switching traffic to it (blue-green).
-- **Persistent storage**: use mounted volumes for the Git repo and data stores. The content index may be discarded; the volumes of the operational store and extension data store must be backed up.
+- **Persistent storage**: use mounted volumes for the Git repo and data stores. The content index may be discarded; the volumes of the operational store, extension data store, and secrets store must be backed up, and the secrets protection key backed up apart from them.
 - **Scaling**: horizontal scale-out with a shared Git remote keeps content and configuration consistent; one primary instance per site owns the authoritative stores (AD-033). A blue-green swap hands store ownership to the new instance once it is ready.
 - **Monitoring**: expose tracing data and health checks over HTTP endpoints.
 
@@ -179,7 +182,7 @@ Each branch is auditable; merges correspond to promotion events (e.g., staging â
 - **Agent runtime:** a runtime adapter, present in every runtime that hosts agentic extensions. On a server it runs outside the request/response cycle.
 - **Model endpoint:** external, reached only through the model gateway (`adapter-models`). It may be on the same machine or a remote service.
 - **Agent results:** change proposals decided by the policy engine of the server that runs the task; those that require human approval reach administrators through the review branch.
-- **Credentials:** held by the secrets store of the runtime that executes the agent task; never exposed to extensions.
+- **Credentials:** held by the secrets store of the instance that executes the agent task and read only by the model gateway; never exposed to extensions.
 - **Unavailability:** if the model endpoint cannot be reached, agent tasks do not complete. Content delivery and administration are unaffected.
 
 ### Resolved: Operational Store Placement
@@ -202,7 +205,7 @@ This follows from hosting agents and is not yet decided:
 | **Extension Boundary** | Plugins and themes are signed, run in WebAssembly sandboxes, and cannot access system files or sockets; outbound network access goes only through the capability-gated host service. |
 | **Model Boundary** | Models are reached only through the model gateway, only by agent tasks, and never from the request path. |
 | **Admin Client Boundary** | The admin UI is isolated from the backend and cannot invoke privileged operations directly. |
-| **Secret Boundary** | Credentials are restricted to specific service layers (never exposed to extensions). |
+| **Secret Boundary** | Credentials stay in each instance's secrets store, outside Git, and are read only by trusted components (Git remote, commit signer, model gateway). They are never exposed to extensions: no adapter, including the extension host, may depend on the store's adapter. |
 
 ## 7.10 Build and Verification Infrastructure
 **Summary:** Every change is built and verified on GitHub-hosted runners before it reaches `main` (AD-039, AD-042).
@@ -214,6 +217,7 @@ This follows from hosting agents and is not yet decided:
 | Windows CI | `windows-latest` | `cargo xtask check` on a fresh checkout |
 
 - Each check runs every guardrail, including builds of the admin-client crates for the Android and iOS/iPadOS targets. Tests on mobile emulators and simulators join from feature 41.
+- The secrets adapter's tests use each runner's real credential store: the Keychain on macOS, Credential Manager on Windows, and on Linux a GNOME Keyring Secret Service, unlocked inside a private D-Bus session (`dbus-run-session`) that the check runs in.
 - CI holds no deployment credentials and uses no stored secrets; only the scheduled jobs may write, and only issues.
 - Nothing is deployed from CI: the server and admin client are built by their operators from a verified commit.
 

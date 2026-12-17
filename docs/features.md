@@ -137,7 +137,7 @@ policies (58) are later policy kinds evaluated by this engine. *(V, IX, X)*
 
 ### 06. Secrets store
 
-**Status:** Planned
+**Status:** Implemented — specs/006-secrets-store/
 
 Provide encrypted, per-environment secret storage for credentials such as Git remote credentials,
 signing keys, and model credentials. It is reachable only by trusted components and never exposed

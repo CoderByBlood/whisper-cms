@@ -10,7 +10,8 @@ use application::configuration::{
 };
 use domain::configuration::{
     BaseAddress, BranchName, EnvironmentName, Environments, InstanceSettings, InvalidValue,
-    RepositorySource, SiteConfiguration, SiteDescription, SiteDirectory, SiteTitle, TimeZoneName,
+    KeySourceSettings, RepositorySource, SiteConfiguration, SiteDescription, SiteDirectory,
+    SiteTitle, TimeZoneName,
 };
 
 fn site(description: Option<&str>) -> Result<SiteConfiguration, InvalidValue> {
@@ -73,8 +74,14 @@ fn the_settings_file_validates_back_to_the_same_values() {
         Some(RepositorySource::parse("git@example.com:me/site.git", Path::new("/")).unwrap()),
         Some(RepositorySource::Local(std::env::temp_dir().join("repo"))),
     ];
-    for repository in sources {
-        let settings = InstanceSettings::new(directory.clone(), repository);
+    let key_file = std::env::temp_dir().join("whisper \"key\"");
+    let keys = [
+        KeySourceSettings::Platform,
+        KeySourceSettings::file(key_file, &directory).unwrap(),
+        KeySourceSettings::Environment,
+    ];
+    for (repository, secrets) in sources.into_iter().zip(keys) {
+        let settings = InstanceSettings::new(directory.clone(), repository).with_secrets(secrets);
         let text = render_settings(&settings);
         let path = std::env::temp_dir().join("instance.toml");
         let read = validate_settings(

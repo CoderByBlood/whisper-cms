@@ -4,7 +4,9 @@ use std::fmt::Write as _;
 
 use application::configuration::{Field, SETTINGS_SCHEMA, SITE_SCHEMA};
 use application::policy::Identities;
-use domain::configuration::{InstanceSettings, RepositorySource, SiteConfiguration};
+use domain::configuration::{
+    InstanceSettings, KeySourceSettings, RepositorySource, SiteConfiguration,
+};
 use domain::policy::{ExtensionSelector, Grant, POLICY_SCHEMA, Role, RoleName};
 
 /// The starter site configuration for `site`: every setting with a comment saying what it is,
@@ -78,6 +80,20 @@ pub fn render_settings(settings: &InstanceSettings) -> String {
     );
     text.push_str(&repository);
     text.push('\n');
+    text.push_str("\n[secrets]\n");
+    let (key, file) = match settings.secrets() {
+        KeySourceSettings::Platform => ("platform", None),
+        KeySourceSettings::File(path) => ("file", Some(path)),
+        KeySourceSettings::Environment => ("environment", None),
+    };
+    setting(&mut text, SETTINGS_SCHEMA, "secrets.key", &quote(key));
+    if let Some(path) = file {
+        let path = quote(&path.to_string_lossy());
+        setting(&mut text, SETTINGS_SCHEMA, "secrets.key_file", &path);
+    } else {
+        comment(&mut text, SETTINGS_SCHEMA, "secrets.key_file");
+        text.push_str("# key_file = \"/run/secrets/whisper.key\"\n");
+    }
     text
 }
 
