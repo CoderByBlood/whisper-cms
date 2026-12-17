@@ -23,7 +23,12 @@ fn initialized() -> Result<(Sandbox, PathBuf), String> {
     let sandbox = Sandbox::new().map_err(|e| e.to_string())?;
     let output = sandbox.run(&["init", "site"], &[])?;
     if output.status.code() == Some(0) {
-        let site_toml = sandbox.work().join("site/repository/site.toml");
+        // One component per `join`, so the path displays as whisper prints it on every platform.
+        let site_toml = sandbox
+            .work()
+            .join("site")
+            .join("repository")
+            .join("site.toml");
         Ok((sandbox, site_toml))
     } else {
         Err(text(&output.stderr))
