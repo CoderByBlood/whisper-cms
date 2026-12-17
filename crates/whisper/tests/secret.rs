@@ -895,17 +895,25 @@ fn set_prompts_without_echo_on_a_terminal() {
             }
         }
     });
+    // A Windows pseudo-console may ask the terminal who it is and where its cursor is, and wait
+    // for the answers before it runs the command; answer as a terminal would.
+    let mut keyboard = pair.master.take_writer().unwrap();
     let mut seen = Vec::new();
     while !plain(&seen).contains("value for token (production): ") {
         match received.recv_timeout(Duration::from_secs(30)) {
-            Ok(bytes) => seen.extend(bytes),
-            Err(error) => panic!("no prompt ({error}): {:?}", plain(&seen)),
+            Ok(bytes) => {
+                for answer in answers(&text(&bytes)) {
+                    keyboard.write_all(answer.as_bytes()).unwrap();
+                }
+                keyboard.flush().unwrap();
+                seen.extend(bytes);
+            }
+            Err(error) => panic!("no prompt ({error}); the terminal showed {:?}", text(&seen)),
         }
     }
     // Type once the prompt is shown and echo is off: the prompt comes just before echo is turned
     // off, so wait a moment after it too, as a person typing would.
     std::thread::sleep(Duration::from_millis(500));
-    let mut keyboard = pair.master.take_writer().unwrap();
     keyboard.write_all(format!("{VALUE}\r").as_bytes()).unwrap();
     keyboard.flush().unwrap();
     let status = child.wait().unwrap();
@@ -923,6 +931,16 @@ fn set_prompts_without_echo_on_a_terminal() {
         instance.read("production", "token"),
         Ok(VALUE.as_bytes().to_vec())
     );
+}
+
+/// A terminal's answers to the queries in `output`: device attributes (`ESC [ c`) and the cursor
+/// position (`ESC [ 6 n`).
+fn answers(output: &str) -> Vec<&'static str> {
+    let attributes = output.matches("\u{1b}[c").count() + output.matches("\u{1b}[0c").count();
+    let position = output.matches("\u{1b}[6n").count();
+    std::iter::repeat_n("\u{1b}[?61;4c", attributes)
+        .chain(std::iter::repeat_n("\u{1b}[1;1R", position))
+        .collect()
 }
 
 /// The text a terminal shows for `output`: control sequences are removed, and a cursor move to the
