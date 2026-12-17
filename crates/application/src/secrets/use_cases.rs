@@ -244,11 +244,15 @@ fn existing_or_new_key(
     store: &impl SecretsStore,
     keys: &impl KeySource,
 ) -> Result<ProtectionKey, SecretsError> {
-    if store.exists()? {
-        current_key(store, keys)
-    } else {
-        keys.key_or_create()
-    }
+    // Written without a branch for the error, which only some platforms can provoke through the
+    // binary (a store path through a file is an error on Unix and simply missing on Windows).
+    store.exists().and_then(|exists| {
+        if exists {
+            current_key(store, keys)
+        } else {
+            keys.key_or_create()
+        }
+    })
 }
 
 /// The key that opens the existing store. When the current key does not, but a pending key from
