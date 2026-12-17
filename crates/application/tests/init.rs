@@ -81,11 +81,11 @@ fn a_new_site_is_created_in_eight_steps_in_order() {
             ),
             format!(
                 "write_roles {}",
-                repository.join("policy/roles.toml").display()
+                repository.join("policy").join("roles.toml").display()
             ),
             format!(
                 "write_identities {}",
-                repository.join("policy/identities.toml").display()
+                repository.join("policy").join("identities.toml").display()
             ),
             format!("write_settings {}", settings()),
         ]
