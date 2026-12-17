@@ -61,9 +61,12 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 ## 8.4 Configuration and Environment
 **Summary:** Configuration is explicit, versioned, and human-readable.
 
-- **Primary Config Files:** local instance settings and a site configuration per site instance, in human-readable formats.
-- **Version Control:** Site configuration stored and versioned via Git.
-- **Hierarchical Overrides:** Local overrides validated and merged deterministically.
+- **Two layers:** the site configuration (`site.toml` at the root of the site repository: title, description, base address, time zone, environments) is versioned in Git and shared by every instance of the site. The local instance settings file (the site directory and an optional remote repository address) belongs to one machine and is never committed. A site setting in the local file, and a credential in any address, are refused (AD-044).
+- **Format and schema:** both files are TOML and carry a `schema` version; a version this release does not support is refused with a message saying so. The schema is data in `application`, which validates a format-neutral document, so `domain` holds the value rules and only `adapter-config` knows TOML. Validation reports every problem in a file in one run (at most 50), each with its position, what was expected, and a suggestion for a misspelled name.
+- **Deterministic overrides:** for each local setting, a command-line option beats an environment variable, which beats the file, which beats the default. An empty variable counts as unset. Relative paths resolve against the current directory for options and variables and against the file's directory for the file.
+- **Fingerprint:** a SHA-256 hash of a canonical encoding of the site configuration's values. Formatting, comments, key order, and equivalent spellings never change it, and it is the same on every platform.
+- **File safety:** files over 1 MiB, files that are not UTF-8, files with a byte-order mark, and links in the site repository are refused. New files are written so they never replace an existing one, and `whisper init` removes what it created if a later step fails.
+- The complete reference is [docs/configuration.md](../configuration.md), which a test keeps in step with the schema.
 - **Immutable Startup:** A server loads configuration once, at startup; a running instance never changes it. A commit that changes configuration, extensions, or policies is applied by starting a new instance on that commit and switching traffic to it once it is ready (blue-green). Content-only commits are re-ingested by the running instance.
 - **Cross-Environment Consistency:** Git branches separate staging, preview, and production states.
 

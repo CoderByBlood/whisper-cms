@@ -56,6 +56,8 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-041 | Local guardrails in an `xtask` crate | One command runs every guardrail, locally and in CI |
 | AD-042 | Coverage merged by source region across platforms | Platform-specific code is covered on its own platform |
 | AD-043 | Observe through `tracing`, a metrics port, and OTLP push | One instrumentation API, a pure core, and any collector |
+| AD-044 | Configuration in TOML, validated in the application circle | Every problem reported with its position; the format stays replaceable |
+| AD-045 | Use gitoxide (`gix`) for Git | Pure Rust on every platform, and deterministic repositories |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -767,3 +769,37 @@ Code emits spans and events with the `tracing` facade. Metrics go through a `Met
 - Export has no TLS yet; only loopback collectors are allowed unless remote export is explicitly enabled (TD-14).  
 - New metrics are added to the catalogue and to the table in `docs/observability.md`, which a test keeps in step.  
 - The `untyped-error` and `direct-print` source rules keep library code to typed errors and `tracing`.
+
+## 9.45 AD-044 — Configuration in TOML, Validated in the Application Circle
+**Context:**  
+Principle X requires human-readable, versioned configuration, validated before any work, with deterministic overrides. Feature 04 defines the two layers: the site configuration in the site repository and the local instance settings of each machine. People edit both files by hand, so a mistake must be reported precisely, and the admin client will need the same rules on every platform.
+
+**Decision:**  
+Both files are TOML with a `schema` version. `adapter-config` parses them with the `toml` crate into a format-neutral document tree in which every key and value has a line and column. `application` validates that tree against schemas held as data and builds `domain` values through checked constructors; it reports every problem in a file in one run, bounded at 50. Local settings resolve with fixed precedence (option, variable, file, default). The site configuration has a fingerprint: SHA-256 over a canonical encoding of its values. Specification: `specs/004-site-configuration/` (research R1, R2, R6, R7).
+
+**Rationale:**  
+- TOML is readable, has comments, and has no implicit typing surprises; it is already the format of `Cargo.toml` and the project's own tool files.  
+- Validating a neutral tree instead of deserializing into structs reports all problems, not only the first, and keeps the format out of the inner circles.  
+- A value-based fingerprint lets instances of one site compare configurations whatever their formatting.
+
+**Consequences:**  
+- Only `adapter-config` depends on `toml`; `domain` gains `url`, `jiff` (with its bundled time zone database), and `sha2`.  
+- A future format would need only a new adapter.  
+- `docs/configuration.md` is the reference, and a test keeps its tables in step with the schemas.  
+- The fingerprint encoding is fixed by a golden test, so changing it is a deliberate, visible change.
+
+## 9.46 AD-045 — Use gitoxide (`gix`) for Git
+**Context:**  
+`whisper init` creates the site repository, and later features read, verify, and synchronize repositories on servers and on every admin-client platform, including Android, iOS, and iPadOS. The result must not depend on the user's Git configuration.
+
+**Decision:**  
+`adapter-git` implements Git ports with `gix` (default features off, `sha1` on). Repositories are created and opened with isolated options, so the user's and the system's Git configuration are ignored and a new repository's `HEAD` is always `refs/heads/main`. Specification: `specs/004-site-configuration/research.md` R8.
+
+**Rationale:**  
+- `gix` is pure Rust, so it builds for every target without a C toolchain or FFI, and it is the Git library Cargo uses.  
+- `git2` binds libgit2 in C, and running the `git` program needs Git installed and reads the user's configuration.
+
+**Consequences:**  
+- `gix` brings duplicate versions of a few small crates; each is a reviewed `skip` in `deny.toml` with a reason.  
+- Only `adapter-git` depends on `gix`, and the `dependency-graph` guardrail keeps Git out of `domain` and `application`.  
+- Later Git features (reading, signature verification, synchronization) grow the same crate.

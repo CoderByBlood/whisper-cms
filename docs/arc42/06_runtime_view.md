@@ -32,7 +32,9 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 
 1. **Start CLI or Server Process**
    - Entry point via the WhisperCMS command-line binary.
-   - Reads or creates the local instance settings.
+   - Finds the local instance settings file (`--settings`, then `WHISPER_SETTINGS`, then the platform's default location) and applies overrides from options and environment variables, in that order. `whisper init` creates the file and a new site repository.
+
+   The full rules are in [docs/configuration.md](../configuration.md).
 
 2. **Repository Initialization**
    - If no local Git repo: clone from remote.
@@ -40,8 +42,9 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
    - Verify that every new commit is validly signed and that its signer is authorized by policy for the paths it changes. An unauthorized commit is refused and reported, and the server starts on the last verified commit.
 
 3. **Configuration Validation**
-   - Parse and validate the site configuration. It is loaded once; the running instance never changes it.
-   - Exit gracefully if missing or invalid.
+   - Parse and validate `site.toml` from the site repository against its schema. It is loaded once; the running instance never changes it.
+   - Report every problem with its file, line, and column, and exit with status 78 before any other work if the configuration is missing or invalid.
+   - Compute the configuration fingerprint, a hash of the values that does not depend on formatting, so instances of one site can show they run the same configuration.
 
 4. **Content Ingestion**
    - Scan content directories.

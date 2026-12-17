@@ -1,0 +1,553 @@
+//! Contract tests for `domain::configuration` (contracts/library-api.md; data-model.md
+//! "Domain types" and "Fingerprint encoding").
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use domain::configuration::{
+    BaseAddress, BranchName, EnvironmentName, Environments, Fingerprint, InstanceSettings,
+    InvalidValue, REPOSITORY_DIRECTORY, RemoteAddress, RepositorySource, SETTINGS_SCHEMA,
+    SITE_CONFIGURATION_FILE, SITE_SCHEMA, SchemaVersion, SiteConfiguration, SiteDescription,
+    SiteDirectory, SiteTitle, TimeZoneName, time_zone_names,
+};
+
+type TestResult = Result<(), InvalidValue>;
+
+fn absolute(path: &str) -> PathBuf {
+    std::env::temp_dir().join(path)
+}
+
+/// Asserts that `error`'s message does not contain `value`.
+fn assert_not_echoed(error: &InvalidValue, value: &str) {
+    let message = error.to_string();
+    assert!(!message.contains(value), "{message:?} echoes {value:?}");
+}
+
+fn environments(entries: &[(&str, &str)]) -> Result<Environments, InvalidValue> {
+    let map = entries
+        .iter()
+        .map(|(name, branch)| Ok((EnvironmentName::new(*name)?, BranchName::new(*branch)?)))
+        .collect::<Result<BTreeMap<_, _>, InvalidValue>>()?;
+    Environments::new(map)
+}
+
+fn site(
+    title: &str,
+    description: Option<&str>,
+    zone: &str,
+    envs: &[(&str, &str)],
+) -> Result<SiteConfiguration, InvalidValue> {
+    Ok(SiteConfiguration::new(
+        SiteTitle::new(title)?,
+        description.map(SiteDescription::new).transpose()?,
+        BaseAddress::parse("https://example.com/")?,
+        TimeZoneName::parse(zone)?,
+        environments(envs)?,
+    ))
+}
+
+#[test]
+fn schema_versions_accept_only_the_current_one() {
+    assert_eq!(SITE_SCHEMA, 1);
+    assert_eq!(SETTINGS_SCHEMA, 1);
+    assert_eq!(SchemaVersion::site(1).map(SchemaVersion::get), Ok(1));
+    assert_eq!(SchemaVersion::settings(1).map(SchemaVersion::get), Ok(1));
+    let newer = SchemaVersion::site(2).err();
+    assert_eq!(
+        newer,
+        Some(InvalidValue::Unsupported {
+            found: 2,
+            newest: 1
+        })
+    );
+    let message = newer.map_or_default(|e| e.to_string());
+    assert!(message.contains("newer release"), "{message}");
+    let older = SchemaVersion::settings(0).err();
+    let message = older.map_or_default(|e| e.to_string());
+    assert!(
+        message.contains("migrate the file to schema 1"),
+        "{message}"
+    );
+    assert!(SchemaVersion::site(-1).is_err());
+}
+
+#[test]
+fn titles_follow_their_rules() {
+    assert_eq!(SiteTitle::new("").err(), Some(InvalidValue::Empty));
+    let longest = "t".repeat(SiteTitle::MAX);
+    assert_eq!(
+        SiteTitle::new(longest.clone()).map(|t| t.as_str().len()),
+        Ok(200)
+    );
+    assert_eq!(
+        SiteTitle::new(format!("{longest}t")).err(),
+        Some(InvalidValue::TooLong {
+            max: 200,
+            found: 201
+        })
+    );
+    assert_eq!(
+        SiteTitle::new("é".repeat(200)).map(|t| t.as_str().chars().count()),
+        Ok(200)
+    );
+    assert_eq!(
+        SiteTitle::new("a\nb").err(),
+        Some(InvalidValue::ControlCharacter)
+    );
+    assert_eq!(
+        SiteTitle::new(" a").err(),
+        Some(InvalidValue::SurroundingWhitespace)
+    );
+    assert_eq!(
+        SiteTitle::new("a ").err(),
+        Some(InvalidValue::SurroundingWhitespace)
+    );
+    assert_eq!(
+        SiteTitle::new("A b").map(|t| t.as_str().to_owned()),
+        Ok("A b".to_owned())
+    );
+}
+
+#[test]
+fn the_default_title_is_my_site() {
+    assert_eq!(SiteTitle::default().as_str(), "My site");
+    assert_eq!(SiteTitle::new("My site"), Ok(SiteTitle::default()));
+}
+
+#[test]
+fn descriptions_allow_line_feeds_and_up_to_a_thousand_characters() {
+    assert!(SiteDescription::new("one\ntwo").is_ok());
+    assert_eq!(
+        SiteDescription::new("one\ttwo").err(),
+        Some(InvalidValue::ControlCharacter)
+    );
+    assert!(SiteDescription::new("d".repeat(1000)).is_ok());
+    assert_eq!(
+        SiteDescription::new("d".repeat(1001)).err(),
+        Some(InvalidValue::TooLong {
+            max: 1000,
+            found: 1001
+        })
+    );
+    assert_eq!(SiteDescription::new("").err(), Some(InvalidValue::Empty));
+    assert_eq!(
+        SiteDescription::new("x\n").err(),
+        Some(InvalidValue::SurroundingWhitespace)
+    );
+    assert_eq!(
+        SiteDescription::new("x").map(|d| d.as_str().to_owned()),
+        Ok("x".to_owned())
+    );
+}
+
+#[test]
+fn base_addresses_are_checked_and_normalized() -> TestResult {
+    assert_eq!(
+        BaseAddress::parse("https://Example.com")?.as_str(),
+        "https://example.com/"
+    );
+    assert_eq!(
+        BaseAddress::parse("https://example.com")?,
+        BaseAddress::parse("https://example.com/")?
+    );
+    assert_eq!(
+        BaseAddress::parse("http://localhost:8080/blog")?.as_str(),
+        "http://localhost:8080/blog/"
+    );
+    for value in ["example.com", "", "not an address"] {
+        assert!(
+            matches!(
+                BaseAddress::parse(value),
+                Err(InvalidValue::Malformed { .. })
+            ),
+            "{value}"
+        );
+    }
+    let scheme = BaseAddress::parse("ftp://example.com").err();
+    assert_eq!(
+        scheme.clone().map(|e| e.to_string()).as_deref(),
+        Some("must use `http` or `https`")
+    );
+    assert!(matches!(scheme, Some(InvalidValue::Scheme { .. })));
+    for value in [
+        "https://user@example.com/",
+        "https://user:hunter2@example.com/",
+    ] {
+        let error = BaseAddress::parse(value).err();
+        assert_eq!(error, Some(InvalidValue::Credentials), "{value}");
+        if let Some(error) = error {
+            assert_not_echoed(&error, "hunter2");
+        }
+    }
+    for value in ["https://example.com/?a=1", "https://example.com/#top"] {
+        assert!(
+            matches!(
+                BaseAddress::parse(value),
+                Err(InvalidValue::Malformed { .. })
+            ),
+            "{value}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn time_zones_come_from_the_bundled_database() -> TestResult {
+    assert_eq!(
+        TimeZoneName::parse("Europe/London")?.as_str(),
+        "Europe/London"
+    );
+    assert_eq!(TimeZoneName::parse("UTC")?, TimeZoneName::utc());
+    assert_eq!(TimeZoneName::utc().as_str(), "UTC");
+    assert_eq!(
+        TimeZoneName::parse("Europe/Lodon").err(),
+        Some(InvalidValue::UnknownTimeZone)
+    );
+    assert_eq!(
+        TimeZoneName::parse("").err(),
+        Some(InvalidValue::UnknownTimeZone)
+    );
+    let names = time_zone_names();
+    assert!(names.iter().any(|n| n == "Europe/London"));
+    assert!(names.len() > 300, "{}", names.len());
+    Ok(())
+}
+
+#[test]
+fn environment_names_follow_their_rules() {
+    assert!(EnvironmentName::new("production").is_ok());
+    assert!(EnvironmentName::new("pre-2").is_ok());
+    assert_eq!(EnvironmentName::new("").err(), Some(InvalidValue::Empty));
+    assert!(EnvironmentName::new("e".repeat(32)).is_ok());
+    assert_eq!(
+        EnvironmentName::new("e".repeat(33)).err(),
+        Some(InvalidValue::TooLong { max: 32, found: 33 })
+    );
+    for value in ["Production", "2nd", "-a", "a_b", "a b"] {
+        assert!(
+            matches!(
+                EnvironmentName::new(value),
+                Err(InvalidValue::Malformed { .. })
+            ),
+            "{value}"
+        );
+    }
+    assert_eq!(
+        EnvironmentName::new("live").map(|n| n.to_string()),
+        Ok("live".to_owned())
+    );
+}
+
+#[test]
+fn branch_names_follow_their_rules() {
+    for value in ["main", "release/1.0", "a_b-c.d", "x.LOCK"] {
+        assert_eq!(
+            BranchName::new(value).map(|b| b.as_str().to_owned()),
+            Ok(value.to_owned())
+        );
+    }
+    assert_eq!(BranchName::new("").err(), Some(InvalidValue::Empty));
+    assert!(BranchName::new("b".repeat(100)).is_ok());
+    assert_eq!(
+        BranchName::new("b".repeat(101)).err(),
+        Some(InvalidValue::TooLong {
+            max: 100,
+            found: 101
+        })
+    );
+    for value in [
+        "-a", ".a", "/a", "a/", "a.", "a.lock", "a..b", "a//b", "a/.b", "HEAD", "a b", "a~b",
+        "a@{b",
+    ] {
+        assert!(
+            matches!(BranchName::new(value), Err(InvalidValue::Malformed { .. })),
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn environments_need_one_to_sixteen_distinct_branches() -> TestResult {
+    assert_eq!(
+        environments(&[]).err(),
+        Some(InvalidValue::TooFew { min: 1 })
+    );
+    let names: Vec<(String, String)> = (0..17)
+        .map(|i| (format!("e{i}"), format!("b{i}")))
+        .collect();
+    let borrowed: Vec<(&str, &str)> = names
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_str()))
+        .collect();
+    assert!(environments(borrowed.get(..16).unwrap_or_default()).is_ok());
+    assert_eq!(
+        environments(&borrowed).err(),
+        Some(InvalidValue::TooMany { max: 16 })
+    );
+    let duplicate = environments(&[("production", "main"), ("staging", "main")]).err();
+    assert_eq!(
+        duplicate,
+        Some(InvalidValue::DuplicateBranch {
+            environment: EnvironmentName::new("staging")?,
+            first: EnvironmentName::new("production")?,
+        })
+    );
+    let message = duplicate.map_or_default(|e| e.to_string());
+    assert_eq!(message, "names the same branch as environment `production`");
+    let envs = environments(&[("production", "main"), ("staging", "staging")])?;
+    assert_eq!(
+        envs.branch("staging").map(BranchName::as_str),
+        Some("staging")
+    );
+    assert_eq!(envs.branch("preview"), None);
+    let order: Vec<&str> = envs.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(order, ["production", "staging"]);
+    Ok(())
+}
+
+#[test]
+fn site_configurations_expose_their_values() -> TestResult {
+    let config = site(
+        "Example",
+        Some("About"),
+        "Europe/London",
+        &[("production", "main")],
+    )?;
+    assert_eq!(config.schema(), 1);
+    assert_eq!(config.title().as_str(), "Example");
+    assert_eq!(
+        config.description().map(SiteDescription::as_str),
+        Some("About")
+    );
+    assert_eq!(config.base_address().as_str(), "https://example.com/");
+    assert_eq!(config.time_zone().as_str(), "Europe/London");
+    assert_eq!(
+        config
+            .environments()
+            .branch("production")
+            .map(BranchName::as_str),
+        Some("main")
+    );
+    Ok(())
+}
+
+#[test]
+fn fingerprints_identify_values() -> TestResult {
+    let base = site("Example", None, "UTC", &[("production", "main")])?;
+    assert_eq!(base.fingerprint(), base.clone().fingerprint());
+    let variants = [
+        site("Example!", None, "UTC", &[("production", "main")])?,
+        site("Example", Some("About"), "UTC", &[("production", "main")])?,
+        site("Example", None, "Europe/London", &[("production", "main")])?,
+        site("Example", None, "UTC", &[("production", "trunk")])?,
+        site("Example", None, "UTC", &[("live", "main")])?,
+        site(
+            "Example",
+            None,
+            "UTC",
+            &[("production", "main"), ("staging", "staging")],
+        )?,
+    ];
+    for variant in &variants {
+        assert_ne!(variant.fingerprint(), base.fingerprint(), "{variant:?}");
+    }
+    let text = base.fingerprint().to_string();
+    assert!(text.starts_with("sha256:"), "{text}");
+    assert_eq!(text.len(), 7 + 64);
+    assert!(
+        text.chars()
+            .skip(7)
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    );
+    assert_eq!(base.fingerprint().as_bytes().len(), 32);
+    Ok(())
+}
+
+#[test]
+fn the_fingerprint_of_a_fixed_configuration_never_changes() -> TestResult {
+    // The same on every platform and every build of this release (research R6, SC-004).
+    let fixed = site(
+        "Example",
+        Some("Notes on examples"),
+        "Europe/London",
+        &[("production", "main"), ("staging", "staging")],
+    )?;
+    let fingerprint: Fingerprint = fixed.fingerprint();
+    assert_eq!(fingerprint.to_string(), GOLDEN);
+    Ok(())
+}
+
+/// The fingerprint `the_fingerprint_of_a_fixed_configuration_never_changes` expects.
+pub const GOLDEN: &str = "sha256:07c24820f224e5690e79104f76893c8e7f5a2d40b1a63eb6af9076fcafefd550";
+
+#[test]
+fn site_directories_are_absolute() -> TestResult {
+    assert_eq!(
+        SiteDirectory::new(PathBuf::new()).err(),
+        Some(InvalidValue::Empty)
+    );
+    assert_eq!(
+        SiteDirectory::new(PathBuf::from("relative")).err(),
+        Some(InvalidValue::NotAbsolute)
+    );
+    let directory = SiteDirectory::new(absolute("site"))?;
+    assert_eq!(directory.path(), absolute("site"));
+    assert_eq!(
+        directory.repository(),
+        absolute("site").join(REPOSITORY_DIRECTORY)
+    );
+    assert_eq!(
+        directory.site_configuration(),
+        absolute("site")
+            .join("repository")
+            .join(SITE_CONFIGURATION_FILE)
+    );
+    assert_eq!(SITE_CONFIGURATION_FILE, "site.toml");
+    Ok(())
+}
+
+#[test]
+fn remote_addresses_refuse_credentials_and_unencrypted_protocols() {
+    for value in [
+        "https://git.example.com/site.git",
+        "ssh://git@git.example.com:2222/site.git",
+        "ssh://git.example.com/site.git",
+        "git@git.example.com:site.git",
+        "git.example.com:site.git",
+    ] {
+        assert_eq!(
+            RemoteAddress::parse(value).map(|a| a.as_str().to_owned()),
+            Ok(value.to_owned())
+        );
+    }
+    for value in [
+        "https://token@git.example.com/site.git",
+        "https://user:hunter2@git.example.com/site.git",
+        "ssh://git:hunter2@git.example.com/site.git",
+    ] {
+        let error = RemoteAddress::parse(value).err();
+        assert_eq!(error, Some(InvalidValue::Credentials), "{value}");
+        if let Some(error) = error {
+            assert_not_echoed(&error, "hunter2");
+            assert_not_echoed(&error, "token");
+        }
+    }
+    for value in [
+        "http://git.example.com/site.git",
+        "git://git.example.com/site.git",
+    ] {
+        assert_eq!(
+            RemoteAddress::parse(value).err(),
+            Some(InvalidValue::Insecure),
+            "{value}"
+        );
+    }
+    assert!(matches!(
+        RemoteAddress::parse("ftp://x/y"),
+        Err(InvalidValue::Scheme { .. })
+    ));
+    assert_eq!(RemoteAddress::parse("").err(), Some(InvalidValue::Empty));
+    for value in [
+        "https://",
+        "ssh:///path",
+        "git@:path",
+        "host:",
+        "a b:c",
+        "nocolon",
+    ] {
+        assert!(
+            matches!(
+                RemoteAddress::parse(value),
+                Err(InvalidValue::Malformed { .. })
+            ),
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn repository_sources_are_paths_or_remote_addresses() -> TestResult {
+    let base = absolute("settings");
+    assert_eq!(
+        RepositorySource::parse("../origin", &base)?,
+        RepositorySource::Local(base.join("../origin"))
+    );
+    let elsewhere = absolute("elsewhere");
+    assert_eq!(
+        RepositorySource::parse(&elsewhere.to_string_lossy(), &base)?,
+        RepositorySource::Local(elsewhere)
+    );
+    assert!(matches!(
+        RepositorySource::parse("git@host:site.git", &base)?,
+        RepositorySource::Remote(_)
+    ));
+    assert!(matches!(
+        RepositorySource::parse("https://host/site.git", &base)?,
+        RepositorySource::Remote(_)
+    ));
+    assert_eq!(
+        RepositorySource::parse("http://host/site.git", &base).err(),
+        Some(InvalidValue::Insecure)
+    );
+    assert_eq!(
+        RepositorySource::parse("", &base).err(),
+        Some(InvalidValue::Empty)
+    );
+    assert_eq!(
+        RepositorySource::parse("origin", Path::new("relative")).err(),
+        Some(InvalidValue::NotAbsolute)
+    );
+    Ok(())
+}
+
+#[test]
+fn instance_settings_hold_their_values() -> TestResult {
+    let directory = SiteDirectory::new(absolute("site"))?;
+    let remote = RepositorySource::Remote(RemoteAddress::parse("git@host:site.git")?);
+    let settings = InstanceSettings::new(directory.clone(), Some(remote.clone()));
+    assert_eq!(settings.site_directory(), &directory);
+    assert_eq!(settings.repository(), Some(&remote));
+    assert_eq!(InstanceSettings::new(directory, None).repository(), None);
+    Ok(())
+}
+
+#[test]
+fn messages_name_the_rule() {
+    let cases = [
+        (InvalidValue::Empty, "must not be empty"),
+        (
+            InvalidValue::TooLong { max: 3, found: 4 },
+            "must be at most 3 characters long, but is 4",
+        ),
+        (
+            InvalidValue::ControlCharacter,
+            "must not contain control characters",
+        ),
+        (
+            InvalidValue::SurroundingWhitespace,
+            "must not start or end with whitespace",
+        ),
+        (InvalidValue::NotAbsolute, "must be an absolute path"),
+        (
+            InvalidValue::UnknownTimeZone,
+            "is not a time zone in the IANA database",
+        ),
+        (
+            InvalidValue::TooMany { max: 16 },
+            "must have at most 16 entries",
+        ),
+        (
+            InvalidValue::TooFew { min: 1 },
+            "must have at least 1 entry",
+        ),
+    ];
+    for (error, message) in cases {
+        assert_eq!(error.to_string(), message);
+    }
+    assert!(
+        InvalidValue::Credentials
+            .to_string()
+            .contains("user name or password")
+    );
+    assert!(InvalidValue::Insecure.to_string().contains("unencrypted"));
+}

@@ -1,0 +1,125 @@
+//! The conformance suite of the `ConfigurationFiles` port.
+
+use std::path::Path;
+
+use application::configuration::{
+    ConfigurationFiles, Links, Overrides, Prepared, ReadError, WriteErrorKind, validate_settings,
+    validate_site,
+};
+use domain::configuration::{InstanceSettings, SiteConfiguration};
+
+use super::verdict;
+
+/// Checks through the port only, under `root`, an existing empty directory: reading a missing
+/// file; preparing a new, an empty, and a non-empty directory, and one whose parent is missing;
+/// creating a directory twice; writing `site` and `settings` (into missing parent directories),
+/// reading each back to the same values, and refusing to write either again; and removing a file
+/// and a directory tree. `settings` must name a site directory outside `root`'s `site`
+/// subdirectory, as written files do not depend on it.
+///
+/// # Errors
+///
+/// A message naming each part of the contract that does not hold.
+pub fn check(
+    files: &impl ConfigurationFiles,
+    root: &Path,
+    site: &SiteConfiguration,
+    settings: &InstanceSettings,
+) -> Result<(), String> {
+    let missing = root.join("missing.toml");
+    let directory = root.join("site");
+    let orphan = root.join("absent").join("site");
+    let repository = directory.join("repository");
+    let site_file = repository.join("site.toml");
+    let settings_file = root.join("config").join("nested").join("instance.toml");
+    let kind = |e: application::configuration::WriteError| e.kind;
+
+    let not_found = files.read(&missing, Links::Allowed) == Err(ReadError::NotFound);
+    let absent = !files.exists(&missing);
+    let created = files.prepare_directory(&directory) == Ok(Prepared::Created);
+    let exists = files.exists(&directory);
+    let empty = files.prepare_directory(&directory) == Ok(Prepared::ExistedEmpty);
+    let orphan_refused = files.prepare_directory(&orphan).map_err(kind)
+        == Err(WriteErrorKind::NotADirectory)
+        && !files.exists(&orphan);
+    let made = files.create_directory(&repository) == Ok(());
+    let made_twice =
+        files.create_directory(&repository).map_err(kind) == Err(WriteErrorKind::AlreadyExists);
+    let not_empty =
+        files.prepare_directory(&directory).map_err(kind) == Err(WriteErrorKind::NotEmpty);
+    let site_written = files.write_site_configuration(&site_file, site) == Ok(());
+    let site_read = files
+        .read(&site_file, Links::Refused)
+        .ok()
+        .map(|file| validate_site(&file).ok())
+        == Some(Some(site.clone()));
+    let site_kept = files
+        .write_site_configuration(&site_file, site)
+        .map_err(kind)
+        == Err(WriteErrorKind::AlreadyExists);
+    let settings_written = files.write_settings(&settings_file, settings) == Ok(());
+    let settings_read = files
+        .read(&settings_file, Links::Allowed)
+        .ok()
+        .map(|file| validate_settings(Some(&file), &Overrides::default()).ok())
+        == Some(Some(settings.clone()));
+    let settings_kept = files.write_settings(&settings_file, settings).map_err(kind)
+        == Err(WriteErrorKind::AlreadyExists);
+    let file_removed = files.remove_file(&settings_file) == Ok(()) && !files.exists(&settings_file);
+    let tree_removed = files.remove_directory(&directory) == Ok(())
+        && !files.exists(&directory)
+        && !files.exists(&site_file);
+
+    verdict(
+        "ConfigurationFiles",
+        [
+            (not_found, "reading a missing file must fail with NotFound"),
+            (absent, "a missing file must not exist"),
+            (created, "preparing a missing directory must create it"),
+            (exists, "a prepared directory must exist"),
+            (empty, "preparing an empty directory must accept it"),
+            (
+                orphan_refused,
+                "preparing a directory whose parent is missing must fail with NotADirectory and create nothing",
+            ),
+            (made, "creating a new directory must succeed"),
+            (
+                made_twice,
+                "creating a directory twice must fail with AlreadyExists",
+            ),
+            (
+                not_empty,
+                "preparing a non-empty directory must fail with NotEmpty",
+            ),
+            (
+                site_written,
+                "writing a new site configuration must succeed",
+            ),
+            (
+                site_read,
+                "a written site configuration must read back to the same values",
+            ),
+            (
+                site_kept,
+                "writing over a site configuration must fail with AlreadyExists",
+            ),
+            (
+                settings_written,
+                "writing new settings must create missing parent directories",
+            ),
+            (
+                settings_read,
+                "written settings must read back to the same values",
+            ),
+            (
+                settings_kept,
+                "writing over settings must fail with AlreadyExists",
+            ),
+            (file_removed, "a removed file must no longer exist"),
+            (
+                tree_removed,
+                "a removed directory and its contents must no longer exist",
+            ),
+        ],
+    )
+}

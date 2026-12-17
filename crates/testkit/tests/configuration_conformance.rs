@@ -1,0 +1,328 @@
+//! The `ConfigurationFiles` and `RepositoryInitializer` conformance suites against the fakes, and
+//! against implementations that break a rule, which the suites must reject
+//! (contracts/library-api.md).
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use application::configuration::{
+    ConfigurationFiles, InitializeError, Links, Node, Prepared, ReadError, RepositoryInitializer,
+    SourceFile, WriteError, WriteErrorKind,
+};
+use domain::configuration::{
+    BaseAddress, BranchName, EnvironmentName, Environments, InstanceSettings, InvalidValue,
+    RepositorySource, SiteConfiguration, SiteDescription, SiteDirectory, SiteTitle, TimeZoneName,
+};
+use testkit::conformance::{configuration_files, repository_initializer};
+use testkit::fakes::{FakeConfigurationFiles, FakeRepositoryInitializer, Step};
+
+fn root() -> PathBuf {
+    PathBuf::from("/conformance")
+}
+
+fn site() -> Result<SiteConfiguration, InvalidValue> {
+    Ok(SiteConfiguration::new(
+        SiteTitle::new("Conformance")?,
+        Some(SiteDescription::new("A site\nfor checks")?),
+        BaseAddress::parse("https://example.com/notes")?,
+        TimeZoneName::parse("Europe/London")?,
+        Environments::new(BTreeMap::from([
+            (
+                EnvironmentName::new("production")?,
+                BranchName::new("main")?,
+            ),
+            (
+                EnvironmentName::new("staging")?,
+                BranchName::new("staging")?,
+            ),
+        ]))?,
+    ))
+}
+
+fn settings(repository: Option<RepositorySource>) -> Result<InstanceSettings, InvalidValue> {
+    Ok(InstanceSettings::new(
+        SiteDirectory::new(PathBuf::from("/elsewhere/site"))?,
+        repository,
+    ))
+}
+
+fn remote() -> Result<RepositorySource, InvalidValue> {
+    RepositorySource::parse("https://example.com/site.git", Path::new("/"))
+}
+
+fn fake() -> FakeConfigurationFiles {
+    FakeConfigurationFiles::default().with_directory(&root())
+}
+
+#[test]
+fn the_fake_files_pass() {
+    for repository in [
+        None,
+        Some(remote().unwrap()),
+        Some(RepositorySource::Local("/repo".into())),
+    ] {
+        assert_eq!(
+            configuration_files::check(
+                &fake(),
+                &root(),
+                &site().unwrap(),
+                &settings(repository).unwrap()
+            ),
+            Ok(())
+        );
+    }
+}
+
+#[test]
+fn the_fake_repositories_pass() {
+    let repositories = FakeRepositoryInitializer::default();
+    assert_eq!(
+        repository_initializer::check(&repositories, &root()),
+        Ok(())
+    );
+    assert_eq!(
+        repositories.initialized(),
+        vec![root().join("conformance-repository")]
+    );
+}
+
+#[test]
+fn a_failing_fake_repository_fails_once() {
+    let repositories = FakeRepositoryInitializer::default().failing();
+    let path = root().join("r");
+    assert!(repositories.initialize(&path).is_err());
+    assert_eq!(repositories.initialize(&path), Ok(()));
+}
+
+#[test]
+fn fail_on_makes_one_step_fail_once() {
+    let site_dir = root().join("site");
+    let cases = [
+        (Step::PrepareDirectory, 0),
+        (Step::CreateDirectory, 1),
+        (Step::WriteSiteConfiguration, 2),
+        (Step::WriteSettings, 3),
+    ];
+    for (step, failing) in cases {
+        let files = fake().fail_on(step);
+        let results = [
+            files.prepare_directory(&site_dir).map(|_| ()),
+            files.create_directory(&site_dir.join("repository")),
+            files
+                .write_site_configuration(&site_dir.join("repository/site.toml"), &site().unwrap()),
+            files.write_settings(&root().join("instance.toml"), &settings(None).unwrap()),
+        ];
+        for (index, result) in results.iter().enumerate() {
+            if index == failing {
+                assert!(
+                    matches!(
+                        result,
+                        Err(WriteError {
+                            kind: WriteErrorKind::Io { .. },
+                            ..
+                        })
+                    ),
+                    "{step:?}"
+                );
+            }
+        }
+        let again = match step {
+            Step::PrepareDirectory => files.prepare_directory(&site_dir).map(|_| ()),
+            Step::CreateDirectory => files.create_directory(&site_dir.join("repository")),
+            Step::WriteSiteConfiguration => files
+                .write_site_configuration(&site_dir.join("repository/site.toml"), &site().unwrap()),
+            Step::WriteSettings => {
+                files.write_settings(&root().join("instance.toml"), &settings(None).unwrap())
+            }
+        };
+        assert_eq!(again, Ok(()), "{step:?} fails only once");
+    }
+}
+
+#[test]
+fn the_fake_records_calls_and_paths() {
+    let files = fake();
+    let site_dir = root().join("site");
+    assert_eq!(files.prepare_directory(&site_dir), Ok(Prepared::Created));
+    assert_eq!(files.remove_directory(&site_dir), Ok(()));
+    assert_eq!(
+        files.calls(),
+        vec![
+            format!("prepare_directory {}", site_dir.display()),
+            format!("remove_directory {}", site_dir.display()),
+        ]
+    );
+    assert_eq!(files.paths(), vec![root()]);
+    assert!(files.remove_file(&site_dir).is_err());
+}
+
+#[test]
+fn the_fake_serves_given_files_errors_and_links() {
+    let path = root().join("a.toml");
+    let node = testkit::fakes::site_document(&site().unwrap());
+    let files = fake()
+        .with_file(&path, node.clone())
+        .with_link(&path)
+        .with_read_error(&root().join("b.toml"), ReadError::ByteOrderMark);
+    assert_eq!(
+        files.read(&path, Links::Allowed),
+        Ok(SourceFile {
+            path: path.clone(),
+            root: node
+        })
+    );
+    assert_eq!(files.read(&path, Links::Refused), Err(ReadError::IsLink));
+    assert_eq!(
+        files.read(&root().join("b.toml"), Links::Allowed),
+        Err(ReadError::ByteOrderMark)
+    );
+    assert!(matches!(
+        files.read(&root(), Links::Allowed),
+        Err(ReadError::Unreadable { .. })
+    ));
+    assert_eq!(
+        files
+            .create_directory(&root().join("x/y"))
+            .map_err(|e| e.kind),
+        Err(WriteErrorKind::NotADirectory)
+    );
+    assert_eq!(
+        files
+            .write_site_configuration(&root().join("x/site.toml"), &site().unwrap())
+            .map_err(|e| e.kind),
+        Err(WriteErrorKind::NotADirectory)
+    );
+    assert_eq!(
+        files.prepare_directory(&path).map_err(|e| e.kind),
+        Err(WriteErrorKind::NotADirectory)
+    );
+}
+
+/// Breaks one rule of `ConfigurationFiles`, forwarding everything else to the fake.
+struct Broken {
+    inner: FakeConfigurationFiles,
+    rule: FilesRule,
+    /// What `FilesRule::ForgetValues` reads instead of what was written.
+    other: Node,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum FilesRule {
+    ReplaceFiles,
+    ForgetValues,
+    KeepRemovedFiles,
+}
+
+impl ConfigurationFiles for Broken {
+    fn read(&self, path: &Path, links: Links) -> Result<SourceFile, ReadError> {
+        let file = self.inner.read(path, links)?;
+        if self.rule == FilesRule::ForgetValues {
+            Ok(SourceFile {
+                path: file.path,
+                root: self.other.clone(),
+            })
+        } else {
+            Ok(file)
+        }
+    }
+
+    fn exists(&self, path: &Path) -> bool {
+        self.rule == FilesRule::KeepRemovedFiles || self.inner.exists(path)
+    }
+
+    fn prepare_directory(&self, path: &Path) -> Result<Prepared, WriteError> {
+        self.inner.prepare_directory(path)
+    }
+
+    fn create_directory(&self, path: &Path) -> Result<(), WriteError> {
+        self.inner.create_directory(path)
+    }
+
+    fn write_site_configuration(
+        &self,
+        path: &Path,
+        site: &SiteConfiguration,
+    ) -> Result<(), WriteError> {
+        if self.rule == FilesRule::ReplaceFiles {
+            let _ = self.inner.remove_file(path);
+        }
+        self.inner.write_site_configuration(path, site)
+    }
+
+    fn write_settings(&self, path: &Path, settings: &InstanceSettings) -> Result<(), WriteError> {
+        self.inner.write_settings(path, settings)
+    }
+
+    fn remove_file(&self, path: &Path) -> Result<(), WriteError> {
+        self.inner.remove_file(path)
+    }
+
+    fn remove_directory(&self, path: &Path) -> Result<(), WriteError> {
+        self.inner.remove_directory(path)
+    }
+}
+
+#[test]
+fn the_files_suite_rejects_each_broken_rule() {
+    let cases = [
+        (FilesRule::ReplaceFiles, "writing over a site configuration"),
+        (FilesRule::ForgetValues, "must read back to the same values"),
+        (FilesRule::KeepRemovedFiles, "a missing file must not exist"),
+    ];
+    for (rule, message) in cases {
+        let other = SiteConfiguration::new(
+            SiteTitle::new("Other").unwrap(),
+            None,
+            BaseAddress::parse("https://other.example/").unwrap(),
+            TimeZoneName::utc(),
+            site().unwrap().environments().clone(),
+        );
+        let broken = Broken {
+            inner: fake(),
+            rule,
+            other: testkit::fakes::site_document(&other),
+        };
+        let result = configuration_files::check(
+            &broken,
+            &root(),
+            &site().unwrap(),
+            &settings(None).unwrap(),
+        );
+        let error = result.expect_err("the suite must reject a broken rule");
+        assert!(error.contains("ConfigurationFiles"), "{rule:?}: {error}");
+        assert!(error.contains(message), "{rule:?}: {error}");
+    }
+}
+
+/// Creates a repository at any path, any number of times.
+struct Permissive;
+
+impl RepositoryInitializer for Permissive {
+    fn initialize(&self, _: &Path) -> Result<(), InitializeError> {
+        Ok(())
+    }
+}
+
+/// Never creates a repository, and names the wrong path.
+struct Refusing;
+
+impl RepositoryInitializer for Refusing {
+    fn initialize(&self, _: &Path) -> Result<(), InitializeError> {
+        Err(InitializeError {
+            path: PathBuf::from("/wrong"),
+            reason: "refused".to_owned(),
+        })
+    }
+}
+
+#[test]
+fn the_repositories_suite_rejects_broken_implementations() {
+    let permissive = repository_initializer::check(&Permissive, &root()).unwrap_err();
+    assert!(permissive.contains("where one exists"), "{permissive}");
+    let refusing = repository_initializer::check(&Refusing, &root()).unwrap_err();
+    assert!(
+        refusing.contains("at a new path must succeed"),
+        "{refusing}"
+    );
+    assert!(refusing.contains("naming the path"), "{refusing}");
+}

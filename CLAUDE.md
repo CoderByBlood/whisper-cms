@@ -16,7 +16,9 @@ This repository uses spec-driven development with GitHub Spec Kit.
 - Keep the feature's status line in `docs/features.md` current: set it to
   `In progress — specs/0NN-short-name/` when the spec is created, and to
   `Implemented — specs/0NN-short-name/` only when every task is done and every applicable merge
-  gate passes, in the feature's own pull request. Never mark a feature Implemented otherwise.
+  gate passes locally, in the feature's own pull request, before it is pushed. Never mark a feature
+  Implemented otherwise. The required CI checks then confirm the gates on every platform: never
+  merge a pull request, even with an administrator bypass, until they pass on its latest commit.
 - Each feature's `specs/0NN-short-name/progress.md` records the SDD steps finished and the user's
   approvals; check a step only when it is complete, and an approval only when the user gave it.
 - Do not create specs unless asked.

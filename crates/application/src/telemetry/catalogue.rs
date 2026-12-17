@@ -13,8 +13,19 @@ pub const COMMAND_DURATION: Histogram = Histogram::new(
     &["command", "outcome"],
 );
 
+/// Time to load and validate configuration; `outcome` is `valid` or `invalid`.
+pub const CONFIGURATION_LOAD_DURATION: Histogram = Histogram::new(
+    "whisper.configuration.load.duration",
+    Unit::Seconds,
+    "Time to load and validate configuration.",
+    &["outcome"],
+);
+
 /// Every metric. A metric not listed here is not exported.
-pub const CATALOGUE: &[Metric] = &[COMMAND_DURATION.metric()];
+pub const CATALOGUE: &[Metric] = &[
+    COMMAND_DURATION.metric(),
+    CONFIGURATION_LOAD_DURATION.metric(),
+];
 
 /// Name endings that repeat the unit, which the unit field already gives.
 const UNIT_SUFFIXES: [&str; 3] = ["_seconds", "_bytes", "_total"];

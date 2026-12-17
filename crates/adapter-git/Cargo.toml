@@ -1,0 +1,20 @@
+[package]
+name = "adapter-git"
+description = "WhisperCMS Git adapter: site repositories"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+application = { path = "../application" }
+gix.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+testkit = { path = "../testkit" }
+
+[lints]
+workspace = true

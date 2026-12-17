@@ -1,0 +1,438 @@
+//! The site configuration and its values (data-model.md "Site configuration").
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use super::{InvalidValue, SETTINGS_SCHEMA, SITE_SCHEMA};
+
+/// A schema version this release reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SchemaVersion(u32);
+
+impl SchemaVersion {
+    /// Checks a site configuration's `schema` value.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::Unsupported`] for any value other than [`SITE_SCHEMA`].
+    pub fn site(found: i64) -> Result<Self, InvalidValue> {
+        Self::check(found, SITE_SCHEMA)
+    }
+
+    /// Checks a local settings file's `schema` value.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::Unsupported`] for any value other than [`SETTINGS_SCHEMA`].
+    pub fn settings(found: i64) -> Result<Self, InvalidValue> {
+        Self::check(found, SETTINGS_SCHEMA)
+    }
+
+    fn check(found: i64, newest: u32) -> Result<Self, InvalidValue> {
+        if found == i64::from(newest) {
+            Ok(Self(newest))
+        } else {
+            Err(InvalidValue::Unsupported { found, newest })
+        }
+    }
+
+    /// The version number.
+    #[must_use]
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+/// Checks the rules shared by free text: not empty, at most `max` characters, no control
+/// characters (other than line feeds when `line_feeds` is set), and no surrounding whitespace.
+fn text(value: String, max: usize, line_feeds: bool) -> Result<String, InvalidValue> {
+    let length = value.chars().count();
+    let first_last = [value.chars().next(), value.chars().next_back()];
+    if length == 0 {
+        Err(InvalidValue::Empty)
+    } else if length > max {
+        Err(InvalidValue::TooLong { max, found: length })
+    } else if value
+        .chars()
+        .any(|c| c.is_control() && !(line_feeds && c == '\n'))
+    {
+        Err(InvalidValue::ControlCharacter)
+    } else if first_last.into_iter().flatten().any(char::is_whitespace) {
+        Err(InvalidValue::SurroundingWhitespace)
+    } else {
+        Ok(value)
+    }
+}
+
+/// The site's title: 1–200 characters, no control characters, no surrounding whitespace.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SiteTitle(String);
+
+impl Default for SiteTitle {
+    /// `My site`, the title of a new site whose directory name gives none.
+    fn default() -> Self {
+        Self("My site".to_owned())
+    }
+}
+
+impl SiteTitle {
+    /// The most characters a title may have.
+    pub const MAX: usize = 200;
+
+    /// Checks a title.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::Empty`], [`InvalidValue::TooLong`], [`InvalidValue::ControlCharacter`], or
+    /// [`InvalidValue::SurroundingWhitespace`].
+    pub fn new(value: impl Into<String>) -> Result<Self, InvalidValue> {
+        text(value.into(), Self::MAX, false).map(Self)
+    }
+
+    /// The title.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The site's description: 1–1,000 characters, line feeds allowed, no other control characters,
+/// no surrounding whitespace.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SiteDescription(String);
+
+impl SiteDescription {
+    /// The most characters a description may have.
+    pub const MAX: usize = 1000;
+
+    /// Checks a description.
+    ///
+    /// # Errors
+    ///
+    /// As [`SiteTitle::new`], with line feeds allowed.
+    pub fn new(value: impl Into<String>) -> Result<Self, InvalidValue> {
+        text(value.into(), Self::MAX, true).map(Self)
+    }
+
+    /// The description.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The site's public base address: an absolute `http` or `https` address with a host and no user
+/// name, password, query, or fragment, stored with a trailing `/` on its path.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BaseAddress(url::Url);
+
+impl BaseAddress {
+    /// Checks and normalizes a base address: `https://Example.com` becomes
+    /// `https://example.com/`.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::Malformed`] when it is not an absolute address or has a query or fragment,
+    /// [`InvalidValue::Scheme`] for a scheme other than `http` and `https`, and
+    /// [`InvalidValue::Credentials`] when it has a user name or password.
+    pub fn parse(value: &str) -> Result<Self, InvalidValue> {
+        let mut address = url::Url::parse(value).map_err(|_| InvalidValue::Malformed {
+            reason: "must be an absolute address such as `https://example.com/`",
+        })?;
+        if !matches!(address.scheme(), "http" | "https") {
+            Err(InvalidValue::Scheme {
+                allowed: &["http", "https"],
+            })
+        } else if !address.username().is_empty() || address.password().is_some() {
+            Err(InvalidValue::Credentials)
+        } else if address.query().is_some() || address.fragment().is_some() {
+            Err(InvalidValue::Malformed {
+                reason: "must not have a query (`?`) or fragment (`#`)",
+            })
+        } else {
+            if !address.path().ends_with('/') {
+                let path = format!("{}/", address.path());
+                address.set_path(&path);
+            }
+            Ok(Self(address))
+        }
+    }
+
+    /// The address, as text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+/// An IANA time-zone name known to the bundled database, stored as the database's own spelling.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TimeZoneName(String);
+
+impl TimeZoneName {
+    /// Checks a time-zone name against the bundled database, which gives the same answer on every
+    /// machine (research R4).
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::UnknownTimeZone`] when the database does not know it.
+    pub fn parse(value: &str) -> Result<Self, InvalidValue> {
+        jiff::tz::db()
+            .get(value)
+            .ok()
+            .and_then(|zone| zone.iana_name().map(str::to_owned))
+            .map(Self)
+            .ok_or(InvalidValue::UnknownTimeZone)
+    }
+
+    /// Coordinated Universal Time, the default.
+    #[must_use]
+    pub fn utc() -> Self {
+        Self("UTC".to_owned())
+    }
+
+    /// The name.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Every time-zone name in the bundled database, for suggestions.
+#[must_use]
+pub fn time_zone_names() -> Vec<String> {
+    jiff::tz::db()
+        .available()
+        .map(|name| name.as_str().to_owned())
+        .collect()
+}
+
+/// The name of an environment, such as `production`: 1–32 characters, a lowercase ASCII letter
+/// first, then lowercase letters, digits, or `-`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct EnvironmentName(String);
+
+impl EnvironmentName {
+    /// The most characters a name may have.
+    pub const MAX: usize = 32;
+
+    /// Checks an environment name.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::Empty`], [`InvalidValue::TooLong`], or [`InvalidValue::Malformed`].
+    pub fn new(value: impl Into<String>) -> Result<Self, InvalidValue> {
+        Self::checked(value.into())
+    }
+
+    /// The checks of [`EnvironmentName::new`], kept out of the generic function.
+    fn checked(value: String) -> Result<Self, InvalidValue> {
+        let length = value.chars().count();
+        let well_formed = value.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+            && value
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        if length == 0 {
+            Err(InvalidValue::Empty)
+        } else if length > Self::MAX {
+            Err(InvalidValue::TooLong {
+                max: Self::MAX,
+                found: length,
+            })
+        } else if well_formed {
+            Ok(Self(value))
+        } else {
+            Err(InvalidValue::Malformed {
+                reason: "must start with a lowercase letter and contain only lowercase letters, \
+                         digits, and `-`",
+            })
+        }
+    }
+
+    /// The name.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for EnvironmentName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// A Git branch name: a subset of what `git check-ref-format --branch` accepts.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BranchName(String);
+
+impl BranchName {
+    /// The most characters a branch name may have.
+    pub const MAX: usize = 100;
+
+    /// Checks a branch name (data-model.md `BranchName`).
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::Empty`], [`InvalidValue::TooLong`], or [`InvalidValue::Malformed`].
+    pub fn new(value: impl Into<String>) -> Result<Self, InvalidValue> {
+        Self::checked(value.into())
+    }
+
+    /// The checks of [`BranchName::new`], kept out of the generic function.
+    fn checked(value: String) -> Result<Self, InvalidValue> {
+        let length = value.chars().count();
+        if length == 0 {
+            Err(InvalidValue::Empty)
+        } else if length > Self::MAX {
+            Err(InvalidValue::TooLong {
+                max: Self::MAX,
+                found: length,
+            })
+        } else if branch_is_well_formed(&value) {
+            Ok(Self(value))
+        } else {
+            Err(InvalidValue::Malformed {
+                reason: "must be a branch name of ASCII letters, digits, `-`, `_`, `.`, and `/`, \
+                         not starting with `-`, `.`, or `/`, not ending with `/`, `.`, or \
+                         `.lock`, without `..`, `//`, or `/.`, and not `HEAD`",
+            })
+        }
+    }
+
+    /// The name.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The branch-name rules other than length.
+#[expect(
+    clippy::case_sensitive_file_extension_comparisons,
+    reason = "Git refuses only the lowercase `.lock` suffix; this is not a file extension check"
+)]
+fn branch_is_well_formed(value: &str) -> bool {
+    value
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
+        && !value.starts_with(['-', '.', '/'])
+        && !value.ends_with(['/', '.'])
+        && !value.ends_with(".lock")
+        && !["..", "//", "/."].iter().any(|part| value.contains(part))
+        && value != "HEAD"
+}
+
+/// The environments of a site and the branch that holds each: 1–16 entries, no branch named
+/// twice.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Environments(BTreeMap<EnvironmentName, BranchName>);
+
+impl Environments {
+    /// The most environments a site may have.
+    pub const MAX: usize = 16;
+
+    /// Checks a set of environments.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::TooFew`], [`InvalidValue::TooMany`], or [`InvalidValue::DuplicateBranch`]
+    /// naming the later environment, in name order, that repeats a branch.
+    pub fn new(entries: BTreeMap<EnvironmentName, BranchName>) -> Result<Self, InvalidValue> {
+        if entries.is_empty() {
+            return Err(InvalidValue::TooFew { min: 1 });
+        }
+        if entries.len() > Self::MAX {
+            return Err(InvalidValue::TooMany { max: Self::MAX });
+        }
+        let mut seen: BTreeMap<&BranchName, &EnvironmentName> = BTreeMap::new();
+        let duplicate = entries.iter().find_map(|(name, branch)| {
+            seen.insert(branch, name)
+                .map(|first| (name.clone(), first.clone()))
+        });
+        match duplicate {
+            Some((environment, first)) => Err(InvalidValue::DuplicateBranch { environment, first }),
+            None => Ok(Self(entries)),
+        }
+    }
+
+    /// The environments and their branches, in name order.
+    pub fn iter(&self) -> impl Iterator<Item = (&EnvironmentName, &BranchName)> {
+        self.0.iter()
+    }
+
+    /// The branch of `environment`, if the site has it.
+    #[must_use]
+    pub fn branch(&self, environment: &str) -> Option<&BranchName> {
+        self.0
+            .iter()
+            .find(|(name, _)| name.as_str() == environment)
+            .map(|(_, branch)| branch)
+    }
+}
+
+/// A site's shared, versioned configuration (data-model.md "Site configuration").
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SiteConfiguration {
+    title: SiteTitle,
+    description: Option<SiteDescription>,
+    base_address: BaseAddress,
+    time_zone: TimeZoneName,
+    environments: Environments,
+}
+
+impl SiteConfiguration {
+    /// A site configuration of the current schema, [`SITE_SCHEMA`].
+    #[must_use]
+    pub const fn new(
+        title: SiteTitle,
+        description: Option<SiteDescription>,
+        base_address: BaseAddress,
+        time_zone: TimeZoneName,
+        environments: Environments,
+    ) -> Self {
+        Self {
+            title,
+            description,
+            base_address,
+            time_zone,
+            environments,
+        }
+    }
+
+    /// The schema version, always [`SITE_SCHEMA`].
+    #[must_use]
+    pub const fn schema(&self) -> u32 {
+        SITE_SCHEMA
+    }
+
+    /// The site's title.
+    #[must_use]
+    pub const fn title(&self) -> &SiteTitle {
+        &self.title
+    }
+
+    /// The site's description, if any.
+    #[must_use]
+    pub const fn description(&self) -> Option<&SiteDescription> {
+        self.description.as_ref()
+    }
+
+    /// The site's public base address.
+    #[must_use]
+    pub const fn base_address(&self) -> &BaseAddress {
+        &self.base_address
+    }
+
+    /// The site's time zone.
+    #[must_use]
+    pub const fn time_zone(&self) -> &TimeZoneName {
+        &self.time_zone
+    }
+
+    /// The site's environments.
+    #[must_use]
+    pub const fn environments(&self) -> &Environments {
+        &self.environments
+    }
+}

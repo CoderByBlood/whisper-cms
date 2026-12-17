@@ -1,0 +1,25 @@
+//! Site configuration and local instance settings: their schemas, validation, and the use cases
+//! that load them and create new sites (Principles X and XI; specs/004-site-configuration).
+//!
+//! Files reach this module as format-neutral [`SourceFile`]s through the [`ConfigurationFiles`]
+//! port, so the file format stays in its adapter (research R1). Problems never contain setting
+//! values (research R2).
+
+mod document;
+mod init;
+mod load;
+mod ports;
+mod problem;
+mod schema;
+mod validate;
+
+pub use document::{Key, Node, Position, SourceFile, Value};
+pub use init::{CreatedSite, InitError, NewSite, init, starter_title};
+pub use load::{LoadedConfiguration, Origin, Overrides, SettingsLocation, load, load_site};
+pub use ports::{
+    ConfigurationFiles, InitializeError, Links, Prepared, ReadError, RepositoryInitializer,
+    WriteError, WriteErrorKind,
+};
+pub use problem::{COMMAND_LINE, Invalid, MAX_PROBLEMS_PER_FILE, Problem, ProblemCode, Problems};
+pub use schema::{Field, FieldKind, SETTINGS_SCHEMA, SITE_SCHEMA};
+pub use validate::{validate_settings, validate_site};

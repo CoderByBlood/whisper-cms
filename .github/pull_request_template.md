@@ -10,7 +10,9 @@ changes and chores.
 ## Merge gates
 
 See *Merge gates* in `.specify/memory/constitution.md`. Gates for components that don't exist yet
-are marked not applicable in the plan's constitution check.
+are marked not applicable in the plan's constitution check. Tick each gate once it passes locally
+(`cargo xtask check`); the required CI checks confirm them on every platform, and the pull request
+merges only when they pass, even with an administrator bypass.
 
 - [ ] Complies with the constitution: no Safety trade-offs, and the plan's constitution check passes
 - [ ] All tasks in `tasks.md` are complete

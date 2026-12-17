@@ -3,8 +3,11 @@
 //! docs/observability.md).
 
 mod cli;
+mod init;
+mod instance;
 mod report;
 mod self_test;
+mod validate;
 
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
@@ -66,7 +69,7 @@ fn run(cli: Cli) -> ExitStatus {
     // Installed once, before any work, and never replaced (research R2).
     let _ = tracing::dispatcher::set_global_default(telemetry.dispatch().clone());
     let started = Instant::now();
-    let status = execute(&cli.command);
+    let status = execute(&cli.command, telemetry.metrics());
     record_duration(telemetry.metrics(), &cli.command, status, started);
     // A failed or late flush is reported as a warning and never changes the status (FR-015).
     let _ = telemetry.shutdown(FLUSH_DEADLINE);
@@ -95,9 +98,11 @@ impl From<EndpointError> for EndpointRefused {
 }
 
 /// Runs `command` in a `whisper.command` span and reports its outcome.
-fn execute(command: &Command) -> ExitStatus {
+fn execute(command: &Command, metrics: &OtelMetrics) -> ExitStatus {
     let _span = tracing::info_span!("whisper.command", command = command.name()).entered();
     match command {
+        Command::Validate(args) => validate::run(args, metrics),
+        Command::Init(args) => init::run(args),
         Command::SelfTest(args) => match self_test::run(args) {
             Ok(()) => {
                 let _ = writeln!(io::stdout(), "self-test passed");
