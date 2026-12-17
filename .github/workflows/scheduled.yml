@@ -1,0 +1,84 @@
+# Scheduled jobs against `main`: a daily dependency audit and weekly mutation testing. Each keeps
+# one tracking issue, identified by its label (specs/002-ci-pipeline/research.md R7). They run only
+# in this repository, never on forks, and can be started by hand.
+name: Scheduled
+
+on:
+  schedule:
+    - cron: "0 6 * * *" # audit, daily
+    - cron: "0 7 * * 1" # mutants, Mondays
+  workflow_dispatch:
+    inputs:
+      job:
+        description: Which job to run
+        type: choice
+        options: [both, audit, mutants]
+        default: both
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  audit:
+    if: >-
+      github.repository == 'CoderByBlood/whisper-cms' &&
+      (github.event.schedule == '0 6 * * *' ||
+       (github.event_name == 'workflow_dispatch' && inputs.job != 'mutants'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-deny@0.22.3,cargo-audit@0.23.0
+      - name: cargo xtask scheduled audit
+        run: >-
+          cargo xtask scheduled audit
+          --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+
+  mutants:
+    if: >-
+      github.repository == 'CoderByBlood/whisper-cms' &&
+      (github.event.schedule == '0 7 * * 1' ||
+       (github.event_name == 'workflow_dispatch' && inputs.job != 'audit'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-mutants@27.1.0
+      - name: cargo xtask scheduled mutants
+        run: >-
+          cargo xtask scheduled mutants
+          --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutants.out
+          path: mutants.out
+          if-no-files-found: ignore
+          retention-days: 30

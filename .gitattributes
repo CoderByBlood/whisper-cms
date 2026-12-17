@@ -1,0 +1,3 @@
+# Check out text files with LF endings on every platform, so formatting, fixtures, and tests
+# behave the same on Windows as on macOS and Linux (feature 02).
+* text=auto eol=lf

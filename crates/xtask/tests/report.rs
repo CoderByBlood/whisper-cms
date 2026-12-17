@@ -56,6 +56,7 @@ fn every_guardrail_has_its_command_line_name_in_run_order() {
             "tests",
             "doctests",
             "coverage",
+            "mobile",
             "dependency-graph",
             "allowlist",
             "source-rules",

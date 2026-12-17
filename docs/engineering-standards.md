@@ -11,25 +11,41 @@ same rule is fine, dropping the check is not. Decisions recorded here are explai
 ## Toolchain (AD-034)
 
 - `rust-toolchain.toml` pins one specific stable Rust release, currently 1.100.1, with the
-  `rustfmt`, `clippy`, and `llvm-tools-preview` components. The host's own target is always
-  installed; the CI pipeline (feature 02) adds the other desktop and the mobile targets to the pin.
+  `rustfmt`, `clippy`, and `llvm-tools-preview` components, and the mobile targets the
+  admin-client crates must build for: `aarch64-linux-android`, `x86_64-linux-android`,
+  `aarch64-apple-ios`, `aarch64-apple-ios-sim`, and `x86_64-apple-ios` (iPadOS uses the iOS
+  targets). rustup installs them automatically with the toolchain.
 - Edition 2024. The minimum supported Rust version (`rust-version` in the workspace manifest)
   equals the pinned release.
 - The pin changes only in its own pull request, which passes every merge gate on the new release.
-- A pinned nightly is used only for tools that need it (Miri, and coverage features that require
-  nightly). The product is never built with nightly.
+- A pinned nightly is used only for tools that need it: Miri runs on the dated nightly named by
+  `miri-toolchain` in `[workspace.metadata.xtask]` of the root `Cargo.toml`, currently
+  `nightly-2026-12-14`. The product is never built with nightly. Install it, only when
+  `allowlist.toml` has an `[[unsafe]]` entry, with
+  `rustup toolchain install nightly-2026-12-14 --component miri`.
 - Guardrail tools and their minimum versions, which `cargo xtask check` verifies before running
   them: `cargo-llvm-cov` 0.9, `cargo-deny` 0.22, and `cargo-audit` 0.23. Install them with
-  `cargo install --locked cargo-llvm-cov cargo-deny cargo-audit`.
+  `cargo install --locked cargo-llvm-cov cargo-deny cargo-audit`. CI installs exact versions:
+  `cargo-llvm-cov` 0.9.4, `cargo-deny` 0.22.3, `cargo-audit` 0.23.0, and, for the weekly
+  mutation run, `cargo-mutants` 27.1.0.
 
 ## Local check
 
 `cargo xtask check` runs every guardrail below and reports each as `PASS`, `FAIL`, or `N/A`:
-`toolchain`, `fmt`, `clippy`, `tests`, `doctests`, `coverage`, `dependency-graph`, `allowlist`,
-`source-rules`, `deny`, `audit`, and `miri`. It runs all of them even when one fails, and exits
-with status 1 if any failed. `--only <guardrail>...` runs a subset. CI calls the same command, so
-local and CI results agree. The `xtask` crate implements it
-(`specs/001-workspace-guardrails/contracts/`).
+`toolchain`, `fmt`, `clippy`, `tests`, `doctests`, `coverage`, `mobile`, `dependency-graph`,
+`allowlist`, `source-rules`, `deny`, `audit`, and `miri`. It runs all of them even when one fails,
+and exits with status 1 if any failed. `--only <guardrail>...` runs a subset. CI calls the same
+command, so local and CI results agree. The `xtask` crate implements it
+(`specs/001-workspace-guardrails/contracts/`, `specs/002-ci-pipeline/contracts/`).
+
+- `mobile` builds the library of each crate in `admin-client-crates` (`[workspace.metadata.xtask]`
+  in the root `Cargo.toml`, currently `domain` and `application`) for every target pinned in
+  `rust-toolchain.toml`. Libraries are not linked, so no Android or Apple SDK is needed and it
+  runs on every desktop platform.
+- `miri` runs the tests of each crate with an `[[unsafe]]` allowlist entry under Miri on the
+  pinned nightly; it is not applicable while there are none.
+- `source-rules` also requires every `uses:` in `.github/workflows/*.yml` and
+  `.github/actions/**/action.yml` to name a full 40-character commit (`pinned-action`).
 
 ## Workspace layout (AD-035)
 
@@ -134,21 +150,42 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
 | Coverage | `cargo-llvm-cov`: lines, regions, and functions at 100 %, merged across the platform matrix | XVII |
 | No coverage exclusions | `cargo xtask check` (`source-rules`): exclusion attributes and `ignore-filename-regex` | XVII.3 |
 | Mutation testing | `cargo-mutants`, weekly on `main`; surviving mutants are filed as defects | XVII |
-| Undefined behavior | Miri on allowlisted `unsafe` crates; `cargo xtask check` (`miri`) fails while an `[[unsafe]]` entry exists without a Miri run | XIV.5 |
+| Undefined behavior | Miri on allowlisted `unsafe` crates, through `cargo xtask check` (`miri`) | XIV.5 |
 | No target-specific `cfg` in the core | `cargo xtask check` (`source-rules`), parsing `domain` and `application` | XVIII.3 |
 
-## Continuous integration (AD-039)
+## Continuous integration (AD-039, AD-042)
 
 CI runs on GitHub Actions. Every merge gate in the constitution is a required status check on
-`main`, which accepts changes only through pull requests.
+`main`, which accepts changes only through pull requests. The workflows only call `cargo xtask`
+commands, so a failing check is reproduced locally with the same command.
 
-| Platform | Runner | What runs |
-| -------- | ------ | --------- |
-| Linux | `ubuntu-latest` | Build, test, coverage; formatting, lints, dependency policy, allowlists, Miri |
-| macOS | `macos-latest` | Build, test, coverage |
-| Windows | `windows-latest` | Build, test, coverage |
-| Android | `ubuntu-latest` | Build crates used by admin clients; tests on an emulator from feature 41 |
-| iOS, iPadOS | `macos-latest` | Build crates used by admin clients; tests on simulators from feature 41 |
+| Check | Runner | What runs |
+| ----- | ------ | --------- |
+| `check (linux)` | `ubuntu-latest` | `cargo xtask check`: every guardrail, including the mobile builds and Miri |
+| `check (macos)` | `macos-latest` | the same |
+| `check (windows)` | `windows-latest` | the same |
+| `coverage` | `ubuntu-latest` | `cargo xtask coverage merge` of the three platforms' exports; fails if any `check` failed |
 
-Coverage reports from every platform are merged before the 100 % threshold is checked. Scheduled
-jobs run mutation testing and a dependency audit against `main`.
+- Each `check` job exports its coverage by source region (`cargo xtask coverage export`); the
+  `coverage` job merges them and requires 100 % of lines, regions, and functions. A region counts as
+  covered when any platform ran it (AD-042).
+- Android and iOS/iPadOS: the `mobile` guardrail builds the admin-client crates for their targets on
+  every runner; tests on an emulator or simulator start with feature 41.
+- Jobs get `contents: read` only, use no secrets, and check out without persisting credentials.
+  Third-party actions are pinned to commits, which `source-rules` enforces. The build cache is
+  written only from `main`. A newer push to a pull request cancels the older run.
+- The required checks are listed in `.github/required-checks.toml`. A maintainer with
+  administrator rights applies them to the "protect main" ruleset with
+  `cargo xtask required-checks apply` (preview with `--dry-run`, compare with `show`).
+
+Scheduled jobs (`.github/workflows/scheduled.yml`) run against `main` in this repository only, and
+can be started by hand from the Actions tab or locally with `cargo xtask scheduled <job> --dry-run`:
+
+| Job | When | What runs |
+| --- | ---- | --------- |
+| `audit` | daily, 06:00 UTC | the `deny` and `audit` guardrails |
+| `mutants` | Mondays, 07:00 UTC | `cargo mutants --workspace`; each surviving or timed-out mutant is a finding |
+
+Each job keeps one tracking issue, labelled `scheduled-audit` or `scheduled-mutants`: it opens the
+issue on the first finding, updates it while findings remain, and closes it when a run finds
+nothing. These jobs alone get `issues: write`.

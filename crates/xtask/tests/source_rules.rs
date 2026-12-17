@@ -258,3 +258,96 @@ fn the_guardrail_fails_when_the_workspace_cannot_be_read() -> Result<(), String>
     }
     Ok(())
 }
+
+const SHA: &str = "3d3c42e5aac5ba805825da76410c181273ba90b1";
+
+fn workflow_findings(path: &str, text: &str) -> Vec<(String, String)> {
+    source_rule_findings(&[], &[ConfigFile::new(path, text)])
+        .into_iter()
+        .map(|f| (f.rule, f.location))
+        .collect()
+}
+
+#[test]
+fn actions_pinned_to_a_commit_local_actions_and_docker_images_pass() {
+    let text = format!(
+        "jobs:\n  a:\n    steps:\n      - uses: actions/checkout@{SHA} # v7.0.1\n      \
+         - name: x\n        uses: \"owner/repo/sub@{SHA}\"\n      - uses: ./.github/actions/local\n      \
+         - uses: docker://alpine:3\n      - run: echo uses: nothing@v1\n"
+    );
+    assert_eq!(
+        workflow_findings(".github/workflows/ci.yml", &text),
+        Vec::new()
+    );
+}
+
+#[test]
+fn unpinned_actions_are_findings_with_file_and_line() {
+    let short = &SHA[1..];
+    let text = format!(
+        "steps:\n  - uses: actions/checkout@v7\n  - uses: actions/cache@main\n  \
+         - uses: actions/setup@{short}\n  - uses: owner/no-ref\n  - uses: 'a/b@{SHA}'\n"
+    );
+    assert_eq!(
+        workflow_findings(".github/workflows/ci.yml", &text),
+        vec![
+            finding("pinned-action", ".github/workflows/ci.yml:2"),
+            finding("pinned-action", ".github/workflows/ci.yml:3"),
+            finding("pinned-action", ".github/workflows/ci.yml:4"),
+            finding("pinned-action", ".github/workflows/ci.yml:5"),
+        ]
+    );
+}
+
+#[test]
+fn only_workflows_and_actions_are_checked_for_pins() {
+    let text = "steps:\n  - uses: actions/checkout@v7\n";
+    for path in [
+        ".github/workflows/ci.yaml",
+        ".github/actions/setup/action.yml",
+        ".github/actions/a/b/action.yaml",
+    ] {
+        assert_eq!(workflow_findings(path, text).len(), 1, "{path}");
+    }
+    for path in [
+        ".github/dependabot.yml",
+        ".github/workflows/nested/ci.yml",
+        ".github/workflows/README.md",
+        ".github/actions/setup/other.yml",
+        ".github/actions/setup/action.txt",
+        "Cargo.toml",
+    ] {
+        assert_eq!(workflow_findings(path, text), Vec::new(), "{path}");
+    }
+}
+
+#[test]
+fn the_guardrail_reads_workflows_and_actions() -> Result<(), String> {
+    let root = temp_workspace(
+        "source-rules-workflows",
+        &[
+            ("crates/x/src/lib.rs", b"//! x\n"),
+            (".github/workflows/ci.yml", b"steps:\n  - uses: a/b@v1\n"),
+            (
+                ".github/actions/setup/action.yml",
+                b"runs:\n  steps:\n    - uses: c/d@main\n",
+            ),
+            (".github/pull_request_template.md", b"uses: e/f@v1\n"),
+        ],
+    )?;
+    let text = match guardrail(&root) {
+        Outcome::Failed(findings) => findings
+            .iter()
+            .map(|f| f.location.clone())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        other => format!("not a failure: {other:?}"),
+    };
+    assert!(text.contains(".github/workflows/ci.yml:2"), "{text}");
+    assert!(
+        text.contains(".github/actions/setup/action.yml:3"),
+        "{text}"
+    );
+    assert!(!text.contains("pull_request_template"), "{text}");
+    Ok(())
+}

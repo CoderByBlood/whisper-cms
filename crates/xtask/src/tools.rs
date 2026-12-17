@@ -299,7 +299,7 @@ fn run_tool<R: ToolRunner>(root: &Path, runner: &R, name: GuardrailName, args: &
     }
 }
 
-fn failure_message(output: &ToolOutput) -> String {
+pub(crate) fn failure_message(output: &ToolOutput) -> String {
     let text = output.combined();
     if text.is_empty() {
         format!("exited with status {} and printed nothing", output.status)

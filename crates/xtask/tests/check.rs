@@ -445,19 +445,6 @@ fn miri_is_not_applicable_without_unsafe_entries() -> Result<(), String> {
 }
 
 #[test]
-fn miri_fails_once_an_unsafe_entry_exists_until_a_miri_run_is_implemented() -> Result<(), String> {
-    let allowlist = b"[[unsafe]]\ncrate = \"adapter-x\"\nmodule = \"ffi\"\nreason = \"FFI\"\nplan = \"plan.md\"\n";
-    let root = temp_workspace(
-        "miri-entry",
-        &[("allowlist.toml", allowlist), ("plan.md", b"# plan\n")],
-    )?;
-    let report = check(&root, &[GuardrailName::Miri], &FakeRunner(healthy));
-    let miri = messages(outcome_of(&report, GuardrailName::Miri));
-    assert!(miri.contains("not implemented"), "{miri}");
-    Ok(())
-}
-
-#[test]
 fn miri_fails_when_the_allowlist_cannot_be_read() {
     let report = check(
         &fixture("minimal"),

@@ -46,7 +46,7 @@ impl SourceFile {
 }
 
 /// A configuration file that may hold coverage settings: a `Cargo.toml`, `.cargo/config.toml`,
-/// or `Makefile.toml`.
+/// `Makefile.toml`, or a GitHub Actions workflow or action under `.github/`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfigFile {
     /// Path relative to the workspace root, with `/` separators.
@@ -78,8 +78,15 @@ const ROOT_CONFIG_FILES: [&str; 3] = ["Cargo.toml", ".cargo/config.toml", "Makef
 
 /// Reads the workspace at `root`. Every file or directory that cannot be read is a finding.
 pub(crate) fn read_workspace(root: &Path) -> Result<WorkspaceFiles, Vec<Finding>> {
+    let github = root.join(".github");
+    let workflows = if github.is_dir() {
+        walk(root, &github)
+    } else {
+        Vec::new()
+    };
     let (paths, mut errors): (Vec<_>, Vec<_>) = walk(root, &root.join("crates"))
         .into_iter()
+        .chain(workflows)
         .partition(Result::is_ok);
     let mut sources = Vec::new();
     let mut config_files = Vec::new();
@@ -128,10 +135,31 @@ fn visit(root: &Path, parent: &Path, entry: io::Result<PathBuf>) -> Vec<Result<P
         } else {
             walk(root, &path)
         }
-    } else if is_rust(&relative) || relative.ends_with("/Cargo.toml") {
+    } else if is_rust(&relative) || relative.ends_with("/Cargo.toml") || is_workflow(&relative) {
         vec![Ok(path)]
     } else {
         Vec::new()
+    }
+}
+
+/// A GitHub Actions workflow (`.github/workflows/*.yml`) or action (`.github/actions/**/action.yml`),
+/// `.yaml` included.
+pub(crate) fn is_workflow(path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    let yaml = |name: &str| {
+        Path::new(name)
+            .extension()
+            .is_some_and(|e| e == "yml" || e == "yaml")
+    };
+    match parts.as_slice() {
+        [".github", "workflows", name] => yaml(name),
+        [".github", "actions", .., name] => {
+            yaml(name)
+                && Path::new(name)
+                    .file_stem()
+                    .is_some_and(|stem| stem == "action")
+        }
+        _ => false,
     }
 }
 

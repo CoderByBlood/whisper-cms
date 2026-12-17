@@ -9,7 +9,7 @@ use syn::visit::{self, Visit};
 
 use crate::allowlist::parse_source;
 use crate::report::{Finding, Outcome};
-use crate::workspace::{ConfigFile, SourceFile, read_workspace};
+use crate::workspace::{ConfigFile, SourceFile, is_workflow, read_workspace};
 
 const CORE_CRATES: [&str; 2] = ["domain", "application"];
 const TARGET_IDENTS: [&str; 2] = ["unix", "windows"];
@@ -174,6 +174,11 @@ fn source_findings(source: &SourceFile) -> Vec<Finding> {
 }
 
 fn config_findings(config: &ConfigFile) -> Vec<Finding> {
+    let pins = if is_workflow(&config.path) {
+        pinned_action_findings(config)
+    } else {
+        Vec::new()
+    };
     config
         .text
         .lines()
@@ -186,7 +191,47 @@ fn config_findings(config: &ConfigFile) -> Vec<Finding> {
                 "`ignore-filename-regex` excludes files from coverage (Principle XVII); remove it",
             )
         })
+        .chain(pins)
         .collect()
+}
+
+/// Every `uses:` of a workflow or action that is not pinned to a full commit (research R3).
+fn pinned_action_findings(config: &ConfigFile) -> Vec<Finding> {
+    config
+        .text
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| uses_value(line).map(|value| (index, value)))
+        .filter(|(_, value)| !is_pinned(value))
+        .map(|(index, value)| {
+            Finding::new(
+                "source-rules: pinned-action",
+                format!("{}:{}", config.path, index + 1),
+                format!(
+                    "`uses: {value}` is not pinned to a commit; use the action's full 40-character \
+                     commit hash, with the version in a comment"
+                ),
+            )
+        })
+        .collect()
+}
+
+/// The value of a `uses:` key on `line`, without quotes or a trailing comment.
+fn uses_value(line: &str) -> Option<&str> {
+    let key = line.trim_start();
+    let key = key.strip_prefix("- ").map_or(key, str::trim_start);
+    let value = key.strip_prefix("uses:")?;
+    let value = value.split(" #").next().unwrap_or_default().trim();
+    Some(value.trim_matches(|c| c == '"' || c == '\''))
+}
+
+/// Local actions, Docker images, and `owner/repo[/path]@<40 hex>` references are pinned.
+fn is_pinned(value: &str) -> bool {
+    value.starts_with("./")
+        || value.starts_with("docker://")
+        || value.rsplit_once('@').is_some_and(|(_, reference)| {
+            reference.len() == 40 && reference.chars().all(|c| c.is_ascii_hexdigit())
+        })
 }
 
 /// The `source-rules` guardrail.

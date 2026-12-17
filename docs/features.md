@@ -87,7 +87,7 @@ Every later feature lands inside these guardrails. *(I, II, III, XIV, XV, XVI, X
 
 ### 02. Continuous integration pipeline
 
-**Status:** Planned
+**Status:** Implemented — specs/002-ci-pipeline/
 
 Run the guardrails from 01 in GitHub Actions on every pull request, calling the same local
 command, and make each one a required check on `main`:

@@ -20,6 +20,8 @@ pub enum GuardrailName {
     Doctests,
     /// Lines, regions, and functions are all 100 % covered.
     Coverage,
+    /// The crates used by admin clients build for every mobile target.
+    Mobile,
     /// Only allowed dependency edges exist, and the core reaches no banned crate.
     DependencyGraph,
     /// Every `dyn` and `unsafe` use is listed in `allowlist.toml`, and no entry is stale.
@@ -36,13 +38,14 @@ pub enum GuardrailName {
 
 impl GuardrailName {
     /// Every guardrail, in run order.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Toolchain,
         Self::Fmt,
         Self::Clippy,
         Self::Tests,
         Self::Doctests,
         Self::Coverage,
+        Self::Mobile,
         Self::DependencyGraph,
         Self::Allowlist,
         Self::SourceRules,
@@ -61,6 +64,7 @@ impl GuardrailName {
             Self::Tests => "tests",
             Self::Doctests => "doctests",
             Self::Coverage => "coverage",
+            Self::Mobile => "mobile",
             Self::DependencyGraph => "dependency-graph",
             Self::Allowlist => "allowlist",
             Self::SourceRules => "source-rules",

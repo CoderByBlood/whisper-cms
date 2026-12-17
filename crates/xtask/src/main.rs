@@ -1,11 +1,16 @@
-//! `cargo xtask`: runs the workspace's local guardrails (contracts/xtask-cli.md).
+//! `cargo xtask`: the workspace's local guardrails and the commands CI runs
+//! (specs/001-workspace-guardrails/contracts/xtask-cli.md, specs/002-ci-pipeline/contracts/xtask-cli.md).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use xtask::{BANNED_CORE_CRATES, GuardrailName, ProcessRunner, check_with};
+use xtask::{
+    BANNED_CORE_CRATES, GuardrailName, ProcessRunner, REQUIRED_CHECKS_FILE, ScheduledJob,
+    check_with, coverage_export_command, coverage_merge_command, required_checks_command,
+    scheduled_command,
+};
 
 /// WhisperCMS development tasks.
 #[derive(Parser)]
@@ -26,12 +31,130 @@ enum Command {
         #[arg(long)]
         workspace: Option<PathBuf>,
     },
+    /// Export or merge coverage across platforms.
+    #[command(subcommand)]
+    Coverage(Coverage),
+    /// Run a scheduled job against this checkout and keep its tracking issue.
+    Scheduled {
+        /// The job to run.
+        #[arg(value_enum)]
+        job: Job,
+        /// The link written to the tracking issue.
+        #[arg(long, default_value = "a run started by hand")]
+        run_url: String,
+        /// Print what would be done to the tracking issue instead of calling `gh`.
+        #[arg(long)]
+        dry_run: bool,
+        /// The workspace; defaults to this repository.
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+    },
+    /// Show or apply the checks `main` requires (needs administrator rights to apply).
+    RequiredChecks {
+        /// `show` compares the file with the ruleset; `apply` writes the file to the ruleset.
+        #[arg(value_enum)]
+        action: RequiredAction,
+        /// Print the ruleset that would be written instead of writing it.
+        #[arg(long)]
+        dry_run: bool,
+        /// The required-check list, relative to the repository.
+        #[arg(long, default_value = REQUIRED_CHECKS_FILE)]
+        file: PathBuf,
+    },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Job {
+    Audit,
+    Mutants,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum RequiredAction {
+    Show,
+    Apply,
+}
+
+#[derive(Subcommand)]
+enum Coverage {
+    /// Export the coverage of the last test run, by source region.
+    Export {
+        /// The file to write.
+        #[arg(long)]
+        output: PathBuf,
+        /// The workspace; defaults to this repository.
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+    },
+    /// Merge exports and require 100 % of lines, regions, and functions.
+    Merge {
+        /// The exports to merge.
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
 }
 
 const USAGE_ERROR: u8 = 2;
 
 fn main() -> ExitCode {
-    let Command::Check { only, workspace } = Cli::parse().command;
+    match Cli::parse().command {
+        Command::Check { only, workspace } => check(only, workspace),
+        Command::Coverage(Coverage::Export { output, workspace }) => {
+            finish(coverage_export_command(
+                &workspace.unwrap_or_else(repository_root),
+                &output,
+                std::env::consts::OS,
+                &ProcessRunner,
+            ))
+        }
+        Command::Coverage(Coverage::Merge { files }) => finish(coverage_merge_command(
+            &files.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
+        )),
+        Command::Scheduled {
+            job,
+            run_url,
+            dry_run,
+            workspace,
+        } => finish(scheduled_command(
+            match job {
+                Job::Audit => ScheduledJob::Audit,
+                Job::Mutants => ScheduledJob::Mutants,
+            },
+            &workspace.unwrap_or_else(repository_root),
+            &run_url,
+            dry_run,
+            &ProcessRunner,
+        )),
+        Command::RequiredChecks {
+            action,
+            dry_run,
+            file,
+        } => finish(required_checks_command(
+            &repository_root(),
+            &file,
+            action == RequiredAction::Apply,
+            dry_run,
+            &ProcessRunner,
+        )),
+    }
+}
+
+/// Prints a command's result: success to standard output with status 0, failure to standard
+/// error with status 1.
+fn finish(result: Result<String, String>) -> ExitCode {
+    match result {
+        Ok(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("error: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn check(only: Vec<GuardrailName>, workspace: Option<PathBuf>) -> ExitCode {
     let root = workspace.unwrap_or_else(repository_root);
     if !root.is_dir() {
         eprintln!(

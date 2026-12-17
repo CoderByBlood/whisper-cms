@@ -54,6 +54,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-039 | GitHub Actions CI; mobile tests deferred | Merge gates enforced; the CI feature stays achievable |
 | AD-040 | Engineering standards outside the constitution | Tools change without amending principles |
 | AD-041 | Local guardrails in an `xtask` crate | One command runs every guardrail, locally and in CI |
+| AD-042 | Coverage merged by source region across platforms | Platform-specific code is covered on its own platform |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -702,6 +703,7 @@ CI runs on GitHub Actions, and every merge gate is a required status check on `m
 **Consequences:**  
 - The CI feature (02) is achievable without mobile test infrastructure.  
 - Until feature 41, a mobile-only defect in shared crates can be caught only by building, not by tests (R-24).  
+- Feature 02 implements it as four required checks (`check` on each desktop platform, and merged `coverage`) that only call `cargo xtask`; the mobile builds are the `mobile` guardrail of the local check, which compiles libraries without linking and so runs on every runner.  
 
 ## 9.41 AD-040 — Name Tools in Engineering Standards, Not the Constitution
 **Context:**  
@@ -730,3 +732,19 @@ A Rust crate, `xtask`, run as `cargo xtask check`, implements the custom checks 
 - The dependency-graph test of AD-002 is the `dependency-graph` guardrail, and the CI scripts the engineering standards once named are the `source-rules` guardrail.  
 - A new guardrail is added to `xtask`, with contract tests, rather than to CI configuration alone.  
 - The tools' versions are pinned in the engineering standards and verified by `xtask` before use.  
+
+## 9.43 AD-042 — Merge Coverage by Source Region Across Platforms
+**Context:**  
+Principle XVII.4 requires platform-specific code to be covered on its own platform, with coverage merged across the CI platform matrix before the 100 % threshold is checked. LLVM's raw profiles can be merged only for identical binaries, which differ per platform, and LCOV files carry no region data, so the regions metric would be lost.
+
+**Decision:**  
+Each platform exports its code regions by source location (`cargo xtask coverage export`): workspace-relative path with `/` separators, start and end, execution count, and whether the region begins a function. `cargo xtask coverage merge` counts a region as covered when any platform, through any instantiation, ran it; a function when its first region is covered; and a line when a region starting on it, or else the innermost region spanning it, is covered. It fails below 100 % on any metric and lists each uncovered location.
+
+**Rationale:**  
+- Source spans are identical on every platform, while binaries and absolute paths are not.  
+- Counting a region covered when any instantiation ran it is the plain meaning of "100 % of the regions of workspace code".  
+- The local `coverage` guardrail keeps LLVM's stricter per-instantiation summary, so a change that passes locally also passes the merge.
+
+**Consequences:**  
+- Line totals can differ slightly from LLVM's report, which also counts lines outside code regions; region and function totals match it.  
+- Until platform-specific code exists, the merge gives the same result as each platform. The first feature that adds such code decides how the local single-platform check treats code for other platforms.
