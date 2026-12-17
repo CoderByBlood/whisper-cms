@@ -137,3 +137,37 @@ fn a_store_that_cannot_be_read_is_an_io_error() {
         "{loaded:?}"
     );
 }
+
+/// A site path the platform refuses (here, one holding a NUL byte, which no platform accepts) is
+/// an I/O error wherever the store is used, including when the `set` use case asks whether a
+/// store exists yet.
+#[test]
+fn a_store_at_a_path_the_platform_refuses_is_an_io_error() {
+    use application::secrets::{NewSecret, SecretsError, set_secret};
+    let site = tempfile::tempdir().unwrap();
+    let store = FileSecretsStore::new(&site.path().join("bad\0name"));
+    let exists = store.exists();
+    assert!(
+        matches!(&exists, Err(SecretsError::Io { .. })),
+        "{exists:?}"
+    );
+    let loaded = store.load(&key(1)).map(|secrets| secrets.len());
+    assert!(
+        matches!(&loaded, Err(SecretsError::Io { .. })),
+        "{loaded:?}"
+    );
+    let environments = [domain::configuration::EnvironmentName::new("production").unwrap()];
+    let set = set_secret(
+        &store,
+        &adapter_secrets::EnvironmentKey::from_variable(Some("ab".repeat(32))),
+        &testkit::fakes::FakeMetrics::default(),
+        &environments,
+        NewSecret {
+            environment: "production",
+            name: domain::secrets::SecretName::new("token").unwrap(),
+            value: domain::secrets::SecretValue::new(b"v".to_vec()).unwrap(),
+            now: jiff::Timestamp::UNIX_EPOCH,
+        },
+    );
+    assert!(matches!(&set, Err(SecretsError::Io { .. })), "{set:?}");
+}
