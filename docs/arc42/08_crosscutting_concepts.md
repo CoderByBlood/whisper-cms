@@ -187,7 +187,12 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Attribution:** Every commit and every model interaction is attributable to an identity, and every change-proposal decision to the policy or person that made it.
 
 ## 8.10 Observability, Logging, and Telemetry
-**Summary:** Observability is built into the core runtime via tracing.
+**Summary:** Observability is built into the core runtime via tracing. The conventions every crate follows are in `docs/observability.md` (AD-043).
+
+- **Baseline:** Code emits spans and events with `tracing`; only binaries install a subscriber, once, before any work. Diagnostics go to standard error, human-readable or JSON, filtered by level and target; standard output carries only results.
+- **Metrics port:** Use cases record through the `Metrics` port of `application` with metrics declared once in its catalogue. `domain` emits nothing, and telemetry back ends are banned from the core.
+- **Export:** Binaries push metrics, and optionally spans, to an OpenTelemetry collector over OTLP/HTTP. Export is bounded in memory and time, and never changes a command's result or exit status.
+- **Redaction:** Secrets and personal data are wrapped in `domain::Sensitive`, whose every text form is `[redacted]`.
 
 - **Tracing Layers:** Correlate spans across ingress, event, extension, and persistence layers.
 - **Structured Logs:** Every operation emits structured logs for analysis.
@@ -199,7 +204,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 ## 8.11 Error Handling and Resilience
 **Summary:** Faults are isolated and contained to preserve uptime.
 
-- **Error Typing:** Typed, contextual errors.
+- **Error Typing:** Typed, contextual errors: each library crate defines `thiserror` types with their causes as sources; untyped catch-all errors are refused in library code by a source rule. Binaries report an error as one `error:` line and one `caused by:` line per cause, and map it to a documented exit status (`docs/observability.md`).
 - **Circuit Breaking:** Protects external calls, including Git remotes, model endpoints, and extensions' outbound network requests.
 - **Retry Policies:** deterministic retry with exponential backoff for transient Git or I/O errors.
 - **Containment:** Extension failures logged and quarantined; core continues unaffected. A sandbox fault or exhausted budget ends only that invocation.

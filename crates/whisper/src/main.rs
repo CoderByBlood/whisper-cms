@@ -1,35 +1,128 @@
-//! The `whisper` binary: the composition root of WhisperCMS. It parses the command line and, as
-//! later features add commands, wires adapters into the application's use cases.
+//! The `whisper` binary: the composition root of WhisperCMS. It parses the command line, sets up
+//! telemetry before any work, runs the command, and reports its outcome (contracts/whisper-cli.md,
+//! docs/observability.md).
 
+mod cli;
+mod report;
+mod self_test;
+
+use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
-use clap::{Parser, Subcommand};
+use adapter_telemetry::{
+    CollectorEndpoint, EndpointError, ExportSettings, OtelMetrics, ServiceIdentity, Telemetry,
+    TelemetrySettings, use_color,
+};
+use application::telemetry::catalogue::COMMAND_DURATION;
+use application::telemetry::{Label, Metrics};
+use clap::Parser;
 
-/// The command line (contracts/whisper-cli.md).
-#[derive(Parser)]
-#[command(
-    version,
-    about,
-    subcommand_required = true,
-    arg_required_else_help = false
-)]
-struct Cli {
-    #[command(subcommand)]
-    command: Command,
-}
+use crate::cli::{Cli, Command};
+use crate::report::ExitStatus;
 
-/// The commands. Each later feature adds one variant without changing the existing ones.
-#[derive(Subcommand)]
-enum Command {}
+/// How long exported telemetry may take to flush at exit (SC-008).
+const FLUSH_DEADLINE: Duration = Duration::from_millis(1500);
 
 fn main() -> ExitCode {
-    // `Command` has no variants yet, so parsing never succeeds: it ends with help or the version
-    // (status 0) or a usage error (status 2). Adding the first command makes this pattern
-    // refutable, which is where its dispatch goes. The status is returned rather than passed to
-    // `process::exit`, so the process ends normally on every platform (coverage data is written
-    // at a normal exit).
-    let Err(error) = Cli::try_parse();
-    // A closed standard stream must not change the status.
-    let _ = error.print();
-    ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(2))
+    // The status is returned rather than passed to `process::exit`, so the process ends normally
+    // on every platform (coverage data is written at a normal exit).
+    match Cli::try_parse() {
+        Ok(cli) => ExitCode::from(run(cli).code()),
+        Err(error) => {
+            let _ = error.print();
+            ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(2))
+        }
+    }
+}
+
+/// Sets up telemetry, runs the command, reports a failure, and flushes telemetry.
+fn run(cli: Cli) -> ExitStatus {
+    let color = use_color(
+        io::stderr().is_terminal(),
+        std::env::var_os("NO_COLOR").as_deref(),
+    );
+    let export = match cli
+        .otlp_endpoint
+        .as_deref()
+        .map(|url| CollectorEndpoint::parse(url, cli.otlp_allow_insecure_remote))
+        .transpose()
+        .map_err(EndpointRefused::from)
+    {
+        Ok(endpoint) => endpoint.map(|endpoint| ExportSettings::new(endpoint, cli.otlp_spans)),
+        Err(error) => return fail(&error, ExitStatus::Usage),
+    };
+    let settings = TelemetrySettings::new(
+        cli.log.unwrap_or_default(),
+        cli.log_format.unwrap_or_default(),
+        color,
+        ServiceIdentity::new("whisper", env!("CARGO_PKG_VERSION")),
+    )
+    .with_export(export);
+    let telemetry = match Telemetry::init(settings, io::stderr) {
+        Ok(telemetry) => telemetry,
+        Err(error) => return fail(&error, ExitStatus::Usage),
+    };
+    // Installed once, before any work, and never replaced (research R2).
+    let _ = tracing::dispatcher::set_global_default(telemetry.dispatch().clone());
+    let started = Instant::now();
+    let status = execute(&cli.command);
+    record_duration(telemetry.metrics(), &cli.command, status, started);
+    // A failed or late flush is reported as a warning and never changes the status (FR-015).
+    let _ = telemetry.shutdown(FLUSH_DEADLINE);
+    status
+}
+
+/// A refused collector address, with what the operator can do about it.
+#[derive(Debug, thiserror::Error)]
+#[error("the collector address in --otlp-endpoint or WHISPER_OTLP_ENDPOINT was refused{hint}")]
+struct EndpointRefused {
+    hint: &'static str,
+    #[source]
+    source: EndpointError,
+}
+
+impl From<EndpointError> for EndpointRefused {
+    fn from(source: EndpointError) -> Self {
+        let hint = match source {
+            EndpointError::InsecureRemote { .. } => {
+                "; pass --otlp-allow-insecure-remote to send telemetry to another host"
+            }
+            _ => "",
+        };
+        Self { hint, source }
+    }
+}
+
+/// Runs `command` in a `whisper.command` span and reports its outcome.
+fn execute(command: &Command) -> ExitStatus {
+    let _span = tracing::info_span!("whisper.command", command = command.name()).entered();
+    match command {
+        Command::SelfTest(args) => match self_test::run(args) {
+            Ok(()) => {
+                let _ = writeln!(io::stdout(), "self-test passed");
+                ExitStatus::Success
+            }
+            Err(error) => fail(&error, error.status()),
+        },
+    }
+}
+
+/// Records `whisper.command.duration` for `command`, which ended with `status`.
+fn record_duration(metrics: &OtelMetrics, command: &Command, status: ExitStatus, started: Instant) {
+    metrics.record(
+        &COMMAND_DURATION,
+        started.elapsed().as_secs_f64(),
+        &[
+            Label::new("command", command.name()),
+            Label::new("outcome", status.outcome()),
+        ],
+    );
+}
+
+/// Writes the report for `error` to standard error, ignoring write failures (FR-013), and returns
+/// `status`.
+fn fail(error: &impl std::error::Error, status: ExitStatus) -> ExitStatus {
+    let _ = io::stderr().write_all(report::render(error).as_bytes());
+    status
 }

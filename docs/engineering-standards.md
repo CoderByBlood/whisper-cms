@@ -46,6 +46,10 @@ command, so local and CI results agree. The `xtask` crate implements it
   pinned nightly; it is not applicable while there are none.
 - `source-rules` also requires every `uses:` in `.github/workflows/*.yml` and
   `.github/actions/**/action.yml` to name a full 40-character commit (`pinned-action`).
+- `source-rules` also enforces the conventions of [observability.md](observability.md) in library
+  code (any `src/` file outside `src/main.rs`, `src/bin/`, and `xtask`): no untyped catch-all
+  errors such as `anyhow` or `Box<dyn Error>` (`untyped-error`), and no `print!`, `println!`,
+  `eprint!`, `eprintln!`, or `dbg!` (`direct-print`).
 
 ## Workspace layout (AD-035)
 
@@ -132,11 +136,20 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   to an MPL-2.0 file must be published under MPL-2.0. Adding a licence needs a pull request that
   changes this list.
 - **Bans:** wildcard versions and git dependencies from unreviewed sources are denied. Duplicate
-  versions are denied except for reviewed `skip` entries with a reason.
+  versions are denied except for reviewed `skip` entries with a reason. The current skips are
+  `syn` 2, used by `prost-derive` next to the workspace's `syn` 3, and the `windows-sys` and
+  `windows-link` releases that the exporter's HTTP stack uses next to the ones `clap` uses.
 - **Crate placement:** the `dependency-graph` guardrail fails if `domain` or `application`
   depends, directly or transitively, through normal or build dependencies, on an I/O,
-  async-runtime, framework, storage-engine, Git, or WebAssembly-runtime crate, and names the path.
-  The list is `crates/xtask/banned-core-crates.toml`.
+  async-runtime, framework, storage-engine, Git, WebAssembly-runtime, or telemetry-backend crate,
+  and names the path. The list is `crates/xtask/banned-core-crates.toml`; its
+  `telemetry-backend` category holds `tracing-subscriber`, `opentelemetry_sdk`,
+  `opentelemetry-otlp`, and `tracing-opentelemetry`, which only `adapter-telemetry` uses.
+- **Telemetry and errors:** `tracing` (the instrumentation facade) and `thiserror` (typed errors)
+  may be used by any crate except that `domain` stays free of `tracing`. The OpenTelemetry crates
+  are pinned to one minor release together, with OTLP over HTTP through a blocking `reqwest`
+  client and no TLS stack (TD-14). `testkit`'s test collector is the only
+  crate that depends on `opentelemetry-proto` and `prost` directly. Conventions for using them are in [observability.md](observability.md).
 - **Advisory ignores:** each `ignore` entry in `deny.toml` gives a reason that ends with its expiry
   date; reviewers reject an entry without one.
 

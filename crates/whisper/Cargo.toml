@@ -9,7 +9,16 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
-clap.workspace = true
+adapter-telemetry = { path = "../adapter-telemetry" }
+application = { path = "../application" }
+clap = { workspace = true, features = ["env"] }
+domain = { path = "../domain" }
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+testkit = { path = "../testkit" }
 
 [lints]
 workspace = true

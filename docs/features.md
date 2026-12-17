@@ -104,7 +104,7 @@ SC-001). *(XVI, XVII, XVIII)*
 
 ### 03. Observability and typed errors
 
-**Status:** Planned
+**Status:** Implemented — specs/003-observability-errors/
 
 Establish tracing (spans, structured logs, and metrics) and the typed, contextual error conventions
 every crate follows. Later features add their own spans and metrics to this baseline. *(XIII)*

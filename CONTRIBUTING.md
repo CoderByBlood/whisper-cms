@@ -165,6 +165,14 @@ The check tells you if a tool is missing or too old, with the command that
 installs it. The `deny` and `audit` guardrails download the RustSec advisory
 database, so they need a network connection.
 
+### Errors, logging, and metrics
+
+Every crate follows the conventions in
+[`docs/observability.md`](docs/observability.md): typed errors with
+`thiserror`, spans and events with `tracing`, metrics declared in the catalogue
+and recorded through the `Metrics` port, and `Sensitive` for secrets. Library
+code never prints; the `source-rules` guardrail checks this.
+
 ### Continuous integration
 
 Every pull request runs four required checks, and `main` accepts a pull request

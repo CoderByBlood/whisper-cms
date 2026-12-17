@@ -66,3 +66,63 @@ fn unknown_commands_and_options_are_usage_errors() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn self_test_is_hidden_from_help() -> Result<(), String> {
+    let stdout = text(&whisper(&["--help"])?.stdout);
+    assert!(!stdout.contains("self-test"), "{stdout}");
+    Ok(())
+}
+
+#[test]
+fn self_test_passes_on_standard_output() -> Result<(), String> {
+    let output = whisper(&["self-test"])?;
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(text(&output.stdout), "self-test passed\n");
+    Ok(())
+}
+
+#[test]
+fn each_failure_kind_has_its_exit_status_and_a_full_error_report() -> Result<(), String> {
+    for (kind, status) in [
+        ("input", 65),
+        ("configuration", 78),
+        ("unavailable", 69),
+        ("internal", 1),
+    ] {
+        let output = whisper(&["self-test", "--fail", kind])?;
+        assert_eq!(output.status.code(), Some(status), "{kind}");
+        assert_eq!(text(&output.stdout), "", "{kind}");
+        let stderr = text(&output.stderr);
+        let report: Vec<&str> = stderr
+            .lines()
+            .filter(|l| l.starts_with("error:") || l.starts_with("caused by:"))
+            .collect();
+        assert_eq!(report.len(), 3, "{stderr}");
+        assert_eq!(
+            report.first().copied(),
+            Some(format!("error: self-test failed ({kind})").as_str())
+        );
+        assert_eq!(
+            report.get(1).copied(),
+            Some("caused by: self-test step 1 could not complete")
+        );
+        assert!(
+            report
+                .get(2)
+                .is_some_and(|l| l.starts_with(&format!("caused by: simulated {kind} failure"))),
+            "{stderr}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn an_unknown_failure_kind_is_a_usage_error() -> Result<(), String> {
+    let output = whisper(&["self-test", "--fail", "everything"])?;
+    let stderr = text(&output.stderr);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr.contains("everything"), "{stderr}");
+    assert!(stderr.contains("input"), "{stderr}");
+    Ok(())
+}
