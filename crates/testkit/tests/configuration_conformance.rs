@@ -16,8 +16,17 @@ use domain::configuration::{
 use testkit::conformance::{configuration_files, repository_initializer};
 use testkit::fakes::{FakeConfigurationFiles, FakeRepositoryInitializer, Step};
 
+/// `path`, which starts with `/`, made absolute on the host: Windows needs a drive.
+fn absolute(path: &str) -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from(format!("C:{path}"))
+    } else {
+        PathBuf::from(path)
+    }
+}
+
 fn root() -> PathBuf {
-    PathBuf::from("/conformance")
+    absolute("/conformance")
 }
 
 fn site() -> Result<SiteConfiguration, InvalidValue> {
@@ -41,7 +50,7 @@ fn site() -> Result<SiteConfiguration, InvalidValue> {
 
 fn settings(repository: Option<RepositorySource>) -> Result<InstanceSettings, InvalidValue> {
     Ok(InstanceSettings::new(
-        SiteDirectory::new(PathBuf::from("/elsewhere/site"))?,
+        SiteDirectory::new(absolute("/elsewhere/site"))?,
         repository,
     ))
 }
@@ -59,7 +68,7 @@ fn the_fake_files_pass() {
     for repository in [
         None,
         Some(remote().unwrap()),
-        Some(RepositorySource::Local("/repo".into())),
+        Some(RepositorySource::Local(absolute("/repo"))),
     ] {
         assert_eq!(
             configuration_files::check(

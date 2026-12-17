@@ -1,5 +1,9 @@
 //! Contract tests of `init` and `starter_title` with both fakes (research R9; FR-020 to FR-024).
 
+mod support;
+
+use support::abs;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -13,13 +17,19 @@ use domain::configuration::{
 };
 use testkit::fakes::{FakeConfigurationFiles, FakeRepositoryInitializer, Step};
 
-const PARENT: &str = "/home/me/sites";
-const SITE_DIR: &str = "/home/me/sites/blog";
-const SETTINGS: &str = "/home/me/.config/whispercms/instance.toml";
+fn parent() -> &'static str {
+    abs("/home/me/sites")
+}
+fn site_dir() -> &'static str {
+    abs("/home/me/sites/blog")
+}
+fn settings() -> &'static str {
+    abs("/home/me/.config/whispercms/instance.toml")
+}
 
 fn request() -> Result<NewSite, InvalidValue> {
     Ok(NewSite {
-        directory: SiteDirectory::new(PathBuf::from(SITE_DIR))?,
+        directory: SiteDirectory::new(PathBuf::from(site_dir()))?,
         site: SiteConfiguration::new(
             starter_title("blog"),
             None,
@@ -30,13 +40,13 @@ fn request() -> Result<NewSite, InvalidValue> {
                 BranchName::new("main")?,
             )]))?,
         ),
-        settings_path: PathBuf::from(SETTINGS),
+        settings_path: PathBuf::from(settings()),
         repository: None,
     })
 }
 
 fn files() -> FakeConfigurationFiles {
-    FakeConfigurationFiles::default().with_directory(Path::new(PARENT))
+    FakeConfigurationFiles::default().with_directory(Path::new(parent()))
 }
 
 #[test]
@@ -44,24 +54,27 @@ fn a_new_site_is_created_in_six_steps_in_order() {
     let files = files();
     let repositories = FakeRepositoryInitializer::default();
     let created = init(&files, &repositories, &request().unwrap()).unwrap();
-    let repository = PathBuf::from(SITE_DIR).join("repository");
+    let repository = PathBuf::from(site_dir()).join("repository");
     assert_eq!(
         created,
         CreatedSite {
             site_directory: request().unwrap().directory,
             repository: repository.clone(),
             site_configuration: repository.join("site.toml"),
-            settings: PathBuf::from(SETTINGS),
+            settings: PathBuf::from(settings()),
             created_directory: true,
         }
     );
     assert_eq!(
         files.calls(),
         vec![
-            format!("prepare_directory {SITE_DIR}"),
-            format!("create_directory {SITE_DIR}/repository"),
-            format!("write_site_configuration {SITE_DIR}/repository/site.toml"),
-            format!("write_settings {SETTINGS}"),
+            format!("prepare_directory {}", site_dir()),
+            format!("create_directory {}", repository.display()),
+            format!(
+                "write_site_configuration {}",
+                repository.join("site.toml").display()
+            ),
+            format!("write_settings {}", settings()),
         ]
     );
     assert_eq!(repositories.initialized(), vec![repository.clone()]);
@@ -70,14 +83,14 @@ fn a_new_site_is_created_in_six_steps_in_order() {
         .read(&repository.join("site.toml"), Links::Refused)
         .unwrap();
     assert_eq!(validate_site(&site), Ok(request().unwrap().site));
-    let settings = files.read(Path::new(SETTINGS), Links::Allowed).unwrap();
+    let settings = files.read(Path::new(settings()), Links::Allowed).unwrap();
     let settings = validate_settings(Some(&settings), &Overrides::default()).unwrap();
     assert_eq!(settings.site_directory(), &request().unwrap().directory);
 }
 
 #[test]
 fn an_existing_empty_directory_is_used() {
-    let files = files().with_directory(Path::new(SITE_DIR));
+    let files = files().with_directory(Path::new(site_dir()));
     let created = init(
         &files,
         &FakeRepositoryInitializer::default(),
@@ -90,15 +103,15 @@ fn an_existing_empty_directory_is_used() {
 #[test]
 fn a_non_empty_directory_is_refused_before_anything_is_created() {
     let files = files()
-        .with_directory(Path::new(SITE_DIR))
-        .with_directory(Path::new("/home/me/sites/blog/notes"));
+        .with_directory(Path::new(site_dir()))
+        .with_directory(Path::new(abs("/home/me/sites/blog/notes")));
     let before = files.paths();
     let repositories = FakeRepositoryInitializer::default();
     let error = init(&files, &repositories, &request().unwrap()).unwrap_err();
     assert_eq!(
         error,
         InitError::NotEmpty {
-            path: PathBuf::from(SITE_DIR)
+            path: PathBuf::from(site_dir())
         }
     );
     assert!(error.to_string().contains("not empty"));
@@ -108,7 +121,7 @@ fn a_non_empty_directory_is_refused_before_anything_is_created() {
 
 #[test]
 fn an_existing_settings_file_is_refused_before_anything_is_created() {
-    let files = files().with_directory(Path::new(SETTINGS));
+    let files = files().with_directory(Path::new(settings()));
     let before = files.paths();
     let error = init(
         &files,
@@ -119,7 +132,7 @@ fn an_existing_settings_file_is_refused_before_anything_is_created() {
     assert_eq!(
         error,
         InitError::SettingsExist {
-            path: PathBuf::from(SETTINGS)
+            path: PathBuf::from(settings())
         }
     );
     assert!(error.to_string().contains("--settings"));
@@ -151,7 +164,7 @@ fn a_failure_at_any_step_removes_everything_created_before_it() {
         ] {
             let mut files = files();
             if empty_existed {
-                files = files.with_directory(Path::new(SITE_DIR));
+                files = files.with_directory(Path::new(site_dir()));
             }
             let before = files.paths();
             let files = files.fail_on(step);
@@ -181,7 +194,7 @@ fn a_repository_failure_removes_the_site_directory() {
     assert!(matches!(error, InitError::Repository(_)));
     assert_eq!(error.to_string(), "the site could not be created");
     assert!(std::error::Error::source(&error).is_some());
-    assert_eq!(files.paths(), vec![PathBuf::from(PARENT)]);
+    assert_eq!(files.paths(), vec![PathBuf::from(parent())]);
 }
 
 #[test]

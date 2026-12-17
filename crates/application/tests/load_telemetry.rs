@@ -7,20 +7,20 @@ mod support;
 use std::path::{Path, PathBuf};
 
 use application::configuration::{Origin, Overrides, SettingsLocation, load, load_site};
-use support::{SETTINGS, SITE, settings_file, site_file};
+use support::{abs, settings, settings_file, site, site_file};
 use testkit::fakes::FakeConfigurationFiles;
 
 fn location(origin: Origin) -> SettingsLocation {
     SettingsLocation {
-        path: PathBuf::from(SETTINGS),
+        path: PathBuf::from(settings()),
         origin,
     }
 }
 
 fn valid_files() -> FakeConfigurationFiles {
     FakeConfigurationFiles::default()
-        .with_file(Path::new(SETTINGS), settings_file().root)
-        .with_file(Path::new(SITE), site_file().root)
+        .with_file(Path::new(settings()), settings_file().root)
+        .with_file(Path::new(site()), site_file().root)
 }
 
 #[test]
@@ -76,7 +76,7 @@ fn each_load_opens_one_span_naming_its_layer_and_outcome() {
         load_site(
             &FakeConfigurationFiles::default(),
             metrics,
-            Path::new("/site/repository"),
+            Path::new(abs("/site/repository")),
         )
     });
     let span = captured

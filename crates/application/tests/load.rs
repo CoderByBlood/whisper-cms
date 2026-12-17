@@ -9,20 +9,20 @@ use application::configuration::{
     Invalid, Origin, Overrides, Position, ProblemCode, ReadError, SettingsLocation, load, load_site,
 };
 use application::telemetry::MetricKind;
-use support::{SETTINGS, SITE, settings_file, site_file};
+use support::{abs, settings, settings_file, site, site_file};
 use testkit::fakes::{FakeConfigurationFiles, FakeMetrics};
 
 fn location(origin: Origin) -> SettingsLocation {
     SettingsLocation {
-        path: PathBuf::from(SETTINGS),
+        path: PathBuf::from(settings()),
         origin,
     }
 }
 
 fn valid_files() -> FakeConfigurationFiles {
     FakeConfigurationFiles::default()
-        .with_file(Path::new(SETTINGS), settings_file().root)
-        .with_file(Path::new(SITE), site_file().root)
+        .with_file(Path::new(settings()), settings_file().root)
+        .with_file(Path::new(site()), site_file().root)
 }
 
 fn outcomes(metrics: &FakeMetrics) -> Vec<(&'static str, Vec<(&'static str, &'static str)>)> {
@@ -54,11 +54,14 @@ fn a_valid_configuration_loads_with_both_files_and_its_fingerprint() {
     .unwrap();
     assert_eq!(
         loaded.files,
-        vec![PathBuf::from(SETTINGS), PathBuf::from(SITE)]
+        vec![PathBuf::from(settings()), PathBuf::from(site())]
     );
     assert_eq!(loaded.site.title().as_str(), "Example");
     assert_eq!(loaded.fingerprint, loaded.site.fingerprint());
-    assert_eq!(loaded.settings.site_directory().path(), Path::new("/site"));
+    assert_eq!(
+        loaded.settings.site_directory().path(),
+        Path::new(abs("/site"))
+    );
     assert_eq!(
         outcomes(&metrics),
         vec![(
@@ -70,16 +73,16 @@ fn a_valid_configuration_loads_with_both_files_and_its_fingerprint() {
 
 #[test]
 fn the_site_configuration_refuses_links_and_the_settings_file_allows_them() {
-    let files = valid_files().with_link(Path::new(SETTINGS));
+    let files = valid_files().with_link(Path::new(settings()));
     let metrics = FakeMetrics::default();
     let overrides = Overrides::default();
     assert!(load(&files, &metrics, &location(Origin::Option), &overrides).is_ok());
 
-    let files = valid_files().with_link(Path::new(SITE));
+    let files = valid_files().with_link(Path::new(site()));
     let invalid = load(&files, &metrics, &location(Origin::Option), &overrides).unwrap_err();
     assert_eq!(
         codes(&invalid),
-        vec![(PathBuf::from(SITE), ProblemCode::IsLink)]
+        vec![(PathBuf::from(site()), ProblemCode::IsLink)]
     );
     assert_eq!(
         outcomes(&metrics).last().map(|(_, labels)| labels.clone()),
@@ -90,7 +93,7 @@ fn the_site_configuration_refuses_links_and_the_settings_file_allows_them() {
 #[test]
 fn problems_in_the_settings_stop_before_the_site_configuration_is_read() {
     let files = FakeConfigurationFiles::default().with_read_error(
-        Path::new(SETTINGS),
+        Path::new(settings()),
         ReadError::Syntax(vec![
             (Position::new(1, 3), "expected `=`".to_owned()),
             (Position::new(4, 1), "unclosed table".to_owned()),
@@ -106,8 +109,8 @@ fn problems_in_the_settings_stop_before_the_site_configuration_is_read() {
     assert_eq!(
         codes(&invalid),
         vec![
-            (PathBuf::from(SETTINGS), ProblemCode::Syntax),
-            (PathBuf::from(SETTINGS), ProblemCode::Syntax),
+            (PathBuf::from(settings()), ProblemCode::Syntax),
+            (PathBuf::from(settings()), ProblemCode::Syntax),
         ]
     );
 }
@@ -141,8 +144,8 @@ fn each_read_error_maps_to_its_problem_code_with_the_path() {
     ];
     for (error, code) in cases {
         let files = FakeConfigurationFiles::default()
-            .with_file(Path::new(SETTINGS), settings_file().root)
-            .with_read_error(Path::new(SITE), error.clone());
+            .with_file(Path::new(settings()), settings_file().root)
+            .with_read_error(Path::new(site()), error.clone());
         let invalid = load(
             &files,
             &FakeMetrics::default(),
@@ -152,7 +155,7 @@ fn each_read_error_maps_to_its_problem_code_with_the_path() {
         .unwrap_err();
         assert_eq!(
             codes(&invalid),
-            vec![(PathBuf::from(SITE), code)],
+            vec![(PathBuf::from(site()), code)],
             "{error:?}"
         );
         let problem = invalid.files[0].1.iter().next().unwrap();
@@ -181,7 +184,7 @@ fn a_missing_settings_file_says_where_its_path_came_from() {
         .unwrap_err();
         let problem = invalid.files[0].1.iter().next().unwrap();
         assert_eq!(problem.code, ProblemCode::NotFound);
-        assert_eq!(problem.file, PathBuf::from(SETTINGS));
+        assert_eq!(problem.file, PathBuf::from(settings()));
         assert!(
             problem.help.as_deref().unwrap().contains(words),
             "{origin:?}"
@@ -191,10 +194,10 @@ fn a_missing_settings_file_says_where_its_path_came_from() {
 
 #[test]
 fn the_default_settings_file_may_be_missing_when_the_site_directory_is_given() {
-    let files = FakeConfigurationFiles::default().with_file(Path::new(SITE), site_file().root);
+    let files = FakeConfigurationFiles::default().with_file(Path::new(site()), site_file().root);
     let overrides = Overrides {
-        base: PathBuf::from("/work"),
-        site_directory: Some(PathBuf::from("/site")),
+        base: PathBuf::from(abs("/work")),
+        site_directory: Some(PathBuf::from(abs("/site"))),
         repository: None,
     };
     let loaded = load(
@@ -204,7 +207,7 @@ fn the_default_settings_file_may_be_missing_when_the_site_directory_is_given() {
         &overrides,
     )
     .unwrap();
-    assert_eq!(loaded.files, vec![PathBuf::from(SITE)]);
+    assert_eq!(loaded.files, vec![PathBuf::from(site())]);
 
     let named = load(
         &files,
@@ -218,8 +221,8 @@ fn the_default_settings_file_may_be_missing_when_the_site_directory_is_given() {
 #[test]
 fn an_invalid_site_configuration_gives_nothing() {
     let files = FakeConfigurationFiles::default()
-        .with_file(Path::new(SETTINGS), settings_file().root)
-        .with_file(Path::new(SITE), settings_file().root);
+        .with_file(Path::new(settings()), settings_file().root)
+        .with_file(Path::new(site()), settings_file().root);
     let invalid = load(
         &files,
         &FakeMetrics::default(),
@@ -231,27 +234,28 @@ fn an_invalid_site_configuration_gives_nothing() {
     assert!(
         codes(&invalid)
             .iter()
-            .all(|(file, _)| file == &PathBuf::from(SITE))
+            .all(|(file, _)| file == &PathBuf::from(site()))
     );
 }
 
 #[test]
 fn load_site_checks_only_the_repository() {
     let metrics = FakeMetrics::default();
-    let files = FakeConfigurationFiles::default().with_file(Path::new(SITE), site_file().root);
-    let (site, fingerprint) = load_site(&files, &metrics, Path::new("/site/repository")).unwrap();
-    assert_eq!(fingerprint, site.fingerprint());
+    let files = FakeConfigurationFiles::default().with_file(Path::new(site()), site_file().root);
+    let (loaded, fingerprint) =
+        load_site(&files, &metrics, Path::new(abs("/site/repository"))).unwrap();
+    assert_eq!(fingerprint, loaded.fingerprint());
     assert_eq!(outcomes(&metrics).len(), 1);
 
     let invalid = load_site(
         &FakeConfigurationFiles::default(),
         &metrics,
-        Path::new("/site/repository"),
+        Path::new(abs("/site/repository")),
     )
     .unwrap_err();
     assert_eq!(
         codes(&invalid),
-        vec![(PathBuf::from(SITE), ProblemCode::NotFound)]
+        vec![(PathBuf::from(site()), ProblemCode::NotFound)]
     );
     assert_eq!(
         outcomes(&metrics).last().map(|(_, labels)| labels.clone()),

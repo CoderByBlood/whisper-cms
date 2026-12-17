@@ -11,7 +11,7 @@ use application::configuration::{
 };
 use domain::configuration::{RepositorySource, SiteDirectory};
 use support::{
-    SETTINGS, SITE, entry, file, replace, settings_file, site_entries, site_file, site_table,
+    abs, entry, file, replace, settings, settings_file, site, site_entries, site_file, site_table,
     table, text,
 };
 
@@ -34,7 +34,7 @@ fn codes(invalid: &Invalid) -> Vec<(ProblemCode, Option<String>)> {
 fn site_with(edit: impl FnOnce(&mut Vec<(Key, Node)>)) -> SourceFile {
     let mut entries = site_entries();
     edit(&mut entries);
-    file(SITE, entries)
+    file(site(), entries)
 }
 
 /// The site file with `site` holding `entries`.
@@ -194,7 +194,7 @@ fn values_of_the_wrong_kind_are_reported_with_both_kinds() {
     assert_eq!(problem.setting.as_deref(), Some("environments.production"));
 
     let not_a_table = SourceFile {
-        path: PathBuf::from(SITE),
+        path: PathBuf::from(site()),
         root: Node {
             position: Position::new(1, 1),
             value: Value::Array(Vec::new()),
@@ -348,10 +348,10 @@ fn an_unsupported_schema_is_the_only_problem_reported() {
     }
     let problem = one_problem(validate_settings(
         Some(&file(
-            SETTINGS,
+            settings(),
             vec![
                 entry(1, "schema", Value::Integer(9)),
-                entry(2, "site_directory", text("/site")),
+                entry(2, "site_directory", text(abs("/site"))),
             ],
         )),
         &Overrides::default(),
@@ -388,14 +388,14 @@ fn independent_problems_are_reported_together_in_position_order() {
             (ProblemCode::UnknownSetting, 6),
         ]
     );
-    assert_eq!(invalid.files[0].0, PathBuf::from(SITE));
+    assert_eq!(invalid.files[0].0, PathBuf::from(site()));
 }
 
 #[test]
 fn settings_resolve_relative_paths_against_the_file() {
     let settings = validate_settings(
         Some(&file(
-            SETTINGS,
+            settings(),
             vec![
                 entry(1, "schema", Value::Integer(1)),
                 entry(2, "site_directory", text("sites/blog")),
@@ -407,11 +407,13 @@ fn settings_resolve_relative_paths_against_the_file() {
     .unwrap();
     assert_eq!(
         settings.site_directory().path(),
-        PathBuf::from("/home/me/sites/blog")
+        PathBuf::from(abs("/home/me/sites/blog"))
     );
     assert_eq!(
         settings.repository(),
-        Some(&RepositorySource::Local(PathBuf::from("/home/me/../repo")))
+        Some(&RepositorySource::Local(PathBuf::from(abs(
+            "/home/me/../repo"
+        ))))
     );
 }
 
@@ -420,7 +422,7 @@ fn a_valid_settings_file_without_a_repository() {
     let settings = validate_settings(Some(&settings_file()), &Overrides::default()).unwrap();
     assert_eq!(
         settings.site_directory(),
-        &SiteDirectory::new(PathBuf::from("/site")).unwrap()
+        &SiteDirectory::new(PathBuf::from(abs("/site"))).unwrap()
     );
     assert_eq!(settings.repository(), None);
 }
@@ -428,14 +430,14 @@ fn a_valid_settings_file_without_a_repository() {
 #[test]
 fn overrides_take_precedence_and_resolve_against_their_base() {
     let overrides = Overrides {
-        base: PathBuf::from("/work"),
+        base: PathBuf::from(abs("/work")),
         site_directory: Some(PathBuf::from("other")),
         repository: Some("git@example.com:me/site.git".to_owned()),
     };
     let settings = validate_settings(Some(&settings_file()), &overrides).unwrap();
     assert_eq!(
         settings.site_directory().path(),
-        PathBuf::from("/work/other")
+        PathBuf::from(abs("/work/other"))
     );
     assert!(matches!(
         settings.repository(),
@@ -449,11 +451,11 @@ fn overrides_take_precedence_and_resolve_against_their_base() {
 #[test]
 fn a_site_directory_given_by_override_need_not_be_in_the_file() {
     let overrides = Overrides {
-        base: PathBuf::from("/work"),
-        site_directory: Some(PathBuf::from("/s")),
+        base: PathBuf::from(abs("/work")),
+        site_directory: Some(PathBuf::from(abs("/s"))),
         repository: None,
     };
-    let only_schema = file(SETTINGS, vec![entry(1, "schema", Value::Integer(1))]);
+    let only_schema = file(settings(), vec![entry(1, "schema", Value::Integer(1))]);
     assert!(validate_settings(Some(&only_schema), &overrides).is_ok());
     let problem =
         one_problem(validate_settings(Some(&only_schema), &Overrides::default())).unwrap();
@@ -471,7 +473,7 @@ fn without_a_file_or_override_the_site_directory_is_missing() {
 #[test]
 fn invalid_overrides_are_reported_against_the_command_line() {
     let overrides = Overrides {
-        base: PathBuf::from("/work"),
+        base: PathBuf::from(abs("/work")),
         site_directory: None,
         repository: Some("http://example.com/site.git".to_owned()),
     };
@@ -494,12 +496,12 @@ fn invalid_overrides_are_reported_against_the_command_line() {
 fn site_settings_in_local_settings_say_where_they_belong() {
     let invalid = validate_settings(
         Some(&file(
-            SETTINGS,
+            settings(),
             vec![
                 entry(1, "schema", Value::Integer(1)),
-                entry(2, "site_directory", text("/site")),
+                entry(2, "site_directory", text(abs("/site"))),
                 entry(3, "title", text("Example")),
-                entry(4, "site_dir", text("/x")),
+                entry(4, "site_dir", text(abs("/x"))),
             ],
         )),
         &Overrides::default(),
@@ -527,10 +529,10 @@ fn repository_addresses_with_credentials_or_no_encryption_are_refused() {
     ] {
         let problem = one_problem(validate_settings(
             Some(&file(
-                SETTINGS,
+                settings(),
                 vec![
                     entry(1, "schema", Value::Integer(1)),
-                    entry(2, "site_directory", text("/site")),
+                    entry(2, "site_directory", text(abs("/site"))),
                     entry(3, "repository", text(address)),
                 ],
             )),
@@ -542,7 +544,7 @@ fn repository_addresses_with_credentials_or_no_encryption_are_refused() {
     }
     let problem = one_problem(validate_settings(
         Some(&file(
-            SETTINGS,
+            settings(),
             vec![
                 entry(1, "schema", Value::Integer(1)),
                 entry(2, "site_directory", Value::Integer(3)),
@@ -578,10 +580,10 @@ fn every_site_setting_name_is_refused_in_local_settings() {
     ] {
         let problem = one_problem(validate_settings(
             Some(&file(
-                SETTINGS,
+                settings(),
                 vec![
                     entry(1, "schema", Value::Integer(1)),
-                    entry(2, "site_directory", text("/site")),
+                    entry(2, "site_directory", text(abs("/site"))),
                     entry(3, name, text("x")),
                 ],
             )),
@@ -607,10 +609,10 @@ fn ssh_addresses_with_a_user_name_are_accepted() {
     ] {
         let settings = validate_settings(
             Some(&file(
-                SETTINGS,
+                settings(),
                 vec![
                     entry(1, "schema", Value::Integer(1)),
-                    entry(2, "site_directory", text("/site")),
+                    entry(2, "site_directory", text(abs("/site"))),
                     entry(3, "repository", text(address)),
                 ],
             )),

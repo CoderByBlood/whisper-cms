@@ -6,9 +6,24 @@
     reason = "each test file uses only part of the support module"
 )]
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use application::configuration::{Key, Node, Position, SourceFile, Value};
+
+/// `path`, which starts with `/`, made absolute on the host. On Windows an absolute path also
+/// needs a drive, which is taken from the temporary directory; elsewhere there is none.
+pub fn abs(path: &str) -> &'static str {
+    let temporary = std::env::temp_dir();
+    let drive = temporary
+        .components()
+        .next()
+        .and_then(|first| match first {
+            Component::Prefix(prefix) => prefix.as_os_str().to_str(),
+            _ => None,
+        })
+        .unwrap_or_default();
+    Box::leak(format!("{drive}{path}").into_boxed_str())
+}
 
 /// One `name = value` entry on `line`.
 pub fn entry(line: u32, name: &str, value: Value) -> (Key, Node) {
@@ -43,8 +58,14 @@ pub fn file(path: &str, entries: Vec<(Key, Node)>) -> SourceFile {
     }
 }
 
-pub const SITE: &str = "/site/repository/site.toml";
-pub const SETTINGS: &str = "/home/me/instance.toml";
+/// The site configuration file the tests use.
+pub fn site() -> &'static str {
+    abs("/site/repository/site.toml")
+}
+/// The settings file the tests use.
+pub fn settings() -> &'static str {
+    abs("/home/me/instance.toml")
+}
 
 /// The entries of the valid site configuration's `site` table.
 pub fn site_table() -> Vec<(Key, Node)> {
@@ -79,15 +100,15 @@ pub fn site_entries() -> Vec<(Key, Node)> {
 }
 
 pub fn site_file() -> SourceFile {
-    file(SITE, site_entries())
+    file(site(), site_entries())
 }
 
 pub fn settings_file() -> SourceFile {
     file(
-        SETTINGS,
+        settings(),
         vec![
             entry(1, "schema", Value::Integer(1)),
-            entry(2, "site_directory", text("/site")),
+            entry(2, "site_directory", text(abs("/site"))),
         ],
     )
 }
