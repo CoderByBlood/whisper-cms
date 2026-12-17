@@ -10,6 +10,7 @@ use domain::configuration::{
     SITE_CONFIGURATION_FILE, SITE_SCHEMA, SchemaVersion, SiteConfiguration, SiteDescription,
     SiteDirectory, SiteTitle, TimeZoneName, time_zone_names,
 };
+use domain::repository::CommitId;
 
 type TestResult = Result<(), InvalidValue>;
 
@@ -507,6 +508,14 @@ fn instance_settings_hold_their_values() -> TestResult {
     let settings = InstanceSettings::new(directory.clone(), Some(remote.clone()));
     assert_eq!(settings.site_directory(), &directory);
     assert_eq!(settings.repository(), Some(&remote));
+    let commit = CommitId::from_bytes([7; 20]);
+    assert_eq!(settings.trusted_commit(), None);
+    assert_eq!(
+        settings
+            .with_trusted_commit(Some(commit.clone()))
+            .trusted_commit(),
+        Some(&commit)
+    );
     assert_eq!(InstanceSettings::new(directory, None).repository(), None);
     Ok(())
 }

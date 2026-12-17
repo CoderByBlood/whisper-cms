@@ -1,5 +1,6 @@
 //! The site repository: its ports, its errors, and the use cases that open, clone, pull, check,
-//! and read it (Principle X; specs/007-git-repository-access).
+//! verify the signers of its commits, and read it (Principles IX and X; specs/007-git-repository-access
+//! and specs/008-commit-signer-verification).
 //!
 //! The Git library sits behind [`SiteRepositories`] and [`SiteRepository`], which `adapter-git`
 //! implements. Every decision about what is accepted (which branches move, which paths may be
@@ -10,14 +11,23 @@
 mod credentials;
 mod decide;
 mod error;
+mod judge;
 mod ports;
+mod pull;
 mod use_cases;
+mod verify;
 
 pub use credentials::SecretCredentials;
 pub use decide::decide;
 pub use error::{GitError, TreeReadError};
-pub use ports::{BranchMove, RemoteCredentials, SiteRepositories, SiteRepository};
+pub use judge::{Evidence, judge};
+pub use ports::{
+    BranchMove, ChangedPath, CommitRecord, RemoteCredentials, SignatureError, SignatureVerifier,
+    SiteRepositories, SiteRepository,
+};
+pub use pull::{pull, verify_environments};
 pub use use_cases::{
-    READ_LIMIT, check_integrity, environment_head, list_environment, open_or_clone, pull,
+    READ_LIMIT, check_integrity, environment_head, list_environment, open_or_clone,
     read_environment,
 };
+pub use verify::{Chain, Stop, Verification, verify_commits};

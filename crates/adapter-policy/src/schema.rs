@@ -21,7 +21,7 @@ pub const fn entity_type(kind: IdentityKind) -> &'static str {
 /// kinds of identity, members of roles, each with its identifier as `id` (such as `admin:ana`);
 /// the site; and one action per entry of the catalogue, which only the kinds of identity it
 /// allows can perform. Item actions carry the item in `context.item`, with its `kind`, `owner`
-/// (an identifier), and `status`.
+/// (an identifier), and `status`; path actions carry the path in `context.path`.
 ///
 /// ```
 /// let schema = adapter_policy::cedar_schema();
@@ -43,6 +43,7 @@ pub fn cedar_schema() -> String {
             .collect();
         let context = match action.scope() {
             Scope::Item => "{ item: Item }",
+            Scope::Path => "{ path: String }",
             Scope::Site => "{}",
         };
         let _ = writeln!(

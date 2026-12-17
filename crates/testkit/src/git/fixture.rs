@@ -1,10 +1,13 @@
 //! Git fixtures built with the `git` program.
 
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use domain::repository::CommitId;
+
+use super::Signer;
 
 /// Runs the `git` program isolated from the user's and the system's configuration: no system
 /// file, an empty global file, no terminal prompts, and a fixed author, committer, and date.
@@ -106,6 +109,121 @@ impl Git {
                 &["commit", "--quiet", "--amend", "-m", "rewritten history"],
             )
         })
+    }
+
+    /// As [`Git::commit`], signed by `signer`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Git::commit`].
+    pub fn commit_signed(
+        &self,
+        directory: &Path,
+        branch: &str,
+        files: &[(&str, &[u8])],
+        message: &str,
+        signer: &Signer,
+    ) -> Result<CommitId, String> {
+        self.commit(directory, branch, files, message)
+            .and_then(|_| self.sign(directory, branch, signer))
+    }
+
+    /// Merges `other`, a branch or commit, into `branch`, whose commit stays the first parent,
+    /// always making a merge commit. Returns it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Git::run`].
+    pub fn merge(&self, directory: &Path, branch: &str, other: &str) -> Result<CommitId, String> {
+        self.on_branch(directory, branch, |git| {
+            git.run(
+                directory,
+                &["merge", "--quiet", "--no-ff", "-m", "merge", other],
+            )
+        })
+    }
+
+    /// Replaces the last commit of `branch` with the same commit signed by `signer`, as
+    /// `git commit -S` would have made it. Returns the signed commit.
+    ///
+    /// # Errors
+    ///
+    /// As [`Git::run`].
+    pub fn sign(
+        &self,
+        directory: &Path,
+        branch: &str,
+        signer: &Signer,
+    ) -> Result<CommitId, String> {
+        self.payload(directory, branch).and_then(|payload| {
+            signer
+                .sign("git", &payload)
+                .and_then(|signature| self.with_signature(directory, branch, &signature))
+        })
+    }
+
+    /// The bytes of the last commit of `branch`, which a signature of it is over.
+    ///
+    /// # Errors
+    ///
+    /// As [`Git::run`].
+    pub fn payload(&self, directory: &Path, branch: &str) -> Result<Vec<u8>, String> {
+        self.command(directory)
+            .args(["cat-file", "commit", branch])
+            .output()
+            .map_err(|error| error.to_string())
+            .and_then(|output| succeeded(&output).map(|_| output.stdout))
+    }
+
+    /// Replaces the last commit of `branch` with the same commit carrying `signature`, whatever
+    /// it is. Returns the new commit.
+    ///
+    /// # Errors
+    ///
+    /// As [`Git::run`].
+    pub fn with_signature(
+        &self,
+        directory: &Path,
+        branch: &str,
+        signature: &str,
+    ) -> Result<CommitId, String> {
+        self.payload(directory, branch).and_then(|payload| {
+            let text = String::from_utf8_lossy(&payload).into_owned();
+            let (headers, message) = text.split_once("\n\n").unwrap_or((&text, ""));
+            // A header's later lines start with a space.
+            let folded = signature.trim_end().replace('\n', "\n ");
+            let commit = format!("{headers}\ngpgsig {folded}\n\n{message}");
+            self.store(directory, "commit", commit.as_bytes())
+                .and_then(|id| {
+                    let reference = format!("refs/heads/{branch}");
+                    self.run(directory, &["update-ref", &reference, &id])
+                })
+                .and_then(|_| self.head(directory, branch))
+        })
+    }
+
+    /// Stores an object of `kind` holding `content`, without checking it, and returns its id.
+    ///
+    /// # Errors
+    ///
+    /// As [`Git::run`].
+    pub fn store(&self, directory: &Path, kind: &str, content: &[u8]) -> Result<String, String> {
+        self.command(directory)
+            .args(["hash-object", "--literally", "-t", kind, "-w", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .and_then(|mut child| {
+                // Dropping the pipe after writing ends the program's input.
+                child
+                    .stdin
+                    .take()
+                    .map_or(Ok(()), |mut input| input.write_all(content))
+                    .and_then(|()| child.wait_with_output())
+            })
+            .map_err(|error| error.to_string())
+            .and_then(|output| succeeded(&output))
     }
 
     /// Runs `change` with `branch` checked out (created when new), reads the branch's commit,

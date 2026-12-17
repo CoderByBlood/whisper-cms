@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use super::{InvalidValue, REPOSITORY_DIRECTORY, SITE_CONFIGURATION_FILE};
+use crate::repository::CommitId;
 
 /// The local directory that holds an instance's working copy of the site repository and, in later
 /// features, its data stores. Always absolute.
@@ -203,13 +204,14 @@ impl KeySourceSettings {
 }
 
 /// One instance's machine-specific settings: its site directory, optionally where its site
-/// repository comes from, and where its secrets' protection key comes from. Never committed to the
+/// repository comes from and the commit trust in it starts at, and where its secrets' protection key comes from. Never committed to the
 /// site repository.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct InstanceSettings {
     site_directory: SiteDirectory,
     repository: Option<RepositorySource>,
     repository_certificate: Option<PathBuf>,
+    trusted_commit: Option<CommitId>,
     secrets: KeySourceSettings,
 }
 
@@ -222,6 +224,7 @@ impl InstanceSettings {
             site_directory,
             repository,
             repository_certificate: None,
+            trusted_commit: None,
             secrets: KeySourceSettings::Platform,
         }
     }
@@ -247,6 +250,22 @@ impl InstanceSettings {
     #[must_use]
     pub fn repository_certificate(&self) -> Option<&Path> {
         self.repository_certificate.as_deref()
+    }
+
+    /// These settings with `commit` as the commit this instance trusts as-is.
+    #[must_use]
+    pub fn with_trusted_commit(self, commit: Option<CommitId>) -> Self {
+        Self {
+            trusted_commit: commit,
+            ..self
+        }
+    }
+
+    /// The commit this instance trusts as-is, with its history and the policy it holds. Every later
+    /// commit must be signed by a signer that policy authorizes.
+    #[must_use]
+    pub const fn trusted_commit(&self) -> Option<&CommitId> {
+        self.trusted_commit.as_ref()
     }
 
     /// Where the protection key of the secrets store comes from.

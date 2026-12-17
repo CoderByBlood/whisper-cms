@@ -10,12 +10,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use adapter_policy::{CedarEngine, CedarPolicies};
 use application::configuration::Invalid;
 use application::policy::{
-    CedarSource, Identities, LoadedPolicy, PolicyEngine, authorize, default_roles,
+    CedarSource, Identities, LoadedPolicy, PolicyEngine, authorize, default_roles, default_signers,
 };
 use domain::configuration::InvalidValue;
 use domain::policy::{
     Action, AdminIdentity, Decision, DisplayName, ExtensionSelector, IdentityId, IdentityName,
-    ItemKind, PolicySet, Question, Resource, Role, RoleName, Status, SystemIdentity,
+    ItemKind, PolicySet, Question, Resource, Role, RoleName, SignerRule, Status, SystemIdentity,
 };
 use testkit::fakes::FakeMetrics;
 
@@ -34,9 +34,18 @@ pub fn admin(name: &str, roles: &[&str]) -> Result<AdminIdentity, InvalidValue> 
     ))
 }
 
-/// A policy set of `roles` and `admins`, with the server holding `server` and every extension
-/// `extension`, when those roles exist.
+/// [`set_with`] the signer rules `whisper init` writes.
 pub fn set(roles: Vec<Role>, admins: Vec<AdminIdentity>) -> Result<PolicySet, String> {
+    set_with(roles, admins, default_signers())
+}
+
+/// A policy set of `roles`, `admins`, and `signers`, with the server holding `server` and every extension
+/// `extension`, when those roles exist.
+pub fn set_with(
+    roles: Vec<Role>,
+    admins: Vec<AdminIdentity>,
+    signers: Vec<SignerRule>,
+) -> Result<PolicySet, String> {
     let has = |name: &str| roles.iter().any(|r| r.name().as_str() == name);
     let systems = if has("server") {
         BTreeMap::from([(
@@ -54,7 +63,7 @@ pub fn set(roles: Vec<Role>, admins: Vec<AdminIdentity>) -> Result<PolicySet, St
     } else {
         BTreeMap::new()
     };
-    PolicySet::new(roles, admins, systems, extensions).map_err(|e| format!("{e:?}"))
+    PolicySet::new(roles, admins, systems, extensions, signers).map_err(|e| format!("{e:?}"))
 }
 
 /// The default roles, with one admin per default admin role, named after it, and `admin:ana`
@@ -74,6 +83,7 @@ pub fn starter() -> Result<Identities, InvalidValue> {
     Ok(Identities::starter(
         IdentityName::new("ana")?,
         DisplayName::new("Ana")?,
+        Vec::new(),
     ))
 }
 
@@ -115,6 +125,15 @@ pub fn site(identity: &str, action: Action) -> Result<Question, InvalidValue> {
         identity: IdentityId::parse(identity)?,
         action,
         resource: Resource::Site,
+    })
+}
+
+/// A question by `identity` about changing `path`.
+pub fn change(identity: &str, path: &str) -> Result<Question, InvalidValue> {
+    Ok(Question {
+        identity: IdentityId::parse(identity)?,
+        action: Action::RepositoryChange,
+        resource: Resource::Path(path.to_owned()),
     })
 }
 

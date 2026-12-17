@@ -17,6 +17,7 @@ fn identities() -> Result<Identities, String> {
     let mut identities = Identities::starter(
         IdentityName::new("ana").map_err(text)?,
         DisplayName::new("Ana").map_err(text)?,
+        Vec::new(),
     );
     for (name, role) in [("bo", "author"), ("cy", "editor")] {
         identities.admins.push(AdminIdentity::new(

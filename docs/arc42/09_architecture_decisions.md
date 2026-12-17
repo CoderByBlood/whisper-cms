@@ -61,6 +61,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-046 | Cedar evaluates policy; owners author TOML | A verified engine decides; simple roles stay simple to write |
 | AD-047 | Seal each instance's secrets in one authenticated file under a platform or operator key | Tampering is detected, credentials stay per instance, and extensions cannot reach them |
 | AD-048 | Read Git through `gix` with our own working-copy writer; pulls only fast-forward | Damage and rewritten history are caught, and no repository code or Git configuration runs |
+| AD-049 | Verify SSH-signed commits by the parent commit's policy, from a pinned trusted commit | Nobody can authorize themselves, and trust never comes from the remote |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -865,3 +866,24 @@ Servers and admin clients clone and update the site repository and read each env
 - rustls with `aws-lc-rs` joins the tree; `webpki-root-certs` adds a CDLA-Permissive-2.0 licence exception in `deny.toml`.  
 - SSH remotes (TD-17) and Bitbucket's token user name (TD-18) wait for later features.  
 - `whisper pull` and `whisper integrity` are added; `whisper integrity` exits with the new status 66 when there is no repository.
+
+## 9.50 AD-049 — Verify SSH-Signed Commits by the Parent Commit's Policy, From a Pinned Trusted Commit
+**Context:**  
+Anyone who can push to the Git remote could otherwise change what a server serves (AD-030, R-20). The policy that says who may change what is itself in the repository, so a commit must not be able to grant itself access, and a new instance needs a starting point that the remote cannot choose (Principles I, X).
+
+**Decision:**  
+The operator pins a `trusted_commit` in the instance settings; it and its history are trusted. Every later commit must carry an SSH signature, which `adapter-signing` checks with the `ssh-key` crate behind the `SignatureVerifier` port, giving only the key. `application` judges each commit by the policy at its **first parent**: the key must belong to an enabled admin, and Cedar must permit `repository.change` on every path changed. Signer rules are a new `signers` kind of policy file, translated to Cedar like roles. A commit whose own policy is invalid is refused. A branch advances only along its own first-parent line, to the newest commit whose new history is all accepted, and these stops are recorded in `.git/whisper/verified` before any branch moves. Specification: `specs/008-commit-signer-verification/`.
+
+**Rationale:**  
+- Judging by the parent means a change to the policy takes effect only after someone already allowed has made it.  
+- By itself that rule would let a removed admin fork from before their removal and merge the branch into that fork; requiring the branch's own first-parent line closes this while ordinary merges still work.  
+- A branch, not the whole pull, stops at a refused commit, so one bad push does not hold up other environments.  
+- SSH keys are what authors already use for Git, need no key server or web of trust, and are verified in pure Rust on every platform.  
+- Rejected: trusting the first commit seen (the remote would choose it); trusting a hosting service's "verified" mark (it does not know the policy); OpenPGP (a large dependency and key-management burden, TD-20); a list of signers outside the repository (not versioned with the site).
+
+**Consequences:**  
+- An instance without `trusted_commit` cannot pull (exit 78).  
+- RSA keys are refused (TD-19), and merges made by a hosting service's button are refused because the service signs them, not an admin (TD-21).  
+- A branch the instance has never had is judged from the verified commit it starts from, so a person an older policy allowed and who can still push could create it.  
+- Naming a later `trusted_commit` accepts everything before it, which is how an operator recovers when no allowed admin remains.  
+- The server runtime (feature 18) calls `verify_environments` before serving.

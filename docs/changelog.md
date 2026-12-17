@@ -41,6 +41,16 @@
 - `whisper secret` works before the first clone, accepting any valid `--environment`, so a private
   remote's token can be stored first.
 - Both commands are documented in `docs/usage.md`.
+- Commit signer verification: an instance takes only commits signed with an admin's SSH key whom the
+  policy allows to change every path the commit changes. Each commit is judged by the policy of its
+  first parent, so nobody can give themselves access. `whisper pull` stops a branch before its first
+  refused commit, says why, and exits 65; the other branches still move.
+- The new `trusted_commit` instance setting names the commit an instance trusts; `whisper pull`
+  needs it (exit 78).
+- Admins have `keys` in `policy/identities.toml`, and the new `signers` policy files say who may
+  change which paths. `whisper init` writes `policy/signers.toml`, which lets administrators change
+  everything, and takes the first administrator's key with `--signing-key`.
+- `whisper integrity` also reports a branch that is at an unverified commit.
 
 ## v0.0.1
 

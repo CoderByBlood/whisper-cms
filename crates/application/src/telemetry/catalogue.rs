@@ -46,8 +46,8 @@ pub const SECRETS_OPERATIONS: Counter = Counter::new(
     &["operation", "outcome"],
 );
 
-/// Operations on the site repository; `operation` is `open`, `clone`, `pull`, `verify`, `read`,
-/// or `list`, and `outcome` is `success` or the kind of error. Paths and addresses are never
+/// Operations on the site repository; `operation` is `open`, `clone`, `pull`, `signers`,
+/// `verify`, `read`, or `list`, and `outcome` is `success` or the kind of error. Paths and addresses are never
 /// labels.
 pub const GIT_OPERATIONS: Counter = Counter::new(
     "whisper.git.operations",
@@ -56,13 +56,22 @@ pub const GIT_OPERATIONS: Counter = Counter::new(
     &["operation", "outcome"],
 );
 
-/// Time to clone, pull, or verify the site repository; `operation` is `clone`, `pull`, or
-/// `verify`.
+/// Time to clone, pull, or verify the site repository; `operation` is `clone`, `pull`, `signers`
+/// (verifying commit signatures), or `verify` (checking integrity).
 pub const GIT_DURATION: Histogram = Histogram::new(
     "whisper.git.duration",
     Unit::Seconds,
     "Time to clone, pull, or verify the site repository.",
     &["operation"],
+);
+
+/// Commits whose signer was verified; `outcome` is `accepted` or `refused`, and `reason` is the
+/// refusal reason or `none`. Commits, signers, and keys are never labels.
+pub const GIT_COMMITS: Counter = Counter::new(
+    "whisper.git.commits",
+    Unit::Count,
+    "Commits whose signer was verified.",
+    &["outcome", "reason"],
 );
 
 /// Every metric. A metric not listed here is not exported.
@@ -74,6 +83,7 @@ pub const CATALOGUE: &[Metric] = &[
     SECRETS_OPERATIONS.metric(),
     GIT_OPERATIONS.metric(),
     GIT_DURATION.metric(),
+    GIT_COMMITS.metric(),
 ];
 
 /// Name endings that repeat the unit, which the unit field already gives.

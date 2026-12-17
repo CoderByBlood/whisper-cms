@@ -43,6 +43,8 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Working-Copy Record** | `.git/whisper/checkout`, written before WhisperCMS changes any file of the working copy and removed after; if it remains, the update was interrupted and the next pull finishes it. |
 | **Review Branch** | A dedicated branch in the site repository, never served, on which servers push pending change proposals (without visitor personal data) and administrators commit their approve or reject decisions. |
 | **Commit Signer Verification** | The server check, before serving a commit, that every new commit is validly signed and that its signer is authorized by policy for the paths it changes. |
+| **Trusted Commit** | The commit the operator names in an instance's settings. It and its history are trusted; every later commit is verified. |
+| **Verified Record** | The instance's own note, inside `.git`, of the last verified commit of each environment branch. |
 | **Blue-Green Swap** | Applying a commit that changes configuration, extensions, or policies by starting a new server instance on it and switching traffic once it is ready. Content-only commits are re-ingested by the running instance instead. |
 | **Configuration Files** | Human-readable files defining instance behavior and extension state: local instance settings and the site configuration. |
 | **Site Configuration** | `site.toml` at the root of the site repository: the site's title, description, base address, time zone, and environments. Versioned in Git and shared by every instance of the site. |
@@ -116,6 +118,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Role** | A named set of grants, which may include other roles, held by identities. |
 | **Grant** | Permission in a role to perform one action, optionally only on owned items and on some kinds and statuses. |
 | **Decision** | The outcome of an authorization question: allowed or denied, why, the deciding rule, and the policy fingerprint. |
+| **Signer Rule** | A rule in a `signers` policy file that lets the holders of roles, or named admins, change the paths matching its patterns. |
 | **Policy Fingerprint** | A SHA-256 hash of the policy's canonical form, which comments, formatting, and order never change. |
 | **Authorization** | The process of verifying whether an identity may perform an action, enforced by the policy engine. |
 | **Ingress Boundary** | Network layer boundary that filters and validates all external requests. |

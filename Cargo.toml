@@ -56,11 +56,14 @@ windows-native-keyring-store = "1"
 secret-service = { version = "6", features = ["crypto-rust"] }
 rpassword = "7"
 portable-pty = "0.9"
+# Commit signatures (specs/008-commit-signer-verification/plan.md, Dependency Register).
+ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "p256", "p384"] }
+base64ct = { version = "1.8", default-features = false, features = ["alloc"] }
 
 # Settings read by `cargo xtask` (specs/002-ci-pipeline/data-model.md).
 [workspace.metadata.xtask]
 # Crates used by admin clients: built for every mobile target in rust-toolchain.toml.
-admin-client-crates = ["domain", "application", "adapter-config", "adapter-secrets"]
+admin-client-crates = ["domain", "application", "adapter-config", "adapter-secrets", "adapter-signing"]
 # The nightly that runs Miri on allowlisted `unsafe` crates; never used to build the product.
 miri-toolchain = "nightly-2026-12-14"
 

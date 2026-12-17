@@ -9,12 +9,12 @@ use application::configuration::{
     ConfigurationFiles, InitializeError, Links, Node, Prepared, ReadError, RepositoryInitializer,
     SourceFile, WriteError, WriteErrorKind,
 };
-use application::policy::{Identities, default_roles};
+use application::policy::{Identities, default_roles, default_signers};
 use domain::configuration::{
     BaseAddress, BranchName, EnvironmentName, Environments, InstanceSettings, InvalidValue,
     RepositorySource, SiteConfiguration, SiteDescription, SiteDirectory, SiteTitle, TimeZoneName,
 };
-use domain::policy::{DisplayName, IdentityName, PolicySet, Role};
+use domain::policy::{DisplayName, IdentityName, PolicySet, Role, SignerRule};
 use testkit::conformance::{configuration_files, repository_initializer};
 use testkit::fakes::{FakeConfigurationFiles, FakeRepositoryInitializer, Step};
 
@@ -70,6 +70,7 @@ fn policy() -> Result<PolicySet, String> {
     let mut identities = Identities::starter(
         IdentityName::new("ana").map_err(|e| e.to_string())?,
         DisplayName::new("Ana Lima").map_err(|e| e.to_string())?,
+        vec![testkit::git::Signer::new(1)?.key().clone()],
     );
     identities.extensions.insert(
         domain::policy::ExtensionSelector::One(
@@ -82,6 +83,7 @@ fn policy() -> Result<PolicySet, String> {
         identities.admins,
         identities.systems,
         identities.extensions,
+        default_signers(),
     )
     .map_err(|e| format!("{e:?}"))
 }
@@ -204,6 +206,7 @@ fn fail_on_makes_one_step_fail_once() {
         (Step::WriteSettings, 3),
         (Step::WriteRoles, 4),
         (Step::WriteIdentities, 5),
+        (Step::WriteSigners, 6),
     ];
     let roles: Vec<Role> = policy().unwrap().roles().cloned().collect();
     let identities = Identities::of(&policy().unwrap());
@@ -217,6 +220,10 @@ fn fail_on_makes_one_step_fail_once() {
             files.write_settings(&root().join("instance.toml"), &settings(None).unwrap()),
             files.write_roles(&root().join("other/policy/roles.toml"), &roles),
             files.write_identities(&root().join("other/policy/identities.toml"), &identities),
+            files.write_signers(
+                &root().join("other/policy/signers.toml"),
+                &default_signers(),
+            ),
         ];
         for (index, result) in results.iter().enumerate() {
             if index == failing {
@@ -244,6 +251,10 @@ fn fail_on_makes_one_step_fail_once() {
             Step::WriteIdentities => {
                 files.write_identities(&root().join("other/policy/identities.toml"), &identities)
             }
+            Step::WriteSigners => files.write_signers(
+                &root().join("other/policy/signers.toml"),
+                &default_signers(),
+            ),
         };
         assert_eq!(again, Ok(()), "{step:?} fails only once");
     }
@@ -326,6 +337,8 @@ enum FilesRule {
     ChangeTexts,
     FollowLinks,
     NeedParents,
+    KeepMarks,
+    ParseAnything,
 }
 
 impl ConfigurationFiles for Broken {
@@ -346,6 +359,24 @@ impl ConfigurationFiles for Broken {
             FilesRule::ChangeTexts => self.inner.read_text(path, links).map(|_| String::new()),
             FilesRule::FollowLinks => self.inner.read_text(path, Links::Allowed),
             _ => self.inner.read_text(path, links),
+        }
+    }
+
+    fn parse(&self, path: &Path, bytes: &[u8]) -> Result<SourceFile, ReadError> {
+        if self.rule == FilesRule::ParseAnything {
+            return Ok(SourceFile {
+                path: path.to_path_buf(),
+                root: self.other.clone(),
+            });
+        }
+        self.inner.parse(path, bytes)
+    }
+
+    fn parse_text(&self, bytes: &[u8]) -> Result<String, ReadError> {
+        match self.rule {
+            FilesRule::ChangeTexts => self.inner.parse_text(bytes).map(|_| String::new()),
+            FilesRule::KeepMarks => Ok(String::from_utf8_lossy(bytes).into_owned()),
+            _ => self.inner.parse_text(bytes),
         }
     }
 
@@ -409,6 +440,13 @@ impl ConfigurationFiles for Broken {
             let _ = self.inner.remove_file(path);
         }
         self.inner.write_identities(path, identities)
+    }
+
+    fn write_signers(&self, path: &Path, rules: &[SignerRule]) -> Result<(), WriteError> {
+        if self.rule == FilesRule::ReplaceFiles {
+            let _ = self.inner.remove_file(path);
+        }
+        self.inner.write_signers(path, rules)
     }
 
     fn remove_file(&self, path: &Path) -> Result<(), WriteError> {
@@ -493,6 +531,10 @@ fn the_listing_and_policy_suites_reject_each_broken_rule() {
             FilesRule::ReplaceFiles,
             "writing over an identities file must fail",
         ),
+        (
+            FilesRule::ReplaceFiles,
+            "writing over a signers file must fail",
+        ),
     ];
     for (rule, message) in writes {
         let broken = Broken {
@@ -502,6 +544,55 @@ fn the_listing_and_policy_suites_reject_each_broken_rule() {
         };
         let error = configuration_files::check_policy_writes(&broken, &root(), &policy().unwrap())
             .expect_err("must reject");
+        assert!(error.contains(message), "{rule:?}: {error}");
+    }
+}
+
+/// The fake serving the text `text` at the returned path, and parsing it.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failure fails the test"
+)]
+fn parsed(text: &str) -> (FakeConfigurationFiles, PathBuf) {
+    let path = root().join("parsed.toml");
+    let node = testkit::fakes::site_document(&site().unwrap());
+    let files = fake()
+        .with_document(text, node.clone())
+        .with_file(&path, node);
+    (files, path)
+}
+
+#[test]
+fn the_fake_files_parse_and_the_suite_rejects_each_broken_rule() {
+    let text = "site = 1\n";
+    let (files, path) = parsed(text);
+    assert_eq!(
+        configuration_files::check_parsing(&files, &path, text),
+        Ok(())
+    );
+    let cases = [
+        (FilesRule::ForgetValues, "must give what reading it gives"),
+        (FilesRule::ChangeTexts, "parsing text must give the text"),
+        (FilesRule::ParseAnything, "must be a syntax error"),
+        (FilesRule::KeepMarks, "must refuse a byte-order mark"),
+        (FilesRule::KeepMarks, "must refuse bytes that are not UTF-8"),
+    ];
+    let other = SiteConfiguration::new(
+        SiteTitle::new("Other").unwrap(),
+        None,
+        BaseAddress::parse("https://other.example/").unwrap(),
+        TimeZoneName::utc(),
+        site().unwrap().environments().clone(),
+    );
+    for (rule, message) in cases {
+        let (inner, path) = parsed(text);
+        let broken = Broken {
+            inner,
+            rule,
+            other: testkit::fakes::site_document(&other),
+        };
+        let error =
+            configuration_files::check_parsing(&broken, &path, text).expect_err("must reject");
         assert!(error.contains(message), "{rule:?}: {error}");
     }
 }
@@ -537,4 +628,14 @@ fn the_repositories_suite_rejects_broken_implementations() {
         "{refusing}"
     );
     assert!(refusing.contains("naming the path"), "{refusing}");
+}
+
+#[test]
+fn a_settings_document_holds_the_trusted_commit() {
+    let commit = domain::repository::CommitId::from_bytes([7; 20]);
+    let settings = InstanceSettings::new(SiteDirectory::new(root()).unwrap(), None);
+    let without = testkit::fakes::settings_document(&settings);
+    let with = testkit::fakes::settings_document(&settings.with_trusted_commit(Some(commit)));
+    assert_ne!(without, with);
+    assert!(format!("{with:?}").contains(&"07".repeat(20)));
 }

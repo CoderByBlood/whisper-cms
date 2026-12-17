@@ -266,7 +266,7 @@ fn every_file_needs_a_table_a_schema_and_a_kind() {
             1,
             table(vec![
                 entry(1, "schema", Value::Integer(2)),
-                entry(2, "kind", text("signers")),
+                entry(2, "kind", text("rules")),
             ]),
         ),
     };

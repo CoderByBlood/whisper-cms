@@ -14,10 +14,10 @@ mod schema;
 mod validate;
 
 pub use authorize::authorize;
-pub use defaults::{Identities, default_roles};
-pub use load::{LoadedPolicy, load_policy};
+pub use defaults::{Identities, default_roles, default_signers};
+pub use load::{LoadedPolicy, load_policy, load_policy_at};
 pub use ports::{CedarSource, EngineVerdict, PolicyEngine};
-pub use schema::{COMMON_SCHEMA, IDENTITIES_SCHEMA, ROLES_SCHEMA};
+pub use schema::{COMMON_SCHEMA, IDENTITIES_SCHEMA, ROLES_SCHEMA, SIGNERS_SCHEMA};
 pub use validate::validate_policy_files;
 
 /// The directory of the site repository that holds the policy files.
@@ -29,8 +29,14 @@ pub const ROLES_KIND: &str = "roles";
 /// The `kind` of a policy file that defines identities.
 pub const IDENTITIES_KIND: &str = "identities";
 
+/// The `kind` of a policy file that says who may change which paths of the site repository.
+pub const SIGNERS_KIND: &str = "signers";
+
 /// The file of roles `whisper init` writes, in the policy directory.
 pub const ROLES_FILE: &str = "roles.toml";
 
 /// The file of identities `whisper init` writes, in the policy directory.
 pub const IDENTITIES_FILE: &str = "identities.toml";
+
+/// The file of signer rules `whisper init` writes, in the policy directory.
+pub const SIGNERS_FILE: &str = "signers.toml";

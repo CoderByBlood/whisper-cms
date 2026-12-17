@@ -10,4 +10,6 @@ mod render;
 pub use files::{MAX_FILE_SIZE, TomlFiles};
 pub use location::{Platform, default_settings_path};
 pub use parse::parse;
-pub use render::{render_identities, render_roles, render_settings, render_site_configuration};
+pub use render::{
+    render_identities, render_roles, render_settings, render_signers, render_site_configuration,
+};

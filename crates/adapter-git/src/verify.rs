@@ -6,16 +6,20 @@ use std::collections::HashSet;
 use application::repository::GitError;
 use domain::configuration::{EnvironmentName, Environments};
 use domain::repository::{
-    EnvironmentHead, IntegrityProblem, IntegrityReport, ObjectId, ObjectKind,
+    CommitId, EnvironmentHead, IntegrityProblem, IntegrityReport, ObjectId, ObjectKind,
+    VerifiedRecord,
 };
 
-use crate::branches::{checked_out, head, object_id};
-use crate::{GixRepository, working_copy};
+use crate::branches::{checked_out, contains, head, object_id};
+use crate::{GixRepository, history, working_copy};
 
-/// The integrity report of `clone` for `environments` (FR-008).
+/// The integrity report of `clone` for `environments` (FR-008), which also names each branch at a
+/// commit in the history of neither `trusted` nor the branch's recorded verified commit. A record
+/// that cannot be read verifies nothing.
 pub fn verify(
     clone: &GixRepository,
     environments: &Environments,
+    trusted: Option<&CommitId>,
 ) -> Result<IntegrityReport, GitError> {
     let heads = environments
         .iter()
@@ -44,12 +48,42 @@ pub fn verify(
             ),
         }
     }
+    let record = history::verified(clone).unwrap_or_default();
+    problems.extend(
+        heads
+            .iter()
+            .filter_map(|head| unverified(clone, head, trusted, &record)),
+    );
     problems.extend(working_copy::problems(clone)?);
     checked_out(&clone.repository).map(|checked_out| IntegrityReport {
         heads,
         checked_out,
         problems,
     })
+}
+
+/// The problem with the branch of `head` when its commit was not verified. A history that cannot
+/// be read verifies nothing; its missing objects are problems of their own.
+fn unverified(
+    clone: &GixRepository,
+    head: &EnvironmentHead,
+    trusted: Option<&CommitId>,
+    record: &VerifiedRecord,
+) -> Option<IntegrityProblem> {
+    let known = |commit: &CommitId| {
+        trusted
+            .into_iter()
+            .chain(record.get(&head.branch))
+            .any(|known| contains(&clone.repository, known, commit).unwrap_or(false))
+    };
+    head.commit
+        .as_ref()
+        .filter(|commit| !known(commit))
+        .map(|commit| IntegrityProblem::UnverifiedBranch {
+            environment: head.environment.clone(),
+            branch: head.branch.clone(),
+            commit: commit.clone(),
+        })
 }
 
 /// The domain's id of `id`.

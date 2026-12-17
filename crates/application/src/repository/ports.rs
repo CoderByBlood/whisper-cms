@@ -3,8 +3,10 @@
 use std::path::Path;
 
 use domain::configuration::{BranchName, Environments, RepositorySource};
+use domain::policy::SigningKey;
 use domain::repository::{
-    CheckedOut, CommitId, IntegrityReport, RepositoryPath, TreeEntry, WorkingCopyUpdate,
+    CheckedOut, CommitId, IntegrityReport, RepositoryPath, TreeEntry, VerifiedRecord,
+    WorkingCopyUpdate,
 };
 use domain::secrets::SecretValue;
 
@@ -25,18 +27,22 @@ pub trait SiteRepositories {
     fn open(&self, path: &Path) -> Result<Option<Self::Repository>, GitError>;
 
     /// Clones `source` into `path`, which must not exist or must be an empty directory: fetches
-    /// the remote's default branch, creates the local branch of the same name, and writes its
-    /// files into the working copy. Environment branches are fetched by the first pull. On any
+    /// the remote's default branch, creates the local branch of the same name at the commit
+    /// `start`, which must be in its history, and writes that commit's files into the working
+    /// copy. Environment branches are fetched by the first pull. On any
     /// failure, everything it created is removed (FR-003).
     ///
     /// # Errors
     ///
     /// [`GitError::DestinationNotEmpty`], [`GitError::Unreachable`],
-    /// [`GitError::CredentialsRefused`], [`GitError::Credentials`], and [`GitError::Io`].
+    /// [`GitError::CredentialsRefused`], [`GitError::Credentials`],
+    /// [`GitError::TrustedCommitMissing`] when the default branch does not contain `start`, and
+    /// [`GitError::Io`].
     fn clone_from(
         &self,
         source: &RepositorySource,
         path: &Path,
+        start: &CommitId,
         credentials: &impl RemoteCredentials,
     ) -> Result<Self::Repository, GitError>;
 }
@@ -50,6 +56,28 @@ pub struct BranchMove {
     pub from: Option<CommitId>,
     /// Where it moves to.
     pub to: CommitId,
+}
+
+/// A commit as its signature is verified.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommitRecord {
+    /// The commit.
+    pub id: CommitId,
+    /// Its parents, the first parent first.
+    pub parents: Vec<CommitId>,
+    /// Its signature, exactly as the commit holds it, if it is signed.
+    pub signature: Option<Vec<u8>>,
+    /// The bytes the signature is over: the commit without its signature.
+    pub payload: Vec<u8>,
+}
+
+/// A file path a commit changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChangedPath {
+    /// A path that can be part of a site.
+    Valid(RepositoryPath),
+    /// A path that cannot, as text as far as it is text.
+    Refused(String),
 }
 
 /// One site repository.
@@ -90,6 +118,53 @@ pub trait SiteRepository {
     /// [`GitError::Damaged`] when the history cannot be read.
     fn contains(&self, descendant: &CommitId, ancestor: &CommitId) -> Result<bool, GitError>;
 
+    /// Whether the repository has the commit `commit`.
+    ///
+    /// # Errors
+    ///
+    /// [`GitError::Damaged`] when its objects cannot be read.
+    fn holds(&self, commit: &CommitId) -> Result<bool, GitError>;
+
+    /// The commits from `tip` back through each first parent, ending with `until`, or with the
+    /// first commit that has no parent when `until` is not among them.
+    ///
+    /// # Errors
+    ///
+    /// [`GitError::Damaged`] when the history cannot be read.
+    fn first_parents(&self, tip: &CommitId, until: &CommitId) -> Result<Vec<CommitId>, GitError>;
+
+    /// Every commit that is `tip` or in its history, but is neither one of `hidden` nor in the
+    /// history of one, in any order.
+    ///
+    /// # Errors
+    ///
+    /// [`GitError::Damaged`] when the history cannot be read.
+    fn commits(&self, hidden: &[CommitId], tip: &CommitId) -> Result<Vec<CommitRecord>, GitError>;
+
+    /// The path of every file `commit` adds, removes, or changes compared with its first parent,
+    /// or of every file it has when it has no parent. A change of a file's kind counts. In any
+    /// order.
+    ///
+    /// # Errors
+    ///
+    /// [`GitError::Damaged`] when a tree cannot be read.
+    fn changed_paths(&self, commit: &CommitId) -> Result<Vec<ChangedPath>, GitError>;
+
+    /// The newest verified commit of each branch, as last recorded; empty when none was.
+    ///
+    /// # Errors
+    ///
+    /// [`GitError::Damaged`] when the record cannot be understood, and [`GitError::Io`].
+    fn verified(&self) -> Result<VerifiedRecord, GitError>;
+
+    /// Records `record` in place of the last one, completely or not at all. The record is kept
+    /// with the repository and never committed.
+    ///
+    /// # Errors
+    ///
+    /// [`GitError::Io`].
+    fn record_verified(&self, record: &VerifiedRecord) -> Result<(), GitError>;
+
     /// Moves every branch in `moves` in one transaction: all of them or none (FR-007). A branch
     /// that is no longer at its `from` commit fails the whole transaction.
     ///
@@ -109,12 +184,17 @@ pub trait SiteRepository {
     fn update_working_copy(&self) -> Result<WorkingCopyUpdate, GitError>;
 
     /// Checks the branches of `environments`, every object in their histories, and the working
-    /// copy, without writing anything (FR-008, FR-009).
+    /// copy, without writing anything (FR-008, FR-009). A branch whose commit is neither in the
+    /// history of `trusted` nor in that of the branch's recorded verified commit is a problem.
     ///
     /// # Errors
     ///
     /// [`GitError::Io`] when the repository cannot be read at all.
-    fn verify(&self, environments: &Environments) -> Result<IntegrityReport, GitError>;
+    fn verify(
+        &self,
+        environments: &Environments,
+        trusted: Option<&CommitId>,
+    ) -> Result<IntegrityReport, GitError>;
 
     /// The entries of the directory at `path` in `commit`'s tree, sorted by name.
     ///
@@ -152,4 +232,27 @@ pub trait RemoteCredentials {
     /// [`GitError::Credentials`] when the secrets store cannot be read, and
     /// [`GitError::EnvironmentRequired`] when no environment was chosen for it.
     fn token(&self) -> Result<Option<SecretValue>, GitError>;
+}
+
+/// Why a signature does not say who signed a commit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum SignatureError {
+    /// Not an SSH signature, or one by a key type that is not accepted.
+    #[error("not an SSH signature by a supported key type")]
+    Unsupported,
+    /// An SSH signature that is malformed, was made for something other than Git, or does not
+    /// match the content.
+    #[error("not valid for the content")]
+    Bad,
+}
+
+/// Verifies signatures on commits.
+pub trait SignatureVerifier {
+    /// The key that made `signature` over `payload` for Git. It says nothing about whose key it
+    /// is. Reads no clock, file, or configuration.
+    ///
+    /// # Errors
+    ///
+    /// A [`SignatureError`].
+    fn verify(&self, signature: &[u8], payload: &[u8]) -> Result<SigningKey, SignatureError>;
 }

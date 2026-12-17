@@ -1,9 +1,11 @@
 //! The Git adapter: creating, opening, cloning, pulling, verifying, and reading site repositories
 //! with `gix`, isolated from any user or system Git configuration (specs/007-git-repository-access
-//! research R1–R9). It never runs hooks, filters, or credential helpers, and never writes a token
+//! research R1–R9), and reading what verifying commit signatures needs
+//! (specs/008-commit-signer-verification research R2–R8). It never runs hooks, filters, or credential helpers, and never writes a token
 //! into a repository.
 
 mod branches;
+mod history;
 mod remote;
 mod tree;
 mod verify;
@@ -15,11 +17,13 @@ use std::sync::Arc;
 
 use application::configuration::{InitializeError, RepositoryInitializer};
 use application::repository::{
-    BranchMove, GitError, RemoteCredentials, SiteRepositories, SiteRepository, TreeReadError,
+    BranchMove, ChangedPath, CommitRecord, GitError, RemoteCredentials, SiteRepositories,
+    SiteRepository, TreeReadError,
 };
 use domain::configuration::{BranchName, Environments, RepositorySource};
 use domain::repository::{
-    CheckedOut, CommitId, IntegrityReport, RepositoryPath, TreeEntry, WorkingCopyUpdate,
+    CheckedOut, CommitId, IntegrityReport, RepositoryPath, TreeEntry, VerifiedRecord,
+    WorkingCopyUpdate,
 };
 
 /// Creates, opens, and clones site repositories with `gix`.
@@ -158,6 +162,7 @@ impl SiteRepositories for GixRepositories {
         &self,
         source: &RepositorySource,
         path: &Path,
+        start: &CommitId,
         credentials: &impl RemoteCredentials,
     ) -> Result<GixRepository, GitError> {
         let existed = path.exists();
@@ -174,7 +179,9 @@ impl SiteRepositories for GixRepositories {
                 path: path.to_path_buf(),
                 options: self.clone(),
             })
-            .and_then(|clone| remote::clone_into(&clone, source, credentials).map(|()| clone));
+            .and_then(|clone| {
+                remote::clone_into(&clone, source, start, credentials).map(|()| clone)
+            });
         if cloned.is_err() {
             remove_clone(path, existed);
         }
@@ -217,6 +224,30 @@ impl SiteRepository for GixRepository {
         branches::contains(&self.repository, descendant, ancestor)
     }
 
+    fn holds(&self, commit: &CommitId) -> Result<bool, GitError> {
+        history::holds(&self.repository, commit)
+    }
+
+    fn first_parents(&self, tip: &CommitId, until: &CommitId) -> Result<Vec<CommitId>, GitError> {
+        history::first_parents(&self.repository, tip, until)
+    }
+
+    fn commits(&self, hidden: &[CommitId], tip: &CommitId) -> Result<Vec<CommitRecord>, GitError> {
+        history::commits(&self.repository, hidden, tip)
+    }
+
+    fn changed_paths(&self, commit: &CommitId) -> Result<Vec<ChangedPath>, GitError> {
+        history::changed_paths(&self.repository, commit)
+    }
+
+    fn verified(&self) -> Result<VerifiedRecord, GitError> {
+        history::verified(self)
+    }
+
+    fn record_verified(&self, record: &VerifiedRecord) -> Result<(), GitError> {
+        history::record_verified(self, record)
+    }
+
     fn move_branches(&self, moves: &[BranchMove]) -> Result<(), GitError> {
         branches::move_branches(&self.repository, &self.path, moves)
     }
@@ -225,8 +256,12 @@ impl SiteRepository for GixRepository {
         working_copy::update(self)
     }
 
-    fn verify(&self, environments: &Environments) -> Result<IntegrityReport, GitError> {
-        verify::verify(self, environments)
+    fn verify(
+        &self,
+        environments: &Environments,
+        trusted: Option<&CommitId>,
+    ) -> Result<IntegrityReport, GitError> {
+        verify::verify(self, environments, trusted)
     }
 
     fn list(

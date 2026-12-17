@@ -27,7 +27,7 @@ every feature starts as a specification, becomes a plan, then tasks, then code.
 | `docs/workspace.dsl` | Structurizr C4 model (context, container, component, and deployment views). |
 | `docs/flows/` | PlantUML activity diagrams for the runtime flows in arc42 section 06. |
 | `docs/diagrams/` | Rendered SVGs — generated, never edited by hand. |
-| `crates/` | The Cargo workspace: `domain`, `application`, the adapters (`adapter-config`, `adapter-git`, `adapter-policy`, `adapter-secrets`, `adapter-telemetry`), `testkit`, the `whisper` binary, and `xtask` (the local guardrails). |
+| `crates/` | The Cargo workspace: `domain`, `application`, the adapters (`adapter-config`, `adapter-git`, `adapter-policy`, `adapter-secrets`, `adapter-signing`, `adapter-telemetry`), `testkit`, the `whisper` binary, and `xtask` (the local guardrails). |
 | `allowlist.toml`, `deny.toml` | Reviewed `dyn` and `unsafe` uses, and the dependency policy. |
 | `scripts/` | Documentation and project tooling. |
 

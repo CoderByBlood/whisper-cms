@@ -158,24 +158,47 @@ fn toml_files_pass_the_listing_suite() {
 
 #[test]
 fn toml_files_pass_the_policy_writes_suite() {
-    use application::policy::{Identities, default_roles};
+    use application::policy::{Identities, default_roles, default_signers};
     use domain::policy::{DisplayName, IdentityName, PolicySet};
     let dir = tempfile::tempdir().unwrap();
     let identities = Identities::starter(
         IdentityName::new("ana").unwrap(),
         DisplayName::new("Ana Lima").unwrap(),
+        Vec::new(),
     );
     let set = PolicySet::new(
         default_roles(),
         identities.admins,
         identities.systems,
         identities.extensions,
+        default_signers(),
     )
     .unwrap();
     assert_eq!(
         configuration_files::check_policy_writes(&TomlFiles, dir.path(), &set),
         Ok(())
     );
+}
+
+#[test]
+fn toml_files_pass_the_parsing_suite() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("roles.toml");
+    let text = "schema = 1 # é\n[roles.a]\ngrants = []\n";
+    fs::write(&path, text).unwrap();
+    assert_eq!(
+        configuration_files::check_parsing(&TomlFiles, &path, text),
+        Ok(())
+    );
+}
+
+#[test]
+fn parsing_refuses_what_is_too_large_for_a_file() {
+    let large = vec![b'#'; 1024 * 1024 + 1];
+    let too_large = application::configuration::ReadError::TooLarge { limit: 1024 * 1024 };
+    let path = std::path::Path::new("policy/roles.toml");
+    assert_eq!(TomlFiles.parse(path, &large), Err(too_large.clone()));
+    assert_eq!(TomlFiles.parse_text(&large), Err(too_large));
 }
 
 #[test]

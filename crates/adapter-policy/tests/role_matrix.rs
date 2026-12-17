@@ -3,7 +3,7 @@
 mod support;
 
 use domain::policy::{Action, ItemKind, Reason, Scope, Status};
-use support::{decide, default_set, item, load, site};
+use support::{change, decide, default_set, item, load, site};
 
 /// The admin roles, in order of what they include.
 const ROLES: [&str; 4] = ["contributor", "author", "editor", "administrator"];
@@ -44,6 +44,7 @@ fn expected(role: &str, action: Action, own: bool, kind: ItemKind, status: Statu
             | Action::ExtensionManage
             | Action::IdentityManage
             | Action::PolicyChange
+            | Action::RepositoryChange
     );
     [contributor, author, editor, administrator]
         .into_iter()
@@ -60,6 +61,9 @@ fn every_default_role_decides_as_research_r8_says() -> Result<(), String> {
         for action in Action::ALL {
             let questions = match action.scope() {
                 Scope::Site => vec![(site(&me, action), true, ItemKind::Post, Status::Draft)],
+                Scope::Path => {
+                    vec![(change(&me, "a/b.md"), true, ItemKind::Post, Status::Draft)]
+                }
                 Scope::Item => {
                     let mut questions = Vec::new();
                     for kind in ItemKind::ALL {
@@ -89,7 +93,12 @@ fn every_default_role_decides_as_research_r8_says() -> Result<(), String> {
                 );
                 match decision.reason() {
                     Reason::Granted { rule } => {
-                        assert!(rule.as_str().starts_with("policy/roles.toml#"), "{rule}");
+                        let file = if action.scope() == Scope::Path {
+                            "policy/signers.toml#"
+                        } else {
+                            "policy/roles.toml#"
+                        };
+                        assert!(rule.as_str().starts_with(file), "{rule}");
                     }
                     Reason::Forbidden => assert!(!allowed_kind),
                     reason => assert_eq!(reason, &Reason::NotGranted, "{role} {action}"),

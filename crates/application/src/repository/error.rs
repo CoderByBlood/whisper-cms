@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use domain::configuration::{BranchName, EnvironmentName, InvalidValue};
-use domain::repository::EntryKind;
+use domain::repository::{CommitId, EntryKind};
 
 use crate::secrets::SecretsError;
 
@@ -35,6 +35,22 @@ pub enum GitError {
     UnsupportedRemote {
         /// The address.
         address: String,
+    },
+    /// The instance settings name no trusted commit, so nothing says where trust starts.
+    #[error(
+        "`trusted_commit` is not set; name the commit this instance trusts in the instance \
+         settings"
+    )]
+    NoTrustedCommit,
+    /// The trusted commit is not in the history fetched.
+    #[error(
+        "the remote does not contain the trusted commit {} on its branches; check \
+         `trusted_commit` in the instance settings",
+        commit.short()
+    )]
+    TrustedCommitMissing {
+        /// The trusted commit.
+        commit: CommitId,
     },
     /// The clone destination exists and is not an empty directory.
     #[error(
@@ -186,6 +202,8 @@ impl GitError {
             Self::NoRepository { .. } => "no_repository",
             Self::NoSource => "no_source",
             Self::UnsupportedRemote { .. } => "unsupported_remote",
+            Self::NoTrustedCommit => "no_trusted_commit",
+            Self::TrustedCommitMissing { .. } => "trusted_commit_missing",
             Self::DestinationNotEmpty { .. } => "destination_not_empty",
             Self::Unreachable { .. } => "unreachable",
             Self::CredentialsRefused { .. } => "credentials_refused",

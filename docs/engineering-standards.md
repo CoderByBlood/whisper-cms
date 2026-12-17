@@ -39,7 +39,7 @@ command, so local and CI results agree. The `xtask` crate implements it
 (`specs/001-workspace-guardrails/contracts/`, `specs/002-ci-pipeline/contracts/`).
 
 - `mobile` builds the library of each crate in `admin-client-crates` (`[workspace.metadata.xtask]`
-  in the root `Cargo.toml`, currently `domain`, `application`, `adapter-config`, and `adapter-secrets`) for every target pinned in
+  in the root `Cargo.toml`, currently `domain`, `application`, `adapter-config`, `adapter-secrets`, and `adapter-signing`) for every target pinned in
   `rust-toolchain.toml`. Libraries are not linked, so no Android or Apple SDK is needed and it
   runs on every desktop platform. `adapter-policy` is not in the list yet: whether `cedar-policy`
   builds for every mobile target is checked by feature 41, which adds it (TD-15).
@@ -177,6 +177,9 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   extension functions and partial evaluation are out; `miette` reads the positions of its
   errors), so the policy engine stays replaceable behind the `PolicyEngine` port. The policy files
   and how Cedar evaluates them are in [policy.md](policy.md).
+- **Signatures:** only `adapter-signing` verifies signatures (`ssh-key`, with only the key types
+  that are accepted), so RSA code is not in the tree (TD-19); `domain` uses `base64ct` to read public
+  keys, and `testkit` uses `ssh-key` to sign fixture commits.
 - **Secrets:** `domain` uses `zeroize` so that values and keys are wiped when dropped. Only
   `adapter-secrets` encrypts (`chacha20poly1305`, default features off, with `alloc`,
   `getrandom`, and `zeroize`) and reaches the platform credential stores: `security-framework` on Apple

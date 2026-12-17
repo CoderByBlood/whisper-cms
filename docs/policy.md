@@ -16,11 +16,12 @@ action, the rule that decided it, and the fingerprint of the policy in force.
 └── policy/
     ├── roles.toml          roles and what they grant (kind = "roles")
     ├── identities.toml     admins, system identities, extensions, and their roles
+    ├── signers.toml        who may sign changes to which paths (kind = "signers")
     └── *.cedar             optional Cedar policies, for rules the TOML cannot express
 ```
 
-Every `*.toml` file in `policy/` is read, and each says what it holds with `kind`; roles and
-identities may be split across several files. Every `*.cedar` file is read as Cedar policy. Any
+Every `*.toml` file in `policy/` is read, and each says what it holds with `kind`; roles,
+identities, and signer rules may be split across several files. Every `*.cedar` file is read as Cedar policy. Any
 other entry is a problem (`unexpected-file`), and so is a link: policy files must be regular files.
 Each file must be UTF-8 without a byte-order mark and at most 1 MiB.
 
@@ -61,6 +62,7 @@ Whatever any policy says, these rules always hold:
 | `extension.manage` | admin | site | Install, enable, disable, and remove extensions. |
 | `identity.manage` | admin | site | Add, change, and disable identities. |
 | `policy.change` | admin | site | Change roles and policies. |
+| `repository.change` | admin | path | Sign commits that change a path of the site repository. |
 | `proposal.submit` | extension | site | Submit a change proposal. |
 | `proposal.record` | system | site | Record a change proposal in the operational store. |
 | `proposal.apply` | system | site | Apply an approved change proposal to the site repository. |
@@ -68,6 +70,9 @@ Whatever any policy says, these rules always hold:
 An item action is about one item, which has a kind (`post`, `page`, or `media`), an owner (an
 identity), and a status (`draft`, `scheduled`, `published`, or `private`). A grant of an item
 action can be limited to items the acting identity owns, and to some kinds and statuses.
+
+A path action is about one path of the site repository. `repository.change`, the only one, is never
+granted in a role: it is granted by the rules of a [signers file](#signers-file).
 
 ## Roles
 
@@ -92,7 +97,7 @@ grants = [
 | Setting | Type | Required | Default | Meaning |
 | ------- | ---- | -------- | ------- | ------- |
 | `schema` | integer | yes | — | The schema version of this file. |
-| `kind` | string | yes | — | What the file defines: `roles` or `identities`. |
+| `kind` | string | yes | — | What the file defines: `roles`, `identities`, or `signers`. |
 | `roles.<name>` | table | yes | — | A role; the file must define at least one. |
 | `roles.<name>.description` | string | no | — | What the role is for. |
 | `roles.<name>.includes` | array of strings | no | `[]` | Roles whose grants this role also has. |
@@ -138,6 +143,7 @@ kind = "identities"
 [admins.ana]
 name = "Ana Lima"
 roles = ["administrator"]
+keys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI… ana@laptop"]
 
 [systems.server]
 roles = ["server"]
@@ -149,11 +155,12 @@ roles = ["extension"]
 | Setting | Type | Required | Default | Meaning |
 | ------- | ---- | -------- | ------- | ------- |
 | `schema` | integer | yes | — | The schema version of this file. |
-| `kind` | string | yes | — | What the file defines: `roles` or `identities`. |
+| `kind` | string | yes | — | What the file defines: `roles`, `identities`, or `signers`. |
 | `admins.<name>` | table | no | — | An admin identity, `admin:<name>`. |
 | `admins.<name>.name` | string | yes | — | The admin's name as shown to people. |
 | `admins.<name>.roles` | array of strings | yes | — | The roles the admin holds. |
 | `admins.<name>.disabled` | boolean | no | `false` | Whether the admin is denied everything. |
+| `admins.<name>.keys` | array of strings | no | `[]` | The SSH public keys the admin signs commits with, one line each. |
 | `systems.<name>` | table | no | — | A system identity, `system:<name>`; `server` is the only one. |
 | `systems.<name>.roles` | array of strings | yes | — | The roles the system identity holds. |
 | `extensions.<id>` | table | no | — | An extension, `publisher/name`, or `"*"` for every extension. |
@@ -161,18 +168,73 @@ roles = ["extension"]
 
 An extension holds the roles given to `"*"` and those given to it by name.
 
+A key is one line of an OpenSSH public key file, such as `~/.ssh/id_ed25519.pub`. The accepted types
+are `ssh-ed25519`, `sk-ssh-ed25519@openssh.com` (a security key), `ecdsa-sha2-nistp256`, and
+`ecdsa-sha2-nistp384`; RSA keys are refused. The comment after the key is ignored. An admin may have
+several keys, but no two admins may share one.
+
+## Signers file
+
+Every commit an instance takes must be signed by an admin whose key is in `identities.toml`, and that
+admin must be allowed `repository.change` for every path the commit changes. The rules of signers
+files grant it; a path no rule matches can be changed by no one.
+
+```toml
+schema = 1
+kind = "signers"
+
+# Administrators may change every path.
+[[rules]]
+paths = ["*"]
+roles = ["administrator"]
+
+# Editors, and Bo whatever their roles, may change content and media.
+[[rules]]
+paths = ["content/*", "media/*"]
+roles = ["editor"]
+admins = ["bo"]
+```
+
+| Setting | Type | Required | Default | Meaning |
+| ------- | ---- | -------- | ------- | ------- |
+| `schema` | integer | yes | — | The schema version of this file. |
+| `kind` | string | yes | — | What the file defines: `roles`, `identities`, or `signers`. |
+| `rules` | array of tables | yes | — | Who may change which paths; the file must have at least one rule. |
+| `rules[].paths` | array of strings | yes | — | The paths, at least one; `*` matches any characters, also `/`. |
+| `rules[].roles` | array of strings | no | `[]` | The roles whose holders may change them. |
+| `rules[].admins` | array of strings | no | `[]` | The admins who may change them, whatever their roles. |
+
+Paths are relative to the top of the repository, with `/` between names. A rule names at least one
+role or admin, and is itself named `policy/<file>#rules[<n>]` in decisions, counting from 0. A holder
+of a role that includes a named role is covered too.
+
+A commit is judged by the policy of its first parent, never by its own, so nobody can give themselves
+access: an administrator adds a new admin's key in one commit, and that admin's own commits are
+accepted after it. A commit that leaves the site with an invalid policy is refused. Removing a key or
+disabling an admin refuses their later commits and leaves earlier ones accepted. The first commit an
+instance trusts is named in its [settings](configuration.md) as `trusted_commit`.
+
+Anyone who may change `policy/*` can give themselves every other right, so grant it as carefully as
+`policy.change`. Because merge commits are judged like any other, a merge made by a hosting service's
+button is accepted only if an admin's SSH key signed it.
+
 ## Cedar policies
 
-Roles cover most needs. For rules they cannot express, such as forbidding something whatever any
+Roles and signer rules cover most needs. For rules they cannot express, such as forbidding something whatever any
 role grants, add `*.cedar` files to `policy/`. WhisperCMS evaluates every question with
-[Cedar](https://www.cedarpolicy.com/): the roles are translated into Cedar `permit` policies, and
-the Cedar files are evaluated with them. A `forbid` that applies always wins over any `permit`.
+[Cedar](https://www.cedarpolicy.com/): the roles and signer rules are translated into Cedar `permit`
+policies, and the Cedar files are evaluated with them. A `forbid` that applies always wins over any `permit`.
 
 ```cedar
 // Pages are never deleted, whatever a role grants.
 @id("no-page-deletes")
 forbid(principal, action == Whisper::Action::"content.delete", resource)
 when { context.item.kind == "page" };
+
+// Only Ana changes the policy, whatever a signers file grants.
+@id("ana-alone-changes-policy")
+forbid(principal, action == Whisper::Action::"repository.change", resource)
+when { context.path like "policy/*" && principal.id != "admin:ana" };
 ```
 
 Each policy is named by its `@id` annotation, or else as `policy/<file>.cedar#<n>` for the n-th
@@ -189,6 +251,7 @@ namespace Whisper {
   type Item = { kind: String, owner: String, status: String };
   action "content.edit" appliesTo { principal: [Admin], resource: [Site], context: { item: Item } };
   action "media.upload" appliesTo { principal: [Admin], resource: [Site], context: {} };
+  action "repository.change" appliesTo { principal: [Admin], resource: [Site], context: { path: String } };
   // … one action per entry of the action catalogue, each for the kinds it allows.
 }
 ```
@@ -216,7 +279,7 @@ with these codes as well:
 
 | Code | Meaning |
 | ---- | ------- |
-| `unsupported-kind` | A policy file's `kind` is not `roles` or `identities`. |
+| `unsupported-kind` | A policy file's `kind` is not `roles`, `identities`, or `signers`. |
 | `unexpected-file` | An entry in `policy/` that is not a `*.toml` or `*.cedar` file. |
 | `unknown-action` | A grant names an action that is not in the catalogue; a close name is suggested. |
 | `unknown-role` | A role is included or given but not defined; a close name is suggested. |

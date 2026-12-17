@@ -61,14 +61,18 @@ fn a_valid_site_reports_the_files_checked_and_its_fingerprint() {
         lines[3],
         format!("checked {}", policy.join("roles.toml").display())
     );
-    assert_eq!(lines[4], "configuration is valid");
-    let fingerprint = lines[5].strip_prefix("fingerprint sha256:").unwrap();
+    assert_eq!(
+        lines[4],
+        format!("checked {}", policy.join("signers.toml").display())
+    );
+    assert_eq!(lines[5], "configuration is valid");
+    let fingerprint = lines[6].strip_prefix("fingerprint sha256:").unwrap();
     assert_eq!(fingerprint.len(), 64);
     assert!(fingerprint.chars().all(|c| c.is_ascii_hexdigit()));
-    let policy_fingerprint = lines[6].strip_prefix("policy fingerprint sha256:").unwrap();
+    let policy_fingerprint = lines[7].strip_prefix("policy fingerprint sha256:").unwrap();
     assert_eq!(policy_fingerprint.len(), 64);
     assert_ne!(policy_fingerprint, fingerprint);
-    assert_eq!(lines.len(), 7);
+    assert_eq!(lines.len(), 8);
     assert_eq!(text(&output.stderr), "");
 }
 
@@ -263,7 +267,7 @@ fn the_json_report_has_the_documented_shape() {
             .unwrap()
             .starts_with("sha256:")
     );
-    assert_eq!(report["files"].as_array().unwrap().len(), 4);
+    assert_eq!(report["files"].as_array().unwrap().len(), 5);
     assert_eq!(report["files"][1]["problems"], serde_json::json!([]));
     assert!(
         report["policy_fingerprint"]
@@ -312,10 +316,11 @@ fn site_checks_only_the_repository_and_refuses_instance_options() {
     let stdout = text(&output.stdout);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     assert!(stdout.starts_with(&format!(
-        "checked {}\nchecked {}\nchecked {}\nconfiguration is valid\n",
+        "checked {}\nchecked {}\nchecked {}\nchecked {}\nconfiguration is valid\n",
         repository.join("site.toml").display(),
         repository.join("policy").join("identities.toml").display(),
         repository.join("policy").join("roles.toml").display(),
+        repository.join("policy").join("signers.toml").display(),
     )));
 
     for option in ["--settings", "--site-dir", "--repository"] {
@@ -424,6 +429,7 @@ fn starter_policy(repository: &std::path::Path) -> Result<(), String> {
     let identities = application::policy::Identities::starter(
         domain::policy::IdentityName::new("ana").map_err(|e| e.to_string())?,
         domain::policy::DisplayName::new("Ana").map_err(|e| e.to_string())?,
+        Vec::new(),
     );
     let policy = repository.join("policy");
     fs::create_dir_all(&policy).map_err(|e| e.to_string())?;
@@ -435,6 +441,11 @@ fn starter_policy(repository: &std::path::Path) -> Result<(), String> {
     fs::write(
         policy.join("identities.toml"),
         adapter_config::render_identities(&identities),
+    )
+    .map_err(|e| e.to_string())?;
+    fs::write(
+        policy.join("signers.toml"),
+        adapter_config::render_signers(&application::policy::default_signers()),
     )
     .map_err(|e| e.to_string())
 }

@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use application::repository::{GitError, SiteRepositories, SiteRepository};
 use domain::configuration::{BranchName, RepositorySource};
 use domain::repository::CheckedOut;
+use domain::repository::CommitId;
 use support::GitFixture;
 use testkit::conformance::repository::RepositoryFixture;
 use testkit::fakes::FakeCredentials;
@@ -38,7 +39,12 @@ fn a_clone_checks_out_the_default_branch_into_a_missing_or_empty_directory() {
     for path in [fixture.destination("missing"), empty] {
         let clone = fixture
             .repositories
-            .clone_from(&fixture.source(), &path, &FakeCredentials::default())
+            .clone_from(
+                &fixture.source(),
+                &path,
+                &fixture.start(),
+                &FakeCredentials::default(),
+            )
             .unwrap();
         assert_eq!(
             clone.checked_out(),
@@ -69,10 +75,12 @@ fn a_clone_never_replaces_what_is_in_the_destination() {
     let fixture = GitFixture::default();
     let _ = fixture.commit(&branch("main"), &[("a", b"a")]).unwrap();
     let occupied = fixture.occupy("occupied").unwrap();
-    let result =
-        fixture
-            .repositories
-            .clone_from(&fixture.source(), &occupied, &FakeCredentials::default());
+    let result = fixture.repositories.clone_from(
+        &fixture.source(),
+        &occupied,
+        &fixture.start(),
+        &FakeCredentials::default(),
+    );
     assert!(matches!(result, Err(GitError::DestinationNotEmpty { path }) if path == occupied));
     assert_eq!(fs::read(occupied.join("notes.txt")).unwrap(), b"mine");
 }
@@ -83,16 +91,22 @@ fn a_failed_clone_leaves_nothing_behind() {
     let _ = fixture.commit(&branch("main"), &[("a", b"a")]).unwrap();
     let nowhere = RepositorySource::Local(fixture.destination("nowhere"));
     let missing = fixture.destination("missing");
-    let result = fixture
-        .repositories
-        .clone_from(&nowhere, &missing, &FakeCredentials::default());
+    let result = fixture.repositories.clone_from(
+        &nowhere,
+        &missing,
+        &fixture.start(),
+        &FakeCredentials::default(),
+    );
     assert!(matches!(result, Err(GitError::Unreachable { .. })));
     assert!(!missing.exists());
     let empty = fixture.destination("empty");
     fs::create_dir(&empty).unwrap();
-    let result = fixture
-        .repositories
-        .clone_from(&nowhere, &empty, &FakeCredentials::default());
+    let result = fixture.repositories.clone_from(
+        &nowhere,
+        &empty,
+        &fixture.start(),
+        &FakeCredentials::default(),
+    );
     assert!(matches!(result, Err(GitError::Unreachable { .. })));
     assert_eq!(fs::read_dir(&empty).unwrap().count(), 0);
     let file = fixture.destination("file");
@@ -101,22 +115,32 @@ fn a_failed_clone_leaves_nothing_behind() {
     let result = fixture.repositories.clone_from(
         &fixture.source(),
         &below_a_file,
+        &fixture.start(),
         &FakeCredentials::default(),
     );
     assert!(matches!(result, Err(GitError::Io { .. })));
 }
 
 #[test]
-fn a_remote_with_no_commits_clones_to_an_empty_repository() {
+fn a_remote_without_commits_lacks_the_trusted_commit() {
     let fixture = GitFixture::default();
     let path = fixture.destination("clone");
-    let clone = fixture
+    let result = fixture
         .repositories
-        .clone_from(&fixture.source(), &path, &FakeCredentials::default())
-        .unwrap();
-    assert_eq!(clone.checked_out(), Ok(None));
-    assert_eq!(clone.head(&branch("main")), Ok(None));
-    assert!(path.join(".git").is_dir());
+        .clone_from(
+            &fixture.source(),
+            &path,
+            &fixture.start(),
+            &FakeCredentials::default(),
+        )
+        .map(drop);
+    assert_eq!(
+        result,
+        Err(GitError::TrustedCommitMissing {
+            commit: fixture.start()
+        })
+    );
+    assert!(!path.exists());
 }
 
 #[test]
@@ -158,10 +182,12 @@ fn a_remote_head_that_names_no_branch_is_refused() {
         }
         fixture.git.run(&source, &args).unwrap();
         let path = fixture.destination(name);
-        let result =
-            fixture
-                .repositories
-                .clone_from(&fixture.source(), &path, &FakeCredentials::default());
+        let result = fixture.repositories.clone_from(
+            &fixture.source(),
+            &path,
+            &fixture.start(),
+            &FakeCredentials::default(),
+        );
         assert!(matches!(result, Err(GitError::Damaged { .. })), "{name}");
         assert!(!path.exists());
     }
@@ -176,9 +202,12 @@ fn a_clone_interrupted_while_writing_files_empties_the_directory_it_was_given() 
     let empty = fixture.destination("empty");
     fs::create_dir(&empty).unwrap();
     assert!(matches!(
-        fixture
-            .repositories
-            .clone_from(&fixture.source(), &empty, &FakeCredentials::default()),
+        fixture.repositories.clone_from(
+            &fixture.source(),
+            &empty,
+            &fixture.start(),
+            &FakeCredentials::default()
+        ),
         Err(GitError::Io { .. })
     ));
     assert!(empty.is_dir());
@@ -186,7 +215,7 @@ fn a_clone_interrupted_while_writing_files_empties_the_directory_it_was_given() 
 }
 
 #[test]
-fn a_remote_head_naming_a_branch_not_yet_made_clones_with_nothing_checked_out() {
+fn a_remote_head_naming_a_branch_not_yet_made_has_no_trusted_commit() {
     let fixture = GitFixture::default();
     let _ = fixture
         .commit(&branch("main"), &[("a.md", b"a\n")])
@@ -199,11 +228,55 @@ fn a_remote_head_naming_a_branch_not_yet_made_clones_with_nothing_checked_out() 
         )
         .unwrap();
     let path = fixture.destination("clone");
+    let result = fixture
+        .repositories
+        .clone_from(
+            &fixture.source(),
+            &path,
+            &fixture.start(),
+            &FakeCredentials::default(),
+        )
+        .map(drop);
+    assert!(matches!(result, Err(GitError::TrustedCommitMissing { .. })));
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_clone_starts_at_the_trusted_commit_on_the_default_branch() {
+    let fixture = GitFixture::default();
+    let first = fixture.commit(&branch("main"), &[("a", b"1")]).unwrap();
+    let _ = fixture.commit(&branch("main"), &[("a", b"2")]).unwrap();
+    let path = fixture.destination("clone");
     let clone = fixture
         .repositories
-        .clone_from(&fixture.source(), &path, &FakeCredentials::default())
+        .clone_from(
+            &fixture.source(),
+            &path,
+            &first,
+            &FakeCredentials::default(),
+        )
         .unwrap();
-    assert_eq!(clone.checked_out(), Ok(None));
-    assert_eq!(clone.head(&branch("main")), Ok(None));
-    assert!(!path.join("a.md").exists());
+    assert_eq!(clone.head(&branch("main")), Ok(Some(first)));
+    assert_eq!(fs::read(path.join("a")).unwrap(), b"1");
+}
+
+#[test]
+fn a_remote_without_the_trusted_commit_on_its_default_branch_leaves_nothing() {
+    let fixture = GitFixture::default();
+    let _ = fixture.commit(&branch("main"), &[("a", b"1")]).unwrap();
+    let aside = fixture.commit(&branch("staging"), &[("s", b"s")]).unwrap();
+    for commit in [CommitId::from_bytes([7; 20]), aside] {
+        let path = fixture.destination("clone");
+        let result = fixture
+            .repositories
+            .clone_from(
+                &fixture.source(),
+                &path,
+                &commit,
+                &FakeCredentials::default(),
+            )
+            .map(drop);
+        assert_eq!(result, Err(GitError::TrustedCommitMissing { commit }));
+        assert!(!path.exists());
+    }
 }

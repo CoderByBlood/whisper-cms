@@ -30,11 +30,12 @@ fn cloned_with_fakes(
     let fakes = FakeRepositories::default();
     let names = Names::new().unwrap();
     let source = RepositorySource::Local(PathBuf::from(abs("/source")));
-    let _ = fakes.remote(&source).commit_kinds(&names.main, files);
+    let commit = fakes.remote(&source).commit_kinds(&names.main, files);
     let repository = fakes
         .clone_from(
             &source,
             &PathBuf::from(abs("/clone")),
+            &commit,
             &FakeCredentials::default(),
         )
         .unwrap();

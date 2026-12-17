@@ -1,21 +1,27 @@
 //! `whisper pull`: open or clone the site repository, pull every environment branch, and update
-//! the working copy (specs/007-git-repository-access/contracts/whisper-cli.md).
+//! the working copy to verified commits (specs/007-git-repository-access/contracts/whisper-cli.md
+//! and specs/008-commit-signer-verification/contracts/whisper-cli.md).
 
 use std::fmt::Write as _;
 use std::io::{self, Write};
 
 use adapter_config::TomlFiles;
 use adapter_git::{GixRepositories, GixRepository};
+use adapter_policy::CedarEngine;
 use adapter_secrets::{AnyKeySource, FileSecretsStore};
-use application::configuration::{load_settings, load_site};
+use adapter_signing::SshSignatures;
+use application::configuration::{Invalid, load_settings, load_site};
+use application::policy::load_policy_at;
 use application::repository::{
-    GitError, SecretCredentials, SiteRepositories, SiteRepository, check_integrity, open_or_clone,
-    pull,
+    GitError, SecretCredentials, SiteRepositories, SiteRepository, Verification, check_integrity,
+    open_or_clone, pull,
 };
 use application::telemetry::Metrics;
 use domain::configuration::{EnvironmentName, Environments, InstanceSettings, RepositorySource};
+use domain::policy::{KeyFingerprint, RuleId};
 use domain::repository::{
-    BranchUpdate, IntegrityProblem, IntegrityReport, PullOutcome, UpdateStatus, WorkingCopyUpdate,
+    BranchUpdate, CommitId, IntegrityProblem, IntegrityReport, PullOutcome, Refusal, RefusalReason,
+    UpdateStatus, WorkingCopyUpdate,
 };
 
 use crate::cli::{IntegrityArgs, PullArgs, ReportFormat};
@@ -29,6 +35,7 @@ pub const fn git_status(error: &GitError) -> ExitStatus {
     match error {
         GitError::NoRepository { .. } => ExitStatus::NoInput,
         GitError::NoSource
+        | GitError::NoTrustedCommit
         | GitError::UnsupportedRemote { .. }
         | GitError::InvalidCertificate { .. } => ExitStatus::InvalidConfiguration,
         GitError::DestinationNotEmpty { .. } => ExitStatus::CannotCreate,
@@ -40,6 +47,7 @@ pub const fn git_status(error: &GitError) -> ExitStatus {
         | GitError::RefusedPath { .. } => ExitStatus::Usage,
         GitError::WorkingCopyChanged { .. }
         | GitError::Damaged { .. }
+        | GitError::TrustedCommitMissing { .. }
         | GitError::MissingBranch { .. }
         | GitError::NotFound { .. }
         | GitError::NotAFile { .. }
@@ -184,6 +192,9 @@ pub fn run(args: &PullArgs, metrics: &impl Metrics) -> ExitStatus {
 /// Opens or clones the site's repository, then pulls it.
 fn pull_site(args: &PullArgs, site: &Instance, metrics: &impl Metrics) -> ExitStatus {
     let option = site.environment.as_ref();
+    let Some(trusted) = site.settings.trusted_commit() else {
+        return failed(GitError::NoTrustedCommit);
+    };
     let credentials = |environments: Option<&Environments>| {
         SecretCredentials::new(
             &site.store,
@@ -236,11 +247,25 @@ fn pull_site(args: &PullArgs, site: &Instance, metrics: &impl Metrics) -> ExitSt
         site.settings.repository(),
         &environments,
         &credentials(Some(&environments)),
-        metrics,
+        &Verification {
+            verifier: &SshSignatures,
+            files: &TomlFiles,
+            engine: &CedarEngine,
+            trusted,
+            metrics,
+        },
     );
     match pulled {
         Ok(outcome) => {
             report(args.format, &mut text, cloned, &outcome, &repository);
+            for invalid in outcome
+                .updates
+                .iter()
+                .filter_map(|update| update.refusal.as_ref())
+                .filter_map(|refusal| policy_problems(&repository, refusal, trusted))
+            {
+                report_invalid(&invalid, "policy");
+            }
             if outcome.is_clean() {
                 ExitStatus::Success
             } else {
@@ -252,6 +277,27 @@ fn pull_site(args: &PullArgs, site: &Instance, metrics: &impl Metrics) -> ExitSt
             failed(error)
         }
     }
+}
+
+/// The problems of the policy that made `refusal`: the refused commit's own, or its parent's.
+fn policy_problems(
+    repository: &GixRepository,
+    refusal: &Refusal,
+    trusted: &CommitId,
+) -> Option<Invalid> {
+    let line = match refusal.reason {
+        RefusalReason::InvalidPolicy => vec![refusal.commit.clone()],
+        RefusalReason::InvalidParentPolicy => repository
+            .first_parents(&refusal.commit, trusted)
+            .unwrap_or_default()
+            .into_iter()
+            .skip(1)
+            .collect(),
+        _ => Vec::new(),
+    };
+    line.first()
+        .and_then(|commit| load_policy_at(repository, &TomlFiles, &CedarEngine, commit).ok())
+        .and_then(Result::err)
 }
 
 /// Prints `text` in the text format; the JSON format prints only a complete outcome.
@@ -317,8 +363,16 @@ fn lines(outcome: &PullOutcome, repository: &GixRepository) -> String {
             update.environment.as_str(),
             update.branch.as_str(),
             "",
-            status_text(&update.status),
+            status_text(update),
         );
+        if let Some(refusal) = &update.refusal {
+            let _ = writeln!(
+                text,
+                "{:environments$}  refused {}: {refusal}",
+                "",
+                refusal.commit.short()
+            );
+        }
     }
     let branch = repository
         .checked_out()
@@ -345,7 +399,9 @@ fn lines(outcome: &PullOutcome, repository: &GixRepository) -> String {
 fn commits(status: &UpdateStatus) -> String {
     match status {
         UpdateStatus::Current(commit) | UpdateStatus::Created(commit) => commit.short().to_owned(),
-        UpdateStatus::FastForward { from, to } => format!("{} → {}", from.short(), to.short()),
+        UpdateStatus::FastForward { from, to } | UpdateStatus::Restored { from, to } => {
+            format!("{} → {}", from.short(), to.short())
+        }
         UpdateStatus::Refused { local, .. } => local.short().to_owned(),
         UpdateStatus::Missing { local } => local
             .as_ref()
@@ -353,18 +409,41 @@ fn commits(status: &UpdateStatus) -> String {
     }
 }
 
-/// The status column of a branch's line.
-fn status_text(status: &UpdateStatus) -> String {
-    match status {
+/// The status column of a branch's line, with the number of commits verified, if any.
+fn status_text(update: &BranchUpdate) -> String {
+    let status = match &update.status {
         UpdateStatus::Current(_) => "current".to_owned(),
         UpdateStatus::Created(_) => "created".to_owned(),
         UpdateStatus::FastForward { .. } => "fast-forward".to_owned(),
+        UpdateStatus::Restored { .. } => "restored".to_owned(),
         UpdateStatus::Refused { local, .. } => format!(
             "refused: the remote's history no longer contains {}",
             local.short()
         ),
+        UpdateStatus::Missing { .. } if update.remote.is_some() => "not created".to_owned(),
         UpdateStatus::Missing { .. } => "missing on the remote".to_owned(),
+    };
+    match update.verified {
+        0 => status,
+        count => format!("{status}, {count} verified"),
     }
+}
+
+/// A refusal as JSON.
+fn refusal_json(refusal: &Refusal) -> serde_json::Value {
+    let (path, rule) = match &refusal.reason {
+        RefusalReason::RefusedPath { path } => (Some(path), None),
+        RefusalReason::NotAuthorized { path, rule } => (Some(path), rule.as_ref()),
+        _ => (None, None),
+    };
+    serde_json::json!({
+        "commit": refusal.commit.as_str(),
+        "signer": refusal.signer.as_ref().map(|name| format!("admin:{name}")),
+        "key": refusal.key.as_ref().map(KeyFingerprint::as_str),
+        "reason": refusal.reason.kind(),
+        "path": path,
+        "rule": rule.map(RuleId::as_str),
+    })
 }
 
 /// The outcome as the JSON document, format 1.
@@ -386,8 +465,10 @@ fn json(cloned: bool, outcome: &PullOutcome) -> serde_json::Value {
                 "branch": update.branch.as_str(),
                 "before": id(update.status.before()),
                 "after": id(update.status.after()),
-                "remote": id(update.status.remote()),
+                "remote": id(update.remote.as_ref()),
                 "status": update.status.as_str(),
+                "verified": update.verified,
+                "refusal": update.refusal.as_ref().map(refusal_json),
             }))
             .collect::<Vec<_>>(),
         "working_copy": {
@@ -422,7 +503,13 @@ pub fn integrity(args: &IntegrityArgs, metrics: &impl Metrics) -> ExitStatus {
             .and_then(|opened| opened.ok_or(GitError::NoRepository { path }))
             .map_err(failed)?;
         let environments = site_environments(&settings, metrics)?;
-        check_integrity(&repository, &environments, metrics).map_err(failed)
+        check_integrity(
+            &repository,
+            &environments,
+            settings.trusted_commit(),
+            metrics,
+        )
+        .map_err(failed)
     });
     match checked {
         Ok(report) => {
@@ -529,6 +616,16 @@ fn problem_json(problem: &IntegrityProblem) -> serde_json::Value {
         IntegrityProblem::ChangedFile { path } | IntegrityProblem::MissingFile { path } => {
             serde_json::json!({ "kind": name, "path": path })
         }
+        IntegrityProblem::UnverifiedBranch {
+            environment,
+            branch,
+            commit,
+        } => serde_json::json!({
+            "kind": name,
+            "environment": environment.as_str(),
+            "branch": branch.as_str(),
+            "commit": commit.as_str(),
+        }),
         IntegrityProblem::UnfinishedUpdate { target } => {
             serde_json::json!({ "kind": name, "target": target.as_str() })
         }

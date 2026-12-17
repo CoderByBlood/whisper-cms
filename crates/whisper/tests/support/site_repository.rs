@@ -1,12 +1,15 @@
 //! A site whose repository is cloned from a source made with the `git` program, for the process
-//! tests of `whisper pull` and `whisper integrity`.
+//! tests of `whisper pull` and `whisper integrity`. Its commits are signed, and its settings trust
+//! the first, whose policy lets `ana` change everything and `bo` change `content/`; `old` is a
+//! disabled administrator.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::{Output, Stdio};
 
-use testkit::git::{Git, HttpsServer};
+use testkit::git::{Git, HttpsServer, Signer};
 
 use super::process::{command, text};
 
@@ -37,7 +40,53 @@ pub struct Site {
     pub work: PathBuf,
     pub git: Git,
     pub origin: PathBuf,
+    /// The commit the settings name as `trusted_commit`.
+    pub trusted: String,
 }
+
+/// The roles of the fixture's policy.
+const ROLES: &str = "schema = 1\nkind = \"roles\"\n\n[roles.administrator]\ngrants = [{ action = \"policy.change\" }]\n\n[roles.author]\n";
+
+/// The signer rules of the fixture's policy.
+const SIGNERS: &str = "schema = 1\nkind = \"signers\"\n\n[[rules]]\npaths = [\"*\"]\n\
+                       roles = [\"administrator\"]\n\n[[rules]]\npaths = [\"content/*\"]\n\
+                       roles = [\"author\"]\n";
+
+/// The file that says who the admins are.
+pub const IDENTITIES: &str = "policy/identities.toml";
+
+/// The key of the person `name`, always the same for a name.
+#[expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+pub fn signer(name: &str) -> Signer {
+    let seed = name
+        .bytes()
+        .fold(0, |sum: u8, byte| sum.wrapping_mul(31) ^ byte);
+    Signer::new(seed).unwrap()
+}
+
+/// An identities file of `people`: each name with a role, and `disabled` after it if so.
+pub fn identities(people: &[(&str, &str)]) -> String {
+    let mut text = "schema = 1\nkind = \"identities\"\n".to_owned();
+    for (name, role) in people {
+        let (role, disabled) = role
+            .split_once(' ')
+            .map_or((*role, false), |(role, _)| (role, true));
+        let _ = write!(
+            text,
+            "\n[admins.{name}]\nname = \"The person {name}\"\nroles = [\"{role}\"]\n\
+             disabled = {disabled}\nkeys = [\"{}\"]\n",
+            signer(name).key()
+        );
+    }
+    text
+}
+
+/// The people of the fixture's policy.
+pub const PEOPLE: &[(&str, &str)] = &[
+    ("ana", "administrator"),
+    ("bo", "author"),
+    ("old", "administrator disabled"),
+];
 
 #[expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 impl Site {
@@ -55,14 +104,24 @@ impl Site {
         let origin = work.join("origin");
         git.init(&origin, "main").unwrap();
         let toml = site_toml(environments);
-        let _ = git
-            .commit(
+        let people = identities(PEOPLE);
+        let trusted = git
+            .commit_signed(
                 &origin,
                 "main",
-                &[("site.toml", toml.as_bytes()), ("index.md", b"hello\n")],
+                &[
+                    ("site.toml", toml.as_bytes()),
+                    ("index.md", b"hello\n"),
+                    ("policy/roles.toml", ROLES.as_bytes()),
+                    ("policy/signers.toml", SIGNERS.as_bytes()),
+                    (IDENTITIES, people.as_bytes()),
+                ],
                 "first",
+                &signer("ana"),
             )
-            .unwrap();
+            .unwrap()
+            .as_str()
+            .to_owned();
         git.run(&origin, &["branch", "staging"]).unwrap();
         // A global Git configuration that would run a hook on every checkout, if it were read.
         let hooks = work.join("hooks");
@@ -88,6 +147,7 @@ impl Site {
             work,
             git,
             origin,
+            trusted,
         };
         site.settings(&site.origin.display().to_string(), "");
         site
@@ -99,8 +159,9 @@ impl Site {
         fs::write(
             self.work.join("settings.toml"),
             format!(
-                "schema = 1\nsite_directory = \"site\"\nrepository = \"{repository}\"\n{extra}\n\
-                 [secrets]\nkey = \"environment\"\n"
+                "schema = 1\nsite_directory = \"site\"\nrepository = \"{repository}\"\n\
+                 trusted_commit = \"{}\"\n{extra}\n[secrets]\nkey = \"environment\"\n",
+                self.trusted
             ),
         )
         .unwrap();
@@ -111,10 +172,15 @@ impl Site {
         self.work.join("site").join("repository")
     }
 
-    /// Commits `files` on `branch` of the origin.
+    /// Commits `files` on `branch` of the origin, signed by `ana`.
     pub fn commit(&self, branch: &str, files: &[(&str, &[u8])]) -> String {
+        self.commit_by("ana", branch, files)
+    }
+
+    /// Commits `files` on `branch` of the origin, signed by `name`.
+    pub fn commit_by(&self, name: &str, branch: &str, files: &[(&str, &[u8])]) -> String {
         self.git
-            .commit(&self.origin, branch, files, "change")
+            .commit_signed(&self.origin, branch, files, "change", &signer(name))
             .unwrap()
             .as_str()
             .to_owned()

@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    Action, AdminIdentity, ExtensionId, Grant, IdentityId, IdentityKind, IdentityName, Role,
-    RoleName, SystemIdentity,
+    Action, AdminIdentity, ExtensionId, Grant, IdentityId, IdentityKind, IdentityName,
+    KeyFingerprint, Role, RoleName, SignerRule, SystemIdentity,
 };
 use crate::configuration::InvalidValue;
 
@@ -33,16 +33,19 @@ pub struct PolicySet {
     admins: BTreeMap<IdentityName, AdminIdentity>,
     systems: BTreeMap<SystemIdentity, BTreeSet<RoleName>>,
     extensions: BTreeMap<ExtensionSelector, BTreeSet<RoleName>>,
+    signers: Vec<SignerRule>,
 }
 
 impl PolicySet {
-    /// A policy set of `roles`, `admins`, and the roles of system identities and extensions.
+    /// A policy set of `roles`, `admins`, the roles of system identities and extensions, and the
+    /// rules on who may change which paths of the site repository.
     ///
     /// # Errors
     ///
     /// Every broken rule, in this order: [`InvalidValue::DuplicateRole`] and
-    /// [`InvalidValue::DuplicateIdentity`]; [`InvalidValue::UnknownRole`] for each role named but
-    /// not defined; [`InvalidValue::RoleCycle`] for each cycle of included roles;
+    /// [`InvalidValue::DuplicateIdentity`]; [`InvalidValue::DuplicateKey`] for each key two admins
+    /// hold; [`InvalidValue::UnknownRole`] for each role, and [`InvalidValue::UnknownAdmin`] for
+    /// each admin of a signer rule, named but not defined; [`InvalidValue::RoleCycle`] for each cycle of included roles;
     /// [`InvalidValue::ForbiddenGrant`] for each role given to a kind of identity that may never
     /// be allowed one of its actions, directly or through included roles (research R5); and, when
     /// nothing else is wrong, [`InvalidValue::NoAdministrator`] when no enabled admin may change
@@ -52,6 +55,7 @@ impl PolicySet {
         admins: Vec<AdminIdentity>,
         systems: BTreeMap<SystemIdentity, BTreeSet<RoleName>>,
         extensions: BTreeMap<ExtensionSelector, BTreeSet<RoleName>>,
+        signers: Vec<SignerRule>,
     ) -> Result<Self, Vec<InvalidValue>> {
         let mut errors = Vec::new();
         let mut role_map = BTreeMap::new();
@@ -75,8 +79,11 @@ impl PolicySet {
             admins: admin_map,
             systems,
             extensions,
+            signers,
         };
+        errors.extend(set.duplicate_keys());
         errors.extend(set.unknown_roles());
+        errors.extend(set.unknown_admins());
         errors.extend(set.cycles());
         errors.extend(set.forbidden_grants());
         if errors.is_empty() && !set.has_administrator() {
@@ -141,6 +148,20 @@ impl PolicySet {
         }
     }
 
+    /// The rules on who may change which paths of the site repository, in the order given.
+    #[must_use]
+    pub fn signer_rules(&self) -> &[SignerRule] {
+        &self.signers
+    }
+
+    /// The admin who signs with the key of fingerprint `key`, disabled or not.
+    #[must_use]
+    pub fn signer(&self, key: &KeyFingerprint) -> Option<&AdminIdentity> {
+        self.admins
+            .values()
+            .find(|admin| admin.keys().iter().any(|held| held.fingerprint() == key))
+    }
+
     /// Every grant that holding `roles` gives, directly or through included roles, with the
     /// role that defines it, in role-name order.
     #[must_use]
@@ -172,7 +193,8 @@ impl PolicySet {
             .flat_map(Role::includes)
             .chain(self.admins.values().flat_map(AdminIdentity::roles))
             .chain(self.systems.values().flatten())
-            .chain(self.extensions.values().flatten());
+            .chain(self.extensions.values().flatten())
+            .chain(self.signers.iter().flat_map(SignerRule::roles));
         let unknown: BTreeSet<&RoleName> = named
             .filter(|name| !self.roles.contains_key(*name))
             .collect();
@@ -180,6 +202,41 @@ impl PolicySet {
             .into_iter()
             .map(|role| InvalidValue::UnknownRole { role: role.clone() })
             .collect()
+    }
+
+    /// Each admin named by a signer rule that is not defined.
+    fn unknown_admins(&self) -> Vec<InvalidValue> {
+        let unknown: BTreeSet<&IdentityName> = self
+            .signers
+            .iter()
+            .flat_map(SignerRule::admins)
+            .filter(|name| !self.admins.contains_key(*name))
+            .collect();
+        unknown
+            .into_iter()
+            .map(|admin| InvalidValue::UnknownAdmin {
+                admin: admin.clone(),
+            })
+            .collect()
+    }
+
+    /// Each key held by a second admin, with the first admin, in name order, who holds it.
+    fn duplicate_keys(&self) -> Vec<InvalidValue> {
+        let mut holders: BTreeMap<&KeyFingerprint, &IdentityName> = BTreeMap::new();
+        let mut found = Vec::new();
+        for (name, admin) in &self.admins {
+            for key in admin.keys() {
+                let first = *holders.entry(key.fingerprint()).or_insert(name);
+                if first != name {
+                    found.push(InvalidValue::DuplicateKey {
+                        key: key.fingerprint().clone(),
+                        first: first.clone(),
+                        second: name.clone(),
+                    });
+                }
+            }
+        }
+        found
     }
 
     /// Each cycle of included roles, once, starting at its first role in name order.

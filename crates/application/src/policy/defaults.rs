@@ -4,8 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use domain::policy::{
     Action, AdminIdentity, Condition, DisplayName, ExtensionSelector, Grant, IdentityName,
-    ItemKind, PolicySet, Role, RoleName, Status, SystemIdentity,
+    ItemKind, PathPattern, PolicySet, Role, RoleName, SignerRule, SigningKey, Status,
+    SystemIdentity,
 };
+
+use super::{POLICY_DIRECTORY, SIGNERS_FILE};
 
 /// One grant of a default role: the action, whether only owned items, and the kinds and
 /// statuses it is limited to (empty: any).
@@ -111,6 +114,23 @@ pub fn default_roles() -> Vec<Role> {
     DEFAULT_ROLES.iter().filter_map(role).collect()
 }
 
+/// The default signer rules: holders of `administrator` may change every path. `whisper init`
+/// writes them.
+#[must_use]
+pub fn default_signers() -> Vec<SignerRule> {
+    let source = format!("{POLICY_DIRECTORY}/{SIGNERS_FILE}");
+    let everything = PathPattern::parse("*").into_iter().collect();
+    SignerRule::new(
+        &source,
+        0,
+        everything,
+        names(&["administrator"]),
+        BTreeSet::new(),
+    )
+    .into_iter()
+    .collect()
+}
+
 /// The role `spec` describes.
 fn role(spec: &RoleSpec) -> Option<Role> {
     let (name, description, includes, grants) = *spec;
@@ -152,16 +172,13 @@ pub struct Identities {
 
 impl Identities {
     /// The identities of a new site: the administrator `admin:<name>`, shown as `display`, with
-    /// the `administrator` role; the server with `server`; and every extension with `extension`.
+    /// the `administrator` role, signing commits with `keys`; the server with `server`; and every extension with `extension`.
     #[must_use]
-    pub fn starter(name: IdentityName, display: DisplayName) -> Self {
+    pub fn starter(name: IdentityName, display: DisplayName, keys: Vec<SigningKey>) -> Self {
         Self {
-            admins: vec![AdminIdentity::new(
-                name,
-                display,
-                names(&["administrator"]),
-                false,
-            )],
+            admins: vec![
+                AdminIdentity::new(name, display, names(&["administrator"]), false).with_keys(keys),
+            ],
             systems: BTreeMap::from([(SystemIdentity::Server, names(&["server"]))]),
             extensions: BTreeMap::from([(ExtensionSelector::All, names(&["extension"]))]),
         }

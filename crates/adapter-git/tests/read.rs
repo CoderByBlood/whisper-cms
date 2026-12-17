@@ -106,7 +106,12 @@ fn cloned() -> (GitFixture, PathBuf, [CommitId; 3]) {
     let path = fixture.destination("clone");
     let clone = fixture
         .repositories
-        .clone_from(&fixture.source(), &path, &FakeCredentials::default())
+        .clone_from(
+            &fixture.source(),
+            &path,
+            &fixture.start(),
+            &FakeCredentials::default(),
+        )
         .unwrap();
     let _ = clone
         .fetch(

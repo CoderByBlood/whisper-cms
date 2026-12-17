@@ -13,6 +13,7 @@ use domain::configuration::{
     KeySourceSettings, RepositorySource, SiteConfiguration, SiteDescription, SiteDirectory,
     SiteTitle, TimeZoneName,
 };
+use domain::repository::CommitId;
 
 fn site(description: Option<&str>) -> Result<SiteConfiguration, InvalidValue> {
     Ok(SiteConfiguration::new(
@@ -85,9 +86,14 @@ fn the_settings_file_validates_back_to_the_same_values() {
         Some(std::env::temp_dir().join("git \"authority\".pem")),
         None,
     ];
-    for ((repository, secrets), certificate) in sources.into_iter().zip(keys).zip(certificates) {
+    let commit = CommitId::from_bytes([0xab; 20]);
+    let commits = [None, Some(commit), None];
+    let others = certificates.into_iter().zip(commits);
+    for ((repository, secrets), (certificate, commit)) in sources.into_iter().zip(keys).zip(others)
+    {
         let settings = InstanceSettings::new(directory.clone(), repository)
             .with_repository_certificate(certificate)
+            .with_trusted_commit(commit)
             .with_secrets(secrets);
         let text = render_settings(&settings);
         let path = std::env::temp_dir().join("instance.toml");
@@ -107,6 +113,17 @@ fn the_settings_file_validates_back_to_the_same_values() {
     }
 }
 
+#[test]
+fn the_signers_file_says_who_may_change_what() {
+    let text = adapter_config::render_signers(&application::policy::default_signers());
+    assert!(
+        text.ends_with("[[rules]]\npaths = [\"*\"]\nroles = [\"administrator\"]\nadmins = []\n"),
+        "{text}"
+    );
+    assert!(text.contains("kind = \"signers\""), "{text}");
+    assert!(text.contains("Reference: docs/policy.md"), "{text}");
+}
+
 /// A policy set of `roles` with the starter identities of `admin:<admin>`, an extension of its
 /// own, and a second, disabled admin.
 fn policy_set(
@@ -121,6 +138,10 @@ fn policy_set(
     let mut identities = application::policy::Identities::starter(
         IdentityName::new(admin).map_err(text)?,
         DisplayName::new("Ana \"the admin\" Lima ☕").map_err(text)?,
+        vec![
+            testkit::git::Signer::new(1)?.key().clone(),
+            testkit::git::Signer::new(2)?.key().clone(),
+        ],
     );
     identities.admins.push(AdminIdentity::new(
         IdentityName::new("old").map_err(text)?,
@@ -137,6 +158,7 @@ fn policy_set(
         identities.admins.clone(),
         identities.systems.clone(),
         identities.extensions.clone(),
+        application::policy::default_signers(),
     )
     .map_err(|e| format!("{e:?}"))?;
     Ok((set, identities))
@@ -144,15 +166,17 @@ fn policy_set(
 
 #[test]
 fn the_starter_policy_validates_back_to_the_same_values() {
-    use adapter_config::{render_identities, render_roles};
-    use application::policy::{default_roles, validate_policy_files};
+    use adapter_config::{render_identities, render_roles, render_signers};
+    use application::policy::{default_roles, default_signers, validate_policy_files};
     for admin in ["ana", "ana.lima", "0-admin_x"] {
         let (set, identities) = policy_set(default_roles(), admin).unwrap();
         let roles = render_roles(&default_roles());
         let people = render_identities(&identities);
+        let signers = render_signers(&default_signers());
         let files = [
             file("/s/policy/roles.toml", &roles).unwrap(),
             file("/s/policy/identities.toml", &people).unwrap(),
+            file("/s/policy/signers.toml", &signers).unwrap(),
         ];
         let read = validate_policy_files(Path::new("/s/policy"), &files).unwrap();
         assert_eq!(read, set, "{roles}\n{people}");
@@ -195,8 +219,8 @@ fn the_starter_policy_explains_each_role_and_section() {
 
 #[test]
 fn roles_without_descriptions_render_and_validate_back() {
-    use adapter_config::{render_identities, render_roles};
-    use application::policy::{default_roles, validate_policy_files};
+    use adapter_config::{render_identities, render_roles, render_signers};
+    use application::policy::{default_roles, default_signers, validate_policy_files};
     use domain::policy::{DisplayName, Role};
     let roles: Vec<Role> = default_roles()
         .into_iter()
@@ -223,6 +247,11 @@ fn roles_without_descriptions_render_and_validate_back() {
     let files = [
         file("/s/policy/roles.toml", &text).unwrap(),
         file("/s/policy/identities.toml", &render_identities(&identities)).unwrap(),
+        file(
+            "/s/policy/signers.toml",
+            &render_signers(&default_signers()),
+        )
+        .unwrap(),
     ];
     assert_eq!(
         validate_policy_files(Path::new("/s/policy"), &files).unwrap(),

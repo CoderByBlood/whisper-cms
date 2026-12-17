@@ -79,7 +79,7 @@ Each store is owned by one adapter crate and reached only through ports, so the 
 **Summary:** Both server and admin client runtimes follow deterministic startup flows and strictly mediated communication paths.
 
 ### **Server Runtime**
-1. Read local instance settings, then open or clone the Git repository, verify its integrity, and verify that every new commit is validly signed by a signer authorized for the paths it changes.
+1. Read local instance settings, then open or clone the Git repository, verify its integrity, and verify that every commit after the instance's trusted commit is validly signed by a signer its parent's policy authorizes for the paths it changes (AD-049).
 2. Load and validate the site configuration (once; a running instance never changes its configuration).
 3. Ingest content into the content index.
 4. Verify extension package signatures, then register plugins and themes.

@@ -7,6 +7,8 @@
 
 mod fixture;
 mod https;
+mod signer;
 
 pub use fixture::Git;
 pub use https::{HttpsServer, TOKEN_USER};
+pub use signer::Signer;

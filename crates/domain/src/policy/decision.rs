@@ -18,6 +18,8 @@ pub enum Resource {
         /// Its publication status.
         status: Status,
     },
+    /// One path of the site repository, relative to its top.
+    Path(String),
 }
 
 impl Resource {
@@ -27,6 +29,7 @@ impl Resource {
         match self {
             Self::Site => Scope::Site,
             Self::Item { .. } => Scope::Item,
+            Self::Path(_) => Scope::Path,
         }
     }
 }

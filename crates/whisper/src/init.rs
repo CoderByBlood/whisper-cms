@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use adapter_config::TomlFiles;
 use adapter_git::GixRepositories;
@@ -13,7 +13,7 @@ use domain::configuration::{
     BaseAddress, BranchName, EnvironmentName, Environments, InvalidValue, RepositorySource,
     SiteConfiguration, SiteDirectory, SiteTitle, TimeZoneName,
 };
-use domain::policy::{DisplayName, IdentityId, IdentityName};
+use domain::policy::{DisplayName, IdentityId, IdentityName, SigningKey};
 
 use crate::cli::InitArgs;
 use crate::instance::{current_directory, settings_location};
@@ -28,6 +28,46 @@ struct InvalidOption {
     source: InvalidValue,
 }
 
+/// The file `--signing-key` names cannot be used. Its content is never shown.
+#[derive(Debug, thiserror::Error)]
+enum UnusableKey {
+    #[error("{} cannot be read", path.display())]
+    Unreadable {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("{} is not a supported SSH public key", path.display())]
+    Refused {
+        path: PathBuf,
+        #[source]
+        source: InvalidValue,
+    },
+}
+
+impl UnusableKey {
+    /// The exit status for this error.
+    const fn status(&self) -> ExitStatus {
+        match self {
+            Self::Unreadable { .. } => ExitStatus::NoInput,
+            Self::Refused { .. } => ExitStatus::InvalidInput,
+        }
+    }
+}
+
+/// The administrator's signing key, from the file `--signing-key` names, if it is given.
+fn signing_key(args: &InitArgs, base: &Path) -> Result<Vec<SigningKey>, UnusableKey> {
+    args.signing_key.as_ref().map_or(Ok(Vec::new()), |file| {
+        let path = base.join(file);
+        match std::fs::read(&path) {
+            Ok(bytes) => SigningKey::parse(&String::from_utf8_lossy(&bytes))
+                .map(|key| vec![key])
+                .map_err(|source| UnusableKey::Refused { path, source }),
+            Err(source) => Err(UnusableKey::Unreadable { path, source }),
+        }
+    })
+}
+
 /// Turns a refused value of `option` into an [`InvalidOption`].
 fn refused(option: &'static str) -> impl FnOnce(InvalidValue) -> InvalidOption {
     move |source| InvalidOption { option, source }
@@ -40,7 +80,11 @@ pub fn run(args: &InitArgs) -> ExitStatus {
         Ok(location) => location,
         Err(error) => return crate::fail(&error, ExitStatus::Usage),
     };
-    let request = match request(args, &base, &location.path) {
+    let keys = match signing_key(args, &base) {
+        Ok(keys) => keys,
+        Err(error) => return crate::fail(&error, error.status()),
+    };
+    let request = match request(args, &base, &location.path, keys) {
         Ok(request) => request,
         Err(error) => return crate::fail(&error, ExitStatus::Usage),
     };
@@ -62,7 +106,12 @@ pub fn run(args: &InitArgs) -> ExitStatus {
 }
 
 /// The site `args` describe.
-fn request(args: &InitArgs, base: &Path, settings: &Path) -> Result<NewSite, InvalidOption> {
+fn request(
+    args: &InitArgs,
+    base: &Path,
+    settings: &Path,
+    keys: Vec<SigningKey>,
+) -> Result<NewSite, InvalidOption> {
     let directory = base.join(&args.directory);
     let title = match &args.title {
         Some(title) => SiteTitle::new(title.as_str()).map_err(refused("--title"))?,
@@ -90,7 +139,7 @@ fn request(args: &InitArgs, base: &Path, settings: &Path) -> Result<NewSite, Inv
             site: SiteConfiguration::new(title, None, base_address, time_zone, environments),
             settings_path: settings.to_path_buf(),
             repository,
-            identities: Identities::starter(admin, display),
+            identities: Identities::starter(admin, display, keys),
         })
         .map_err(refused("<DIRECTORY>"))
 }

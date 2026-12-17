@@ -10,7 +10,9 @@ use application::configuration::{
 };
 use application::policy::Identities;
 use domain::configuration::{InstanceSettings, RepositorySource, SiteConfiguration};
-use domain::policy::{ExtensionSelector, POLICY_SCHEMA, Role, RoleName};
+use domain::policy::{
+    ExtensionSelector, IdentityName, POLICY_SCHEMA, PathPattern, Role, RoleName, SignerRule,
+};
 
 /// An operation of [`FakeConfigurationFiles`] that [`FakeConfigurationFiles::fail_on`] can make
 /// fail.
@@ -28,6 +30,8 @@ pub enum Step {
     WriteRoles,
     /// `write_identities`.
     WriteIdentities,
+    /// `write_signers`.
+    WriteSigners,
 }
 
 /// What the fake holds at a path.
@@ -42,6 +46,7 @@ enum Entry {
 struct State {
     entries: BTreeMap<PathBuf, Entry>,
     links: BTreeSet<PathBuf>,
+    documents: BTreeMap<String, Node>,
     failing: BTreeSet<Step>,
     calls: Vec<String>,
 }
@@ -75,6 +80,13 @@ impl FakeConfigurationFiles {
         self.lock()
             .entries
             .insert(path.to_path_buf(), Entry::File(Ok(file)));
+        self
+    }
+
+    /// A fake in which parsing `text` gives `root`. Any other text is a syntax error.
+    #[must_use]
+    pub fn with_document(self, text: &str, root: Node) -> Self {
+        self.lock().documents.insert(text.to_owned(), root);
         self
     }
 
@@ -224,6 +236,34 @@ impl ConfigurationFiles for FakeConfigurationFiles {
         }
     }
 
+    fn parse(&self, path: &Path, bytes: &[u8]) -> Result<SourceFile, ReadError> {
+        self.parse_text(bytes).and_then(|text| {
+            self.lock().documents.get(&text).map_or_else(
+                || {
+                    Err(ReadError::Syntax(vec![(
+                        Position::new(1, 1),
+                        "not a document this fake knows".to_owned(),
+                    )]))
+                },
+                |root| {
+                    Ok(SourceFile {
+                        path: path.to_path_buf(),
+                        root: root.clone(),
+                    })
+                },
+            )
+        })
+    }
+
+    fn parse_text(&self, bytes: &[u8]) -> Result<String, ReadError> {
+        if bytes.starts_with(b"\xEF\xBB\xBF") {
+            return Err(ReadError::ByteOrderMark);
+        }
+        String::from_utf8(bytes.to_vec()).map_err(|_| ReadError::NotUtf8 {
+            position: Position::new(1, 1),
+        })
+    }
+
     fn list(&self, directory: &Path) -> Result<Vec<PathBuf>, ReadError> {
         let state = self.lock();
         match state.entries.get(directory) {
@@ -304,6 +344,11 @@ impl ConfigurationFiles for FakeConfigurationFiles {
     fn write_identities(&self, path: &Path, identities: &Identities) -> Result<(), WriteError> {
         self.call("write_identities", Step::WriteIdentities, path)?;
         self.write(path, identities_document(identities), true)
+    }
+
+    fn write_signers(&self, path: &Path, rules: &[SignerRule]) -> Result<(), WriteError> {
+        self.call("write_signers", Step::WriteSigners, path)?;
+        self.write(path, signers_document(rules), true)
     }
 
     fn remove_file(&self, path: &Path) -> Result<(), WriteError> {
@@ -404,6 +449,11 @@ pub fn settings_document(settings: &InstanceSettings) -> Node {
         };
         ("repository", Value::String(value))
     }));
+    fields.extend(
+        settings
+            .trusted_commit()
+            .map(|commit| ("trusted_commit", Value::String(commit.to_string()))),
+    );
     node(table(fields))
 }
 
@@ -466,6 +516,16 @@ pub fn identities_document(identities: &Identities) -> Node {
                     ("name", text(admin.display().as_str())),
                     ("roles", texts(admin.roles().iter().map(RoleName::as_str))),
                     ("disabled", Value::Boolean(admin.disabled())),
+                    (
+                        "keys",
+                        Value::Array(
+                            admin
+                                .keys()
+                                .iter()
+                                .map(|key| node(Value::String(key.to_string())))
+                                .collect(),
+                        ),
+                    ),
                 ]),
             )
         })
@@ -504,5 +564,28 @@ pub fn identities_document(identities: &Identities) -> Node {
         ("admins", table(admins)),
         ("systems", table(systems)),
         ("extensions", table(extensions)),
+    ]))
+}
+
+/// The document written signer rules read back as.
+#[must_use]
+pub fn signers_document(rules: &[SignerRule]) -> Node {
+    let rules = rules
+        .iter()
+        .map(|rule| {
+            node(table(vec![
+                ("paths", texts(rule.paths().iter().map(PathPattern::as_str))),
+                ("roles", texts(rule.roles().iter().map(RoleName::as_str))),
+                (
+                    "admins",
+                    texts(rule.admins().iter().map(IdentityName::as_str)),
+                ),
+            ]))
+        })
+        .collect();
+    node(table(vec![
+        ("schema", Value::Integer(i64::from(POLICY_SCHEMA))),
+        ("kind", text("signers")),
+        ("rules", Value::Array(rules)),
     ]))
 }

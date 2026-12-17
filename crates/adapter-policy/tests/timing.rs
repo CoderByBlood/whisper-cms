@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use domain::policy::{
     Action, Condition, DisplayName, Grant, IdentityKind, ItemKind, Role, RoleName, Scope, Status,
 };
-use support::{admin, decide, item, load, set, site};
+use support::{admin, change, decide, item, load, set, site};
 
 /// How much slower a build with debug assertions may be.
 const SLACK: u32 = if cfg!(debug_assertions) { 10 } else { 1 };
@@ -25,6 +25,7 @@ fn admin_actions() -> Vec<Action> {
     Action::ALL
         .into_iter()
         .filter(|action| action.allowed_kinds().contains(&IdentityKind::Admin))
+        .filter(|action| action.scope() != Scope::Path)
         .collect()
 }
 
@@ -35,7 +36,7 @@ fn grants(n: usize) -> Result<Vec<Grant>, String> {
         .filter_map(|k| actions.get((n * 3 + k * 5) % actions.len()).copied())
         .map(|action| {
             let condition = match (action.scope(), n % 3) {
-                (Scope::Site, _) | (Scope::Item, 0) => Condition::default(),
+                (Scope::Site | Scope::Path, _) | (Scope::Item, 0) => Condition::default(),
                 (Scope::Item, 1) => Condition {
                     own: true,
                     ..Condition::default()
@@ -101,6 +102,7 @@ fn a_thousand_identities_and_fifty_roles_meet_sc_003() -> Result<(), String> {
             match action.scope() {
                 Scope::Item => item(&who, action, ItemKind::Post, owner, Status::Draft),
                 Scope::Site => site(&who, action),
+                Scope::Path => change(&who, "site.toml"),
             }
         })
         .collect::<Result<Vec<_>, _>>()

@@ -1,5 +1,6 @@
 //! The conformance suites of the `SiteRepositories` and `SiteRepository` ports
-//! (specs/007-git-repository-access/contracts/library-api.md).
+//! (specs/007-git-repository-access/contracts/library-api.md and
+//! specs/008-commit-signer-verification/contracts/library-api.md).
 //!
 //! The suites drive an implementation through a [`RepositoryFixture`], which builds history on a
 //! source repository and edits a clone's working copy the way that implementation can: in memory
@@ -9,13 +10,15 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use application::repository::{
-    BranchMove, GitError, SiteRepositories, SiteRepository, TreeReadError,
+    BranchMove, ChangedPath, CommitRecord, GitError, SiteRepositories, SiteRepository,
+    TreeReadError,
 };
 use domain::configuration::{
     BranchName, EnvironmentName, Environments, InvalidValue, RepositorySource,
 };
 use domain::repository::{
-    CheckedOut, CommitId, EntryKind, IntegrityProblem, RepositoryPath, TreeEntry, WorkingCopyUpdate,
+    CheckedOut, CommitId, EntryKind, IntegrityProblem, RepositoryPath, TreeEntry, VerifiedRecord,
+    WorkingCopyUpdate,
 };
 
 use super::verdict;
@@ -48,6 +51,14 @@ pub trait RepositoryFixture {
     ///
     /// A message when the history cannot be rewritten.
     fn rewrite(&self, branch: &BranchName) -> Result<CommitId, String>;
+
+    /// Merges the source's `other` into its `branch`, whose commit stays the first parent, and
+    /// returns the merge commit.
+    ///
+    /// # Errors
+    ///
+    /// A message when the merge cannot be made.
+    fn merge(&self, branch: &BranchName, other: &BranchName) -> Result<CommitId, String>;
 
     /// A path named `name` that does not exist yet.
     fn destination(&self, name: &str) -> PathBuf;
@@ -114,8 +125,9 @@ impl Names {
 }
 
 /// Checks opening and cloning: nothing is opened where no repository is; a destination that is
-/// not empty is refused; a clone checks out the source's default branch at its commit and can
-/// be opened afterwards; a source that cannot be reached is reported.
+/// not empty is refused; a clone checks out the source's default branch at the commit to start
+/// from and can be opened afterwards; a source that cannot be reached, or whose default branch
+/// lacks that commit, is reported and leaves nothing behind.
 ///
 /// # Errors
 ///
@@ -127,23 +139,34 @@ pub fn check_repositories(fixture: &impl RepositoryFixture, names: &Names) -> Re
     let first = fixture
         .commit(&names.main, &[("site.toml", b"title = 1\n")])
         .ok();
+    let _ = fixture.commit(&names.main, &[("site.toml", b"title = 2\n")]);
+    let elsewhere = fixture
+        .commit(&names.staging, &[("site.toml", b"title = 3\n")])
+        .unwrap_or_else(|_| CommitId::from_bytes([1; 20]));
+    let start = first
+        .clone()
+        .unwrap_or_else(|| CommitId::from_bytes([2; 20]));
     let destination = fixture.destination("clone");
     let nothing_before = matches!(repositories.open(&destination), Ok(None));
     let occupied = fixture.occupy("occupied").ok();
     let refused = occupied.as_ref().is_some_and(|path| {
         matches!(
-            repositories.clone_from(&source, path, &credentials),
+            repositories.clone_from(&source, path, &start, &credentials),
             Err(GitError::DestinationNotEmpty { path: refused }) if &refused == path
         )
     });
     let missing = RepositorySource::Local(fixture.destination("no-such-source"));
     let unreachable_destination = fixture.destination("from-nowhere");
     let unreachable = matches!(
-        repositories.clone_from(&missing, &unreachable_destination, &credentials),
+        repositories.clone_from(&missing, &unreachable_destination, &start, &credentials),
         Err(GitError::Unreachable { .. })
     ) && matches!(repositories.open(&unreachable_destination), Ok(None));
+    let untrusted = matches!(
+        repositories.clone_from(&source, &destination, &elsewhere, &credentials),
+        Err(GitError::TrustedCommitMissing { commit }) if commit == elsewhere
+    ) && matches!(repositories.open(&destination), Ok(None));
     let clone = repositories
-        .clone_from(&source, &destination, &credentials)
+        .clone_from(&source, &destination, &start, &credentials)
         .ok();
     let expected = first.map(|commit| CheckedOut {
         branch: names.main.clone(),
@@ -175,12 +198,17 @@ pub fn check_repositories(fixture: &impl RepositoryFixture, names: &Names) -> Re
                  nothing behind",
             ),
             (
+                untrusted,
+                "cloning from a commit the source's default branch lacks must fail naming it and \
+                 leave nothing behind",
+            ),
+            (
                 checked_out,
-                "a clone must check out the source's default branch at its commit",
+                "a clone must check out the source's default branch at the commit to start from",
             ),
             (
                 head,
-                "a clone must have the default branch at the source's commit",
+                "a clone must have the default branch at the commit to start from",
             ),
             (reopened, "a clone must open afterwards"),
         ],
@@ -207,6 +235,16 @@ struct Session<'a, F: RepositoryFixture> {
 }
 
 impl<F: RepositoryFixture> Session<'_, F> {
+    /// Clones the source from `commit`.
+    fn start(&mut self, commit: Option<&CommitId>) {
+        self.clone = commit.and_then(|commit| {
+            self.fixture
+                .repositories()
+                .clone_from(&self.source, &self.destination, commit, &self.credentials)
+                .ok()
+        });
+    }
+
     fn head(&self, branch: &BranchName) -> Option<CommitId> {
         self.clone
             .as_ref()
@@ -248,10 +286,28 @@ impl<F: RepositoryFixture> Session<'_, F> {
     }
 
     fn problems(&self) -> Option<Vec<IntegrityProblem>> {
+        self.problems_trusting(None)
+    }
+
+    fn problems_trusting(&self, trusted: Option<&CommitId>) -> Option<Vec<IntegrityProblem>> {
         self.clone
             .as_ref()
-            .and_then(|clone| clone.verify(&self.names.environments).ok())
+            .and_then(|clone| clone.verify(&self.names.environments, trusted).ok())
             .map(|report| report.problems)
+    }
+
+    /// Records `heads` as the verified commits.
+    fn record(&self, heads: &[(&BranchName, &Option<CommitId>)]) -> Option<VerifiedRecord> {
+        let record = heads
+            .iter()
+            .filter_map(|(branch, commit)| commit.as_ref().map(|commit| (*branch, commit)))
+            .fold(VerifiedRecord::default(), |record, (branch, commit)| {
+                record.with(branch.clone(), commit.clone())
+            });
+        self.clone
+            .as_ref()
+            .and_then(|clone| clone.record_verified(&record).ok())
+            .map(|()| record)
     }
 
     fn edit(&self, path: &str, content: &[u8]) -> bool {
@@ -314,10 +370,7 @@ pub fn check_repository(fixture: &impl RepositoryFixture, names: &Names) -> Resu
         credentials: FakeCredentials::default(),
         clone: None,
     };
-    session.clone = fixture
-        .repositories()
-        .clone_from(&session.source, &session.destination, &session.credentials)
-        .ok();
+    session.start(c1.as_ref());
     let c2 = fixture.commit(main, &[("content/b.md", b"b\n")]).ok();
     let s1 = fixture.commit(staging, &[("content/s.md", b"s\n")]).ok();
     let fetched = session.fetch(&[main.clone(), staging.clone(), names.absent.clone()])
@@ -373,6 +426,7 @@ pub fn check_repository(fixture: &impl RepositoryFixture, names: &Names) -> Resu
             working_copy[3],
             working_copy[4],
             working_copy[5],
+            working_copy[6],
             reads[0],
             reads[1],
             (
@@ -387,8 +441,22 @@ pub fn check_repository(fixture: &impl RepositoryFixture, names: &Names) -> Resu
 fn working_copy_checks<F: RepositoryFixture>(
     session: &Session<'_, F>,
     [c1, c2, c3]: [&Option<CommitId>; 3],
-) -> [(bool, &'static str); 6] {
+) -> [(bool, &'static str); 7] {
     let main = &session.names.main;
+    let staging = &session.names.staging;
+    let unverified = session.problems_trusting(c1.as_ref()).is_some_and(|all| {
+        let heads = [(main, c2.clone()), (staging, session.head(staging))];
+        heads.iter().all(|(branch, commit)| {
+            commit.as_ref().is_some_and(|head| {
+                all.iter().any(|problem| {
+                    matches!(problem, IntegrityProblem::UnverifiedBranch { branch: at, commit, .. }
+                            if at == *branch && commit == head)
+                })
+            })
+        })
+    });
+    // `c2` is in the history of `c3`, so recording `c3` covers both.
+    let _ = session.record(&[(main, c3), (staging, &session.head(staging))]);
     let updated = matches!(
         session.update(),
         Some(Ok(WorkingCopyUpdate::Updated { from, to })) if &from == c1 && Some(&to) == c2.as_ref()
@@ -412,6 +480,10 @@ fn working_copy_checks<F: RepositoryFixture>(
         )
         && session.problems() == Some(Vec::new());
     [
+        (
+            unverified,
+            "verify must report each branch at a commit that was not verified",
+        ),
         (
             updated,
             "update_working_copy must move the working copy to the checked-out branch",
@@ -468,4 +540,182 @@ fn read_checks<F: RepositoryFixture>(
             "list must return a directory's entries by name and refuse files and missing paths",
         ),
     ]
+}
+
+/// Checks what signature verification reads and records, on a clone of the fixture's source: the
+/// commits a history adds, with their parents; the first-parent line; the paths a commit
+/// changes; which commits are present; and the record of verified commits.
+///
+/// # Errors
+///
+/// A message naming each part of the contract that does not hold.
+pub fn check_history(fixture: &impl RepositoryFixture, names: &Names) -> Result<(), String> {
+    let (main, staging) = (&names.main, &names.staging);
+    let c1 = fixture
+        .commit(
+            main,
+            &[("site.toml", b"title = 1\n"), ("content/a.md", b"a\n")],
+        )
+        .ok();
+    let mut session = Session {
+        fixture,
+        names,
+        source: fixture.source(),
+        destination: fixture.destination("history"),
+        credentials: FakeCredentials::default(),
+        clone: None,
+    };
+    session.start(c1.as_ref());
+    let c2 = fixture.commit(main, &[("content/b.md", b"b\n")]).ok();
+    let s1 = fixture.commit(staging, &[("content/s.md", b"s\n")]).ok();
+    let c3 = fixture.commit(main, &[("site.toml", b"title = 2\n")]).ok();
+    let merge = fixture.merge(main, staging).ok();
+    let _ = session.fetch(&[main.clone(), staging.clone()]);
+    let all = [c1, c2, s1, c3, merge]
+        .into_iter()
+        .collect::<Option<Vec<_>>>();
+    let checks = session
+        .clone
+        .as_ref()
+        .zip(all.as_deref().and_then(|all| all.as_array()))
+        .map_or([false; 5], history_checks);
+    let recorded = record_checks(&session, c1_of(all.as_deref()), main, staging);
+    verdict(
+        "SiteRepository",
+        [
+            (
+                checks[0],
+                "commits must give each commit of a history that no hidden commit has, with its \
+                 parents",
+            ),
+            (
+                checks[1],
+                "commits must give no signature for an unsigned commit, and its content",
+            ),
+            (
+                checks[2],
+                "first_parents must follow first parents to the commit given, or to the root",
+            ),
+            (
+                checks[3],
+                "changed_paths must give the files changed since the first parent, or every file",
+            ),
+            (checks[4], "holds must hold only for commits present"),
+            (
+                recorded,
+                "the verified record must be empty at first, then as last recorded, also when \
+                 opened again",
+            ),
+        ],
+    )
+}
+
+/// The first of `commits`.
+fn c1_of(commits: Option<&[CommitId]>) -> Option<&CommitId> {
+    commits.and_then(<[CommitId]>::first)
+}
+
+/// The checks of [`check_history`] on the history `c1`, `c2`, then `s1` beside `c3`, then their
+/// merge.
+fn history_checks<R: SiteRepository>(
+    (clone, [c1, c2, s1, c3, merge]): (&R, &[CommitId; 5]),
+) -> [bool; 5] {
+    let added = |hidden: &[&CommitId], tip: &CommitId| {
+        let hidden: Vec<CommitId> = hidden.iter().map(|commit| (*commit).clone()).collect();
+        clone.commits(&hidden, tip).map(|mut commits| {
+            commits.sort_by(|a, b| a.id.cmp(&b.id));
+            commits
+        })
+    };
+    let ids = |commits: Result<Vec<CommitRecord>, GitError>| {
+        commits.map(|commits| {
+            commits
+                .into_iter()
+                .map(|commit| (commit.id, commit.parents))
+                .collect::<Vec<_>>()
+        })
+    };
+    let expected = |commits: &[(&CommitId, &[&CommitId])]| {
+        let mut expected: Vec<(CommitId, Vec<CommitId>)> = commits
+            .iter()
+            .map(|(id, parents)| {
+                (
+                    (*id).clone(),
+                    parents.iter().map(|parent| (*parent).clone()).collect(),
+                )
+            })
+            .collect();
+        expected.sort();
+        Ok(expected)
+    };
+    let walk = ids(added(&[c3], merge)) == expected(&[(merge, &[c3, s1]), (s1, &[c2])])
+        && ids(added(&[], c2)) == expected(&[(c2, &[c1]), (c1, &[])])
+        && ids(added(&[c3, s1], s1)) == expected(&[])
+        && ids(added(&[merge], c1)) == expected(&[]);
+    let unsigned = added(&[c1], c2).is_ok_and(|commits| {
+        commits
+            .iter()
+            .all(|commit| commit.signature.is_none() && !commit.payload.is_empty())
+    });
+    let line = |until: &CommitId| clone.first_parents(merge, until).ok();
+    let copies = |commits: &[&CommitId]| {
+        Some(
+            commits
+                .iter()
+                .map(|commit| (*commit).clone())
+                .collect::<Vec<_>>(),
+        )
+    };
+    let lines = line(merge) == copies(&[merge])
+        && line(c2) == copies(&[merge, c3, c2])
+        && line(s1) == copies(&[merge, c3, c2, c1]);
+    let changed = |commit: &CommitId| {
+        clone.changed_paths(commit).ok().map(|mut paths| {
+            paths.sort_by_key(|path| format!("{path:?}"));
+            paths
+        })
+    };
+    let files = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| path(name).map(ChangedPath::Valid))
+            .collect::<Option<Vec<_>>>()
+    };
+    let differences = changed(c1) == files(&["content/a.md", "site.toml"])
+        && changed(c2) == files(&["content/b.md"])
+        && changed(c3) == files(&["site.toml"])
+        && changed(merge) == files(&["content/s.md"]);
+    let present = clone.holds(merge) == Ok(true)
+        && clone.holds(c1) == Ok(true)
+        && clone.holds(&CommitId::from_bytes([7; 20])) == Ok(false);
+    [walk, unsigned, lines, differences, present]
+}
+
+/// Whether the verified record of the clone of `session` reads back as recorded.
+fn record_checks<F: RepositoryFixture>(
+    session: &Session<'_, F>,
+    commit: Option<&CommitId>,
+    main: &BranchName,
+    staging: &BranchName,
+) -> bool {
+    let commit = commit.cloned();
+    let read = || {
+        session
+            .clone
+            .as_ref()
+            .and_then(|clone| clone.verified().ok())
+    };
+    let empty = read() == Some(VerifiedRecord::default());
+    let both = session.record(&[(main, &commit), (staging, &commit)]);
+    let kept = both.is_some() && read() == both;
+    let one = session.record(&[(main, &commit)]);
+    let replaced = one.is_some() && read() == one;
+    let reopened = session
+        .fixture
+        .repositories()
+        .open(&session.destination)
+        .ok()
+        .flatten()
+        .and_then(|clone| clone.verified().ok());
+    empty && kept && replaced && reopened == one
 }

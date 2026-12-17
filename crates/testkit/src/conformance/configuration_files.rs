@@ -7,7 +7,7 @@ use application::configuration::{
     validate_site,
 };
 use application::policy::{
-    IDENTITIES_FILE, Identities, POLICY_DIRECTORY, ROLES_FILE, validate_policy_files,
+    IDENTITIES_FILE, Identities, POLICY_DIRECTORY, ROLES_FILE, SIGNERS_FILE, validate_policy_files,
 };
 use domain::configuration::{InstanceSettings, SiteConfiguration};
 use domain::policy::PolicySet;
@@ -181,10 +181,59 @@ pub fn check_listing(
     )
 }
 
-/// Checks `write_roles` and `write_identities` through the port only, under `root`, an existing
-/// empty directory: each writes a new file in a missing `policy` directory, the two read back and
-/// validate to `set`, and neither may write over an existing file. `set`'s roles must be defined
-/// in `policy/roles.toml`.
+/// Checks `parse` and `parse_text` through the port only. `path` must hold the file `text`:
+/// parsing the bytes of a file gives what reading it gives; text that is not a document is a
+/// syntax error; and a byte-order mark and bytes that are not UTF-8 are refused.
+///
+/// # Errors
+///
+/// A message naming each part of the contract that does not hold.
+pub fn check_parsing(
+    files: &impl ConfigurationFiles,
+    path: &Path,
+    text: &str,
+) -> Result<(), String> {
+    let bytes = text.as_bytes();
+    let marked = [b"\xEF\xBB\xBF", bytes].concat();
+    let invalid = [bytes, b"\xFF"].concat();
+    let read = files.read(path, Links::Refused);
+    verdict(
+        "ConfigurationFiles",
+        [
+            (
+                read.is_ok() && files.parse(path, bytes) == read,
+                "parsing the bytes of a file must give what reading it gives",
+            ),
+            (
+                files.parse_text(bytes).as_deref() == Ok(text),
+                "parsing text must give the text",
+            ),
+            (
+                matches!(
+                    files.parse(path, b"= not a document"),
+                    Err(ReadError::Syntax(_))
+                ),
+                "parsing something else must be a syntax error",
+            ),
+            (
+                files.parse(path, &marked) == Err(ReadError::ByteOrderMark)
+                    && files.parse_text(&marked) == Err(ReadError::ByteOrderMark),
+                "parsing must refuse a byte-order mark",
+            ),
+            (
+                matches!(files.parse(path, &invalid), Err(ReadError::NotUtf8 { .. }))
+                    && matches!(files.parse_text(&invalid), Err(ReadError::NotUtf8 { .. })),
+                "parsing must refuse bytes that are not UTF-8",
+            ),
+        ],
+    )
+}
+
+/// Checks `write_roles`, `write_identities`, and `write_signers` through the port only, under
+/// `root`, an existing empty directory: each writes a new file in a missing `policy` directory,
+/// the three read back and validate to `set`, and none may write over an existing file. `set`'s
+/// roles must be defined in `policy/roles.toml`, and its signer rules, at least one, in
+/// `policy/signers.toml`.
 ///
 /// # Errors
 ///
@@ -199,10 +248,13 @@ pub fn check_policy_writes(
     let identities_file = directory.join(IDENTITIES_FILE);
     let roles: Vec<_> = set.roles().cloned().collect();
     let identities = Identities::of(set);
+    let signers_file = directory.join(SIGNERS_FILE);
+    let signers = set.signer_rules();
     let kind = |e: application::configuration::WriteError| e.kind;
     let roles_written = files.write_roles(&roles_file, &roles) == Ok(());
     let identities_written = files.write_identities(&identities_file, &identities) == Ok(());
-    let read: Result<Vec<_>, _> = [&roles_file, &identities_file]
+    let signers_written = files.write_signers(&signers_file, signers) == Ok(());
+    let read: Result<Vec<_>, _> = [&roles_file, &identities_file, &signers_file]
         .into_iter()
         .map(|path| files.read(path, Links::Refused))
         .collect();
@@ -217,6 +269,8 @@ pub fn check_policy_writes(
         .write_identities(&identities_file, &identities)
         .map_err(kind)
         == Err(WriteErrorKind::AlreadyExists);
+    let signers_kept = files.write_signers(&signers_file, signers).map_err(kind)
+        == Err(WriteErrorKind::AlreadyExists);
     verdict(
         "ConfigurationFiles",
         [
@@ -225,9 +279,10 @@ pub fn check_policy_writes(
                 "writing new roles must create a missing parent directory",
             ),
             (identities_written, "writing new identities must succeed"),
+            (signers_written, "writing new signer rules must succeed"),
             (
                 same,
-                "written roles and identities must read back to the same policy set",
+                "written roles, identities, and signer rules must read back to the same policy set",
             ),
             (
                 roles_kept,
@@ -236,6 +291,10 @@ pub fn check_policy_writes(
             (
                 identities_kept,
                 "writing over an identities file must fail with AlreadyExists",
+            ),
+            (
+                signers_kept,
+                "writing over a signers file must fail with AlreadyExists",
             ),
         ],
     )

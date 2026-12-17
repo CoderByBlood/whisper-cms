@@ -8,12 +8,12 @@ use application::repository::{
 };
 use domain::configuration::{BranchName, RemoteAddress, RepositorySource};
 use domain::repository::{
-    CommitId, IntegrityProblem, ObjectKind, RepositoryPath, WorkingCopyUpdate,
+    CommitId, IntegrityProblem, ObjectKind, RepositoryPath, VerifiedRecord, WorkingCopyUpdate,
 };
 use testkit::conformance::repository::{
-    Names, RepositoryFixture, check_repositories, check_repository,
+    Names, RepositoryFixture, check_history, check_repositories, check_repository,
 };
-use testkit::fakes::{FakeCredentials, FakeRepositories};
+use testkit::fakes::{FakeCommit, FakeCredentials, FakeRepositories};
 
 /// The suites' fixture over the fakes.
 struct Fake {
@@ -49,6 +49,16 @@ impl RepositoryFixture for Fake {
         Ok(self.repositories.remote(&self.source).rewrite(branch))
     }
 
+    fn merge(&self, branch: &BranchName, other: &BranchName) -> Result<CommitId, String> {
+        let remote = self.repositories.remote(&self.source);
+        // The suite merges only `staging`, whose one change is this file.
+        let commit = FakeCommit::default().file("content/s.md", "s\n");
+        remote
+            .head(other)
+            .map(|other| remote.push(branch, commit.merging(&other)))
+            .ok_or_else(|| format!("there is no branch {other}"))
+    }
+
     fn destination(&self, name: &str) -> PathBuf {
         PathBuf::from("/sites").join(name)
     }
@@ -72,6 +82,7 @@ fn the_fakes_pass_the_conformance_suites() {
     let names = Names::new().unwrap();
     assert_eq!(check_repositories(&Fake::new(), &names), Ok(()));
     assert_eq!(check_repository(&Fake::new(), &names), Ok(()));
+    assert_eq!(check_history(&Fake::new(), &names), Ok(()));
 }
 
 /// A fixture whose source never existed and whose edits fail, so the suites report failures.
@@ -96,6 +107,10 @@ impl RepositoryFixture for Broken {
         Err("cannot rewrite".to_owned())
     }
 
+    fn merge(&self, _: &BranchName, _: &BranchName) -> Result<CommitId, String> {
+        Err("cannot merge".to_owned())
+    }
+
     fn destination(&self, name: &str) -> PathBuf {
         self.0.destination(name)
     }
@@ -118,6 +133,9 @@ fn the_suites_name_every_rule_that_fails() {
     let repository = check_repository(&Broken(Fake::new()), &names).unwrap_err();
     assert!(repository.contains("SiteRepository contract does not hold"));
     assert!(repository.contains("verify must report a sound clone"));
+    let history = check_history(&Broken(Fake::new()), &names).unwrap_err();
+    assert!(history.contains("first_parents must follow first parents"));
+    assert!(history.contains("the verified record must be empty at first"));
 }
 
 #[test]
@@ -137,7 +155,7 @@ fn a_handle_without_a_clone_reports_no_repository() {
     assert!(no_repository(missing.move_branches(&[]).unwrap_err()));
     assert!(no_repository(missing.update_working_copy().unwrap_err()));
     assert!(no_repository(
-        missing.verify(&names.environments).unwrap_err()
+        missing.verify(&names.environments, None).unwrap_err()
     ));
     missing.edit("a", Some(b"a"));
     missing.lose(&CommitId::from_bytes([1; 20]));
@@ -155,7 +173,12 @@ fn scripted_failures_happen_once_and_calls_are_logged() {
         .commit(&main, &[("a", b"a")]);
     let clone = fake
         .repositories
-        .clone_from(&fake.source, Path::new("/c"), &FakeCredentials::default())
+        .clone_from(
+            &fake.source,
+            Path::new("/c"),
+            &commit,
+            &FakeCredentials::default(),
+        )
         .unwrap();
     let broken = || GitError::Damaged {
         reason: "broken".to_owned(),
@@ -184,6 +207,10 @@ fn scripted_failures_happen_once_and_calls_are_logged() {
         fake.repositories.calls(),
         ["clone", "open", "open", "list", "read", "read"]
     );
+    fake.repositories.fail_after(1, broken());
+    assert_eq!(clone.head(&main), Ok(Some(commit)));
+    assert_eq!(clone.head(&main), Err(broken()));
+    assert!(clone.head(&main).is_ok());
 }
 
 #[test]
@@ -193,11 +220,11 @@ fn remotes_check_reachability_and_tokens() {
         RepositorySource::Remote(RemoteAddress::parse("https://git.example/site.git").unwrap());
     let remote = fake.repositories.remote(&address);
     let main = BranchName::new("main").unwrap();
-    let _ = remote.commit(&main, &[("a", b"a")]);
+    let commit = remote.commit(&main, &[("a", b"a")]);
     remote.require_token("right");
     let clone = |credentials: &FakeCredentials, name: &str| {
         fake.repositories
-            .clone_from(&address, Path::new(name), credentials)
+            .clone_from(&address, Path::new(name), &commit, credentials)
             .map(|_| ())
     };
     assert_eq!(
@@ -231,23 +258,26 @@ fn remotes_check_reachability_and_tokens() {
 }
 
 #[test]
-fn an_empty_remote_clones_to_an_empty_repository() {
+fn an_empty_remote_has_no_commit_to_trust() {
     let fake = Fake::new();
     let _ = fake.repositories.remote(&fake.source);
-    let clone = fake
-        .repositories
-        .clone_from(
-            &fake.source,
-            Path::new("/empty"),
-            &FakeCredentials::default(),
-        )
-        .unwrap();
-    assert_eq!(clone.checked_out(), Ok(None));
-    assert_eq!(
-        clone.update_working_copy(),
-        Ok(WorkingCopyUpdate::Unchanged)
+    let start = CommitId::from_bytes([1; 20]);
+    let result = fake.repositories.clone_from(
+        &fake.source,
+        Path::new("/empty"),
+        &start,
+        &FakeCredentials::default(),
     );
-    assert!(clone.working_copy().is_empty());
+    assert_eq!(
+        result.map(|_| ()),
+        Err(GitError::TrustedCommitMissing { commit: start })
+    );
+    assert!(
+        fake.repositories
+            .open(Path::new("/empty"))
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
@@ -258,10 +288,18 @@ fn the_fake_simulates_damage_and_interrupted_updates() {
     let c1 = remote.commit(&names.main, &[("a", b"a"), ("b", b"b")]);
     let clone = fake
         .repositories
-        .clone_from(&fake.source, Path::new("/c"), &FakeCredentials::default())
+        .clone_from(
+            &fake.source,
+            Path::new("/c"),
+            &c1,
+            &FakeCredentials::default(),
+        )
+        .unwrap();
+    clone
+        .record_verified(&VerifiedRecord::default().with(names.main.clone(), c1.clone()))
         .unwrap();
     let handle = fake.repositories.repository(Path::new("/c"));
-    let problems = || clone.verify(&names.environments).unwrap().problems;
+    let problems = || clone.verify(&names.environments, None).unwrap().problems;
     let production = names.environments.iter().next().unwrap().0.clone();
     let staging = names.environments.iter().nth(1).unwrap().0.clone();
     let missing_branch = IntegrityProblem::MissingBranch {
@@ -294,6 +332,9 @@ fn the_fake_simulates_damage_and_interrupted_updates() {
             from: Some(c1.clone()),
             to: c2.clone(),
         }])
+        .unwrap();
+    clone
+        .record_verified(&VerifiedRecord::default().with(names.main.clone(), c2.clone()))
         .unwrap();
     handle.lose(&c1);
     assert_eq!(

@@ -2,7 +2,7 @@
 
 use crate::configuration::{BranchName, EnvironmentName};
 
-use super::CommitId;
+use super::{CommitId, Refusal};
 
 /// What a pull did to one environment branch (data-model.md "State transitions"). Each status
 /// holds exactly the commits it needs, so no impossible combination can be built.
@@ -15,6 +15,14 @@ pub enum UpdateStatus {
     /// The local branch moved forward to the remote's commit, which contains the old one.
     FastForward {
         /// The commit before.
+        from: CommitId,
+        /// The commit after.
+        to: CommitId,
+    },
+    /// The local branch was at a commit that is not verified, and moved back to the last verified
+    /// commit in its history.
+    Restored {
+        /// The commit before, which was refused or follows a refused one.
         from: CommitId,
         /// The commit after.
         to: CommitId,
@@ -34,13 +42,15 @@ pub enum UpdateStatus {
 }
 
 impl UpdateStatus {
-    /// The status's name: `current`, `created`, `fast_forward`, `refused`, or `missing`.
+    /// The status's name: `current`, `created`, `fast_forward`, `restored`, `refused`,
+    /// or `missing`.
     #[must_use]
     pub const fn as_str(&self) -> &'static str {
         match self {
             Self::Current(_) => "current",
             Self::Created(_) => "created",
             Self::FastForward { .. } => "fast_forward",
+            Self::Restored { .. } => "restored",
             Self::Refused { .. } => "refused",
             Self::Missing { .. } => "missing",
         }
@@ -50,7 +60,9 @@ impl UpdateStatus {
     #[must_use]
     pub const fn before(&self) -> Option<&CommitId> {
         match self {
-            Self::Current(commit) | Self::FastForward { from: commit, .. } => Some(commit),
+            Self::Current(commit)
+            | Self::FastForward { from: commit, .. }
+            | Self::Restored { from: commit, .. } => Some(commit),
             Self::Refused { local, .. } => Some(local),
             Self::Missing { local } => local.as_ref(),
             Self::Created(_) => None,
@@ -63,28 +75,20 @@ impl UpdateStatus {
         match self {
             Self::Current(commit)
             | Self::Created(commit)
-            | Self::FastForward { to: commit, .. } => Some(commit),
+            | Self::FastForward { to: commit, .. }
+            | Self::Restored { to: commit, .. } => Some(commit),
             Self::Refused { local, .. } => Some(local),
             Self::Missing { local } => local.as_ref(),
         }
     }
 
-    /// The remote's commit, when the remote has the branch.
-    #[must_use]
-    pub const fn remote(&self) -> Option<&CommitId> {
-        match self {
-            Self::Current(commit)
-            | Self::Created(commit)
-            | Self::FastForward { to: commit, .. } => Some(commit),
-            Self::Refused { remote, .. } => Some(remote),
-            Self::Missing { .. } => None,
-        }
-    }
-
-    /// Whether the local branch moves: it is created or fast-forwarded.
+    /// Whether the local branch moves: it is created, fast-forwarded, or restored.
     #[must_use]
     pub const fn moves(&self) -> bool {
-        matches!(self, Self::Created(_) | Self::FastForward { .. })
+        matches!(
+            self,
+            Self::Created(_) | Self::FastForward { .. } | Self::Restored { .. }
+        )
     }
 }
 
@@ -95,8 +99,15 @@ pub struct BranchUpdate {
     pub environment: EnvironmentName,
     /// Its branch.
     pub branch: BranchName,
-    /// What happened to the branch.
+    /// What happened to the branch. A branch stopped by a refused commit moved to, or stayed at,
+    /// the last commit before it whose history is all verified.
     pub status: UpdateStatus,
+    /// The remote's commit, when the remote has the branch.
+    pub remote: Option<CommitId>,
+    /// How many commits were verified and accepted on the way to where the branch now is.
+    pub verified: usize,
+    /// The first refused commit between the branch and the remote's commit.
+    pub refusal: Option<Refusal>,
 }
 
 /// What a pull did to the working copy.
@@ -147,14 +158,22 @@ impl PullOutcome {
             .filter(|update| matches!(update.status, UpdateStatus::Refused { .. }))
     }
 
-    /// Whether every branch moved or was current.
+    /// The refused commits that stopped a branch, in environment-name order.
+    pub fn unverified(&self) -> impl Iterator<Item = &Refusal> {
+        self.updates
+            .iter()
+            .filter_map(|update| update.refusal.as_ref())
+    }
+
+    /// Whether every branch is where the remote has it.
     #[must_use]
     pub fn is_clean(&self) -> bool {
-        self.updates.iter().all(|update| {
-            !matches!(
-                update.status,
-                UpdateStatus::Refused { .. } | UpdateStatus::Missing { .. }
-            )
-        })
+        self.unverified().next().is_none()
+            && self.updates.iter().all(|update| {
+                !matches!(
+                    update.status,
+                    UpdateStatus::Refused { .. } | UpdateStatus::Missing { .. }
+                )
+            })
     }
 }

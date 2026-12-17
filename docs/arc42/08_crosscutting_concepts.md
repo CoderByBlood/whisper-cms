@@ -20,6 +20,9 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Signed Inputs:**
   - Extension packages are signed by their publisher; the signature is verified on install and on every load, and an unsigned or mismatched package is not loaded.
   - Before serving a commit, a server verifies that every new commit is validly signed and that its signer is authorized by policy for the paths it changes. An unauthorized commit is refused and reported, and the last verified commit keeps serving, so a direct push to the remote cannot bypass roles.
+  - Trust starts at the `trusted_commit` in the instance settings, never at something the remote says. Each later commit is judged by the policy of its first parent, so a commit cannot authorize itself, and a branch follows only its own first-parent line, so a removed admin cannot lead it around the commit that removed them (AD-049).
+  - Only SSH signatures are accepted. Admins' public keys and the signer rules, which say who may change which paths, are part of the versioned policy; removing a key refuses later commits and keeps earlier ones.
+  - To recover from a refused commit, take it out of the branch, or name a later commit as `trusted_commit` after reviewing everything up to it.
 
 - **Model Isolation:**
   - Models are reached only through the model gateway, only by agent tasks.
@@ -101,7 +104,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 
 - **Repository Integrity (AD-048):**
   - Pulls only fast-forward. A branch whose remote history was rewritten is refused and reported, and the other branches still move; all branches that move do so in one reference transaction.
-  - `whisper integrity` checks that each environment branch exists, that every object in their histories is present, hashes to its id, and decodes, and that the working copy matches the checked-out commit. It never writes.
+  - `whisper integrity` checks that each environment branch exists, that every object in their histories is present, hashes to its id, and decodes, that each branch is at a verified commit, and that the working copy matches the checked-out commit. It never writes.
   - The working copy belongs to WhisperCMS: it is written from Git objects through temporary files and renames, a record makes an interrupted update finishable, and a file changed by hand stops the update instead of being overwritten.
   - Reads of an environment's files come from its branch's commit, never from the working copy, and are limited to 16 MiB.
 

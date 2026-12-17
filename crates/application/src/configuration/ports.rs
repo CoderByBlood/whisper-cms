@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use domain::configuration::{InstanceSettings, SiteConfiguration};
-use domain::policy::Role;
+use domain::policy::{Role, SignerRule};
 
 use super::{Position, SourceFile};
 use crate::policy::Identities;
@@ -103,6 +103,23 @@ pub trait ConfigurationFiles {
     /// A [`ReadError`] other than [`ReadError::Syntax`].
     fn read_text(&self, path: &Path, links: Links) -> Result<String, ReadError>;
 
+    /// Parses `bytes`, read from somewhere other than the file system, such as a commit, as
+    /// [`ConfigurationFiles::read`] parses a file: the same limits, encoding, and syntax.
+    /// Problems and the result name `path`.
+    ///
+    /// # Errors
+    ///
+    /// [`ReadError::TooLarge`], [`ReadError::ByteOrderMark`], [`ReadError::NotUtf8`], and
+    /// [`ReadError::Syntax`].
+    fn parse(&self, path: &Path, bytes: &[u8]) -> Result<SourceFile, ReadError>;
+
+    /// Checks `bytes` as [`ConfigurationFiles::read_text`] checks a file, and gives them as text.
+    ///
+    /// # Errors
+    ///
+    /// As [`ConfigurationFiles::parse`], other than [`ReadError::Syntax`].
+    fn parse_text(&self, bytes: &[u8]) -> Result<String, ReadError>;
+
     /// The paths of the entries of the directory `directory`, in byte order of their names. It
     /// does not look inside them.
     ///
@@ -166,6 +183,14 @@ pub trait ConfigurationFiles {
     ///
     /// As [`ConfigurationFiles::write_site_configuration`].
     fn write_identities(&self, path: &Path, identities: &Identities) -> Result<(), WriteError>;
+
+    /// Writes `rules` as a new policy file of `kind = "signers"` at `path`, creating a missing
+    /// parent directory.
+    ///
+    /// # Errors
+    ///
+    /// As [`ConfigurationFiles::write_site_configuration`].
+    fn write_signers(&self, path: &Path, rules: &[SignerRule]) -> Result<(), WriteError>;
 
     /// Removes the file at `path`.
     ///

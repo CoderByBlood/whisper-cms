@@ -143,6 +143,13 @@ pub const SETTINGS_SCHEMA: &[Field] = &[
         summary: "A PEM file of the certificate authority a self-hosted HTTPS Git server uses, trusted besides the platform's; relative to this file.",
     },
     Field {
+        name: "trusted_commit",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The full id of the commit this instance trusts as-is; every later commit must be signed by an authorized signer. `whisper pull` needs it.",
+    },
+    Field {
         name: "secrets.key",
         kind: FieldKind::String,
         required: false,

@@ -18,7 +18,7 @@ pub const COMMON_SCHEMA: &[Field] = &[
         kind: FieldKind::String,
         required: true,
         default: None,
-        summary: "What the file defines: `roles` or `identities`.",
+        summary: "What the file defines: `roles`, `identities`, or `signers`.",
     },
 ];
 
@@ -113,6 +113,13 @@ pub const IDENTITIES_SCHEMA: &[Field] = &[
         summary: "Whether the admin is denied everything.",
     },
     Field {
+        name: "admins.<name>.keys",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: Some("[]"),
+        summary: "The SSH public keys the admin signs commits with, one line each.",
+    },
+    Field {
         name: "systems.<name>",
         kind: FieldKind::Table,
         required: false,
@@ -139,5 +146,37 @@ pub const IDENTITIES_SCHEMA: &[Field] = &[
         required: true,
         default: None,
         summary: "The roles the extension holds.",
+    },
+];
+
+/// A file of `kind = "signers"`.
+pub const SIGNERS_SCHEMA: &[Field] = &[
+    Field {
+        name: "rules",
+        kind: FieldKind::TableArray,
+        required: true,
+        default: None,
+        summary: "Who may change which paths; the file must have at least one rule.",
+    },
+    Field {
+        name: "rules[].paths",
+        kind: FieldKind::StringArray,
+        required: true,
+        default: None,
+        summary: "The paths, at least one; `*` matches any characters, also `/`.",
+    },
+    Field {
+        name: "rules[].roles",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: Some("[]"),
+        summary: "The roles whose holders may change them.",
+    },
+    Field {
+        name: "rules[].admins",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: Some("[]"),
+        summary: "The admins who may change them, whatever their roles.",
     },
 ];
