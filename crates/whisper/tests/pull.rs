@@ -66,7 +66,7 @@ fn a_moved_branch_fast_forwards_and_a_rewritten_one_is_refused() {
     let stdout = text(&output.stdout);
     assert!(
         stdout.contains(&format!(
-            "production  main     {} → {}  fast-forward\n",
+            "production  main     {} → {}  fast-forward, 1 verified\n",
             short(&before),
             short(&after)
         )),
@@ -233,13 +233,15 @@ fn configuration_and_destination_problems_have_their_statuses() {
 
 #[test]
 fn a_clone_without_a_site_configuration_stays_and_exits_78() {
-    let site = Site::new(ONE);
+    let mut site = Site::new(ONE);
     site.git
         .run(&site.origin, &["rm", "--quiet", "site.toml"])
         .unwrap();
     site.git
         .run(&site.origin, &["commit", "--quiet", "-m", "no site"])
         .unwrap();
+    site.trusted = site.head("main");
+    site.settings(&site.origin.display().to_string(), "");
     let output = site.pull(&[]);
     assert_status(&output, 78);
     assert!(

@@ -68,12 +68,21 @@ pub enum IntegrityProblem {
         /// The commit it was writing.
         target: CommitId,
     },
+    /// An environment's branch is at a commit this instance has not verified.
+    UnverifiedBranch {
+        /// The environment.
+        environment: EnvironmentName,
+        /// Its branch.
+        branch: BranchName,
+        /// The branch's commit.
+        commit: CommitId,
+    },
 }
 
 impl IntegrityProblem {
     /// The problem's kind, as in `whisper integrity --format json`: `missing_branch`,
-    /// `missing_object`, `damaged_object`, `changed_file`, `missing_file`, or
-    /// `unfinished_update`.
+    /// `missing_object`, `damaged_object`, `changed_file`, `missing_file`,
+    /// `unfinished_update`, or `unverified_branch`.
     #[must_use]
     pub const fn kind(&self) -> &'static str {
         match self {
@@ -83,6 +92,7 @@ impl IntegrityProblem {
             Self::ChangedFile { .. } => "changed_file",
             Self::MissingFile { .. } => "missing_file",
             Self::UnfinishedUpdate { .. } => "unfinished_update",
+            Self::UnverifiedBranch { .. } => "unverified_branch",
         }
     }
 }
@@ -118,6 +128,17 @@ impl fmt::Display for IntegrityProblem {
                 f,
                 "unfinished working-copy update to {}; the next pull finishes it",
                 target.short()
+            ),
+            Self::UnverifiedBranch {
+                environment,
+                branch,
+                commit,
+            } => write!(
+                f,
+                "unverified branch: {} at {} (environment {})",
+                branch.as_str(),
+                commit.short(),
+                environment.as_str()
             ),
         }
     }

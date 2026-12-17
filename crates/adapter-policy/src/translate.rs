@@ -5,7 +5,10 @@ use std::fmt::Write as _;
 use std::str::FromStr;
 
 use cedar_policy::{Entity, EntityId, EntityTypeName, EntityUid, RestrictedExpression};
-use domain::policy::{Action, Grant, IdentityId, IdentityKind, PolicySet, RoleName, RuleId};
+use domain::policy::{
+    Action, Grant, IdentityId, IdentityKind, IdentityName, PathPattern, PolicySet, RoleName,
+    RuleId, SignerRule,
+};
 
 use crate::schema::NAMESPACE;
 
@@ -14,8 +17,8 @@ fn literal(text: &str) -> String {
     format!("\"{}\"", text.escape_default())
 }
 
-/// The Cedar policies of the grants of `set`, one `permit` per grant, and the rule identifier of
-/// each, in the same order.
+/// The Cedar policies of the grants and signer rules of `set`, one `permit` for each, and the
+/// rule identifier of each, in the same order.
 pub fn policies(set: &PolicySet) -> (String, Vec<RuleId>) {
     let mut text = String::new();
     let mut rules = Vec::new();
@@ -32,7 +35,48 @@ pub fn policies(set: &PolicySet) -> (String, Vec<RuleId>) {
             rules.push(role.rule(grant));
         }
     }
+    for rule in set.signer_rules() {
+        let _ = writeln!(
+            text,
+            "permit(principal, action == {NAMESPACE}::Action::{}, resource) when {{ ({}) && ({}) \
+             }};",
+            literal(Action::RepositoryChange.as_str()),
+            signers(rule),
+            paths(rule)
+        );
+        rules.push(rule.rule());
+    }
     (text, rules)
+}
+
+/// The condition that the principal is one of the signers of `rule`.
+fn signers(rule: &SignerRule) -> String {
+    let roles = rule
+        .roles()
+        .iter()
+        .map(RoleName::as_str)
+        .map(|role| ("Role", role));
+    let admins = rule
+        .admins()
+        .iter()
+        .map(IdentityName::as_str)
+        .map(|admin| ("Admin", admin));
+    roles
+        .chain(admins)
+        .map(|(kind, name)| format!("principal in {NAMESPACE}::{kind}::{}", literal(name)))
+        .collect::<Vec<_>>()
+        .join(" || ")
+}
+
+/// The condition that the path matches a pattern of `rule`. In a Cedar pattern, as in a
+/// [`PathPattern`], `*` matches any characters.
+fn paths(rule: &SignerRule) -> String {
+    rule.paths()
+        .iter()
+        .map(PathPattern::as_str)
+        .map(|pattern| format!("context.path like {}", literal(pattern)))
+        .collect::<Vec<_>>()
+        .join(" || ")
 }
 
 /// The `when` clause of a grant's condition, or nothing when it limits nothing.

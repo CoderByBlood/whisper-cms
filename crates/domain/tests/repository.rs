@@ -4,8 +4,8 @@
 use domain::configuration::{BranchName, EnvironmentName, InvalidValue};
 use domain::repository::{
     BranchUpdate, CheckedOut, CommitId, EntryKind, EnvironmentHead, IntegrityProblem,
-    IntegrityReport, ObjectId, ObjectKind, PullOutcome, RepositoryPath, TreeEntry, UpdateStatus,
-    WorkingCopyUpdate,
+    IntegrityReport, ObjectId, ObjectKind, PullOutcome, Refusal, RefusalReason, RepositoryPath,
+    TreeEntry, UpdateStatus, WorkingCopyUpdate,
 };
 
 type TestResult = Result<(), InvalidValue>;
@@ -206,14 +206,12 @@ fn update_statuses_name_their_commits() -> TestResult {
             "current",
             Some(&a),
             Some(&a),
-            Some(&a),
             false,
         ),
         (
             UpdateStatus::Created(b.clone()),
             "created",
             None,
-            Some(&b),
             Some(&b),
             true,
         ),
@@ -225,7 +223,16 @@ fn update_statuses_name_their_commits() -> TestResult {
             "fast_forward",
             Some(&a),
             Some(&b),
+            true,
+        ),
+        (
+            UpdateStatus::Restored {
+                from: b.clone(),
+                to: a.clone(),
+            },
+            "restored",
             Some(&b),
+            Some(&a),
             true,
         ),
         (
@@ -236,7 +243,6 @@ fn update_statuses_name_their_commits() -> TestResult {
             "refused",
             Some(&a),
             Some(&a),
-            Some(&b),
             false,
         ),
         (
@@ -246,7 +252,6 @@ fn update_statuses_name_their_commits() -> TestResult {
             "missing",
             Some(&a),
             Some(&a),
-            None,
             false,
         ),
         (
@@ -254,15 +259,13 @@ fn update_statuses_name_their_commits() -> TestResult {
             "missing",
             None,
             None,
-            None,
             false,
         ),
     ];
-    for (status, name, before, after, remote, moves) in cases {
+    for (status, name, before, after, moves) in cases {
         assert_eq!(status.as_str(), name);
         assert_eq!(status.before(), before, "{name}");
         assert_eq!(status.after(), after, "{name}");
-        assert_eq!(status.remote(), remote, "{name}");
         assert_eq!(status.moves(), moves, "{name}");
     }
     Ok(())
@@ -275,6 +278,9 @@ fn a_pull_outcome_is_clean_without_refused_or_missing_branches() -> TestResult {
             environment: environment(name)?,
             branch: branch(name)?,
             status,
+            remote: None,
+            verified: 0,
+            refusal: None,
         })
     };
     let (a, b) = (commit(A)?, commit(B)?);
@@ -316,6 +322,20 @@ fn a_pull_outcome_is_clean_without_refused_or_missing_branches() -> TestResult {
         working_copy: WorkingCopyUpdate::Finished { to: a },
     };
     assert!(!missing_only.is_clean());
+    let mut stopped = clean;
+    assert!(stopped.unverified().next().is_none());
+    let refusal = Refusal {
+        commit: b,
+        signer: None,
+        key: None,
+        reason: RefusalReason::Unsigned,
+    };
+    if let Some(update) = stopped.updates.first_mut() {
+        update.refusal = Some(refusal.clone());
+    }
+    assert!(!stopped.is_clean());
+    assert_eq!(stopped.unverified().collect::<Vec<_>>(), [&refusal]);
+    assert_eq!(stopped.refused().count(), 0);
     Ok(())
 }
 
@@ -383,6 +403,15 @@ fn integrity_problems_name_their_kind_and_subject() -> TestResult {
             IntegrityProblem::UnfinishedUpdate { target: commit(A)? },
             "unfinished_update",
             "unfinished working-copy update to 1a2b3c4d5e6f; the next pull finishes it",
+        ),
+        (
+            IntegrityProblem::UnverifiedBranch {
+                environment: environment("staging")?,
+                branch: branch("staging")?,
+                commit: commit(A)?,
+            },
+            "unverified_branch",
+            "unverified branch: staging at 1a2b3c4d5e6f (environment staging)",
         ),
     ];
     for (problem, kind, text) in problems {

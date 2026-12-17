@@ -182,3 +182,37 @@ fn a_repository_certificate_is_resolved_against_the_settings_file() {
     .unwrap();
     assert_eq!(problem.setting.as_deref(), Some("repository_certificate"));
 }
+
+#[test]
+fn a_trusted_commit_is_a_full_commit_id() {
+    let read = |value: Option<Value>| {
+        let mut top = vec![
+            entry(1, "schema", Value::Integer(1)),
+            entry(2, "site_directory", text(abs("/site"))),
+        ];
+        top.extend(value.map(|value| entry(3, "trusted_commit", value)));
+        validate_settings(Some(&file(settings(), top)), &Overrides::default())
+    };
+    assert_eq!(read(None).unwrap().trusted_commit(), None);
+    let id = "0123456789abcdef0123456789abcdef01234567";
+    assert_eq!(
+        read(Some(text(id)))
+            .unwrap()
+            .trusted_commit()
+            .map(domain::repository::CommitId::as_str),
+        Some(id)
+    );
+    for value in [
+        text("0123456"),
+        text("0123456789ABCDEF0123456789ABCDEF01234567"),
+        text("main"),
+        text(""),
+    ] {
+        let problem = one_problem(read(Some(value))).unwrap();
+        assert_eq!(problem.setting.as_deref(), Some("trusted_commit"));
+        assert_eq!(problem.code, ProblemCode::InvalidValue);
+        assert_eq!(problem.position.map(|p| p.line), Some(3));
+    }
+    let problem = one_problem(read(Some(Value::Integer(1)))).unwrap();
+    assert_eq!(problem.code, ProblemCode::WrongType);
+}

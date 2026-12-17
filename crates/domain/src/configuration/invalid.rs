@@ -3,7 +3,10 @@
 use std::fmt;
 
 use super::EnvironmentName;
-use crate::policy::{Action, IdentityId, IdentityKind, RoleName, SystemIdentity};
+use crate::policy::{
+    Action, IdentityId, IdentityKind, IdentityName, KeyFingerprint, RoleName, SigningKey,
+    SystemIdentity,
+};
 
 /// The rule a configuration or policy value broke. Messages complete the sentence "the value …" and never
 /// contain the rejected value.
@@ -134,6 +137,40 @@ pub enum InvalidValue {
          actions"
     )]
     ConditionOnSiteAction,
+    /// A role grants an action on paths, which only a signers file can.
+    #[error("grants an action on paths of the repository, which a role cannot grant")]
+    PathActionInRole,
+    /// A public key of a type that is not accepted.
+    #[error("must be an SSH public key of type {}", KeyKinds)]
+    UnsupportedKey,
+    /// Not a public key, though it claims an accepted type.
+    #[error("must be one whole public key, as the line of a `.pub` file")]
+    InvalidKey,
+    /// Two admins hold the same key, so a signature would not name one person.
+    #[error("gives admins `{first}` and `{second}` the same key, {key}")]
+    DuplicateKey {
+        /// The key.
+        key: KeyFingerprint,
+        /// The admin who holds it first.
+        first: IdentityName,
+        /// The other admin who holds it.
+        second: IdentityName,
+    },
+    /// Not a pattern of repository paths.
+    #[error("{reason}")]
+    InvalidPattern {
+        /// The rule broken, as a sentence ending.
+        reason: &'static str,
+    },
+    /// A signer rule that allows nobody.
+    #[error("must name at least one role or admin")]
+    NoSigners,
+    /// An admin that is not defined.
+    #[error("names admin `{admin}`, who is not defined")]
+    UnknownAdmin {
+        /// The admin named.
+        admin: IdentityName,
+    },
     /// A secret's value is empty or larger than 64 KiB.
     #[error("must be between 1 byte and 64 KiB long")]
     SecretValueSize,
@@ -166,6 +203,16 @@ impl fmt::Display for SystemNames {
             .iter()
             .map(|s| format!("`{s}`"))
             .collect();
+        f.write_str(&names.join(", "))
+    }
+}
+
+/// Formats the accepted key types as `` `a`, `b` ``.
+struct KeyKinds;
+
+impl fmt::Display for KeyKinds {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names = SigningKey::KINDS.map(|kind| format!("`{kind}`"));
         f.write_str(&names.join(", "))
     }
 }

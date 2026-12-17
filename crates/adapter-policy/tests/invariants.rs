@@ -5,7 +5,7 @@ mod support;
 use domain::policy::{
     Action, AdminIdentity, DisplayName, IdentityName, ItemKind, Reason, Scope, Status,
 };
-use support::{admin, decide, default_set, item, load, names, set, site};
+use support::{admin, change, decide, default_set, item, load, names, set, site};
 
 type TestResult = Result<(), String>;
 
@@ -19,6 +19,7 @@ fn no_identity_is_ever_allowed_an_action_its_kind_may_not_perform() -> TestResul
         for identity in ["admin:ana", "system:server", "extension:acme/seo"] {
             let question = match action.scope() {
                 Scope::Site => site(identity, action),
+                Scope::Path => change(identity, "site.toml"),
                 Scope::Item => item(identity, action, ItemKind::Post, identity, Status::Draft),
             }
             .map_err(|e| e.to_string())?;

@@ -63,7 +63,8 @@ fn granted_question(set: &PolicySet) -> Option<(Question, RuleId, BTreeSet<RoleN
             grants.first().map(|(role, grant)| {
                 let condition = grant.condition();
                 let resource = match grant.action().scope() {
-                    Scope::Site => Resource::Site,
+                    // No grant is on a path.
+                    Scope::Site | Scope::Path => Resource::Site,
                     Scope::Item => Resource::Item {
                         kind: condition.kinds.first().copied().unwrap_or(ItemKind::Post),
                         owner: identity.clone(),
@@ -105,4 +106,46 @@ fn denied_question(
             resource: Resource::Site,
         })
         .find(|question| grants.iter().all(|(_, grant)| !grant.allows(question)))
+}
+
+/// Checks through the port only, with `set` and no Cedar files, who may change which paths: for
+/// each identity and path of `cases`, the rule that must permit it, or `None` when none may.
+///
+/// # Errors
+///
+/// A message naming each case that does not hold.
+pub fn check_paths(
+    engine: &impl PolicyEngine,
+    set: &PolicySet,
+    cases: &[(IdentityId, &str, Option<RuleId>)],
+) -> Result<(), String> {
+    let compiled = engine.compile(set, &[]).map_err(|e| {
+        format!("the PolicyEngine contract does not hold:\n  compiling failed: {e}")
+    })?;
+    let failed: Vec<String> = cases
+        .iter()
+        .filter_map(|(identity, path, rule)| {
+            let question = Question {
+                identity: identity.clone(),
+                action: Action::RepositoryChange,
+                resource: Resource::Path((*path).to_owned()),
+            };
+            let expected =
+                rule.clone()
+                    .map_or(EngineVerdict::NoDecision, |rule| EngineVerdict::Permit {
+                        rule,
+                    });
+            let found = engine.evaluate(&compiled, set, &question);
+            (found != expected)
+                .then(|| format!("{identity} changing `{path}` must be {expected:?}: {found:?}"))
+        })
+        .collect();
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "the PolicyEngine contract does not hold:\n  {}",
+            failed.join("\n  ")
+        ))
+    }
 }

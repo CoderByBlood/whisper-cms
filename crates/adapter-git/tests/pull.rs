@@ -25,7 +25,12 @@ fn fetching_updates_only_the_remote_tracking_references() {
     let path = fixture.destination("clone");
     let clone = fixture
         .repositories
-        .clone_from(&fixture.source(), &path, &FakeCredentials::default())
+        .clone_from(
+            &fixture.source(),
+            &path,
+            &fixture.start(),
+            &FakeCredentials::default(),
+        )
         .unwrap();
     let second = fixture.commit(&branch("main"), &[("b", b"b")]).unwrap();
     let staging = fixture.commit(&branch("staging"), &[("s", b"s")]).unwrap();
@@ -70,7 +75,12 @@ fn branches_move_all_or_none() {
     let path = fixture.destination("clone");
     let clone = fixture
         .repositories
-        .clone_from(&fixture.source(), &path, &FakeCredentials::default())
+        .clone_from(
+            &fixture.source(),
+            &path,
+            &fixture.start(),
+            &FakeCredentials::default(),
+        )
         .unwrap();
     let second = fixture.commit(&branch("main"), &[("b", b"b")]).unwrap();
     let staging = fixture.commit(&branch("staging"), &[("s", b"s")]).unwrap();
@@ -124,7 +134,12 @@ fn a_source_that_disappears_is_unreachable() {
     let path = fixture.destination("clone");
     let clone = fixture
         .repositories
-        .clone_from(&fixture.source(), &path, &FakeCredentials::default())
+        .clone_from(
+            &fixture.source(),
+            &path,
+            &fixture.start(),
+            &FakeCredentials::default(),
+        )
         .unwrap();
     fs::remove_dir_all(fixture.source_path()).unwrap();
     assert!(matches!(

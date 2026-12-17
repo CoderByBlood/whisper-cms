@@ -2,19 +2,11 @@
 
 use std::time::Instant;
 
-use domain::configuration::{
-    BranchName, EnvironmentName, Environments, InstanceSettings, RepositorySource,
-};
-use domain::repository::{
-    BranchUpdate, CommitId, EnvironmentHead, IntegrityReport, PullOutcome, RepositoryPath,
-    TreeEntry,
-};
+use domain::configuration::{EnvironmentName, Environments, InstanceSettings, RepositorySource};
+use domain::repository::{CommitId, EnvironmentHead, IntegrityReport, RepositoryPath, TreeEntry};
 use tracing::Span;
 
-use super::{
-    BranchMove, GitError, RemoteCredentials, SiteRepositories, SiteRepository, TreeReadError,
-    decide,
-};
+use super::{GitError, RemoteCredentials, SiteRepositories, SiteRepository, TreeReadError};
 use crate::telemetry::catalogue::{GIT_DURATION, GIT_OPERATIONS};
 use crate::telemetry::{Label, Metrics};
 
@@ -22,11 +14,13 @@ use crate::telemetry::{Label, Metrics};
 pub const READ_LIMIT: u64 = 16 * 1024 * 1024;
 
 /// Opens the site repository of `settings`, or clones it from their `repository` when the site
-/// directory holds none (FR-001 to FR-003, FR-016a). Returns the repository and whether it was
+/// directory holds none (FR-001 to FR-003, FR-016a). A clone checks out the settings'
+/// `trusted_commit`, where trust in the site starts. Returns the repository and whether it was
 /// cloned. Records operation `open`, and `clone` when it clones.
 ///
 /// # Errors
 ///
+/// [`GitError::NoTrustedCommit`] when the settings name none, before anything is opened;
 /// [`GitError::NoSource`] when there is no repository and nothing to clone it from,
 /// [`GitError::UnsupportedRemote`] for an SSH address, before anything is contacted or created,
 /// and the errors of [`SiteRepositories::open`] and [`SiteRepositories::clone_from`].
@@ -36,6 +30,7 @@ pub fn open_or_clone<R: SiteRepositories>(
     credentials: &impl RemoteCredentials,
     metrics: &impl Metrics,
 ) -> Result<(R::Repository, bool), GitError> {
+    let trusted = settings.trusted_commit().ok_or(GitError::NoTrustedCommit)?;
     let path = settings.site_directory().repository();
     let opened = observe(metrics, "open", None, None, || repositories.open(&path));
     opened.and_then(|existing| match existing {
@@ -45,66 +40,15 @@ pub fn open_or_clone<R: SiteRepositories>(
                 .repository()
                 .ok_or(GitError::NoSource)
                 .and_then(supported)
-                .and_then(|source| repositories.clone_from(source, &path, credentials))
+                .and_then(|source| repositories.clone_from(source, &path, trusted, credentials))
                 .map(|repository| (repository, true))
         }),
     })
 }
 
-/// Pulls every environment branch of `environments` from `source`: fetches them, moves each
-/// whose remote history contains its local commit, in one transaction, refuses the others, and
-/// then updates the working copy (FR-004 to FR-007). An interrupted working-copy update is
-/// finished. Records operation `pull` and its duration.
-///
-/// # Errors
-///
-/// [`GitError::NoSource`] when `source` is `None`, [`GitError::UnsupportedRemote`] for an SSH
-/// address, and the errors of the [`SiteRepository`] operations it uses. A refused branch is not
-/// an error: it is in the outcome.
-pub fn pull(
-    repository: &impl SiteRepository,
-    source: Option<&RepositorySource>,
-    environments: &Environments,
-    credentials: &impl RemoteCredentials,
-    metrics: &impl Metrics,
-) -> Result<PullOutcome, GitError> {
-    observe(metrics, "pull", None, Some(Instant::now()), || {
-        let source = source.ok_or(GitError::NoSource).and_then(supported)?;
-        let mapped: Vec<(EnvironmentName, BranchName)> = environments
-            .iter()
-            .map(|(environment, branch)| (environment.clone(), branch.clone()))
-            .collect();
-        let branches: Vec<BranchName> = mapped.iter().map(|(_, branch)| branch.clone()).collect();
-        let fetched = repository.fetch(source, &branches, credentials)?;
-        let updates = mapped
-            .into_iter()
-            .map(|(environment, branch)| {
-                let remote = remote_commit(&fetched, &branch);
-                let local = repository.head(&branch)?;
-                let contains = match (&local, &remote) {
-                    (Some(local), Some(remote)) if local != remote => {
-                        repository.contains(remote, local)?
-                    }
-                    _ => false,
-                };
-                Ok(BranchUpdate {
-                    environment,
-                    branch,
-                    status: decide(local, remote, contains),
-                })
-            })
-            .collect::<Result<Vec<_>, GitError>>()?;
-        repository.move_branches(&moves(&updates))?;
-        let working_copy = repository.update_working_copy()?;
-        Ok(PullOutcome {
-            updates,
-            working_copy,
-        })
-    })
-}
-
 /// Checks the site repository: every environment's branch, every object in their histories, and
-/// the working copy (FR-008, FR-009). Writes nothing. Records operation `verify` and its
+/// the working copy (FR-008, FR-009), and that every branch is at a commit verified on this
+/// instance or in the history of `trusted`. Writes nothing. Records operation `verify` and its
 /// duration.
 ///
 /// # Errors
@@ -113,10 +57,11 @@ pub fn pull(
 pub fn check_integrity(
     repository: &impl SiteRepository,
     environments: &Environments,
+    trusted: Option<&CommitId>,
     metrics: &impl Metrics,
 ) -> Result<IntegrityReport, GitError> {
     observe(metrics, "verify", None, Some(Instant::now()), || {
-        repository.verify(environments)
+        repository.verify(environments, trusted)
     })
 }
 
@@ -251,7 +196,7 @@ fn tree_error(error: TreeReadError, environment: EnvironmentName, path: &str) ->
 
 /// `source`, if this release can fetch from it: a local path or an `https://` address
 /// (FR-016a).
-fn supported(source: &RepositorySource) -> Result<&RepositorySource, GitError> {
+pub(super) fn supported(source: &RepositorySource) -> Result<&RepositorySource, GitError> {
     match source {
         RepositorySource::Remote(address) if !address.as_str().starts_with("https://") => {
             Err(GitError::UnsupportedRemote {
@@ -262,36 +207,10 @@ fn supported(source: &RepositorySource) -> Result<&RepositorySource, GitError> {
     }
 }
 
-/// The remote's commit for `branch` among `fetched`.
-fn remote_commit(
-    fetched: &[(BranchName, Option<CommitId>)],
-    branch: &BranchName,
-) -> Option<CommitId> {
-    fetched
-        .iter()
-        .find(|(name, _)| name == branch)
-        .and_then(|(_, commit)| commit.clone())
-}
-
-/// The branch moves of `updates`: the created and fast-forwarded branches.
-fn moves(updates: &[BranchUpdate]) -> Vec<BranchMove> {
-    updates
-        .iter()
-        .filter(|update| update.status.moves())
-        .filter_map(|update| {
-            update.status.after().map(|to| BranchMove {
-                branch: update.branch.clone(),
-                from: update.status.before().cloned(),
-                to: to.clone(),
-            })
-        })
-        .collect()
-}
-
 /// Runs `run` as `operation` in span `whisper.git.operation`, and records its outcome in
 /// `whisper.git.operations` and, when `started` is given, its duration in
 /// `whisper.git.duration`.
-fn observe<T>(
+pub(super) fn observe<T>(
     metrics: &impl Metrics,
     operation: &'static str,
     environment: Option<&str>,

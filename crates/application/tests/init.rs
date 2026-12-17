@@ -12,7 +12,7 @@ use application::configuration::{
     ConfigurationFiles, CreatedSite, InitError, Links, NewSite, Overrides, init, starter_title,
     validate_settings, validate_site,
 };
-use application::policy::{Identities, default_roles, validate_policy_files};
+use application::policy::{Identities, default_roles, default_signers, validate_policy_files};
 use domain::configuration::{
     BaseAddress, BranchName, EnvironmentName, Environments, InvalidValue, SiteConfiguration,
     SiteDirectory, SiteTitle, TimeZoneName,
@@ -30,6 +30,13 @@ fn settings() -> &'static str {
     abs("/home/me/.config/whispercms/instance.toml")
 }
 
+/// The key of the fixture signer 1.
+fn signing_key() -> Result<domain::policy::SigningKey, InvalidValue> {
+    domain::policy::SigningKey::parse(
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIqI4910CfGV/VLbLTy6XXLKZwm/HZQSG/N0iAG0D29c",
+    )
+}
+
 fn request() -> Result<NewSite, InvalidValue> {
     Ok(NewSite {
         directory: SiteDirectory::new(PathBuf::from(site_dir()))?,
@@ -45,7 +52,11 @@ fn request() -> Result<NewSite, InvalidValue> {
         ),
         settings_path: PathBuf::from(settings()),
         repository: None,
-        identities: Identities::starter(IdentityName::new("ana")?, DisplayName::new("Ana Lima")?),
+        identities: Identities::starter(
+            IdentityName::new("ana")?,
+            DisplayName::new("Ana Lima")?,
+            vec![signing_key()?],
+        ),
     })
 }
 
@@ -54,7 +65,7 @@ fn files() -> FakeConfigurationFiles {
 }
 
 #[test]
-fn a_new_site_is_created_in_eight_steps_in_order() {
+fn a_new_site_is_created_in_nine_steps_in_order() {
     let files = files();
     let repositories = FakeRepositoryInitializer::default();
     let created = init(&files, &repositories, &request().unwrap()).unwrap();
@@ -87,6 +98,10 @@ fn a_new_site_is_created_in_eight_steps_in_order() {
                 "write_identities {}",
                 repository.join("policy").join("identities.toml").display()
             ),
+            format!(
+                "write_signers {}",
+                repository.join("policy").join("signers.toml").display()
+            ),
             format!("write_settings {}", settings()),
         ]
     );
@@ -101,7 +116,7 @@ fn a_new_site_is_created_in_eight_steps_in_order() {
     assert_eq!(settings.site_directory(), &request().unwrap().directory);
 
     let policy = repository.join("policy");
-    let read: Vec<_> = ["roles.toml", "identities.toml"]
+    let read: Vec<_> = ["roles.toml", "identities.toml", "signers.toml"]
         .iter()
         .map(|name| files.read(&policy.join(name), Links::Refused).unwrap())
         .collect();
@@ -111,6 +126,7 @@ fn a_new_site_is_created_in_eight_steps_in_order() {
         identities.admins,
         identities.systems,
         identities.extensions,
+        default_signers(),
     )
     .unwrap();
     let set = validate_policy_files(&policy, &read).unwrap();
@@ -193,6 +209,7 @@ fn a_failure_at_any_step_removes_everything_created_before_it() {
             Step::WriteSiteConfiguration,
             Step::WriteRoles,
             Step::WriteIdentities,
+            Step::WriteSigners,
             Step::WriteSettings,
         ] {
             let mut files = files();

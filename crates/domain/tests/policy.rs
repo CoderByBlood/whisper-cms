@@ -6,8 +6,8 @@ use domain::configuration::InvalidValue;
 use domain::policy::{
     Action, AdminIdentity, Condition, DEFAULT_ROLES_FILE, Decision, DisplayName, ExtensionId,
     ExtensionSelector, Grant, IdentityId, IdentityKind, IdentityName, ItemKind, Member,
-    POLICY_SCHEMA, PolicySet, Question, Reason, Resource, Role, RoleName, RuleId, Scope, Status,
-    SystemIdentity,
+    POLICY_SCHEMA, PathPattern, PolicySet, Question, Reason, Resource, Role, RoleName, RuleId,
+    Scope, SignerRule, SigningKey, Status, SystemIdentity,
 };
 
 type TestResult = Result<(), InvalidValue>;
@@ -59,7 +59,13 @@ fn set(
         .iter()
         .map(|(e, r)| Ok((e.clone(), names(r)?)))
         .collect::<Result<BTreeMap<_, _>, InvalidValue>>()?;
-    Ok(PolicySet::new(roles, admins, systems, extensions))
+    Ok(PolicySet::new(
+        roles,
+        admins,
+        systems,
+        extensions,
+        Vec::new(),
+    ))
 }
 
 /// A valid set: an administrator, a writer included by an editor, the server, and extensions.
@@ -216,6 +222,7 @@ fn the_action_catalogue_matches_research_r8() {
         ("extension.manage", Scope::Site, IdentityKind::Admin),
         ("identity.manage", Scope::Site, IdentityKind::Admin),
         ("policy.change", Scope::Site, IdentityKind::Admin),
+        ("repository.change", Scope::Path, IdentityKind::Admin),
         ("proposal.submit", Scope::Site, IdentityKind::Extension),
         ("proposal.record", Scope::Site, IdentityKind::System),
         ("proposal.apply", Scope::Site, IdentityKind::System),
@@ -639,6 +646,15 @@ fn every_policy_error_names_its_rule_without_a_display_name() -> TestResult {
         InvalidValue::UnknownAction,
         InvalidValue::UnknownSystemIdentity,
         InvalidValue::ConditionOnSiteAction,
+        InvalidValue::PathActionInRole,
+        InvalidValue::UnknownAdmin {
+            admin: IdentityName::new("ghost")?,
+        },
+        InvalidValue::DuplicateKey {
+            key: key(ANA_KEY)?.fingerprint().clone(),
+            first: IdentityName::new("ana")?,
+            second: IdentityName::new("bo")?,
+        },
         InvalidValue::NoAdministrator,
     ];
     for error in errors {
@@ -702,6 +718,7 @@ fn decisions_allow_only_granted_questions() -> TestResult {
     }
     assert_eq!(rule.to_string(), rule.as_str());
     assert_eq!(Resource::Site.scope(), Scope::Site);
+    assert_eq!(Resource::Path("a".to_owned()).scope(), Scope::Path);
     assert_eq!(
         Resource::Item {
             kind: ItemKind::Post,
@@ -808,5 +825,166 @@ fn the_fingerprint_encoding_is_stable() -> TestResult {
         "sha256:aaf6953eeb7fe5d6cdc95e909ca938816d8b0a494ee831bcdf444f35c00d07d9"
     );
     assert_eq!(POLICY_SCHEMA, 1);
+    Ok(())
+}
+
+const ANA_KEY: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC7pTlN1laDT6iFyPKIt8hD5lCF+l35ER6mNseZFEha0";
+const BO_KEY: &str = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBNo0IoNIZC3seTVMxKgiAN8PPNQjkek/RsEEB8xkvwCHGRvr4I28IccfKyiyC/fQSATdgj6W2X8rJV8h8jFjYYc=";
+
+fn key(text: &str) -> Result<SigningKey, InvalidValue> {
+    SigningKey::parse(text)
+}
+
+fn rule(
+    index: usize,
+    paths: &[&str],
+    roles: &[&str],
+    admins: &[&str],
+) -> Result<SignerRule, InvalidValue> {
+    SignerRule::new(
+        "policy/signers.toml",
+        index,
+        paths
+            .iter()
+            .map(|p| PathPattern::parse(p))
+            .collect::<Result<_, _>>()?,
+        names(roles)?,
+        admins
+            .iter()
+            .map(|a| IdentityName::new(*a))
+            .collect::<Result<_, _>>()?,
+    )
+}
+
+/// `admins` with one role, and the signer rules `rules`.
+fn signers(
+    admins: Vec<AdminIdentity>,
+    rules: Vec<SignerRule>,
+) -> Result<Result<PolicySet, Vec<InvalidValue>>, InvalidValue> {
+    Ok(PolicySet::new(
+        vec![role("administrator", &[], &[Action::PolicyChange])?],
+        admins,
+        BTreeMap::new(),
+        BTreeMap::new(),
+        rules,
+    ))
+}
+
+#[test]
+fn a_signer_is_the_admin_who_holds_the_key() -> TestResult {
+    let (ana_key, bo_key) = (key(ANA_KEY)?, key(BO_KEY)?);
+    let ana = admin("ana", &["administrator"], false)?.with_keys(vec![ana_key.clone()]);
+    assert_eq!(ana.keys(), std::slice::from_ref(&ana_key));
+    let bo = admin("bo", &["administrator"], true)?;
+    assert_eq!(bo.keys(), []);
+    let set = signers(vec![ana.clone(), bo], Vec::new())?.map_err(|_| InvalidValue::Empty)?;
+    assert_eq!(set.signer(ana_key.fingerprint()), Some(&ana));
+    assert_eq!(set.signer(bo_key.fingerprint()), None);
+    assert_eq!(set.signer_rules(), []);
+    Ok(())
+}
+
+#[test]
+fn a_key_held_by_two_admins_is_refused() -> TestResult {
+    let shared = key(ANA_KEY)?;
+    let held = vec![shared.clone(), shared.clone()];
+    // One admin may list a key twice: it still names one person.
+    let ana = admin("ana", &["administrator"], false)?.with_keys(held);
+    assert!(signers(vec![ana.clone()], Vec::new())?.is_ok());
+    let bo = admin("bo", &["administrator"], false)?.with_keys(vec![shared.clone()]);
+    assert_eq!(
+        errors_of(signers(vec![bo, ana], Vec::new())?),
+        vec![InvalidValue::DuplicateKey {
+            key: shared.fingerprint().clone(),
+            first: IdentityName::new("ana")?,
+            second: IdentityName::new("bo")?,
+        }]
+    );
+    Ok(())
+}
+
+#[test]
+fn signer_rules_name_defined_roles_and_admins() -> TestResult {
+    let ana = || admin("ana", &["administrator"], false);
+    let rules = vec![
+        rule(0, &["*"], &["administrator"], &[])?,
+        rule(1, &["content/*"], &[], &["ana"])?,
+    ];
+    let set = signers(vec![ana()?], rules.clone())?.map_err(|_| InvalidValue::Empty)?;
+    assert_eq!(set.signer_rules(), rules);
+    let errors = errors_of(signers(
+        vec![ana()?],
+        vec![rule(0, &["*"], &["editor"], &["bo", "ana"])?],
+    )?);
+    assert_eq!(
+        errors,
+        vec![
+            InvalidValue::UnknownRole {
+                role: role_name("editor")?
+            },
+            InvalidValue::UnknownAdmin {
+                admin: IdentityName::new("bo")?
+            },
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn roles_never_grant_repository_changes() -> TestResult {
+    for own in [false, true] {
+        let condition = Condition {
+            own,
+            ..Condition::default()
+        };
+        assert_eq!(
+            Grant::new(Action::RepositoryChange, condition),
+            Err(InvalidValue::PathActionInRole)
+        );
+    }
+    let question = Question {
+        identity: IdentityId::parse("admin:ana")?,
+        action: Action::MediaUpload,
+        resource: Resource::Path("site.toml".to_owned()),
+    };
+    assert!(!grant(Action::MediaUpload)?.allows(&question));
+    Ok(())
+}
+
+#[test]
+fn keys_and_signer_rules_change_the_fingerprint_but_their_order_does_not() -> TestResult {
+    let (ana_key, bo_key) = (key(ANA_KEY)?, key(BO_KEY)?);
+    let fingerprint = |keys: Vec<SigningKey>, rules: Vec<SignerRule>| {
+        Ok::<_, InvalidValue>(
+            signers(
+                vec![admin("ana", &["administrator"], false)?.with_keys(keys)],
+                rules,
+            )?
+            .map_err(|_| InvalidValue::Empty)?
+            .fingerprint(&[]),
+        )
+    };
+    let all = rule(0, &["b/*", "a/*"], &["administrator"], &[])?;
+    let some = rule(1, &["c/*"], &["administrator"], &["ana"])?;
+    let both = fingerprint(
+        vec![ana_key.clone(), bo_key.clone()],
+        vec![all.clone(), some],
+    )?;
+    assert_eq!(
+        both,
+        fingerprint(
+            vec![bo_key, ana_key.clone()],
+            vec![
+                rule(0, &["c/*"], &["administrator"], &["ana"])?,
+                rule(1, &["a/*", "b/*"], &["administrator"], &[])?,
+            ],
+        )?
+    );
+    assert_ne!(both, fingerprint(vec![ana_key.clone()], vec![all.clone()])?);
+    assert_ne!(
+        fingerprint(vec![ana_key], vec![all.clone()])?,
+        fingerprint(Vec::new(), vec![all])?
+    );
     Ok(())
 }

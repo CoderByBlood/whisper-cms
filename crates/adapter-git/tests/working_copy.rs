@@ -40,6 +40,7 @@ fn advanced(
         .clone_from(
             &fixture.source(),
             &fixture.destination("clone"),
+            &fixture.start(),
             &FakeCredentials::default(),
         )
         .unwrap();
@@ -134,7 +135,12 @@ fn files_are_written_exactly_as_committed() {
     let path = fixture.destination("clone");
     let _ = fixture
         .repositories
-        .clone_from(&fixture.source(), &path, &FakeCredentials::default())
+        .clone_from(
+            &fixture.source(),
+            &path,
+            &fixture.start(),
+            &FakeCredentials::default(),
+        )
         .unwrap();
     assert_eq!(fs::read(path.join("lines.txt")).unwrap(), b"one\ntwo\n");
     assert_eq!(fs::read(path.join("large.bin")).unwrap(), pointer);
@@ -185,7 +191,12 @@ fn a_link_is_written_as_a_file_holding_its_target() {
     let path = fixture.destination("clone");
     let _ = fixture
         .repositories
-        .clone_from(&fixture.source(), &path, &FakeCredentials::default())
+        .clone_from(
+            &fixture.source(),
+            &path,
+            &fixture.start(),
+            &FakeCredentials::default(),
+        )
         .unwrap();
     let written = path.join("link.md");
     assert!(
@@ -229,10 +240,12 @@ fn an_interrupted_update_is_reported_and_finished_by_the_next() {
         .commit(&main(), &[("a.md", b"a\n"), ("b.md", b"b\n")])
         .unwrap();
     let path = fixture.destination("clone");
-    let first =
-        fixture
-            .repositories
-            .clone_from(&fixture.source(), &path, &FakeCredentials::default());
+    let first = fixture.repositories.clone_from(
+        &fixture.source(),
+        &path,
+        &fixture.start(),
+        &FakeCredentials::default(),
+    );
     assert!(matches!(first, Err(GitError::Io { .. })));
     assert!(!path.exists());
     let fixture = GitFixture {
@@ -250,7 +263,7 @@ fn an_interrupted_update_is_reported_and_finished_by_the_next() {
         Err(GitError::Io { reason, .. }) if reason.contains("interrupted")
     ));
     let names = Names::new().unwrap();
-    let problems = clone.verify(&names.environments).unwrap().problems;
+    let problems = clone.verify(&names.environments, None).unwrap().problems;
     assert!(problems.contains(&IntegrityProblem::UnfinishedUpdate {
         target: after.clone()
     }));

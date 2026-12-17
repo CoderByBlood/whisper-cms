@@ -11,6 +11,8 @@ pub enum Scope {
     Item,
     /// The site as a whole.
     Site,
+    /// One path of the site repository.
+    Path,
 }
 
 /// Every privileged action, a closed catalogue. Later features add actions; a policy that names
@@ -43,6 +45,8 @@ pub enum Action {
     IdentityManage,
     /// `policy.change`.
     PolicyChange,
+    /// `repository.change`.
+    RepositoryChange,
     /// `proposal.submit`.
     ProposalSubmit,
     /// `proposal.record`.
@@ -60,7 +64,7 @@ const EXTENSION: &[IdentityKind] = &[IdentityKind::Extension];
 
 impl Action {
     /// Every action, in catalogue order.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::ContentCreate,
         Self::ContentEdit,
         Self::ContentPublish,
@@ -74,6 +78,7 @@ impl Action {
         Self::ExtensionManage,
         Self::IdentityManage,
         Self::PolicyChange,
+        Self::RepositoryChange,
         Self::ProposalSubmit,
         Self::ProposalRecord,
         Self::ProposalApply,
@@ -96,6 +101,7 @@ impl Action {
             Self::ExtensionManage => "extension.manage",
             Self::IdentityManage => "identity.manage",
             Self::PolicyChange => "policy.change",
+            Self::RepositoryChange => "repository.change",
             Self::ProposalSubmit => "proposal.submit",
             Self::ProposalRecord => "proposal.record",
             Self::ProposalApply => "proposal.apply",
@@ -131,6 +137,7 @@ impl Action {
             Self::ExtensionManage => "Install, enable, disable, and remove extensions.",
             Self::IdentityManage => "Add, change, and disable identities.",
             Self::PolicyChange => "Change roles and policies.",
+            Self::RepositoryChange => "Sign commits that change a path of the site repository.",
             Self::ProposalSubmit => "Submit a change proposal.",
             Self::ProposalRecord => "Record a change proposal in the operational store.",
             Self::ProposalApply => "Apply an approved change proposal to the site repository.",
@@ -147,6 +154,7 @@ impl Action {
             | Self::ContentUnpublish
             | Self::ContentDelete
             | Self::MediaDelete => Scope::Item,
+            Self::RepositoryChange => Scope::Path,
             _ => Scope::Site,
         }
     }

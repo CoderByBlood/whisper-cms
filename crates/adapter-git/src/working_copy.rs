@@ -187,7 +187,7 @@ fn write_index(repository: &gix::Repository, index: &gix::index::File) -> Result
 }
 
 /// Writes `text` to `path`, creating its directory.
-fn write_text(path: &Path, text: &str) -> Result<(), GitError> {
+pub fn write_text(path: &Path, text: &str) -> Result<(), GitError> {
     path.parent()
         .map_or(Ok(()), fs::create_dir_all)
         .and_then(|()| fs::write(path, text))

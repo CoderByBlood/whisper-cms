@@ -1,7 +1,7 @@
 //! In-memory fakes of the `SiteRepositories`, `SiteRepository`, and `RemoteCredentials` ports.
 //!
 //! Remotes and clones live in memory. A commit holds every file of its tree as a flat map from
-//! path to kind and bytes, and its parent, so ancestry, reads, and the working copy behave as the
+//! path to kind and bytes, its parents, and its signature, so ancestry, reads, and the working copy behave as the
 //! ports describe. Any operation can be told to fail once, as a broken disk or network would.
 
 use std::cell::Cell;
@@ -10,14 +10,18 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use application::repository::{
-    BranchMove, GitError, RemoteCredentials, SiteRepositories, SiteRepository, TreeReadError,
+    BranchMove, ChangedPath, CommitRecord, GitError, RemoteCredentials, SiteRepositories,
+    SiteRepository, TreeReadError,
 };
 use domain::configuration::{BranchName, Environments, RepositorySource};
+use domain::policy::SigningKey;
 use domain::repository::{
     CheckedOut, CommitId, EntryKind, EnvironmentHead, IntegrityProblem, IntegrityReport,
-    ObjectKind, RepositoryPath, TreeEntry, WorkingCopyUpdate,
+    ObjectKind, RepositoryPath, TreeEntry, VerifiedRecord, WorkingCopyUpdate,
 };
 use domain::secrets::SecretValue;
+
+use super::FakeSignatures;
 
 /// The files of a commit: path to kind and bytes.
 type Files = BTreeMap<String, (EntryKind, Vec<u8>)>;
@@ -25,8 +29,83 @@ type Files = BTreeMap<String, (EntryKind, Vec<u8>)>;
 /// A commit in memory.
 #[derive(Clone, Debug, Default)]
 struct Commit {
-    parent: Option<CommitId>,
+    parents: Vec<CommitId>,
     files: Files,
+    /// Changed paths that cannot be part of a site.
+    refused: Vec<String>,
+    signature: Option<Vec<u8>>,
+    payload: Vec<u8>,
+}
+
+/// How a [`FakeCommit`] is signed.
+#[derive(Clone, Debug, Default)]
+enum Signing {
+    #[default]
+    Unsigned,
+    By(SigningKey),
+    Raw(Vec<u8>),
+}
+
+/// A commit to make on a [`FakeRemote`]: unsigned and changing nothing, until told otherwise.
+#[derive(Clone, Debug, Default)]
+pub struct FakeCommit {
+    files: Vec<(String, Option<Vec<u8>>)>,
+    refused: Vec<String>,
+    signing: Signing,
+    from: Option<Vec<CommitId>>,
+    merged: Vec<CommitId>,
+}
+
+impl FakeCommit {
+    /// Adds or replaces the file `path`.
+    #[must_use]
+    pub fn file(mut self, path: &str, content: &str) -> Self {
+        self.files
+            .push((path.to_owned(), Some(content.as_bytes().to_vec())));
+        self
+    }
+
+    /// Removes the file `path`.
+    #[must_use]
+    pub fn without(mut self, path: &str) -> Self {
+        self.files.push((path.to_owned(), None));
+        self
+    }
+
+    /// Changes `path`, which cannot be part of a site.
+    #[must_use]
+    pub fn refused_path(mut self, path: &str) -> Self {
+        self.refused.push(path.to_owned());
+        self
+    }
+
+    /// Signs with `key`, as [`FakeSignatures`] accepts.
+    #[must_use]
+    pub fn signed_by(mut self, key: &SigningKey) -> Self {
+        self.signing = Signing::By(key.clone());
+        self
+    }
+
+    /// Carries `signature`, whatever it is.
+    #[must_use]
+    pub fn with_signature(mut self, signature: &[u8]) -> Self {
+        self.signing = Signing::Raw(signature.to_vec());
+        self
+    }
+
+    /// Starts from `parent` instead of the branch's commit; `None` starts a new history.
+    #[must_use]
+    pub fn from(mut self, parent: Option<&CommitId>) -> Self {
+        self.from = Some(parent.into_iter().cloned().collect());
+        self
+    }
+
+    /// Merges `commit` in, as another parent. Its files are added only if named.
+    #[must_use]
+    pub fn merging(mut self, commit: &CommitId) -> Self {
+        self.merged.push(commit.clone());
+        self
+    }
 }
 
 /// A remote repository in memory.
@@ -48,8 +127,11 @@ struct Local {
     index: Option<CommitId>,
     working: BTreeMap<String, Vec<u8>>,
     unfinished: Option<CommitId>,
+    /// The commits fetched, which stay, with their histories, when no branch has them any more.
+    fetched: BTreeSet<CommitId>,
     missing: BTreeSet<CommitId>,
     interrupt: bool,
+    verified: VerifiedRecord,
 }
 
 impl Local {
@@ -73,6 +155,8 @@ struct World {
     locals: BTreeMap<PathBuf, Local>,
     occupied: BTreeSet<PathBuf>,
     failures: BTreeMap<&'static str, GitError>,
+    /// How many more calls succeed before one fails, and its error.
+    scheduled: Option<(usize, GitError)>,
     calls: Vec<&'static str>,
 }
 
@@ -89,10 +173,26 @@ impl World {
 
     /// Whether `ancestor` is `descendant` or in its history.
     fn contains(&self, descendant: &CommitId, ancestor: &CommitId) -> bool {
-        std::iter::successors(Some(descendant.clone()), |commit| {
-            self.commits.get(commit).and_then(|c| c.parent.clone())
-        })
-        .any(|commit| &commit == ancestor)
+        self.history(descendant).contains(ancestor)
+    }
+
+    /// `commit` and every commit in its history.
+    fn history(&self, commit: &CommitId) -> BTreeSet<CommitId> {
+        let mut found = BTreeSet::new();
+        let mut pending = vec![commit.clone()];
+        while let Some(commit) = pending.pop() {
+            if found.insert(commit.clone()) {
+                pending.extend(self.parents(&commit));
+            }
+        }
+        found
+    }
+
+    /// The parents of `commit`; none for a commit not made here.
+    fn parents(&self, commit: &CommitId) -> Vec<CommitId> {
+        self.commits
+            .get(commit)
+            .map_or_default(|c| c.parents.clone())
     }
 
     /// The files of `commit`; none for a commit not made here.
@@ -167,6 +267,10 @@ impl Shared {
     fn enter(&self, operation: &'static str) -> Result<MutexGuard<'_, World>, GitError> {
         let mut world = self.lock();
         world.calls.push(operation);
+        match world.scheduled.take() {
+            Some((0, error)) => return Err(error),
+            later => world.scheduled = later.map(|(calls, error)| (calls - 1, error)),
+        }
         world.failures.remove(operation).map_or(Ok(world), Err)
     }
 }
@@ -202,10 +306,16 @@ impl FakeRepositories {
     }
 
     /// Makes the next call of `operation` fail with `error`. Operations are `open`, `clone`,
-    /// `head`, `checked_out`, `fetch`, `contains`, `move_branches`, `update_working_copy`,
+    /// `head`, `checked_out`, `fetch`, `contains`, `holds`, `first_parents`, `commits`,
+    /// `changed_paths`, `verified`, `record_verified`, `move_branches`, `update_working_copy`,
     /// `verify`, `list`, and `read`.
     pub fn fail(&self, operation: &'static str, error: GitError) {
         self.shared.lock().failures.insert(operation, error);
+    }
+
+    /// Makes the call after the next `calls` calls fail with `error`, whatever its operation.
+    pub fn fail_after(&self, calls: usize, error: GitError) {
+        self.shared.lock().scheduled = Some((calls, error));
     }
 
     /// The operations called so far, in order.
@@ -263,11 +373,65 @@ impl FakeRemote {
         world.commits.insert(
             id.clone(),
             Commit {
-                parent,
+                parents: parent.into_iter().collect(),
                 files: tree,
+                payload: format!("commit {id}").into_bytes(),
+                ..Commit::default()
             },
         );
         id
+    }
+
+    /// Makes `commit` on `branch`, which starts from the default branch's commit when it is new;
+    /// the first branch committed to becomes the default. Returns the new commit.
+    #[must_use]
+    pub fn push(&self, branch: &BranchName, commit: FakeCommit) -> CommitId {
+        let mut world = self.shared.lock();
+        let id = world.fresh();
+        let remote = world.remotes.entry(self.key.clone()).or_default();
+        let default = remote.default.get_or_insert_with(|| branch.clone()).clone();
+        let current = remote
+            .branches
+            .get(branch)
+            .or_else(|| remote.branches.get(&default))
+            .cloned();
+        remote.branches.insert(branch.clone(), id.clone());
+        let mut parents = commit.from.unwrap_or_else(|| current.into_iter().collect());
+        let mut files = parents.first().map_or_default(|p| world.files(p));
+        for (path, content) in commit.files {
+            match content {
+                Some(bytes) => files.insert(path, (EntryKind::File, bytes)),
+                None => files.remove(&path),
+            };
+        }
+        parents.extend(commit.merged);
+        let payload = format!("commit {id}").into_bytes();
+        let signature = match commit.signing {
+            Signing::Unsigned => None,
+            Signing::By(key) => Some(FakeSignatures::sign(&key, &payload)),
+            Signing::Raw(bytes) => Some(bytes),
+        };
+        world.commits.insert(
+            id.clone(),
+            Commit {
+                parents,
+                files,
+                refused: commit.refused,
+                signature,
+                payload,
+            },
+        );
+        id
+    }
+
+    /// The commit of `branch`, if the remote has it.
+    #[must_use]
+    pub fn head(&self, branch: &BranchName) -> Option<CommitId> {
+        self.shared
+            .lock()
+            .remotes
+            .get(&self.key)
+            .and_then(|remote| remote.branches.get(branch).cloned())
     }
 
     /// Replaces the last commit of `branch` with a new one holding the same files, as
@@ -318,6 +482,7 @@ impl SiteRepositories for FakeRepositories {
         &self,
         source: &RepositorySource,
         path: &Path,
+        start: &CommitId,
         credentials: &impl RemoteCredentials,
     ) -> Result<FakeRepository, GitError> {
         self.shared.enter("clone").and_then(|mut world| {
@@ -334,14 +499,20 @@ impl SiteRepositories for FakeRepositories {
                         .map(|commit| (branch, commit.clone()))
                 })
             })?;
-            let local = default.map_or_else(Local::default, |(branch, commit)| Local {
-                working: world.working(&commit),
+            let (branch, commit) = default
+                .filter(|(_, commit)| world.contains(commit, start))
+                .ok_or_else(|| GitError::TrustedCommitMissing {
+                    commit: start.clone(),
+                })?;
+            let local = Local {
+                working: world.working(start),
                 tracking: BTreeMap::from([(branch.clone(), commit.clone())]),
-                branches: BTreeMap::from([(branch.clone(), commit.clone())]),
+                fetched: BTreeSet::from([commit]),
+                branches: BTreeMap::from([(branch.clone(), start.clone())]),
                 head: Some(branch),
-                index: Some(commit),
+                index: Some(start.clone()),
                 ..Local::default()
-            });
+            };
             world.locals.insert(path.to_path_buf(), local);
             Ok(self.repository(path))
         })
@@ -479,6 +650,9 @@ impl SiteRepository for FakeRepository {
                         .collect()
                 })?;
             world.local(&self.path).map(|local| {
+                local
+                    .fetched
+                    .extend(fetched.iter().filter_map(|(_, commit)| commit.clone()));
                 local.tracking.extend(
                     fetched
                         .iter()
@@ -565,7 +739,92 @@ impl SiteRepository for FakeRepository {
             })
     }
 
-    fn verify(&self, environments: &Environments) -> Result<IntegrityReport, GitError> {
+    fn holds(&self, commit: &CommitId) -> Result<bool, GitError> {
+        self.shared.enter("holds").and_then(|mut world| {
+            world
+                .local(&self.path)
+                .map(|local| (local.missing.contains(commit), local.fetched.clone()))
+                .map(|(missing, tips)| {
+                    !missing && tips.iter().any(|tip| world.contains(tip, commit))
+                })
+        })
+    }
+
+    fn first_parents(&self, tip: &CommitId, until: &CommitId) -> Result<Vec<CommitId>, GitError> {
+        self.shared.enter("first_parents").map(|world| {
+            std::iter::successors(Some(tip.clone()), |commit| {
+                (commit != until)
+                    .then(|| world.parents(commit).into_iter().next())
+                    .flatten()
+            })
+            .collect()
+        })
+    }
+
+    fn commits(&self, hidden: &[CommitId], tip: &CommitId) -> Result<Vec<CommitRecord>, GitError> {
+        self.shared.enter("commits").map(|world| {
+            let known: BTreeSet<CommitId> = hidden
+                .iter()
+                .flat_map(|commit| world.history(commit))
+                .collect();
+            world
+                .history(tip)
+                .difference(&known)
+                .filter_map(|id| {
+                    world.commits.get(id).map(|commit| CommitRecord {
+                        id: id.clone(),
+                        parents: commit.parents.clone(),
+                        signature: commit.signature.clone(),
+                        payload: commit.payload.clone(),
+                    })
+                })
+                .collect()
+        })
+    }
+
+    fn changed_paths(&self, commit: &CommitId) -> Result<Vec<ChangedPath>, GitError> {
+        self.shared.enter("changed_paths").map(|world| {
+            let after = world.files(commit);
+            let before = world
+                .parents(commit)
+                .first()
+                .map_or_default(|parent| world.files(parent));
+            let names: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
+            let refused = world
+                .commits
+                .get(commit)
+                .map_or_default(|c| c.refused.clone());
+            names
+                .into_iter()
+                .filter(|name| before.get(*name) != after.get(*name))
+                .map(|name| {
+                    RepositoryPath::new(name.as_str())
+                        .map_or_else(|_| ChangedPath::Refused(name.clone()), ChangedPath::Valid)
+                })
+                .chain(refused.into_iter().map(ChangedPath::Refused))
+                .collect()
+        })
+    }
+
+    fn verified(&self) -> Result<VerifiedRecord, GitError> {
+        self.shared
+            .enter("verified")
+            .and_then(|mut world| world.local(&self.path).map(|local| local.verified.clone()))
+    }
+
+    fn record_verified(&self, record: &VerifiedRecord) -> Result<(), GitError> {
+        self.shared.enter("record_verified").and_then(|mut world| {
+            world
+                .local(&self.path)
+                .map(|local| local.verified = record.clone())
+        })
+    }
+
+    fn verify(
+        &self,
+        environments: &Environments,
+        trusted: Option<&CommitId>,
+    ) -> Result<IntegrityReport, GitError> {
         self.shared.enter("verify").and_then(|world| {
             let local = world
                 .locals
@@ -597,7 +856,23 @@ impl SiteRepository for FakeRepository {
                     })
                     .collect(),
             });
+            let unverified = heads.iter().filter_map(|head| {
+                head.commit
+                    .as_ref()
+                    .filter(|commit| {
+                        !trusted
+                            .into_iter()
+                            .chain(local.verified.get(&head.branch))
+                            .any(|known| world.contains(known, commit))
+                    })
+                    .map(|commit| IntegrityProblem::UnverifiedBranch {
+                        environment: head.environment.clone(),
+                        branch: head.branch.clone(),
+                        commit: commit.clone(),
+                    })
+            });
             let problems = history
+                .chain(unverified)
                 .chain(working_copy_problems(&world, local))
                 .collect();
             Ok(IntegrityReport {

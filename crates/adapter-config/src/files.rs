@@ -9,10 +9,12 @@ use application::configuration::{
 };
 use application::policy::Identities;
 use domain::configuration::{InstanceSettings, SiteConfiguration};
-use domain::policy::Role;
+use domain::policy::{Role, SignerRule};
 
 use crate::parse::{Lines, parse};
-use crate::render::{render_identities, render_roles, render_settings, render_site_configuration};
+use crate::render::{
+    render_identities, render_roles, render_settings, render_signers, render_site_configuration,
+};
 
 /// The largest configuration file read, in bytes: 1 MiB.
 pub const MAX_FILE_SIZE: u64 = 1024 * 1024;
@@ -30,8 +32,15 @@ pub struct TomlFiles;
 
 impl ConfigurationFiles for TomlFiles {
     fn read(&self, path: &Path, links: Links) -> Result<SourceFile, ReadError> {
-        let bytes = read_bytes(path, links)?;
-        text(&bytes).and_then(|text| {
+        read_bytes(path, links).and_then(|bytes| self.parse(path, &bytes))
+    }
+
+    fn read_text(&self, path: &Path, links: Links) -> Result<String, ReadError> {
+        read_bytes(path, links).and_then(|bytes| self.parse_text(&bytes))
+    }
+
+    fn parse(&self, path: &Path, bytes: &[u8]) -> Result<SourceFile, ReadError> {
+        text(bytes).and_then(|text| {
             parse(text)
                 .map_err(ReadError::Syntax)
                 .map(|root| SourceFile {
@@ -41,9 +50,8 @@ impl ConfigurationFiles for TomlFiles {
         })
     }
 
-    fn read_text(&self, path: &Path, links: Links) -> Result<String, ReadError> {
-        let bytes = read_bytes(path, links)?;
-        text(&bytes).map(str::to_owned)
+    fn parse_text(&self, bytes: &[u8]) -> Result<String, ReadError> {
+        text(bytes).map(str::to_owned)
     }
 
     fn list(&self, directory: &Path) -> Result<Vec<PathBuf>, ReadError> {
@@ -101,6 +109,10 @@ impl ConfigurationFiles for TomlFiles {
 
     fn write_identities(&self, path: &Path, identities: &Identities) -> Result<(), WriteError> {
         write_with_parent(path, &render_identities(identities))
+    }
+
+    fn write_signers(&self, path: &Path, rules: &[SignerRule]) -> Result<(), WriteError> {
+        write_with_parent(path, &render_signers(rules))
     }
 
     fn remove_file(&self, path: &Path) -> Result<(), WriteError> {

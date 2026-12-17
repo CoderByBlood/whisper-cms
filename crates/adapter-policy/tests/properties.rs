@@ -21,10 +21,12 @@ type RoleSpec = (Vec<GrantSpec>, Vec<usize>);
 /// An admin: the roles it holds and whether it is disabled.
 type AdminSpec = (Vec<usize>, bool);
 
+/// The actions a role may grant an admin.
 fn admin_actions() -> Vec<Action> {
     Action::ALL
         .into_iter()
         .filter(|action| action.allowed_kinds().contains(&IdentityKind::Admin))
+        .filter(|action| action.scope() != Scope::Path)
         .collect()
 }
 
@@ -39,7 +41,7 @@ fn picked<T: Copy + Ord>(all: &[T], mask: u8) -> BTreeSet<T> {
 fn grant((action, own, kinds, statuses): GrantSpec) -> Option<Grant> {
     let action = admin_actions().get(action).copied()?;
     let condition = match action.scope() {
-        Scope::Site => Condition::default(),
+        Scope::Site | Scope::Path => Condition::default(),
         Scope::Item => Condition {
             own,
             kinds: picked(&ItemKind::ALL, kinds),
@@ -124,6 +126,7 @@ fn questions(admins: usize) -> Vec<Question> {
         for action in Action::ALL {
             let resources = match action.scope() {
                 Scope::Site => vec![Resource::Site],
+                Scope::Path => vec![Resource::Path("site.toml".to_owned())],
                 Scope::Item => [
                     me.clone(),
                     domain::policy::IdentityId::parse("admin:root").unwrap_or(me.clone()),

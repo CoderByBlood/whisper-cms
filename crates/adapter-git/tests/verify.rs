@@ -14,7 +14,7 @@ use std::process::Stdio;
 
 use adapter_git::GixRepository;
 use application::repository::{BranchMove, SiteRepositories, SiteRepository};
-use domain::repository::{CommitId, IntegrityProblem, IntegrityReport, ObjectKind};
+use domain::repository::{CommitId, IntegrityProblem, IntegrityReport, ObjectKind, VerifiedRecord};
 use objects::{id, loose, packs, unpack, writable};
 use support::GitFixture;
 use testkit::conformance::repository::{Names, RepositoryFixture};
@@ -55,7 +55,12 @@ fn cloned() -> (GitFixture, PathBuf, CommitId, CommitId) {
     let path = fixture.destination("clone");
     let clone = fixture
         .repositories
-        .clone_from(&fixture.source(), &path, &FakeCredentials::default())
+        .clone_from(
+            &fixture.source(),
+            &path,
+            &fixture.start(),
+            &FakeCredentials::default(),
+        )
         .unwrap();
     let _ = clone
         .fetch(
@@ -66,11 +71,15 @@ fn cloned() -> (GitFixture, PathBuf, CommitId, CommitId) {
         .unwrap();
     clone
         .move_branches(&[BranchMove {
-            branch: names.staging,
+            branch: names.staging.clone(),
             from: None,
             to: staging.clone(),
         }])
         .unwrap();
+    let verified = VerifiedRecord::default()
+        .with(names.main, main.clone())
+        .with(names.staging, staging.clone());
+    clone.record_verified(&verified).unwrap();
     (fixture, path, main, staging)
 }
 
@@ -78,7 +87,9 @@ fn cloned() -> (GitFixture, PathBuf, CommitId, CommitId) {
 fn verify(fixture: &GitFixture, path: &Path) -> IntegrityReport {
     let before = snapshot(path);
     let clone: GixRepository = fixture.repositories.open(path).unwrap().unwrap();
-    let report = clone.verify(&Names::new().unwrap().environments).unwrap();
+    let report = clone
+        .verify(&Names::new().unwrap().environments, None)
+        .unwrap();
     assert_eq!(snapshot(path), before, "verifying changed a file");
     report
 }
@@ -236,7 +247,10 @@ fn objects_that_hash_correctly_but_do_not_decode_are_damaged() {
     let report = verify(&fixture, &path);
     assert!(matches!(
         report.problems.as_slice(),
-        [IntegrityProblem::DamagedObject { object, .. }] if object.as_str() == broken
+        [
+            IntegrityProblem::DamagedObject { object, .. },
+            IntegrityProblem::UnverifiedBranch { commit, .. },
+        ] if object.as_str() == broken && commit.as_str() == broken
     ));
 }
 
@@ -285,9 +299,43 @@ fn a_ref_or_an_index_that_cannot_be_read_fails_the_check() {
     let staging = path.join(".git/refs/heads/staging");
     fs::write(&staging, "not a ref\n").unwrap();
     let clone: GixRepository = fixture.repositories.open(&path).unwrap().unwrap();
-    assert!(clone.verify(&names.environments).is_err());
+    assert!(clone.verify(&names.environments, None).is_err());
     fs::remove_file(&staging).unwrap();
     fs::write(path.join(".git/index"), "not an index").unwrap();
     let clone: GixRepository = fixture.repositories.open(&path).unwrap().unwrap();
-    assert!(clone.verify(&names.environments).is_err());
+    assert!(clone.verify(&names.environments, None).is_err());
+}
+
+#[test]
+fn a_branch_at_an_unverified_commit_is_reported() {
+    let (fixture, path, main, staging) = cloned();
+    let names = Names::new().unwrap();
+    let clone: GixRepository = fixture.repositories.open(&path).unwrap().unwrap();
+    let unverified = |trusted: Option<&CommitId>| {
+        let before = snapshot(&path);
+        let report = clone.verify(&names.environments, trusted).unwrap();
+        assert_eq!(snapshot(&path), before, "verifying changed a file");
+        report
+            .problems
+            .into_iter()
+            .map(|problem| match problem {
+                IntegrityProblem::UnverifiedBranch { branch, commit, .. } => (branch, commit),
+                other => panic!("{other:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    let record = |record: VerifiedRecord| clone.record_verified(&record).unwrap();
+    // Verified as recorded, as trusted, and in the history of a trusted commit.
+    assert_eq!(unverified(None), []);
+    record(VerifiedRecord::default().with(names.staging.clone(), staging.clone()));
+    assert_eq!(unverified(None), [(names.main.clone(), main.clone())]);
+    assert_eq!(unverified(Some(&main)), []);
+    assert_eq!(unverified(Some(&staging)), []);
+    // Another branch's record, a commit the clone lacks, and a damaged record verify nothing.
+    let gone = CommitId::from_bytes([7; 20]);
+    record(VerifiedRecord::default().with(names.main.clone(), gone.clone()));
+    let both = [(names.main.clone(), main), (names.staging, staging)];
+    assert_eq!(unverified(Some(&gone)), both);
+    fs::write(path.join(".git/whisper/verified"), "nonsense\n").unwrap();
+    assert_eq!(unverified(None), both);
 }

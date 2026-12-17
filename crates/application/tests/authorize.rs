@@ -27,6 +27,7 @@ fn question(who: &str, action: Action) -> Result<Question, String> {
     let identity = IdentityId::parse(who).map_err(|e| e.to_string())?;
     let resource = match action.scope() {
         Scope::Site => Resource::Site,
+        Scope::Path => Resource::Path("site.toml".to_owned()),
         Scope::Item => Resource::Item {
             kind: ItemKind::Post,
             owner: identity.clone(),

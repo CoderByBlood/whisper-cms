@@ -10,14 +10,16 @@ mod policy_engine;
 mod repository;
 mod repository_initializer;
 mod secrets_store;
+mod signatures;
 
 pub use configuration_files::{
     FakeConfigurationFiles, Step, identities_document, roles_document, settings_document,
-    site_document,
+    signers_document, site_document,
 };
 pub use key_source::FakeKeySource;
 pub use metrics::{FakeMetrics, Recorded};
 pub use policy_engine::FakePolicyEngine;
-pub use repository::{FakeCredentials, FakeRemote, FakeRepositories, FakeRepository};
+pub use repository::{FakeCommit, FakeCredentials, FakeRemote, FakeRepositories, FakeRepository};
 pub use repository_initializer::FakeRepositoryInitializer;
 pub use secrets_store::FakeSecretsStore;
+pub use signatures::FakeSignatures;

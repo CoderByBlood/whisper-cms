@@ -280,6 +280,11 @@ pub struct InitArgs {
     #[arg(long, value_name = "TEXT")]
     pub admin_name: Option<String>,
 
+    /// A file holding the SSH public key the administrator signs commits with, such as
+    /// `~/.ssh/id_ed25519.pub`.
+    #[arg(long, value_name = "FILE")]
+    pub signing_key: Option<PathBuf>,
+
     /// The site's title [default: the directory's name].
     #[arg(long, value_name = "TEXT")]
     pub title: Option<String>,

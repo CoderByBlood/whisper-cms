@@ -11,6 +11,7 @@ pub mod policy_engine;
 pub mod repository;
 pub mod repository_initializer;
 pub mod secrets_store;
+pub mod signature_verifier;
 
 /// `Ok` when every check holds, else a message naming the port and each check that failed.
 fn verdict<const N: usize>(port: &str, checks: [(bool, &str); N]) -> Result<(), String> {

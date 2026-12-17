@@ -10,7 +10,7 @@ use cedar_policy::{
     ActionConstraint, Effect, Entities, Entity, Policy, PolicyId, PolicySet, PrincipalConstraint,
     Schema, ValidationMode, Validator,
 };
-use domain::policy::{Action, RoleName, RuleId};
+use domain::policy::{Action, RoleName, RuleId, SignerRule};
 use miette::Diagnostic;
 
 use crate::schema::cedar_schema;
@@ -225,7 +225,7 @@ fn by_action<'a>(policies: impl IntoIterator<Item = &'a Policy>) -> Slices {
 }
 
 /// The generated policies that can apply to an identity holding `roles`: those of the grants of
-/// `roles` and the roles they include.
+/// `roles` and the roles they include, and those of the signer rules, which may name the identity.
 pub(crate) fn slices(
     generated: &BTreeMap<String, Policy>,
     set: &domain::policy::PolicySet,
@@ -234,7 +234,9 @@ pub(crate) fn slices(
     by_action(
         set.grants_of(roles)
             .into_iter()
-            .filter_map(|(role, grant)| generated.get(role.rule(grant).as_str())),
+            .map(|(role, grant)| role.rule(grant))
+            .chain(set.signer_rules().iter().map(SignerRule::rule))
+            .filter_map(|rule| generated.get(rule.as_str())),
     )
 }
 

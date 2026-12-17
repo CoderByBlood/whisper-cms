@@ -7,7 +7,9 @@ use application::policy::Identities;
 use domain::configuration::{
     InstanceSettings, KeySourceSettings, RepositorySource, SiteConfiguration,
 };
-use domain::policy::{ExtensionSelector, Grant, POLICY_SCHEMA, Role, RoleName};
+use domain::policy::{
+    ExtensionSelector, Grant, IdentityName, POLICY_SCHEMA, PathPattern, Role, RoleName, SignerRule,
+};
 
 /// The starter site configuration for `site`: every setting with a comment saying what it is,
 /// and commented-out examples of a description and a second environment.
@@ -87,6 +89,13 @@ pub fn render_settings(settings: &InstanceSettings) -> String {
         comment(&mut text, SETTINGS_SCHEMA, "repository_certificate");
         text.push_str("# repository_certificate = \"/etc/ssl/git-authority.pem\"\n");
     }
+    if let Some(commit) = settings.trusted_commit() {
+        let commit = quote(&commit.to_string());
+        setting(&mut text, SETTINGS_SCHEMA, "trusted_commit", &commit);
+    } else {
+        comment(&mut text, SETTINGS_SCHEMA, "trusted_commit");
+        text.push_str("# trusted_commit = \"0123456789abcdef0123456789abcdef01234567\"\n");
+    }
     text.push_str("\n[secrets]\n");
     let (key, file) = match settings.secrets() {
         KeySourceSettings::Platform => ("platform", None),
@@ -163,7 +172,8 @@ pub fn render_identities(identities: &Identities) -> String {
          # to one of them. Reference: docs/policy.md\n\
          schema = {POLICY_SCHEMA}\nkind = \"identities\"\n\n\
          # Admins: the people who administer and write the site. `disabled = true` denies an\n\
-         # admin everything.\n"
+         # admin everything. `keys` lists the SSH public keys an admin signs commits with, such as\n\
+         # keys = [\"ssh-ed25519 AAAA...\"]\n"
     );
     for admin in &identities.admins {
         let _ = write!(
@@ -175,6 +185,13 @@ pub fn render_identities(identities: &Identities) -> String {
         );
         if admin.disabled() {
             text.push_str("disabled = true\n");
+        }
+        if !admin.keys().is_empty() {
+            text.push_str("keys = [\n");
+            for key in admin.keys() {
+                let _ = writeln!(text, "  {},", quote(&key.to_string()));
+            }
+            text.push_str("]\n");
         }
         text.push('\n');
     }
@@ -205,6 +222,26 @@ pub fn render_identities(identities: &Identities) -> String {
     }
     text.truncate(text.trim_end().len());
     text.push('\n');
+    text
+}
+
+/// A policy file of `kind = "signers"` holding `rules`.
+#[must_use]
+pub fn render_signers(rules: &[SignerRule]) -> String {
+    let mut text = format!(
+        "# WhisperCMS signers: who may change which paths of this repository. Every commit must be\n\
+         # signed with a key of an admin these rules allow. Reference: docs/policy.md\n\
+         schema = {POLICY_SCHEMA}\nkind = \"signers\"\n"
+    );
+    for rule in rules {
+        let _ = write!(
+            text,
+            "\n[[rules]]\npaths = {}\nroles = {}\nadmins = {}\n",
+            list(rule.paths().iter().map(PathPattern::as_str)),
+            list(rule.roles().iter().map(RoleName::as_str)),
+            list(rule.admins().iter().map(IdentityName::as_str))
+        );
+    }
     text
 }
 

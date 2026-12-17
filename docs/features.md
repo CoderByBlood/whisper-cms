@@ -154,7 +154,7 @@ site configuration. Adds `whisper integrity`. Writing commits arrives with the a
 
 ### 08. Commit signer verification
 
-**Status:** Planned
+**Status:** Implemented — specs/008-commit-signer-verification/
 
 Verify that every commit a server would serve is validly signed by a signer that policy authorizes
 for the paths it changes. An unauthorized commit is refused and reported, and the last verified

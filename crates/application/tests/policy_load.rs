@@ -53,6 +53,7 @@ fn valid_files_load_with_the_cedar_files_and_a_fingerprint() {
             cedar.clone(),
             policy_directory().join("identities.toml"),
             policy_directory().join("roles.toml"),
+            policy_directory().join("signers.toml"),
         ]
     );
     assert_eq!(loaded.compiled, ["forbid(principal, action, resource);"]);

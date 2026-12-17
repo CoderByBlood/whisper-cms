@@ -56,7 +56,7 @@ fn the_right_token_clones_and_fetches() {
     let credentials = FakeCredentials::with_token(TOKEN);
     let path = fixture.destination("clone");
     let clone = repositories
-        .clone_from(&source, &path, &credentials)
+        .clone_from(&source, &path, &fixture.start(), &credentials)
         .unwrap();
     assert_eq!(fs::read(path.join("site.toml")).unwrap(), b"title = 1\n");
     let next = fixture.commit(&main(), &[("a.md", b"a")]).unwrap();
@@ -108,7 +108,7 @@ fn a_wrong_or_missing_token_is_refused() {
     ] {
         let path = fixture.destination(if stored { "wrong" } else { "none" });
         let error = repositories
-            .clone_from(&source, &path, &credentials)
+            .clone_from(&source, &path, &fixture.start(), &credentials)
             .unwrap_err();
         assert_eq!(
             error,
@@ -123,7 +123,12 @@ fn a_wrong_or_missing_token_is_refused() {
     let failing = FakeCredentials::failing(GitError::NoSource);
     assert_eq!(
         repositories
-            .clone_from(&source, &fixture.destination("failing"), &failing)
+            .clone_from(
+                &source,
+                &fixture.destination("failing"),
+                &fixture.start(),
+                &failing
+            )
             .unwrap_err(),
         GitError::NoSource
     );
@@ -134,7 +139,12 @@ fn an_open_server_is_never_given_credentials() {
     let (fixture, server, source) = served(None);
     let credentials = FakeCredentials::with_token(TOKEN);
     let _ = trusting(&server)
-        .clone_from(&source, &fixture.destination("clone"), &credentials)
+        .clone_from(
+            &source,
+            &fixture.destination("clone"),
+            &fixture.start(),
+            &credentials,
+        )
         .unwrap();
     assert_eq!(credentials.asked(), 0);
     assert_eq!(server.requests().authenticated, 0);
@@ -146,6 +156,7 @@ fn an_untrusted_certificate_or_a_closed_port_is_unreachable() {
     let untrusted = GixRepositories::default().clone_from(
         &source,
         &fixture.destination("untrusted"),
+        &fixture.start(),
         &FakeCredentials::default(),
     );
     assert!(matches!(untrusted, Err(GitError::Unreachable { .. })));
@@ -160,6 +171,7 @@ fn an_untrusted_certificate_or_a_closed_port_is_unreachable() {
     let result = GixRepositories::default().clone_from(
         &closed,
         &fixture.destination("closed"),
+        &fixture.start(),
         &FakeCredentials::default(),
     );
     assert!(matches!(result, Err(GitError::Unreachable { .. })));

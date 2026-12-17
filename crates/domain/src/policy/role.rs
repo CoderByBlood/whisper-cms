@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use super::{
     Action, DEFAULT_ROLES_FILE, DisplayName, IdentityName, ItemKind, Question, Resource, RoleName,
-    RuleId, Scope, Status,
+    RuleId, Scope, SigningKey, Status,
 };
 use crate::configuration::InvalidValue;
 
@@ -73,9 +73,12 @@ impl Grant {
     /// # Errors
     ///
     /// [`InvalidValue::ConditionOnSiteAction`] when a site action is limited: conditions describe
-    /// items.
+    /// items. [`InvalidValue::PathActionInRole`] for an action on paths, which only signer rules
+    /// and Cedar files allow.
     pub fn new(action: Action, condition: Condition) -> Result<Self, InvalidValue> {
-        if action.scope() == Scope::Site && !condition.is_any() {
+        if action.scope() == Scope::Path {
+            Err(InvalidValue::PathActionInRole)
+        } else if action.scope() == Scope::Site && !condition.is_any() {
             Err(InvalidValue::ConditionOnSiteAction)
         } else {
             Ok(Self { action, condition })
@@ -101,6 +104,7 @@ impl Grant {
         self.action == question.action
             && match &question.resource {
                 Resource::Site => true,
+                Resource::Path(_) => false,
                 Resource::Item {
                     kind,
                     owner,
@@ -214,11 +218,12 @@ pub struct AdminIdentity {
     display: DisplayName,
     roles: BTreeSet<RoleName>,
     disabled: bool,
+    keys: Vec<SigningKey>,
 }
 
 impl AdminIdentity {
-    /// The admin `admin:<name>`, shown as `display`, holding `roles`; a disabled admin is denied
-    /// everything.
+    /// The admin `admin:<name>`, shown as `display`, holding `roles` and no signing key; a
+    /// disabled admin is denied everything.
     #[must_use]
     pub const fn new(
         name: IdentityName,
@@ -231,7 +236,21 @@ impl AdminIdentity {
             display,
             roles,
             disabled,
+            keys: Vec::new(),
         }
+    }
+
+    /// This admin, signing commits with any of `keys` and no others.
+    #[must_use]
+    pub fn with_keys(mut self, keys: Vec<SigningKey>) -> Self {
+        self.keys = keys;
+        self
+    }
+
+    /// The keys the admin signs commits with.
+    #[must_use]
+    pub fn keys(&self) -> &[SigningKey] {
+        &self.keys
     }
 
     /// The name in `admin:<name>`.

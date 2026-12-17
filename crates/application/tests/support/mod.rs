@@ -120,12 +120,13 @@ pub fn path(value: &str) -> &Path {
 /// The default roles with the starter identities of `admin:ana` ("Ana Lima"), a disabled
 /// `admin:old`, and `admin:bo` holding `author`.
 pub fn policy_set() -> Result<domain::policy::PolicySet, String> {
-    use application::policy::{Identities, default_roles};
+    use application::policy::{Identities, default_roles, default_signers};
     use domain::policy::{AdminIdentity, DisplayName, IdentityName, PolicySet, RoleName};
     let text = |e: domain::configuration::InvalidValue| e.to_string();
     let mut identities = Identities::starter(
         IdentityName::new("ana").map_err(text)?,
         DisplayName::new("Ana Lima").map_err(text)?,
+        Vec::new(),
     );
     for (name, display, disabled) in [("old", "Old Timer", true), ("bo", "Bo Brown", false)] {
         identities.admins.push(AdminIdentity::new(
@@ -141,6 +142,7 @@ pub fn policy_set() -> Result<domain::policy::PolicySet, String> {
         identities.admins,
         identities.systems,
         identities.extensions,
+        default_signers(),
     )
     .map_err(|e| format!("{e:?}"))
 }
@@ -150,7 +152,8 @@ pub fn policy_directory() -> PathBuf {
     PathBuf::from(abs("/site/repository/policy"))
 }
 
-/// A fake holding `set` as `policy/roles.toml` and `policy/identities.toml`.
+/// A fake holding `set` as `policy/roles.toml`, `policy/identities.toml`, and
+/// `policy/signers.toml`.
 pub fn policy_files(set: &domain::policy::PolicySet) -> testkit::fakes::FakeConfigurationFiles {
     let roles: Vec<_> = set.roles().cloned().collect();
     let identities = application::policy::Identities::of(set);
@@ -163,5 +166,9 @@ pub fn policy_files(set: &domain::policy::PolicySet) -> testkit::fakes::FakeConf
         .with_file(
             &policy_directory().join("identities.toml"),
             testkit::fakes::identities_document(&identities),
+        )
+        .with_file(
+            &policy_directory().join("signers.toml"),
+            testkit::fakes::signers_document(set.signer_rules()),
         )
 }

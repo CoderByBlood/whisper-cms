@@ -93,10 +93,15 @@ fn entities<'a>(
     }
 }
 
-/// The request context of `resource`: the item, for an item.
+/// The request context of `resource`: the item, for an item, and the path, for a path.
 fn context(resource: &Resource) -> Option<Context> {
     match resource {
         Resource::Site => Some(Context::empty()),
+        Resource::Path(path) => Context::from_pairs([(
+            "path".to_owned(),
+            RestrictedExpression::new_string(path.clone()),
+        )])
+        .ok(),
         Resource::Item {
             kind,
             owner,

@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 use domain::configuration::InvalidValue;
 use domain::policy::{
     Action, AdminIdentity, Condition, DisplayName, ExtensionId, ExtensionSelector, Grant,
-    IdentityKind, IdentityName, ItemKind, POLICY_SCHEMA, PolicySet, Role, RoleName, Status,
-    SystemIdentity,
+    IdentityKind, IdentityName, ItemKind, KeyFingerprint, POLICY_SCHEMA, PathPattern, PolicySet,
+    Role, RoleName, SignerRule, SigningKey, Status, SystemIdentity,
 };
 
-use super::schema::{COMMON_SCHEMA, IDENTITIES_SCHEMA, ROLES_SCHEMA};
-use super::{IDENTITIES_KIND, POLICY_DIRECTORY, ROLES_KIND};
+use super::schema::{COMMON_SCHEMA, IDENTITIES_SCHEMA, ROLES_SCHEMA, SIGNERS_SCHEMA};
+use super::{IDENTITIES_KIND, POLICY_DIRECTORY, ROLES_KIND, SIGNERS_KIND};
 use crate::configuration::validate::suggestion;
 use crate::configuration::{
     Field, FieldKind, Invalid, Key, Node, Position, Problem, ProblemCode, SourceFile, Value,
@@ -26,8 +26,8 @@ use crate::configuration::{
 /// [`Invalid`] with every independent problem, grouped by file. Rules that concern the set as a
 /// whole are reported at the lines that break them. When a file has problems of its own, the parts
 /// it could not read are left out, which can only hide cycles and forbidden grants, never cause
-/// them, so those are still reported; unknown roles and a missing administrator could be caused by
-/// what was left out, so they wait until every file is valid on its own (FR-016).
+/// them, so those are still reported; unknown roles and admins and a missing administrator could
+/// be caused by what was left out, so they wait until every file is valid on its own (FR-016).
 pub fn validate_policy_files(directory: &Path, files: &[SourceFile]) -> Result<PolicySet, Invalid> {
     let mut checker = Checker::default();
     for file in files {
@@ -39,18 +39,23 @@ pub fn validate_policy_files(directory: &Path, files: &[SourceFile]) -> Result<P
         admins,
         systems,
         extensions,
+        signers,
         references,
+        admin_references,
         includes_at,
         identities_file,
         ..
     } = checker;
     let identities_file = identities_file.unwrap_or_else(|| directory.to_path_buf());
     let defined: Vec<String> = roles.iter().map(|r| r.name().to_string()).collect();
+    let people: Vec<String> = admins.iter().map(|a| a.name().to_string()).collect();
     let place = Place {
         references: &references,
+        admin_references: &admin_references,
         includes_at: &includes_at,
         identities_file: &identities_file,
         defined: &defined,
+        people: &people,
     };
     let complete = problems.is_empty();
     let set_problems = |errors: Vec<InvalidValue>| -> Vec<Problem> {
@@ -60,7 +65,7 @@ pub fn validate_policy_files(directory: &Path, files: &[SourceFile]) -> Result<P
             .flat_map(|error| place.problems(error))
             .collect()
     };
-    match PolicySet::new(roles, admins, systems, extensions) {
+    match PolicySet::new(roles, admins, systems, extensions, signers) {
         Ok(set) if complete => Ok(set),
         Ok(_) => Err(Invalid::new(problems)),
         Err(errors) => Err(Invalid::new(
@@ -80,9 +85,10 @@ const fn independent(error: &InvalidValue) -> bool {
     )
 }
 
-/// Where a role is named: in `includes` (no kind) or given to identities of `kind`.
-struct Reference {
-    role: RoleName,
+/// Where a role or an admin is named: a role in `includes` or a signer rule (no kind) or given to
+/// identities of `kind`; an admin in a signer rule.
+struct Reference<T> {
+    name: T,
     kind: Option<IdentityKind>,
     file: PathBuf,
     position: Position,
@@ -99,7 +105,10 @@ struct Checker {
     members: BTreeSet<String>,
     systems: BTreeMap<SystemIdentity, BTreeSet<RoleName>>,
     extensions: BTreeMap<ExtensionSelector, BTreeSet<RoleName>>,
-    references: Vec<Reference>,
+    signers: Vec<SignerRule>,
+    key_holders: BTreeMap<KeyFingerprint, IdentityName>,
+    references: Vec<Reference<RoleName>>,
+    admin_references: Vec<Reference<IdentityName>>,
     includes_at: BTreeMap<RoleName, (PathBuf, Position)>,
     identities_file: Option<PathBuf>,
 }
@@ -136,6 +145,10 @@ impl Context<'_> {
             setting,
             format!("`{setting}` {error}"),
         )
+        .help(
+            matches!(error, InvalidValue::PathActionInRole)
+                .then(|| format!("grant paths in a signers file, `kind = \"{SIGNERS_KIND}\"`")),
+        )
     }
 
     /// The problem for a value of the wrong kind; `field` names the schema entry.
@@ -152,6 +165,17 @@ impl Context<'_> {
             ),
         )
         .expected(kind.article())
+    }
+
+    /// The problem for an entry of an array of tables that is not a table.
+    fn not_a_table(&self, node: &Node, setting: &str) -> Problem {
+        self.problem(
+            ProblemCode::WrongType,
+            node.position,
+            setting,
+            format!("`{setting}` must be a table, but is {}", node.value.kind()),
+        )
+        .expected("a table")
     }
 
     /// The problem for a missing required setting, reported at `position`.
@@ -224,6 +248,11 @@ impl Checker {
                     .extend(cx.unknown_keys(entries, "", &["schema", "kind", "roles"]));
                 self.roles_file(&cx, entries, start);
             }
+            (Some(true), Some(SIGNERS_KIND)) => {
+                self.problems
+                    .extend(cx.unknown_keys(entries, "", &["schema", "kind", "rules"]));
+                self.signers_file(&cx, entries, start);
+            }
             (Some(true), Some(_)) => {
                 self.problems.extend(cx.unknown_keys(
                     entries,
@@ -285,7 +314,7 @@ impl Checker {
             self.problems.push(cx.wrong_type(node, "kind", "kind"));
             return None;
         };
-        [ROLES_KIND, IDENTITIES_KIND]
+        [ROLES_KIND, IDENTITIES_KIND, SIGNERS_KIND]
             .into_iter()
             .find(|kind| kind == text)
             .or_else(|| {
@@ -296,7 +325,7 @@ impl Checker {
                         "kind",
                         "`kind` names a kind of policy file this release does not read".to_owned(),
                     )
-                    .expected("`roles` or `identities`");
+                    .expected("`roles`, `identities`, or `signers`");
                 self.problems.push(problem);
                 None
             })
@@ -391,15 +420,7 @@ impl Checker {
     /// Checks one grant.
     fn grant(&mut self, cx: &Context<'_>, node: &Node, setting: &str) -> Option<Grant> {
         let Value::Table(entries) = &node.value else {
-            let problem = cx
-                .problem(
-                    ProblemCode::WrongType,
-                    node.position,
-                    setting,
-                    format!("`{setting}` must be a table, but is {}", node.value.kind()),
-                )
-                .expected("a table");
-            self.problems.push(problem);
+            self.problems.push(cx.not_a_table(node, setting));
             return None;
         };
         self.problems.extend(cx.unknown_keys(
@@ -478,6 +499,103 @@ impl Checker {
         })
     }
 
+    /// Checks the rules of a file of `kind = "signers"`.
+    fn signers_file(&mut self, cx: &Context<'_>, entries: &[(Key, Node)], start: Position) {
+        let Some((_, node)) = get(entries, "rules") else {
+            self.problems.push(cx.missing(start, "rules", "rules"));
+            return;
+        };
+        let Value::Array(rules) = &node.value else {
+            self.problems.push(cx.wrong_type(node, "rules", "rules"));
+            return;
+        };
+        if rules.is_empty() {
+            let error = InvalidValue::TooFew { min: 1 };
+            self.problems
+                .push(cx.rejected(node.position, "rules", &error));
+        }
+        for (index, rule) in rules.iter().enumerate() {
+            self.signer_rule(cx, index, rule);
+        }
+    }
+
+    /// Checks one signer rule.
+    fn signer_rule(&mut self, cx: &Context<'_>, index: usize, node: &Node) {
+        let setting = format!("rules[{index}]");
+        let Value::Table(entries) = &node.value else {
+            self.problems.push(cx.not_a_table(node, &setting));
+            return;
+        };
+        let before = self.problems.len();
+        self.problems
+            .extend(cx.unknown_keys(entries, &setting, &["paths", "roles", "admins"]));
+        let paths = self.patterns(cx, node, entries, &format!("{setting}.paths"));
+        let roles = get(entries, "roles").map_or_else(BTreeSet::new, |(_, node)| {
+            self.role_names(cx, node, &format!("{setting}.roles"), "rules[].roles", None)
+        });
+        let admins = get(entries, "admins").map_or_else(BTreeSet::new, |(_, node)| {
+            self.admin_names(cx, node, &format!("{setting}.admins"))
+        });
+        // A rule with a problem of its own may seem to name nobody; that would only distract.
+        if self.problems.len() == before {
+            let rule = SignerRule::new(&cx.source, index, paths, roles, admins);
+            let rule = self.check(cx, node.position, &setting, rule);
+            self.signers.extend(rule);
+        }
+    }
+
+    /// Checks the paths of a signer rule, written at `node`.
+    fn patterns(
+        &mut self,
+        cx: &Context<'_>,
+        node: &Node,
+        entries: &[(Key, Node)],
+        setting: &str,
+    ) -> Vec<PathPattern> {
+        let Some((_, list)) = get(entries, "paths") else {
+            self.problems
+                .push(cx.missing(node.position, setting, "rules[].paths"));
+            return Vec::new();
+        };
+        let texts = self.strings(cx, list, setting, "rules[].paths");
+        if texts.as_ref().is_some_and(Vec::is_empty) {
+            let error = InvalidValue::TooFew { min: 1 };
+            self.problems
+                .push(cx.rejected(list.position, setting, &error));
+        }
+        texts
+            .into_iter()
+            .flatten()
+            .filter_map(|(text, position)| {
+                self.check(cx, position, setting, PathPattern::parse(text))
+            })
+            .collect()
+    }
+
+    /// Checks an array of admin names, recording where each is named.
+    fn admin_names(
+        &mut self,
+        cx: &Context<'_>,
+        node: &Node,
+        setting: &str,
+    ) -> BTreeSet<IdentityName> {
+        let texts = self.strings(cx, node, setting, "rules[].admins");
+        let mut names = BTreeSet::new();
+        for (text, position) in texts.into_iter().flatten() {
+            if let Some(admin) = self.check(cx, position, setting, IdentityName::new(text)) {
+                self.admin_references.push(Reference {
+                    name: admin.clone(),
+                    kind: None,
+                    file: cx.path().to_path_buf(),
+                    position,
+                    setting: setting.to_owned(),
+                });
+                names.insert(admin);
+            }
+        }
+        names
+    }
+
     /// Checks the identities of a file of `kind = "identities"`.
     fn identities(&mut self, cx: &Context<'_>, entries: &[(Key, Node)]) {
         for (key, node) in entries {
@@ -539,7 +657,7 @@ impl Checker {
         };
         let admin = group == "admins";
         let known: &[&str] = if admin {
-            &["name", "roles", "disabled"]
+            &["name", "roles", "disabled", "keys"]
         } else {
             &["roles"]
         };
@@ -560,10 +678,16 @@ impl Checker {
             None
         };
         let fields = admin.then(|| self.admin_fields(cx, node, entries, setting));
+        let keys = if admin {
+            self.keys(cx, entries, setting)
+        } else {
+            Vec::new()
+        };
         match (who, roles, fields) {
             (Some(Who::Admin(name)), Some(roles), Some(Some((display, disabled)))) => {
+                let keys = self.held_by(cx, &name, keys, setting);
                 self.admins
-                    .push(AdminIdentity::new(name, display, roles, disabled));
+                    .push(AdminIdentity::new(name, display, roles, disabled).with_keys(keys));
             }
             (Some(Who::System(system)), Some(roles), None) => {
                 self.systems.insert(system, roles);
@@ -573,6 +697,55 @@ impl Checker {
             }
             _ => {}
         }
+    }
+
+    /// Checks `keys` of an admin.
+    fn keys(
+        &mut self,
+        cx: &Context<'_>,
+        entries: &[(Key, Node)],
+        setting: &str,
+    ) -> Vec<(SigningKey, Position)> {
+        let setting = format!("{setting}.keys");
+        let texts = get(entries, "keys")
+            .and_then(|(_, node)| self.strings(cx, node, &setting, "admins.<name>.keys"));
+        texts
+            .into_iter()
+            .flatten()
+            .filter_map(|(text, position)| {
+                self.check(cx, position, &setting, SigningKey::parse(text))
+                    .map(|key| (key, position))
+            })
+            .collect()
+    }
+
+    /// `keys`, now held by the admin `name`; a key another admin holds already is a problem.
+    fn held_by(
+        &mut self,
+        cx: &Context<'_>,
+        name: &IdentityName,
+        keys: Vec<(SigningKey, Position)>,
+        setting: &str,
+    ) -> Vec<SigningKey> {
+        keys.into_iter()
+            .map(|(key, position)| {
+                let first = self
+                    .key_holders
+                    .entry(key.fingerprint().clone())
+                    .or_insert_with(|| name.clone())
+                    .clone();
+                if first != *name {
+                    let error = InvalidValue::DuplicateKey {
+                        key: key.fingerprint().clone(),
+                        first,
+                        second: name.clone(),
+                    };
+                    self.problems
+                        .push(cx.rejected(position, &format!("{setting}.keys"), &error));
+                }
+                key
+            })
+            .collect()
     }
 
     /// Checks `name` and `disabled` of an admin.
@@ -621,7 +794,7 @@ impl Checker {
         for (text, position) in texts {
             if let Some(role) = self.check(cx, position, setting, RoleName::new(text)) {
                 self.references.push(Reference {
-                    role: role.clone(),
+                    name: role.clone(),
                     kind,
                     file: cx.path().to_path_buf(),
                     position,
@@ -758,10 +931,12 @@ fn extension_selector(key: &str) -> Result<ExtensionSelector, InvalidValue> {
 
 /// Where the problems of a policy set as a whole are reported.
 struct Place<'a> {
-    references: &'a [Reference],
+    references: &'a [Reference<RoleName>],
+    admin_references: &'a [Reference<IdentityName>],
     includes_at: &'a BTreeMap<RoleName, (PathBuf, Position)>,
     identities_file: &'a Path,
     defined: &'a [String],
+    people: &'a [String],
 }
 
 impl Place<'_> {
@@ -771,7 +946,7 @@ impl Place<'_> {
             InvalidValue::UnknownRole { role } => self
                 .references
                 .iter()
-                .filter(|r| r.role == *role)
+                .filter(|r| r.name == *role)
                 .map(|r| {
                     reference_problem(r, error).help(
                         suggestion(role.as_str(), self.defined.iter().map(String::as_str))
@@ -779,10 +954,21 @@ impl Place<'_> {
                     )
                 })
                 .collect(),
+            InvalidValue::UnknownAdmin { admin } => self
+                .admin_references
+                .iter()
+                .filter(|r| r.name == *admin)
+                .map(|r| {
+                    reference_problem(r, error).help(
+                        suggestion(admin.as_str(), self.people.iter().map(String::as_str))
+                            .map(|name| format!("did you mean `{name}`?")),
+                    )
+                })
+                .collect(),
             InvalidValue::ForbiddenGrant { role, kind, .. } => self
                 .references
                 .iter()
-                .filter(|r| r.role == *role && r.kind == Some(*kind))
+                .filter(|r| r.name == *role && r.kind == Some(*kind))
                 .map(|r| reference_problem(r, error))
                 .collect(),
             InvalidValue::RoleCycle { roles } => roles
@@ -814,7 +1000,7 @@ impl Place<'_> {
 }
 
 /// The problem for `error` at the reference `r`.
-fn reference_problem(r: &Reference, error: &InvalidValue) -> Problem {
+fn reference_problem<T>(r: &Reference<T>, error: &InvalidValue) -> Problem {
     Problem::new(code_of(error), &r.file, format!("`{}` {error}", r.setting))
         .at(r.position)
         .setting(&r.setting)
@@ -840,6 +1026,7 @@ fn field_kind(name: &str) -> FieldKind {
         .iter()
         .chain(ROLES_SCHEMA)
         .chain(IDENTITIES_SCHEMA)
+        .chain(SIGNERS_SCHEMA)
         .find(|field: &&Field| field.name == name)
         .map_or(FieldKind::String, |field| field.kind)
 }

@@ -335,3 +335,74 @@ fn without_a_home_the_default_location_is_a_usage_error() {
     assert_eq!(output.status.code(), Some(2));
     assert!(!sandbox.work().join("blog").exists());
 }
+
+#[test]
+fn the_administrator_s_signing_key_is_put_in_the_policy() {
+    let sandbox = Sandbox::new().unwrap();
+    let run = |directory: &str, file: &str| {
+        let settings = format!("{directory}.toml");
+        sandbox
+            .run(
+                &[
+                    "init",
+                    directory,
+                    "--admin",
+                    "ana",
+                    "--signing-key",
+                    file,
+                    "--settings",
+                    &settings,
+                ],
+                &[],
+            )
+            .unwrap()
+    };
+    let key = testkit::git::Signer::new(1).unwrap().key().to_string();
+    let line = format!("{key} ana@laptop\n");
+    fs::write(sandbox.work().join("ana.pub"), line).unwrap();
+    let output = run("blog", "ana.pub");
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let policy = sandbox.work().join("blog/repository/policy");
+    let identities = fs::read_to_string(policy.join("identities.toml")).unwrap();
+    assert!(
+        identities.contains(&format!("\nkeys = [\n  \"{key}\",\n]\n")),
+        "{identities}"
+    );
+    let signers = fs::read_to_string(policy.join("signers.toml")).unwrap();
+    assert!(
+        signers.contains("paths = [\"*\"]\nroles = [\"administrator\"]\n"),
+        "{signers}"
+    );
+    let output = sandbox
+        .run(&["validate", "--settings", "blog.toml"], &[])
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    for (file, content, status) in [
+        ("missing.pub", None, 66),
+        ("rsa.pub", Some("ssh-rsa AAAAB3NzaC1yc2E= ana"), 65),
+        ("private", Some("-----BEGIN OPENSSH PRIVATE KEY-----"), 65),
+    ] {
+        if let Some(content) = content {
+            fs::write(sandbox.work().join(file), content).unwrap();
+        }
+        let before = tree(&sandbox.work());
+        let output = run("other", file);
+        let stderr = text(&output.stderr);
+        assert_eq!(output.status.code(), Some(status), "{file}: {stderr}");
+        assert!(stderr.contains(file), "{stderr}");
+        assert!(!stderr.contains("PRIVATE KEY"), "{stderr}");
+        assert_eq!(tree(&sandbox.work()), before, "{file}");
+    }
+    // Without a key, the file says how to add one.
+    let output = sandbox
+        .run(&["init", "--admin", "ana", "plain"], &[])
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    let identities = fs::read_to_string(
+        sandbox
+            .work()
+            .join("plain/repository/policy/identities.toml"),
+    )
+    .unwrap();
+    assert!(identities.contains("# keys = ["), "{identities}");
+}

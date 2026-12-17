@@ -49,17 +49,18 @@ fn a_valid_policy_reports_its_files_and_fingerprint() {
     let stdout = text(&output.stdout);
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(
-        lines[..3],
+        lines[..4],
         [
             format!("checked {}", policy.join("identities.toml").display()).as_str(),
             format!("checked {}", policy.join("roles.toml").display()).as_str(),
+            format!("checked {}", policy.join("signers.toml").display()).as_str(),
             "policy is valid",
         ]
     );
     let fingerprint = line_after(&stdout, "policy fingerprint ").unwrap();
     assert!(fingerprint.starts_with("sha256:"));
     assert_eq!(fingerprint.len(), 71);
-    assert_eq!(lines.len(), 4);
+    assert_eq!(lines.len(), 5);
     assert_eq!(text(&output.stderr), "");
 
     let all = sandbox.run(&["validate"], &[]).unwrap();
@@ -89,7 +90,24 @@ fn the_json_report_holds_the_policy_fingerprint() {
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["valid"], true);
     assert_eq!(report["fingerprint"], report["policy_fingerprint"]);
-    assert_eq!(report["files"].as_array().unwrap().len(), 2);
+    assert_eq!(report["files"].as_array().unwrap().len(), 3);
+}
+
+/// The identities file `text`, its first admin given `keys`.
+fn with_keys(text: &str, keys: &str) -> String {
+    let roles = "roles = [\"administrator\"]\n";
+    text.replacen(roles, &format!("{roles}keys = [{keys}]\n"), 1)
+}
+
+/// The identities file `text`, its first admin and a new one given the same key.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failure fails the test"
+)]
+fn shared_key(text: &str) -> String {
+    let key = format!("\"{}\"", testkit::git::Signer::new(1).unwrap().key());
+    let bo = format!("\n[admins.bo]\nname = \"Bo\"\nroles = [\"editor\"]\nkeys = [{key}]\n");
+    with_keys(text, &key) + &bo
 }
 
 /// A file of the policy, a defect, how to make it, the code reported, and the help given.
@@ -101,46 +119,97 @@ type Case = (
     Option<&'static str>,
 );
 
+/// Every defect tested.
+const CASES: [Case; 12] = [
+    (
+        "roles.toml",
+        "a misspelled action",
+        |text| text.replacen("\"media.upload\"", "\"media.uplaod\"", 1),
+        "error[unknown-action]",
+        Some("did you mean `media.upload`?"),
+    ),
+    (
+        "roles.toml",
+        "a role including itself",
+        |text| text.replacen("includes = [\"contributor\"]", "includes = [\"author\"]", 1),
+        "error[role-cycle]",
+        None,
+    ),
+    (
+        "identities.toml",
+        "no administrator",
+        |text| text.replace("roles = [\"administrator\"]", "roles = [\"editor\"]"),
+        "error[no-administrator]",
+        None,
+    ),
+    (
+        "identities.toml",
+        "an extension given the administrator role",
+        |text| text.replace("roles = [\"extension\"]", "roles = [\"administrator\"]"),
+        "error[forbidden-grant]",
+        None,
+    ),
+    (
+        "identities.toml",
+        "an unsupported schema",
+        |text| text.replacen("schema = 1", "schema = 2", 1),
+        "error[unsupported-schema]",
+        None,
+    ),
+    (
+        "signers.toml",
+        "an unknown role in a signer rule",
+        |text| text.replacen("roles = [\"administrator\"]", "roles = [\"admin\"]", 1),
+        "error[unknown-role]",
+        None,
+    ),
+    (
+        "signers.toml",
+        "an unknown admin in a signer rule",
+        |text| text.replacen("admins = []", "admins = [\"bo\"]", 1),
+        "error[invalid-value]",
+        None,
+    ),
+    (
+        "signers.toml",
+        "a malformed path pattern",
+        |text| text.replacen("paths = [\"*\"]", "paths = [\"/content\"]", 1),
+        "error[invalid-value]",
+        None,
+    ),
+    (
+        "signers.toml",
+        "a rule for nobody",
+        |text| text.replacen("roles = [\"administrator\"]", "", 1),
+        "error[",
+        None,
+    ),
+    (
+        "identities.toml",
+        "an unsupported key",
+        |text| with_keys(text, "\"ssh-rsa AAAAB3NzaC1yc2E=\""),
+        "error[",
+        None,
+    ),
+    (
+        "identities.toml",
+        "a key held by two admins",
+        shared_key,
+        "error[",
+        None,
+    ),
+    (
+        "roles.toml",
+        "a path change granted to a role",
+        |text| text.replacen("\"media.upload\"", "\"repository.change\"", 1),
+        "error[",
+        Some("grant paths in a signers file"),
+    ),
+];
+
 #[test]
 fn each_defect_is_reported_with_its_code_and_place() {
-    let cases: [Case; 5] = [
-        (
-            "roles.toml",
-            "a misspelled action",
-            |text| text.replacen("\"media.upload\"", "\"media.uplaod\"", 1),
-            "error[unknown-action]",
-            Some("did you mean `media.upload`?"),
-        ),
-        (
-            "roles.toml",
-            "a role including itself",
-            |text| text.replacen("includes = [\"contributor\"]", "includes = [\"author\"]", 1),
-            "error[role-cycle]",
-            None,
-        ),
-        (
-            "identities.toml",
-            "no administrator",
-            |text| text.replace("roles = [\"administrator\"]", "roles = [\"editor\"]"),
-            "error[no-administrator]",
-            None,
-        ),
-        (
-            "identities.toml",
-            "an extension given the administrator role",
-            |text| text.replace("roles = [\"extension\"]", "roles = [\"administrator\"]"),
-            "error[forbidden-grant]",
-            None,
-        ),
-        (
-            "identities.toml",
-            "an unsupported schema",
-            |text| text.replacen("schema = 1", "schema = 2", 1),
-            "error[unsupported-schema]",
-            None,
-        ),
-    ];
-    for (file, defect, edit, code, help) in cases {
+    for (file, defect, edit, code, help) in CASES {
         let (sandbox, policy) = initialized().unwrap();
         let path = policy.join(file);
         let before = fs::read_to_string(&path).unwrap();

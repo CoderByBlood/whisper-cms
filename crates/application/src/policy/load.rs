@@ -4,12 +4,14 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use domain::policy::{PolicyFingerprint, PolicySet};
+use domain::repository::{CommitId, EntryKind, RepositoryPath};
 
 use super::{CedarSource, POLICY_DIRECTORY, PolicyEngine, validate_policy_files};
 use crate::configuration::load::read_problems;
 use crate::configuration::{
     ConfigurationFiles, Invalid, Links, Problem, ProblemCode, ReadError, SourceFile,
 };
+use crate::repository::{GitError, READ_LIMIT, SiteRepository, TreeReadError};
 use crate::telemetry::catalogue::POLICY_LOAD_DURATION;
 use crate::telemetry::{Label, Metrics};
 
@@ -79,22 +81,119 @@ pub fn load_policy<E: PolicyEngine>(
             });
             sources(read.collect())
         })
-        .and_then(|(paths, toml, cedar)| {
-            validate_policy_files(&directory, &toml).map(|set| (paths, set, cedar))
-        })
-        .and_then(|(paths, set, cedar)| {
-            engine.compile(&set, &cedar).map(|compiled| {
-                let fingerprint = set.fingerprint(&engine.canonical(&compiled));
-                LoadedPolicy {
-                    set,
-                    compiled,
-                    fingerprint,
-                    files: paths,
-                }
-            })
-        });
+        .and_then(|sources| build(engine, &directory, sources));
     finish(metrics, &span, started, result.is_ok());
     result
+}
+
+/// Loads the policy files of `commit`'s tree, checked exactly as [`load_policy`] checks files, so
+/// a commit's policy is valid exactly when `whisper policy validate` would accept it. Problems
+/// name files relative to the repository, such as `policy/roles.toml`. Reads only Git objects,
+/// never the working copy.
+///
+/// # Errors
+///
+/// A [`GitError`] when the repository cannot be read. A policy that is missing or invalid is the
+/// inner error, with every problem found.
+pub fn load_policy_at<E: PolicyEngine>(
+    repository: &impl SiteRepository,
+    files: &impl ConfigurationFiles,
+    engine: &E,
+    commit: &CommitId,
+) -> Result<Result<LoadedPolicy<E::Compiled>, Invalid>, GitError> {
+    let directory = Path::new(POLICY_DIRECTORY);
+    let entries = match entries(directory, listing(repository, commit)?) {
+        Ok(entries) => entries,
+        Err(invalid) => return Ok(Err(invalid)),
+    };
+    let mut read = Vec::new();
+    for (path, format) in entries {
+        let content = content(repository, commit, &path)?.and_then(|bytes| match format {
+            Format::Toml => files.parse(&path, &bytes).map(Read::Toml),
+            Format::Cedar => files.parse_text(&bytes).map(|text| {
+                Read::Cedar(CedarSource {
+                    path: path.clone(),
+                    text,
+                })
+            }),
+        });
+        read.push((path, content));
+    }
+    Ok(sources(read).and_then(|sources| build(engine, directory, sources)))
+}
+
+/// The paths of the entries of the policy directory of `commit`, as
+/// [`ConfigurationFiles::list`] gives them for a directory on disk.
+fn listing(
+    repository: &impl SiteRepository,
+    commit: &CommitId,
+) -> Result<Result<Vec<PathBuf>, ReadError>, GitError> {
+    let listed = RepositoryPath::new(POLICY_DIRECTORY)
+        .or(Err(TreeReadError::NotFound))
+        .and_then(|directory| repository.list(commit, &directory));
+    match listed {
+        Ok(entries) => Ok(Ok(entries
+            .iter()
+            .map(|entry| Path::new(POLICY_DIRECTORY).join(&entry.name))
+            .collect())),
+        Err(error) => read_error(error).map(Err),
+    }
+}
+
+/// The bytes of the policy file at `path` in `commit`.
+fn content(
+    repository: &impl SiteRepository,
+    commit: &CommitId,
+    path: &Path,
+) -> Result<Result<Vec<u8>, ReadError>, GitError> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let read = match RepositoryPath::new(format!("{POLICY_DIRECTORY}/{name}")) {
+        Ok(path) => repository.read(commit, &path, READ_LIMIT),
+        Err(reason) => {
+            return Ok(Err(ReadError::Unreadable {
+                reason: format!("its name {reason}"),
+            }));
+        }
+    };
+    match read {
+        Ok(bytes) => Ok(Ok(bytes)),
+        Err(error) => read_error(error).map(Err),
+    }
+}
+
+/// What a failed read of a commit's tree means for a policy file; a repository that cannot be
+/// read stays an error.
+fn read_error(error: TreeReadError) -> Result<ReadError, GitError> {
+    match error {
+        TreeReadError::NotFound => Ok(ReadError::NotFound),
+        TreeReadError::NotAFile(EntryKind::Link) => Ok(ReadError::IsLink),
+        TreeReadError::NotAFile(kind) | TreeReadError::NotADirectory(kind) => {
+            Ok(ReadError::Unreadable {
+                reason: format!("it is a {kind}"),
+            })
+        }
+        TreeReadError::TooLarge { .. } => Ok(ReadError::TooLarge { limit: READ_LIMIT }),
+        TreeReadError::Git(error) => Err(error),
+    }
+}
+
+/// Validates and compiles the files read from `directory` together.
+fn build<E: PolicyEngine>(
+    engine: &E,
+    directory: &Path,
+    (paths, toml, cedar): Sources,
+) -> Result<LoadedPolicy<E::Compiled>, Invalid> {
+    validate_policy_files(directory, &toml).and_then(|set| {
+        engine.compile(&set, &cedar).map(|compiled| {
+            let fingerprint = set.fingerprint(&engine.canonical(&compiled));
+            LoadedPolicy {
+                set,
+                compiled,
+                fingerprint,
+                files: paths,
+            }
+        })
+    })
 }
 
 /// The policy files of the listing of `directory`, each with its format; anything else is a

@@ -21,7 +21,7 @@ use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
 use gix::remote::Direction;
 use gix::sec::identity::Credentials;
 
-use crate::branches::commit_id;
+use crate::branches::{commit_id, contains, object_id};
 use crate::{GixRepository, io_error, text, working_copy};
 
 /// The user name sent with a token (research R4).
@@ -216,53 +216,74 @@ pub fn fetch(
     })
 }
 
-/// Fetches the remote's default branch into the new, empty `clone`, creates the local branch
-/// and its remote-tracking reference, points `HEAD` at it, and writes the working copy. A remote
-/// with no commits leaves an empty repository.
+/// Fetches the remote's default branch into the new, empty `clone`, creates the local branch at
+/// the commit `trusted` and the remote-tracking reference at the remote's commit, points `HEAD`
+/// at the branch, and writes the working copy.
 pub fn clone_into(
     clone: &GixRepository,
     source: &RepositorySource,
+    trusted: &CommitId,
     credentials: &impl RemoteCredentials,
 ) -> Result<(), GitError> {
+    let missing = || GitError::TrustedCommitMissing {
+        commit: trusted.clone(),
+    };
     fetch_refspecs(clone, source, &["HEAD".to_owned()], credentials).and_then(|ref_map| {
         let head = ref_map
             .remote_refs
             .iter()
             .find(|reference| reference.unpack().0 == "HEAD");
-        // A remote that advertises no HEAD leaves the clone with nothing checked out.
-        head.map_or(Ok(()), |head| match head {
-            Ref::Symbolic { target, object, .. } => start(clone, target, Some(*object)),
-            Ref::Unborn { target, .. } => start(clone, target, None),
-            _ => Err(GitError::Damaged {
+        match head {
+            Some(Ref::Symbolic { target, object, .. }) => {
+                let remote = commit_id(object);
+                default_branch(target).and_then(|branch| {
+                    contains(&clone.repository, &remote, trusted).and_then(|found| {
+                        if found {
+                            start(clone, &branch, &remote, trusted)
+                        } else {
+                            Err(missing())
+                        }
+                    })
+                })
+            }
+            // A remote with no commits, or that advertises no HEAD, contains no commit.
+            Some(Ref::Unborn { .. }) | None => Err(missing()),
+            Some(_) => Err(GitError::Damaged {
                 reason: "the remote's HEAD is detached; it must name a branch".to_owned(),
             }),
-        })
+        }
     })
 }
 
-/// Points `HEAD` at the branch `target`, and, when the remote's branch has commit `object`,
-/// creates the branch and its remote-tracking reference there and writes the working copy.
-fn start(
-    clone: &GixRepository,
-    target: &gix::bstr::BString,
-    object: Option<gix::ObjectId>,
-) -> Result<(), GitError> {
-    let branch = target
+/// The branch the remote's `HEAD` names with `target`.
+fn default_branch(target: &gix::bstr::BString) -> Result<BranchName, GitError> {
+    target
         .strip_prefix(b"refs/heads/")
         .and_then(|short| short.to_str().ok())
         .and_then(|short| BranchName::new(short).ok())
         .ok_or_else(|| GitError::Damaged {
             reason: format!("the remote's HEAD names `{target}`, which is not a branch"),
-        })?;
+        })
+}
+
+/// Creates `branch` at `trusted` and its remote-tracking reference at `remote`, points `HEAD` at
+/// the branch, and writes the working copy.
+fn start(
+    clone: &GixRepository,
+    branch: &BranchName,
+    remote: &CommitId,
+    trusted: &CommitId,
+) -> Result<(), GitError> {
     let local = format!("refs/heads/{}", branch.as_str());
     let symbolic = gix::refs::FullName::try_from(local.as_str())
         .ok()
         .map(Target::Symbolic);
+    let object = |commit: &CommitId| Some(Target::Object(object_id(commit)));
     // A `BranchName` always makes valid reference names, so no edit is dropped.
     let edits: Vec<RefEdit> = [
         ("HEAD".to_owned(), symbolic),
-        (local, object.map(Target::Object)),
-        (tracking(branch.as_str()), object.map(Target::Object)),
+        (local, object(trusted)),
+        (tracking(branch.as_str()), object(remote)),
     ]
     .into_iter()
     .filter_map(|(name, new)| {
@@ -277,7 +298,7 @@ fn start(
         .repository
         .edit_references(edits)
         .map_err(io_error(&clone.path))
-        .and_then(|_| object.map_or(Ok(()), |_| working_copy::update(clone).map(drop)))
+        .and_then(|_| working_copy::update(clone).map(drop))
 }
 
 /// The edit that sets the reference `name` to `new`, whatever it held.

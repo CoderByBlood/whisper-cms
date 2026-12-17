@@ -45,6 +45,16 @@ impl GitFixture {
     }
 }
 
+impl GitFixture {
+    /// The commit clones start from: the source's `main`, or one it does not have when it has no
+    /// commits.
+    pub fn start(&self) -> CommitId {
+        self.git
+            .head(&self.source_path(), "main")
+            .unwrap_or_else(|_| CommitId::from_bytes([1; 20]))
+    }
+}
+
 impl RepositoryFixture for GitFixture {
     type Repositories = GixRepositories;
 
@@ -63,6 +73,11 @@ impl RepositoryFixture for GitFixture {
 
     fn rewrite(&self, branch: &BranchName) -> Result<CommitId, String> {
         self.git.rewrite(&self.source_path(), branch.as_str())
+    }
+
+    fn merge(&self, branch: &BranchName, other: &BranchName) -> Result<CommitId, String> {
+        self.git
+            .merge(&self.source_path(), branch.as_str(), other.as_str())
     }
 
     fn destination(&self, name: &str) -> PathBuf {

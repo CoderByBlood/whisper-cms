@@ -8,6 +8,7 @@ use domain::configuration::{
     KeySourceSettings, RepositorySource, SchemaVersion, SiteConfiguration, SiteDescription,
     SiteDirectory, SiteTitle, TimeZoneName, time_zone_names,
 };
+use domain::repository::CommitId;
 
 use super::schema::SITE_SETTING_NAMES;
 use super::{
@@ -150,15 +151,15 @@ pub fn validate_settings(
         },
         &mut problems,
     );
-    let certificate = take(
-        Some(
-            walk.as_ref()
-                .and_then(|w| w.leaf("repository_certificate"))
-                .map(|l| l.string().map(|s| directory.join(s)))
-                .transpose(),
-        ),
+    let certificate = optional(
+        walk.as_ref(),
+        "repository_certificate",
         &mut problems,
+        |l| l.string().map(|s| directory.join(s)),
     );
+    let trusted = optional(walk.as_ref(), "trusted_commit", &mut problems, |l| {
+        l.string().and_then(|s| l.check(CommitId::parse(s)))
+    });
     let secrets = take(
         Some(key_source(
             walk.as_ref(),
@@ -183,11 +184,23 @@ pub fn validate_settings(
     match (problems.is_empty(), site_directory, repository, secrets) {
         (true, Some(site_directory), Some(repository), Some(secrets)) => {
             Ok(InstanceSettings::new(site_directory, repository)
-                .with_repository_certificate(certificate.flatten())
+                .with_repository_certificate(certificate)
+                .with_trusted_commit(trusted)
                 .with_secrets(secrets))
         }
         _ => Err(Invalid::new(problems)),
     }
+}
+
+/// The optional setting `name`, read with `read` when the file has it; its problems are added to
+/// `problems`.
+fn optional<T>(
+    walk: Option<&Walk<'_>>,
+    name: &str,
+    problems: &mut Vec<Problem>,
+    read: impl FnOnce(&Leaf<'_>) -> Result<T, Vec<Problem>>,
+) -> Option<T> {
+    take(walk.and_then(|w| w.leaf(name)).map(read), problems)
 }
 
 /// The `[secrets]` settings: where the protection key comes from (specs/006-secrets-store

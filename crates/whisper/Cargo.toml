@@ -13,6 +13,7 @@ adapter-config = { path = "../adapter-config" }
 adapter-git = { path = "../adapter-git" }
 adapter-policy = { path = "../adapter-policy" }
 adapter-secrets = { path = "../adapter-secrets" }
+adapter-signing = { path = "../adapter-signing" }
 adapter-telemetry = { path = "../adapter-telemetry" }
 application = { path = "../application" }
 clap = { workspace = true, features = ["env"] }

@@ -10,8 +10,10 @@ mod action;
 mod decision;
 mod fingerprint;
 mod identity;
+mod key;
 mod role;
 mod set;
+mod signer;
 
 pub use action::{Action, ItemKind, Scope, Status};
 pub use decision::{Decision, Question, Reason, Resource, RuleId};
@@ -19,8 +21,10 @@ pub use fingerprint::PolicyFingerprint;
 pub use identity::{
     DisplayName, ExtensionId, IdentityId, IdentityKind, IdentityName, RoleName, SystemIdentity,
 };
+pub use key::{KeyFingerprint, SigningKey};
 pub use role::{AdminIdentity, Condition, Grant, Role};
 pub use set::{ExtensionSelector, Member, PolicySet};
+pub use signer::{PathPattern, SignerRule};
 
 /// The schema version of policy files this release reads and writes.
 pub const POLICY_SCHEMA: u32 = 1;

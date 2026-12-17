@@ -87,12 +87,19 @@ fn a_large_repository_verifies_and_reads_within_sc_004() {
     let path = fixture.destination("clone");
     let clone = fixture
         .repositories
-        .clone_from(&fixture.source(), &path, &FakeCredentials::default())
+        .clone_from(
+            &fixture.source(),
+            &path,
+            &fixture.start(),
+            &FakeCredentials::default(),
+        )
         .unwrap();
     let names = Names::new().unwrap();
 
     let started = Instant::now();
-    let report = clone.verify(&names.environments).unwrap();
+    let report = clone
+        .verify(&names.environments, Some(&fixture.start()))
+        .unwrap();
     let verifying = started.elapsed();
     // Only `staging`, which the fixture lacks, is a problem.
     assert_eq!(report.problems.len(), 1, "{:?}", report.problems);

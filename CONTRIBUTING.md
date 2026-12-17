@@ -191,6 +191,12 @@ files, the action catalogue, the default roles, and the problem codes are in
 `crates/application/src/policy/schema.rs` and the action catalogue in `domain`. Only
 `adapter-policy` uses Cedar. To try it, run `whisper policy validate`.
 
+### Commit signers
+
+`whisper pull` takes only commits an admin signed with an SSH key and may make under the policy's
+signers files. Only `adapter-signing` verifies signatures; `application` decides what is accepted.
+Tests sign commits with `testkit::git::Signer`, which needs no `ssh-keygen` and no keys of yours.
+
 ### Secrets
 
 Each instance keeps its credentials in an encrypted secrets store, `secrets/store` in its site

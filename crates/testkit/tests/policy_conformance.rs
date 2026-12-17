@@ -5,11 +5,13 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use application::configuration::{Invalid, Problem, ProblemCode};
-use application::policy::{CedarSource, EngineVerdict, Identities, PolicyEngine, default_roles};
+use application::policy::{
+    CedarSource, EngineVerdict, Identities, PolicyEngine, default_roles, default_signers,
+};
 use domain::policy::{
     Action, DisplayName, IdentityName, ItemKind, PolicySet, Question, Resource, RuleId, Status,
 };
-use testkit::conformance::policy_engine::check;
+use testkit::conformance::policy_engine::{check, check_paths};
 use testkit::fakes::FakePolicyEngine;
 
 /// The default roles with `admin:root` as administrator and `admin:aaron` holding `role`.
@@ -18,6 +20,7 @@ fn set(role: &str) -> Result<PolicySet, String> {
     let mut identities = Identities::starter(
         IdentityName::new("root").map_err(text)?,
         DisplayName::new("Root").map_err(text)?,
+        Vec::new(),
     );
     // First in name order, but holding no grants: the suite asks about the next admin.
     identities.admins.push(domain::policy::AdminIdentity::new(
@@ -37,6 +40,7 @@ fn set(role: &str) -> Result<PolicySet, String> {
         identities.admins,
         identities.systems,
         identities.extensions,
+        default_signers(),
     )
     .map_err(|e| format!("{e:?}"))
 }
@@ -188,4 +192,70 @@ fn the_suite_rejects_each_broken_rule() {
         assert!(error.contains("PolicyEngine"), "{rule:?}: {error}");
         assert!(error.contains(message), "{rule:?}: {error}");
     }
+}
+
+#[test]
+fn the_path_suite_accepts_the_fake_and_rejects_broken_engines() {
+    let set = set("author").unwrap();
+    let admin = |name: &str| domain::policy::IdentityId::Admin(IdentityName::new(name).unwrap());
+    let rule = RuleId::new("policy/signers.toml#rules[0]");
+    let cases = [
+        (admin("root"), "site.toml", Some(rule)),
+        (admin("aaron"), "site.toml", None),
+    ];
+    assert_eq!(
+        check_paths(&FakePolicyEngine::default(), &set, &cases),
+        Ok(())
+    );
+    // One whose first verdicts are right passes: each path is asked about once.
+    let right = Broken {
+        rule: Breaks::Changes,
+        calls: AtomicU32::new(0),
+    };
+    assert_eq!(check_paths(&right, &set, &cases), Ok(()));
+    for (rule, message) in [
+        (
+            Breaks::NeverPermits,
+            "admin:root changing `site.toml` must be",
+        ),
+        (
+            Breaks::NamesTheWrongRule,
+            "admin:aaron changing `site.toml`",
+        ),
+        (Breaks::RefusesToCompile, "compiling failed"),
+    ] {
+        let broken = Broken {
+            rule,
+            calls: AtomicU32::new(0),
+        };
+        let error = check_paths(&broken, &set, &cases).unwrap_err();
+        assert!(error.contains(message), "{rule:?}: {error}");
+    }
+}
+
+#[test]
+fn the_fake_follows_included_roles_once_each() {
+    // Both roles include `contributor`, which no rule names.
+    let role = |name: &str| domain::policy::RoleName::new(name).unwrap();
+    let mut admins: Vec<_> = set("author").unwrap().admins().cloned().collect();
+    admins.push(domain::policy::AdminIdentity::new(
+        IdentityName::new("both").unwrap(),
+        DisplayName::new("Both").unwrap(),
+        [role("author"), role("contributor"), role("editor")].into(),
+        false,
+    ));
+    let set = PolicySet::new(
+        default_roles(),
+        admins,
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
+        default_signers(),
+    )
+    .unwrap();
+    let both = domain::policy::IdentityId::parse("admin:both").unwrap();
+    let cases = [(both, "content/a.md", None)];
+    assert_eq!(
+        check_paths(&FakePolicyEngine::default(), &set, &cases),
+        Ok(())
+    );
 }

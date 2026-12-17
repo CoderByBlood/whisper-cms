@@ -39,7 +39,7 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 2. **Repository Initialization**
    - If no local Git repo: clone from remote (a local path or an `https://` address; SSH is refused, TD-17).
    - If existing: verify integrity and update, as `whisper pull` and `whisper integrity` do (see Pull below).
-   - Verify that every new commit is validly signed and that its signer is authorized by policy for the paths it changes. An unauthorized commit is refused and reported, and the server starts on the last verified commit.
+   - Verify that every new commit is validly signed and that its signer is authorized by policy for the paths it changes. An unauthorized commit is refused and reported, and the server starts on the last verified commit: the use case `verify_environments` checks each environment branch without contacting the remote and moves one at a refused commit back.
 
 3. **Configuration Validation**
    - Parse and validate `site.toml` from the site repository against its schema. It is loaded once; the running instance never changes it.
@@ -306,14 +306,16 @@ These guarantees ensure no untrusted code can alter system behavior outside its 
 ### **Pull**
 `whisper pull` brings the site repository up to date (AD-048; [docs/usage.md](../usage.md)):
 
-1. Load the instance settings. If `<site directory>/repository` holds no repository, clone it from the `repository` setting into an empty or missing directory: fetch the remote's default branch and check it out. A failed clone leaves nothing behind.
+1. Load the instance settings. If `<site directory>/repository` holds no repository, clone it from the `repository` setting into an empty or missing directory: fetch the remote's default branch and check out the instance's `trusted_commit` on it. Without that setting nothing is contacted, and a branch that lacks the commit is refused. A failed clone leaves nothing behind.
 2. Load `site.toml` from the repository; its `[environments]` name the branches to pull.
 3. Fetch every environment branch. Over HTTPS, the remote is first asked without credentials; only if it asks is `git.remote.token` of `--environment` read from the secrets store (6.8) and sent as the password of `x-access-token`.
-4. Decide each branch: current, created, fast-forward, missing on the remote, or refused because the remote's history no longer contains the local commit. Move every branch that moves in one reference transaction, so either all move or none.
-5. Update the working copy to the checked-out branch: refuse if a tracked file was changed by hand; otherwise record the target in `.git/whisper/checkout`, delete removed files, write changed ones through temporary files and renames, write the index, and remove the record. An interrupted update leaves the record, which the next pull finishes and `whisper integrity` reports.
-6. Record the `whisper.git.operation` span, the `whisper.git.operations` counter, and the `whisper.git.duration` histogram; never a token or a file's content.
+4. Decide each branch: current, created, fast-forward, missing on the remote, or refused because the remote's history no longer contains the local commit, or contains its last verified commit only through a later parent of a merge.
+5. Verify the new commits of every branch, parents first and each once (AD-049): the signature names an SSH key; the policy at the commit's first parent must give that key to an enabled admin and permit `repository.change` on every path changed; a commit that changes `policy/` must leave it valid. A branch stops at the newest commit on its first-parent line whose new history is all accepted.
+6. Record the stops in `.git/whisper/verified`, then move every branch that moves in one reference transaction, so either all move or none.
+7. Update the working copy to the checked-out branch, if that is at a verified commit: refuse if a tracked file was changed by hand; otherwise record the target in `.git/whisper/checkout`, delete removed files, write changed ones through temporary files and renames, write the index, and remove the record. An interrupted update leaves the record, which the next pull finishes and `whisper integrity` reports.
+8. Record the `whisper.git.operation` span, the `whisper.git.operations` counter, the `whisper.git.duration` histogram, and the `whisper.git.commits` counter, with a warning for each refused commit; never a token or a file's content.
 
-`whisper integrity` runs only the checks: each environment branch exists, every object in their histories is present and hashes to its id, and the working copy matches the checked-out commit. It writes nothing and never contacts the remote.
+`whisper integrity` runs only the checks: each environment branch exists, every object in their histories is present and hashes to its id, each branch is at a verified commit, and the working copy matches the checked-out commit. It writes nothing and never contacts the remote.
 
 ### **Secrets Store Operations**
 The `whisper secret` commands find the instance and load its configuration as `whisper validate` does, so environment names come from `site.toml`. The rules and exit statuses are in [docs/secrets.md](../secrets.md).
