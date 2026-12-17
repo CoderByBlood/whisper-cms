@@ -43,6 +43,17 @@ impl SourceFile {
             .nth(2)
             .filter(|_| self.crate_name().is_some())
     }
+
+    /// Whether the file is library code: under `src/` of a workspace crate other than `xtask`,
+    /// and neither `src/main.rs` nor under `src/bin/`. The library-only source rules
+    /// (`untyped-error`, `direct-print`) apply to these files.
+    #[must_use]
+    pub fn is_library_code(&self) -> bool {
+        self.crate_name().is_some_and(|name| name != "xtask")
+            && self.path_in_crate().is_some_and(|path| {
+                path.starts_with("src/") && path != "src/main.rs" && !path.starts_with("src/bin/")
+            })
+    }
 }
 
 /// A configuration file that may hold coverage settings: a `Cargo.toml`, `.cargo/config.toml`,

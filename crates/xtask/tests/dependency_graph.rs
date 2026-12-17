@@ -174,6 +174,44 @@ fn metadata_without_a_resolved_graph_is_a_finding() -> Result<(), String> {
 }
 
 #[test]
+fn a_telemetry_backend_in_the_core_is_reported_with_its_category() -> Result<(), String> {
+    assert_eq!(
+        findings("core-depends-on-telemetry-backend")?,
+        vec![banned("application -> tracing-subscriber")]
+    );
+    let banned = parse_banned_list(BANNED_CORE_CRATES).map_err(|f| format!("{f:?}"))?;
+    let found = dependency_graph_findings(
+        &metadata("core-depends-on-telemetry-backend", &[])?,
+        &banned,
+    );
+    let message = found.first().map_or("", |f| f.message.as_str());
+    assert!(
+        message.contains("application reaches tracing-subscriber (telemetry-backend)"),
+        "{message}"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_shipped_banned_list_bans_every_telemetry_backend() -> Result<(), String> {
+    let banned = parse_banned_list(BANNED_CORE_CRATES).map_err(|f| format!("{f:?}"))?;
+    for name in [
+        "tracing-subscriber",
+        "opentelemetry_sdk",
+        "opentelemetry-otlp",
+        "tracing-opentelemetry",
+    ] {
+        assert_eq!(
+            banned.category(name),
+            Some(Category::TelemetryBackend),
+            "{name}"
+        );
+    }
+    assert_eq!(Category::ALL.len(), 7);
+    Ok(())
+}
+
+#[test]
 fn the_shipped_banned_list_is_valid() -> Result<(), String> {
     let banned = parse_banned_list(BANNED_CORE_CRATES).map_err(|f| format!("{f:?}"))?;
     assert_eq!(banned.category("tokio"), Some(Category::AsyncRuntime));
@@ -190,6 +228,7 @@ fn every_category_parses_and_keeps_its_name() -> Result<(), String> {
         "storage-engine",
         "git",
         "wasm-runtime",
+        "telemetry-backend",
     ];
     let text = names.iter().fold(String::new(), |text, c| {
         text + &format!("[[crate]]\nname = \"crate-{c}\"\ncategory = \"{c}\"\n")

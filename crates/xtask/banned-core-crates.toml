@@ -1,6 +1,7 @@
 # Crates that must never be reachable from `domain` or `application` through normal or build
 # dependencies (Principle I, FR-006). Categories: async-runtime, io, framework, storage-engine, git,
-# wasm-runtime. Add a crate with a pull request; the dependency-graph guardrail reads this file.
+# wasm-runtime, telemetry-backend. Add a crate with a pull request; the dependency-graph guardrail
+# reads this file.
 
 [[crate]]
 name = "tokio"
@@ -89,3 +90,20 @@ category = "wasm-runtime"
 [[crate]]
 name = "wasmi"
 category = "wasm-runtime"
+
+# Telemetry output is set up only by adapters and binaries (feature 03, FR-012).
+[[crate]]
+name = "tracing-subscriber"
+category = "telemetry-backend"
+
+[[crate]]
+name = "opentelemetry_sdk"
+category = "telemetry-backend"
+
+[[crate]]
+name = "opentelemetry-otlp"
+category = "telemetry-backend"
+
+[[crate]]
+name = "tracing-opentelemetry"
+category = "telemetry-backend"

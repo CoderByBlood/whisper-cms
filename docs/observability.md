@@ -1,0 +1,202 @@
+# Observability and Errors
+
+How WhisperCMS code reports failures and makes itself observable. Every crate follows these
+conventions (constitution Principle XIII; arc42 sections 8.10 and 8.11). `cargo xtask check`
+enforces the mechanical parts; reviews check the rest. Decisions and alternatives:
+`specs/003-observability-errors/research.md` and AD-043.
+
+## Errors
+
+- **Library crates define typed errors.** Each fallible operation returns an error enum (or a
+  struct, when there is one kind) derived with `thiserror`. One variant per way the operation can
+  fail, so callers match on kinds instead of reading messages.
+- **Carry the context needed to act.** Each variant holds the file, setting, identifier, or
+  operation involved, as typed fields. Its message says what failed in the system's terms:
+  `cannot read site configuration {path}`, not `I/O error`.
+- **Keep the cause.** Wrap a lower-level error with `#[source]` (or `#[from]` when the conversion
+  is unambiguous). Do not repeat the cause's text in your own message: the report shows both, so
+  add context instead of restating.
+- **No catch-all errors in libraries.** `anyhow`, `eyre`, `color_eyre`, and `Box<dyn Error>` are
+  allowed only in binaries (`src/main.rs`, `src/bin/`) and `xtask`. The `untyped-error` source
+  rule fails on them in any other `src/` file, naming the file and line.
+- **No panics for failures.** `unwrap`, `expect`, and `panic!` are denied outside tests by the lint
+  table; return the error instead.
+- **Sensitive values stay wrapped** inside errors too (see *Sensitive values*).
+
+### Reporting errors to operators
+
+Binaries turn their top-level error into a report on standard error, outermost first:
+
+```text
+error: self-test failed (unavailable)
+caused by: self-test step 1 could not complete
+caused by: simulated unavailable failure while checking the telemetry
+```
+
+One `error:` line for the error, one `caused by:` line per `source()`. Continuation lines of a
+multi-line message are indented by two spaces. Standard output carries only the command's results.
+
+## Exit statuses
+
+Binaries map each variant of their top-level error to one of these statuses. A status never
+changes meaning once released; a new kind of failure uses an existing status or a new number.
+
+| Status | Meaning |
+| ------ | ------- |
+| 0 | Success. |
+| 1 | Failure: an internal or otherwise unclassified error. |
+| 2 | Usage error: invalid options, arguments, or settings values. |
+| 65 | Invalid input data (`EX_DATAERR`). |
+| 69 | An external resource is unavailable (`EX_UNAVAILABLE`). |
+| 78 | Invalid configuration (`EX_CONFIG`). |
+
+## Output
+
+Only binaries write to standard output and standard error. Standard output carries a command's
+results; diagnostics and error reports go to standard error. Library code reports through
+`tracing` events and returned errors, never by printing: the `direct-print` source rule fails on
+`print!`, `println!`, `eprint!`, `eprintln!`, and `dbg!` in any `src/` file outside
+`src/main.rs`, `src/bin/`, and `xtask`. Writing to a writer the caller passes in (`writeln!(out,
+…)`) is fine.
+
+## Sensitive values
+
+Wrap every secret, credential, and visitor's personal datum in `domain::Sensitive<T>` as soon as
+it enters the system. Its `Display` and `Debug` are always `[redacted]`, so it is redacted in log
+lines, span and event fields, exported telemetry, and error messages without further care. It
+does not implement `Serialize` or `PartialEq`, so it cannot be written out or compared by
+accident.
+
+- Read the value only with `expose()` or `into_exposed()`, at the point where it must leave the
+  wrapper, such as sending a credential to the service it belongs to. Reviews search for these.
+- Never log, record, or put into an error message a value taken out with `expose()`.
+- Metric labels are `'static` strings from fixed sets, so a sensitive value can never be a label.
+
+## Spans and events
+
+Code emits spans and events with the [`tracing`](https://docs.rs/tracing) crate. Only binaries
+install a subscriber, built by `adapter-telemetry`; libraries never set up output.
+
+- **Which crates instrument.** `application` instruments its use cases, adapters instrument their
+  I/O, and binaries instrument commands and requests. `domain` stays pure: it emits nothing and
+  never depends on a telemetry crate. `tracing-subscriber` and the OpenTelemetry SDK are banned
+  from `domain` and `application` (`telemetry-backend` in `crates/xtask/banned-core-crates.toml`).
+- **Span names** are `whisper.<area>.<operation>` in lowercase with `_` inside words, such as
+  `whisper.command` or `whisper.content.publish`. Open one span per use case or unit of I/O, with
+  `tracing::info_span!` or `#[tracing::instrument]`. Spans nest, so work can be followed from a
+  command or request through every layer; each span records its parent.
+- **Fields** are lowercase `snake_case`, typed values rather than formatted text
+  (`page = %path`, `attempt = 3`), and never sensitive values unless wrapped (see
+  *Sensitive values*). Record a result that is known only later with
+  `tracing::field::Empty` and `span.record(...)`.
+- **Events** say what happened in a short lowercase sentence without a trailing full stop, with the
+  details as fields: `tracing::warn!(attempt, "retrying the push")`.
+- **Levels:**
+
+  | Level | Use it for |
+  | ----- | ---------- |
+  | `error` | An operation failed and the operator should act. |
+  | `warn` | Something unexpected that the system handled, such as a retry or dropped telemetry. |
+  | `info` | Milestones of normal operation: started, loaded, published. |
+  | `debug` | Details that explain a decision, for developers. |
+  | `trace` | Step-by-step detail, such as each item of a loop. |
+
+## Metrics
+
+Metrics go through the `Metrics` port of `application::telemetry` (static dispatch, no global
+recorder). A metric is a `Counter` (a total that only increases), a `Histogram` (a distribution,
+for durations and sizes), or a `Gauge` (a current value).
+
+- **Declare every metric once** as a constant in `application::telemetry::catalogue` and add it to
+  `CATALOGUE`. Exporters create instruments only for catalogue entries, so an undeclared metric is
+  never sent. Add its row to the table below in the same change; a test checks that every entry
+  has one.
+- **Names** are `whisper.` followed by dot-separated lowercase segments (letters, digits, `_`,
+  starting with a letter), named for what is measured: `whisper.command.duration`. The unit is a
+  field, never a suffix: no `_seconds`, `_bytes`, or `_total`.
+- **Units** are `Unit::Seconds` (durations, as `f64` seconds), `Unit::Bytes`, or `Unit::Count`.
+- **Labels** are keys declared on the descriptor, with `'static` values from a small, fixed set,
+  such as an outcome or a command name. Never use an identifier, path, or user input as a label
+  value: the type makes this hard, and reviews reject it.
+- `catalogue_findings` checks these rules for the whole catalogue in a test.
+
+### Metric catalogue
+
+| Metric | Kind | Unit | Labels | Meaning |
+| ------ | ---- | ---- | ------ | ------- |
+| `whisper.command.duration` | histogram | `s` | `command`, `outcome` | Wall time of one `whisper` command; `outcome` is `success` or the failure kind (`invalid_input`, `invalid_configuration`, `unavailable`, `failure`). |
+
+## Instrumenting a use case
+
+The sample below is the test `crates/testkit/tests/telemetry.rs`; run it with
+`cargo test -p testkit --test telemetry`.
+
+```rust
+fn publish(page: &str, metrics: &impl Metrics) -> usize {
+    let span = tracing::info_span!("whisper.sample.publish", page, words = tracing::field::Empty);
+    let _entered = span.enter();
+    let words = {
+        let _render = tracing::debug_span!("whisper.sample.render").entered();
+        tracing::debug!(bytes = page.len(), "rendered the page");
+        page.split_whitespace().count()
+    };
+    span.record("words", words);
+    tracing::info!(words, "published the page");
+    metrics.record(&PUBLISH_DURATION, 0.25, &[Label::new("outcome", "success")]);
+    words
+}
+```
+
+In the contract test, `testkit::telemetry::capture` runs the operation with a capturing
+subscriber, for the current thread only, and a `FakeMetrics` to pass in. It returns the operation's result and
+a `Captured` value with the spans (name, parent, fields), events (level, target, message, fields,
+enclosing spans), and metric values:
+
+```rust
+let (words, captured) = capture(|metrics| publish("hello brave new world", metrics));
+assert_eq!(captured.spans[1].parent.as_deref(), Some("whisper.sample.publish"));
+assert_eq!(captured.events[0].message, "rendered the page");
+assert_eq!(captured.metrics[0].name, "whisper.sample.publish.duration");
+```
+
+Assert on names, fields, and values that are part of the operation's contract, not on formatting.
+A new port implementation runs `testkit::conformance::metrics::check`.
+
+## Export
+
+`whisper` can push metrics, and optionally spans, to an
+[OpenTelemetry](https://opentelemetry.io/) collector over OTLP/HTTP with protobuf bodies. Export
+is off unless an endpoint is given; diagnostics on standard error work the same either way.
+
+| Option | Variable | Meaning |
+| ------ | -------- | ------- |
+| `--otlp-endpoint <URL>` | `WHISPER_OTLP_ENDPOINT` | The collector's base address, such as `http://localhost:4318`. Metrics go to `<URL>/v1/metrics` and spans to `<URL>/v1/traces`. |
+| `--otlp-spans` | `WHISPER_OTLP_SPANS` | Push spans too. Without an endpoint it does nothing. |
+| `--otlp-allow-insecure-remote` | `WHISPER_OTLP_ALLOW_INSECURE_REMOTE` | Allow an endpoint on another host. |
+
+An option wins over its variable. A bad endpoint is a usage error (exit status 2).
+
+- **No TLS yet.** Only `http://` is accepted; `https://` is refused (TD-14). An endpoint other
+  than `localhost`, `127.0.0.0/8`, or `::1` is refused unless remote export is allowed, because
+  telemetry would then cross the network unencrypted. Run a collector on the same host, and let
+  it forward over TLS.
+- **What is sent.** Every metric in the catalogue, and with `--otlp-spans` every span at `info`
+  level or above, with its fields, parent, and trace. Spans from the exporter's own stack
+  (`opentelemetry*`, `hyper`, `reqwest`, `h2`, `tower`) are never sent. Sensitive values arrive as
+  `[redacted]`. Each process is identified by the resource attributes `service.name` (`whisper`),
+  `service.version`, and `service.instance.id`, a random 32-hex-digit id per process.
+- **Bounded memory.** Spans wait in a queue of at most 2,048; when it is full, new spans are
+  dropped, and the exporter reports how many in a diagnostic. (The standard `OTEL_BSP_*`
+  variables can change these defaults.) Each metric keeps at most 2,000
+  label combinations; values beyond that are folded into one overflow series.
+- **Bounded time.** One export request may take 1 s. At exit, `whisper` waits at most 1.5 s for
+  the last export, then gives up. A collector that is down, slow, or refusing never changes the
+  exit status or the command's output: the exporter's own diagnostics and one `warn` line from
+  `adapter-telemetry` say what was lost.
+
+To try it, run a collector such as the OpenTelemetry Collector with its OTLP/HTTP receiver on
+port 4318, then:
+
+```sh
+whisper --otlp-endpoint http://localhost:4318 --otlp-spans self-test
+```

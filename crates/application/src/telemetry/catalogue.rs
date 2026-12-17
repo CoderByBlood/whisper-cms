@@ -1,0 +1,86 @@
+//! Every metric WhisperCMS records, and the rules their names follow. The table in
+//! docs/observability.md lists the same metrics, which a test checks.
+
+use std::collections::BTreeSet;
+
+use super::{Histogram, Metric, Unit};
+
+/// Wall time of one `whisper` command; `outcome` is `success` or the failure kind.
+pub const COMMAND_DURATION: Histogram = Histogram::new(
+    "whisper.command.duration",
+    Unit::Seconds,
+    "Wall time of one whisper command.",
+    &["command", "outcome"],
+);
+
+/// Every metric. A metric not listed here is not exported.
+pub const CATALOGUE: &[Metric] = &[COMMAND_DURATION.metric()];
+
+/// Name endings that repeat the unit, which the unit field already gives.
+const UNIT_SUFFIXES: [&str; 3] = ["_seconds", "_bytes", "_total"];
+
+/// Problems with the metrics in `catalogue`, one message per problem, each naming the metric:
+/// a name that does not start with `whisper.`, a segment that is not lowercase letters, digits,
+/// and `_` starting with a letter, a name ending in a unit, an empty description, a name used
+/// more than once, and label keys that break the segment rule or repeat.
+#[must_use]
+pub fn catalogue_findings(catalogue: &[Metric]) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    catalogue
+        .iter()
+        .flat_map(|metric| {
+            let repeated = (!seen.insert(metric.name()))
+                .then(|| format!("`{}` is declared more than once", metric.name()));
+            metric_findings(metric).into_iter().chain(repeated)
+        })
+        .collect()
+}
+
+/// The problems with one metric, apart from repetition.
+fn metric_findings(metric: &Metric) -> Vec<String> {
+    let name = metric.name();
+    let shape = match name.strip_prefix("whisper.") {
+        None => Some(format!("`{name}` must start with `whisper.`")),
+        Some(rest) => (!rest.split('.').all(is_segment)).then(|| {
+            format!(
+                "`{name}` has a segment that is not lowercase letters, digits, and `_` starting \
+                 with a letter"
+            )
+        }),
+    };
+    let unit = UNIT_SUFFIXES
+        .iter()
+        .find(|suffix| name.ends_with(*suffix))
+        .map(|suffix| format!("`{name}` ends in `{suffix}`; give the unit in the unit field"));
+    let description = metric
+        .description()
+        .trim()
+        .is_empty()
+        .then(|| format!("`{name}` needs a description"));
+    let mut keys = BTreeSet::new();
+    let labels = metric.labels().iter().filter_map(|key| {
+        if !is_segment(key) {
+            Some(format!(
+                "`{name}` has label `{key}`, which is not lowercase letters, digits, and `_`"
+            ))
+        } else if !keys.insert(*key) {
+            Some(format!("`{name}` has label `{key}` more than once"))
+        } else {
+            None
+        }
+    });
+    shape
+        .into_iter()
+        .chain(unit)
+        .chain(description)
+        .chain(labels)
+        .collect()
+}
+
+/// A name segment or label key: lowercase ASCII letters, digits, and `_`, starting with a letter.
+fn is_segment(text: &str) -> bool {
+    text.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}

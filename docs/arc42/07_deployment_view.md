@@ -29,6 +29,7 @@ Git acts as the **delivery and control channel** between admin and server, repla
 | **Extension marketplace** | No. | Admin Client | Extension discovery. |
 | **Model endpoint** | No. | Agent tasks | Model interaction for agentic extensions. |
 | **Extension-chosen services** | No. | Extensions with a granted outbound network capability | Services such as email delivery or media storage and delivery, provided by extensions. |
+| **Telemetry collector** | No. | `whisper` binaries | Receives metrics, and optionally spans, pushed over OTLP/HTTP (AD-043). Runs on the same host until TLS is supported (TD-14); it may forward elsewhere over TLS. |
 
 ## 7.3 WhisperCMS Server Deployment
 **Summary:** The server is a standalone Rust binary that runs the ingress controller, the web server, the core, and its runtime adapters (extension host, template engine, agent runtime), connected to Git and its embedded data stores.
@@ -59,6 +60,7 @@ Git acts as the **delivery and control channel** between admin and server, repla
   - Outbound access to remote Git repositories, including pushes to the review branch.
   - Outbound access to a model endpoint, only where agent tasks with a granted model capability run.
   - Outbound access for extensions only through the capability-gated outbound network service.
+  - Optional outbound OTLP/HTTP to a telemetry collector on the same host; another host only when explicitly allowed (TD-14).
 - **Persistence:**
   - Git repository cloned to local storage.
   - Content index on local storage. It is derived: never backed up, and rebuildable from the Git repository at any time.

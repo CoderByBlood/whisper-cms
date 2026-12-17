@@ -59,7 +59,7 @@ fn cfg_test_outside_src_is_allowed() {
 
 #[test]
 fn other_cfg_predicates_in_src_are_allowed() {
-    let text = "#[cfg(feature = \"test\")]\nfn f() {}\n#[cfg_attr(docsrs, doc = \"test\")]\nfn g() {}\n#[derive(Debug)]\nstruct S;\nfn h() {\n    println!(\"test\");\n}\n";
+    let text = "#[cfg(feature = \"test\")]\nfn f() {}\n#[cfg_attr(docsrs, doc = \"test\")]\nfn g() {}\n#[derive(Debug)]\nstruct S;\nfn h() {\n    tracing::info!(\"test\");\n}\n";
     assert_eq!(
         source_findings("crates/adapter-x/src/lib.rs", text),
         Vec::new()
@@ -350,4 +350,120 @@ fn the_guardrail_reads_workflows_and_actions() -> Result<(), String> {
     );
     assert!(!text.contains("pull_request_template"), "{text}");
     Ok(())
+}
+
+/// Library code, a binary, tests, and `xtask`: where the library-only rules do and don't apply.
+const PLACES: [(&str, bool); 6] = [
+    ("crates/application/src/lib.rs", true),
+    ("crates/adapter-x/src/deep/module.rs", true),
+    ("crates/whisper/src/main.rs", false),
+    ("crates/whisper/src/bin/tool.rs", false),
+    ("crates/application/tests/use_case.rs", false),
+    ("crates/xtask/src/lib.rs", false),
+];
+
+#[test]
+fn library_code_is_src_outside_binaries_and_xtask() {
+    for (path, library) in PLACES {
+        assert_eq!(
+            SourceFile::new(path, "").is_library_code(),
+            library,
+            "{path}"
+        );
+    }
+    assert!(!SourceFile::new("build.rs", "").is_library_code());
+    assert!(!SourceFile::new("crates/domain/build.rs", "").is_library_code());
+}
+
+#[test]
+fn untyped_errors_in_library_code_are_findings_with_their_line() {
+    let forms = [
+        "use anyhow::Result;",
+        "pub fn f() -> anyhow::Result<()> { Ok(()) }",
+        "pub fn f() -> Result<(), eyre::Report> { Ok(()) }",
+        "pub fn f() -> color_eyre::Result<()> { Ok(()) }",
+        "pub fn f() -> Result<(), Box<dyn std::error::Error>> { Ok(()) }",
+        "pub fn f() -> Result<(), Box<dyn Error + Send + Sync>> { Ok(()) }",
+    ];
+    for form in forms {
+        let text = format!("//! Docs.\n\n{form}\n");
+        for (path, library) in PLACES {
+            let expected = if library {
+                vec![finding("untyped-error", &format!("{path}:3"))]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(source_findings(path, &text), expected, "{form} in {path}");
+        }
+    }
+}
+
+#[test]
+fn an_untyped_error_finding_points_to_the_conventions() {
+    let found = source_rule_findings(
+        &[SourceFile::new(
+            "crates/domain/src/lib.rs",
+            "use anyhow::Context;\n",
+        )],
+        &[],
+    );
+    let message = found.first().map_or("", |f| f.message.as_str());
+    assert!(message.contains("anyhow"), "{message}");
+    assert!(message.contains("docs/observability.md"), "{message}");
+}
+
+#[test]
+fn typed_errors_and_other_trait_objects_are_not_findings() {
+    let text = "use serde;\n#[derive(Debug, thiserror::Error)]\n#[error(\"bad\")]\npub struct E;\n\
+                pub fn f(g: Box<dyn Fn() -> u8>) -> Result<u8, E> { Ok(g()) }\n\
+                pub fn h() -> Result<(), std::io::Error> { Ok(()) }\n";
+    assert_eq!(
+        source_findings("crates/domain/src/lib.rs", text),
+        Vec::new()
+    );
+}
+
+#[test]
+fn direct_printing_in_library_code_is_a_finding_with_its_line() {
+    for mac in [
+        "println!(\"x\")",
+        "eprintln!(\"x\")",
+        "print!(\"x\")",
+        "eprint!(\"x\")",
+        "dbg!(1)",
+    ] {
+        let text = format!("//! Docs.\n\npub fn f() {{\n    {mac};\n}}\n");
+        for (path, library) in PLACES {
+            let expected = if library {
+                vec![finding("direct-print", &format!("{path}:4"))]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(source_findings(path, &text), expected, "{mac} in {path}");
+        }
+    }
+}
+
+#[test]
+fn a_direct_print_finding_points_to_the_conventions() {
+    let found = source_rule_findings(
+        &[SourceFile::new(
+            "crates/domain/src/lib.rs",
+            "fn f() { std::println!(\"x\"); }\n",
+        )],
+        &[],
+    );
+    let message = found.first().map_or("", |f| f.message.as_str());
+    assert!(message.contains("println!"), "{message}");
+    assert!(message.contains("docs/observability.md"), "{message}");
+}
+
+#[test]
+fn writing_to_an_explicit_writer_is_not_a_finding() {
+    let text = "use std::io::Write;\npub fn f(out: &mut impl Write) -> std::io::Result<()> {\n    \
+                writeln!(out, \"x\")?;\n    write!(out, \"y\")\n}\n";
+    assert_eq!(
+        source_findings("crates/domain/src/lib.rs", text),
+        Vec::new()
+    );
 }

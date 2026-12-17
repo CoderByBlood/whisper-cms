@@ -55,6 +55,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-040 | Engineering standards outside the constitution | Tools change without amending principles |
 | AD-041 | Local guardrails in an `xtask` crate | One command runs every guardrail, locally and in CI |
 | AD-042 | Coverage merged by source region across platforms | Platform-specific code is covered on its own platform |
+| AD-043 | Observe through `tracing`, a metrics port, and OTLP push | One instrumentation API, a pure core, and any collector |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -99,7 +100,7 @@ Source-code dependencies point inward only. Inner crates define traits; outer cr
 **Consequences:**  
 - Additional boilerplate for adapter boundaries.  
 - Higher upfront design cost.  
-- The `dependency-graph` guardrail of `cargo xtask check` (AD-041) reads `cargo metadata` and fails on any dependency edge not in the allowed list, and on any I/O, async-runtime, framework, or storage-engine crate reachable from `domain` or `application`.  
+- The `dependency-graph` guardrail of `cargo xtask check` (AD-041) reads `cargo metadata` and fails on any dependency edge not in the allowed list, and on any I/O, async-runtime, framework, storage-engine, or telemetry-backend crate reachable from `domain` or `application`.  
 - Strong long-term maintainability and refactor safety.
 
 ## 9.4 AD-003 — Git as the Canonical System-of-Record
@@ -748,3 +749,21 @@ Each platform exports its code regions by source location (`cargo xtask coverage
 **Consequences:**  
 - Line totals can differ slightly from LLVM's report, which also counts lines outside code regions; region and function totals match it.  
 - Until platform-specific code exists, the merge gives the same result as each platform. The first feature that adds such code decides how the local single-platform check treats code for other platforms.
+
+## 9.44 AD-043 — Observe Through `tracing`, a Metrics Port, and OTLP Push
+**Context:**  
+Principle XIII requires spans, structured logs, and metrics, and typed, contextual errors. Every later feature adds its own instrumentation to this baseline, so the API it uses must be settled first. The core must stay free of I/O and telemetry back ends, and operators should be able to use the monitoring tools they already run.
+
+**Decision:**  
+Code emits spans and events with the `tracing` facade. Metrics go through a `Metrics` port in `application`, with static dispatch and typed descriptors declared once in a catalogue. The `adapter-telemetry` crate builds the diagnostics subscriber (human-readable or JSON on standard error), implements the port with the OpenTelemetry SDK, and pushes metrics, and optionally spans, to a collector over OTLP/HTTP with protobuf bodies. Only binaries install the subscriber, once, before any work. Library crates define typed errors with `thiserror`; binaries render the cause chain and map errors to fixed exit statuses. `domain::Sensitive<T>` redacts secrets in every text form.
+
+**Rationale:**  
+- `tracing` is the ecosystem's common facade, so dependencies' spans and events join ours.  
+- A port keeps metrics testable with an in-memory fake and keeps the SDK out of the core, which the `telemetry-backend` banned category enforces.  
+- Pushing OTLP to a collector works with every major monitoring system without the server listening on another port.
+
+**Consequences:**  
+- `tracing` is allowed in `application` and adapters; `tracing-subscriber` and the OpenTelemetry crates are not reachable from `domain` or `application`.  
+- Export has no TLS yet; only loopback collectors are allowed unless remote export is explicitly enabled (TD-14).  
+- New metrics are added to the catalogue and to the table in `docs/observability.md`, which a test keeps in step.  
+- The `untyped-error` and `direct-print` source rules keep library code to typed errors and `tracing`.

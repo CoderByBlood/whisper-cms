@@ -28,17 +28,21 @@ pub enum Category {
     Git,
     /// A WebAssembly runtime.
     WasmRuntime,
+    /// A telemetry subscriber, SDK, or exporter: only adapters and binaries set up telemetry
+    /// output (FR-012 of feature 03).
+    TelemetryBackend,
 }
 
 impl Category {
     /// Every category.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::AsyncRuntime,
         Self::Io,
         Self::Framework,
         Self::StorageEngine,
         Self::Git,
         Self::WasmRuntime,
+        Self::TelemetryBackend,
     ];
 
     /// The category as written in `banned-core-crates.toml`.
@@ -51,6 +55,7 @@ impl Category {
             Self::StorageEngine => "storage-engine",
             Self::Git => "git",
             Self::WasmRuntime => "wasm-runtime",
+            Self::TelemetryBackend => "telemetry-backend",
         }
     }
 }

@@ -13,6 +13,10 @@ use crate::workspace::{ConfigFile, SourceFile, is_workflow, read_workspace};
 
 const CORE_CRATES: [&str; 2] = ["domain", "application"];
 const TARGET_IDENTS: [&str; 2] = ["unix", "windows"];
+/// Crates whose error types are untyped catch-alls (research R11 of feature 03).
+const UNTYPED_ERROR_CRATES: [&str; 3] = ["anyhow", "eyre", "color_eyre"];
+/// Macros that write to standard output or standard error directly.
+const PRINT_MACROS: [&str; 5] = ["print", "println", "eprint", "eprintln", "dbg"];
 
 /// A `cfg` predicate or coverage attribute found in a source file.
 enum Use {
@@ -24,6 +28,10 @@ enum Use {
     },
     /// A `coverage` or `no_coverage` attribute, directly or through `cfg_attr`.
     Coverage { line: usize },
+    /// An untyped catch-all error: a path into `anyhow`-like crates or `Box<dyn … Error …>`.
+    UntypedError { line: usize, what: String },
+    /// A macro that prints to standard output or standard error.
+    Print { line: usize, name: String },
 }
 
 #[derive(Default)]
@@ -62,7 +70,39 @@ impl<'ast> Visit<'ast> for Uses {
         visit::visit_attribute(self, attr);
     }
 
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        if let syn::UseTree::Path(path) = &item.tree {
+            self.untyped(path.ident.span().start().line, &path.ident.to_string());
+        }
+        visit::visit_item_use(self, item);
+    }
+
+    fn visit_path(&mut self, path: &'ast syn::Path) {
+        for first in path.segments.iter().take(1) {
+            self.untyped(first.ident.span().start().line, &first.ident.to_string());
+        }
+        visit::visit_path(self, path);
+    }
+
+    fn visit_type_path(&mut self, ty: &'ast syn::TypePath) {
+        if is_boxed_error(ty) {
+            self.0.push(Use::UntypedError {
+                line: ty.span().start().line,
+                what: "Box<dyn Error>".into(),
+            });
+        }
+        visit::visit_type_path(self, ty);
+    }
+
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        if let Some(last) = mac.path.segments.last()
+            && PRINT_MACROS.iter().any(|name| last.ident == name)
+        {
+            self.0.push(Use::Print {
+                line: last.ident.span().start().line,
+                name: last.ident.to_string(),
+            });
+        }
         if mac.path.is_ident("cfg") {
             self.0.push(Use::Cfg {
                 line: mac.path.span().start().line,
@@ -72,6 +112,36 @@ impl<'ast> Visit<'ast> for Uses {
         }
         visit::visit_macro(self, mac);
     }
+}
+
+impl Uses {
+    /// Records an untyped error when `ident`, the first segment of a path, names an
+    /// `anyhow`-like crate.
+    fn untyped(&mut self, line: usize, ident: &str) {
+        if UNTYPED_ERROR_CRATES.contains(&ident) {
+            self.0.push(Use::UntypedError {
+                line,
+                what: ident.to_owned(),
+            });
+        }
+    }
+}
+
+/// Whether `ty` is `Box<dyn …>` with a trait bound whose path ends in `Error`.
+fn is_boxed_error(ty: &syn::TypePath) -> bool {
+    ty.path.segments.last().is_some_and(|last| {
+        last.ident == "Box"
+            && matches!(&last.arguments, syn::PathArguments::AngleBracketed(args)
+                if args.args.iter().any(is_error_object))
+    })
+}
+
+/// Whether `arg` is a trait object with a bound whose path ends in `Error`.
+fn is_error_object(arg: &syn::GenericArgument) -> bool {
+    matches!(arg, syn::GenericArgument::Type(syn::Type::TraitObject(object))
+        if object.bounds.iter().any(|bound| matches!(bound,
+            syn::TypeParamBound::Trait(t)
+                if t.path.segments.last().is_some_and(|s| s.ident == "Error"))))
 }
 
 fn is_coverage(ident: &str) -> bool {
@@ -133,6 +203,7 @@ fn source_findings(source: &SourceFile) -> Vec<Finding> {
     let in_core = source
         .crate_name()
         .is_some_and(|name| CORE_CRATES.contains(&name));
+    let library = source.is_library_code();
     let at = |line: &usize| format!("{}:{line}", source.path);
     uses.0
         .iter()
@@ -143,6 +214,33 @@ fn source_findings(source: &SourceFile) -> Vec<Finding> {
                 "coverage may not be switched off (Principle XVII); cover the code with a \
                  contract test, or remove it",
             )],
+            Use::UntypedError { line, what } => library
+                .then(|| {
+                    Finding::new(
+                        "source-rules: untyped-error",
+                        at(line),
+                        format!(
+                            "`{what}` is an untyped catch-all error; library crates define typed \
+                             errors with `thiserror` (see docs/observability.md)"
+                        ),
+                    )
+                })
+                .into_iter()
+                .collect(),
+            Use::Print { line, name } => library
+                .then(|| {
+                    Finding::new(
+                        "source-rules: direct-print",
+                        at(line),
+                        format!(
+                            "`{name}!` prints directly; library code reports through `tracing` \
+                             and returned errors, and only binaries print (see \
+                             docs/observability.md)"
+                        ),
+                    )
+                })
+                .into_iter()
+                .collect(),
             Use::Cfg { line, form, idents } => {
                 let test = (in_src && idents.iter().any(|i| i == "test")).then(|| {
                     Finding::new(

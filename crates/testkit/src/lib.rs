@@ -1,7 +1,10 @@
-//! Shared test support for WhisperCMS: in-memory fakes of the application ports and the
-//! conformance suites every implementation of a port must pass (Principle XVI, AD-035).
+//! Shared test support for WhisperCMS: in-memory fakes of the application ports, the
+//! conformance suites every implementation of a port must pass (Principle XVI, AD-035), capture
+//! of the telemetry an operation emits, and a test OTLP collector.
 //!
 //! Other crates use this crate only as a dev-dependency, so it is never part of a shipped binary.
 
+pub mod collector;
 pub mod conformance;
 pub mod fakes;
+pub mod telemetry;

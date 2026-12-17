@@ -43,7 +43,17 @@ wildcards = "deny"
 # Path dependencies inside the workspace are not wildcards.
 allow-wildcard-paths = true
 highlight = "all"
-skip = []
+skip = [
+    # prost-derive 0.14 (build-time, used by opentelemetry-otlp and opentelemetry-proto) still uses
+    # syn 2, while the rest of the workspace uses syn 3. Remove when prost moves to syn 3
+    # (specs/003-observability-errors/research.md R9).
+    # Tokio's stack (mio, socket2, tokio), pulled in by the OTLP exporter in adapter-telemetry,
+    # uses windows-sys 0.61, while clap uses 0.101. Windows-only bindings with no shared state.
+    # Remove when mio and tokio move to a newer windows-sys.
+    { crate = "windows-sys@0.61", reason = "tokio and mio still depend on windows-sys 0.61; remove when they upgrade" },
+    { crate = "windows-link@0.2", reason = "windows-sys 0.61 depends on windows-link 0.2; remove with the windows-sys skip" },
+    { crate = "syn@2", reason = "prost-derive 0.14 still depends on syn 2; remove when it moves to syn 3" },
+]
 
 [sources]
 # crates.io only; any other registry or git source needs review.
