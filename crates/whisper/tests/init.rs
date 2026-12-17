@@ -43,7 +43,9 @@ fn head(repository: &Path) -> String {
 #[test]
 fn init_creates_a_valid_site_and_says_what_to_do_next() {
     let sandbox = Sandbox::new().unwrap();
-    let output = sandbox.run(&["init", "blog"], &[]).unwrap();
+    let output = sandbox
+        .run(&["init", "--admin", "ana", "blog"], &[])
+        .unwrap();
     let stdout = text(&output.stdout);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     let site = sandbox.work().join("blog");
@@ -52,10 +54,11 @@ fn init_creates_a_valid_site_and_says_what_to_do_next() {
     assert_eq!(
         stdout,
         format!(
-            "created site directory {site}\ncreated repository {repo} (branch main, no commits)\ncreated site configuration {repo_toml}\ncreated settings {settings}\n\nnext steps:\n  1. review {repo_toml}\n  2. make the first signed commit:\n       git -C {repo} add site.toml\n       git -C {repo} commit -S -m \"Create site\"\n  3. whisper validate\n",
+            "created site directory {site}\ncreated repository {repo} (branch main, no commits)\ncreated site configuration {repo_toml}\ncreated policy {policy} (administrator admin:ana)\ncreated settings {settings}\n\nnext steps:\n  1. review {repo_toml} and {policy}\n  2. make the first signed commit:\n       git -C {repo} add site.toml policy\n       git -C {repo} commit -S -m \"Create site\"\n  3. whisper validate\n",
             site = site.display(),
             repo = repository.display(),
             repo_toml = repository.join("site.toml").display(),
+            policy = repository.join("policy").display(),
             settings = settings.display(),
         )
     );
@@ -70,15 +73,71 @@ fn init_creates_a_valid_site_and_says_what_to_do_next() {
     assert!(site_toml.contains("time_zone = \"UTC\""));
     assert!(site_toml.contains("production = \"main\""));
 
+    let roles = fs::read_to_string(repository.join("policy/roles.toml")).unwrap();
+    assert!(roles.contains("[roles.administrator]"), "{roles}");
+    let identities = fs::read_to_string(repository.join("policy/identities.toml")).unwrap();
+    assert!(
+        identities.contains("[admins.ana]\nname = \"ana\"\nroles = [\"administrator\"]"),
+        "{identities}"
+    );
+
     let output = sandbox.run(&["validate"], &[]).unwrap();
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+}
+
+#[test]
+fn the_administrator_is_required_and_checked() {
+    let sandbox = Sandbox::new().unwrap();
+    let output = sandbox.run(&["init", "blog"], &[]).unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        text(&output.stderr).contains("--admin"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert!(!sandbox.work().join("blog").exists());
+    for args in [
+        vec!["init", "blog", "--admin", "Ana Lima"],
+        vec!["init", "blog", "--admin", "ana", "--admin-name", ""],
+    ] {
+        let output = sandbox.run(&args, &[]).unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        assert!(!sandbox.work().join("blog").exists(), "{args:?}");
+    }
+    let output = sandbox
+        .run(
+            &[
+                "init",
+                "blog",
+                "--admin",
+                "ana.lima",
+                "--admin-name",
+                "Ana \"A\" Lima",
+            ],
+            &[],
+        )
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
+    assert!(text(&output.stdout).contains("(administrator admin:ana.lima)"));
+    let identities = fs::read_to_string(
+        sandbox
+            .work()
+            .join("blog/repository/policy/identities.toml"),
+    )
+    .unwrap();
+    assert!(
+        identities.contains("[admins.\"ana.lima\"]\nname = 'Ana \"A\" Lima'"),
+        "{identities}"
+    );
 }
 
 #[test]
 fn an_existing_empty_directory_is_used() {
     let sandbox = Sandbox::new().unwrap();
     fs::create_dir(sandbox.work().join("blog")).unwrap();
-    let output = sandbox.run(&["init", "blog"], &[]).unwrap();
+    let output = sandbox
+        .run(&["init", "--admin", "ana", "blog"], &[])
+        .unwrap();
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     assert!(text(&output.stdout).starts_with("using empty site directory "));
 }
@@ -87,7 +146,10 @@ fn an_existing_empty_directory_is_used() {
 fn a_named_settings_file_is_used_and_named_in_the_next_steps() {
     let sandbox = Sandbox::new().unwrap();
     let output = sandbox
-        .run(&["init", "a", "--settings", "conf/a.toml"], &[])
+        .run(
+            &["init", "--admin", "ana", "a", "--settings", "conf/a.toml"],
+            &[],
+        )
         .unwrap();
     let file = sandbox.work().join("conf/a.toml");
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
@@ -99,7 +161,10 @@ fn a_named_settings_file_is_used_and_named_in_the_next_steps() {
     assert!(!sandbox.default_settings().unwrap().exists());
 
     let output = sandbox
-        .run(&["init", "b"], &[("WHISPER_SETTINGS", "b.toml")])
+        .run(
+            &["init", "--admin", "ana", "b"],
+            &[("WHISPER_SETTINGS", "b.toml")],
+        )
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     assert!(sandbox.work().join("b.toml").is_file());
@@ -112,6 +177,8 @@ fn options_set_the_starter_values() {
         .run(
             &[
                 "init",
+                "--admin",
+                "ana",
                 "blog",
                 "--title",
                 "Ann's notes",
@@ -146,7 +213,9 @@ fn invalid_option_values_are_usage_errors_that_create_nothing() {
         ("--repository", "http://example.com/r.git"),
     ] {
         let sandbox = Sandbox::new().unwrap();
-        let output = sandbox.run(&["init", "blog", option, value], &[]).unwrap();
+        let output = sandbox
+            .run(&["init", "--admin", "ana", "blog", option, value], &[])
+            .unwrap();
         let stderr = text(&output.stderr);
         assert_eq!(output.status.code(), Some(2), "{option}: {stderr}");
         assert!(
@@ -168,7 +237,9 @@ fn the_branch_is_main_whatever_the_git_configuration_says() {
         "[init]\n\tdefaultBranch = trunk\n",
     )
     .unwrap();
-    let output = sandbox.run(&["init", "blog"], &[]).unwrap();
+    let output = sandbox
+        .run(&["init", "--admin", "ana", "blog"], &[])
+        .unwrap();
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     assert_eq!(
         head(&sandbox.work().join("blog/repository")),
@@ -182,7 +253,9 @@ fn a_non_empty_directory_or_existing_settings_is_refused_and_nothing_changes() {
     fs::create_dir(sandbox.work().join("blog")).unwrap();
     fs::write(sandbox.work().join("blog/notes.txt"), "keep").unwrap();
     let before = tree(&sandbox.work());
-    let output = sandbox.run(&["init", "blog"], &[]).unwrap();
+    let output = sandbox
+        .run(&["init", "--admin", "ana", "blog"], &[])
+        .unwrap();
     assert_eq!(output.status.code(), Some(73));
     assert!(text(&output.stderr).contains("not empty"));
     assert_eq!(tree(&sandbox.work()), before);
@@ -190,7 +263,17 @@ fn a_non_empty_directory_or_existing_settings_is_refused_and_nothing_changes() {
     fs::write(sandbox.work().join("taken.toml"), "x").unwrap();
     let before = tree(&sandbox.work());
     let output = sandbox
-        .run(&["init", "other", "--settings", "taken.toml"], &[])
+        .run(
+            &[
+                "init",
+                "--admin",
+                "ana",
+                "other",
+                "--settings",
+                "taken.toml",
+            ],
+            &[],
+        )
         .unwrap();
     assert_eq!(output.status.code(), Some(73));
     assert!(text(&output.stderr).contains("already exists"));
@@ -200,7 +283,9 @@ fn a_non_empty_directory_or_existing_settings_is_refused_and_nothing_changes() {
 #[test]
 fn a_directory_whose_parent_is_missing_is_refused() {
     let sandbox = Sandbox::new().unwrap();
-    let output = sandbox.run(&["init", "missing/blog"], &[]).unwrap();
+    let output = sandbox
+        .run(&["init", "--admin", "ana", "missing/blog"], &[])
+        .unwrap();
     let stderr = text(&output.stderr);
     assert_eq!(output.status.code(), Some(73), "{stderr}");
     assert!(
@@ -224,7 +309,14 @@ fn a_settings_failure_removes_the_new_site() {
     if fs::write(locked.join("probe"), "x").is_err() {
         let output = sandbox
             .run(
-                &["init", "blog", "--settings", &arg(&locked.join("s.toml"))],
+                &[
+                    "init",
+                    "--admin",
+                    "ana",
+                    "blog",
+                    "--settings",
+                    &arg(&locked.join("s.toml")),
+                ],
                 &[],
             )
             .unwrap();
@@ -237,7 +329,9 @@ fn a_settings_failure_removes_the_new_site() {
 #[test]
 fn without_a_home_the_default_location_is_a_usage_error() {
     let sandbox = Sandbox::new().unwrap();
-    let output = sandbox.run_homeless(&["init", "blog"], &[]).unwrap();
+    let output = sandbox
+        .run_homeless(&["init", "--admin", "ana", "blog"], &[])
+        .unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert!(!sandbox.work().join("blog").exists());
 }

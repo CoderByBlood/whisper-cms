@@ -66,6 +66,12 @@ skip = [
     { crate = "rand_core@0.9", reason = "opentelemetry_sdk 0.33 uses rand 0.9; remove when it moves to rand 0.10" },
     { crate = "getrandom@0.3", reason = "follows rand_core 0.9 under opentelemetry_sdk; remove with that skip" },
     { crate = "r-efi@5", reason = "follows getrandom 0.3 (UEFI only); remove with that skip" },
+    # cedar-policy 4.16 (adapter-policy, specs/005-policy-engine/research.md R1): its parser
+    # generator lalrpop (build-time) uses petgraph with hashbrown 0.15, and its diagnostics crate
+    # miette uses unicode-width 0.1.
+    { crate = "hashbrown@0.15", reason = "petgraph 0.8, under lalrpop (cedar-policy-core's build), uses hashbrown 0.15; remove when it moves on" },
+    { crate = "foldhash@0.1", reason = "follows hashbrown 0.15; remove with that skip" },
+    { crate = "unicode-width@0.1", reason = "miette 7, used by cedar-policy for diagnostics, uses unicode-width 0.1; remove when miette moves to 0.2" },
 ]
 
 [sources]

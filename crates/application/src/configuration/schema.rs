@@ -1,5 +1,6 @@
 //! The schemas of the two configuration layers, as data (research R2, R12). The reference tables
-//! in docs/configuration.md list the same fields, which a test checks.
+//! in docs/configuration.md list the same fields, which a test checks. The policy file schemas
+//! (`crate::policy`) use the same types.
 
 /// The kind of value a setting takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10,6 +11,14 @@ pub enum FieldKind {
     String,
     /// A table whose values are all text.
     StringTable,
+    /// `true` or `false`.
+    Boolean,
+    /// An array of text values.
+    StringArray,
+    /// A table.
+    Table,
+    /// An array of tables.
+    TableArray,
 }
 
 impl FieldKind {
@@ -20,6 +29,10 @@ impl FieldKind {
             Self::Integer => "integer",
             Self::String => "string",
             Self::StringTable => "table of strings",
+            Self::Boolean => "boolean",
+            Self::StringArray => "array of strings",
+            Self::Table => "table",
+            Self::TableArray => "array of tables",
         }
     }
 
@@ -30,6 +43,10 @@ impl FieldKind {
             Self::Integer => "an integer",
             Self::String => "a string",
             Self::StringTable => "a table of strings",
+            Self::Boolean => "a boolean",
+            Self::StringArray => "an array of strings",
+            Self::Table => "a table",
+            Self::TableArray => "an array of tables",
         }
     }
 }

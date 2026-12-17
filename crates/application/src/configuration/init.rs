@@ -11,6 +11,7 @@ use super::{
     ConfigurationFiles, InitializeError, Prepared, RepositoryInitializer, WriteError,
     WriteErrorKind,
 };
+use crate::policy::{IDENTITIES_FILE, Identities, POLICY_DIRECTORY, ROLES_FILE, default_roles};
 
 /// What `whisper init` creates.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,6 +24,9 @@ pub struct NewSite {
     pub settings_path: PathBuf,
     /// Where the repository comes from, if not the new working copy itself.
     pub repository: Option<RepositorySource>,
+    /// The identities of the starter policy, such as [`Identities::starter`]; the roles are
+    /// [`default_roles`].
+    pub identities: Identities,
 }
 
 /// What `whisper init` created.
@@ -34,6 +38,8 @@ pub struct CreatedSite {
     pub repository: PathBuf,
     /// The starter site configuration file.
     pub site_configuration: PathBuf,
+    /// The policy directory, holding the starter roles and identities.
+    pub policy: PathBuf,
     /// The local instance settings file.
     pub settings: PathBuf,
     /// Whether the site directory was created, rather than found empty.
@@ -68,7 +74,8 @@ pub enum InitError {
 
 /// Creates the site `request` describes, in this order: check that no settings file exists;
 /// prepare the site directory; create `repository/` in it; create the repository; write
-/// `site.toml`; write the settings file. If a step fails, everything created so far is removed.
+/// `site.toml`; write `policy/roles.toml` with the default roles and `policy/identities.toml`;
+/// write the settings file. If a step fails, everything created so far is removed.
 ///
 /// # Errors
 ///
@@ -87,6 +94,7 @@ pub fn init(
     let prepared = files.prepare_directory(directory).map_err(prepare_error)?;
     let repository = request.directory.repository();
     let site_configuration = repository.join(SITE_CONFIGURATION_FILE);
+    let policy = repository.join(POLICY_DIRECTORY);
     let settings = InstanceSettings::new(request.directory.clone(), request.repository.clone());
     let created = files
         .create_directory(&repository)
@@ -103,6 +111,16 @@ pub fn init(
         })
         .and_then(|()| {
             files
+                .write_roles(&policy.join(ROLES_FILE), &default_roles())
+                .map_err(InitError::Write)
+        })
+        .and_then(|()| {
+            files
+                .write_identities(&policy.join(IDENTITIES_FILE), &request.identities)
+                .map_err(InitError::Write)
+        })
+        .and_then(|()| {
+            files
                 .write_settings(&request.settings_path, &settings)
                 .map_err(InitError::Write)
         });
@@ -111,6 +129,7 @@ pub fn init(
             site_directory: request.directory.clone(),
             repository,
             site_configuration,
+            policy,
             settings: request.settings_path.clone(),
             created_directory: prepared == Prepared::Created,
         }),

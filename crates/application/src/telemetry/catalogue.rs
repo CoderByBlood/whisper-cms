@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use super::{Histogram, Metric, Unit};
+use super::{Counter, Histogram, Metric, Unit};
 
 /// Wall time of one `whisper` command; `outcome` is `success` or the failure kind.
 pub const COMMAND_DURATION: Histogram = Histogram::new(
@@ -21,10 +21,28 @@ pub const CONFIGURATION_LOAD_DURATION: Histogram = Histogram::new(
     &["outcome"],
 );
 
+/// Time to load and validate the policy set; `outcome` is `valid` or `invalid`.
+pub const POLICY_LOAD_DURATION: Histogram = Histogram::new(
+    "whisper.policy.load.duration",
+    Unit::Seconds,
+    "Time to load and validate the policy set.",
+    &["outcome"],
+);
+
+/// Authorization decisions; `outcome` is `allow` or `deny`, `reason` why.
+pub const POLICY_DECISIONS: Counter = Counter::new(
+    "whisper.policy.decisions",
+    Unit::Count,
+    "Authorization decisions.",
+    &["outcome", "reason"],
+);
+
 /// Every metric. A metric not listed here is not exported.
 pub const CATALOGUE: &[Metric] = &[
     COMMAND_DURATION.metric(),
     CONFIGURATION_LOAD_DURATION.metric(),
+    POLICY_LOAD_DURATION.metric(),
+    POLICY_DECISIONS.metric(),
 ];
 
 /// Name endings that repeat the unit, which the unit field already gives.

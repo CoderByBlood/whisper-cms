@@ -40,6 +40,9 @@ strsim = "0.11"
 gix = { version = "0.91", default-features = false, features = ["sha1"] }
 proptest = "1"
 tempfile = "3"
+# Policy (specs/005-policy-engine/plan.md, Dependency Register).
+cedar-policy = { version = "4.16", default-features = false }
+miette = { version = "7", default-features = false }
 
 # Settings read by `cargo xtask` (specs/002-ci-pipeline/data-model.md).
 [workspace.metadata.xtask]

@@ -45,7 +45,7 @@ impl SchemaVersion {
 
 /// Checks the rules shared by free text: not empty, at most `max` characters, no control
 /// characters (other than line feeds when `line_feeds` is set), and no surrounding whitespace.
-fn text(value: String, max: usize, line_feeds: bool) -> Result<String, InvalidValue> {
+pub(crate) fn text(value: String, max: usize, line_feeds: bool) -> Result<String, InvalidValue> {
     let length = value.chars().count();
     let first_last = [value.chars().next(), value.chars().next_back()];
     if length == 0 {

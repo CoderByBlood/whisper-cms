@@ -127,7 +127,7 @@ repository) and `whisper validate`. *(X, XI)*
 
 ### 05. Identities, roles, and policy engine
 
-**Status:** Planned
+**Status:** Implemented — specs/005-policy-engine/
 
 Model system, admin, and extension identities, and implement the declarative policy engine that
 authorizes every privileged action. Policies are versioned in Git and attribute every action to an

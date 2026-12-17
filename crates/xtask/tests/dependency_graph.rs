@@ -207,7 +207,17 @@ fn the_shipped_banned_list_bans_every_telemetry_backend() -> Result<(), String> 
             "{name}"
         );
     }
-    assert_eq!(Category::ALL.len(), 7);
+    assert_eq!(Category::ALL.len(), 8);
+    Ok(())
+}
+
+#[test]
+fn the_shipped_banned_list_bans_the_policy_evaluator() -> Result<(), String> {
+    let banned = parse_banned_list(BANNED_CORE_CRATES).map_err(|f| format!("{f:?}"))?;
+    assert_eq!(
+        banned.category("cedar-policy"),
+        Some(Category::PolicyEngine)
+    );
     Ok(())
 }
 
@@ -229,6 +239,7 @@ fn every_category_parses_and_keeps_its_name() -> Result<(), String> {
         "git",
         "wasm-runtime",
         "telemetry-backend",
+        "policy-engine",
     ];
     let text = names.iter().fold(String::new(), |text, c| {
         text + &format!("[[crate]]\nname = \"crate-{c}\"\ncategory = \"{c}\"\n")

@@ -44,6 +44,30 @@ pub enum ProblemCode {
     CredentialInAddress,
     /// A repository address uses an unencrypted protocol.
     InsecureAddress,
+    /// A policy names an action that is not in the catalogue.
+    UnknownAction,
+    /// A policy names a role that is not defined.
+    UnknownRole,
+    /// A role is defined more than once.
+    DuplicateRole,
+    /// An identity is defined more than once.
+    DuplicateIdentity,
+    /// Roles include each other.
+    RoleCycle,
+    /// A role is given to a kind of identity that may never be allowed one of its actions.
+    ForbiddenGrant,
+    /// A site action is limited by an item condition.
+    ConditionOnSiteAction,
+    /// No enabled admin may change policy.
+    NoAdministrator,
+    /// A policy file's `kind` is not one this release reads.
+    UnsupportedKind,
+    /// The policy directory holds something that is not a policy file.
+    UnexpectedFile,
+    /// A Cedar file is not valid Cedar.
+    CedarSyntax,
+    /// A Cedar policy does not validate against the schema, or breaks a policy rule.
+    CedarInvalid,
 }
 
 impl ProblemCode {
@@ -67,6 +91,18 @@ impl ProblemCode {
             Self::DuplicateBranch => "duplicate-branch",
             Self::CredentialInAddress => "credential-in-address",
             Self::InsecureAddress => "insecure-address",
+            Self::UnknownAction => "unknown-action",
+            Self::UnknownRole => "unknown-role",
+            Self::DuplicateRole => "duplicate-role",
+            Self::DuplicateIdentity => "duplicate-identity",
+            Self::RoleCycle => "role-cycle",
+            Self::ForbiddenGrant => "forbidden-grant",
+            Self::ConditionOnSiteAction => "condition-on-site-action",
+            Self::NoAdministrator => "no-administrator",
+            Self::UnsupportedKind => "unsupported-kind",
+            Self::UnexpectedFile => "unexpected-file",
+            Self::CedarSyntax => "cedar-syntax",
+            Self::CedarInvalid => "cedar-invalid",
         }
     }
 }
@@ -224,6 +260,19 @@ impl Invalid {
             .map(|(_, problems)| problems.total())
             .sum()
     }
+
+    /// `<subject> is invalid (N problems in M files)`, such as `policy is invalid (1 problem in
+    /// 1 file)`. The error's own message uses the subject `configuration`.
+    #[must_use]
+    pub fn summary(&self, subject: &str) -> String {
+        let problems = self.total();
+        let files = self.files.len();
+        format!(
+            "{subject} is invalid ({problems} {} in {files} {})",
+            plural(problems, "problem", "problems"),
+            plural(files, "file", "files")
+        )
+    }
 }
 
 /// `configuration is invalid (N problems in M files)`.
@@ -231,14 +280,7 @@ struct Summary<'a>(&'a Invalid);
 
 impl fmt::Display for Summary<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let problems = self.0.total();
-        let files = self.0.files.len();
-        write!(
-            f,
-            "configuration is invalid ({problems} {} in {files} {})",
-            plural(problems, "problem", "problems"),
-            plural(files, "file", "files")
-        )
+        f.write_str(&self.0.summary("configuration"))
     }
 }
 

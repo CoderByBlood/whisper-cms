@@ -7,11 +7,11 @@
 
 mod document;
 mod init;
-mod load;
+pub(crate) mod load;
 mod ports;
 mod problem;
 mod schema;
-mod validate;
+pub(crate) mod validate;
 
 pub use document::{Key, Node, Position, SourceFile, Value};
 pub use init::{CreatedSite, InitError, NewSite, init, starter_title};

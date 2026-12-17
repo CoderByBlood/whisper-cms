@@ -21,7 +21,7 @@ const VALID_SITE: &str = "schema = 1\n\n[site]\ntitle = \"Example\"\nbase_addres
 /// A sandbox with a site at `work/site` made by `whisper init`, using the default settings.
 fn initialized() -> Result<(Sandbox, PathBuf), String> {
     let sandbox = Sandbox::new().map_err(|e| e.to_string())?;
-    let output = sandbox.run(&["init", "site"], &[])?;
+    let output = sandbox.run(&["init", "--admin", "ana", "site"], &[])?;
     if output.status.code() == Some(0) {
         // One component per `join`, so the path displays as whisper prints it on every platform.
         let site_toml = sandbox
@@ -50,12 +50,25 @@ fn a_valid_site_reports_the_files_checked_and_its_fingerprint() {
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     let settings = sandbox.default_settings().unwrap();
     let lines: Vec<&str> = stdout.lines().collect();
+    let policy = site_toml.parent().unwrap().join("policy");
     assert_eq!(lines[0], format!("checked {}", settings.display()));
     assert_eq!(lines[1], format!("checked {}", site_toml.display()));
-    assert_eq!(lines[2], "configuration is valid");
-    let fingerprint = lines[3].strip_prefix("fingerprint sha256:").unwrap();
+    assert_eq!(
+        lines[2],
+        format!("checked {}", policy.join("identities.toml").display())
+    );
+    assert_eq!(
+        lines[3],
+        format!("checked {}", policy.join("roles.toml").display())
+    );
+    assert_eq!(lines[4], "configuration is valid");
+    let fingerprint = lines[5].strip_prefix("fingerprint sha256:").unwrap();
     assert_eq!(fingerprint.len(), 64);
     assert!(fingerprint.chars().all(|c| c.is_ascii_hexdigit()));
+    let policy_fingerprint = lines[6].strip_prefix("policy fingerprint sha256:").unwrap();
+    assert_eq!(policy_fingerprint.len(), 64);
+    assert_ne!(policy_fingerprint, fingerprint);
+    assert_eq!(lines.len(), 7);
     assert_eq!(text(&output.stderr), "");
 }
 
@@ -250,8 +263,14 @@ fn the_json_report_has_the_documented_shape() {
             .unwrap()
             .starts_with("sha256:")
     );
-    assert_eq!(report["files"].as_array().unwrap().len(), 2);
+    assert_eq!(report["files"].as_array().unwrap().len(), 4);
     assert_eq!(report["files"][1]["problems"], serde_json::json!([]));
+    assert!(
+        report["policy_fingerprint"]
+            .as_str()
+            .unwrap()
+            .starts_with("sha256:")
+    );
 
     fs::write(&site_toml, VALID_SITE.replace("title", "titel")).unwrap();
     let output = sandbox.run(&["validate", "--format", "json"], &[]).unwrap();
@@ -260,6 +279,7 @@ fn the_json_report_has_the_documented_shape() {
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["valid"], false);
     assert_eq!(report["fingerprint"], serde_json::Value::Null);
+    assert_eq!(report["policy_fingerprint"], serde_json::Value::Null);
     let file = &report["files"][0];
     assert_eq!(file["path"], site_toml.display().to_string());
     assert_eq!(file["omitted"], 0);
@@ -292,8 +312,10 @@ fn site_checks_only_the_repository_and_refuses_instance_options() {
     let stdout = text(&output.stdout);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     assert!(stdout.starts_with(&format!(
-        "checked {}\nconfiguration is valid\n",
-        repository.join("site.toml").display()
+        "checked {}\nchecked {}\nchecked {}\nconfiguration is valid\n",
+        repository.join("site.toml").display(),
+        repository.join("policy").join("identities.toml").display(),
+        repository.join("policy").join("roles.toml").display(),
     )));
 
     for option in ["--settings", "--site-dir", "--repository"] {
@@ -324,6 +346,7 @@ fn options_and_variables_override_the_settings_file() {
     let fresh = Sandbox::new().unwrap();
     fs::create_dir_all(fresh.work().join("site/repository")).unwrap();
     fs::write(fresh.work().join("site/repository/site.toml"), VALID_SITE).unwrap();
+    starter_policy(&fresh.work().join("site/repository")).unwrap();
     let output = fresh
         .run(
             &["validate"],
@@ -396,11 +419,32 @@ fn the_help_lists_the_instance_options() {
 
 // Precedence (FR-011 to FR-016, SC-006).
 
-/// A repository at `work/<name>/repository` holding `site_toml`.
+/// Writes the starter policy of `admin:ana` into `repository`, as `whisper init` does.
+fn starter_policy(repository: &std::path::Path) -> Result<(), String> {
+    let identities = application::policy::Identities::starter(
+        domain::policy::IdentityName::new("ana").map_err(|e| e.to_string())?,
+        domain::policy::DisplayName::new("Ana").map_err(|e| e.to_string())?,
+    );
+    let policy = repository.join("policy");
+    fs::create_dir_all(&policy).map_err(|e| e.to_string())?;
+    fs::write(
+        policy.join("roles.toml"),
+        adapter_config::render_roles(&application::policy::default_roles()),
+    )
+    .map_err(|e| e.to_string())?;
+    fs::write(
+        policy.join("identities.toml"),
+        adapter_config::render_identities(&identities),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// A repository at `work/<name>/repository` holding `site_toml` and the starter policy.
 fn repository(sandbox: &Sandbox, name: &str, site_toml: &str) -> Result<PathBuf, String> {
     let directory = sandbox.work().join(name);
     fs::create_dir_all(directory.join("repository")).map_err(|e| e.to_string())?;
     fs::write(directory.join("repository/site.toml"), site_toml).map_err(|e| e.to_string())?;
+    starter_policy(&directory.join("repository"))?;
     Ok(directory)
 }
 
@@ -589,9 +633,18 @@ fn a_planted_credential_never_appears_in_any_output() {
             "--repository",
             &credential,
         ],
-        vec!["init", "a", "--repository", &credential],
-        vec!["init", "b", "--base-address", &credential],
-        vec!["init", "c", "--title", &credential, "--settings", "c.toml"],
+        vec!["init", "--admin", "ana", "a", "--repository", &credential],
+        vec!["init", "--admin", "ana", "b", "--base-address", &credential],
+        vec![
+            "init",
+            "--admin",
+            "ana",
+            "c",
+            "--title",
+            &credential,
+            "--settings",
+            "c.toml",
+        ],
     ];
     for args in runs {
         for env in [vec![], vec![("WHISPER_REPOSITORY", credential.as_str())]] {

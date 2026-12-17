@@ -1,4 +1,5 @@
-//! Contract tests of `init` and `starter_title` with both fakes (research R9; FR-020 to FR-024).
+//! Contract tests of `init` and `starter_title` with both fakes (research R9; FR-020 to FR-024;
+//! feature 05 FR-010, FR-011).
 
 mod support;
 
@@ -11,10 +12,12 @@ use application::configuration::{
     ConfigurationFiles, CreatedSite, InitError, Links, NewSite, Overrides, init, starter_title,
     validate_settings, validate_site,
 };
+use application::policy::{Identities, default_roles, validate_policy_files};
 use domain::configuration::{
     BaseAddress, BranchName, EnvironmentName, Environments, InvalidValue, SiteConfiguration,
     SiteDirectory, SiteTitle, TimeZoneName,
 };
+use domain::policy::{DisplayName, IdentityName, PolicySet};
 use testkit::fakes::{FakeConfigurationFiles, FakeRepositoryInitializer, Step};
 
 fn parent() -> &'static str {
@@ -42,6 +45,7 @@ fn request() -> Result<NewSite, InvalidValue> {
         ),
         settings_path: PathBuf::from(settings()),
         repository: None,
+        identities: Identities::starter(IdentityName::new("ana")?, DisplayName::new("Ana Lima")?),
     })
 }
 
@@ -50,7 +54,7 @@ fn files() -> FakeConfigurationFiles {
 }
 
 #[test]
-fn a_new_site_is_created_in_six_steps_in_order() {
+fn a_new_site_is_created_in_eight_steps_in_order() {
     let files = files();
     let repositories = FakeRepositoryInitializer::default();
     let created = init(&files, &repositories, &request().unwrap()).unwrap();
@@ -61,6 +65,7 @@ fn a_new_site_is_created_in_six_steps_in_order() {
             site_directory: request().unwrap().directory,
             repository: repository.clone(),
             site_configuration: repository.join("site.toml"),
+            policy: repository.join("policy"),
             settings: PathBuf::from(settings()),
             created_directory: true,
         }
@@ -74,6 +79,14 @@ fn a_new_site_is_created_in_six_steps_in_order() {
                 "write_site_configuration {}",
                 repository.join("site.toml").display()
             ),
+            format!(
+                "write_roles {}",
+                repository.join("policy/roles.toml").display()
+            ),
+            format!(
+                "write_identities {}",
+                repository.join("policy/identities.toml").display()
+            ),
             format!("write_settings {}", settings()),
         ]
     );
@@ -86,6 +99,24 @@ fn a_new_site_is_created_in_six_steps_in_order() {
     let settings = files.read(Path::new(settings()), Links::Allowed).unwrap();
     let settings = validate_settings(Some(&settings), &Overrides::default()).unwrap();
     assert_eq!(settings.site_directory(), &request().unwrap().directory);
+
+    let policy = repository.join("policy");
+    let read: Vec<_> = ["roles.toml", "identities.toml"]
+        .iter()
+        .map(|name| files.read(&policy.join(name), Links::Refused).unwrap())
+        .collect();
+    let identities = request().unwrap().identities;
+    let expected = PolicySet::new(
+        default_roles(),
+        identities.admins,
+        identities.systems,
+        identities.extensions,
+    )
+    .unwrap();
+    let set = validate_policy_files(&policy, &read).unwrap();
+    assert_eq!(set, expected);
+    let admins: Vec<_> = set.admins().map(|a| a.name().as_str().to_owned()).collect();
+    assert_eq!(admins, ["ana"], "the only admin");
 }
 
 #[test]
@@ -160,6 +191,8 @@ fn a_failure_at_any_step_removes_everything_created_before_it() {
             Step::PrepareDirectory,
             Step::CreateDirectory,
             Step::WriteSiteConfiguration,
+            Step::WriteRoles,
+            Step::WriteIdentities,
             Step::WriteSettings,
         ] {
             let mut files = files();

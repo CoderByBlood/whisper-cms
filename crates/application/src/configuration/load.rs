@@ -213,7 +213,7 @@ fn site_file(read: Result<SourceFile, ReadError>, path: &Path) -> Result<SourceF
 }
 
 /// The problems a [`ReadError`] stands for.
-fn read_problems(path: &Path, error: ReadError) -> Vec<Problem> {
+pub(crate) fn read_problems(path: &Path, error: ReadError) -> Vec<Problem> {
     let one = |code, message: String| vec![Problem::new(code, path, message)];
     match error {
         ReadError::NotFound => one(ProblemCode::NotFound, "the file does not exist".to_owned()),

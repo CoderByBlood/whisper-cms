@@ -116,3 +116,52 @@ pub fn settings_file() -> SourceFile {
 pub fn path(value: &str) -> &Path {
     Path::new(value)
 }
+
+/// The default roles with the starter identities of `admin:ana` ("Ana Lima"), a disabled
+/// `admin:old`, and `admin:bo` holding `author`.
+pub fn policy_set() -> Result<domain::policy::PolicySet, String> {
+    use application::policy::{Identities, default_roles};
+    use domain::policy::{AdminIdentity, DisplayName, IdentityName, PolicySet, RoleName};
+    let text = |e: domain::configuration::InvalidValue| e.to_string();
+    let mut identities = Identities::starter(
+        IdentityName::new("ana").map_err(text)?,
+        DisplayName::new("Ana Lima").map_err(text)?,
+    );
+    for (name, display, disabled) in [("old", "Old Timer", true), ("bo", "Bo Brown", false)] {
+        identities.admins.push(AdminIdentity::new(
+            IdentityName::new(name).map_err(text)?,
+            DisplayName::new(display).map_err(text)?,
+            [RoleName::new(if disabled { "administrator" } else { "author" }).map_err(text)?]
+                .into(),
+            disabled,
+        ));
+    }
+    PolicySet::new(
+        default_roles(),
+        identities.admins,
+        identities.systems,
+        identities.extensions,
+    )
+    .map_err(|e| format!("{e:?}"))
+}
+
+/// The policy directory of the repository the tests use.
+pub fn policy_directory() -> PathBuf {
+    PathBuf::from(abs("/site/repository/policy"))
+}
+
+/// A fake holding `set` as `policy/roles.toml` and `policy/identities.toml`.
+pub fn policy_files(set: &domain::policy::PolicySet) -> testkit::fakes::FakeConfigurationFiles {
+    let roles: Vec<_> = set.roles().cloned().collect();
+    let identities = application::policy::Identities::of(set);
+    testkit::fakes::FakeConfigurationFiles::default()
+        .with_directory(&policy_directory())
+        .with_file(
+            &policy_directory().join("roles.toml"),
+            testkit::fakes::roles_document(&roles),
+        )
+        .with_file(
+            &policy_directory().join("identities.toml"),
+            testkit::fakes::identities_document(&identities),
+        )
+}

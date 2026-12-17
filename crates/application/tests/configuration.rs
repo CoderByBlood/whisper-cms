@@ -62,6 +62,21 @@ fn problem_codes_have_their_kebab_names() {
         (ProblemCode::DuplicateBranch, "duplicate-branch"),
         (ProblemCode::CredentialInAddress, "credential-in-address"),
         (ProblemCode::InsecureAddress, "insecure-address"),
+        (ProblemCode::UnsupportedKind, "unsupported-kind"),
+        (ProblemCode::UnexpectedFile, "unexpected-file"),
+        (ProblemCode::UnknownAction, "unknown-action"),
+        (ProblemCode::UnknownRole, "unknown-role"),
+        (ProblemCode::DuplicateRole, "duplicate-role"),
+        (ProblemCode::DuplicateIdentity, "duplicate-identity"),
+        (ProblemCode::RoleCycle, "role-cycle"),
+        (ProblemCode::ForbiddenGrant, "forbidden-grant"),
+        (
+            ProblemCode::ConditionOnSiteAction,
+            "condition-on-site-action",
+        ),
+        (ProblemCode::NoAdministrator, "no-administrator"),
+        (ProblemCode::CedarSyntax, "cedar-syntax"),
+        (ProblemCode::CedarInvalid, "cedar-invalid"),
     ];
     for (code, name) in codes {
         assert_eq!(code.as_str(), name);
@@ -137,4 +152,73 @@ fn a_problem_carries_its_setting_expectation_and_help() {
     assert_eq!(problem.expected.as_deref(), Some("a string"));
     assert_eq!(problem.help.as_deref(), Some("fix it"));
     assert_eq!(problem.message, "message");
+}
+
+#[test]
+fn byte_offsets_become_positions() {
+    let text = "ab\ncé d\n";
+    let cases = [
+        (0, (1, 1)),
+        (1, (1, 2)),
+        (3, (2, 1)),
+        (4, (2, 2)),
+        // Inside `é`: the position of `é`.
+        (5, (2, 2)),
+        (6, (2, 3)),
+        (8, (2, 5)),
+        (9, (3, 1)),
+        (100, (3, 1)),
+    ];
+    for (offset, (line, column)) in cases {
+        assert_eq!(
+            Position::at(text, offset),
+            Position::new(line, column),
+            "{offset}"
+        );
+    }
+    assert_eq!(Position::at("", 0), Position::new(1, 1));
+}
+
+#[test]
+fn a_summary_names_its_subject_and_counts() {
+    let invalid = Invalid::new(vec![problem("/a", Some(1)), problem("/b", None)]);
+    assert_eq!(
+        invalid.summary("policy"),
+        "policy is invalid (2 problems in 2 files)"
+    );
+    let one = Invalid::new(vec![problem("/a", Some(1))]);
+    assert_eq!(
+        one.summary("configuration"),
+        "configuration is invalid (1 problem in 1 file)"
+    );
+}
+
+#[test]
+fn every_field_kind_has_a_name_and_an_article() {
+    use application::configuration::FieldKind;
+    let kinds = [
+        (FieldKind::Integer, "integer", "an integer"),
+        (FieldKind::String, "string", "a string"),
+        (
+            FieldKind::StringTable,
+            "table of strings",
+            "a table of strings",
+        ),
+        (FieldKind::Boolean, "boolean", "a boolean"),
+        (
+            FieldKind::StringArray,
+            "array of strings",
+            "an array of strings",
+        ),
+        (FieldKind::Table, "table", "a table"),
+        (
+            FieldKind::TableArray,
+            "array of tables",
+            "an array of tables",
+        ),
+    ];
+    for (kind, name, article) in kinds {
+        assert_eq!(kind.name(), name);
+        assert_eq!(kind.article(), article);
+    }
 }

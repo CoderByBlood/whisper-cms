@@ -12,8 +12,9 @@ Both are TOML, checked against the schemas below, and read once when a command s
 is invalid, the command stops before it does anything else and reports every problem it found
 (exit status 78).
 
-`whisper init <DIR>` creates both, and `whisper validate` checks them (`whisper validate --help`
-lists the options).
+`whisper init <DIR> --admin <NAME>` creates both, and `whisper validate` checks them
+(`whisper validate --help` lists the options). The site repository also holds the site's policy,
+in `policy/`, which is described in [policy](policy.md).
 
 ## Where the files are
 
@@ -158,3 +159,6 @@ share. At most 50 problems are listed per file, followed by a count of the rest.
 | `duplicate-branch` | Two environments name the same branch. |
 | `credential-in-address` | An address contains a user name or password. |
 | `insecure-address` | A repository address uses `http://` or `git://`. |
+
+The policy files in `policy/` are checked with the same rules, and have problem codes of their
+own: see [policy](policy.md#problems).

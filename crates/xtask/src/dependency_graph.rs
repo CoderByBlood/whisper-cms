@@ -31,11 +31,13 @@ pub enum Category {
     /// A telemetry subscriber, SDK, or exporter: only adapters and binaries set up telemetry
     /// output (FR-012 of feature 03).
     TelemetryBackend,
+    /// A policy evaluator: only `adapter-policy` evaluates policies (feature 05, AD-046).
+    PolicyEngine,
 }
 
 impl Category {
     /// Every category.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::AsyncRuntime,
         Self::Io,
         Self::Framework,
@@ -43,6 +45,7 @@ impl Category {
         Self::Git,
         Self::WasmRuntime,
         Self::TelemetryBackend,
+        Self::PolicyEngine,
     ];
 
     /// The category as written in `banned-core-crates.toml`.
@@ -56,6 +59,7 @@ impl Category {
             Self::Git => "git",
             Self::WasmRuntime => "wasm-runtime",
             Self::TelemetryBackend => "telemetry-backend",
+            Self::PolicyEngine => "policy-engine",
         }
     }
 }

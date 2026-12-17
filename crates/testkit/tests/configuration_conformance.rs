@@ -9,10 +9,12 @@ use application::configuration::{
     ConfigurationFiles, InitializeError, Links, Node, Prepared, ReadError, RepositoryInitializer,
     SourceFile, WriteError, WriteErrorKind,
 };
+use application::policy::{Identities, default_roles};
 use domain::configuration::{
     BaseAddress, BranchName, EnvironmentName, Environments, InstanceSettings, InvalidValue,
     RepositorySource, SiteConfiguration, SiteDescription, SiteDirectory, SiteTitle, TimeZoneName,
 };
+use domain::policy::{DisplayName, IdentityName, PolicySet, Role};
 use testkit::conformance::{configuration_files, repository_initializer};
 use testkit::fakes::{FakeConfigurationFiles, FakeRepositoryInitializer, Step};
 
@@ -63,6 +65,95 @@ fn fake() -> FakeConfigurationFiles {
     FakeConfigurationFiles::default().with_directory(&root())
 }
 
+/// The default roles with the starter identities of `admin:ana`.
+fn policy() -> Result<PolicySet, String> {
+    let mut identities = Identities::starter(
+        IdentityName::new("ana").map_err(|e| e.to_string())?,
+        DisplayName::new("Ana Lima").map_err(|e| e.to_string())?,
+    );
+    identities.extensions.insert(
+        domain::policy::ExtensionSelector::One(
+            domain::policy::ExtensionId::parse("acme/seo").map_err(|e| e.to_string())?,
+        ),
+        [domain::policy::RoleName::new("extension").map_err(|e| e.to_string())?].into(),
+    );
+    PolicySet::new(
+        default_roles(),
+        identities.admins,
+        identities.systems,
+        identities.extensions,
+    )
+    .map_err(|e| format!("{e:?}"))
+}
+
+/// A policy directory with two text files and a link, served by `files`.
+fn listed(files: FakeConfigurationFiles) -> (FakeConfigurationFiles, Vec<PathBuf>, PathBuf) {
+    let directory = root().join("policy");
+    let texts = vec![directory.join("b.cedar"), directory.join("a.toml")];
+    let link = directory.join("c.toml");
+    let files = texts
+        .iter()
+        .fold(files, |files, path| files.with_text(path, "text = 1\n"))
+        .with_text(&link, "linked = 1\n")
+        .with_link(&link);
+    (files, texts, link)
+}
+
+/// Runs the listing suite on `files`.
+fn check_listing(
+    files: &impl ConfigurationFiles,
+    texts: &[PathBuf],
+    link: &Path,
+) -> Result<(), String> {
+    let entries: Vec<(&Path, &str)> = texts.iter().map(|p| (p.as_path(), "text = 1\n")).collect();
+    configuration_files::check_listing(
+        files,
+        &root().join("policy"),
+        &entries,
+        Some(link),
+        &root().join("missing"),
+    )
+}
+
+#[test]
+fn the_fake_files_list_and_write_policy() {
+    let (files, texts, link) = listed(fake());
+    assert_eq!(check_listing(&files, &texts, &link), Ok(()));
+    assert!(
+        configuration_files::check_listing(
+            &files,
+            &root().join("policy"),
+            &[],
+            None,
+            &root().join("missing")
+        )
+        .is_err()
+    );
+    assert_eq!(
+        configuration_files::check_policy_writes(&fake(), &root(), &policy().unwrap()),
+        Ok(())
+    );
+}
+
+#[test]
+fn the_fake_refuses_to_list_or_read_the_wrong_kind_of_entry() {
+    let (files, texts, _) = listed(fake());
+    let text = texts.first().unwrap();
+    assert!(matches!(
+        files.list(text),
+        Err(ReadError::Unreadable { .. })
+    ));
+    assert!(matches!(
+        files.read_text(&root().join("policy"), Links::Allowed),
+        Err(ReadError::Unreadable { .. })
+    ));
+    let erroring = fake().with_read_error(&root().join("e.toml"), ReadError::ByteOrderMark);
+    assert_eq!(
+        erroring.read_text(&root().join("e.toml"), Links::Allowed),
+        Err(ReadError::ByteOrderMark)
+    );
+}
+
 #[test]
 fn the_fake_files_pass() {
     for repository in [
@@ -111,7 +202,11 @@ fn fail_on_makes_one_step_fail_once() {
         (Step::CreateDirectory, 1),
         (Step::WriteSiteConfiguration, 2),
         (Step::WriteSettings, 3),
+        (Step::WriteRoles, 4),
+        (Step::WriteIdentities, 5),
     ];
+    let roles: Vec<Role> = policy().unwrap().roles().cloned().collect();
+    let identities = Identities::of(&policy().unwrap());
     for (step, failing) in cases {
         let files = fake().fail_on(step);
         let results = [
@@ -120,6 +215,8 @@ fn fail_on_makes_one_step_fail_once() {
             files
                 .write_site_configuration(&site_dir.join("repository/site.toml"), &site().unwrap()),
             files.write_settings(&root().join("instance.toml"), &settings(None).unwrap()),
+            files.write_roles(&root().join("other/policy/roles.toml"), &roles),
+            files.write_identities(&root().join("other/policy/identities.toml"), &identities),
         ];
         for (index, result) in results.iter().enumerate() {
             if index == failing {
@@ -142,6 +239,10 @@ fn fail_on_makes_one_step_fail_once() {
                 .write_site_configuration(&site_dir.join("repository/site.toml"), &site().unwrap()),
             Step::WriteSettings => {
                 files.write_settings(&root().join("instance.toml"), &settings(None).unwrap())
+            }
+            Step::WriteRoles => files.write_roles(&root().join("other/policy/roles.toml"), &roles),
+            Step::WriteIdentities => {
+                files.write_identities(&root().join("other/policy/identities.toml"), &identities)
             }
         };
         assert_eq!(again, Ok(()), "{step:?} fails only once");
@@ -220,6 +321,11 @@ enum FilesRule {
     ReplaceFiles,
     ForgetValues,
     KeepRemovedFiles,
+    ListUnsorted,
+    FindMissing,
+    ChangeTexts,
+    FollowLinks,
+    NeedParents,
 }
 
 impl ConfigurationFiles for Broken {
@@ -232,6 +338,25 @@ impl ConfigurationFiles for Broken {
             })
         } else {
             Ok(file)
+        }
+    }
+
+    fn read_text(&self, path: &Path, links: Links) -> Result<String, ReadError> {
+        match self.rule {
+            FilesRule::ChangeTexts => self.inner.read_text(path, links).map(|_| String::new()),
+            FilesRule::FollowLinks => self.inner.read_text(path, Links::Allowed),
+            _ => self.inner.read_text(path, links),
+        }
+    }
+
+    fn list(&self, directory: &Path) -> Result<Vec<PathBuf>, ReadError> {
+        match self.rule {
+            FilesRule::ListUnsorted => self.inner.list(directory).map(|mut all| {
+                all.reverse();
+                all
+            }),
+            FilesRule::FindMissing => Ok(self.inner.list(directory).unwrap_or_default()),
+            _ => self.inner.list(directory),
         }
     }
 
@@ -260,6 +385,30 @@ impl ConfigurationFiles for Broken {
 
     fn write_settings(&self, path: &Path, settings: &InstanceSettings) -> Result<(), WriteError> {
         self.inner.write_settings(path, settings)
+    }
+
+    fn write_roles(&self, path: &Path, roles: &[Role]) -> Result<(), WriteError> {
+        if self.rule == FilesRule::NeedParents
+            && !path
+                .parent()
+                .is_some_and(|parent| self.inner.exists(parent))
+        {
+            return Err(WriteError {
+                path: path.to_path_buf(),
+                kind: WriteErrorKind::NotADirectory,
+            });
+        }
+        if self.rule == FilesRule::ReplaceFiles {
+            let _ = self.inner.remove_file(path);
+        }
+        self.inner.write_roles(path, roles)
+    }
+
+    fn write_identities(&self, path: &Path, identities: &Identities) -> Result<(), WriteError> {
+        if self.rule == FilesRule::ReplaceFiles {
+            let _ = self.inner.remove_file(path);
+        }
+        self.inner.write_identities(path, identities)
     }
 
     fn remove_file(&self, path: &Path) -> Result<(), WriteError> {
@@ -299,6 +448,60 @@ fn the_files_suite_rejects_each_broken_rule() {
         );
         let error = result.expect_err("the suite must reject a broken rule");
         assert!(error.contains("ConfigurationFiles"), "{rule:?}: {error}");
+        assert!(error.contains(message), "{rule:?}: {error}");
+    }
+}
+
+#[test]
+fn the_listing_and_policy_suites_reject_each_broken_rule() {
+    let listing = [
+        (FilesRule::ListUnsorted, "exactly its entries, in order"),
+        (FilesRule::FindMissing, "must fail with NotFound"),
+        (
+            FilesRule::ChangeTexts,
+            "a text file must read back as its text",
+        ),
+        (
+            FilesRule::FollowLinks,
+            "reading a link as text must fail with IsLink",
+        ),
+    ];
+    for (rule, message) in listing {
+        let (inner, texts, link) = listed(fake());
+        let broken = Broken {
+            inner,
+            rule,
+            other: testkit::fakes::site_document(&site().unwrap()),
+        };
+        let error = check_listing(&broken, &texts, &link).expect_err("must reject");
+        assert!(error.contains(message), "{rule:?}: {error}");
+    }
+    let writes = [
+        (
+            FilesRule::NeedParents,
+            "must create a missing parent directory",
+        ),
+        (
+            FilesRule::ForgetValues,
+            "must read back to the same policy set",
+        ),
+        (
+            FilesRule::ReplaceFiles,
+            "writing over a roles file must fail",
+        ),
+        (
+            FilesRule::ReplaceFiles,
+            "writing over an identities file must fail",
+        ),
+    ];
+    for (rule, message) in writes {
+        let broken = Broken {
+            inner: fake(),
+            rule,
+            other: testkit::fakes::site_document(&site().unwrap()),
+        };
+        let error = configuration_files::check_policy_writes(&broken, &root(), &policy().unwrap())
+            .expect_err("must reject");
         assert!(error.contains(message), "{rule:?}: {error}");
     }
 }

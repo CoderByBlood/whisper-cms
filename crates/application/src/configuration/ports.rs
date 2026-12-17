@@ -4,8 +4,10 @@
 use std::path::{Path, PathBuf};
 
 use domain::configuration::{InstanceSettings, SiteConfiguration};
+use domain::policy::Role;
 
 use super::{Position, SourceFile};
+use crate::policy::Identities;
 
 /// Whether a file may be reached through a link.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +95,22 @@ pub trait ConfigurationFiles {
     /// A [`ReadError`] naming why the file cannot be used.
     fn read(&self, path: &Path, links: Links) -> Result<SourceFile, ReadError>;
 
+    /// Reads the file at `path` as text, under the rules of [`ConfigurationFiles::read`]: size,
+    /// UTF-8 without a byte-order mark, and links.
+    ///
+    /// # Errors
+    ///
+    /// A [`ReadError`] other than [`ReadError::Syntax`].
+    fn read_text(&self, path: &Path, links: Links) -> Result<String, ReadError>;
+
+    /// The paths of the entries of the directory `directory`, in byte order of their names. It
+    /// does not look inside them.
+    ///
+    /// # Errors
+    ///
+    /// [`ReadError::NotFound`] when nothing is there, or [`ReadError::Unreadable`].
+    fn list(&self, directory: &Path) -> Result<Vec<PathBuf>, ReadError>;
+
     /// Whether anything exists at `path`.
     fn exists(&self, path: &Path) -> bool;
 
@@ -132,6 +150,22 @@ pub trait ConfigurationFiles {
     ///
     /// As [`ConfigurationFiles::write_site_configuration`].
     fn write_settings(&self, path: &Path, settings: &InstanceSettings) -> Result<(), WriteError>;
+
+    /// Writes `roles` as a new policy file of `kind = "roles"` at `path`, with a comment
+    /// explaining each role, creating a missing parent directory.
+    ///
+    /// # Errors
+    ///
+    /// As [`ConfigurationFiles::write_site_configuration`].
+    fn write_roles(&self, path: &Path, roles: &[Role]) -> Result<(), WriteError>;
+
+    /// Writes `identities` as a new policy file of `kind = "identities"` at `path`, creating a
+    /// missing parent directory.
+    ///
+    /// # Errors
+    ///
+    /// As [`ConfigurationFiles::write_site_configuration`].
+    fn write_identities(&self, path: &Path, identities: &Identities) -> Result<(), WriteError>;
 
     /// Removes the file at `path`.
     ///
