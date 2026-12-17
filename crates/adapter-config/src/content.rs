@@ -72,8 +72,14 @@ fn listing(folder: &Path) -> io::Result<Vec<(std::ffi::OsString, Kind)>> {
                 let kind = match entry.file_type() {
                     Ok(t) if t.is_symlink() => Kind::Entry(EntryKind::Link),
                     Ok(t) if t.is_dir() => Kind::Folder,
+                    #[cfg(not(windows))]
                     Ok(t) if t.is_file() => Kind::Entry(EntryKind::File),
+                    #[cfg(not(windows))]
                     _ => Kind::Entry(EntryKind::Other),
+                    // Windows reports every entry that is not a link as a file or a folder, and
+                    // keeps the kind from the listing, so nothing else can be found there.
+                    #[cfg(windows)]
+                    _ => Kind::Entry(EntryKind::File),
                 };
                 (entry.file_name(), kind)
             })

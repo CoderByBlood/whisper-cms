@@ -135,6 +135,34 @@ fn an_unreadable_folder_is_listed_and_not_entered() {
     assert_eq!(listed[1], entry("pages/open.md", EntryKind::File));
 }
 
+#[cfg(windows)]
+#[test]
+fn an_unreadable_folder_is_listed_and_not_entered() {
+    let site = tempfile::tempdir().unwrap();
+    let root = site.path().join("content");
+    write(&root, "pages/locked/inside.md", b"x");
+    write(&root, "pages/open.md", b"x");
+    let locked = root.join("pages/locked");
+    // Everyone (S-1-1-0) may not list the folder; a deny entry applies to administrators too.
+    let icacls = |args: &[&str]| {
+        std::process::Command::new("icacls")
+            .arg(&locked)
+            .args(args)
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    if !icacls(&["/deny", "*S-1-1-0:(RD)"]) {
+        return;
+    }
+    let listed = ContentDirectory.entries(&root);
+    assert!(icacls(&["/remove:d", "*S-1-1-0"]));
+    let listed = listed.unwrap();
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    assert_eq!(listed[0].path, PathBuf::from("pages/locked"));
+    assert!(matches!(listed[0].kind, EntryKind::Unreadable(_)));
+    assert_eq!(listed[1], entry("pages/open.md", EntryKind::File));
+}
+
 #[cfg(unix)]
 #[test]
 fn a_pipe_is_something_else() {
@@ -152,14 +180,31 @@ fn a_pipe_is_something_else() {
     }
 }
 
-#[cfg(unix)]
+/// `café.md` with the `é` written so that the name is not valid Unicode on this platform.
+fn not_unicode() -> std::ffi::OsString {
+    #[cfg(unix)]
+    let name = {
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::OsStr::from_bytes(b"caf\xE9.md").to_owned()
+    };
+    #[cfg(windows)]
+    let name = {
+        use std::os::windows::ffi::OsStringExt;
+        let mut wide: Vec<u16> = "caf".encode_utf16().collect();
+        wide.push(0xD800);
+        wide.extend(".md".encode_utf16());
+        std::ffi::OsString::from_wide(&wide)
+    };
+    name
+}
+
 #[test]
 fn a_name_that_is_not_unicode_is_refused_by_the_content_check() {
     use application::content::check_content;
     use domain::configuration::TimeZoneName;
-    use std::os::unix::ffi::OsStrExt;
     use testkit::fakes::{FakeContentFiles, FakeFrontMatter, FakeMetrics};
-    let name = std::ffi::OsStr::from_bytes(b"caf\xE9.md");
+    let name = not_unicode();
+    assert!(name.to_str().is_none());
     let files =
         FakeContentFiles::default().with_file(&Path::new("/site/content/posts").join(name), "x");
     let checked = check_content(
