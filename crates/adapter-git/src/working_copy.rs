@@ -102,26 +102,29 @@ fn watched(name: &str, under: &[RepositoryPath]) -> bool {
 }
 
 /// The files on disk at or below the repository path `name`, as repository paths. Links count as
-/// files and are never followed; a path whose kind cannot be read counts as absent.
+/// files and are never followed; a path whose kind cannot be read counts as absent, and a folder
+/// that cannot be listed is an error.
 fn on_disk_below(clone: &GixRepository, name: &str) -> Result<Vec<String>, GitError> {
-    let mut found = Vec::new();
-    let mut next = vec![name.to_owned()];
-    while let Some(name) = next.pop() {
-        let disk = on_disk(clone, &BString::from(name.as_str()));
-        match fs::symlink_metadata(&disk) {
-            Ok(metadata) if metadata.is_dir() => {
-                let listed = fs::read_dir(&disk).map_err(io_error(&disk))?;
-                // `name` is a repository path, never empty, so each child is below it.
-                next.extend(listed.flatten().map(|entry| {
-                    let child = entry.file_name().to_string_lossy().into_owned();
-                    format!("{name}/{child}")
-                }));
-            }
-            Ok(_) => found.push(name),
-            Err(_) => {}
+    let disk = on_disk(clone, &BString::from(name));
+    match fs::symlink_metadata(&disk) {
+        Ok(metadata) if metadata.is_dir() => {
+            fs::read_dir(&disk)
+                .map_err(io_error(&disk))
+                .and_then(|listed| {
+                    // `name` is a repository path, never empty, so each child is below it.
+                    listed
+                        .flatten()
+                        .map(|entry| {
+                            let child = format!("{name}/{}", entry.file_name().to_string_lossy());
+                            on_disk_below(clone, &child)
+                        })
+                        .collect::<Result<Vec<_>, _>>()
+                        .map(|below| below.into_iter().flatten().collect())
+                })
         }
+        Ok(_) => Ok(vec![name.to_owned()]),
+        Err(_) => Ok(Vec::new()),
     }
-    Ok(found)
 }
 
 /// The uncommitted changes under `under` (specs/010-content-index research R5).
@@ -132,28 +135,31 @@ pub fn uncommitted(
     let index = clone.repository.index_or_empty().map_err(damaged)?;
     let tracked = entries(&index);
     let (changed, missing) = differences(clone, &tracked);
-    let mut found: Vec<String> = Vec::new();
-    for path in under {
-        found.extend(on_disk_below(clone, path.as_str())?);
-    }
-    let added = found
-        .into_iter()
-        .filter(|name| !tracked.contains_key(&BString::from(name.as_str())))
-        .map(|path| UncommittedChange::Added { path });
-    let mut all: Vec<UncommittedChange> = changed
-        .into_iter()
-        .map(|path| UncommittedChange::Changed { path })
-        .chain(
-            missing
+    under
+        .iter()
+        .map(|path| on_disk_below(clone, path.as_str()))
+        .collect::<Result<Vec<_>, _>>()
+        .map(|found| {
+            let added = found
                 .into_iter()
-                .map(|path| UncommittedChange::Missing { path }),
-        )
-        .chain(added)
-        .filter(|change| watched(change.path(), under))
-        .collect();
-    all.sort();
-    all.dedup();
-    Ok(all)
+                .flatten()
+                .filter(|name| !tracked.contains_key(&BString::from(name.as_str())))
+                .map(|path| UncommittedChange::Added { path });
+            let mut all: Vec<UncommittedChange> = changed
+                .into_iter()
+                .map(|path| UncommittedChange::Changed { path })
+                .chain(
+                    missing
+                        .into_iter()
+                        .map(|path| UncommittedChange::Missing { path }),
+                )
+                .chain(added)
+                .filter(|change| watched(change.path(), under))
+                .collect();
+            all.sort();
+            all.dedup();
+            all
+        })
 }
 
 /// The working copy's problems: changed and missing tracked files, and an interrupted update
