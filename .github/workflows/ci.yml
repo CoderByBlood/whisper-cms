@@ -39,6 +39,29 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Windows builds faster on a Dev Drive (ReFS, with antivirus scanning deferred). It is mounted
+      # at the workspace's `target` folder, so paths and the build cache are unchanged; if a runner
+      # image cannot make one, the build runs on the normal disk instead.
+      - name: Put the build folder on a Dev Drive (Windows)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $target = Join-Path $env:GITHUB_WORKSPACE 'target'
+          New-Item -ItemType Directory -Force -Path $target | Out-Null
+          $partition = New-VHD -Path 'C:\target.vhdx' -SizeBytes 60GB -Dynamic |
+            Mount-VHD -Passthru |
+            Initialize-Disk -PartitionStyle GPT -Passthru |
+            New-Partition -UseMaximumSize
+          try {
+            $partition | Format-Volume -DevDrive -Confirm:$false -Force | Out-Null
+          } catch {
+            Write-Output "::warning::no Dev Drive ($_); using a ReFS volume"
+            $partition | Format-Volume -FileSystem ReFS -Confirm:$false -Force | Out-Null
+          }
+          $partition | Add-PartitionAccessPath -AccessPath $target
+          Get-Volume -Partition $partition | Format-List FileSystem, DriveType, Size
       - name: Install the pinned toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

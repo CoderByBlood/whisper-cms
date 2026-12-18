@@ -7,9 +7,10 @@
     reason = "a test helper: a failure fails the test"
 )]
 
-#[path = "support/signed.rs"]
+#[path = "it/support/signed.rs"]
 #[expect(dead_code, reason = "this test uses only part of the signed site")]
 mod signed;
+#[path = "it/support/mod.rs"]
 mod support;
 
 use application::repository::{

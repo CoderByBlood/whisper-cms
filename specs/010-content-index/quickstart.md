@@ -23,20 +23,20 @@ site created and pulled as in `docs/usage.md`.
 
 ## 3. Queries (US2)
 
-Run `cargo test -p application --test index_queries` and
-`cargo test -p adapter-index --test conformance`: every FR-007 query is checked against the fake
+Run `cargo test -p application --test it index_queries::` and
+`cargo test -p adapter-index --test it conformance::`: every FR-007 query is checked against the fake
 and against `redb`.
 
 ## 4. Equivalence and interruption (US3, merge gate)
 
-Run `cargo test -p whisper --test index_equivalence`.
+Run `cargo test -p whisper --test it index_equivalence::`.
 **Expect**: every starting state (none, older commit, other schema, damaged file, deleted folder,
 other insertion orders) gives a snapshot equal to the fresh build. The interruption test kills a
 rebuild at several points; each time the index equals the old or the new build.
 
 ## 5. Performance (SC-001, SC-002)
 
-Run `cargo test --release -p whisper --test index_timing`.
+Run `cargo test --release -p whisper --test it index_timing::`.
 **Expect**: 10,000 posts of 10 KB rebuilt in under 60 s; lookups under 10 ms each.
 
 ## 6. Whole gate

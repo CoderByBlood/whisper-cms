@@ -1,0 +1,28 @@
+//! The integration tests of `whisper`, built as one test binary so that it is compiled
+//! and linked once (each `tests/*.rs` file would otherwise be its own binary).
+
+// Shared by the test modules below.
+#[path = "support/process.rs"]
+mod process;
+#[path = "support/site.rs"]
+mod site;
+#[path = "support/site_repository.rs"]
+mod site_repository;
+
+mod cli;
+mod content_timing;
+mod diagnostics;
+mod export;
+mod index_equivalence;
+mod index_interrupt;
+mod index_timing;
+mod init;
+mod integrity;
+mod policy;
+mod pull;
+mod pull_signers;
+mod rebuild_index;
+mod secret;
+mod signers_timing;
+mod validate;
+mod validate_content;

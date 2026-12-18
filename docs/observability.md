@@ -142,8 +142,8 @@ for durations and sizes), or a `Gauge` (a current value).
 
 ## Instrumenting a use case
 
-The sample below is the test `crates/testkit/tests/telemetry.rs`; run it with
-`cargo test -p testkit --test telemetry`.
+The sample below is the test `crates/testkit/tests/it/telemetry.rs`; run it with
+`cargo test -p testkit --test it telemetry::`.
 
 ```rust
 fn publish(page: &str, metrics: &impl Metrics) -> usize {

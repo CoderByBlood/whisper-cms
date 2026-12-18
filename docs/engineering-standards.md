@@ -78,6 +78,18 @@ stay out of extensions' reach (feature 06, FR-016).
   contract. Each adapter's `tests/` directory calls the suite for the ports it implements.
 - `crates/testkit/tests/` runs every suite against its fake, which also gives `testkit` its own
   coverage.
+- Each crate's integration tests are one test binary, `tests/it/main.rs`, with one module per
+  former test file and the shared helpers in `tests/it/support/` declared once in `main.rs`. Every
+  `tests/*.rs` file would otherwise be a binary of its own, compiled and linked against every
+  dependency, which is most of the time CI spends on Windows. Fixture folders stay in
+  `tests/fixtures/`. The exception is a test that captures telemetry with
+  `testkit::telemetry::capture`: it stays a binary of its own (`tests/<name>.rs`), because tracing
+  caches per process whether a call site is wanted, and tests running at the same time without a
+  subscriber would race with the capture. Run one module's tests with `cargo test -p <crate> --test it <module>::`.
+- Build settings for speed: the `dev` profile, which tests use, keeps only line tables for debug
+  information (file and line in panics, no full debug info to link); Windows links with
+  `rust-lld` (`.cargo/config.toml`); and the Windows CI job builds on a Dev Drive mounted at
+  `target/`, falling back to the normal disk when the runner cannot make one.
 
 ## Lints (AD-036)
 

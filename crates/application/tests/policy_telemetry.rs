@@ -2,6 +2,7 @@
 //! tracing caches whether a call site is wanted, and tests running at the same time without a
 //! subscriber would otherwise race with the capture (docs/observability.md).
 
+#[path = "it/support/mod.rs"]
 mod support;
 
 use std::path::Path;
