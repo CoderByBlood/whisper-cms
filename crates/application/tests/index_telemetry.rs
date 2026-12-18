@@ -404,8 +404,11 @@ fn a_type_listing_runs_in_its_span_with_its_outcome_and_no_names() {
     assert_eq!(field("outcome"), Some("listed"));
     assert_eq!(field("types"), Some("4"));
     let texts = format!("{:?}{:?}", captured.spans, captured.events);
-    for secret in ["recipes", "Recipes", "docs", "servings", "cuisine", "thai"] {
-        assert!(!texts.contains(secret), "{secret} in {texts}");
+    for name in ["recipes", "Recipes", "docs", "servings", "cuisine", "thai"] {
+        assert!(
+            !texts.contains(name),
+            "a type, field, or value was recorded"
+        );
     }
     // A refused listing records why, and no count.
     let (refused, captured) = list(&domain::content::ContentTypes::default());
