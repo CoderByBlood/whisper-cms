@@ -538,8 +538,9 @@ fn a_resolution_records_its_outcome_and_target_and_never_the_address() {
             .unwrap()
             .clone();
         let texts = format!("{:?}{:?}", captured.spans, captured.events);
-        for secret in ["hello", "Hello", "about", "2026", "example"] {
-            assert!(!texts.contains(secret), "{secret} in {texts}");
+        // No part of the address reaches the telemetry.
+        for part in ["hello", "Hello", "about", "2026", "example"] {
+            assert!(!texts.contains(part), "`{part}` was recorded");
         }
         (
             span.fields.get("outcome").cloned(),

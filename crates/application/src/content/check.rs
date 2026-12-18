@@ -69,12 +69,15 @@ fn page_paths(items: &[ContentItem], others: &[ContentId]) -> Vec<String> {
 fn item_places<'a>(read: &'a [Read], repository: &Path) -> BTreeMap<ContentId, ItemPlace<'a>> {
     read.iter()
         .map(|read| {
+            // Written with `/` on every platform, as other messages name files.
             let shown = read
                 .file
                 .strip_prefix(repository)
                 .unwrap_or(&read.file)
-                .display()
-                .to_string();
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
             let place = ItemPlace {
                 entry: read.entry,
                 file: &read.file,
