@@ -29,6 +29,8 @@ fn build(schema_version: u32) -> IndexBuild {
         posts: 0,
         pages: 0,
         taxonomies: domain::content::Taxonomies::default(),
+        types: domain::content::ContentTypes::default(),
+        custom: std::collections::BTreeMap::new(),
     }
 }
 
@@ -100,8 +102,9 @@ fn a_damaged_file_or_one_of_another_format_is_reported_and_replaced() {
 
 #[test]
 fn an_index_of_another_schema_is_stale_until_rebuilt() {
-    // Version 1, without visibility (feature 10), and a later one.
-    for other in [1, INDEX_SCHEMA_VERSION + 1] {
+    // Version 1, without visibility (feature 10); version 3, without custom kinds (feature 12);
+    // and a later one.
+    for other in [1, 3, INDEX_SCHEMA_VERSION + 1] {
         let scratch = tempfile::tempdir().unwrap();
         let index = RedbIndex::new(scratch.path().to_path_buf());
         built(&index, &build(other)).unwrap();

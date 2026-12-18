@@ -1,20 +1,24 @@
 //! The content index's ports and the values they carry (contracts/library-api.md).
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use domain::configuration::TimeZoneName;
 use domain::content::{
-    ContentId, ContentItem, ContentKind, ContentPath, Slug, Sticky, Taxonomies, TaxonomySlug, Term,
-    TermId, VisibleFrom,
+    ContentId, ContentItem, ContentKind, ContentPath, ContentTypes, Slug, Sticky, Taxonomies,
+    TaxonomySlug, Term, TermId, TypeSlug, VisibleFrom,
 };
 use domain::repository::CommitId;
 use jiff::Timestamp;
 
+use super::FieldQuery;
+
 /// The version of the index's layout and item encoding. An index of another version is rebuilt,
 /// never migrated (research R9). Version 2 adds each item's `visible_from` and the tables of
 /// specs/011-publishing-states research R4; version 3 adds terms (specs/012-taxonomies research
-/// R5).
-pub const INDEX_SCHEMA_VERSION: u32 = 3;
+/// R5); version 4 keys every table by kind name and adds custom kinds and fields
+/// (specs/013-custom-content-types research R8, R11).
+pub const INDEX_SCHEMA_VERSION: u32 = 4;
 
 /// A post or page as the index holds it: the item, its Markdown body, byte for byte, and from when
 /// visitors see it (specs/011-publishing-states data-model.md `IndexedItem`).
@@ -73,8 +77,8 @@ impl IndexedItem {
     }
 }
 
-/// A term as the index holds it: the term, and how many posts and pages hold it or a term below
-/// it, whatever their status (specs/012-taxonomies data-model.md `IndexedTerm`).
+/// A term as the index holds it: the term, and how many items of each kind hold it or a term
+/// below it, whatever their status (specs/012-taxonomies data-model.md `IndexedTerm`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct IndexedTerm {
     /// The term.
@@ -83,10 +87,14 @@ pub struct IndexedTerm {
     pub posts: u64,
     /// The pages holding it or a descendant, each counted once.
     pub pages: u64,
+    /// The items of each declared kind holding it or a descendant, each counted once; kinds
+    /// with none are left out (specs/013-custom-content-types data-model.md).
+    pub custom: BTreeMap<TypeSlug, u64>,
 }
 
 /// What an index was built from: its schema version, the commit, the site's time zone (which the
-/// items' dates mean instants in), the taxonomies, and how many posts and pages it holds.
+/// items' dates mean instants in), the taxonomies and content types, and how many items of each
+/// kind it holds.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct IndexBuild {
     /// [`INDEX_SCHEMA_VERSION`] when it was written.
@@ -101,6 +109,11 @@ pub struct IndexBuild {
     pub pages: u64,
     /// The site's taxonomies and default category the items' terms were resolved with.
     pub taxonomies: Taxonomies,
+    /// The site's content types the items were checked with (specs/013-custom-content-types
+    /// research R3).
+    pub types: ContentTypes,
+    /// The number of items of each declared kind that has any.
+    pub custom: BTreeMap<TypeSlug, u64>,
 }
 
 /// Why the index cannot be read or written (data-model.md `index::IndexError`).
@@ -202,49 +215,58 @@ pub trait ContentIndex {
     /// [`IndexError::Damaged`].
     fn get(&self, id: &ContentId) -> Result<Option<IndexedItem>, IndexError>;
 
-    /// The post whose slug is `slug`.
+    /// The item of `kind` whose slug is `slug`: for a hierarchical kind, among the items under
+    /// `parent` (`None`: the top ones); a dated kind's items have no parent, and `parent` must be
+    /// `None` to find one (specs/013-custom-content-types research R9).
     ///
     /// # Errors
     ///
     /// [`IndexError::Damaged`].
-    fn post_by_slug(&self, slug: &Slug) -> Result<Option<IndexedItem>, IndexError>;
-
-    /// The page under `parent` (`None`: a top page) whose slug is `slug`.
-    ///
-    /// # Errors
-    ///
-    /// [`IndexError::Damaged`].
-    fn page_by_slug(
+    fn by_slug(
         &self,
+        kind: ContentKind,
         parent: Option<&ContentPath>,
         slug: &Slug,
     ) -> Result<Option<IndexedItem>, IndexError>;
 
-    /// At most `limit` post identities from position `offset`, newest first: by date descending,
-    /// then by identity; posts without a date last, by identity.
+    /// At most `limit` identities of the items of a dated `kind` from position `offset`, newest
+    /// first: by date descending, then by identity; items without a date last, by identity. Empty
+    /// for a hierarchical kind.
     ///
     /// # Errors
     ///
     /// [`IndexError::Damaged`].
-    fn posts_newest_first(&self, offset: u64, limit: u64) -> Result<Vec<ContentId>, IndexError>;
+    fn newest_first(
+        &self,
+        kind: ContentKind,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError>;
 
-    /// The identities of the pages whose parent is `parent` (`None`: top pages), by slug.
+    /// The identities of the items of a hierarchical `kind` whose parent is `parent` (`None`: the
+    /// top ones), by slug. Empty for a dated kind.
     ///
     /// # Errors
     ///
     /// [`IndexError::Damaged`].
-    fn children(&self, parent: Option<&ContentPath>) -> Result<Vec<ContentId>, IndexError>;
+    fn children(
+        &self,
+        kind: ContentKind,
+        parent: Option<&ContentPath>,
+    ) -> Result<Vec<ContentId>, IndexError>;
 
-    /// At most `limit` identities of the posts whose `visible_from` is at or before `moment`, from
-    /// position `offset`, newest first: by date descending, then by identity. `which` takes all of
-    /// them, only the sticky ones, or only the others (specs/011-publishing-states research R3).
+    /// At most `limit` identities of the items of a dated `kind` whose `visible_from` is at or
+    /// before `moment`, from position `offset`, newest first: by date descending, then by
+    /// identity. `which` takes all of them, only the sticky ones, or only the others
+    /// (specs/011-publishing-states research R3). Empty for a hierarchical kind.
     ///
     /// # Errors
     ///
     /// [`IndexError::Damaged`].
-    fn visible_posts(
+    fn visible(
         &self,
         moment: Timestamp,
+        kind: ContentKind,
         which: Sticky,
         offset: u64,
         limit: u64,
@@ -274,9 +296,9 @@ pub trait ContentIndex {
     fn term(&self, id: &TermId) -> Result<Option<IndexedTerm>, IndexError>;
 
     /// At most `limit` identities of the items of `kind` holding `term` or a term below it whose
-    /// `visible_from` is at or before `moment`, each once, from position `offset`: posts newest
-    /// first as [`ContentIndex::visible_posts`] orders them, pages by path. Empty for an unknown
-    /// term.
+    /// `visible_from` is at or before `moment`, each once, from position `offset`: a dated kind's
+    /// newest first as [`ContentIndex::visible`] orders them, a hierarchical kind's by path. Empty
+    /// for an unknown term.
     ///
     /// # Errors
     ///
@@ -290,18 +312,39 @@ pub trait ContentIndex {
         limit: u64,
     ) -> Result<Vec<ContentId>, IndexError>;
 
-    /// At most `limit` identities of the posts whose `visible_from` is at or before `moment` and
-    /// that hold every one of `terms`, each counting the terms below it, from position `offset`,
-    /// newest first as [`ContentIndex::visible_posts`] orders them. Empty when `terms` is empty or
-    /// names an unknown term.
+    /// At most `limit` identities of the items of a dated `kind` whose `visible_from` is at or
+    /// before `moment` and that hold every one of `terms`, each counting the terms below it, from
+    /// position `offset`, newest first as [`ContentIndex::visible`] orders them. Empty when
+    /// `terms` is empty or names an unknown term, and for a hierarchical kind.
     ///
     /// # Errors
     ///
     /// [`IndexError::Damaged`].
-    fn filtered_posts(
+    fn filtered(
         &self,
         moment: Timestamp,
+        kind: ContentKind,
         terms: &[TermId],
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError>;
+
+    /// At most `limit` identities of the items of `kind` visible at `moment` that meet every
+    /// condition of `query`, from position `offset` (specs/013-custom-content-types research
+    /// R8): each item once, with its kind's defaults applied to its fields, as
+    /// [`FieldQuery::matches`] says; sorted as [`FieldQuery::compare`] says, ties and an unsorted
+    /// query in the kind's order: a dated kind's newest first by `visible_from`, then by path,
+    /// and a hierarchical kind's by path. `query` is checked ([`FieldQuery::check`]) first; a
+    /// condition the index cannot meet matches nothing, and an undeclared kind has no items.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    fn query(
+        &self,
+        moment: Timestamp,
+        kind: ContentKind,
+        query: &FieldQuery,
         offset: u64,
         limit: u64,
     ) -> Result<Vec<ContentId>, IndexError>;

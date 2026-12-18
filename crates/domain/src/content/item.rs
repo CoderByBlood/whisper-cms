@@ -1,11 +1,11 @@
-//! Posts, pages, and what they share.
+//! Dated and hierarchical items, as posts and pages, and what they share.
 
 use crate::configuration::InvalidValue;
-use crate::policy::{IdentityId, IdentityName, Status};
+use crate::policy::{IdentityId, IdentityName, ItemKind, Status};
 
 use super::{
     Assignments, ContentId, ContentKind, ContentPath, ContentTitle, Dates, Excerpt, FeaturedImage,
-    Slug,
+    Fields, Slug,
 };
 
 /// Whether an item is public, and from when (specs/011-publishing-states data-model.md).
@@ -49,13 +49,13 @@ impl ContentStatus {
         }
     }
 
-    /// Whether an item of `kind` with this status must have a `date`: every scheduled item, and
-    /// published and private posts.
+    /// Whether an item with this status must have a `date`: every scheduled item, and published
+    /// and private items of a dated kind, as posts (`dated`).
     #[must_use]
-    pub const fn needs_date(self, kind: ContentKind) -> bool {
+    pub const fn needs_date(self, dated: bool) -> bool {
         matches!(
-            (self, kind),
-            (Self::Scheduled, _) | (Self::Published | Self::Private, ContentKind::Post)
+            (self, dated),
+            (Self::Scheduled, _) | (Self::Published | Self::Private, true)
         )
     }
 }
@@ -71,9 +71,9 @@ impl From<ContentStatus> for Status {
     }
 }
 
-/// `Ok(())` unless an item of `kind` with `details` must have a date and has none.
-const fn dated(kind: ContentKind, details: &Details) -> Result<(), InvalidValue> {
-    if details.status.needs_date(kind) && details.dates.date().is_none() {
+/// `Ok(())` unless an item with `details`, dated as posts or not, must have a date and has none.
+const fn with_date(dated: bool, details: &Details) -> Result<(), InvalidValue> {
+    if details.status.needs_date(dated) && details.dates.date().is_none() {
         Err(InvalidValue::StatusNeedsDate {
             status: details.status.as_str(),
         })
@@ -102,32 +102,54 @@ pub struct Details {
     pub featured_image: Option<FeaturedImage>,
     /// The terms it lists, by taxonomy, as written.
     pub terms: Assignments,
+    /// Its custom fields, as written; without defaults.
+    pub fields: Fields,
 }
 
-/// A dated item, listed in archives.
+/// A dated item, listed in archives: a post, or an item of a declared type that is not
+/// hierarchical (specs/013-custom-content-types research R4).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Post {
+    kind: ContentKind,
     path: ContentPath,
     details: Details,
     sticky: bool,
 }
 
 impl Post {
-    /// A post at `path` under `content/posts/`.
+    /// A dated item of `kind` at `path` under its kind's folder. Whether a declared kind is dated
+    /// is the site's to say ([`super::ContentTypes`]): its caller checks it.
     ///
     /// # Errors
     ///
+    /// [`InvalidValue::WrongShape`] when `kind` is [`ContentKind::Page`], and
     /// [`InvalidValue::StatusNeedsDate`] when it is published, scheduled, or private and has no
     /// date.
-    pub fn new(path: ContentPath, details: Details, sticky: bool) -> Result<Self, InvalidValue> {
-        dated(ContentKind::Post, &details).map(|()| Self {
-            path,
-            details,
-            sticky,
-        })
+    pub fn new(
+        kind: ContentKind,
+        path: ContentPath,
+        details: Details,
+        sticky: bool,
+    ) -> Result<Self, InvalidValue> {
+        if kind == ContentKind::Page {
+            Err(InvalidValue::WrongShape { shape: "dated" })
+        } else {
+            with_date(true, &details).map(|()| Self {
+                kind,
+                path,
+                details,
+                sticky,
+            })
+        }
     }
 
-    /// Its path within `content/posts/`.
+    /// Its kind: [`ContentKind::Post`] or a declared dated kind.
+    #[must_use]
+    pub const fn kind(&self) -> ContentKind {
+        self.kind
+    }
+
+    /// Its path within its kind's folder.
     #[must_use]
     pub const fn path(&self) -> &ContentPath {
         &self.path
@@ -146,34 +168,53 @@ impl Post {
     }
 }
 
-/// A standalone item, which may have a parent page.
+/// A standalone item, which may have a parent of its kind: a page, or an item of a declared
+/// hierarchical type (specs/013-custom-content-types research R4).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Page {
+    kind: ContentKind,
     path: ContentPath,
     details: Details,
     parent: Option<ContentPath>,
 }
 
 impl Page {
-    /// A page at `path` under `content/pages/`, below the page at `parent`, if any. Whether the
-    /// parent exists is a rule of the whole site ([`super::ContentSet`]).
+    /// A hierarchical item of `kind` at `path` under its kind's folder, below the item of its kind
+    /// at `parent`, if any. Whether the parent exists is a rule of the whole site
+    /// ([`super::ContentSet`]); whether a declared kind is hierarchical is the site's to say
+    /// ([`super::ContentTypes`]): its caller checks it.
     ///
     /// # Errors
     ///
+    /// [`InvalidValue::WrongShape`] when `kind` is [`ContentKind::Post`], and
     /// [`InvalidValue::StatusNeedsDate`] when it is scheduled and has no date.
     pub fn new(
+        kind: ContentKind,
         path: ContentPath,
         details: Details,
         parent: Option<ContentPath>,
     ) -> Result<Self, InvalidValue> {
-        dated(ContentKind::Page, &details).map(|()| Self {
-            path,
-            details,
-            parent,
-        })
+        if kind == ContentKind::Post {
+            Err(InvalidValue::WrongShape {
+                shape: "hierarchical",
+            })
+        } else {
+            with_date(false, &details).map(|()| Self {
+                kind,
+                path,
+                details,
+                parent,
+            })
+        }
     }
 
-    /// Its path within `content/pages/`.
+    /// Its kind: [`ContentKind::Page`] or a declared hierarchical kind.
+    #[must_use]
+    pub const fn kind(&self) -> ContentKind {
+        self.kind
+    }
+
+    /// Its path within its kind's folder.
     #[must_use]
     pub const fn path(&self) -> &ContentPath {
         &self.path
@@ -185,19 +226,19 @@ impl Page {
         &self.details
     }
 
-    /// The path of its parent page.
+    /// The path of its parent, an item of its kind.
     #[must_use]
     pub const fn parent(&self) -> Option<&ContentPath> {
         self.parent.as_ref()
     }
 }
 
-/// A post or a page.
+/// A dated item, as a post, or a hierarchical one, as a page.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ContentItem {
-    /// A post.
+    /// A dated item: a post, or an item of a dated declared type.
     Post(Post),
-    /// A page.
+    /// A hierarchical item: a page, or an item of a hierarchical declared type.
     Page(Page),
 }
 
@@ -206,8 +247,18 @@ impl ContentItem {
     #[must_use]
     pub const fn kind(&self) -> ContentKind {
         match self {
-            Self::Post(_) => ContentKind::Post,
-            Self::Page(_) => ContentKind::Page,
+            Self::Post(post) => post.kind,
+            Self::Page(page) => page.kind,
+        }
+    }
+
+    /// Its kind for policy questions: a dated item is a post and a hierarchical one a page
+    /// (specs/013-custom-content-types research R12).
+    #[must_use]
+    pub const fn item_kind(&self) -> ItemKind {
+        match self {
+            Self::Post(_) => ItemKind::Post,
+            Self::Page(_) => ItemKind::Page,
         }
     }
 
@@ -232,6 +283,28 @@ impl ContentItem {
         match self {
             Self::Post(post) => post.details(),
             Self::Page(page) => page.details(),
+        }
+    }
+
+    /// The same item with the custom fields `fields`. Nothing else changes; the fields are
+    /// checked against the item's type by [`super::ContentType::check_fields`].
+    #[must_use]
+    pub fn with_fields(self, fields: Fields) -> Self {
+        match self {
+            Self::Post(post) => Self::Post(Post {
+                details: Details {
+                    fields,
+                    ..post.details
+                },
+                ..post
+            }),
+            Self::Page(page) => Self::Page(Page {
+                details: Details {
+                    fields,
+                    ..page.details
+                },
+                ..page
+            }),
         }
     }
 

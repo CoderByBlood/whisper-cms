@@ -4,22 +4,25 @@
 
 use std::fmt::Write as _;
 
+use application::content::SiteRules;
 use application::telemetry::Metrics;
 use application::visibility::{ListedTaxonomy, ListedTerm, TermListing, list_terms};
 use domain::configuration::TimeZoneName;
 use domain::content::{ContentKind, Taxonomy, TermDescription};
 
 use crate::cli::ContentListArgs;
-use crate::content_list::{in_zone, listed};
+use crate::content_list::{Refusal, in_zone, listed};
 use crate::report::ExitStatus;
 
 /// `whisper taxonomy list`.
 pub fn run(args: &ContentListArgs, metrics: &impl Metrics) -> ExitStatus {
     listed(
-        args,
+        &args.instance,
+        args.at.as_deref(),
+        args.format,
         metrics,
         |store, commit, site, moment| {
-            list_terms(store, commit, site.time_zone(), site.taxonomies(), moment)
+            list_terms(store, commit, SiteRules::of(site), moment).map_err(Refusal::from)
         },
         human,
         json,
@@ -33,7 +36,7 @@ fn traits(taxonomy: &Taxonomy) -> String {
     if taxonomy.hierarchical() {
         traits.push_str(", hierarchical");
     }
-    let kinds: Vec<&str> = taxonomy.kinds().iter().map(|kind| kind.folder()).collect();
+    let kinds: Vec<&str> = taxonomy.kinds().iter().map(ContentKind::folder).collect();
     if kinds != ["posts"] {
         let _ = write!(traits, ", {}", kinds.join(" and "));
     }
@@ -47,6 +50,7 @@ fn counted(kind: ContentKind, count: u64, visible: u64) -> String {
         (ContentKind::Post, _) => "posts",
         (ContentKind::Page, 1) => "page",
         (ContentKind::Page, _) => "pages",
+        (ContentKind::Custom(_), _) => kind.folder(),
     };
     format!("{count} {noun} ({visible} visible)")
 }
@@ -84,6 +88,10 @@ fn human(listing: &TermListing, zone: &TimeZoneName) -> String {
                 .map(|kind| match kind {
                     ContentKind::Post => counted(*kind, term.posts, term.visible_posts),
                     ContentKind::Page => counted(*kind, term.pages, term.visible_pages),
+                    ContentKind::Custom(slug) => {
+                        let found = term.custom.get(slug).copied().unwrap_or_default();
+                        counted(*kind, found.total, found.visible)
+                    }
                 })
                 .collect();
             let undefined = if term.term.is_defined() {
@@ -115,6 +123,16 @@ fn json(listing: &TermListing) -> serde_json::Value {
             "pages": term.pages,
             "visible_posts": term.visible_posts,
             "visible_pages": term.visible_pages,
+            "custom": term
+                .custom
+                .iter()
+                .map(|(slug, counted)| {
+                    (
+                        slug.to_string(),
+                        serde_json::json!({"total": counted.total, "visible": counted.visible}),
+                    )
+                })
+                .collect::<serde_json::Map<_, _>>(),
         })
     };
     let taxonomy = |listed: &ListedTaxonomy| {
@@ -123,7 +141,7 @@ fn json(listing: &TermListing) -> serde_json::Value {
             "slug": taxonomy.slug().as_str(),
             "name": taxonomy.name().as_str(),
             "hierarchical": taxonomy.hierarchical(),
-            "kinds": taxonomy.kinds().iter().map(|kind| kind.folder()).collect::<Vec<_>>(),
+            "kinds": taxonomy.kinds().iter().map(ContentKind::folder).collect::<Vec<_>>(),
             "terms": listed.terms.iter().map(term).collect::<Vec<_>>(),
         })
     };

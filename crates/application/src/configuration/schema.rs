@@ -21,6 +21,8 @@ pub enum FieldKind {
     Table,
     /// An array of tables.
     TableArray,
+    /// A value of a custom field's own type, or a list of them.
+    FieldValue,
 }
 
 impl FieldKind {
@@ -36,6 +38,7 @@ impl FieldKind {
             Self::StringArray => "array of strings",
             Self::Table => "table",
             Self::TableArray => "array of tables",
+            Self::FieldValue => "the field's type",
         }
     }
 
@@ -51,6 +54,7 @@ impl FieldKind {
             Self::StringArray => "an array of strings",
             Self::Table => "a table",
             Self::TableArray => "an array of tables",
+            Self::FieldValue => "a value of the field's type",
         }
     }
 }
@@ -127,6 +131,142 @@ pub const SITE_SCHEMA: &[Field] = &[
         required: false,
         default: None,
         summary: "The site's own taxonomies, each a `[taxonomies.<slug>]` table.",
+    },
+    Field {
+        name: "types",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "The site's own content types, each a `[types.<slug>]` table.",
+    },
+    Field {
+        name: "fields",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "The custom fields of each kind, each a `[fields.<kind>.<name>]` table.",
+    },
+];
+
+/// The settings of each custom field a site declares, a `[fields.<kind>.<name>]` table of
+/// `site.toml` (specs/013-custom-content-types data-model.md `FieldDeclaration`, `FieldRules`).
+pub const FIELD_SCHEMA: &[Field] = &[
+    Field {
+        name: "type",
+        kind: FieldKind::String,
+        required: true,
+        default: None,
+        summary: "The type of its values.",
+    },
+    Field {
+        name: "list",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("false"),
+        summary: "Whether its value is a list of values of its type.",
+    },
+    Field {
+        name: "required",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("false"),
+        summary: "Whether every item must give it.",
+    },
+    Field {
+        name: "default",
+        kind: FieldKind::FieldValue,
+        required: false,
+        default: None,
+        summary: "The value of an item that does not give it.",
+    },
+    Field {
+        name: "queryable",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("false"),
+        summary: "Whether items may be found and sorted by it.",
+    },
+    Field {
+        name: "label",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The label editors show; its name when none.",
+    },
+    Field {
+        name: "min_length",
+        kind: FieldKind::Integer,
+        required: false,
+        default: None,
+        summary: "The fewest characters of a text.",
+    },
+    Field {
+        name: "max_length",
+        kind: FieldKind::Integer,
+        required: false,
+        default: None,
+        summary: "The most characters of a text.",
+    },
+    Field {
+        name: "min",
+        kind: FieldKind::FieldValue,
+        required: false,
+        default: None,
+        summary: "The least integer, number, or date.",
+    },
+    Field {
+        name: "max",
+        kind: FieldKind::FieldValue,
+        required: false,
+        default: None,
+        summary: "The greatest integer, number, or date.",
+    },
+    Field {
+        name: "values",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: None,
+        summary: "The values of a choice.",
+    },
+    Field {
+        name: "kinds",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: None,
+        summary: "The kinds of items a reference may name.",
+    },
+    Field {
+        name: "min_count",
+        kind: FieldKind::Integer,
+        required: false,
+        default: None,
+        summary: "The fewest values of a list.",
+    },
+    Field {
+        name: "max_count",
+        kind: FieldKind::Integer,
+        required: false,
+        default: None,
+        summary: "The most values of a list.",
+    },
+];
+
+/// The settings of each content type a site declares, a `[types.<slug>]` table of `site.toml`
+/// (specs/013-custom-content-types research R1).
+pub const TYPE_SCHEMA: &[Field] = &[
+    Field {
+        name: "name",
+        kind: FieldKind::String,
+        required: true,
+        default: None,
+        summary: "The type's name.",
+    },
+    Field {
+        name: "hierarchical",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("false"),
+        summary: "Whether its items have parents, as pages do, rather than dates, as posts do.",
     },
 ];
 
@@ -218,4 +358,6 @@ pub(crate) const SITE_SETTING_NAMES: &[&str] = &[
     "time_zone",
     "environments",
     "taxonomies",
+    "types",
+    "fields",
 ];

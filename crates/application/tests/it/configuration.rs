@@ -226,6 +226,11 @@ fn every_field_kind_has_a_name_and_an_article() {
             "array of tables",
             "an array of tables",
         ),
+        (
+            FieldKind::FieldValue,
+            "the field's type",
+            "a value of the field's type",
+        ),
     ];
     for (kind, name, article) in kinds {
         assert_eq!(kind.name(), name);

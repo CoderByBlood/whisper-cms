@@ -19,6 +19,7 @@ use site_repository::{ONE, Site, assert_status, short, site_toml};
 const POST: &[u8] = b"+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17\ncategories = [\"rust\"]\ntags = [\"release\", \"news\"]\n+++\nBody\n";
 const CATEGORIES: &[u8] = b"[[terms]]\npath = \"guides\"\nname = \"Guides\"\n\n[[terms]]\npath = \"guides/rust\"\nname = \"Rust\"\n";
 const SECOND: &[u8] = b"---\ntitle: Second\nauthor: ana\n---\nMore\n";
+const SOUP: &[u8] = b"+++\ntitle = \"Soup\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17\n+++\nBody\n";
 const ABOUT: &[u8] = b"---\ntitle: About\nauthor: ana\n---\n";
 
 /// A site whose `main` holds two posts and a page, pulled.
@@ -93,6 +94,75 @@ fn one_post_and_one_page_are_counted_in_the_singular() {
     let output = rebuild(&site, &[]);
     assert_status(&output, 0);
     assert!(text(&output.stdout).starts_with("indexed 1 post, 1 page, and 0 terms from "));
+}
+
+/// The site configuration of a site declaring `recipes`, dated, and `docs`, hierarchical.
+fn typed_site_toml() -> String {
+    format!(
+        "{}\n[types.recipes]\nname = \"Recipes\"\n\n[types.docs]\nname = \"Docs\"\nhierarchical = true\n",
+        site_toml(ONE)
+    )
+}
+
+#[test]
+fn custom_items_are_indexed_counted_and_reported_by_kind() {
+    let site = Site::new(ONE);
+    let toml = typed_site_toml();
+    site.commit(
+        "main",
+        &[
+            ("site.toml", toml.as_bytes()),
+            ("content/posts/2026/hello.md", POST),
+            ("content/recipes/2026/soup.md", SOUP),
+            ("content/recipes/stew.md", SECOND),
+            ("content/docs/intro.md", ABOUT),
+            (
+                "content/docs/intro/start.md",
+                b"---\ntitle: Start\nauthor: ana\nparent: intro\n---\n",
+            ),
+            ("content/taxonomies/categories.toml", CATEGORIES),
+        ],
+    );
+    assert_status(&site.pull(&[]), 0);
+    let output = rebuild(&site, &[]);
+    assert_status(&output, 0);
+    let report = text(&output.stdout);
+    assert!(
+        report.starts_with("indexed 1 post, 0 pages, 2 docs, 2 recipes, and 4 terms from "),
+        "{report}"
+    );
+    assert!(report.contains("(schema 4)"), "{report}");
+    let report = json(&rebuild(&site, &["--format", "json"]));
+    assert_eq!(report["schema_version"], 4);
+    assert_eq!(
+        report["custom"],
+        serde_json::json!({ "docs": 2, "recipes": 2 })
+    );
+    let index = RedbIndex::new(site.work.join("site/index")).open().unwrap();
+    let recipes = index.build().types.kind_of("recipes").unwrap();
+    let docs = index.build().types.kind_of("docs").unwrap();
+    let soup = index
+        .by_slug(recipes, None, &Slug::new("soup").unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(soup.item.kind(), recipes);
+    assert_eq!(soup.item.details().title.as_str(), "Soup");
+    assert_eq!(
+        index.newest_first(recipes, 0, 10).unwrap(),
+        [
+            ContentId::new(recipes, ContentPath::new("2026/soup").unwrap()),
+            ContentId::new(recipes, ContentPath::new("stew").unwrap()),
+        ]
+    );
+    let intro = ContentPath::new("intro").unwrap();
+    assert_eq!(
+        index.children(docs, Some(&intro)).unwrap(),
+        [ContentId::new(
+            docs,
+            ContentPath::new("intro/start").unwrap()
+        )]
+    );
+    assert_eq!(index.children(ContentKind::Page, None).unwrap(), []);
 }
 
 #[test]
@@ -242,25 +312,25 @@ fn the_built_index_answers_queries() {
     let index = RedbIndex::new(site.work.join("site/index")).open().unwrap();
     let id = |kind, text: &str| ContentId::new(kind, ContentPath::new(text).unwrap());
     let hello = index
-        .post_by_slug(&Slug::new("hello").unwrap())
+        .by_slug(ContentKind::Post, None, &Slug::new("hello").unwrap())
         .unwrap()
         .unwrap();
     assert_eq!(hello.item.id(), id(ContentKind::Post, "2026/hello"));
     assert_eq!(hello.item.details().title.as_str(), "Hello");
     assert_eq!(hello.body, "Body\n");
     assert_eq!(
-        index.posts_newest_first(0, 10).unwrap(),
+        index.newest_first(ContentKind::Post, 0, 10).unwrap(),
         [
             id(ContentKind::Post, "2026/hello"),
             id(ContentKind::Post, "second")
         ]
     );
     assert_eq!(
-        index.children(None).unwrap(),
+        index.children(ContentKind::Page, None).unwrap(),
         [id(ContentKind::Page, "about")]
     );
     let about = index
-        .page_by_slug(None, &Slug::new("about").unwrap())
+        .by_slug(ContentKind::Page, None, &Slug::new("about").unwrap())
         .unwrap()
         .unwrap();
     assert_eq!(about.body, "");

@@ -4,28 +4,113 @@
 use std::sync::Arc;
 
 use application::index::{
-    ContentIndex, IndexBuild, IndexError, IndexedItem, IndexedTerm, decode_build, decode_item,
-    decode_term,
+    ContentIndex, Direction, FieldQuery, IndexBuild, IndexError, IndexedItem, IndexedTerm, Test,
+    decode_build, decode_fields, decode_item, decode_term, order,
 };
-use domain::content::{ContentId, ContentKind, ContentPath, Slug, Sticky, TaxonomySlug, TermId};
+use domain::content::{
+    ContentId, ContentKind, ContentPath, ContentType, FieldName, Fields, Slug, Sticky,
+    TaxonomySlug, TermId,
+};
 use jiff::Timestamp;
 use redb::{Database, ReadOnlyTable, ReadTransaction, ReadableTable, TableDefinition, TableError};
 
 use crate::tables::{
-    ARCHIVE, BUILD, BUILD_KEY, ITEMS, PAGE_SLUGS, PLAIN_POSTS, POST_SLUGS, POSTS_BY_DATE, SCHEDULE,
-    STICKY_POSTS, TERM_NUMBERS, TERMS, archive_path_start, archive_range, archived, children_end,
-    children_start, damaged, item_key, page_slug_key, schedule_after, scheduled_instant,
-    taxonomy_range, term_key, visible_at,
+    ARCHIVE, BUILD, BUILD_KEY, BY_DATE, FIELD_VALUES, ITEMS, KIND_ORDER, SCHEDULE, SLUGS, STICKY,
+    TERM_NUMBERS, TERMS, all_range, archive_path_start, archive_range, archived, children_end,
+    children_start, damaged, field_range, field_row_parts, item_key, kind_range, order_path_start,
+    order_start, schedule_after, scheduled_instant, slug_key, taxonomy_range, term_key,
+    value_range,
 };
 
-/// A table of posts by the instant they become visible, newest first.
-type VisibleTable = TableDefinition<'static, &'static [u8], &'static str>;
+/// A table of items in their kind's order, with the instant each becomes visible.
+type OrderTable = TableDefinition<'static, &'static [u8], &'static [u8]>;
 
 /// One entry of a lookup table: its key and the path it names.
 type Entry<'a, K> = (
     redb::AccessGuard<'a, K>,
     redb::AccessGuard<'a, &'static str>,
 );
+
+/// One entry of [`FIELD_VALUES`].
+type RowEntry<'a> = Result<
+    (
+        redb::AccessGuard<'a, &'static [u8]>,
+        redb::AccessGuard<'a, &'static [u8]>,
+    ),
+    redb::StorageError,
+>;
+
+/// A row of [`FIELD_VALUES`] whose item is visible at the moment asked about: its identity and
+/// its queryable fields.
+struct Row {
+    id: ContentId,
+    fields: Fields,
+}
+
+/// The rows of `entry` visible at `moment`, of an item of `declared` in an index built as
+/// `build`; `None` for an item hidden then.
+fn row(
+    entry: RowEntry<'_>,
+    declared: &ContentType,
+    moment: Timestamp,
+    build: &IndexBuild,
+) -> Option<Result<Row, IndexError>> {
+    entry
+        .map_err(damaged)
+        .and_then(|(_, value)| {
+            let (visible, fields, path) = field_row_parts(value.value(), moment);
+            visible
+                .then(|| {
+                    decode_fields(fields, declared, &build.zone, &build.types).and_then(|fields| {
+                        path_of(path, 0).map(|path| Row {
+                            id: ContentId::new(declared.kind(), path),
+                            fields,
+                        })
+                    })
+                })
+                .transpose()
+        })
+        .transpose()
+}
+
+/// At most `take` identities of `rows` after the first `skip`.
+fn window_ids(
+    rows: impl Iterator<Item = Result<Row, IndexError>>,
+    skip: usize,
+    take: usize,
+) -> Result<Vec<ContentId>, IndexError> {
+    rows.skip(skip)
+        .take(take)
+        .map(|row| row.map(|row| row.id))
+        .collect()
+}
+
+/// The items of an iterator in descending order with each run of equal items, as `same` says,
+/// turned back around: read from the end of a table, the greatest values come first and ties
+/// keep the table's order (research R8). It reads no further than the run it gives.
+struct Runs<I: Iterator, F> {
+    items: std::iter::Peekable<I>,
+    /// The rest of the current run, its first item last.
+    run: Vec<I::Item>,
+    same: F,
+}
+
+impl<I: Iterator, F: Fn(&I::Item, &I::Item) -> bool> Iterator for Runs<I, F> {
+    type Item = I::Item;
+
+    fn next(&mut self) -> Option<I::Item> {
+        let Self { items, run, same } = self;
+        if run.is_empty() {
+            run.extend(items.next());
+            while let Some(next) =
+                items.next_if(|next| run.last().is_some_and(|last| same(last, next)))
+            {
+                run.push(next);
+            }
+        }
+        run.pop()
+    }
+}
 
 /// The index as it was committed when this reader began.
 pub struct RedbReader {
@@ -103,29 +188,35 @@ impl RedbReader {
         .map(Option::flatten)
     }
 
-    /// The first `count` posts of `table` visible at `moment`, with their keys, newest first.
-    fn visible(
+    /// Whether `kind` is one of the index's dated kinds.
+    fn dated(&self, kind: ContentKind) -> bool {
+        self.build.types.is_hierarchical(kind) == Some(false)
+    }
+
+    /// The first `count` items of a dated `kind` in `table` visible at `moment`, with their keys,
+    /// newest first.
+    fn visible_in(
         &self,
-        table: VisibleTable,
+        table: OrderTable,
+        kind: ContentKind,
         moment: Timestamp,
         count: usize,
     ) -> Result<Vec<(Vec<u8>, ContentId)>, IndexError> {
-        let start = visible_at(moment);
-        self.table(table).and_then(|posts| {
-            posts
-                .range(start.as_slice()..)
+        let start = order_start(kind, true, moment);
+        let end = kind_range(kind).1;
+        let path_start = order_path_start(kind, true);
+        self.table(table).and_then(|items| {
+            items
+                .range(start.as_slice()..end.as_slice())
                 .map_err(damaged)
                 .and_then(|entries| {
                     entries
                         .take(count)
                         .map(|entry| {
-                            entry.map_err(damaged).and_then(|(key, path)| {
-                                ContentPath::new(path.value()).map_err(damaged).map(|path| {
-                                    (
-                                        key.value().to_vec(),
-                                        ContentId::new(ContentKind::Post, path),
-                                    )
-                                })
+                            entry.map_err(damaged).and_then(|(key, _)| {
+                                let key = key.value().to_vec();
+                                path_of(&key, path_start)
+                                    .map(|path| (key.clone(), ContentId::new(kind, path)))
                             })
                         })
                         .collect()
@@ -156,7 +247,8 @@ impl RedbReader {
     ) -> Result<Vec<ContentId>, IndexError> {
         let skip = usize::try_from(offset).unwrap_or(usize::MAX);
         let take = usize::try_from(limit).unwrap_or(usize::MAX);
-        let (start, end) = archive_range(number, kind, moment);
+        let dated = self.dated(kind);
+        let (start, end) = archive_range(number, kind, dated, moment);
         self.table(ARCHIVE).and_then(|archive| {
             archive
                 .range(start.as_slice()..end.as_slice())
@@ -179,10 +271,7 @@ impl RedbReader {
                         .take(take)
                         .map(|entry| {
                             entry.map_err(damaged).and_then(|(key, _)| {
-                                let path = key.value().get(archive_path_start(kind)..);
-                                std::str::from_utf8(path.unwrap_or_default())
-                                    .map_err(damaged)
-                                    .and_then(|path| ContentPath::new(path).map_err(damaged))
+                                path_of(key.value(), archive_path_start(kind, dated))
                                     .map(|path| ContentId::new(kind, path))
                             })
                         })
@@ -219,79 +308,83 @@ impl ContentIndex for RedbReader {
                 .map_err(damaged)
                 .and_then(|record| {
                     record
-                        .map(|record| decode_item(record.value(), &self.build.zone))
+                        .map(|record| {
+                            decode_item(record.value(), &self.build.zone, &self.build.types)
+                        })
                         .transpose()
                 })
         })
     }
 
-    fn post_by_slug(&self, slug: &Slug) -> Result<Option<IndexedItem>, IndexError> {
-        self.table(POST_SLUGS).and_then(|slugs| {
-            slugs.get(slug.as_str()).map_err(damaged).and_then(|path| {
-                self.item_at(
-                    ContentKind::Post,
-                    path.as_ref().map(redb::AccessGuard::value),
-                )
-            })
-        })
-    }
-
-    fn page_by_slug(
+    fn by_slug(
         &self,
+        kind: ContentKind,
         parent: Option<&ContentPath>,
         slug: &Slug,
     ) -> Result<Option<IndexedItem>, IndexError> {
-        let key = page_slug_key(parent, slug);
-        self.table(PAGE_SLUGS).and_then(|slugs| {
+        let key = slug_key(kind, parent, slug);
+        self.table(SLUGS).and_then(|slugs| {
             slugs.get(key.as_str()).map_err(damaged).and_then(|path| {
-                self.item_at(
-                    ContentKind::Page,
-                    path.as_ref().map(redb::AccessGuard::value),
-                )
+                // A dated item's key has no parent, so it is found only without one.
+                self.item_at(kind, path.as_ref().map(redb::AccessGuard::value))
             })
         })
     }
 
-    fn posts_newest_first(&self, offset: u64, limit: u64) -> Result<Vec<ContentId>, IndexError> {
+    fn newest_first(
+        &self,
+        kind: ContentKind,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
         let skip = usize::try_from(offset).unwrap_or(usize::MAX);
         let take = usize::try_from(limit).unwrap_or(usize::MAX);
-        self.table(POSTS_BY_DATE).and_then(|by_date| {
+        let (start, end) = kind_range(kind);
+        self.table(BY_DATE).and_then(|by_date| {
             by_date
-                .iter()
+                .range(start.as_slice()..end.as_slice())
                 .map_err(damaged)
-                .and_then(|entries| Self::ids(ContentKind::Post, entries.skip(skip).take(take)))
+                .and_then(|entries| Self::ids(kind, entries.skip(skip).take(take)))
         })
     }
 
-    fn children(&self, parent: Option<&ContentPath>) -> Result<Vec<ContentId>, IndexError> {
-        let (start, end) = (children_start(parent), children_end(parent));
-        self.table(PAGE_SLUGS).and_then(|slugs| {
+    fn children(
+        &self,
+        kind: ContentKind,
+        parent: Option<&ContentPath>,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        // A dated kind's slugs are keyed as if at its top, and are no one's children.
+        let hierarchical = !self.dated(kind);
+        let (start, end) = (children_start(kind, parent), children_end(kind, parent));
+        self.table(SLUGS).and_then(|slugs| {
             slugs
                 .range(start.as_str()..end.as_str())
                 .map_err(damaged)
-                .and_then(|entries| Self::ids(ContentKind::Page, entries))
+                .and_then(|entries| Self::ids(kind, entries.filter(|_| hierarchical)))
         })
     }
 
-    fn visible_posts(
+    fn visible(
         &self,
         moment: Timestamp,
+        kind: ContentKind,
         which: Sticky,
         offset: u64,
         limit: u64,
     ) -> Result<Vec<ContentId>, IndexError> {
         let skip = usize::try_from(offset).unwrap_or(usize::MAX);
         let take = usize::try_from(limit).unwrap_or(usize::MAX);
-        let tables: &[VisibleTable] = match which {
-            Sticky::Any => &[STICKY_POSTS, PLAIN_POSTS],
-            Sticky::Only => &[STICKY_POSTS],
-            Sticky::Not => &[PLAIN_POSTS],
+        let tables: &[OrderTable] = match (self.dated(kind), which) {
+            (false, _) => &[],
+            (true, Sticky::Any) => &[STICKY, KIND_ORDER],
+            (true, Sticky::Only) => &[STICKY],
+            (true, Sticky::Not) => &[KIND_ORDER],
         };
         // Each table is in key order, so the first `skip + take` of the merged listing are among
         // the first `skip + take` of each table (research R4).
         tables
             .iter()
-            .map(|table| self.visible(*table, moment, skip.saturating_add(take)))
+            .map(|table| self.visible_in(*table, kind, moment, skip.saturating_add(take)))
             .collect::<Result<Vec<_>, _>>()
             .map(|listings| {
                 let mut merged: Vec<_> = listings.into_iter().flatten().collect();
@@ -347,14 +440,17 @@ impl ContentIndex for RedbReader {
         })
     }
 
-    fn filtered_posts(
+    fn filtered(
         &self,
         moment: Timestamp,
+        kind: ContentKind,
         terms: &[TermId],
         offset: u64,
         limit: u64,
     ) -> Result<Vec<ContentId>, IndexError> {
-        // Each term's number and posts; none when one is unknown, and none for no term.
+        // Each term's number and items of `kind`; none when one is unknown, none for no term,
+        // and none for a hierarchical kind.
+        let terms = if self.dated(kind) { terms } else { &[] };
         let found: Result<Option<Vec<(u64, u32)>>, IndexError> = terms
             .iter()
             .map(|term| {
@@ -362,21 +458,108 @@ impl ContentIndex for RedbReader {
                     self.term_number(term).map(|number| {
                         record
                             .zip(number)
-                            .map(|(record, number)| (record.posts, number))
+                            .map(|(record, number)| (term_count(&record, kind), number))
                     })
                 })
             })
             .collect();
         found.and_then(|found| {
             let mut found = found.unwrap_or_default();
-            // The archive of the term with the fewest posts is the shortest to scan.
+            // The archive of the term with the fewest items is the shortest to scan.
             found.sort_unstable();
             let numbers: Vec<u32> = found.iter().map(|(_, number)| *number).collect();
             numbers
                 .split_first()
                 .map_or(Ok(Vec::new()), |(first, others)| {
-                    self.archive(*first, ContentKind::Post, moment, others, (offset, limit))
+                    self.archive(*first, kind, moment, others, (offset, limit))
                 })
+        })
+    }
+
+    fn query(
+        &self,
+        moment: Timestamp,
+        kind: ContentKind,
+        query: &FieldQuery,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        let skip = usize::try_from(offset).unwrap_or(usize::MAX);
+        let take = usize::try_from(limit).unwrap_or(usize::MAX);
+        let Some(declared) = self.build.types.get(kind) else {
+            return Ok(Vec::new());
+        };
+        let number = |name: &FieldName| {
+            declared
+                .queryable()
+                .find(|(_, field)| field.name() == name)
+                .map(|(number, _)| number)
+        };
+        // One scan (research R8): the sort field's rows; else those of the first equality's
+        // value; else every item's. A field that is not queryable has no rows: a condition on it
+        // matches nothing, and a sort by it keeps the kind's order.
+        let sort = query
+            .sort
+            .as_ref()
+            .and_then(|(name, direction)| number(name).map(|number| (name, number, *direction)));
+        let equality = query
+            .conditions
+            .iter()
+            .find_map(|condition| match &condition.test {
+                Test::Equals(value) | Test::Contains(value) => {
+                    number(&condition.field).map(|number| value_range(kind, number, value))
+                }
+                Test::Between { .. } => None,
+            });
+        let matching = |row: &Result<Row, IndexError>| {
+            row.as_ref().map_or(true, |row| query.matches(&row.fields))
+        };
+        self.table(FIELD_VALUES).and_then(|table| {
+            let read = |entry| row(entry, declared, moment, &self.build);
+            let range = |(start, end): (Vec<u8>, Vec<u8>)| {
+                table
+                    .range(start.as_slice()..end.as_slice())
+                    .map_err(damaged)
+            };
+            match sort {
+                Some((name, number, direction)) => {
+                    range(field_range(kind, number, true)).and_then(|values| {
+                        range(field_range(kind, number, false)).and_then(|none| {
+                            let none = none.filter_map(read).filter(matching);
+                            match direction {
+                                Direction::Ascending => window_ids(
+                                    values.filter_map(read).filter(matching).chain(none),
+                                    skip,
+                                    take,
+                                ),
+                                Direction::Descending => {
+                                    let same = |a: &Result<Row, IndexError>,
+                                                b: &Result<Row, IndexError>| {
+                                        matches!((a, b), (Ok(a), Ok(b)) if a
+                                            .fields
+                                            .get(name)
+                                            .zip(b.fields.get(name))
+                                            .is_some_and(|(a, b)| order(a, b).is_eq()))
+                                    };
+                                    let runs = Runs {
+                                        items: values
+                                            .rev()
+                                            .filter_map(read)
+                                            .filter(matching)
+                                            .peekable(),
+                                        run: Vec::new(),
+                                        same,
+                                    };
+                                    window_ids(runs.chain(none), skip, take)
+                                }
+                            }
+                        })
+                    })
+                }
+                None => range(equality.unwrap_or_else(|| all_range(kind))).and_then(|rows| {
+                    window_ids(rows.filter_map(read).filter(matching), skip, take)
+                }),
+            }
         })
     }
 
@@ -393,5 +576,21 @@ impl ContentIndex for RedbReader {
                         .transpose()
                 })
         })
+    }
+}
+
+/// The path in `key` from byte `start`: a key the rebuild wrote holds a valid one there.
+fn path_of(key: &[u8], start: usize) -> Result<ContentPath, IndexError> {
+    std::str::from_utf8(key.get(start..).unwrap_or_default())
+        .map_err(damaged)
+        .and_then(|path| ContentPath::new(path).map_err(damaged))
+}
+
+/// The number of items of the dated `kind` holding `term` or a term below it, which only orders
+/// the archives `filtered` scans. Pages are never dated, so they share the posts' arm.
+fn term_count(term: &IndexedTerm, kind: ContentKind) -> u64 {
+    match kind {
+        ContentKind::Post | ContentKind::Page => term.posts,
+        ContentKind::Custom(slug) => term.custom.get(&slug).copied().unwrap_or_default(),
     }
 }

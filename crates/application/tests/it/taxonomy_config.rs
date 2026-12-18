@@ -184,7 +184,9 @@ fn every_value_of_a_declaration_is_checked_at_its_key() {
     let all = problems(&invalid);
     assert_eq!(all[5].help.as_deref(), Some("did you mean `kinds`?"));
     assert!(
-        all[2].message.contains("`posts` or `pages`"),
+        all[2]
+            .message
+            .contains("`posts`, `pages`, or a declared type"),
         "{}",
         all[2].message
     );

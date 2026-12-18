@@ -1,13 +1,15 @@
 //! `list_terms`: every taxonomy of the index and its terms, with how many items hold each and how
 //! many of those visitors see at a moment, for administration (specs/012-taxonomies US5).
 
-use domain::configuration::TimeZoneName;
-use domain::content::{ContentKind, Taxonomies, Taxonomy, Term};
+use std::collections::BTreeMap;
+
+use domain::content::{ContentKind, Taxonomy, Term, TypeSlug};
 use domain::repository::CommitId;
 use jiff::Timestamp;
 use tracing::Span;
 
 use super::list::{ListError, same_build};
+use crate::content::SiteRules;
 use crate::index::{ContentIndex, IndexError, IndexStore, IndexedTerm};
 
 /// One term as `list_terms` lists it.
@@ -23,6 +25,19 @@ pub struct ListedTerm {
     pub visible_posts: u64,
     /// Those of the pages visitors see at the moment.
     pub visible_pages: u64,
+    /// The items of each declared kind holding it or a term below it, and those of them visitors
+    /// see at the moment; kinds with none are left out (specs/013-custom-content-types
+    /// contracts/whisper-cli.md).
+    pub custom: BTreeMap<TypeSlug, Counted>,
+}
+
+/// How many items hold a term, and how many of those visitors see.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Counted {
+    /// The items holding it or a term below it, of any status.
+    pub total: u64,
+    /// Those visitors see at the moment.
+    pub visible: u64,
 }
 
 /// One taxonomy as `list_terms` lists it.
@@ -46,27 +61,27 @@ pub struct TermListing {
 }
 
 /// Every taxonomy of the index of `store` and its terms, with their counts at `moment`, after
-/// checking that the index was built from `checked_out` with the time zone `zone` and the
-/// taxonomies `taxonomies`. Runs in the span `whisper.taxonomy.list`, with the commit, the
+/// checking that the index was built from `checked_out` with the time zone, the taxonomies, and
+/// the content types of `rules`. Runs in the span `whisper.taxonomy.list`, with the commit, the
 /// moment, and the numbers of taxonomies and terms listed; never a path or a name.
 ///
 /// # Errors
 ///
-/// [`ListError::OtherCommit`], [`ListError::OtherTimeZone`], [`ListError::OtherTaxonomies`],
+/// [`ListError::OtherCommit`], [`ListError::OtherTimeZone`], [`ListError::OtherConfiguration`],
 /// and [`ListError::Index`].
 pub fn list_terms<S: IndexStore>(
     store: &S,
     checked_out: &CommitId,
-    zone: &TimeZoneName,
-    taxonomies: &Taxonomies,
+    rules: SiteRules<'_>,
     moment: Timestamp,
 ) -> Result<TermListing, ListError> {
     let span = list_span(checked_out, moment);
     let listed = span.in_scope(|| {
         let index = store.open()?;
-        same_build(index.build(), checked_out, zone)?;
-        if &index.build().taxonomies != taxonomies {
-            return Err(ListError::OtherTaxonomies);
+        let build = index.build();
+        same_build(build, checked_out, rules.zone)?;
+        if (&build.taxonomies, &build.types) != (rules.taxonomies, rules.types) {
+            return Err(ListError::OtherConfiguration);
         }
         listing(&index, moment).map_err(ListError::from)
     });
@@ -135,13 +150,31 @@ fn listed(
             .term_items(moment, &id, kind, 0, u64::MAX)
             .map(|items| u64::try_from(items.len()).unwrap_or(u64::MAX))
     };
-    visible(ContentKind::Post).and_then(|visible_posts| {
-        visible(ContentKind::Page).map(|visible_pages| ListedTerm {
-            term: indexed.term,
-            posts: indexed.posts,
-            pages: indexed.pages,
-            visible_posts,
-            visible_pages,
+    let custom = indexed
+        .custom
+        .iter()
+        .map(|(slug, total)| {
+            visible(ContentKind::Custom(*slug)).map(|visible| {
+                (
+                    *slug,
+                    Counted {
+                        total: *total,
+                        visible,
+                    },
+                )
+            })
+        })
+        .collect::<Result<BTreeMap<_, _>, _>>();
+    custom.and_then(|custom| {
+        visible(ContentKind::Post).and_then(|visible_posts| {
+            visible(ContentKind::Page).map(|visible_pages| ListedTerm {
+                term: indexed.term,
+                posts: indexed.posts,
+                pages: indexed.pages,
+                visible_posts,
+                visible_pages,
+                custom,
+            })
         })
     })
 }

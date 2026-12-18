@@ -8,10 +8,11 @@ use application::content::FrontMatterFormat;
 use application::index::{IndexedItem, IndexedTerm};
 use domain::configuration::TimeZoneName;
 use domain::content::{
-    Assignments, ContentDate, ContentItem, ContentKind, ContentPath, ContentStatus, ContentTitle,
-    Dates, Details, Excerpt, FeaturedImage, MAX_PAGE_LEVELS, Page, Post, Slug, Taxonomies,
-    Taxonomy, TaxonomySlug, Term, TermDescription, TermId, TermName, TermPath, VisibleFrom,
-    WrittenDate,
+    Assignments, ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus,
+    ContentTitle, ContentType, ContentTypes, Dates, Decimal, Details, Excerpt, FeaturedImage,
+    FieldDeclaration, FieldName, FieldOptions, FieldRules, FieldText, FieldType, FieldValue,
+    Fields, MAX_PAGE_LEVELS, Page, Post, Slug, Taxonomies, Taxonomy, TaxonomySlug, Term,
+    TermDescription, TermId, TermName, TermPath, TypeSlug, VisibleFrom, WrittenDate,
 };
 use domain::policy::IdentityName;
 
@@ -50,13 +51,15 @@ pub fn sample_items() -> Vec<ContentItem> {
         });
     let post = path("2026/hello")
         .zip(full)
-        .and_then(|(path, details)| Post::new(path, details, true).ok());
+        .and_then(|(path, details)| Post::new(ContentKind::Post, path, details, true).ok());
     let draft = path("draft")
         .zip(details("true", "draft"))
-        .and_then(|(path, details)| Post::new(path, details, false).ok());
+        .and_then(|(path, details)| Post::new(ContentKind::Post, path, details, false).ok());
     let page = path("about/team")
         .zip(details("2026-12-17", "équipe").zip(path("about")))
-        .and_then(|(path, (details, parent))| Page::new(path, details, Some(parent)).ok());
+        .and_then(|(path, (details, parent))| {
+            Page::new(ContentKind::Page, path, details, Some(parent)).ok()
+        });
     [
         post.map(ContentItem::Post),
         draft.map(ContentItem::Post),
@@ -78,6 +81,7 @@ fn details(title: &str, slug: &str) -> Option<Details> {
         .ok()
         .zip(Slug::new(slug).ok().zip(author))
         .map(|(title, (slug, author))| Details {
+            fields: domain::content::Fields::default(),
             title,
             slug,
             status: ContentStatus::Draft,
@@ -127,14 +131,14 @@ pub fn sample_indexed_items() -> Vec<IndexedItem> {
     let post = |sample: Sample<'_>, sticky: bool| {
         path(sample.1)
             .zip(details_of(sample))
-            .and_then(|(path, details)| Post::new(path, details, sticky).ok())
+            .and_then(|(path, details)| Post::new(ContentKind::Post, path, details, sticky).ok())
             .map(ContentItem::Post)
     };
     let page = |sample: Sample<'_>, parent: Option<&str>| {
         let parent = parent.and_then(path);
         path(sample.1)
             .zip(details_of(sample))
-            .and_then(|(path, details)| Page::new(path, details, parent).ok())
+            .and_then(|(path, details)| Page::new(ContentKind::Page, path, details, parent).ok())
             .map(ContentItem::Page)
     };
     let extra = [
@@ -358,9 +362,11 @@ fn term_id(taxonomy: &str, path: &str) -> Option<TermId> {
 
 /// `indexed` with the terms [`ASSIGNED`] gives it.
 fn with_sample_terms(indexed: IndexedItem) -> IndexedItem {
-    let key = match indexed.item.kind() {
-        ContentKind::Post => indexed.item.path().as_str().to_owned(),
-        ContentKind::Page => format!("page:{}", indexed.item.path()),
+    // Only posts and pages are given terms here; custom items are made from them.
+    let key = if indexed.item.kind() == ContentKind::Page {
+        format!("page:{}", indexed.item.path())
+    } else {
+        indexed.item.path().as_str().to_owned()
     };
     let assigned = ASSIGNED
         .iter()
@@ -389,6 +395,283 @@ fn with_sample_terms(indexed: IndexedItem) -> IndexedItem {
         ..indexed
     }
     .with_terms(held)
+}
+
+/// The items of the kinds of [`sample_types`]: each sample post as a `recipes` item and each
+/// sample page as a `docs` item, with their sticky flags, parents, terms, bodies, and visibility,
+/// so every status and the page hierarchy occur in a custom kind of each shape.
+#[must_use]
+pub fn sample_custom_items() -> Vec<IndexedItem> {
+    let kind = |slug: &str| TypeSlug::new(slug).ok().map(ContentKind::Custom);
+    let kinds = kind("recipes").zip(kind("docs"));
+    kinds.map_or_else(Vec::new, |(recipes, docs)| {
+        sample_indexed_items()
+            .into_iter()
+            .filter_map(|indexed| {
+                let item = match &indexed.item {
+                    ContentItem::Post(post) => Post::new(
+                        recipes,
+                        post.path().clone(),
+                        post.details().clone(),
+                        post.sticky(),
+                    )
+                    .map(ContentItem::Post),
+                    ContentItem::Page(page) => Page::new(
+                        docs,
+                        page.path().clone(),
+                        page.details().clone(),
+                        page.parent().cloned(),
+                    )
+                    .map(ContentItem::Page),
+                };
+                item.ok().map(|item| IndexedItem { item, ..indexed })
+            })
+            .collect()
+    })
+}
+
+/// The kinds of the custom samples: `recipes`, dated, and `docs`, hierarchical
+/// (specs/013-custom-content-types quickstart).
+#[must_use]
+pub fn sample_types() -> ContentTypes {
+    let declared = [("recipes", "Recipes", false), ("docs", "Docs", true)]
+        .into_iter()
+        .filter_map(|(slug, name, hierarchical)| {
+            TypeSlug::new(slug)
+                .ok()
+                .zip(TermName::new(name).ok())
+                .map(|(slug, name)| ContentType::new(ContentKind::Custom(slug), name, hierarchical))
+        })
+        .collect();
+    ContentTypes::new(declared).unwrap_or_default()
+}
+
+/// Items giving custom fields of [`sample_field_types`]: the first two recipes of
+/// [`sample_custom_items`], without terms, with a value of every type, including text that needs escaping and
+/// decimals without a short form, and the first post of [`sample_items`] with its `subtitle`.
+#[must_use]
+pub fn sample_field_items() -> Vec<ContentItem> {
+    let zone = TimeZoneName::parse(SAMPLE_ZONE).ok();
+    let date = |text: &str| {
+        WrittenDate::parse(text)
+            .ok()
+            .zip(zone.as_ref())
+            .and_then(|(written, zone)| ContentDate::new(written, zone).ok())
+            .map(FieldValue::Date)
+    };
+    let text = |text: &str| FieldText::new(text).ok().map(FieldValue::Text);
+    let decimal = |number: f64| Decimal::new(number).ok().map(FieldValue::Decimal);
+    let list = |values: Vec<Option<FieldValue>>| {
+        values
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .map(FieldValue::List)
+    };
+    let reference = |path: &str| {
+        TypeSlug::new("recipes")
+            .ok()
+            .zip(ContentPath::new(path).ok())
+            .map(|(slug, path)| {
+                FieldValue::Reference(ContentId::new(ContentKind::Custom(slug), path))
+            })
+    };
+    let fields = |values: Vec<(&str, Option<FieldValue>)>| -> Fields {
+        values
+            .into_iter()
+            .filter_map(|(name, value)| FieldName::new(name).ok().zip(value))
+            .collect()
+    };
+    let every = fields(vec![
+        ("servings", Some(FieldValue::Integer(4))),
+        ("rating", decimal(0.1)),
+        ("cooked_on", date("2026-12-17T09:30:00+01:00")),
+        ("cuisine", Some(FieldValue::Choice("thai".to_owned()))),
+        ("vegan", Some(FieldValue::Boolean(true))),
+        (
+            "ingredients",
+            list(vec![text("salt"), text("rice \"jasmine\" \\ é")]),
+        ),
+        ("related", list(vec![reference("2026/stew")])),
+        (
+            "notes",
+            FieldText::new("Stir.\r\nServe: hot # now")
+                .ok()
+                .map(FieldValue::LongText),
+        ),
+        (
+            "source",
+            FieldValue::address("https://example.com/soup?a=1").ok(),
+        ),
+        (
+            "photo",
+            FeaturedImage::parse("2026/soup.jpg")
+                .ok()
+                .map(FieldValue::Media),
+        ),
+    ]);
+    let extremes = fields(vec![
+        ("servings", Some(FieldValue::Integer(50))),
+        ("rating", decimal(1e300)),
+        ("cooked_on", date("2026-12-17")),
+        ("ingredients", list(vec![text("ab")])),
+    ]);
+    let subtitle = fields(vec![("subtitle", text("A greeting"))]);
+    let recipes = sample_custom_items()
+        .into_iter()
+        .filter_map(|indexed| match indexed.item {
+            // Without terms: no sample taxonomy classifies recipes.
+            ContentItem::Post(post) => Post::new(
+                post.kind(),
+                post.path().clone(),
+                Details {
+                    terms: Assignments::default(),
+                    ..post.details().clone()
+                },
+                post.sticky(),
+            )
+            .ok()
+            .map(ContentItem::Post),
+            ContentItem::Page(_) => None,
+        })
+        .zip([every, extremes])
+        .map(|(item, fields)| item.with_fields(fields));
+    let post = sample_items()
+        .into_iter()
+        .find(|item| item.kind() == ContentKind::Post)
+        .map(|item| item.with_fields(subtitle));
+    recipes.chain(post).collect()
+}
+
+/// A field `name` of `field_type` with `options`, if they are valid.
+fn sample_field(
+    name: &str,
+    field_type: FieldType,
+    options: FieldOptions,
+) -> Option<FieldDeclaration> {
+    FieldName::new(name)
+        .ok()
+        .and_then(|name| FieldDeclaration::new(name, field_type, options).ok())
+}
+
+/// The fields of the sample recipes (see [`sample_field_types`]).
+fn sample_recipe_fields() -> Vec<FieldDeclaration> {
+    let declare = sample_field;
+    let queryable = |rules: FieldRules, list: bool| FieldOptions {
+        list,
+        queryable: true,
+        rules,
+        ..FieldOptions::default()
+    };
+    let recipes = TypeSlug::new("recipes").map(ContentKind::Custom);
+    let earliest = WrittenDate::parse("2020-01-01")
+        .ok()
+        .zip(TimeZoneName::parse(SAMPLE_ZONE).ok())
+        .and_then(|(written, zone)| ContentDate::new(written, &zone).ok())
+        .map(FieldValue::Date);
+    [
+        declare(
+            "servings",
+            FieldType::Integer,
+            FieldOptions {
+                label: TermName::new("Servings").ok(),
+                ..queryable(
+                    FieldRules {
+                        min: Some(FieldValue::Integer(1)),
+                        max: Some(FieldValue::Integer(50)),
+                        ..FieldRules::default()
+                    },
+                    false,
+                )
+            },
+        ),
+        declare(
+            "rating",
+            FieldType::Decimal,
+            queryable(FieldRules::default(), false),
+        ),
+        declare(
+            "cooked_on",
+            FieldType::Date,
+            queryable(
+                FieldRules {
+                    min: earliest,
+                    ..FieldRules::default()
+                },
+                false,
+            ),
+        ),
+        declare(
+            "cuisine",
+            FieldType::Choice,
+            FieldOptions {
+                default: Some(FieldValue::Choice("thai".to_owned())),
+                ..queryable(
+                    FieldRules {
+                        values: vec!["thai".to_owned(), "french".to_owned()],
+                        ..FieldRules::default()
+                    },
+                    false,
+                )
+            },
+        ),
+        declare(
+            "vegan",
+            FieldType::Boolean,
+            queryable(FieldRules::default(), false),
+        ),
+        declare(
+            "ingredients",
+            FieldType::Text,
+            queryable(
+                FieldRules {
+                    min_length: Some(2),
+                    max_length: Some(200),
+                    min_count: Some(1),
+                    max_count: Some(100),
+                    ..FieldRules::default()
+                },
+                true,
+            ),
+        ),
+        declare(
+            "related",
+            FieldType::Reference,
+            queryable(
+                FieldRules {
+                    kinds: recipes.iter().copied().collect(),
+                    ..FieldRules::default()
+                },
+                true,
+            ),
+        ),
+        declare("notes", FieldType::LongText, FieldOptions::default()),
+        declare("source", FieldType::Address, FieldOptions::default()),
+        declare("photo", FieldType::Media, FieldOptions::default()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// [`sample_types`] with custom fields (specs/013-custom-content-types quickstart): `recipes`
+/// declare a field of every type, and posts a `subtitle`. None is required, so every sample item
+/// stays valid; `servings` (1–50, labelled), `rating`, `cooked_on` (from 2020), `cuisine` (`thai`
+/// or `french`, `thai` by default), `vegan`, `ingredients` (a list of 1–100 texts of 2–200
+/// characters), and `related` (a list of recipes) are queryable, in that order.
+#[must_use]
+pub fn sample_field_types() -> ContentTypes {
+    let recipes = TypeSlug::new("recipes").map(ContentKind::Custom);
+    let recipe_fields = sample_recipe_fields();
+    let subtitle = sample_field("subtitle", FieldType::Text, FieldOptions::default());
+    recipes
+        .ok()
+        .and_then(|recipes| sample_types().with_fields(recipes, recipe_fields).ok())
+        .and_then(|types| {
+            types
+                .with_fields(ContentKind::Post, subtitle.into_iter().collect())
+                .ok()
+        })
+        .unwrap_or_default()
 }
 
 /// The taxonomies of the samples: the built-ins, `audience` (flat, for posts and pages), and
@@ -463,9 +746,21 @@ pub fn indexed_terms(items: &[IndexedItem]) -> Vec<IndexedTerm> {
                     .count();
                 u64::try_from(holding).unwrap_or(u64::MAX)
             };
+            let custom = items
+                .iter()
+                .filter_map(|item| match item.item.kind() {
+                    ContentKind::Custom(slug) => Some(slug),
+                    ContentKind::Post | ContentKind::Page => None,
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .map(|slug| (slug, count(ContentKind::Custom(slug))))
+                .filter(|(_, count)| *count > 0)
+                .collect();
             IndexedTerm {
                 posts: count(ContentKind::Post),
                 pages: count(ContentKind::Page),
+                custom,
                 term,
             }
         })
@@ -526,7 +821,7 @@ pub fn generated_indexed_items(posts: &[GeneratedPost]) -> Vec<IndexedItem> {
                         dates,
                         ..details
                     };
-                    Post::new(path, details, sticky).ok()
+                    Post::new(ContentKind::Post, path, details, sticky).ok()
                 })
                 .map(|post| {
                     let held: BTreeSet<TermId> = GENERATED_TERMS

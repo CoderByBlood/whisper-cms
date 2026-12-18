@@ -37,7 +37,13 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Visitor Personal Data** | Names, email addresses, and IP addresses of site visitors. Held only in the operational store and never committed to Git. |
 | **Primary Instance** | The one server instance of a site that owns its authoritative stores and runs its background work; other instances forward submissions to it and read replicas (AD-033). |
 | **Pseudonymous Identifier** | An identifier that stands in for a visitor in Git; resolvable to personal data only through the operational store, so erasure needs no history rewrite. |
-| **Content Item** | A post or a page: a Markdown file under `content/posts/` or `content/pages/` whose front matter is valid for its kind (AD-050). |
+| **Content Item** | A post, a page, or an item of a content type: a Markdown file under `content/posts/`, `content/pages/`, or `content/<type slug>/` whose front matter is valid for its kind (AD-050, AD-054). |
+| **Content Type** | A kind of content a site declares in `site.toml`, such as `recipes`, named by its slug, which is also its folder; posts and pages are content types too (AD-054). |
+| **Kind** | What an item is: a post, a page, or an item of a declared type. It is part of the item's identity. |
+| **Shape** | How a kind's items are arranged: dated, as posts are, newest first and possibly sticky, or hierarchical, as pages are, with parents (AD-054). |
+| **Custom Field** | A typed field a kind declares in `site.toml`, whose value an item gives under `fields` in its front matter, checked against the field's rules. |
+| **Queryable Field** | A custom field declared `queryable`, which the index holds by value so items can be found and sorted by it (AD-055). |
+| **Field Query** | Up to 8 conditions on a kind's queryable fields, each equal to a value, a list containing a value, or a range, with an optional sort by one of them (AD-055). |
 | **Content Identity** | An item's kind and its path in its kind's folder without `.md`, such as the post `2026/hello`. Paths are compared in Unicode composed form. |
 | **Front Matter** | The fields at the start of a content file, in TOML between `+++` lines or YAML between `---` lines. The rest of the file is the body. |
 | **Publishing Status** | Whether and when visitors see a post or page: `draft` (never), `published` or `scheduled` (from its date), or `private` (only signed-in admins) (AD-052). |

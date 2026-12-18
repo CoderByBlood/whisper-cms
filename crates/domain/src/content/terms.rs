@@ -5,16 +5,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     Assignments, ContentId, ContentKind, ContentSet, Taxonomies, Taxonomy, TaxonomySlug, Term,
-    TermId, TermPath,
+    TermId, TermPath, TypeSlug,
 };
 
 /// How many items of each kind hold a term or a term below it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TermCounts {
     /// The posts.
     pub posts: u64,
     /// The pages.
     pub pages: u64,
+    /// The items of each declared type that has any, by slug.
+    pub custom: BTreeMap<TypeSlug, u64>,
 }
 
 /// Where a term conflict is.
@@ -121,18 +123,11 @@ impl TermSet {
             used: BTreeMap::new(),
             conflicts,
         };
-        let posts = items.posts().map(|post| {
-            let id = ContentId::new(ContentKind::Post, post.path().clone());
-            (id, &post.details().terms)
-        });
-        let pages = items.pages().map(|page| {
-            let id = ContentId::new(ContentKind::Page, page.path().clone());
-            (id, &page.details().terms)
-        });
-        let item_terms: BTreeMap<ContentId, Vec<TermId>> = posts
-            .chain(pages)
-            .map(|(id, assigned)| {
-                let held = resolver.item(&id, assigned, default.as_ref());
+        let item_terms: BTreeMap<ContentId, Vec<TermId>> = items
+            .items()
+            .map(|item| {
+                let id = item.id();
+                let held = resolver.item(&id, &item.details().terms, default.as_ref());
                 (id, held)
             })
             .filter(|(_, held)| !held.is_empty())
@@ -169,7 +164,7 @@ impl TermSet {
         self.items.get(id).map_or(&[], Vec::as_slice)
     }
 
-    /// How many posts and pages hold each term or a term below it, each item counted once for a
+    /// How many items of each kind hold each term or a term below it, each item counted once for a
     /// term: for every term, the numbers of each kind that [`TermSet::holding`] gives, found in
     /// one pass over the items. A term no item holds is left out.
     #[must_use]
@@ -188,6 +183,7 @@ impl TermSet {
                 match id.kind() {
                     ContentKind::Post => count.posts += 1,
                     ContentKind::Page => count.pages += 1,
+                    ContentKind::Custom(slug) => *count.custom.entry(slug).or_default() += 1,
                 }
             }
         }

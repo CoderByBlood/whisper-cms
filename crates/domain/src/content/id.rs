@@ -4,53 +4,41 @@ use std::fmt;
 
 use unicode_normalization::UnicodeNormalization;
 
+use super::TypeSlug;
 use crate::configuration::InvalidValue;
-use crate::policy::ItemKind;
 use crate::repository::RepositoryPath;
 
-/// The two kinds of content, each in its own folder.
+/// A kind of content, each in its own folder under `content/`: posts, pages, or a type the site
+/// declares (specs/013-custom-content-types research R2). Ordered posts, pages, then declared
+/// kinds by slug.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ContentKind {
-    /// A dated item, listed in archives, under `content/posts/`.
+    /// Dated items, listed in archives, under `content/posts/`.
     Post,
-    /// A standalone item that may have a parent page, under `content/pages/`.
+    /// Standalone items that may have a parent page, under `content/pages/`.
     Page,
+    /// The items of a declared type, under `content/<slug>/`.
+    Custom(TypeSlug),
 }
 
 impl ContentKind {
-    /// Both kinds.
-    pub const ALL: [Self; 2] = [Self::Post, Self::Page];
-
-    /// The kind's folder under `content/`: `posts` or `pages`.
+    /// The kind's folder under `content/`: `posts`, `pages`, or the type's slug.
     #[must_use]
-    pub const fn folder(self) -> &'static str {
+    pub fn folder(&self) -> &str {
         match self {
             Self::Post => "posts",
             Self::Page => "pages",
+            Self::Custom(slug) => slug.as_str(),
         }
     }
 
-    /// The kind's name: `post` or `page`.
+    /// The kind's name in messages: `post`, `page`, or the type's slug.
     #[must_use]
-    pub const fn name(self) -> &'static str {
+    pub fn name(&self) -> &str {
         match self {
             Self::Post => "post",
             Self::Page => "page",
-        }
-    }
-
-    /// The kind whose folder is `folder`.
-    #[must_use]
-    pub fn from_folder(folder: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.folder() == folder)
-    }
-}
-
-impl From<ContentKind> for ItemKind {
-    fn from(kind: ContentKind) -> Self {
-        match kind {
-            ContentKind::Post => Self::Post,
-            ContentKind::Page => Self::Page,
+            Self::Custom(slug) => slug.as_str(),
         }
     }
 }

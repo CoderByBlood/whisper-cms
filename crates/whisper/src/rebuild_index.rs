@@ -9,6 +9,7 @@ use adapter_git::GixRepositories;
 use adapter_index::RedbIndex;
 use adapter_policy::CedarEngine;
 use application::configuration::{Invalid, load};
+use application::content::SiteRules;
 use application::index::{RebuildError, Rebuilt, rebuild_index};
 use application::policy::load_policy;
 use application::repository::SiteRepositories;
@@ -53,8 +54,7 @@ pub fn run(args: &RebuildIndexArgs, metrics: &impl Metrics) -> ExitStatus {
         &DocumentFrontMatter,
         &store,
         metrics,
-        loaded.site.time_zone(),
-        loaded.site.taxonomies(),
+        SiteRules::of(&loaded.site),
         Some(&policy.set),
     );
     match rebuilt {
@@ -107,12 +107,22 @@ fn human(rebuilt: &Rebuilt) -> String {
     let build = &rebuilt.build;
     let noun = |count, one, many| if count == 1 { one } else { many };
     let commit = build.commit.as_str();
+    // Each declared kind with items after posts and pages, by slug, named by its slug.
+    let kinds: Vec<String> = [
+        format!("{} {}", build.posts, noun(build.posts, "post", "posts")),
+        format!("{} {}", build.pages, noun(build.pages, "page", "pages")),
+    ]
+    .into_iter()
+    .chain(
+        build
+            .custom
+            .iter()
+            .map(|(slug, count)| format!("{count} {slug}")),
+    )
+    .collect();
     format!(
-        "indexed {} {}, {} {}, and {} {} from {} (schema {}) in {:.1} s\n",
-        build.posts,
-        noun(build.posts, "post", "posts"),
-        build.pages,
-        noun(build.pages, "page", "pages"),
+        "indexed {}, and {} {} from {} (schema {}) in {:.1} s\n",
+        kinds.join(", "),
         rebuilt.terms,
         noun(rebuilt.terms, "term", "terms"),
         commit.get(..12).unwrap_or(commit),
@@ -129,6 +139,11 @@ fn built_json(rebuilt: &Rebuilt) -> serde_json::Value {
         "schema_version": build.schema_version,
         "posts": build.posts,
         "pages": build.pages,
+        "custom": build
+            .custom
+            .iter()
+            .map(|(slug, count)| (slug.to_string(), serde_json::Value::from(*count)))
+            .collect::<serde_json::Map<_, _>>(),
         "terms": rebuilt.terms,
         "seconds": rebuilt.elapsed.as_secs_f64(),
     })

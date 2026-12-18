@@ -9,11 +9,11 @@ use std::path::PathBuf;
 use adapter_config::{ContentDirectory, DocumentFrontMatter, TomlFiles};
 use adapter_policy::CedarEngine;
 use application::configuration::{Invalid, Problem, load, load_site};
-use application::content::{CheckedContent, check_content};
+use application::content::{CheckedContent, SiteRules, check_content};
 use application::policy::load_policy;
 use application::telemetry::Metrics;
 use domain::configuration::{Fingerprint, SITE_CONFIGURATION_FILE, TimeZoneName};
-use domain::content::Taxonomies;
+use domain::content::{ContentKind, ContentTypes, Taxonomies};
 use domain::policy::PolicyFingerprint;
 
 use crate::cli::{ReportFormat, ValidateArgs};
@@ -37,8 +37,30 @@ struct Checked {
     configuration: Option<Fingerprint>,
     /// The policy fingerprint.
     policy: PolicyFingerprint,
-    /// How many posts and pages, when the content was checked.
-    content: Option<(usize, usize)>,
+    /// How many items of each kind, when the content was checked.
+    content: Option<Counts>,
+}
+
+/// How many posts, pages, and items of each declared type with any, by slug, were checked.
+type Counts = (usize, usize, Vec<(String, usize)>);
+
+/// The counts of `checked`'s items.
+fn counts(checked: &CheckedContent) -> Counts {
+    let set = &checked.set;
+    let mut custom: Vec<(String, usize)> = Vec::new();
+    for item in set.items() {
+        if let ContentKind::Custom(slug) = item.kind() {
+            match custom.last_mut() {
+                Some((last, count)) if last == slug.as_str() => *count += 1,
+                _ => custom.push((slug.as_str().to_owned(), 1)),
+            }
+        }
+    }
+    (
+        set.count(ContentKind::Post),
+        set.count(ContentKind::Page),
+        custom,
+    )
 }
 
 /// What was checked, or every problem found and what was invalid: `configuration`, `policy`,
@@ -46,13 +68,14 @@ struct Checked {
 type Outcome = Result<Checked, (Invalid, &'static str)>;
 
 /// What the configuration gave: the files read, its fingerprint when checked, the repository,
-/// the site's time zone, and its taxonomies.
+/// the site's time zone, its taxonomies, and its content types.
 type Site = (
     Vec<PathBuf>,
     Option<Fingerprint>,
     PathBuf,
     TimeZoneName,
     Taxonomies,
+    ContentTypes,
 );
 
 /// Runs `validate` or `policy validate` and writes its report.
@@ -67,7 +90,15 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
                         let files = vec![repository.join(SITE_CONFIGURATION_FILE)];
                         let zone = site.time_zone().clone();
                         let taxonomies = site.taxonomies().clone();
-                        (files, Some(fingerprint), repository, zone, taxonomies)
+                        let types = site.content_types().clone();
+                        (
+                            files,
+                            Some(fingerprint),
+                            repository,
+                            zone,
+                            taxonomies,
+                            types,
+                        )
                     })
                 }
                 Check::Policy => Ok((
@@ -76,6 +107,7 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
                     repository,
                     TimeZoneName::utc(),
                     Taxonomies::default(),
+                    ContentTypes::default(),
                 )),
             }
         }
@@ -100,13 +132,14 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
                     repository,
                     loaded.site.time_zone().clone(),
                     loaded.site.taxonomies().clone(),
+                    loaded.site.content_types().clone(),
                 )
             }),
             Err(error) => return crate::fail(&error, ExitStatus::Usage),
         },
     };
     let outcome: Outcome = site.map_err(|invalid| (invalid, "configuration")).and_then(
-        |(files, configuration, repository, zone, taxonomies)| {
+        |(files, configuration, repository, zone, taxonomies, types)| {
             let policy = load_policy(&TomlFiles, &CedarEngine, metrics, &repository);
             let content = (check == Check::All).then(|| {
                 let set = policy.as_ref().ok().map(|policy| &policy.set);
@@ -116,8 +149,11 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
                     front_matter,
                     metrics,
                     &repository,
-                    &zone,
-                    &taxonomies,
+                    SiteRules {
+                        zone: &zone,
+                        taxonomies: &taxonomies,
+                        types: &types,
+                    },
                     set,
                 )
             });
@@ -147,9 +183,7 @@ fn combine(
     policy: Result<(PolicyFingerprint, Vec<PathBuf>), Invalid>,
     content: Option<CheckedContent>,
 ) -> Outcome {
-    let counts = content
-        .as_ref()
-        .map(|checked| (checked.set.posts().count(), checked.set.pages().count()));
+    let counts = content.as_ref().map(counts);
     match (policy, content.and_then(|checked| checked.invalid)) {
         (Ok((policy, policy_files)), None) => Ok(Checked {
             files: files.into_iter().chain(policy_files).collect(),
@@ -176,14 +210,20 @@ fn human(outcome: &Outcome) {
             for file in &checked.files {
                 let _ = writeln!(text, "checked {}", file.display());
             }
-            if let Some((posts, pages)) = checked.content {
-                let noun = |count, one, many| if count == 1 { one } else { many };
-                let _ = writeln!(
-                    text,
-                    "checked {posts} {} and {pages} {}",
-                    noun(posts, "post", "posts"),
-                    noun(pages, "page", "pages")
-                );
+            if let Some((posts, pages, custom)) = &checked.content {
+                let noun = |count: usize, one, many| if count == 1 { one } else { many };
+                let mut kinds = vec![
+                    format!("{posts} {}", noun(*posts, "post", "posts")),
+                    format!("{pages} {}", noun(*pages, "page", "pages")),
+                ];
+                kinds.extend(custom.iter().map(|(slug, count)| format!("{count} {slug}")));
+                let last = kinds.pop().unwrap_or_default();
+                let joined = if kinds.len() == 1 {
+                    format!("{} and {last}", kinds.join(", "))
+                } else {
+                    format!("{}, and {last}", kinds.join(", "))
+                };
+                let _ = writeln!(text, "checked {joined}");
             }
             match checked.configuration {
                 Some(fingerprint) => {
@@ -241,11 +281,17 @@ fn json(outcome: &Outcome, check: Check) -> serde_json::Value {
     if check == Check::All
         && let Some(fields) = report.as_object_mut()
     {
-        let content = outcome.as_ref().ok().and_then(|checked| checked.content);
-        let content = content.map_or(
-            serde_json::Value::Null,
-            |(posts, pages)| serde_json::json!({ "posts": posts, "pages": pages }),
-        );
+        let content = outcome
+            .as_ref()
+            .ok()
+            .and_then(|checked| checked.content.as_ref());
+        let content = content.map_or(serde_json::Value::Null, |(posts, pages, custom)| {
+            let custom: serde_json::Map<String, serde_json::Value> = custom
+                .iter()
+                .map(|(slug, count)| (slug.clone(), serde_json::Value::from(*count)))
+                .collect();
+            serde_json::json!({ "posts": posts, "pages": pages, "custom": custom })
+        });
         fields.insert("content".to_owned(), content);
     }
     report

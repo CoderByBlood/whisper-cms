@@ -46,8 +46,11 @@ fn checking_opens_one_span_and_counts_items_by_kind_and_outcome() {
             &fm,
             metrics,
             repository,
-            &TimeZoneName::parse("UTC").unwrap(),
-            &testkit::content::sample_taxonomies(),
+            application::content::SiteRules {
+                zone: &TimeZoneName::parse("UTC").unwrap(),
+                taxonomies: &testkit::content::sample_taxonomies(),
+                types: &domain::content::ContentTypes::default(),
+            },
             Some(&policy),
         )
     });
@@ -102,8 +105,11 @@ fn a_valid_site_records_a_valid_outcome_and_an_empty_one_no_counts() {
             &FakeFrontMatter::default(),
             metrics,
             repository,
-            &TimeZoneName::parse("UTC").unwrap(),
-            &testkit::content::sample_taxonomies(),
+            application::content::SiteRules {
+                zone: &TimeZoneName::parse("UTC").unwrap(),
+                taxonomies: &testkit::content::sample_taxonomies(),
+                types: &domain::content::ContentTypes::default(),
+            },
             None,
         )
     });

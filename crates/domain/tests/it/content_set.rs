@@ -8,6 +8,7 @@ use domain::configuration::InvalidValue;
 use domain::content::{
     Assignments, Conflict, ContentConflict, ContentId, ContentItem, ContentKind, ContentPath,
     ContentSet, ContentStatus, ContentTitle, Dates, Details, MAX_PAGE_LEVELS, Page, Post, Slug,
+    TypeSlug,
 };
 use domain::policy::IdentityName;
 
@@ -15,6 +16,7 @@ type TestResult = Result<(), InvalidValue>;
 
 fn details(slug: &str, author: &str) -> Result<Details, InvalidValue> {
     Ok(Details {
+        fields: domain::content::Fields::default(),
         title: ContentTitle::new("T")?,
         slug: Slug::new(slug)?,
         status: ContentStatus::Draft,
@@ -28,6 +30,7 @@ fn details(slug: &str, author: &str) -> Result<Details, InvalidValue> {
 
 fn post(path: &str, slug: &str) -> Result<ContentItem, InvalidValue> {
     Ok(ContentItem::Post(Post::new(
+        ContentKind::Post,
         ContentPath::new(path)?,
         details(slug, "ana")?,
         false,
@@ -36,6 +39,7 @@ fn post(path: &str, slug: &str) -> Result<ContentItem, InvalidValue> {
 
 fn page(path: &str, slug: &str, parent: Option<&str>) -> Result<ContentItem, InvalidValue> {
     Ok(ContentItem::Page(Page::new(
+        ContentKind::Page,
         ContentPath::new(path)?,
         details(slug, "ana")?,
         parent.map(ContentPath::new).transpose()?,
@@ -171,7 +175,7 @@ fn authors_must_be_admins_when_a_policy_is_given() -> TestResult {
     if let Some(ContentItem::Post(p)) = items.get_mut(1) {
         let mut d = p.details().clone();
         d.author = IdentityName::new("zoe")?;
-        *p = Post::new(p.path().clone(), d, false)?;
+        *p = Post::new(ContentKind::Post, p.path().clone(), d, false)?;
     }
     let admins: BTreeSet<IdentityName> = [IdentityName::new("ana")?].into();
     let (set, found) = ContentSet::check(items.clone(), &[], Some(&admins));
@@ -330,7 +334,7 @@ fn ancestors_are_listed_nearest_first_and_stop_where_the_set_does() -> TestResul
     );
     let names = |path: &str| -> Result<Vec<String>, InvalidValue> {
         Ok(set
-            .ancestors(&ContentPath::new(path)?)
+            .ancestors(ContentKind::Page, &ContentPath::new(path)?)
             .iter()
             .map(|page| page.path().as_str().to_owned())
             .collect())
@@ -351,5 +355,234 @@ fn a_chain_of_ten_thousand_pages_is_checked_in_one_pass() -> TestResult {
     assert!(started.elapsed() < std::time::Duration::from_secs(2));
     assert_eq!(set.len(), 10);
     assert_eq!(found.len(), 9_990);
+    Ok(())
+}
+
+fn kind(slug: &str) -> Result<ContentKind, InvalidValue> {
+    TypeSlug::new(slug).map(ContentKind::Custom)
+}
+
+fn dated(of: &str, path: &str, slug: &str) -> Result<ContentItem, InvalidValue> {
+    Ok(ContentItem::Post(Post::new(
+        kind(of)?,
+        ContentPath::new(path)?,
+        details(slug, "ana")?,
+        false,
+    )?))
+}
+
+fn below(
+    of: &str,
+    path: &str,
+    slug: &str,
+    parent: Option<&str>,
+) -> Result<ContentItem, InvalidValue> {
+    Ok(ContentItem::Page(Page::new(
+        kind(of)?,
+        ContentPath::new(path)?,
+        details(slug, "ana")?,
+        parent.map(ContentPath::new).transpose()?,
+    )?))
+}
+
+#[test]
+fn slugs_and_paths_are_unique_within_each_kind_only() -> TestResult {
+    let items = vec![
+        post("soup", "soup")?,
+        dated("recipes", "soup", "soup")?,
+        dated("events", "soup", "soup")?,
+        page("soup", "soup", None)?,
+        below("docs", "soup", "soup", None)?,
+    ];
+    let (set, found) = ContentSet::check(items, &[], None);
+    assert_eq!(found, Vec::new());
+    assert_eq!(set.len(), 5);
+    assert_eq!(set.count(kind("recipes")?), 1);
+    assert_eq!(set.count(ContentKind::Post), 1);
+    assert_eq!(set.posts().count(), 3);
+    assert_eq!(set.pages().count(), 2);
+    assert_eq!(set.items().count(), 5);
+    let twice = conflicts(
+        vec![dated("recipes", "a", "x")?, dated("recipes", "b", "x")?],
+        &[],
+    );
+    assert_eq!(
+        twice,
+        [
+            (
+                0,
+                Conflict::DuplicateSlug {
+                    slug: Slug::new("x")?,
+                    other: id(kind("recipes")?, "b")?,
+                }
+            ),
+            (
+                1,
+                Conflict::DuplicateSlug {
+                    slug: Slug::new("x")?,
+                    other: id(kind("recipes")?, "a")?,
+                }
+            ),
+        ]
+    );
+    let folded = conflicts(
+        vec![dated("recipes", "Soup", "a")?],
+        &[id(kind("recipes")?, "soup")?],
+    );
+    assert_eq!(
+        folded,
+        [(
+            0,
+            Conflict::DuplicatePath {
+                other: id(kind("recipes")?, "soup")?,
+            }
+        )]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_hierarchical_item_has_a_parent_of_its_own_kind() -> TestResult {
+    let (set, found) = ContentSet::check(
+        vec![
+            below("docs", "install", "install", None)?,
+            below("docs", "install/linux", "linux", Some("install"))?,
+            page("about", "about", None)?,
+            below("docs", "team", "team", Some("about"))?,
+            page("team", "team", Some("install"))?,
+        ],
+        &[],
+        None,
+    );
+    let found: Vec<(usize, Conflict)> = found.into_iter().map(|c| (c.index, c.conflict)).collect();
+    assert_eq!(
+        found,
+        [
+            (
+                4,
+                Conflict::UnknownParent {
+                    parent: ContentPath::new("install")?,
+                    is_post: false,
+                }
+            ),
+            (
+                3,
+                Conflict::UnknownParent {
+                    parent: ContentPath::new("about")?,
+                    is_post: false,
+                }
+            ),
+        ]
+    );
+    let names: Vec<&str> = set
+        .ancestors(kind("docs")?, &ContentPath::new("install/linux")?)
+        .iter()
+        .map(|page| page.path().as_str())
+        .collect();
+    assert_eq!(names, ["install"]);
+    assert_eq!(
+        set.ancestors(ContentKind::Page, &ContentPath::new("install/linux")?),
+        Vec::<&domain::content::Page>::new()
+    );
+    Ok(())
+}
+
+#[test]
+fn a_custom_hierarchy_has_its_own_cycles_and_depth() -> TestResult {
+    let cycle = conflicts(
+        vec![
+            below("docs", "a", "a", Some("b"))?,
+            below("docs", "b", "b", Some("a"))?,
+            page("a", "a", Some("b"))?,
+            page("b", "b", None)?,
+        ],
+        &[],
+    );
+    let pages: Arc<[ContentPath]> = Arc::from([ContentPath::new("a")?, ContentPath::new("b")?]);
+    assert_eq!(
+        cycle,
+        [
+            (
+                0,
+                Conflict::PageCycle {
+                    pages: Arc::clone(&pages)
+                }
+            ),
+            (1, Conflict::PageCycle { pages }),
+        ]
+    );
+    Ok(())
+}
+
+/// `item` with `field` naming each of `targets`: one value when there is one, a list otherwise.
+fn referring(
+    item: ContentItem,
+    field: &str,
+    targets: &[ContentId],
+) -> Result<ContentItem, InvalidValue> {
+    use domain::content::{FieldName, FieldValue, Fields};
+    let values: Vec<FieldValue> = targets.iter().cloned().map(FieldValue::Reference).collect();
+    let value = match values.as_slice() {
+        [one] => one.clone(),
+        _ => FieldValue::List(values),
+    };
+    let fields: Fields = [(FieldName::new(field)?, value)].into_iter().collect();
+    Ok(item.with_fields(fields))
+}
+
+#[test]
+fn a_reference_must_name_an_item_of_the_site() -> TestResult {
+    use domain::content::{FieldName, FieldValue, Fields};
+    let recipes = TypeSlug::new("recipes").map(ContentKind::Custom)?;
+    let missing = id(recipes, "2026/stew")?;
+    let invalid = id(recipes, "broken")?;
+    let items = vec![
+        // A reference to a valid item, hidden or not, and to one whose file is invalid.
+        referring(
+            post("a", "a")?,
+            "related",
+            &[id(ContentKind::Page, "about")?, invalid.clone()],
+        )?,
+        page("about", "about", None)?,
+        // A missing target, named twice in one list and once in another field.
+        post("b", "b")?.with_fields(
+            [
+                (
+                    FieldName::new("related")?,
+                    FieldValue::List(vec![
+                        FieldValue::Reference(missing.clone()),
+                        FieldValue::Reference(missing.clone()),
+                    ]),
+                ),
+                (
+                    FieldName::new("seealso")?,
+                    FieldValue::Reference(missing.clone()),
+                ),
+            ]
+            .into_iter()
+            .collect::<Fields>(),
+        ),
+    ];
+    let found = conflicts(items, std::slice::from_ref(&invalid));
+    let field = |name: &str| domain::content::FieldName::new(name);
+    assert_eq!(
+        found,
+        [
+            (
+                2,
+                Conflict::UnknownReference {
+                    field: field("related")?,
+                    target: missing.clone(),
+                }
+            ),
+            (
+                2,
+                Conflict::UnknownReference {
+                    field: field("seealso")?,
+                    target: missing,
+                }
+            ),
+        ]
+    );
     Ok(())
 }

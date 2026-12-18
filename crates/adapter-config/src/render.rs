@@ -7,13 +7,14 @@ use application::policy::Identities;
 use domain::configuration::{
     InstanceSettings, KeySourceSettings, RepositorySource, SiteConfiguration,
 };
+use domain::content::{ContentKind, FieldDeclaration, FieldValue};
 use domain::policy::{
     ExtensionSelector, Grant, IdentityName, POLICY_SCHEMA, PathPattern, Role, RoleName, SignerRule,
 };
 
 /// The starter site configuration for `site`: every setting with a comment saying what it is,
-/// and commented-out examples of a description, a default category, a second environment, and a
-/// taxonomy, when `site` has none of its own.
+/// and commented-out examples of a description, a default category, a second environment, a
+/// taxonomy, a content type, and a custom field, when `site` has none of its own.
 #[must_use]
 pub fn render_site_configuration(site: &SiteConfiguration) -> String {
     let mut text = String::from(
@@ -82,7 +83,102 @@ pub fn render_site_configuration(site: &SiteConfiguration) -> String {
             kinds.join(", ")
         );
     }
+    comment(&mut text, SITE_SCHEMA, "types");
+    let mut types = site.content_types().declared().peekable();
+    if types.peek().is_none() {
+        text.push_str("# [types.recipes]\n# name = \"Recipes\"\n# hierarchical = false\n");
+    }
+    for declared in types {
+        let _ = writeln!(
+            text,
+            "[types.{}]\nname = {}\nhierarchical = {}",
+            declared.kind().folder(),
+            quote(declared.name().as_str()),
+            declared.hierarchical(),
+        );
+    }
+    comment(&mut text, SITE_SCHEMA, "fields");
+    let mut kinds = site
+        .content_types()
+        .iter()
+        .filter(|declared| !declared.fields().is_empty())
+        .peekable();
+    if kinds.peek().is_none() {
+        text.push_str("# [fields.posts.subtitle]\n# type = \"text\"\n# max_length = 200\n");
+    }
+    for declared in kinds {
+        for field in declared.fields() {
+            field_table(&mut text, declared.kind().folder(), field);
+        }
+    }
     text
+}
+
+/// Appends the `[fields.<kind>.<name>]` table declaring `field`, with only the settings it
+/// gives.
+fn field_table(text: &mut String, kind: &str, field: &FieldDeclaration) {
+    let options = field.options();
+    let rules = &options.rules;
+    let _ = writeln!(
+        text,
+        "[fields.{kind}.{}]\ntype = {}",
+        field.name(),
+        quote(field.field_type().as_str())
+    );
+    let mut line = |name: &str, value: String| {
+        let _ = writeln!(text, "{name} = {value}");
+    };
+    for (name, set) in [
+        ("list", options.list),
+        ("required", options.required),
+        ("queryable", options.queryable),
+    ] {
+        if set {
+            line(name, "true".to_owned());
+        }
+    }
+    if let Some(label) = &options.label {
+        line("label", quote(label.as_str()));
+    }
+    let counts = [
+        ("min_length", rules.min_length),
+        ("max_length", rules.max_length),
+        ("min_count", rules.min_count),
+        ("max_count", rules.max_count),
+    ];
+    for (name, count) in counts {
+        if let Some(count) = count {
+            line(name, count.to_string());
+        }
+    }
+    for (name, value) in [
+        ("min", &rules.min),
+        ("max", &rules.max),
+        ("default", &options.default),
+    ] {
+        if let Some(value) = value {
+            line(name, toml_value(value));
+        }
+    }
+    if !rules.values.is_empty() {
+        line("values", list(rules.values.iter().map(String::as_str)));
+    }
+    if !rules.kinds.is_empty() {
+        line("kinds", list(rules.kinds.iter().map(ContentKind::folder)));
+    }
+}
+
+/// `value` as TOML writes it: text quoted, dates bare, lists in brackets.
+fn toml_value(value: &FieldValue) -> String {
+    match value {
+        FieldValue::Integer(_) | FieldValue::Boolean(_) | FieldValue::Date(_) => value.to_string(),
+        FieldValue::Decimal(number) => toml::Value::Float(number.get()).to_string(),
+        FieldValue::List(values) => {
+            let shown: Vec<String> = values.iter().map(toml_value).collect();
+            format!("[{}]", shown.join(", "))
+        }
+        _ => quote(&value.to_string()),
+    }
 }
 
 /// The local instance settings file for `settings`.

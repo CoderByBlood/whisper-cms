@@ -16,8 +16,11 @@ fn read(kind: ContentKind, text: &str) -> ContentFile {
         Path::new("/site/content/posts/2026/hello.md"),
         text.as_bytes(),
         &DocumentFrontMatter,
-        &TimeZoneName::parse("Europe/Paris").unwrap(),
-        &testkit::content::sample_taxonomies(),
+        application::content::SiteRules {
+            zone: &TimeZoneName::parse("Europe/Paris").unwrap(),
+            taxonomies: &testkit::content::sample_taxonomies(),
+            types: &domain::content::ContentTypes::default(),
+        },
     )
     .unwrap()
 }

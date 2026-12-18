@@ -8,9 +8,13 @@ use domain::configuration::{
     KeySourceSettings, RepositorySource, SchemaVersion, SiteConfiguration, SiteDescription,
     SiteDirectory, SiteTitle, TimeZoneName, time_zone_names,
 };
-use domain::content::{ContentKind, Taxonomies, Taxonomy, TaxonomySlug, TermName, TermPath};
+use domain::content::{
+    ContentKind, ContentTypes, Taxonomies, Taxonomy, TaxonomySlug, TermName, TermPath,
+};
 use domain::repository::CommitId;
 
+use super::fields::site_fields;
+use super::types::{keys_of, site_types, type_names};
 use super::walk::{Layer, Leaf, Walk, shown, suggestion, take};
 use super::{
     COMMAND_LINE, FieldKind, Invalid, Key, Node, Overrides, Position, Problem, ProblemCode,
@@ -63,14 +67,20 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
             .map(|l| l.table().and_then(|entries| environments(l, entries))),
         &mut problems,
     );
-    let taxonomies = site_taxonomies(&walk, &mut problems);
-    match (
+    let types = site_types(&walk, &taxonomy_names(&walk), &mut problems);
+    let taxonomies = site_taxonomies(&walk, types.as_ref(), &mut problems);
+    // A site whose time zone is invalid is refused; its dates are read in UTC meanwhile.
+    let utc = TimeZoneName::utc();
+    let zone = time_zone.as_ref().unwrap_or(&utc);
+    let types = types.and_then(|types| site_fields(&walk, types, zone, &mut problems));
+    // The types are checked against the taxonomies above, so the configuration takes them.
+    let site = match (
         problems.is_empty(),
         title,
         base_address,
         time_zone,
         environments,
-        taxonomies,
+        (taxonomies, types),
     ) {
         (
             true,
@@ -78,17 +88,38 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
             Some(base_address),
             Some(time_zone),
             Some(environments),
-            Some(taxonomies),
-        ) => Ok(
-            SiteConfiguration::new(title, description, base_address, time_zone, environments)
-                .with_taxonomies(taxonomies),
-        ),
-        _ => Err(Invalid::new(problems)),
-    }
+            (Some(taxonomies), Some(types)),
+        ) => SiteConfiguration::new(title, description, base_address, time_zone, environments)
+            .with_taxonomies(taxonomies)
+            .with_content_types(types)
+            .ok(),
+        _ => None,
+    };
+    site.ok_or_else(|| Invalid::new(problems))
 }
 
-/// The taxonomies `walk` declares, and its default category; their problems go into `problems`.
-fn site_taxonomies(walk: &Walk<'_>, problems: &mut Vec<Problem>) -> Option<Taxonomies> {
+/// The names of the site's taxonomies: the built-ins and those the `taxonomies` table of `walk`
+/// gives, valid or not.
+fn taxonomy_names(walk: &Walk<'_>) -> Vec<String> {
+    [TaxonomySlug::categories(), TaxonomySlug::tags()]
+        .iter()
+        .map(ToString::to_string)
+        .chain(keys_of(walk, "taxonomies"))
+        .collect()
+}
+
+/// The taxonomies `walk` declares, each classifying posts, pages, or the kinds of `types`, and
+/// its default category; their problems go into `problems`. `types` is `None` when the types
+/// have problems of their own, and then a taxonomy naming one of them is left alone.
+fn site_taxonomies(
+    walk: &Walk<'_>,
+    types: Option<&ContentTypes>,
+    problems: &mut Vec<Problem>,
+) -> Option<Taxonomies> {
+    let kinds = Kinds {
+        types,
+        names: type_names(walk),
+    };
     let default_category = take(
         walk.leaf("site.default_category")
             .map(|l| l.string().and_then(|s| l.check(TermPath::new(s)))),
@@ -99,7 +130,7 @@ fn site_taxonomies(walk: &Walk<'_>, problems: &mut Vec<Problem>) -> Option<Taxon
         Some(leaf) => take(
             Some(
                 leaf.table()
-                    .and_then(|entries| declared_taxonomies(leaf, entries))
+                    .and_then(|entries| declared_taxonomies(leaf, entries, &kinds))
                     .and_then(|declared| leaf.check(Taxonomies::new(declared, default_category))),
             ),
             problems,
@@ -112,11 +143,12 @@ fn site_taxonomies(walk: &Walk<'_>, problems: &mut Vec<Problem>) -> Option<Taxon
 fn declared_taxonomies(
     leaf: &Leaf<'_>,
     entries: &[(Key, Node)],
+    kinds: &Kinds<'_>,
 ) -> Result<Vec<Taxonomy>, Vec<Problem>> {
     let mut problems = Vec::new();
     let mut declared = Vec::new();
     for (key, node) in entries {
-        match declared_taxonomy(leaf, key, node) {
+        match declared_taxonomy(leaf, key, node, kinds) {
             Ok(taxonomy) => declared.push(taxonomy),
             Err(found) => problems.extend(found),
         }
@@ -170,8 +202,8 @@ fn taxonomy_slug(leaf: &Leaf<'_>, key: &Key, setting: &str) -> Result<TaxonomySl
         })
 }
 
-/// The problem with a declaration at `setting` that is not a table.
-fn not_a_table(leaf: &Leaf<'_>, node: &Node, setting: &str) -> Problem {
+/// The problem with a declaration at `setting` that is not a table, which needs `needs`.
+pub(super) fn not_a_table(leaf: &Leaf<'_>, node: &Node, setting: &str, needs: &str) -> Problem {
     Problem::new(
         ProblemCode::WrongType,
         leaf.file,
@@ -181,17 +213,22 @@ fn not_a_table(leaf: &Leaf<'_>, node: &Node, setting: &str) -> Problem {
     .setting(setting)
     .expected(FieldKind::Table.article())
     .help(Some(format!(
-        "write it as a table, `[{setting}]`, with `name` and `kinds`"
+        "write it as a table, `[{setting}]`, with {needs}"
     )))
 }
 
 /// Checks the taxonomy `key` declares: its slug, then its settings.
-fn declared_taxonomy(leaf: &Leaf<'_>, key: &Key, node: &Node) -> Result<Taxonomy, Vec<Problem>> {
+fn declared_taxonomy(
+    leaf: &Leaf<'_>,
+    key: &Key,
+    node: &Node,
+    kinds: &Kinds<'_>,
+) -> Result<Taxonomy, Vec<Problem>> {
     let setting = format!("taxonomies.{}", shown(&key.name));
     let slug = taxonomy_slug(leaf, key, &setting);
     if !matches!(node.value, Value::Table(_)) {
         let mut problems = slug.err().unwrap_or_default();
-        problems.push(not_a_table(leaf, node, &setting));
+        problems.push(not_a_table(leaf, node, &setting, "`name` and `kinds`"));
         return Err(problems);
     }
     let file = SourceFile {
@@ -202,7 +239,7 @@ fn declared_taxonomy(leaf: &Leaf<'_>, key: &Key, node: &Node) -> Result<Taxonomy
     let mut problems: Vec<Problem> = walk
         .problems
         .iter()
-        .map(|problem| nested(problem, &setting, key.position))
+        .map(|problem| nested(problem, &setting, key.position, TAXONOMY_HELP))
         .collect();
     let leaf_of = |name: &str| {
         walk.leaf(name).map(|found| Leaf {
@@ -244,8 +281,8 @@ fn declared_taxonomy(leaf: &Leaf<'_>, key: &Key, node: &Node) -> Result<Taxonomy
     let kinds_leaf = leaf_of("kinds");
     let taxonomy = take(
         kinds_leaf.as_ref().map(|l| {
-            kinds(l).and_then(
-                |kinds| match (slug.as_ref().ok(), name.clone(), hierarchical) {
+            classified(l, kinds).and_then(|kinds| {
+                match (slug.as_ref().ok(), name.clone(), hierarchical) {
                     (Some(slug), Some(name), Some(hierarchical)) => {
                         let declared = Taxonomy::new(slug.clone(), name, hierarchical, kinds);
                         declared
@@ -253,8 +290,8 @@ fn declared_taxonomy(leaf: &Leaf<'_>, key: &Key, node: &Node) -> Result<Taxonomy
                             .map_err(|error| vec![kinds_problem(l, &error)])
                     }
                     _ => Ok(None),
-                },
-            )
+                }
+            })
         }),
         &mut problems,
     )
@@ -266,8 +303,16 @@ fn declared_taxonomy(leaf: &Leaf<'_>, key: &Key, node: &Node) -> Result<Taxonomy
     }
 }
 
-/// The kinds `leaf`, a list of `posts` and `pages`, lists.
-fn kinds(leaf: &Leaf<'_>) -> Result<BTreeSet<ContentKind>, Vec<Problem>> {
+/// The kinds a taxonomy may classify: posts, pages, and the kinds of `types`; `names` are the
+/// names the `types` table gives, valid or not.
+struct Kinds<'a> {
+    types: Option<&'a ContentTypes>,
+    names: Vec<String>,
+}
+
+/// The kinds `leaf`, a list of `posts`, `pages`, and declared types, lists. A name of the `types`
+/// table that is not a valid type is left out: the type's own problems report it.
+fn classified(leaf: &Leaf<'_>, known: &Kinds<'_>) -> Result<BTreeSet<ContentKind>, Vec<Problem>> {
     let Value::Array(elements) = &leaf.node.value else {
         let problem = leaf.wrong_type(&leaf.node.value);
         return Err(vec![problem.help(Some(KINDS_HELP.to_owned()))]);
@@ -283,12 +328,21 @@ fn kinds(leaf: &Leaf<'_>) -> Result<BTreeSet<ContentKind>, Vec<Problem>> {
             layer: leaf.layer,
         };
         let kind = match &element.value {
-            Value::String(text) => [ContentKind::Post, ContentKind::Page]
-                .into_iter()
-                .find(|kind| kind.folder() == text)
+            Value::String(text) => known
+                .types
+                .map_or_else(
+                    || {
+                        [ContentKind::Post, ContentKind::Page]
+                            .into_iter()
+                            .find(|kind| kind.folder() == text)
+                    },
+                    |types| types.kind_of(text),
+                )
+                .map(Some)
+                .or_else(|| known.names.contains(text).then_some(None))
                 .ok_or(InvalidValue::UnknownKind)
                 .and_then(|kind| {
-                    if kinds.insert(kind) {
+                    if kind.is_none_or(|kind| kinds.insert(kind)) {
                         Ok(())
                     } else {
                         Err(InvalidValue::Duplicate)
@@ -326,10 +380,13 @@ fn kinds_problem(leaf: &Leaf<'_>, error: &InvalidValue) -> Problem {
     leaf.problem(error).help(Some(KINDS_HELP.to_owned()))
 }
 
+/// The help of a problem inside a taxonomy's table that has none of its own.
+const TAXONOMY_HELP: &str = "a taxonomy has a `name`, `kinds`, and optionally `hierarchical`";
+
 /// `problem`, found walking a table on its own, as a problem of `setting`'s table, whose key is
-/// at `position`: its setting and message name the whole setting, and it is put at the key when
-/// it has no place of its own.
-fn nested(problem: &Problem, setting: &str, position: Position) -> Problem {
+/// at `position`: its setting and message name the whole setting, it is put at the key when it
+/// has no place of its own, and it has `help` when it has none of its own.
+pub(super) fn nested(problem: &Problem, setting: &str, position: Position, help: &str) -> Problem {
     let inner = problem.setting.clone().unwrap_or_default();
     let whole = format!("{setting}.{inner}");
     let mut renamed = problem.clone();
@@ -338,9 +395,7 @@ fn nested(problem: &Problem, setting: &str, position: Position) -> Problem {
         .replace(&format!("`{inner}`"), &format!("`{whole}`"));
     renamed.setting = Some(whole);
     renamed.position = problem.position.or(Some(position));
-    renamed.help = problem.help.clone().or_else(|| {
-        Some("a taxonomy has a `name`, `kinds`, and optionally `hierarchical`".to_owned())
-    });
+    renamed.help = problem.help.clone().or_else(|| Some(help.to_owned()));
     renamed
 }
 
@@ -529,12 +584,14 @@ fn override_problem(setting: &str, given_by: &str, error: &InvalidValue) -> Vec<
 }
 
 /// The problem code for a rejected value.
-pub(super) const fn code_of(error: &InvalidValue) -> ProblemCode {
+pub(crate) const fn code_of(error: &InvalidValue) -> ProblemCode {
     match error {
         InvalidValue::Credentials => ProblemCode::CredentialInAddress,
         InvalidValue::Insecure => ProblemCode::InsecureAddress,
         InvalidValue::DuplicateBranch { .. } => ProblemCode::DuplicateBranch,
-        InvalidValue::ReservedTaxonomy { .. } => ProblemCode::ReservedName,
+        InvalidValue::ReservedTaxonomy { .. } | InvalidValue::ReservedType { .. } => {
+            ProblemCode::ReservedName
+        }
         InvalidValue::Unsupported { .. } => ProblemCode::UnsupportedSchema,
         _ => ProblemCode::InvalidValue,
     }

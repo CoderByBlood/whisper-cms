@@ -52,8 +52,11 @@ fn validate(
         Path::new("/site/content/x.md"),
         bytes.as_bytes(),
         &fake,
-        &zone(zone_name),
-        &testkit::content::sample_taxonomies(),
+        application::content::SiteRules {
+            zone: &zone(zone_name),
+            taxonomies: &testkit::content::sample_taxonomies(),
+            types: &testkit::content::sample_types(),
+        },
     )
 }
 
@@ -234,8 +237,11 @@ fn a_written_file_reads_back_equal_in_both_formats() {
                 path,
                 text.as_bytes(),
                 &fake,
-                &zone("Europe/London"),
-                &testkit::content::sample_taxonomies(),
+                application::content::SiteRules {
+                    zone: &zone("Europe/London"),
+                    taxonomies: &testkit::content::sample_taxonomies(),
+                    types: &testkit::content::sample_types(),
+                },
             )
             .unwrap();
             assert_eq!(read, file);
@@ -329,8 +335,11 @@ fn more_than_50_problems_are_counted_and_the_rest_omitted() {
         Path::new("/site/content/x.md"),
         format!("+++\n{FRONT}+++\n").as_bytes(),
         &fake,
-        &zone("UTC"),
-        &testkit::content::sample_taxonomies(),
+        application::content::SiteRules {
+            zone: &zone("UTC"),
+            taxonomies: &testkit::content::sample_taxonomies(),
+            types: &testkit::content::sample_types(),
+        },
     )
     .unwrap_err();
     assert_eq!(invalid.total(), 57);
@@ -356,6 +365,87 @@ fn quoted_text_is_cut_and_escaped_and_the_body_is_never_quoted() {
     );
     assert!(!message.contains(&"x".repeat(61)), "{message}");
     assert!(!format!("{found:?}").contains("The body"));
+}
+
+#[test]
+fn fields_of_the_other_shape_name_the_declared_type_and_how_to_change_it() {
+    let custom = |slug: &str| ContentKind::Custom(domain::content::TypeSlug::new(slug).unwrap());
+    let invalid = |kind: ContentKind, field: &str, value: Value| {
+        validate(
+            &id(kind, "x"),
+            FrontMatterFormat::Toml,
+            vec![
+                entry(1, "title", text("T")),
+                entry(2, "author", text("ana")),
+                entry(3, field, value),
+            ],
+            "UTC",
+        )
+        .unwrap_err()
+    };
+    for (kind, field, value, shape) in [
+        (custom("recipes"), "parent", text("about"), "hierarchical"),
+        (custom("docs"), "sticky", Value::Boolean(true), "dated"),
+    ] {
+        let found = invalid(kind, field, value);
+        let problem = found
+            .files
+            .iter()
+            .flat_map(|(_, problems)| problems.iter())
+            .next()
+            .unwrap();
+        assert_eq!(problem.code.as_str(), "field-of-other-kind");
+        // Line 3 of the front matter, after the opening delimiter.
+        assert_eq!(problem.position.map(|p| p.line), Some(4));
+        assert!(
+            problem.message.contains(&format!("{shape} items"))
+                && problem.message.contains(kind.folder()),
+            "{}",
+            problem.message
+        );
+        assert!(
+            problem
+                .help
+                .as_deref()
+                .unwrap()
+                .contains(&format!("[types.{}]", kind.folder())),
+            "{problem:?}"
+        );
+    }
+    // A page's `sticky` still says where posts belong.
+    let page = invalid(ContentKind::Page, "sticky", Value::Boolean(true));
+    let help = page
+        .files
+        .iter()
+        .flat_map(|(_, p)| p.iter())
+        .next()
+        .unwrap();
+    assert!(help.help.as_deref().unwrap().contains("content/posts/"));
+}
+
+#[test]
+fn an_item_of_an_undeclared_kind_is_an_unexpected_file() {
+    let found = validate(
+        &id(
+            ContentKind::Custom(domain::content::TypeSlug::new("events").unwrap()),
+            "x",
+        ),
+        FrontMatterFormat::Toml,
+        vec![
+            entry(1, "title", text("T")),
+            entry(2, "author", text("ana")),
+        ],
+        "UTC",
+    )
+    .unwrap_err();
+    let problem = found
+        .files
+        .iter()
+        .flat_map(|(_, p)| p.iter())
+        .next()
+        .unwrap();
+    assert_eq!(problem.code.as_str(), "unexpected-file");
+    assert!(problem.help.as_deref().unwrap().contains("[types.events]"));
 }
 
 #[test]
@@ -475,8 +565,11 @@ fn a_written_file_with_terms_reads_back_equal() {
             Path::new("/site/content/x.md"),
             text.as_bytes(),
             &fake,
-            &zone("Europe/London"),
-            &testkit::content::sample_taxonomies(),
+            application::content::SiteRules {
+                zone: &zone("Europe/London"),
+                taxonomies: &testkit::content::sample_taxonomies(),
+                types: &testkit::content::sample_types(),
+            },
         )
         .unwrap();
         assert_eq!(read, file);

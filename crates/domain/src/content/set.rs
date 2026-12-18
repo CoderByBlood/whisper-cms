@@ -6,7 +6,9 @@ use std::sync::Arc;
 
 use crate::policy::IdentityName;
 
-use super::{ContentId, ContentItem, ContentKind, ContentPath, Page, Post, Slug};
+use super::{
+    ContentId, ContentItem, ContentKind, ContentPath, FieldName, FieldValue, Page, Post, Slug,
+};
 
 /// The most levels a page hierarchy may have.
 pub const MAX_PAGE_LEVELS: usize = 10;
@@ -31,11 +33,11 @@ pub enum Conflict {
         /// The author.
         author: IdentityName,
     },
-    /// The parent is not a page.
+    /// The parent is not an item of the item's kind.
     UnknownParent {
         /// The parent named.
         parent: ContentPath,
-        /// Whether a post has that path.
+        /// Whether, for a page, a post has that path.
         is_post: bool,
     },
     /// The page is its own ancestor.
@@ -48,6 +50,15 @@ pub enum Conflict {
     PageTooDeep {
         /// Its level, the top being 1.
         levels: usize,
+    },
+    /// A reference field names no item: no file of the site has that kind and path
+    /// (specs/013-custom-content-types research R6). A hidden item, or one whose file is
+    /// invalid, is still an item.
+    UnknownReference {
+        /// The field.
+        field: FieldName,
+        /// The item it names.
+        target: ContentId,
     },
 }
 
@@ -62,8 +73,9 @@ pub struct ContentConflict {
     pub conflict: Conflict,
 }
 
-/// Items that fit together: no two share a slug or a path, every author is known, and every
-/// page's ancestors are pages, without loops, at most ten levels deep.
+/// Items that fit together: no two of a kind share a slug or a path, every author is known, and
+/// every hierarchical item's ancestors are items of its kind, without loops, at most ten levels
+/// deep.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ContentSet {
     items: BTreeMap<ContentId, ContentItem>,
@@ -101,6 +113,7 @@ impl ContentSet {
             }
         }
         hierarchy(&items, others, &mut found);
+        references(&items, &ids, others, &mut found);
         let conflicted: BTreeSet<usize> = found.iter().map(|(index, _)| *index).collect();
         let mut conflicts: Vec<ContentConflict> = found
             .into_iter()
@@ -122,7 +135,7 @@ impl ContentSet {
         (Self { items }, conflicts)
     }
 
-    /// The posts, in path order.
+    /// The dated items, as posts, of every dated kind, in identity order.
     pub fn posts(&self) -> impl Iterator<Item = &Post> {
         self.items.values().filter_map(|item| match item {
             ContentItem::Post(post) => Some(post),
@@ -130,12 +143,23 @@ impl ContentSet {
         })
     }
 
-    /// The pages, in path order.
+    /// The hierarchical items, as pages, of every hierarchical kind, in identity order.
     pub fn pages(&self) -> impl Iterator<Item = &Page> {
         self.items.values().filter_map(|item| match item {
             ContentItem::Page(page) => Some(page),
             ContentItem::Post(_) => None,
         })
+    }
+
+    /// Every item, in identity order.
+    pub fn items(&self) -> impl Iterator<Item = &ContentItem> {
+        self.items.values()
+    }
+
+    /// How many items of `kind` there are.
+    #[must_use]
+    pub fn count(&self, kind: ContentKind) -> usize {
+        self.items.keys().filter(|id| id.kind() == kind).count()
     }
 
     /// The item with identity `id`.
@@ -156,20 +180,21 @@ impl ContentSet {
         self.items.is_empty()
     }
 
-    /// The ancestors of the page at `path` that are in the set, nearest first.
+    /// The ancestors of the hierarchical item of `kind` at `path` that are in the set, nearest
+    /// first.
     #[must_use]
-    pub fn ancestors(&self, path: &ContentPath) -> Vec<&Page> {
+    pub fn ancestors(&self, kind: ContentKind, path: &ContentPath) -> Vec<&Page> {
         let mut ancestors = Vec::new();
-        let mut next = self.page(path).and_then(Page::parent);
-        while let Some(page) = next.and_then(|parent| self.page(parent)) {
+        let mut next = self.page(kind, path).and_then(Page::parent);
+        while let Some(page) = next.and_then(|parent| self.page(kind, parent)) {
             ancestors.push(page);
             next = page.parent();
         }
         ancestors
     }
 
-    fn page(&self, path: &ContentPath) -> Option<&Page> {
-        match self.get(&ContentId::new(ContentKind::Page, path.clone())) {
+    fn page(&self, kind: ContentKind, path: &ContentPath) -> Option<&Page> {
+        match self.get(&ContentId::new(kind, path.clone())) {
             Some(ContentItem::Page(page)) => Some(page),
             _ => None,
         }
@@ -239,6 +264,40 @@ fn slugs(items: &[ContentItem], ids: &[ContentId], found: &mut Vec<(usize, Confl
     }
 }
 
+/// References to items no file of the site holds, each once per field and target, in field order.
+fn references(
+    items: &[ContentItem],
+    ids: &[ContentId],
+    others: &[ContentId],
+    found: &mut Vec<(usize, Conflict)>,
+) {
+    let known: BTreeSet<&ContentId> = ids.iter().chain(others).collect();
+    for (index, item) in items.iter().enumerate() {
+        let mut named: BTreeSet<(&FieldName, &ContentId)> = BTreeSet::new();
+        for (field, value) in item.details().fields.iter() {
+            let values = match value {
+                FieldValue::List(values) => values.as_slice(),
+                single => std::slice::from_ref(single),
+            };
+            for target in values.iter().filter_map(|value| match value {
+                FieldValue::Reference(target) if !known.contains(target) => Some(target),
+                _ => None,
+            }) {
+                named.insert((field, target));
+            }
+        }
+        found.extend(named.into_iter().map(|(field, target)| {
+            (
+                index,
+                Conflict::UnknownReference {
+                    field: field.clone(),
+                    target: target.clone(),
+                },
+            )
+        }));
+    }
+}
+
 /// Unknown parents, loops, and pages too deep, in one pass over the parent links.
 fn hierarchy(items: &[ContentItem], others: &[ContentId], found: &mut Vec<(usize, Conflict)>) {
     let pages: Vec<(usize, &Page)> = items
@@ -249,9 +308,9 @@ fn hierarchy(items: &[ContentItem], others: &[ContentId], found: &mut Vec<(usize
             ContentItem::Post(_) => None,
         })
         .collect();
-    let mut by_path: BTreeMap<&ContentPath, usize> = BTreeMap::new();
+    let mut by_path: BTreeMap<(ContentKind, &ContentPath), usize> = BTreeMap::new();
     for (place, (_, page)) in pages.iter().enumerate() {
-        by_path.entry(page.path()).or_insert(place);
+        by_path.entry((page.kind(), page.path())).or_insert(place);
     }
     let existing: BTreeSet<(ContentKind, &ContentPath)> = others
         .iter()
@@ -262,14 +321,14 @@ fn hierarchy(items: &[ContentItem], others: &[ContentId], found: &mut Vec<(usize
     let parent_of = |place: usize| {
         pages
             .get(place)
-            .and_then(|(_, page)| page.parent())
-            .and_then(|parent| by_path.get(parent).copied())
+            .and_then(|(_, page)| page.parent().map(|parent| (page.kind(), parent)))
+            .and_then(|key| by_path.get(&key).copied())
     };
     for (index, page) in &pages {
         if let Some(parent) = page.parent()
-            && !known(ContentKind::Page, parent)
+            && !known(page.kind(), parent)
         {
-            let is_post = known(ContentKind::Post, parent);
+            let is_post = page.kind() == ContentKind::Page && known(ContentKind::Post, parent);
             let conflict = Conflict::UnknownParent {
                 parent: parent.clone(),
                 is_post,

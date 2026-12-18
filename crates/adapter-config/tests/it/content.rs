@@ -9,7 +9,7 @@ use application::configuration::ReadError;
 use application::content::{ContentEntry, ContentFiles, EntryKind};
 use testkit::conformance::content_files::{self, Tree};
 use testkit::conformance::front_matter::{self, Samples};
-use testkit::content::sample_items;
+use testkit::content::{sample_field_items, sample_items};
 
 const SAME_TOML: &str = "title = \"Hello\"\ntags = [\"a\", \"b\"]\ncount = 3\nratio = 1.5\nsticky = true\ndate = 2026-12-17\n\n[extra]\nkey = \"v\"\n";
 const SAME_YAML: &str = "title: Hello\ntags: [a, b]\ncount: 3\nratio: 1.5\nsticky: true\ndate: 2026-12-17\nextra:\n  key: v\n";
@@ -20,7 +20,7 @@ fn the_document_front_matter_conforms() {
         same: [SAME_TOML, SAME_YAML],
         duplicate: ["a = 1\na = 2\n", "a: 1\na: 2\n"],
         broken: ["a = \n", "a: [1\n"],
-        items: &sample_items(),
+        items: &[sample_items(), sample_field_items()].concat(),
     };
     front_matter::check(&DocumentFrontMatter, &samples).unwrap();
 }
@@ -212,8 +212,11 @@ fn a_name_that_is_not_unicode_is_refused_by_the_content_check() {
         &FakeFrontMatter::default(),
         &FakeMetrics::default(),
         Path::new("/site"),
-        &TimeZoneName::utc(),
-        &testkit::content::sample_taxonomies(),
+        application::content::SiteRules {
+            zone: &TimeZoneName::utc(),
+            taxonomies: &testkit::content::sample_taxonomies(),
+            types: &domain::content::ContentTypes::default(),
+        },
         None,
     );
     let invalid = checked.invalid.unwrap();

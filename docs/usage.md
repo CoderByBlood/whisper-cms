@@ -145,7 +145,7 @@ followed by `N problems: the repository is not sound`. `--format json` prints
 
 ## The content index
 
-WhisperCMS reads posts and pages from an index in `<site directory>/index/`, built from the
+WhisperCMS reads posts, pages, and the items of the site's own content types from an index in `<site directory>/index/`, built from the
 checked-out commit of the site repository. The index is derived: it holds nothing that is not in
 the repository, so it can be deleted and rebuilt at any time, and a new version of WhisperCMS whose
 index differs asks for a rebuild instead of converting the old one.
@@ -159,8 +159,10 @@ interrupted leaves the previous index as it was. It finds the instance as `whisp
 
 ```text
 $ whisper rebuild-index
-indexed 3 posts, 2 pages, and 5 terms from 5b6c7d8e9f0a (schema 3) in 0.2 s
+indexed 3 posts, 2 pages, 4 recipes, and 5 terms from 5b6c7d8e9f0a (schema 4) in 0.2 s
 ```
+
+Each content type `site.toml` declares that has items is counted after posts and pages, by slug.
 
 It refuses, and leaves the index untouched, when:
 
@@ -172,7 +174,7 @@ It refuses, and leaves the index untouched, when:
 - the configuration, the policy, or the content is invalid, which it reports as `whisper validate`
   does.
 
-`--format json` prints `{"outcome":"built","commit":…,"schema_version":3,"posts":…,"pages":…,"terms":…,"seconds":…}`,
+`--format json` prints `{"outcome":"built","commit":…,"schema_version":4,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"seconds":…}`,
 or `{"outcome":"refused"|"failed","reason":…,"message":…}`, with `changes` for uncommitted changes
 and the `whisper validate` fields `format`, `valid`, and `files` for invalid content.
 
@@ -187,12 +189,15 @@ and the `whisper validate` fields `format`, `valid`, and `files` for invalid con
 | 75 | Another WhisperCMS process is using the index; wait for it to finish and run the command again. |
 | 78 | Invalid settings, `site.toml`, policy, or content. |
 
-### `whisper content list [--at MOMENT] [--format human|json]`
+### `whisper content list [--at MOMENT] [--type KIND] [--format human|json]`
 
-Lists every post and page in the index, with its status, its date as written, and whether visitors
-see it at a moment, then the next instant at which that changes (docs/content.md, Statuses and what
-visitors see). Posts come newest first, as administration lists them; pages come depth first, each
-page's children by slug. It finds the instance as `whisper validate` does.
+Lists every post, page, and item of a declared type in the index, with its status, its date as
+written, and whether visitors see it at a moment, then the next instant at which that changes
+(docs/content.md, Statuses and what visitors see). Posts come newest first, as administration lists
+them; pages come depth first, each page's children by slug. Each declared type follows pages in a
+section of its own, by slug, its items newest first if it is dated and depth first if it is
+hierarchical. `--type` lists one kind only: `posts`, `pages`, or the slug of a declared type; any
+other is a bad option. It finds the instance as `whisper validate` does.
 
 `--at` takes a moment in a form front matter accepts for dates: a day (`2026-12-21`, its first
 instant), a local date-time (`2026-12-21T09:00`) read in the site's time zone, or a date-time with
@@ -218,19 +223,21 @@ next change: 2026-12-21T09:00:00+00:00 [Europe/London]
 It reads the index only, and refuses when the index was not built from the checked-out commit
 with the site's time zone: run `whisper rebuild-index`, then try again.
 
-`--format json` prints `{"outcome":"listed","commit":…,"moment":…,"posts":[…],"pages":[…],"next_change":…}`,
-each post `{"path","status","date","sticky","visible"}` and each page the same without `sticky`;
+`--format json` prints `{"outcome":"listed","commit":…,"moment":…,"posts":[…],"pages":[…],"custom":{"recipes":[…]},"next_change":…}`,
+each post `{"kind","path","status","date","sticky","visible"}`, each page the same without
+`sticky`, and each item of a declared type as a post if its type is dated and as a page otherwise;
 `moment` and `next_change` are UTC instants in RFC 3339, and `next_change` is `null` when nothing
 is waiting. A refusal prints `{"outcome":"refused","reason":…,"message":…}`, where `reason` is
 `no_repository`, `nothing_checked_out`, `no_index`, `stale_index`, `damaged_index`,
-`other_commit`, `other_time_zone`, or `in_use`.
+`other_commit`, `other_time_zone`, `other_configuration` (an index built with other taxonomies,
+content types, or fields than `site.toml` declares), `unknown_kind`, or `in_use`.
 
 | Status | `whisper content list` |
 | ------ | ---------------------- |
 | 0 | The items were listed. |
 | 1 | A file could not be read. |
-| 2 | Bad options, including a moment that cannot be read. |
-| 65 | Nothing checked out, a damaged repository, or no index, or one that is stale, damaged, or built from another commit or time zone. |
+| 2 | Bad options, including a moment that cannot be read or a kind the site does not have. |
+| 65 | Nothing checked out, a damaged repository, or no index, or one that is stale, damaged, or built from another commit, time zone, or configuration. |
 | 66 | The site directory holds no repository. |
 | 75 | Another WhisperCMS process is using the index. |
 | 78 | Invalid settings or `site.toml`. |
@@ -239,7 +246,8 @@ is waiting. A refusal prints `{"outcome":"refused","reason":…,"message":…}`,
 
 Lists every taxonomy in the index, `categories` and `tags` first, then the site's own by slug, and
 each taxonomy's terms in path order, each below its parent. Each term shows its name, how many
-posts and pages hold it or a term below it, how many of those visitors see at the moment, and
+items of each kind its taxonomy classifies hold it or a term below it, how many of those visitors
+see at the moment, and
 `undefined` when it is a flat taxonomy's term that no file defines (docs/content.md, Taxonomies).
 It takes the options of `whisper content list`.
 
@@ -262,22 +270,65 @@ series (Series, hierarchical)
   (no terms)
 ```
 
-It refuses as `whisper content list` does, and also when the index was built with other taxonomy
+It refuses as `whisper content list` does, including when the index was built with other taxonomy
 declarations or another default category than `site.toml`'s: run `whisper rebuild-index`, then
 try again.
 
 `--format json` prints `{"outcome":"listed","commit":…,"moment":…,"taxonomies":[…]}`, each
 taxonomy `{"slug","name","hierarchical","kinds","terms"}` and each term
-`{"path","name","description","defined","posts","pages","visible_posts","visible_pages"}`, with
-`description` `null` when there is none. A refusal is that of `whisper content list`, whose
-`reason` may also be `other_taxonomies`.
+`{"path","name","description","defined","posts","pages","visible_posts","visible_pages","custom"}`,
+with `description` `null` when there is none and `custom` counting the items of each declared type
+the taxonomy classifies, such as `{"recipes":{"total":3,"visible":3}}`. A refusal is that of
+`whisper content list`.
 
 | Status | `whisper taxonomy list` |
 | ------ | ----------------------- |
 | 0 | The terms were listed. |
 | 1 | A file could not be read. |
 | 2 | Bad options, including a moment that cannot be read. |
-| 65 | Nothing checked out, a damaged repository, or no index, or one that is stale, damaged, or built from another commit, time zone, or taxonomies. |
+| 65 | Nothing checked out, a damaged repository, or no index, or one that is stale, damaged, or built from another commit, time zone, or configuration. |
+| 66 | The site directory holds no repository. |
+| 75 | Another WhisperCMS process is using the index. |
+| 78 | Invalid settings or `site.toml`. |
+
+### `whisper type list [--format human|json]`
+
+Lists posts, pages, then each content type `site.toml` declares, by slug: its name, whether its
+items are dated, as posts are, or hierarchical, as pages are, how many items of it the index holds,
+of any status, and its custom fields in the order `site.toml` declares them (docs/configuration.md,
+Custom fields). Each field shows its type, then `list`, `required`, and `queryable` when they
+apply, its label and default when it has them, and its rules. It finds the instance as `whisper
+validate` does, and has no `--at`: types do not change with the moment.
+
+```text
+$ whisper type list
+posts  Posts  dated  12 items
+  subtitle     text     max_length 200
+
+pages  Pages  hierarchical  3 items
+  (no fields)
+
+recipes  Recipes  dated  4 items
+  servings     integer  required  queryable  min 1  max 50
+  cuisine      choice   queryable  default thai  values thai, french, mexican
+  ingredients  text     list  queryable  max_count 100
+```
+
+It reads the index only, and refuses as `whisper content list` does.
+
+`--format json` prints `{"outcome":"listed","commit":…,"types":[…]}`, as the JSON Schema
+[`docs/schemas/content-types.schema.json`](schemas/content-types.schema.json) describes: each type
+`{"kind","name","hierarchical","items","fields"}` and each field
+`{"name","label","type","list","required","queryable","default","rules"}`, with `default` `null`
+when it has none and `rules` holding only the rules it declares. A refusal is that of
+`whisper content list`.
+
+| Status | `whisper type list` |
+| ------ | ------------------- |
+| 0 | The types were listed. |
+| 1 | A file could not be read. |
+| 2 | Bad options. |
+| 65 | Nothing checked out, a damaged repository, or no index, or one that is stale, damaged, or built from another commit, time zone, or configuration. |
 | 66 | The site directory holds no repository. |
 | 75 | Another WhisperCMS process is using the index. |
 | 78 | Invalid settings or `site.toml`. |

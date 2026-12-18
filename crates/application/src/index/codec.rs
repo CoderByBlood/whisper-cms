@@ -1,44 +1,58 @@
 //! The encoding of an indexed item and of the build record, the same for every engine (research
 //! R8).
 //!
-//! A record is a version byte, the kind, then every field as text, each prefixed with its length
+//! A record is a version byte, the item's shape (dated or hierarchical), its kind's folder name
+//! (specs/013-custom-content-types research R11), then every field as text, each prefixed with its length
 //! as four little-endian bytes; an optional field is a byte saying whether it is present. Dates
 //! are stored as written and decoded in the index's time zone, so a record decodes only through
 //! the `domain` constructors: anything they refuse is reported as damage, never accepted. The
 //! item's `visible_from` follows (a tag byte, and for `From` its instant as a little-endian count
 //! of nanoseconds), and must agree with the item's own status and date (specs/011-publishing-states
 //! research R7). Then come the terms the item lists, as written, and the terms it has once
-//! resolved, sorted and without repeats (specs/012-taxonomies research R5). A list is its length as
+//! resolved, sorted and without repeats (specs/012-taxonomies research R5), then its custom
+//! fields by name, each value a tag byte and the value (specs/013-custom-content-types research
+//! R11), decoded through the declaration of its kind in the build record. A list is its length as
 //! four little-endian bytes, then its elements.
 
 use domain::configuration::TimeZoneName;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use domain::content::{
     Assignments, ContentDate, ContentItem, ContentKind, ContentPath, ContentStatus, ContentTitle,
-    Dates, Details, Excerpt, FeaturedImage, Page, Post, Slug, Taxonomies, Taxonomy, TaxonomySlug,
-    Term, TermDescription, TermId, TermName, TermPath, VisibleFrom, WrittenDate,
+    ContentType, ContentTypes, Dates, Details, Excerpt, FeaturedImage, FieldDeclaration, FieldName,
+    FieldOptions, FieldRules, FieldType, FieldValue, Fields, Page, Post, Slug, Taxonomies,
+    Taxonomy, TaxonomySlug, Term, TermDescription, TermId, TermName, TermPath, TypeSlug,
+    VisibleFrom, WrittenDate,
 };
 use domain::policy::IdentityName;
 use domain::repository::CommitId;
 use jiff::Timestamp;
 
 use super::ports::{INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexedItem, IndexedTerm};
+use crate::configuration::{Node, Position, Value};
+use crate::content::fields::{ValueRules, field_value};
 
 /// The version of the record layout below; part of `INDEX_SCHEMA_VERSION`.
-const RECORD_VERSION: u8 = 3;
-const POST: u8 = 0;
-const PAGE: u8 = 1;
+const RECORD_VERSION: u8 = 4;
+const DATED: u8 = 0;
+const HIERARCHICAL: u8 = 1;
 const ALWAYS: u8 = 0;
 const FROM: u8 = 1;
 const NEVER: u8 = 2;
+/// The tags of a field value.
+const TEXT: u8 = 0;
+const INTEGER: u8 = 1;
+const DECIMAL: u8 = 2;
+const BOOLEAN: u8 = 3;
+const DATE: u8 = 4;
+const LIST: u8 = 5;
 
 /// `item` as one record.
 ///
 /// ```
 /// use application::index::{IndexedItem, decode_item, encode_item};
 /// use domain::configuration::TimeZoneName;
-/// use domain::content::{Assignments, ContentItem, ContentPath, ContentStatus, ContentTitle, Dates, Details, Page, Slug};
+/// use domain::content::{Assignments, ContentItem, ContentKind, ContentPath, ContentStatus, ContentTitle, ContentTypes, Dates, Details, Fields, Page, Slug};
 /// use domain::policy::IdentityName;
 ///
 /// let details = Details {
@@ -50,11 +64,13 @@ const NEVER: u8 = 2;
 ///     excerpt: None,
 ///     featured_image: None,
 ///     terms: Assignments::default(),
+///     fields: Fields::default(),
 /// };
-/// let page = Page::new(ContentPath::new("about")?, details, None)?;
+/// let page = Page::new(ContentKind::Page, ContentPath::new("about")?, details, None)?;
 /// let item = IndexedItem::new(ContentItem::Page(page), "Hello\n".to_owned());
 /// let zone = TimeZoneName::utc();
-/// assert_eq!(decode_item(&encode_item(&item), &zone), Ok(item));
+/// let types = ContentTypes::default();
+/// assert_eq!(decode_item(&encode_item(&item), &zone, &types), Ok(item));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[must_use]
@@ -64,9 +80,10 @@ pub fn encode_item(item: &IndexedItem) -> Vec<u8> {
     let written = |date: Option<&ContentDate>| date.map(|date| date.written().to_string());
     let mut record = Record(vec![RECORD_VERSION]);
     match &item.item {
-        ContentItem::Post(_) => record.byte(POST),
-        ContentItem::Page(_) => record.byte(PAGE),
+        ContentItem::Post(_) => record.byte(DATED),
+        ContentItem::Page(_) => record.byte(HIERARCHICAL),
     }
+    record.text(item.item.kind().folder());
     record.text(item.item.path().as_str());
     record.text(details.title.as_str());
     record.text(details.slug.as_str());
@@ -99,6 +116,7 @@ pub fn encode_item(item: &IndexedItem) -> Vec<u8> {
             record.text(path.as_str());
         }
     }
+    record.fields(&details.fields);
     record.length(item.terms.len());
     for term in &item.terms {
         record.text(term.taxonomy().as_str());
@@ -108,17 +126,23 @@ pub fn encode_item(item: &IndexedItem) -> Vec<u8> {
     record.0
 }
 
-/// The item `bytes` holds, its dates meaning instants in `zone`.
+/// The item `bytes` holds, its dates meaning instants in `zone`, its kind one of `types` with the
+/// shape the record gives (specs/013-custom-content-types research R11).
 ///
 /// # Errors
 ///
-/// [`IndexError::Damaged`] when `bytes` is not a whole record of a valid item.
-pub fn decode_item(bytes: &[u8], zone: &TimeZoneName) -> Result<IndexedItem, IndexError> {
+/// [`IndexError::Damaged`] when `bytes` is not a whole record of a valid item of `types`.
+pub fn decode_item(
+    bytes: &[u8],
+    zone: &TimeZoneName,
+    types: &ContentTypes,
+) -> Result<IndexedItem, IndexError> {
     let mut reader = Reader(bytes);
     if reader.byte()? != RECORD_VERSION {
         return Err(damaged("unknown record version"));
     }
-    let kind = reader.byte()?;
+    let declared = read_kind(&mut reader, types)?;
+    let (kind, hierarchical) = (declared.kind(), declared.hierarchical());
     let path = ContentPath::new(reader.text()?).map_err(invalid)?;
     let title = ContentTitle::new(reader.text()?).map_err(invalid)?;
     let slug = Slug::new(reader.text()?).map_err(invalid)?;
@@ -146,6 +170,7 @@ pub fn decode_item(bytes: &[u8], zone: &TimeZoneName) -> Result<IndexedItem, Ind
     // The assignments come after the kind-specific part and the visibility; they are read into
     // `details` only once those are read, so `Post::new` and `Page::new` check the rest first.
     let details = Details {
+        fields: domain::content::Fields::default(),
         title,
         slug,
         status,
@@ -155,24 +180,16 @@ pub fn decode_item(bytes: &[u8], zone: &TimeZoneName) -> Result<IndexedItem, Ind
         featured_image,
         terms: Assignments::default(),
     };
-    let item = match kind {
-        POST => {
-            let sticky = match reader.byte()? {
-                0 => false,
-                1 => true,
-                _ => return Err(damaged("a flag is neither 0 nor 1")),
-            };
-            ContentItem::Post(Post::new(path, details, sticky).map_err(invalid)?)
-        }
-        PAGE => {
-            let parent = reader
-                .optional()?
-                .map(ContentPath::new)
-                .transpose()
-                .map_err(invalid)?;
-            ContentItem::Page(Page::new(path, details, parent).map_err(invalid)?)
-        }
-        _ => return Err(damaged("unknown item kind")),
+    let item = if hierarchical {
+        let parent = reader
+            .optional()?
+            .map(ContentPath::new)
+            .transpose()
+            .map_err(invalid)?;
+        ContentItem::Page(Page::new(kind, path, details, parent).map_err(invalid)?)
+    } else {
+        let sticky = reader.flag()?;
+        ContentItem::Post(Post::new(kind, path, details, sticky).map_err(invalid)?)
     };
     let visible_from = match reader.byte()? {
         ALWAYS => VisibleFrom::Always,
@@ -196,7 +213,8 @@ pub fn decode_item(bytes: &[u8], zone: &TimeZoneName) -> Result<IndexedItem, Ind
             .collect::<Result<Vec<_>, _>>()?;
         terms.with(taxonomy, paths).map_err(invalid)
     })?;
-    let item = item.with_terms(assignments);
+    let fields = reader.fields(declared, ValueRules { zone, types })?;
+    let item = item.with_terms(assignments).with_fields(fields);
     let terms = (0..reader.length()?)
         .map(|_| {
             let taxonomy = TaxonomySlug::new(reader.text()?).map_err(invalid)?;
@@ -218,6 +236,21 @@ pub fn decode_item(bytes: &[u8], zone: &TimeZoneName) -> Result<IndexedItem, Ind
     })
 }
 
+/// The type of the record `reader` is at: a type of `types`, of the shape the record gives.
+fn read_kind<'t>(
+    reader: &mut Reader<'_>,
+    types: &'t ContentTypes,
+) -> Result<&'t ContentType, IndexError> {
+    let hierarchical = reader.flag()?;
+    let declared = types
+        .kind_of(reader.text()?)
+        .and_then(|kind| types.get(kind))
+        .ok_or_else(|| damaged("an item of a kind the site does not have"))?;
+    (declared.hierarchical() == hierarchical)
+        .then_some(declared)
+        .ok_or_else(|| damaged("an item of the wrong shape for its kind"))
+}
+
 /// `Ok` when `visible_from` can be `item`'s: its own value for a post, and for a page no earlier
 /// than its own, since the pages above it may only make it later.
 fn agrees(item: &ContentItem, visible_from: VisibleFrom) -> Result<(), IndexError> {
@@ -236,9 +269,11 @@ fn agrees(item: &ContentItem, visible_from: VisibleFrom) -> Result<(), IndexErro
 }
 
 /// `build` as one record: the schema version as four little-endian bytes, the numbers of posts
-/// and of pages as eight each, then the commit and the time zone as texts, the default category,
-/// and the declared taxonomies, each as its slug, name, whether it is hierarchical, and a byte of
-/// the kinds it classifies (1 posts, 2 pages, 3 both).
+/// and of pages as eight each, then the commit and the time zone as texts; the declared content
+/// types, each as its slug, name, and whether it is hierarchical; the number of items of each
+/// declared kind that has any, as its slug and eight bytes; the default category; and the
+/// declared taxonomies, each as its slug, name, whether it is hierarchical, and the folders of
+/// the kinds it classifies.
 ///
 /// ```
 /// use application::index::{INDEX_SCHEMA_VERSION, IndexBuild, decode_build, encode_build};
@@ -252,6 +287,8 @@ fn agrees(item: &ContentItem, visible_from: VisibleFrom) -> Result<(), IndexErro
 ///     posts: 3,
 ///     pages: 2,
 ///     taxonomies: domain::content::Taxonomies::default(),
+///     types: domain::content::ContentTypes::default(),
+///     custom: std::collections::BTreeMap::new(),
 /// };
 /// assert_eq!(decode_build(&encode_build(&build)), Ok(build));
 /// ```
@@ -262,6 +299,31 @@ pub fn encode_build(build: &IndexBuild) -> Vec<u8> {
     record.0.extend_from_slice(&build.pages.to_le_bytes());
     record.text(build.commit.as_str());
     record.text(build.zone.as_str());
+    let types: Vec<&ContentType> = build.types.declared().collect();
+    record.length(types.len());
+    for declared in types {
+        record.text(declared.kind().folder());
+        record.text(declared.name().as_str());
+        record.byte(u8::from(declared.hierarchical()));
+    }
+    let with_fields: Vec<&ContentType> = build
+        .types
+        .iter()
+        .filter(|declared| !declared.fields().is_empty())
+        .collect();
+    record.length(with_fields.len());
+    for declared in with_fields {
+        record.text(declared.kind().folder());
+        record.length(declared.fields().len());
+        for field in declared.fields() {
+            record.field(field);
+        }
+    }
+    record.length(build.custom.len());
+    for (slug, count) in &build.custom {
+        record.text(slug.as_str());
+        record.0.extend_from_slice(&count.to_le_bytes());
+    }
     let taxonomies = &build.taxonomies;
     record.optional(taxonomies.default_category().map(TermPath::as_str));
     let declared: Vec<&Taxonomy> = taxonomies.declared().collect();
@@ -270,10 +332,10 @@ pub fn encode_build(build: &IndexBuild) -> Vec<u8> {
         record.text(taxonomy.slug().as_str());
         record.text(taxonomy.name().as_str());
         record.byte(u8::from(taxonomy.hierarchical()));
-        record.byte(
-            u8::from(taxonomy.classifies(ContentKind::Post))
-                | (u8::from(taxonomy.classifies(ContentKind::Page)) << 1),
-        );
+        record.length(taxonomy.kinds().len());
+        for kind in taxonomy.kinds() {
+            record.text(kind.folder());
+        }
     }
     record.0
 }
@@ -297,6 +359,54 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
     let pages = u64::from_le_bytes(reader.array()?);
     let commit = CommitId::parse(reader.text()?).map_err(invalid)?;
     let zone = TimeZoneName::parse(reader.text()?).map_err(invalid)?;
+    let declared_types = (0..reader.length()?)
+        .map(|_| {
+            let kind = TypeSlug::new(reader.text()?)
+                .map(ContentKind::Custom)
+                .map_err(invalid)?;
+            let name = TermName::new(reader.text()?).map_err(invalid)?;
+            Ok(ContentType::new(kind, name, reader.flag()?))
+        })
+        .collect::<Result<Vec<_>, IndexError>>()?;
+    let types = ContentTypes::new(declared_types).map_err(invalid)?;
+    let rules = ValueRules {
+        zone: &zone,
+        types: &types,
+    };
+    let fields = (0..reader.length()?)
+        .map(|_| {
+            let kind = types
+                .kind_of(reader.text()?)
+                .ok_or_else(|| damaged("fields of a kind the site does not have"))?;
+            let fields = (0..reader.length()?)
+                .map(|_| reader.field(rules))
+                .collect::<Result<Vec<_>, IndexError>>()?;
+            Ok((kind, fields))
+        })
+        .collect::<Result<Vec<_>, IndexError>>()?;
+    let types = fields
+        .into_iter()
+        .try_fold(types, |types, (kind, fields)| {
+            types.with_fields(kind, fields).map_err(invalid)
+        })?;
+    let custom = (0..reader.length()?)
+        .map(|_| {
+            let slug = TypeSlug::new(reader.text()?).map_err(invalid)?;
+            let count = u64::from_le_bytes(reader.array()?);
+            Ok((slug, count))
+        })
+        .collect::<Result<Vec<_>, IndexError>>()?;
+    let counted = custom.len();
+    let custom: BTreeMap<TypeSlug, u64> = custom.into_iter().collect();
+    if custom.len() < counted
+        || custom
+            .keys()
+            .any(|slug| types.get(ContentKind::Custom(*slug)).is_none())
+    {
+        return Err(damaged(
+            "the counts of kinds are repeated or of unknown kinds",
+        ));
+    }
     let default_category = reader
         .optional()?
         .map(TermPath::new)
@@ -307,16 +417,16 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
             let slug = TaxonomySlug::new(reader.text()?).map_err(invalid)?;
             let name = TermName::new(reader.text()?).map_err(invalid)?;
             let hierarchical = reader.flag()?;
-            // Bits other than the two kinds' are damage; no kind at all is refused by `Taxonomy`.
-            let bits = Some(reader.byte()?)
-                .filter(|bits| bits & !3 == 0)
-                .ok_or_else(|| damaged("unknown kinds"))?;
-            let kinds: BTreeSet<ContentKind> = ContentKind::ALL
-                .into_iter()
-                .zip([1, 2])
-                .filter(|(_, bit)| bits & bit != 0)
-                .map(|(kind, _)| kind)
-                .collect();
+            // A kind the types do not have is damage; no kind at all is refused by `Taxonomy`.
+            let kinds = (0..reader.length()?)
+                .map(|_| {
+                    reader.text().and_then(|folder| {
+                        types
+                            .kind_of(folder)
+                            .ok_or_else(|| damaged("a taxonomy of an unknown kind"))
+                    })
+                })
+                .collect::<Result<BTreeSet<ContentKind>, _>>()?;
             Taxonomy::new(slug, name, hierarchical, kinds).map_err(invalid)
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -329,12 +439,15 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
         posts,
         pages,
         taxonomies,
+        types,
+        custom,
     })
 }
 
 /// `term` as one record: the version byte, its taxonomy, path, name, and optional description as
-/// texts, a byte saying whether it is defined, and its numbers of posts and pages as eight
-/// little-endian bytes each.
+/// texts, a byte saying whether it is defined, its numbers of posts and pages as eight
+/// little-endian bytes each, and the number of items of each declared kind that has any, as its
+/// slug and eight bytes.
 ///
 /// ```
 /// use application::index::{IndexedTerm, decode_term, encode_term};
@@ -344,6 +457,7 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
 ///     term: Term::undefined(TermId::new(TaxonomySlug::tags(), TermPath::new("rust")?)),
 ///     posts: 3,
 ///     pages: 0,
+///     custom: std::collections::BTreeMap::new(),
 /// };
 /// assert_eq!(decode_term(&encode_term(&term)), Ok(term));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -359,6 +473,11 @@ pub fn encode_term(term: &IndexedTerm) -> Vec<u8> {
     record.byte(u8::from(term.term.is_defined()));
     record.0.extend_from_slice(&term.posts.to_le_bytes());
     record.0.extend_from_slice(&term.pages.to_le_bytes());
+    record.length(term.custom.len());
+    for (slug, count) in &term.custom {
+        record.text(slug.as_str());
+        record.0.extend_from_slice(&count.to_le_bytes());
+    }
     record.0
 }
 
@@ -391,11 +510,65 @@ pub fn decode_term(bytes: &[u8]) -> Result<IndexedTerm, IndexError> {
     };
     let posts = u64::from_le_bytes(reader.array()?);
     let pages = u64::from_le_bytes(reader.array()?);
+    let custom = (0..reader.length()?)
+        .map(|_| {
+            let slug = TypeSlug::new(reader.text()?).map_err(invalid)?;
+            Ok((slug, u64::from_le_bytes(reader.array()?)))
+        })
+        .collect::<Result<Vec<_>, IndexError>>()?;
+    if !custom.is_sorted_by(|a, b| a.0 < b.0) {
+        return Err(damaged("the counts of kinds are not sorted, or repeated"));
+    }
     reader.end()?;
-    Ok(IndexedTerm { term, posts, pages })
+    Ok(IndexedTerm {
+        term,
+        posts,
+        pages,
+        custom: custom.into_iter().collect(),
+    })
 }
 
 /// The date `text` means in `zone`.
+/// Custom fields as an item's record holds them (research R11): their count, then each name and
+/// value by name. Index adapters store them with an item's rows in other tables, such as those of
+/// queryable fields (research R8).
+///
+/// ```
+/// use application::index::{decode_fields, encode_fields};
+/// use domain::configuration::TimeZoneName;
+/// use domain::content::{ContentKind, ContentTypes, Fields};
+///
+/// let zone = TimeZoneName::parse("UTC").unwrap();
+/// let types = ContentTypes::default();
+/// let posts = types.get(ContentKind::Post).unwrap();
+/// let bytes = encode_fields(&Fields::default());
+/// assert_eq!(decode_fields(&bytes, posts, &zone, &types), Ok(Fields::default()));
+/// ```
+#[must_use]
+pub fn encode_fields(fields: &Fields) -> Vec<u8> {
+    let mut record = Record(Vec::new());
+    record.fields(fields);
+    record.0
+}
+
+/// The fields [`encode_fields`] wrote, of an item of `declared`, one of `types`, whose dates mean
+/// instants in `zone`.
+///
+/// # Errors
+///
+/// [`IndexError::Damaged`] for bytes it did not write, a field `declared` does not have, or a
+/// value its declaration refuses.
+pub fn decode_fields(
+    bytes: &[u8],
+    declared: &ContentType,
+    zone: &TimeZoneName,
+    types: &ContentTypes,
+) -> Result<Fields, IndexError> {
+    let mut reader = Reader(bytes);
+    let fields = reader.fields(declared, ValueRules { zone, types })?;
+    reader.end().map(|()| fields)
+}
+
 fn content_date(text: &str, zone: &TimeZoneName) -> Result<ContentDate, IndexError> {
     WrittenDate::parse(text)
         .and_then(|written| ContentDate::new(written, zone))
@@ -418,6 +591,15 @@ fn damaged(reason: &str) -> IndexError {
 struct Record(Vec<u8>);
 
 impl Record {
+    /// `fields`: their count, then each name and value, by name.
+    fn fields(&mut self, fields: &Fields) {
+        self.length(fields.len());
+        for (name, value) in fields.iter() {
+            self.text(name.as_str());
+            self.value(value);
+        }
+    }
+
     fn byte(&mut self, byte: u8) {
         self.0.push(byte);
     }
@@ -442,6 +624,90 @@ impl Record {
                 self.text(text);
             }
             None => self.byte(0),
+        }
+    }
+
+    /// A custom field value: its tag, then the value; a decimal as the bits of its `f64`, a date
+    /// as written.
+    fn value(&mut self, value: &FieldValue) {
+        match value {
+            FieldValue::Integer(number) => {
+                self.byte(INTEGER);
+                self.0.extend_from_slice(&number.to_le_bytes());
+            }
+            FieldValue::Decimal(number) => {
+                self.byte(DECIMAL);
+                self.0
+                    .extend_from_slice(&number.get().to_bits().to_le_bytes());
+            }
+            FieldValue::Boolean(value) => {
+                self.byte(BOOLEAN);
+                self.byte(u8::from(*value));
+            }
+            FieldValue::Date(date) => {
+                self.byte(DATE);
+                self.text(&date.written().to_string());
+            }
+            FieldValue::List(values) => {
+                self.byte(LIST);
+                self.length(values.len());
+                for value in values {
+                    self.value(value);
+                }
+            }
+            other => {
+                self.byte(TEXT);
+                self.text(&other.to_string());
+            }
+        }
+    }
+
+    /// An optional custom field value, after a byte saying whether it is present.
+    fn optional_value(&mut self, value: Option<&FieldValue>) {
+        self.byte(u8::from(value.is_some()));
+        if let Some(value) = value {
+            self.value(value);
+        }
+    }
+
+    /// An optional count, after a byte saying whether it is present, as eight bytes.
+    fn optional_count(&mut self, count: Option<usize>) {
+        self.byte(u8::from(count.is_some()));
+        if let Some(count) = count {
+            let count = u64::try_from(count).unwrap_or(u64::MAX);
+            self.0.extend_from_slice(&count.to_le_bytes());
+        }
+    }
+
+    /// A field declaration: its name and type, its flags, label, and default, then its rules.
+    fn field(&mut self, field: &FieldDeclaration) {
+        let options = field.options();
+        let rules = &options.rules;
+        self.text(field.name().as_str());
+        self.text(field.field_type().as_str());
+        for flag in [options.list, options.required, options.queryable] {
+            self.byte(u8::from(flag));
+        }
+        self.optional(options.label.as_ref().map(TermName::as_str));
+        self.optional_value(options.default.as_ref());
+        let counts = [
+            rules.min_length,
+            rules.max_length,
+            rules.min_count,
+            rules.max_count,
+        ];
+        for count in counts {
+            self.optional_count(count);
+        }
+        self.optional_value(rules.min.as_ref());
+        self.optional_value(rules.max.as_ref());
+        self.length(rules.values.len());
+        for value in &rules.values {
+            self.text(value);
+        }
+        self.length(rules.kinds.len());
+        for kind in &rules.kinds {
+            self.text(kind.folder());
         }
     }
 }
@@ -502,5 +768,150 @@ impl<'a> Reader<'a> {
             1 => self.text().map(Some),
             _ => Err(damaged("a flag is neither 0 nor 1")),
         }
+    }
+
+    /// The value a custom field value written by [`Record::value`] gives when read.
+    fn value(&mut self) -> Result<Value, IndexError> {
+        match self.byte()? {
+            TEXT => self.text().map(|text| Value::String(text.to_owned())),
+            INTEGER => self
+                .array()
+                .map(|bytes| Value::Integer(i64::from_le_bytes(bytes))),
+            DECIMAL => self
+                .array()
+                .map(|bytes| Value::Float(f64::from_bits(u64::from_le_bytes(bytes)))),
+            BOOLEAN => self.flag().map(Value::Boolean),
+            DATE => self.text().map(|text| Value::DateTime(text.to_owned())),
+            LIST => (0..self.length()?)
+                .map(|_| {
+                    self.value().map(|value| Node {
+                        position: Position::new(1, 1),
+                        value,
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map(Value::Array),
+            _ => Err(damaged("an unknown kind of field value")),
+        }
+    }
+
+    /// A value of a field of `field_type`, a list when `list`, under `rules`.
+    fn field_value(
+        &mut self,
+        field_type: FieldType,
+        list: bool,
+        rules: ValueRules<'_>,
+    ) -> Result<FieldValue, IndexError> {
+        let node = Node {
+            position: Position::new(1, 1),
+            value: self.value()?,
+        };
+        field_value(&node, field_type, list, rules)
+            .ok()
+            .flatten()
+            .ok_or_else(|| damaged("a field value its type refuses"))
+    }
+
+    /// An optional value of a field of `field_type` under `rules`.
+    fn optional_value(
+        &mut self,
+        field_type: FieldType,
+        list: bool,
+        rules: ValueRules<'_>,
+    ) -> Result<Option<FieldValue>, IndexError> {
+        if self.flag()? {
+            self.field_value(field_type, list, rules).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// The custom fields of an item of `declared`, by name, each checked against its
+    /// declaration, under `rules`.
+    fn fields(
+        &mut self,
+        declared: &ContentType,
+        rules: ValueRules<'_>,
+    ) -> Result<Fields, IndexError> {
+        let fields = (0..self.length()?)
+            .map(|_| {
+                let name = FieldName::new(self.text()?).map_err(invalid)?;
+                let field = declared
+                    .field(&name)
+                    .ok_or_else(|| damaged("a field its kind does not declare"))?;
+                let value = self.field_value(field.field_type(), field.options().list, rules)?;
+                field
+                    .check(&value)
+                    .map_err(|_| damaged("a field value its declaration refuses"))?;
+                Ok((name, value))
+            })
+            .collect::<Result<Vec<_>, IndexError>>()?;
+        if fields.is_sorted_by(|a, b| a.0 < b.0) {
+            Ok(fields.into_iter().collect())
+        } else {
+            Err(damaged("the fields are not sorted, or repeated"))
+        }
+    }
+
+    /// An optional count written by [`Record::optional_count`].
+    fn optional_count(&mut self) -> Result<Option<usize>, IndexError> {
+        if self.flag()? {
+            self.array()
+                .map(|bytes| Some(usize::try_from(u64::from_le_bytes(bytes)).unwrap_or(usize::MAX)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// A field declaration written by [`Record::field`], its values under `rules`.
+    fn field(&mut self, rules: ValueRules<'_>) -> Result<FieldDeclaration, IndexError> {
+        let name = FieldName::new(self.text()?).map_err(invalid)?;
+        let field_type =
+            FieldType::parse(self.text()?).ok_or_else(|| damaged("an unknown field type"))?;
+        let (list, required, queryable) = (self.flag()?, self.flag()?, self.flag()?);
+        let label = self
+            .optional()?
+            .map(TermName::new)
+            .transpose()
+            .map_err(invalid)?;
+        let default = self.optional_value(field_type, list, rules)?;
+        let min_length = self.optional_count()?;
+        let max_length = self.optional_count()?;
+        let min_count = self.optional_count()?;
+        let max_count = self.optional_count()?;
+        let min = self.optional_value(field_type, false, rules)?;
+        let max = self.optional_value(field_type, false, rules)?;
+        let values = (0..self.length()?)
+            .map(|_| self.text().map(str::to_owned))
+            .collect::<Result<Vec<_>, _>>()?;
+        let kinds = (0..self.length()?)
+            .map(|_| {
+                self.text().and_then(|folder| {
+                    rules
+                        .types
+                        .kind_of(folder)
+                        .ok_or_else(|| damaged("a reference to a kind the site does not have"))
+                })
+            })
+            .collect::<Result<BTreeSet<_>, _>>()?;
+        let rules = FieldRules {
+            min_length,
+            max_length,
+            min,
+            max,
+            values,
+            kinds,
+            min_count,
+            max_count,
+        };
+        let options = FieldOptions {
+            list,
+            required,
+            default,
+            rules,
+            queryable,
+            label,
+        };
+        FieldDeclaration::new(name, field_type, options).map_err(invalid)
     }
 }

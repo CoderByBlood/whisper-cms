@@ -96,8 +96,11 @@ fn ten_thousand_files_of_ten_kilobytes_are_checked_within_the_bound() {
         &DocumentFrontMatter,
         &FakeMetrics::default(),
         site.path(),
-        &zone,
-        &testkit::content::sample_taxonomies(),
+        application::content::SiteRules {
+            zone: &zone,
+            taxonomies: &testkit::content::sample_taxonomies(),
+            types: &domain::content::ContentTypes::default(),
+        },
         None,
     );
     let elapsed = started.elapsed();

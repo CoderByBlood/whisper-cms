@@ -14,21 +14,27 @@ use application::index::{
     ContentIndex, IndexBuild, IndexError, IndexRebuild, IndexSnapshot, IndexStore, IndexedItem,
     IndexedTerm, snapshot,
 };
-use site_repository::{ONE, Site, assert_status};
+use site_repository::{ONE, Site, assert_status, site_toml};
 
-/// A post of `index`, of every status in turn: a draft without a date, published, published and
-/// sticky, scheduled, private, and scheduled and sticky, each dated but the draft. Each but every
-/// fifth has categories (`rust` naming `guides/rust` by its slug) and tags.
-fn post(index: usize) -> Vec<u8> {
+/// The status lines of the dated item `index`, every status in turn: a draft without a date,
+/// published, published and sticky, scheduled, private, and scheduled and sticky, each dated but
+/// the draft.
+fn status(index: usize) -> String {
     let date = format!("date = 2026-{:02}-{:02}\n", 1 + index % 12, 1 + index % 28);
-    let status = match index % 6 {
+    match index % 6 {
         0 => "status = \"draft\"\n".to_owned(),
         1 => format!("status = \"published\"\n{date}"),
         2 => format!("status = \"published\"\nsticky = true\n{date}"),
         3 => format!("status = \"scheduled\"\n{date}"),
         4 => format!("status = \"private\"\n{date}"),
         _ => format!("status = \"scheduled\"\nsticky = true\n{date}"),
-    };
+    }
+}
+
+/// A post of `index`, of every status in turn (see [`status`]). Each but every fifth has
+/// categories (`rust` naming `guides/rust` by its slug) and tags.
+fn post(index: usize) -> Vec<u8> {
+    let status = status(index);
     let categories = match index % 3 {
         0 => "[\"rust\"]",
         1 => "[\"guides\", \"news\"]",
@@ -55,16 +61,64 @@ fn page(title: &str, parent: Option<&str>, status: &str) -> Vec<u8> {
 /// The categories of the site.
 const CATEGORIES: &str = "[[terms]]\npath = \"guides\"\nname = \"Guides\"\n\n[[terms]]\npath = \"guides/rust\"\nname = \"Rust\"\n\n[[terms]]\npath = \"news\"\nname = \"News\"\ndescription = \"What is new.\"\n";
 
-/// The content of a site: posts in two folders, pages under one another, and the categories.
+/// The site's types and fields (specs/013-custom-content-types): dated `recipes`, classified by
+/// `cuisines`, and hierarchical `docs`.
+const TYPES: &str = "\n[taxonomies.cuisines]\nname = \"Cuisines\"\nkinds = [\"recipes\"]\n\n\
+    [types.recipes]\nname = \"Recipes\"\n\n[types.docs]\nname = \"Docs\"\nhierarchical = true\n\n\
+    [fields.recipes.servings]\ntype = \"integer\"\nmin = 1\nqueryable = true\n\n\
+    [fields.recipes.cuisine]\ntype = \"choice\"\nvalues = [\"thai\", \"french\"]\ndefault = \"thai\"\nqueryable = true\n\n\
+    [fields.recipes.ingredients]\ntype = \"text\"\nlist = true\nqueryable = true\n\n\
+    [fields.recipes.cooked_on]\ntype = \"date\"\nqueryable = true\n\n\
+    [fields.docs.version]\ntype = \"decimal\"\nqueryable = true\n\n\
+    [fields.docs.see_also]\ntype = \"reference\"\nlist = true\nkinds = [\"docs\"]\n";
+
+/// A recipe of `index`, of every status in turn (see [`status`]), with custom fields, every
+/// third without `cuisine`, and a cuisine.
+fn recipe(index: usize) -> Vec<u8> {
+    let status = status(index);
+    let cuisine = match index % 3 {
+        0 => "",
+        1 => "cuisine = \"thai\"\n",
+        _ => "cuisine = \"french\"\n",
+    };
+    format!(
+        "+++\ntitle = \"Recipe {index}\"\nauthor = \"ana\"\n{status}cuisines = [\"c{}\"]\n\
+         [fields]\nservings = {}\n{cuisine}ingredients = [\"salt\", \"i{}\"]\n\
+         cooked_on = 2025-{:02}-01\n+++\nRecipe body {index}\n",
+        index % 3,
+        1 + index % 5,
+        index % 4,
+        1 + index % 12,
+    )
+    .into_bytes()
+}
+
+/// The content of a site: posts in two folders, pages under one another, the categories, and
+/// recipes and docs with fields, with the site configuration declaring them.
 fn content(posts: usize) -> Vec<(String, Vec<u8>)> {
-    let mut files: Vec<(String, Vec<u8>)> = (0..posts)
-        .map(|index| {
-            (
-                format!("content/posts/{}/p{index}.md", index % 2),
-                post(index),
-            )
-        })
+    let mut files: Vec<(String, Vec<u8>)> = (0..posts / 2)
+        .map(|index| (format!("content/recipes/r{index}.md"), recipe(index)))
         .collect();
+    files.push((
+        "site.toml".to_owned(),
+        format!("{}{TYPES}", site_toml(ONE)).into_bytes(),
+    ));
+    files.push((
+        "content/docs/start.md".to_owned(),
+        b"+++\ntitle = \"Start\"\nauthor = \"ana\"\nstatus = \"published\"\n[fields]\nversion = 1.5\n+++\nStart\n"
+            .to_vec(),
+    ));
+    files.push((
+        "content/docs/start/next.md".to_owned(),
+        b"+++\ntitle = \"Next\"\nauthor = \"ana\"\nparent = \"start\"\nstatus = \"scheduled\"\ndate = 2027-01-01\n[fields]\nsee_also = [\"docs/start\"]\n+++\nNext\n"
+            .to_vec(),
+    ));
+    files.extend((0..posts).map(|index| {
+        (
+            format!("content/posts/{}/p{index}.md", index % 2),
+            post(index),
+        )
+    }));
     files.push((
         "content/pages/docs.md".to_owned(),
         page("Docs", None, "status: published\ndate: 2026-02-01"),
@@ -154,12 +208,25 @@ fn every_starting_state_rebuilds_to_the_same_index() {
     rebuild(&site);
     let expected = snapshot_of(&site);
     assert_ne!(expected, older);
-    assert_eq!(expected.posts.len(), 40);
-    // `guides`, `guides/rust`, and `news`, then `all` and `t0` to `t3`; and archives and filters
-    // that hold visible posts.
-    assert_eq!(expected.terms.len(), 8);
+    // Posts, then recipes; pages, then docs.
+    let counts: Vec<usize> = expected
+        .dated
+        .iter()
+        .map(|(_, items)| items.len())
+        .collect();
+    assert_eq!(counts, [40, 20]);
+    let trees: Vec<usize> = expected.trees.iter().map(|(_, tree)| tree.len()).collect();
+    assert_eq!(trees, [3, 2]);
+    assert!(expected.items.iter().any(|(_, item)| {
+        item.as_ref()
+            .is_some_and(|item| item.item.details().fields.len() == 4)
+    }));
+    // `guides`, `guides/rust`, and `news`, then `all` and `t0` to `t3`, then `c0` to `c2`; and
+    // archives and filters that hold visible posts, and archives that hold visible recipes.
+    assert_eq!(expected.terms.len(), 11);
     assert!(expected.archives.iter().any(|(_, archives, filters)| {
-        archives.iter().any(|(_, [posts, _])| !posts.is_empty())
+        archives.iter().any(|(_, kinds)| !kinds[0].is_empty())
+            && archives.iter().any(|(_, kinds)| !kinds[3].is_empty())
             && filters.iter().any(|(_, posts)| !posts.is_empty())
     }));
     // From nothing: the folder deleted.

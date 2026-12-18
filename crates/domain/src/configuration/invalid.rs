@@ -239,8 +239,24 @@ pub enum InvalidValue {
         slug: String,
     },
     /// Not a kind of content.
-    #[error("must be `posts` or `pages`")]
+    #[error("must be `posts`, `pages`, or a declared type")]
     UnknownKind,
+    /// A declared content type of a built-in kind, or with a reserved slug.
+    #[error("is the folder of a built-in kind or of the term files")]
+    ReservedType {
+        /// The slug declared.
+        slug: String,
+    },
+    /// Text with characters outside ASCII where only ASCII is allowed.
+    #[error("must hold only ASCII letters, digits, and hyphens")]
+    NotAscii,
+    /// An item given a kind of the other shape: a hierarchical kind for a dated item, or a dated
+    /// kind for a hierarchical one.
+    #[error("is not a kind of {shape} items")]
+    WrongShape {
+        /// `dated` or `hierarchical`: the shape the kind should have had.
+        shape: &'static str,
+    },
     /// A path with more levels than allowed.
     #[error("must have at most {max} levels")]
     TooDeep {
@@ -250,6 +266,60 @@ pub enum InvalidValue {
     /// A list that names one value twice.
     #[error("lists the same value twice")]
     Duplicate,
+    /// Not a field name.
+    #[error("must be 1–64 lowercase ASCII letters, digits, and `_`, starting with a letter")]
+    FieldName,
+    /// A number outside the bounds a setting allows.
+    #[error("must be from {min} to {max}")]
+    OutOfRange {
+        /// The least allowed.
+        min: u64,
+        /// The most allowed.
+        max: u64,
+    },
+    /// A number that is not finite.
+    #[error("must be a finite number")]
+    NotFinite,
+    /// More queryable fields than a type may have.
+    #[error("must mark at most {max} fields of a type `queryable`")]
+    TooManyQueryable {
+        /// The most queryable fields allowed.
+        max: usize,
+    },
+    /// A rule a field's type does not have.
+    #[error("`{rule}` is not a rule of {field_type} fields")]
+    RuleNotAllowed {
+        /// The rule's setting.
+        rule: &'static str,
+        /// The field's type, or `single-valued` for a count rule on a field without `list`.
+        field_type: &'static str,
+    },
+    /// A rule a field's type needs, missing.
+    #[error("{field_type} fields need `{rule}`")]
+    RuleMissing {
+        /// The rule's setting.
+        rule: &'static str,
+        /// The field's type.
+        field_type: &'static str,
+    },
+    /// A minimum above its maximum.
+    #[error("must not have a minimum above its maximum")]
+    MinAboveMax,
+    /// A default the field's own rules refuse.
+    #[error("has a `default` its own rules refuse: {reason}")]
+    DefaultRefused {
+        /// Why the rules refuse it.
+        reason: String,
+    },
+    /// A required field with a default.
+    #[error("must not have a `default` when it is `required`")]
+    RequiredWithDefault,
+    /// A field marked queryable whose type cannot be queried.
+    #[error("cannot be `queryable`: {field_type} fields cannot be searched or sorted")]
+    NotQueryable {
+        /// The field's type.
+        field_type: &'static str,
+    },
     /// No enabled admin may change policy.
     #[error(
         "leaves no enabled admin identity whose roles grant `policy.change`, so no one could \

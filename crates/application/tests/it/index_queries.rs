@@ -20,6 +20,8 @@ fn index() -> FakeIndex {
         posts: 6,
         pages: 5,
         taxonomies: domain::content::Taxonomies::default(),
+        types: domain::content::ContentTypes::default(),
+        custom: std::collections::BTreeMap::new(),
     };
     FakeIndexStore::default()
         .with_index(build, &sample_indexed_items())
@@ -64,25 +66,31 @@ fn every_item_is_found_by_identity_with_its_body() {
 fn posts_are_found_by_slug_and_pages_by_slug_under_their_parent() {
     let index = index();
     assert_eq!(
-        index.post_by_slug(&slug("same-day-a")),
+        index.by_slug(ContentKind::Post, None, &slug("same-day-a")),
         Ok(Some(sample(&post("2026/same-day-a"))))
     );
-    assert_eq!(index.post_by_slug(&slug("about")), Ok(None));
     assert_eq!(
-        index.page_by_slug(None, &slug("docs")),
+        index.by_slug(ContentKind::Post, None, &slug("about")),
+        Ok(None)
+    );
+    assert_eq!(
+        index.by_slug(ContentKind::Page, None, &slug("docs")),
         Ok(Some(sample(&page("docs"))))
     );
     assert_eq!(
-        index.page_by_slug(Some(&path("about")), &slug("équipe")),
+        index.by_slug(ContentKind::Page, Some(&path("about")), &slug("équipe")),
         Ok(Some(sample(&page("about/team"))))
     );
     assert_eq!(
-        index.page_by_slug(Some(&path("docs/guide")), &slug("start")),
+        index.by_slug(ContentKind::Page, Some(&path("docs/guide")), &slug("start")),
         Ok(Some(sample(&page("docs/guide/start"))))
     );
-    assert_eq!(index.page_by_slug(None, &slug("guide")), Ok(None));
     assert_eq!(
-        index.page_by_slug(Some(&path("docs")), &slug("start")),
+        index.by_slug(ContentKind::Page, None, &slug("guide")),
+        Ok(None)
+    );
+    assert_eq!(
+        index.by_slug(ContentKind::Page, Some(&path("docs")), &slug("start")),
         Ok(None)
     );
 }
@@ -102,25 +110,31 @@ fn posts_come_newest_first_with_ties_by_path_and_undated_last() {
         post("undated-a"),
         post("undated-z"),
     ];
-    assert_eq!(index.posts_newest_first(0, u64::MAX), Ok(all.to_vec()));
     assert_eq!(
-        index.posts_newest_first(1, 2),
+        index.newest_first(ContentKind::Post, 0, u64::MAX),
+        Ok(all.to_vec())
+    );
+    assert_eq!(
+        index.newest_first(ContentKind::Post, 1, 2),
         Ok(all.get(1..3).unwrap().to_vec())
     );
     assert_eq!(
-        index.posts_newest_first(5, 10),
+        index.newest_first(ContentKind::Post, 5, 10),
         Ok(all.get(5..).unwrap().to_vec())
     );
-    assert_eq!(index.posts_newest_first(9, 10), Ok(Vec::new()));
-    assert_eq!(index.posts_newest_first(u64::MAX, 1), Ok(Vec::new()));
-    assert_eq!(index.posts_newest_first(0, 0), Ok(Vec::new()));
+    assert_eq!(index.newest_first(ContentKind::Post, 9, 10), Ok(Vec::new()));
+    assert_eq!(
+        index.newest_first(ContentKind::Post, u64::MAX, 1),
+        Ok(Vec::new())
+    );
+    assert_eq!(index.newest_first(ContentKind::Post, 0, 0), Ok(Vec::new()));
 }
 
 #[test]
 fn children_come_in_slug_order() {
     let index = index();
     assert_eq!(
-        index.children(None),
+        index.children(ContentKind::Page, None),
         Ok(vec![
             page("about"),
             page("docs"),
@@ -129,22 +143,25 @@ fn children_come_in_slug_order() {
         ])
     );
     assert_eq!(
-        index.children(Some(&path("about"))),
+        index.children(ContentKind::Page, Some(&path("about"))),
         Ok(vec![page("about/team")])
     );
     assert_eq!(
-        index.children(Some(&path("docs"))),
+        index.children(ContentKind::Page, Some(&path("docs"))),
         Ok(vec![page("docs/guide")])
     );
     assert_eq!(
-        index.children(Some(&path("docs/guide"))),
+        index.children(ContentKind::Page, Some(&path("docs/guide"))),
         Ok(vec![page("docs/guide/start")])
     );
     assert_eq!(
-        index.children(Some(&path("docs/guide/start"))),
+        index.children(ContentKind::Page, Some(&path("docs/guide/start"))),
         Ok(Vec::new())
     );
-    assert_eq!(index.children(Some(&path("nowhere"))), Ok(Vec::new()));
+    assert_eq!(
+        index.children(ContentKind::Page, Some(&path("nowhere"))),
+        Ok(Vec::new())
+    );
 }
 
 #[test]
@@ -170,7 +187,8 @@ fn page_item(at: &str, parent: Option<&str>) -> IndexedItem {
     let details = about.item.details().clone();
     IndexedItem::new(
         domain::content::ContentItem::Page(
-            domain::content::Page::new(path(at), details, parent.map(path)).unwrap(),
+            domain::content::Page::new(ContentKind::Page, path(at), details, parent.map(path))
+                .unwrap(),
         ),
         String::new(),
     )
@@ -204,43 +222,41 @@ impl ContentIndex for PostsForPages {
         self.0.get(&post(id.path().as_str()))
     }
 
-    fn post_by_slug(
+    fn by_slug(
         &self,
-        slug: &Slug,
-    ) -> Result<Option<IndexedItem>, application::index::IndexError> {
-        self.0.post_by_slug(slug)
-    }
-
-    fn page_by_slug(
-        &self,
+        kind: ContentKind,
         parent: Option<&ContentPath>,
         slug: &Slug,
     ) -> Result<Option<IndexedItem>, application::index::IndexError> {
-        self.0.page_by_slug(parent, slug)
+        self.0.by_slug(kind, parent, slug)
     }
 
-    fn posts_newest_first(
+    fn newest_first(
         &self,
+        kind: ContentKind,
         offset: u64,
         limit: u64,
     ) -> Result<Vec<ContentId>, application::index::IndexError> {
-        self.0.posts_newest_first(offset, limit)
+        self.0.newest_first(kind, offset, limit)
     }
 
     fn children(
         &self,
+        kind: ContentKind,
         parent: Option<&ContentPath>,
     ) -> Result<Vec<ContentId>, application::index::IndexError> {
-        self.0.children(parent)
+        self.0.children(kind, parent)
     }
-    fn visible_posts(
+
+    fn visible(
         &self,
         moment: jiff::Timestamp,
+        kind: ContentKind,
         which: domain::content::Sticky,
         offset: u64,
         limit: u64,
     ) -> Result<Vec<ContentId>, application::index::IndexError> {
-        self.0.visible_posts(moment, which, offset, limit)
+        self.0.visible(moment, kind, which, offset, limit)
     }
 
     fn next_change(
@@ -275,14 +291,26 @@ impl ContentIndex for PostsForPages {
         self.0.term_items(moment, term, kind, offset, limit)
     }
 
-    fn filtered_posts(
+    fn filtered(
         &self,
         moment: jiff::Timestamp,
+        kind: ContentKind,
         terms: &[domain::content::TermId],
         offset: u64,
         limit: u64,
     ) -> Result<Vec<domain::content::ContentId>, application::index::IndexError> {
-        self.0.filtered_posts(moment, terms, offset, limit)
+        self.0.filtered(moment, kind, terms, offset, limit)
+    }
+
+    fn query(
+        &self,
+        moment: jiff::Timestamp,
+        kind: ContentKind,
+        query: &application::index::FieldQuery,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<domain::content::ContentId>, application::index::IndexError> {
+        self.0.query(moment, kind, query, offset, limit)
     }
 }
 
@@ -290,4 +318,13 @@ impl ContentIndex for PostsForPages {
 fn a_page_answered_with_a_post_has_no_ancestors() {
     let index = PostsForPages(index());
     assert_eq!(ancestors(&index, &path("2026/hello")), Ok(Vec::new()));
+    // Every other question is answered as the index answers it.
+    let query = application::index::FieldQuery::default();
+    let moment = jiff::Timestamp::MAX;
+    assert_eq!(
+        index.query(moment, ContentKind::Post, &query, 0, u64::MAX),
+        index
+            .0
+            .query(moment, ContentKind::Post, &query, 0, u64::MAX)
+    );
 }

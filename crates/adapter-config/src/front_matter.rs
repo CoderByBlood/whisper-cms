@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use application::configuration::{Node, Position};
-use application::content::{FieldValue, FrontMatter, FrontMatterFormat, fields};
+use application::content::{FieldValue, FrontMatter, FrontMatterFormat, custom_fields, fields};
 use domain::content::ContentItem;
 
 use crate::{parse, parse_yaml};
@@ -27,25 +27,37 @@ impl FrontMatter for DocumentFrontMatter {
     }
 
     fn render(&self, format: FrontMatterFormat, item: &ContentItem) -> String {
-        let separator = match format {
-            FrontMatterFormat::Toml => " = ",
-            FrontMatterFormat::Yaml => ": ",
+        let (separator, table, indent) = match format {
+            FrontMatterFormat::Toml => (" = ", "[fields]", ""),
+            FrontMatterFormat::Yaml => (": ", "fields:", "  "),
         };
-        fields(item)
-            .into_iter()
-            .fold(String::new(), |mut text, (name, value)| {
-                let value = match value {
-                    FieldValue::Text(value) => quoted(&value),
-                    FieldValue::Boolean(value) => value.to_string(),
-                    FieldValue::Date(date) => date.to_string(),
-                    FieldValue::List(texts) => {
-                        let quoted: Vec<String> = texts.iter().map(|t| quoted(t)).collect();
-                        format!("[{}]", quoted.join(", "))
-                    }
-                };
-                let _ = writeln!(text, "{name}{separator}{value}");
-                text
-            })
+        let lines = |text: &mut String, indent: &str, fields: Vec<(String, FieldValue)>| {
+            for (name, value) in fields {
+                let _ = writeln!(text, "{indent}{name}{separator}{}", rendered(&value));
+            }
+        };
+        let mut text = String::new();
+        lines(&mut text, "", fields(item));
+        let custom = custom_fields(item);
+        if !custom.is_empty() {
+            let _ = writeln!(text, "{table}");
+            lines(&mut text, indent, custom);
+        }
+        text
+    }
+}
+
+/// `value` as both formats read it: text quoted, the rest bare, lists in brackets.
+fn rendered(value: &FieldValue) -> String {
+    match value {
+        FieldValue::Text(value) => quoted(value),
+        FieldValue::Boolean(value) => value.to_string(),
+        FieldValue::Date(date) => date.to_string(),
+        FieldValue::Number(number) => number.clone(),
+        FieldValue::List(values) => {
+            let rendered: Vec<String> = values.iter().map(rendered).collect();
+            format!("[{}]", rendered.join(", "))
+        }
     }
 }
 

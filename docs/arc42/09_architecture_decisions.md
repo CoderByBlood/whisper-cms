@@ -66,6 +66,8 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-051 | The content index is a `redb` database rebuilt atomically from the checked-out commit | An index is always complete, matches one verified commit, and is never migrated |
 | AD-052 | Visibility is stored as a visible-from moment and compared with a moment the caller supplies | What visitors see depends only on the commit and the moment, and needs no rebuild when time passes |
 | AD-053 | Terms are identified by path and expanded to their ancestors in the index | Archives of a term include the terms below it, and every query is a range scan |
+| AD-054 | Content kinds are named by slug, and custom items share the post and page shapes | A declared type is checked, indexed, and listed exactly as posts or pages are, by the same code |
+| AD-055 | Queryable fields are indexed by value in the kind's order | Filters and sorts by field answer the first page with one bounded range scan |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -966,3 +968,41 @@ A term is identified by its taxonomy and its path, its slugs from the top, such 
 - Moving or removing a term changes the identity of the terms below it, so every reference to them must change in the same commit; `whisper validate` reports each one left behind.  
 - Live updates (feature 39) must rewrite the expanded entries of the items under a moved or removed term (TD-25).  
 - Routing, themes, feeds, menus, and widgets build archives on `Visitors::archive` and `Visitors::filtered`.
+
+## 9.55 AD-054 — Content Kinds Are Named by Slug, and Custom Items Share the Post and Page Shapes
+**Context:**  
+Sites declare kinds of content of their own, as WordPress's custom post types, with typed fields as its custom meta fields (Principle IV, X). Ingestion, indexing, validation, visibility, and taxonomies must treat a declared type exactly as posts and pages, and a site must not be able to break a rule that posts and pages keep (specs/013-custom-content-types FR-001–FR-006).
+
+**Decision:**  
+`domain::content::ContentKind` is `Post`, `Page`, or `Custom(TypeSlug)`, a type's slug of 1–64 ASCII lowercase letters, digits, and `-`, which is also its folder under `content/`. `site.toml` declares each type under `[types.<slug>]` with a name and whether it is hierarchical; a dated type's items are `Post`s and a hierarchical type's are `Page`s, so they have the same fields, statuses, visibility, sticky flags or parents, and checks, and only the kind in their identity differs. `ContentTypes` holds posts, pages, then the declared types by slug, each with its `FieldDeclaration`s, declared under `[fields.<kind>.<name>]` for posts and pages too. An item's values are the `fields` table of its front matter, parsed once by type into `FieldValue`s, checked against their declarations, and stored with the item; references are checked against the whole content set. The content index, its keys, and every `ContentIndex` query take a kind, and the build records the types, so an index built with other declarations is refused as `other_configuration`. Specification: `specs/013-custom-content-types/`.
+
+**Rationale:**  
+- Two shapes keep one code path for every kind: a new type adds data, not code, and can do nothing a post or page cannot.  
+- A slug is readable in paths, references, and listings, stable across branches, and needs no counter.  
+- Grouping values under `fields` keeps them apart from built-in fields and taxonomies, so adding a built-in field later can never collide with a site's field.  
+- Rejected: one generic item with arbitrary fields (every check written twice and no shared visibility rules); custom values at the top level of front matter (collisions with built-in fields and taxonomies); numeric type identifiers (unstable across branches).
+
+**Consequences:**  
+- `Post` and `Page` now name shapes as well as kinds (TD-26).  
+- An index of schema version 3 is reported stale and rebuilt.  
+- Who may edit each type waits for the admin client and the policy's per-type actions (TD-27).  
+- Templates, routing, feeds, and the admin editor read the types and their fields from `whisper type list` or `ContentTypes`, whose JSON is described by `docs/schemas/content-types.schema.json`.
+
+## 9.56 AD-055 — Queryable Fields Are Indexed by Value in the Kind's Order
+**Context:**  
+Sites list the items of a type whose fields meet conditions, such as recipes of one cuisine, sorted by a field, such as servings; the first 20 visible items of any type, under up to 3 conditions or sorted by any queryable field, must be answered as quickly as one lookup on a site of 10,000 items (specs/013-custom-content-types SC-002), and custom fields may add at most a quarter to a rebuild (SC-003).
+
+**Decision:**  
+A field declared `queryable = true`, at most 8 a kind and never `long_text`, `address`, or `media`, is indexed. For each visible item, the index holds a row per value of each of its queryable fields, defaults included, and a list's row per element, keyed by kind, field, an order-preserving encoding of the value (`application::index::sort_bytes`), and the item's place in its kind's order; an item without a value has a row after every value, and each item has one row of its kind in its order. A `FieldQuery` holds up to 8 conditions (equal to a value, a list containing a value, or an inclusive range) and an optional sort; `Visitors::query` checks it against the type's fields and refuses with a `QueryError` naming the field. A sort scans the sort field's rows, forward or in reverse with ties kept in kind order; otherwise one equality's rows are scanned, or the kind's; each row is checked for visibility at the moment and against every condition (`FieldQuery::matches`), and the scan stops at the page's last item. Specification: `specs/013-custom-content-types/`.
+
+**Rationale:**  
+- An order-preserving encoding makes a sort or an equality one range scan, whatever the type.  
+- Storing defaults and list elements as rows makes a query see each item as visitors do, with no rule special to the index.  
+- Checking conditions with the same `FieldQuery::matches` the reference and the fake use keeps the answers of every index equal, which the conformance suite and the equivalence gate check.  
+- Rejected: a secondary index per pair of fields (grows with the square of the fields); scanning every item of a kind per query (bounded by the kind's size, not the page's); a separate query language (the conditions needed are few and typed).
+
+**Consequences:**  
+- Rebuilds write a row per queryable value; the rebuild timing test holds them within SC-003.  
+- A rare condition on a non-sorted query may scan many rows before the page fills; at most 8 queryable fields a kind keeps the rows bounded.  
+- Live updates (feature 39) must rewrite an item's rows when its values or visibility change, as for its archive entries (TD-25).  
+- Search (feature 41) and themes build on `Visitors::query`.
