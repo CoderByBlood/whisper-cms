@@ -2,6 +2,7 @@
 //! research R5). A hidden item is answered exactly as a missing one, so no answer tells a visitor
 //! that an unpublished item exists (FR-007, SC-004).
 
+use domain::address::Address;
 use domain::content::{
     ContentId, ContentKind, ContentPath, Fields, Slug, Sticky, TaxonomySlug, TermId, TermPath,
 };
@@ -10,10 +11,12 @@ use jiff::Timestamp;
 use crate::index::{ContentIndex, FieldQuery, IndexError, IndexedItem, IndexedTerm, QueryError};
 
 mod list;
+mod resolve;
 mod terms;
 mod types;
 
 pub use list::{ContentListing, ListError, ListedItem, ListedKind, list_content};
+pub use resolve::{AddressReport, resolve_address};
 pub use terms::{Counted, ListedTaxonomy, ListedTerm, TermListing, list_terms};
 pub use types::{ListedType, TypeListing, list_types};
 
@@ -383,6 +386,18 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
         self.index
             .filtered(self.moment, ContentKind::Post, terms, offset, limit)
             .map_err(FilterError::from)
+    }
+
+    /// The canonical address of the visible item `id`; `None` for a hidden or missing item, as
+    /// for one without an address (specs/014-permalinks-url-resolution).
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    pub fn address(&self, id: &ContentId) -> Result<Option<Address>, IndexError> {
+        self.index
+            .get(id)
+            .map(|found| self.visible(found).and_then(|item| item.address))
     }
 
     /// The terms the visible item `id` holds, as its file lists them, with the default category

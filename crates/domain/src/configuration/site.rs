@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use super::{InvalidValue, SETTINGS_SCHEMA, SITE_SCHEMA};
+use crate::address::{Addresses, Permalinks};
 use crate::content::{ContentKind, ContentTypes, Taxonomies};
 
 /// A schema version this release reads.
@@ -163,6 +164,12 @@ impl BaseAddress {
     #[must_use]
     pub fn as_str(&self) -> &str {
         self.0.as_str()
+    }
+
+    /// Its path, percent-encoded, starting and ending with `/`, such as `/` or `/blog/`.
+    #[must_use]
+    pub fn path(&self) -> &str {
+        self.0.path()
     }
 }
 
@@ -396,6 +403,7 @@ pub struct SiteConfiguration {
     environments: Environments,
     taxonomies: Taxonomies,
     content_types: ContentTypes,
+    permalinks: Permalinks,
 }
 
 impl SiteConfiguration {
@@ -417,7 +425,37 @@ impl SiteConfiguration {
             environments,
             taxonomies: Taxonomies::default(),
             content_types: ContentTypes::default(),
+            permalinks: Permalinks::default(),
         }
+    }
+
+    /// The same configuration with `permalinks` (specs/014-permalinks-url-resolution research
+    /// R1), checked against its types and taxonomies, which are given first.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Permalinks::check`].
+    pub fn with_permalinks(self, permalinks: Permalinks) -> Result<Self, InvalidValue> {
+        permalinks
+            .check(&self.content_types, &self.taxonomies)
+            .map(|()| Self { permalinks, ..self })
+    }
+
+    /// The site's permalink settings.
+    #[must_use]
+    pub const fn permalinks(&self) -> &Permalinks {
+        &self.permalinks
+    }
+
+    /// The addresses of the site's items, archives, and listings.
+    #[must_use]
+    pub const fn addresses(&self) -> Addresses<'_> {
+        Addresses::new(
+            &self.permalinks,
+            &self.content_types,
+            &self.taxonomies,
+            &self.time_zone,
+        )
     }
 
     /// The same configuration with `taxonomies` (specs/012-taxonomies research R1).
@@ -432,7 +470,8 @@ impl SiteConfiguration {
     /// # Errors
     ///
     /// [`InvalidValue::ReservedType`] for a declared type named after a taxonomy, and
-    /// [`InvalidValue::UnknownKind`] when a taxonomy classifies a kind the types do not have.
+    /// [`InvalidValue::UnknownKind`] when a taxonomy classifies a kind the types do not have, and
+    /// the errors of [`Permalinks::check`] against the configuration's permalinks.
     pub fn with_content_types(self, content_types: ContentTypes) -> Result<Self, InvalidValue> {
         let kinds: BTreeSet<ContentKind> = content_types.kinds().collect();
         if let Some(named) = content_types.declared().find(|t| {
@@ -450,10 +489,12 @@ impl SiteConfiguration {
         {
             Err(InvalidValue::UnknownKind)
         } else {
-            Ok(Self {
-                content_types,
-                ..self
-            })
+            self.permalinks
+                .check(&content_types, &self.taxonomies)
+                .map(|()| Self {
+                    content_types,
+                    ..self
+                })
         }
     }
 

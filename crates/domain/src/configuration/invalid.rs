@@ -320,6 +320,21 @@ pub enum InvalidValue {
         /// The field's type.
         field_type: &'static str,
     },
+    /// A permalink structure that cannot name each item (specs/014-permalinks-url-resolution
+    /// research R1).
+    #[error("{reason}")]
+    BadStructure {
+        /// What is wrong.
+        reason: String,
+    },
+    /// Two settings giving the same address base.
+    #[error("uses the same base as `{first}`")]
+    SameBase {
+        /// The setting given first.
+        first: String,
+        /// The setting that repeats it.
+        second: String,
+    },
     /// No enabled admin may change policy.
     #[error(
         "leaves no enabled admin identity whose roles grant `policy.change`, so no one could \

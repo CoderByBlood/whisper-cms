@@ -2,6 +2,7 @@
 //! telemetry before any work, runs the command, and reports its outcome (contracts/whisper-cli.md,
 //! docs/observability.md).
 
+mod address_resolve;
 mod cli;
 mod content_list;
 mod init;
@@ -27,7 +28,9 @@ use application::telemetry::catalogue::COMMAND_DURATION;
 use application::telemetry::{Label, Metrics};
 use clap::Parser;
 
-use crate::cli::{Cli, Command, ContentCommand, PolicyCommand, TaxonomyCommand, TypeCommand};
+use crate::cli::{
+    AddressCommand, Cli, Command, ContentCommand, PolicyCommand, TaxonomyCommand, TypeCommand,
+};
 use crate::report::ExitStatus;
 
 /// How long exported telemetry may take to flush at exit (SC-008).
@@ -119,6 +122,7 @@ fn execute(command: &Command, metrics: &OtelMetrics) -> ExitStatus {
         Command::Content(ContentCommand::List(args)) => content_list::run(args, metrics),
         Command::Taxonomy(TaxonomyCommand::List(args)) => taxonomy_list::run(args, metrics),
         Command::Type(TypeCommand::List(args)) => type_list::run(args, metrics),
+        Command::Address(AddressCommand::Resolve(args)) => address_resolve::run(args, metrics),
         Command::SelfTest(args) => match self_test::run(args) {
             Ok(()) => {
                 let _ = writeln!(io::stdout(), "self-test passed");

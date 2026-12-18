@@ -26,6 +26,17 @@ use domain::content::{
 };
 use site_repository::{ONE, Site, assert_status, site_toml};
 
+/// Held by each test of this module while it measures, so that the tests, which the harness runs
+/// on parallel threads, never time one another's work.
+static MEASURING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Waits until no other test of this module is measuring.
+fn measuring() -> std::sync::MutexGuard<'static, ()> {
+    MEASURING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// How much slower a build with debug assertions may be.
 const SLACK: u32 = if cfg!(debug_assertions) { 10 } else { 1 };
 
@@ -210,6 +221,7 @@ fn taxonomies_are_quick(site: &Site, bound: Duration) {
 
 #[test]
 fn ten_thousand_posts_are_rebuilt_and_looked_up_within_the_bounds() {
+    let _measuring = measuring();
     let site = Site::new(ONE);
     commit(&site, false);
     assert_status(&site.pull(&[]), 0);
@@ -467,6 +479,7 @@ fn custom_types_are_quick(site: &Site, bound: Duration) {
 
 #[test]
 fn ten_thousand_items_of_custom_types_are_rebuilt_and_queried_within_the_bounds() {
+    let _measuring = measuring();
     let site = Site::new(ONE);
     commit_typed(&site, false);
     assert_status(&site.pull(&[]), 0);
@@ -483,4 +496,252 @@ fn ten_thousand_items_of_custom_types_are_rebuilt_and_queried_within_the_bounds(
         "rebuilding with custom fields took {with} s, against {without} s without"
     );
     custom_types_are_quick(&site, Duration::from_millis(10) * SLACK);
+}
+
+/// How much of a full rebuild computing and storing the addresses may take (specs/014
+/// SC-004); a build with debug assertions spends its time differently, so is given more.
+const ADDRESSES_SHARE: f64 = if cfg!(debug_assertions) { 0.3 } else { 0.1 };
+
+/// The file of item `index` of the addressed site and its text: in turn a classified post, which
+/// [`post`] writes as its post number `index / 4`, so the posts hold all 500 terms, a page, every other one under the page before it, a recipe, and an event.
+fn addressed_item(index: usize) -> (String, Vec<u8>) {
+    let dated = |name: &str, letter: char| {
+        let status = if index.is_multiple_of(6) {
+            "draft"
+        } else {
+            "published"
+        };
+        let mut text = format!(
+            "+++\ntitle = \"{name} {index}\"\nauthor = \"ana\"\nstatus = \"{status}\"\n\
+             date = 2026-{:02}-{:02}T09:30:00\n+++\n",
+            1 + index % 12,
+            1 + index % 28
+        );
+        text.push_str(&"x".repeat(TYPED_SIZE.saturating_sub(text.len())));
+        (
+            format!("content/{name}/{}/{letter}{index}.md", index % 100),
+            text.into_bytes(),
+        )
+    };
+    match index % 4 {
+        0 => (
+            format!("content/posts/{}/p{index}.md", index % 100),
+            post(index / 4, true, TYPED_SIZE),
+        ),
+        1 => {
+            let (path, parent) = if index % 8 == 5 {
+                (
+                    format!("g{}/g{index}", index - 4),
+                    format!("parent = \"g{}\"\n", index - 4),
+                )
+            } else {
+                (format!("g{index}"), String::new())
+            };
+            let mut text = format!(
+                "+++\ntitle = \"Page {index}\"\nauthor = \"ana\"\nstatus = \"published\"\n{parent}+++\n"
+            );
+            text.push_str(&"x".repeat(TYPED_SIZE.saturating_sub(text.len())));
+            (format!("content/pages/{path}.md"), text.into_bytes())
+        }
+        2 => dated("recipes", 'r'),
+        _ => dated("events", 'e'),
+    }
+}
+
+/// Commits the addressed site: [`addressed_item`] for each of 10,000 items, the declared
+/// `audience`, `recipes`, and `events`, and the term file of the categories.
+fn commit_addressed(site: &Site) {
+    let mut files: Vec<(String, Vec<u8>)> = (0..POSTS).map(addressed_item).collect();
+    let declared = "\n[taxonomies.audience]\nname = \"Audience\"\nkinds = [\"posts\"]\n\n\
+                    [types.recipes]\nname = \"Recipes\"\n\n[types.events]\nname = \"Events\"\n";
+    files.push((
+        "site.toml".to_owned(),
+        (site_toml(ONE) + declared).into_bytes(),
+    ));
+    let mut defined = String::new();
+    for at in 0..CATEGORIES {
+        let _ = write!(
+            defined,
+            "[[terms]]\npath = \"{}\"\nname = \"C{at}\"\n\n",
+            category(at)
+        );
+    }
+    files.push((
+        "content/taxonomies/categories.toml".to_owned(),
+        defined.into_bytes(),
+    ));
+    let files: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
+        .collect();
+    site.commit("main", &files);
+}
+
+/// Every kind of address resolves within `bound`, as its outcome says.
+fn addresses_are_quick(index: &RedbIndex, bound: Duration) {
+    use domain::address::{RequestPath, Resolution};
+    let index = index.open().unwrap();
+    let base = domain::configuration::BaseAddress::parse("http://localhost:8080/").unwrap();
+    let moment = "2026-12-31T00:00:00Z".parse().unwrap();
+    let visitors = Visitors::new(&index, moment);
+    let address = |kind: ContentKind, path: &str| {
+        let id = ContentId::new(kind, ContentPath::new(path).unwrap());
+        visitors.address(&id).unwrap().unwrap().to_string()
+    };
+    let custom = |slug: &str| ContentKind::Custom(TypeSlug::new(slug).unwrap());
+    // Post number 2, published.
+    let post = address(ContentKind::Post, "8/p8");
+    let child = address(ContentKind::Page, "g9/g13");
+    let found = [
+        post.clone(),
+        address(ContentKind::Page, "g9"),
+        child.clone(),
+        address(custom("recipes"), "2/r2"),
+        address(custom("events"), "3/e3"),
+        "/category/c0l1/".to_owned(),
+        "/category/c0l1/c0l2/c0l3/".to_owned(),
+        "/tag/t7/".to_owned(),
+        "/2026/".to_owned(),
+        "/2026/05/".to_owned(),
+        "/2026/05/05/".to_owned(),
+        "/author/ana/".to_owned(),
+        "/".to_owned(),
+        "/recipes/".to_owned(),
+        "/page/100/".to_owned(),
+        "/category/c0l1/page/20/".to_owned(),
+        "/2026/page/50/".to_owned(),
+        "/author/ana/page/150/".to_owned(),
+        "/recipes/page/100/".to_owned(),
+    ];
+    let redirected = [post.to_uppercase(), child.trim_end_matches('/').to_owned()];
+    let missing = ["/nothing/here/", "/2030/", "/page/10000/", "/tag/none/"];
+    let timed = |request: &str| {
+        let started = Instant::now();
+        let resolved =
+            RequestPath::parse(request, &base).map(|path| visitors.resolve(&path).unwrap());
+        let elapsed = started.elapsed();
+        assert!(elapsed < bound, "{request} took {elapsed:?}");
+        resolved
+    };
+    for request in &found {
+        let resolved = timed(request);
+        assert!(
+            matches!(resolved, Ok(Resolution::Found { .. })),
+            "{request}: {resolved:?}"
+        );
+    }
+    for request in &redirected {
+        let resolved = timed(request);
+        assert!(
+            matches!(resolved, Ok(Resolution::Redirect { .. })),
+            "{request}: {resolved:?}"
+        );
+    }
+    for request in missing {
+        assert_eq!(timed(request), Ok(Resolution::NotFound), "{request}");
+    }
+    assert!(timed("/a//b/").is_err());
+}
+
+/// The seconds a new index at `folder` takes to be written with `items` and `terms` as `build`;
+/// with `addresses`, they are computed twice, as the content check and the rebuild each do, and
+/// stored with the listings'.
+fn written_in(
+    folder: std::path::PathBuf,
+    build: &application::index::IndexBuild,
+    items: &[application::index::IndexedItem],
+    terms: &[application::index::IndexedTerm],
+    addresses: bool,
+) -> f64 {
+    use application::index::IndexRebuild;
+    use domain::address::Target;
+    let started = Instant::now();
+    let index = RedbIndex::new(folder);
+    let mut rebuild = index.rebuild().unwrap();
+    let items = if addresses {
+        let _checked = testkit::resolution::addressed_items(build, items);
+        testkit::resolution::addressed_items(build, items)
+    } else {
+        items.to_vec()
+    };
+    for item in &items {
+        rebuild.put(item).unwrap();
+    }
+    for term in terms {
+        rebuild.put_term(term).unwrap();
+    }
+    if addresses {
+        let view = build.addresses();
+        let named = items
+            .iter()
+            .filter_map(|item| {
+                item.address
+                    .clone()
+                    .map(|address| (address, Target::Item(item.item.id())))
+            })
+            .chain(
+                terms
+                    .iter()
+                    .map(|term| (term.address.clone(), Target::Term(term.term.id().clone()))),
+            )
+            .chain(build.types.kinds().filter_map(|kind| {
+                view.listing(kind)
+                    .map(|address| (address, Target::Listing(kind)))
+            }));
+        for (address, target) in named {
+            rebuild.put_address(&address, &target).unwrap();
+        }
+    }
+    rebuild.commit(build).unwrap();
+    started.elapsed().as_secs_f64()
+}
+
+#[test]
+fn ten_thousand_items_resolve_within_the_bound_and_their_addresses_add_little_to_a_rebuild() {
+    let _measuring = measuring();
+    let site = Site::new(ONE);
+    commit_addressed(&site);
+    assert_status(&site.pull(&[]), 0);
+    // Rebuilt twice, so the timed rebuild replaces an index.
+    rebuilt(&site);
+    let report = rebuilt(&site);
+    assert_eq!(report["terms"].as_u64(), Some(500));
+    assert!(report["addresses"].as_u64().unwrap() > 8_000, "{report}");
+    let full = report["seconds"].as_f64().unwrap();
+    let store = RedbIndex::new(site.work.join("site").join("index"));
+    addresses_are_quick(&store, Duration::from_millis(10) * SLACK);
+    // What the rebuild stored, without addresses, written again with and without them.
+    let index = store.open().unwrap();
+    let build = index.build().clone();
+    let items: Vec<_> = (0..POSTS)
+        .map(|at| {
+            let (path, _) = addressed_item(at);
+            let path = path
+                .strip_prefix("content/")
+                .unwrap()
+                .trim_end_matches(".md");
+            let (folder, path) = path.split_once('/').unwrap();
+            let kind = build.types.kind_of(folder).unwrap();
+            let id = ContentId::new(kind, ContentPath::new(path).unwrap());
+            index.get(&id).unwrap().unwrap().with_address(None)
+        })
+        .collect();
+    let terms: Vec<_> = build
+        .taxonomies
+        .iter()
+        .flat_map(|taxonomy| index.terms(taxonomy.slug()).unwrap())
+        .collect();
+    drop(index);
+    let mut without = f64::MAX;
+    let mut with = f64::MAX;
+    for round in 0..2 {
+        let folder = |name: &str| site.work.join(format!("{name}{round}"));
+        without = without.min(written_in(folder("without"), &build, &items, &terms, false));
+        with = with.min(written_in(folder("with"), &build, &items, &terms, true));
+    }
+    let added = with - without;
+    assert!(
+        added <= full * ADDRESSES_SHARE,
+        "the addresses added {added} s to a rebuild of {full} s"
+    );
 }

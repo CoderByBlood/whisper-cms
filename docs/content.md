@@ -293,6 +293,19 @@ exists: a parent whose file has problems of its own is not reported again. A pag
 own ancestor, and a hierarchy may be at most 10 levels deep, the top page being level 1. Two posts
 may not share a slug, and neither may two pages with the same parent.
 
+## Addresses
+
+Every item that is not a draft has one public address, from its slug, its date, its author, its
+category, and its parents' slugs, as `site.toml` sets them (docs/configuration.md, Permalinks):
+`/2026/12/17/hello-world/` by default for a post, and `/about/team/` for a page below `about`. A
+draft without a date has none until it is given one. Addresses are compared without capitals and
+however accents are stored, so `/About/` names the page `about`, and is redirected to its
+canonical address `/about/`. Changing a slug, a date, a category, or a parent changes the address.
+No two items, and no item and an archive or listing, may share an address, and no item may take
+the shape of an archive or of a numbered page: `whisper validate` reports each with its fix.
+`whisper content list` shows each item's address, and `whisper address resolve` tells what any
+address names at a moment (docs/usage.md).
+
 ## Limits
 
 | Limit | Value |
@@ -341,3 +354,6 @@ characters escaped, and the body is never quoted.
 | `duplicate-term` | A term file defines a path twice, or an item lists one term twice. |
 | `wrong-kind` | A taxonomy's field on a kind it does not classify, a path of more than one slug in a flat taxonomy, or a reference to an item of a kind its field does not take. |
 | `unknown-reference` | A reference field names no item of the site. |
+| `address-collision` | Two items, or an item and a term's archive or a type's listing, have one address, compared without capitals or how accents are stored; reported at each item. |
+| `reserved-address` | An item's address has the shape of a date archive or a numbered page, or lies under the author base or a taxonomy's base, whether or not such an archive exists. |
+| `no-address` | A post that is not a draft has no category while the site has no default category, so a structure with `{category}` gives it no address. |

@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "whisper address resolve --format json",
+  "description": "What an address names for visitors at a moment, as `whisper address resolve --format json` writes it (specs/014-permalinks-url-resolution contracts/whisper-cli.md). A refusal is written as every listing command writes one: `outcome` `refused`, with `reason` and `message`.",
+  "type": "object",
+  "required": ["outcome", "commit", "moment"],
+  "additionalProperties": false,
+  "properties": {
+    "outcome": {
+      "description": "`found` when the request is written as its target's canonical address; `redirect` when it names the target but is written otherwise, so a caller redirects to `address`; `not_found` when it names nothing visitors see, or is malformed.",
+      "enum": ["found", "redirect", "not_found"]
+    },
+    "commit": {
+      "description": "The commit the content index was built from, which is the one checked out.",
+      "type": "string"
+    },
+    "moment": {
+      "description": "The moment the answer is for, in UTC.",
+      "type": "string"
+    },
+    "target": {
+      "description": "What the request names; absent for `not_found`.",
+      "oneOf": [
+        { "$ref": "#/$defs/item" },
+        { "$ref": "#/$defs/term" },
+        { "$ref": "#/$defs/listing" },
+        { "$ref": "#/$defs/date" },
+        { "$ref": "#/$defs/author" }
+      ]
+    },
+    "page": {
+      "description": "The numbered page of the target, from 1; absent for `not_found`.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "address": {
+      "description": "The target's canonical address, written under the site's base address; absent for `not_found`.",
+      "type": "string"
+    }
+  },
+  "$defs": {
+    "item": {
+      "type": "object",
+      "required": ["type", "kind", "path"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "item" },
+        "kind": {
+          "description": "`posts`, `pages`, or the slug of a declared type.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The item's path under its kind's folder, without `.md`.",
+          "type": "string"
+        }
+      }
+    },
+    "term": {
+      "type": "object",
+      "required": ["type", "taxonomy", "path"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "term" },
+        "taxonomy": { "type": "string" },
+        "path": {
+          "description": "The term's full path, its parents' slugs first.",
+          "type": "string"
+        }
+      }
+    },
+    "listing": {
+      "type": "object",
+      "required": ["type", "kind"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "listing" },
+        "kind": { "type": "string" }
+      }
+    },
+    "date": {
+      "type": "object",
+      "required": ["type", "kind", "year"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "date" },
+        "kind": { "type": "string" },
+        "year": { "type": "integer", "minimum": 1 },
+        "month": { "type": "integer", "minimum": 1 },
+        "day": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "author": {
+      "type": "object",
+      "required": ["type", "kind", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "author" },
+        "kind": { "type": "string" },
+        "name": { "type": "string" }
+      }
+    }
+  }
+}

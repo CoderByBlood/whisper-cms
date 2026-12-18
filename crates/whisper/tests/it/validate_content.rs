@@ -632,3 +632,83 @@ fn custom_field_problems_are_reported_alike_in_both_formats() {
         .collect();
     assert_eq!(problems, expected);
 }
+
+#[test]
+fn address_problems_are_reported_where_they_are_in_both_formats() {
+    let (sandbox, repository) = initialized().unwrap();
+    declare(
+        &repository,
+        &format!("{TYPES}\n[permalinks]\nposts = \"/{{category}}/{{slug}}/\"\n"),
+    );
+    // A published post without a category, under a structure with `{category}`.
+    let loose = write(&repository, "posts/hello.md", TOML_POST);
+    // A page at the recipes' listing, in YAML, and a page of the shape of a date archive, and
+    // one at the author base, in TOML.
+    let listing = write(
+        &repository,
+        "pages/recipes.md",
+        "---\ntitle: R\nauthor: ana\nslug: recipes\n---\n",
+    );
+    let year = write(
+        &repository,
+        "pages/year.md",
+        "+++\ntitle = \"Y\"\nauthor = \"ana\"\nslug = \"2026\"\n+++\n",
+    );
+    let author = write(
+        &repository,
+        "pages/author.md",
+        "+++\ntitle = \"A\"\nauthor = \"ana\"\n+++\n",
+    );
+    let (status, stdout, stderr) = run(&sandbox, &["validate"]);
+    assert_eq!(status, Some(78), "{stdout}");
+    let help =
+        "  = help: change the item's slug or path, or the base or structure in `site.toml`\n";
+    for expected in [
+        format!(
+            "error[reserved-address]: `/author/` is reserved for author archives \
+             (`permalinks.author_base`)\n  --> {}\n{help}",
+            author.display()
+        ),
+        format!(
+            "error[address-collision]: `/recipes/` is also the listing of `recipes`\n  --> {}:4:7\n{help}",
+            listing.display()
+        ),
+        format!(
+            "error[reserved-address]: `/2026/` has the shape of a date archive\n  --> {}:4:8\n{help}",
+            year.display()
+        ),
+        format!(
+            "error[no-address]: the post has no category and the site no default category, so \
+             `{{category}}` has no value\n  --> {}\n  = help: list a category in `categories`, or \
+             set `site.default_category` in `site.toml`\n",
+            loose.display()
+        ),
+    ] {
+        assert!(stderr.contains(&expected), "{expected}\nin\n{stderr}");
+    }
+    assert!(stderr.ends_with("error: content is invalid (4 problems in 4 files)\n"));
+    let (_, stdout, _) = run(&sandbox, &["validate", "--format", "json"]);
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let problems: Vec<(&str, &str, &serde_json::Value)> = report["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|file| file["problems"].as_array().unwrap())
+        .map(|problem| {
+            (
+                problem["code"].as_str().unwrap(),
+                problem["setting"].as_str().unwrap(),
+                &problem["line"],
+            )
+        })
+        .collect();
+    assert_eq!(
+        problems,
+        [
+            ("reserved-address", "slug", &serde_json::Value::Null),
+            ("address-collision", "slug", &serde_json::json!(4)),
+            ("reserved-address", "slug", &serde_json::json!(4)),
+            ("no-address", "categories", &serde_json::Value::Null),
+        ]
+    );
+}

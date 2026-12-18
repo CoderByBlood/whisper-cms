@@ -66,14 +66,19 @@ fn every_item_is_listed_with_what_visitors_see_at_the_moment() {
         "at 2026-12-21T08:00:00+00:00 [Europe/London], commit {}\n\
          \n\
          posts\n\
-         \x20 hidden   scheduled  2026-12-21T09:00:00  -       2026/launch\n\
-         \x20 visible  published  2026-12-17           sticky  2026/hello\n\
-         \x20 hidden   private    2026-12-01           -       2026/internal\n\
-         \x20 hidden   draft      -                    -       2026/notes\n\
+         \x20 hidden   scheduled  2026-12-21T09:00:00  -       2026/launch    \
+         http://localhost:8080/2026/12/21/launch/\n\
+         \x20 visible  published  2026-12-17           sticky  2026/hello     \
+         http://localhost:8080/2026/12/17/hello/\n\
+         \x20 hidden   private    2026-12-01           -       2026/internal  \
+         http://localhost:8080/2026/12/01/internal/\n\
+         \x20 hidden   draft      -                    -       2026/notes     (no address)\n\
          \n\
          pages\n\
-         \x20 visible  published  -                    about\n\
-         \x20 hidden   draft      -                    about/team\n\
+         \x20 visible  published  -                    about          \
+         http://localhost:8080/about/\n\
+         \x20 hidden   draft      -                    about/team     \
+         http://localhost:8080/about/team/\n\
          \n\
          next change: 2026-12-21T09:00:00+00:00 [Europe/London]\n",
         short(&commit)
@@ -114,8 +119,15 @@ fn a_scheduled_post_is_visible_from_its_instant_and_json_says_so() {
             "date": "2026-12-21T09:00:00",
             "sticky": false,
             "visible": false,
+            "address": "http://localhost:8080/2026/12/21/launch/",
         })
     );
+    let posts = report["posts"].as_array().unwrap();
+    let notes = posts
+        .iter()
+        .find(|post| post["path"] == "2026/notes")
+        .unwrap();
+    assert_eq!(notes["address"], serde_json::Value::Null);
     // The same instant as a local time in the site's time zone, and with an offset.
     for at in ["2026-12-21T09:00", "2026-12-21T10:00:00+01:00"] {
         let (report, at_instant) = launch(at);
@@ -136,8 +148,24 @@ fn a_scheduled_post_is_visible_from_its_instant_and_json_says_so() {
             "status": "published",
             "date": null,
             "visible": true,
+            "address": "http://localhost:8080/about/",
         })
     );
+}
+
+#[test]
+fn an_index_built_with_other_permalinks_is_refused_with_65_until_rebuilt() {
+    let site = indexed();
+    // The working copy's `site.toml` changes the structure of posts after the index was built.
+    let path = site.work.join("site/repository/site.toml");
+    let toml = fs::read_to_string(&path).unwrap() + "\n[permalinks]\nposts = \"/{year}/{slug}/\"\n";
+    fs::write(&path, toml).unwrap();
+    let message = refused(
+        &list(&site, &["--format", "json"]),
+        65,
+        "other_configuration",
+    );
+    assert!(message.contains("run `whisper rebuild-index`"), "{message}");
 }
 
 #[test]
@@ -201,6 +229,7 @@ fn an_index_that_does_not_match_the_working_copy_is_refused_with_65() {
                 taxonomies: domain::content::Taxonomies::default(),
                 types: domain::content::ContentTypes::default(),
                 custom: std::collections::BTreeMap::new(),
+                permalinks: domain::address::Permalinks::default(),
             })
             .unwrap();
     };
@@ -307,17 +336,21 @@ fn declared_types_follow_pages_by_slug_and_type_lists_one_kind() {
         "at 2026-12-21T08:00:00+00:00 [Europe/London], commit {}\n\
          \n\
          posts\n\
-         \x20 visible  published  2026-12-17  sticky  2026/hello\n\
+         \x20 visible  published  2026-12-17  sticky  2026/hello   \
+         http://localhost:8080/2026/12/17/hello/\n\
          \n\
          pages\n\
          \n\
          docs\n\
-         \x20 visible  published  -           intro\n\
-         \x20 hidden   draft      -           intro/start\n\
+         \x20 visible  published  -           intro        http://localhost:8080/docs/intro/\n\
+         \x20 hidden   draft      -           intro/start  \
+         http://localhost:8080/docs/intro/start/\n\
          \n\
          recipes\n\
-         \x20 hidden   draft      2026-12-12  -       stew\n\
-         \x20 visible  published  2026-12-10  sticky  soup\n\
+         \x20 hidden   draft      2026-12-12  -       stew         \
+         http://localhost:8080/recipes/stew/\n\
+         \x20 visible  published  2026-12-10  sticky  soup         \
+         http://localhost:8080/recipes/soup/\n\
          \n\
          next change: none\n",
         short(&site.head("main"))
@@ -379,6 +412,7 @@ fn an_index_built_with_other_types_is_refused_with_65() {
                 taxonomies: domain::content::Taxonomies::default(),
                 types: domain::content::ContentTypes::default(),
                 custom: std::collections::BTreeMap::new(),
+                permalinks: domain::address::Permalinks::default(),
             })
             .unwrap();
     }

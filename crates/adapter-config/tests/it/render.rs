@@ -67,7 +67,64 @@ fn the_starter_site_configuration_explains_every_setting_and_shows_examples() {
     assert!(text.contains("# default_category = "));
     assert!(text.contains("# [taxonomies.series]"));
     assert!(text.contains("# [types.recipes]"));
+    assert!(text.contains("# [permalinks]\n"));
+    assert!(text.contains("# per_page = 10\n"));
     assert!(text.contains("docs/configuration.md"));
+}
+
+#[test]
+fn a_site_s_own_permalinks_and_bases_read_back_equal() {
+    use domain::address::{PerPage, Permalinks, Segment, Structure};
+    use domain::content::{
+        ContentKind, ContentType, ContentTypes, Taxonomies, Taxonomy, TaxonomySlug, TermName,
+        TypeSlug,
+    };
+    let segment = |text: &str| Segment::new(text).unwrap();
+    let kind = |slug: &str| ContentKind::Custom(TypeSlug::new(slug).unwrap());
+    let types = ContentTypes::new(vec![
+        ContentType::new(kind("recipes"), TermName::new("Recipes").unwrap(), false)
+            .with_address(
+                Some(segment("food")),
+                Some(Structure::parse("/food/{year}/{slug}/").unwrap()),
+            )
+            .unwrap(),
+        ContentType::new(kind("docs"), TermName::new("Docs").unwrap(), true)
+            .with_address(Some(segment("handbook")), None)
+            .unwrap(),
+    ])
+    .unwrap();
+    let audience = Taxonomy::new(
+        TaxonomySlug::new("audience").unwrap(),
+        TermName::new("Audience").unwrap(),
+        false,
+        [ContentKind::Post].into_iter().collect(),
+    )
+    .unwrap()
+    .with_base(Some(segment("for")));
+    let permalinks = Permalinks {
+        posts: Structure::parse("/{category}/{slug}/").unwrap(),
+        category_base: segment("topics"),
+        tag_base: segment("labels"),
+        author_base: segment("by"),
+        page_base: segment("p"),
+        date_base: Some(segment("archive")),
+        per_page: PerPage::new(25).unwrap(),
+    };
+    for permalinks in [permalinks, Permalinks::default()] {
+        let site = site(None)
+            .unwrap()
+            .with_permalinks(permalinks.clone())
+            .unwrap()
+            .with_taxonomies(Taxonomies::new(vec![audience.clone()], None).unwrap())
+            .with_content_types(types.clone())
+            .unwrap();
+        let text = render_site_configuration(&site);
+        let read = validate_site(&file("/s/site.toml", &text).unwrap()).unwrap();
+        assert_eq!(read, site, "{text}");
+        assert_eq!(read.fingerprint(), site.fingerprint());
+        let set = permalinks != Permalinks::default();
+        assert_eq!(text.contains("\n[permalinks]\n"), set, "{text}");
+    }
 }
 
 #[test]
@@ -157,6 +214,7 @@ fn items_with_custom_fields_of_every_type_read_back_equal_in_both_formats() {
         zone: &zone,
         taxonomies: &sample_taxonomies(),
         types: &sample_field_types(),
+        permalinks: &domain::address::Permalinks::default(),
     };
     for item in items {
         for format in FrontMatterFormat::ALL {

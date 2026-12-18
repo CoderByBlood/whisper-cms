@@ -152,6 +152,7 @@ proptest! {
                     zone: &zone,
                     taxonomies: &testkit::content::sample_taxonomies(),
                     types: &domain::content::ContentTypes::default(),
+                    permalinks: &domain::address::Permalinks::default(),
                 },
             );
             prop_assert_eq!(read.as_ref().ok(), Some(&file), "{}", text);

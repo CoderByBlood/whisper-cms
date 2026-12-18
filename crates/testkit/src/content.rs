@@ -701,6 +701,54 @@ pub fn sample_taxonomies() -> Taxonomies {
     Taxonomies::new(declared, None).unwrap_or_default()
 }
 
+/// Permalink settings worth building with, by name: each of WordPress's common structures
+/// (specs/014-permalinks-url-resolution SC-005), and one with every base of its own and date
+/// archives under `archive/`, 20 items a page. [`sample_types`] gives a dated and a
+/// hierarchical type to build them with.
+///
+/// # Panics
+///
+/// Never: every structure and base is valid.
+#[must_use]
+#[expect(
+    clippy::unwrap_used,
+    reason = "fixed sample values, each valid; a failure is a bug in this function"
+)]
+pub fn sample_permalinks() -> Vec<(&'static str, domain::address::Permalinks)> {
+    use domain::address::{PerPage, Permalinks, Segment, Structure};
+    let posts = |structure: &str| Permalinks {
+        posts: Structure::parse(structure).unwrap(),
+        ..Permalinks::default()
+    };
+    let segment = |text: &str| Segment::new(text).unwrap();
+    vec![
+        ("day and name", posts("/{year}/{month}/{day}/{slug}/")),
+        ("month and name", posts("/{year}/{month}/{slug}/")),
+        ("post name", posts("/{slug}/")),
+        ("category and name", posts("/{category}/{slug}/")),
+        (
+            "own bases",
+            Permalinks {
+                category_base: segment("topics"),
+                tag_base: segment("labels"),
+                author_base: segment("by"),
+                page_base: segment("p"),
+                date_base: Some(segment("archive")),
+                per_page: PerPage::new(20).unwrap(),
+                ..posts("/news/{year}/{slug}/")
+            },
+        ),
+    ]
+}
+
+/// The default permalink settings, for rules that must outlive a call.
+#[must_use]
+pub fn default_permalinks() -> &'static domain::address::Permalinks {
+    static DEFAULT: std::sync::LazyLock<domain::address::Permalinks> =
+        std::sync::LazyLock::new(domain::address::Permalinks::default);
+    &DEFAULT
+}
+
 /// The number of terms [`sample_indexed_terms`] gives.
 pub const SAMPLE_INDEXED_TERMS: usize = 12;
 
@@ -713,9 +761,17 @@ pub fn sample_indexed_terms() -> Vec<IndexedTerm> {
 }
 
 /// The sample term definitions, and a term for each undefined term `items` hold, each with the
-/// numbers of posts and pages of `items` holding it or a term below it, by identity.
+/// numbers of posts and pages of `items` holding it or a term below it, and its address under the
+/// default permalinks, by identity.
 #[must_use]
 pub fn indexed_terms(items: &[IndexedItem]) -> Vec<IndexedTerm> {
+    let (permalinks, types, taxonomies) = (
+        domain::address::Permalinks::default(),
+        sample_types(),
+        sample_taxonomies(),
+    );
+    let zone = domain::configuration::TimeZoneName::utc();
+    let addresses = domain::address::Addresses::new(&permalinks, &types, &taxonomies, &zone);
     let defined = DEFINED
         .iter()
         .filter_map(|(taxonomy, path, name, description)| {
@@ -761,6 +817,7 @@ pub fn indexed_terms(items: &[IndexedItem]) -> Vec<IndexedTerm> {
                 posts: count(ContentKind::Post),
                 pages: count(ContentKind::Page),
                 custom,
+                address: addresses.term(term.id()),
                 term,
             }
         })

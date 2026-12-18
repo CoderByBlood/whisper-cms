@@ -100,6 +100,7 @@ fn ten_thousand_files_of_ten_kilobytes_are_checked_within_the_bound() {
             zone: &zone,
             taxonomies: &testkit::content::sample_taxonomies(),
             types: &domain::content::ContentTypes::default(),
+            permalinks: &domain::address::Permalinks::default(),
         },
         None,
     );

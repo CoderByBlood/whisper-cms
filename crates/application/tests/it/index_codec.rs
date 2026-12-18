@@ -1,7 +1,8 @@
 //! Contract tests for the item and build-record encodings (specs/010-content-index/research.md
 //! R8, R9, SC-005), of each item's `visible_from` (specs/011-publishing-states research R7), of
-//! terms (specs/012-taxonomies research R5), and of custom kinds (specs/013-custom-content-types
-//! research R11).
+//! terms (specs/012-taxonomies research R5), of custom kinds (specs/013-custom-content-types
+//! research R11), and of addresses, targets, and permalink settings
+//! (specs/014-permalinks-url-resolution research R4, R8).
 
 use std::collections::BTreeSet;
 
@@ -86,6 +87,7 @@ fn an_unknown_version_kind_or_flag_is_damaged() {
         is_damaged(&changed(0, 3)),
         "the version before custom kinds"
     );
+    assert!(is_damaged(&changed(0, 4)), "the version before addresses");
     assert!(is_damaged(&changed(0, 9)), "version");
     assert!(is_damaged(&changed(1, 7)), "shape");
     assert!(is_damaged(&changed(1, 1)), "a post as hierarchical");
@@ -206,6 +208,7 @@ fn build() -> IndexBuild {
         taxonomies: domain::content::Taxonomies::default(),
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
+        permalinks: domain::address::Permalinks::default(),
     }
 }
 
@@ -520,8 +523,15 @@ fn an_instant_out_of_range_is_damaged() {
 }
 
 /// The bytes of `item`'s terms in its record: the lists of terms it lists and of terms it has,
-/// and the count of its custom fields between them (it has none).
+/// and the count of its custom fields between them (it has none); and its address after them.
 fn terms_length(item: &IndexedItem) -> usize {
+    let address = item.address.as_ref().map_or(0, |address| {
+        4 + address
+            .segments()
+            .iter()
+            .map(|segment| 4 + segment.len())
+            .sum::<usize>()
+    });
     let listed: usize = item
         .item
         .details()
@@ -536,7 +546,7 @@ fn terms_length(item: &IndexedItem) -> usize {
         .iter()
         .map(|t| 8 + t.taxonomy().as_str().len() + t.path().as_str().len())
         .sum();
-    12 + listed + held
+    13 + listed + held + address
 }
 
 #[expect(
@@ -736,12 +746,30 @@ fn a_build_record_with_taxonomies_round_trips() {
     }
 }
 
+/// The bytes of `permalinks` at the end of a build record: five texts, an optional text, and a
+/// byte.
+fn permalinks_length(permalinks: &domain::address::Permalinks) -> usize {
+    let texts = [
+        permalinks.posts.to_string(),
+        permalinks.category_base.to_string(),
+        permalinks.tag_base.to_string(),
+        permalinks.author_base.to_string(),
+        permalinks.page_base.to_string(),
+    ];
+    let date = permalinks
+        .date_base
+        .as_ref()
+        .map_or(0, |base| 4 + base.to_string().len());
+    texts.iter().map(|text| 4 + text.len()).sum::<usize>() + 1 + date + 1
+}
+
 #[test]
 fn a_build_record_with_invalid_taxonomies_is_damaged() {
     let record = encode_build(&declaring_build());
     let damaged = |record: &[u8]| matches!(decode_build(record), Err(IndexError::Damaged { .. }));
-    // The last taxonomy is `series`: its name, its hierarchical flag, and its one kind, `posts`.
-    let last = record.len() - 1;
+    // The last taxonomy is `series`: its name, its hierarchical flag, its one kind, `posts`, and
+    // no base of its own; the permalink settings follow.
+    let last = record.len() - permalinks_length(&declaring_build().permalinks) - 2;
     let flag = last - 5 - 4 - 4;
     for (at, byte) in [(last, 0), (last, b'S'), (flag, 2)] {
         let mut changed = record.clone();
@@ -771,18 +799,21 @@ fn indexed_terms() -> Vec<IndexedTerm> {
             posts: 3,
             pages: u64::MAX,
             custom: std::collections::BTreeMap::new(),
+            address: domain::address::Address::new(["category", "guides", "rust"]).unwrap(),
         },
         IndexedTerm {
             term: Term::defined(id.clone(), TermName::new("Rust").unwrap(), None),
             posts: 0,
             pages: 0,
             custom: std::collections::BTreeMap::new(),
+            address: domain::address::Address::new(["category", "guides", "rust"]).unwrap(),
         },
         IndexedTerm {
             term: Term::undefined(term_id("tags", "release")),
             posts: 1,
             pages: 0,
             custom: std::collections::BTreeMap::new(),
+            address: domain::address::Address::new(["tag", "release"]).unwrap(),
         },
     ]
 }
@@ -1234,4 +1265,191 @@ fn fields_round_trip_alone_and_bytes_they_did_not_write_are_damaged() {
             Err(IndexError::Damaged { .. })
         ));
     }
+}
+
+#[expect(clippy::unwrap_used, reason = "test helper: a failure fails the test")]
+fn address(segments: &[&str]) -> domain::address::Address {
+    domain::address::Address::new(segments).unwrap()
+}
+
+#[test]
+fn an_item_s_address_round_trips_and_an_invalid_one_is_damaged() {
+    for item in sample_indexed_items() {
+        let slug = item.item.details().slug.as_str().to_owned();
+        let addressed = item.with_address(Some(address(&["2026", "über", &slug])));
+        let record = encode_item(&addressed);
+        assert_eq!(
+            decode_item(&record, &zone(), &types()),
+            Ok(addressed.clone())
+        );
+        for end in 0..record.len() {
+            assert!(is_damaged(&decode_item(
+                record.get(..end).unwrap(),
+                &zone(),
+                &types()
+            )));
+        }
+        // A segment no address has, and a presence byte neither 0 nor 1.
+        let dotted = with_text(&record, "über", "..");
+        assert!(is_damaged(&decode_item(&dotted, &zone(), &types())));
+        let at = record.len() - addressed.body.len() - 4 - (4 + 4 + 4 + 4 + 5 + 4 + slug.len());
+        let mut flag = record.clone();
+        *flag.get_mut(at - 1).unwrap() = 2;
+        assert!(is_damaged(&decode_item(&flag, &zone(), &types())));
+    }
+}
+
+#[test]
+fn a_term_record_without_a_valid_address_is_damaged() {
+    let damaged = |record: &[u8]| matches!(decode_term(record), Err(IndexError::Damaged { .. }));
+    let term = indexed_terms().into_iter().next().unwrap();
+    let record = encode_term(&term);
+    assert!(damaged(&with_text(&record, "rust", "")), "an empty segment");
+    // The address's presence byte comes before its count and its three segments.
+    let at = record.len() - (4 + 4 + 8 + 4 + 6 + 4 + 4) - 1;
+    let mut absent = record.get(..=at).unwrap().to_vec();
+    *absent.last_mut().unwrap() = 0;
+    assert!(damaged(&absent), "a term without one");
+}
+
+#[expect(clippy::unwrap_used, reason = "test helper: a failure fails the test")]
+fn addressed_build() -> IndexBuild {
+    use domain::address::{PerPage, Permalinks, Segment, Structure};
+    let segment = |text: &str| Segment::new(text).unwrap();
+    let base = typed_build();
+    let types = base
+        .types
+        .iter()
+        .map(|declared| match declared.kind().folder() {
+            "recipes" => declared.clone().with_address(
+                Some(segment("food")),
+                Some(Structure::parse("/food/{year}/{slug}/").unwrap()),
+            ),
+            "docs" => declared.clone().with_address(Some(segment("manual")), None),
+            _ => Ok(declared.clone()),
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let taxonomies = base
+        .taxonomies
+        .declared()
+        .map(|taxonomy| taxonomy.clone().with_base(Some(segment("cuisine"))))
+        .collect();
+    IndexBuild {
+        types: ContentTypes::new(
+            types
+                .into_iter()
+                .filter(|t| matches!(t.kind(), ContentKind::Custom(_)))
+                .collect(),
+        )
+        .unwrap(),
+        taxonomies: Taxonomies::new(taxonomies, None).unwrap(),
+        permalinks: Permalinks {
+            posts: Structure::parse("/{category}/{slug}/").unwrap(),
+            category_base: segment("topics"),
+            tag_base: segment("labels"),
+            author_base: segment("by"),
+            page_base: segment("p"),
+            date_base: Some(segment("archive")),
+            per_page: PerPage::new(100).unwrap(),
+        },
+        ..base
+    }
+}
+
+#[test]
+fn a_build_record_keeps_its_permalinks_and_bases() {
+    let build = addressed_build();
+    let record = encode_build(&build);
+    assert_eq!(decode_build(&record), Ok(build.clone()));
+    for end in 0..record.len() {
+        assert!(matches!(
+            decode_build(record.get(..end).unwrap()),
+            Err(IndexError::Damaged { .. })
+        ));
+    }
+    let damaged = |record: &[u8]| matches!(decode_build(record), Err(IndexError::Damaged { .. }));
+    for (old, new) in [
+        // A structure the settings refuse, a base no segment is, and two settings with one base.
+        ("/{category}/{slug}/", "/{slug}/{category}/"),
+        ("/food/{year}/{slug}/", "/food/{category}/{slug}/"),
+        ("topics", "Topics"),
+        ("labels", "topics"),
+        ("cuisine", "by"),
+        ("manual", "2026"),
+        ("archive", ""),
+    ] {
+        assert!(damaged(&with_text(&record, old, new)), "{old} → {new}");
+    }
+    // The number of items a page lists, the last byte, out of range.
+    let mut none = record.clone();
+    *none.last_mut().unwrap() = 0;
+    assert!(damaged(&none));
+}
+
+#[test]
+fn every_stored_target_round_trips_and_others_are_damaged() {
+    use application::index::{decode_target, encode_target};
+    use domain::address::{ArchiveDate, Target};
+    use domain::policy::IdentityName;
+    let types = types();
+    let damaged = |record: &[u8]| {
+        matches!(
+            decode_target(record, &types),
+            Err(IndexError::Damaged { .. })
+        )
+    };
+    let stored = sample_custom_items()
+        .into_iter()
+        .chain(sample_indexed_items())
+        .map(|item| Target::Item(item.item.id()))
+        .chain(types.kinds().map(Target::Listing))
+        .chain([Target::Term(term_id("categories", "guides/rust"))]);
+    for target in stored {
+        let record = encode_target(&target);
+        assert_eq!(decode_target(&record, &types), Ok(target.clone()));
+        for end in 0..record.len() {
+            assert!(
+                damaged(record.get(..end).unwrap()),
+                "{target:?} cut at {end}"
+            );
+        }
+        let mut longer = record.clone();
+        longer.push(0);
+        assert!(damaged(&longer));
+        let mut version = record.clone();
+        *version.first_mut().unwrap() = 4;
+        assert!(damaged(&version));
+    }
+    // Archives recognized by shape are never stored.
+    let date = ArchiveDate::new(2026, Some(12), None).unwrap();
+    let author = IdentityName::new("ana").unwrap();
+    for shaped in [
+        Target::Date {
+            kind: ContentKind::Post,
+            date,
+        },
+        Target::Author {
+            kind: ContentKind::Post,
+            name: author,
+        },
+    ] {
+        assert!(damaged(&encode_target(&shaped)));
+    }
+    // A kind the site does not have, an invalid path, and an invalid term.
+    let recipe = Target::Listing(ContentKind::Custom(TypeSlug::new("recipes").unwrap()));
+    assert!(matches!(
+        decode_target(&encode_target(&recipe), &ContentTypes::default()),
+        Err(IndexError::Damaged { .. })
+    ));
+    let post = sample_indexed_items().into_iter().next().unwrap();
+    let record = encode_target(&Target::Item(post.item.id()));
+    assert!(damaged(&with_text(
+        &record,
+        post.item.path().as_str(),
+        "a//b"
+    )));
+    let record = encode_target(&Target::Term(term_id("tags", "rust")));
+    assert!(damaged(&with_text(&record, "tags", "Tags")));
+    assert!(damaged(&with_text(&record, "rust", "")));
 }

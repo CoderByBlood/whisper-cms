@@ -164,6 +164,7 @@ fn an_index_built_with_other_taxonomies_is_refused_with_65() {
                 taxonomies: domain::content::Taxonomies::default(),
                 types: domain::content::ContentTypes::default(),
                 custom: std::collections::BTreeMap::new(),
+                permalinks: domain::address::Permalinks::default(),
             })
             .unwrap();
     }

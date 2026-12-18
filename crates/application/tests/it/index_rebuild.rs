@@ -117,6 +117,7 @@ impl Site {
                 zone: &zone(),
                 taxonomies: &testkit::content::sample_taxonomies(),
                 types: &domain::content::ContentTypes::default(),
+                permalinks: &domain::address::Permalinks::default(),
             },
             None,
         )
@@ -135,6 +136,7 @@ fn earlier() -> (FakeIndexStore, Vec<IndexedItem>) {
         taxonomies: domain::content::Taxonomies::default(),
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
+        permalinks: domain::address::Permalinks::default(),
     };
     (FakeIndexStore::default().with_index(build, &items), items)
 }
@@ -165,9 +167,16 @@ fn a_rebuild_writes_every_item_with_its_body_and_the_build_record() {
             taxonomies: sample_taxonomies(),
             types: domain::content::ContentTypes::default(),
             custom: std::collections::BTreeMap::new(),
+            permalinks: domain::address::Permalinks::default(),
         }
     );
-    assert_eq!(store.committed_items(), Some(expected));
+    let unaddressed: Option<Vec<IndexedItem>> = store.committed_items().map(|items| {
+        items
+            .into_iter()
+            .map(|item| item.with_address(None))
+            .collect()
+    });
+    assert_eq!(unaddressed, Some(expected));
     assert_eq!(rebuilt.terms, u64::try_from(SAMPLE_INDEXED_TERMS).unwrap());
     let index = store.open().unwrap();
     let indexed: Vec<_> = sample_taxonomies()
@@ -180,6 +189,107 @@ fn a_rebuild_writes_every_item_with_its_body_and_the_build_record() {
     indexed_sorted.sort_by(|a, b| a.term.id().cmp(b.term.id()));
     assert_eq!(indexed_sorted, expected_terms);
     assert_eq!(store.open().unwrap().build(), &rebuilt.build);
+}
+
+fn address(segments: &[&str]) -> domain::address::Address {
+    domain::address::Address::new(segments).unwrap()
+}
+
+#[test]
+fn a_rebuild_stores_the_address_of_each_item_term_and_listing() {
+    use domain::address::Target;
+    let site = Site::new(&[]);
+    let store = FakeIndexStore::default();
+    let rebuilt = site.rebuild(&store).unwrap();
+    let items = store.committed_items().unwrap();
+    let address_of = |path: &str| {
+        items
+            .iter()
+            .find(|item| item.item.id().path().as_str() == path)
+            .and_then(|item| item.address.clone())
+    };
+    // A post at its date in the site's time zone, a page under its parents' slugs, and no
+    // address for a post without a date for its structure's `{year}`.
+    assert_eq!(
+        address_of("2026/hello"),
+        Some(address(&["2026", "12", "17", "hello-world"]))
+    );
+    assert_eq!(address_of("about"), Some(address(&["about"])));
+    assert_eq!(
+        address_of("about/team"),
+        Some(address(&["about", "équipe"]))
+    );
+    assert_eq!(address_of("undated-a"), None);
+    let index = store.open().unwrap();
+    for item in &items {
+        if let Some(address) = &item.address {
+            assert_eq!(
+                index.by_address(&address.key()).unwrap(),
+                Some(Target::Item(item.item.id())),
+                "{address}"
+            );
+        }
+    }
+    let terms = sample_indexed_terms();
+    for term in &terms {
+        assert_eq!(
+            index.by_address(&term.address.key()).unwrap(),
+            Some(Target::Term(term.term.id().clone()))
+        );
+    }
+    // The posts' listing is the home address; pages have none.
+    assert_eq!(
+        index.by_address(&address(&[]).key()).unwrap(),
+        Some(Target::Listing(ContentKind::Post))
+    );
+    let addressed = items.iter().filter(|item| item.address.is_some()).count();
+    assert_eq!(
+        rebuilt.addresses,
+        u64::try_from(addressed + terms.len() + 1).unwrap()
+    );
+}
+
+#[test]
+fn a_post_s_address_takes_its_first_category_or_the_default() {
+    let site = Site::new(&[]);
+    let store = FakeIndexStore::default();
+    let permalinks = domain::address::Permalinks {
+        posts: domain::address::Structure::parse("/{category}/{slug}/").unwrap(),
+        ..domain::address::Permalinks::default()
+    };
+    rebuild_index(
+        &site.clone,
+        &site.front_matter,
+        &store,
+        &FakeMetrics::default(),
+        application::content::SiteRules {
+            zone: &zone(),
+            taxonomies: &sample_taxonomies(),
+            types: &domain::content::ContentTypes::default(),
+            permalinks: &permalinks,
+        },
+        None,
+    )
+    .unwrap();
+    let items = store.committed_items().unwrap();
+    let address_of = |path: &str| {
+        items
+            .iter()
+            .find(|item| item.item.id().path().as_str() == path)
+            .and_then(|item| item.address.clone())
+    };
+    // `rust` names `guides/rust` by its last slug; the first category listed is taken; a post
+    // without categories has none, as the samples have no default category.
+    assert_eq!(
+        address_of("2026/hello"),
+        Some(address(&["guides", "rust", "hello-world"]))
+    );
+    assert_eq!(
+        address_of("2026/same-day-a"),
+        Some(address(&["guides", "rust", "same-day-a"]))
+    );
+    assert_eq!(address_of("2027/soon"), Some(address(&["news", "soon"])));
+    assert_eq!(address_of("undated-a"), None);
 }
 
 /// A store that records the identities put, in order.
@@ -202,6 +312,14 @@ impl IndexRebuild for RecordingRebuild {
 
     fn put_term(&mut self, term: &application::index::IndexedTerm) -> Result<(), IndexError> {
         self.inner.put_term(term)
+    }
+
+    fn put_address(
+        &mut self,
+        address: &domain::address::Address,
+        target: &domain::address::Target,
+    ) -> Result<(), IndexError> {
+        self.inner.put_address(address, target)
     }
 
     fn commit(self, build: &IndexBuild) -> Result<(), IndexError> {
@@ -265,6 +383,7 @@ fn a_site_without_content_builds_an_empty_index() {
             zone: &zone(),
             taxonomies: &testkit::content::sample_taxonomies(),
             types: &domain::content::ContentTypes::default(),
+            permalinks: &domain::address::Permalinks::default(),
         },
         None,
     )
@@ -287,6 +406,7 @@ fn a_missing_repository_is_refused_first() {
             zone: &zone(),
             taxonomies: &testkit::content::sample_taxonomies(),
             types: &domain::content::ContentTypes::default(),
+            permalinks: &domain::address::Permalinks::default(),
         },
         None,
     );
@@ -453,6 +573,18 @@ fn a_failing_term_put_leaves_the_previous_index() {
     let site = Site::new(&[]);
     let (store, items) = earlier();
     let store = store.failing_put_term();
+    assert!(matches!(
+        site.rebuild(&store),
+        Err(RebuildError::Index(IndexError::Unwritable { .. }))
+    ));
+    assert!(unchanged(&store, &items));
+}
+
+#[test]
+fn a_failing_address_put_leaves_the_previous_index() {
+    let site = Site::new(&[]);
+    let (store, items) = earlier();
+    let store = store.failing_put_address();
     assert!(matches!(
         site.rebuild(&store),
         Err(RebuildError::Index(IndexError::Unwritable { .. }))
@@ -707,7 +839,8 @@ fn custom_items_are_written_and_counted_by_kind_and_the_build_records_the_types(
         .collect();
     let site = Site::with(&custom, &[]);
     let store = FakeIndexStore::default();
-    let types = testkit::content::sample_types();
+    // The docs' listing at `/handbook/`, as the sample page `docs` is at `/docs/`.
+    let types = testkit::resolution::addressable_types();
     let rebuilt = rebuild_index(
         &site.clone,
         &site.front_matter,
@@ -717,6 +850,7 @@ fn custom_items_are_written_and_counted_by_kind_and_the_build_records_the_types(
             zone: &zone(),
             taxonomies: &sample_taxonomies(),
             types: &types,
+            permalinks: &domain::address::Permalinks::default(),
         },
         None,
     )
@@ -751,7 +885,25 @@ fn custom_items_are_written_and_counted_by_kind_and_the_build_records_the_types(
             .iter()
             .find(|item| item.item.id() == expected.item.id())
             .unwrap();
-        assert_eq!(found, expected);
+        assert_eq!(&found.clone().with_address(None), expected);
     }
     assert_eq!(committed.len(), samples.len() + custom.len());
+    // A dated type's item is at `/<base>/{slug}/`, a hierarchical one's under its parents' slugs.
+    let address_of = |kind: &str, path: &str| {
+        committed
+            .iter()
+            .find(|item| {
+                item.item.kind() == ContentKind::Custom(slug(kind))
+                    && item.item.id().path().as_str() == path
+            })
+            .and_then(|item| item.address.clone())
+    };
+    assert_eq!(
+        address_of("recipes", "2026/hello"),
+        Some(address(&["recipes", "hello-world"]))
+    );
+    assert_eq!(
+        address_of("docs", "about/team"),
+        Some(address(&["handbook", "about", "équipe"]))
+    );
 }

@@ -1,6 +1,7 @@
 //! The integration tests of `domain`, built as one test binary so that it is compiled
 //! and linked once (each `tests/*.rs` file would otherwise be its own binary).
 
+mod addresses;
 mod configuration;
 mod content_dates;
 mod content_properties;
@@ -13,9 +14,11 @@ mod path_pattern;
 mod policy;
 mod repository;
 mod repository_properties;
+mod request_path;
 mod secrets;
 mod sensitive;
 mod signing_key;
+mod structure;
 mod taxonomy;
 mod term_set;
 mod verdict;

@@ -11,18 +11,20 @@
 //! research R7). Then come the terms the item lists, as written, and the terms it has once
 //! resolved, sorted and without repeats (specs/012-taxonomies research R5), then its custom
 //! fields by name, each value a tag byte and the value (specs/013-custom-content-types research
-//! R11), decoded through the declaration of its kind in the build record. A list is its length as
-//! four little-endian bytes, then its elements.
+//! R11), decoded through the declaration of its kind in the build record, then its address if it
+//! has one, as a presence byte and its segments (specs/014-permalinks-url-resolution research R8).
+//! A list is its length as four little-endian bytes, then its elements.
 
+use domain::address::{Address, PerPage, Permalinks, Segment, Structure, Target};
 use domain::configuration::TimeZoneName;
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::content::{
-    Assignments, ContentDate, ContentItem, ContentKind, ContentPath, ContentStatus, ContentTitle,
-    ContentType, ContentTypes, Dates, Details, Excerpt, FeaturedImage, FieldDeclaration, FieldName,
-    FieldOptions, FieldRules, FieldType, FieldValue, Fields, Page, Post, Slug, Taxonomies,
-    Taxonomy, TaxonomySlug, Term, TermDescription, TermId, TermName, TermPath, TypeSlug,
-    VisibleFrom, WrittenDate,
+    Assignments, ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus,
+    ContentTitle, ContentType, ContentTypes, Dates, Details, Excerpt, FeaturedImage,
+    FieldDeclaration, FieldName, FieldOptions, FieldRules, FieldType, FieldValue, Fields, Page,
+    Post, Slug, Taxonomies, Taxonomy, TaxonomySlug, Term, TermDescription, TermId, TermName,
+    TermPath, TypeSlug, VisibleFrom, WrittenDate,
 };
 use domain::policy::IdentityName;
 use domain::repository::CommitId;
@@ -33,7 +35,7 @@ use crate::configuration::{Node, Position, Value};
 use crate::content::fields::{ValueRules, field_value};
 
 /// The version of the record layout below; part of `INDEX_SCHEMA_VERSION`.
-const RECORD_VERSION: u8 = 4;
+const RECORD_VERSION: u8 = 5;
 const DATED: u8 = 0;
 const HIERARCHICAL: u8 = 1;
 const ALWAYS: u8 = 0;
@@ -46,6 +48,11 @@ const DECIMAL: u8 = 2;
 const BOOLEAN: u8 = 3;
 const DATE: u8 = 4;
 const LIST: u8 = 5;
+// The tags of an address's target.
+const ITEM: u8 = 0;
+const TERM: u8 = 1;
+const LISTING: u8 = 2;
+const SHAPED: u8 = 3;
 
 /// `item` as one record.
 ///
@@ -122,6 +129,7 @@ pub fn encode_item(item: &IndexedItem) -> Vec<u8> {
         record.text(term.taxonomy().as_str());
         record.text(term.path().as_str());
     }
+    record.address(item.address.as_ref());
     record.text(&item.body);
     record.0
 }
@@ -226,6 +234,7 @@ pub fn decode_item(
     if !terms.is_sorted_by(|a, b| a < b) {
         return Err(damaged("the terms are not sorted, or repeated"));
     }
+    let address = reader.address()?;
     let body = reader.text()?.to_owned();
     reader.end()?;
     Ok(IndexedItem {
@@ -233,6 +242,7 @@ pub fn decode_item(
         body,
         visible_from,
         terms,
+        address,
     })
 }
 
@@ -289,6 +299,7 @@ fn agrees(item: &ContentItem, visible_from: VisibleFrom) -> Result<(), IndexErro
 ///     taxonomies: domain::content::Taxonomies::default(),
 ///     types: domain::content::ContentTypes::default(),
 ///     custom: std::collections::BTreeMap::new(),
+///     permalinks: domain::address::Permalinks::default(),
 /// };
 /// assert_eq!(decode_build(&encode_build(&build)), Ok(build));
 /// ```
@@ -305,6 +316,8 @@ pub fn encode_build(build: &IndexBuild) -> Vec<u8> {
         record.text(declared.kind().folder());
         record.text(declared.name().as_str());
         record.byte(u8::from(declared.hierarchical()));
+        record.optional(declared.base().map(Segment::as_str));
+        record.optional(declared.permalink().map(ToString::to_string).as_deref());
     }
     let with_fields: Vec<&ContentType> = build
         .types
@@ -336,7 +349,16 @@ pub fn encode_build(build: &IndexBuild) -> Vec<u8> {
         for kind in taxonomy.kinds() {
             record.text(kind.folder());
         }
+        record.optional(taxonomy.base().map(Segment::as_str));
     }
+    let permalinks = &build.permalinks;
+    record.text(&permalinks.posts.to_string());
+    record.text(permalinks.category_base.as_str());
+    record.text(permalinks.tag_base.as_str());
+    record.text(permalinks.author_base.as_str());
+    record.text(permalinks.page_base.as_str());
+    record.optional(permalinks.date_base.as_ref().map(Segment::as_str));
+    record.byte(permalinks.per_page.get());
     record.0
 }
 
@@ -359,15 +381,7 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
     let pages = u64::from_le_bytes(reader.array()?);
     let commit = CommitId::parse(reader.text()?).map_err(invalid)?;
     let zone = TimeZoneName::parse(reader.text()?).map_err(invalid)?;
-    let declared_types = (0..reader.length()?)
-        .map(|_| {
-            let kind = TypeSlug::new(reader.text()?)
-                .map(ContentKind::Custom)
-                .map_err(invalid)?;
-            let name = TermName::new(reader.text()?).map_err(invalid)?;
-            Ok(ContentType::new(kind, name, reader.flag()?))
-        })
-        .collect::<Result<Vec<_>, IndexError>>()?;
+    let declared_types = reader.declared_types()?;
     let types = ContentTypes::new(declared_types).map_err(invalid)?;
     let rules = ValueRules {
         zone: &zone,
@@ -427,10 +441,15 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
                     })
                 })
                 .collect::<Result<BTreeSet<ContentKind>, _>>()?;
-            Taxonomy::new(slug, name, hierarchical, kinds).map_err(invalid)
+            let base = reader.segment()?;
+            Taxonomy::new(slug, name, hierarchical, kinds)
+                .map(|taxonomy| taxonomy.with_base(base))
+                .map_err(invalid)
         })
         .collect::<Result<Vec<_>, _>>()?;
     let taxonomies = Taxonomies::new(declared, default_category).map_err(invalid)?;
+    let permalinks = reader.permalinks()?;
+    permalinks.check(&types, &taxonomies).map_err(invalid)?;
     reader.end()?;
     Ok(IndexBuild {
         schema_version,
@@ -441,13 +460,81 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
         taxonomies,
         types,
         custom,
+        permalinks,
     })
+}
+
+/// `target`, as the addresses table stores it: the version byte, a tag byte, then an item's kind
+/// and path, a term's taxonomy and path, or a listing's kind (specs/014-permalinks-url-resolution
+/// research R4). Date and author archives are recognized by shape and never stored (research
+/// R5); they are written as their tag alone, which [`decode_target`] refuses.
+///
+/// ```
+/// use application::index::{decode_target, encode_target};
+/// use domain::address::Target;
+/// use domain::content::{ContentKind, ContentTypes};
+///
+/// let target = Target::Listing(ContentKind::Post);
+/// assert_eq!(decode_target(&encode_target(&target), &ContentTypes::default()), Ok(target));
+/// ```
+#[must_use]
+pub fn encode_target(target: &Target) -> Vec<u8> {
+    let mut record = Record(vec![RECORD_VERSION]);
+    match target {
+        Target::Item(id) => {
+            record.byte(ITEM);
+            record.text(id.kind().folder());
+            record.text(id.path().as_str());
+        }
+        Target::Term(id) => {
+            record.byte(TERM);
+            record.text(id.taxonomy().as_str());
+            record.text(id.path().as_str());
+        }
+        Target::Listing(kind) => {
+            record.byte(LISTING);
+            record.text(kind.folder());
+        }
+        Target::Date { .. } | Target::Author { .. } => record.byte(SHAPED),
+    }
+    record.0
+}
+
+/// The target [`encode_target`] wrote, of a kind of `types`.
+///
+/// # Errors
+///
+/// [`IndexError::Damaged`] for bytes it did not write, a kind `types` does not have, or an
+/// archive that is never stored.
+pub fn decode_target(bytes: &[u8], types: &ContentTypes) -> Result<Target, IndexError> {
+    let mut reader = Reader(bytes);
+    if reader.byte()? != RECORD_VERSION {
+        return Err(damaged("unknown record version"));
+    }
+    let target = match reader.byte()? {
+        ITEM => {
+            let of = reader.kind(types)?;
+            ContentPath::new(reader.text()?)
+                .map(|path| Target::Item(ContentId::new(of, path)))
+                .map_err(invalid)?
+        }
+        TERM => {
+            let taxonomy = TaxonomySlug::new(reader.text()?).map_err(invalid)?;
+            TermPath::new(reader.text()?)
+                .map(|path| Target::Term(TermId::new(taxonomy, path)))
+                .map_err(invalid)?
+        }
+        LISTING => Target::Listing(reader.kind(types)?),
+        _ => return Err(damaged("an address of something never stored")),
+    };
+    reader.end()?;
+    Ok(target)
 }
 
 /// `term` as one record: the version byte, its taxonomy, path, name, and optional description as
 /// texts, a byte saying whether it is defined, its numbers of posts and pages as eight
-/// little-endian bytes each, and the number of items of each declared kind that has any, as its
-/// slug and eight bytes.
+/// little-endian bytes each, the number of items of each declared kind that has any, as its
+/// slug and eight bytes, and the address of its archive.
 ///
 /// ```
 /// use application::index::{IndexedTerm, decode_term, encode_term};
@@ -458,6 +545,7 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
 ///     posts: 3,
 ///     pages: 0,
 ///     custom: std::collections::BTreeMap::new(),
+///     address: domain::address::Address::new(["tag", "rust"])?,
 /// };
 /// assert_eq!(decode_term(&encode_term(&term)), Ok(term));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -478,6 +566,7 @@ pub fn encode_term(term: &IndexedTerm) -> Vec<u8> {
         record.text(slug.as_str());
         record.0.extend_from_slice(&count.to_le_bytes());
     }
+    record.address(Some(&term.address));
     record.0
 }
 
@@ -519,12 +608,16 @@ pub fn decode_term(bytes: &[u8]) -> Result<IndexedTerm, IndexError> {
     if !custom.is_sorted_by(|a, b| a.0 < b.0) {
         return Err(damaged("the counts of kinds are not sorted, or repeated"));
     }
+    let address = reader
+        .address()?
+        .ok_or_else(|| damaged("a term without an address"))?;
     reader.end()?;
     Ok(IndexedTerm {
         term,
         posts,
         pages,
         custom: custom.into_iter().collect(),
+        address,
     })
 }
 
@@ -615,6 +708,20 @@ impl Record {
         // Every list is short: at most 100 terms a taxonomy, 32 taxonomies.
         let length = u32::try_from(length).unwrap_or(u32::MAX);
         self.0.extend_from_slice(&length.to_le_bytes());
+    }
+
+    fn address(&mut self, address: Option<&Address>) {
+        match address {
+            Some(address) => {
+                self.byte(1);
+                self.length(address.segments().len());
+                address
+                    .segments()
+                    .iter()
+                    .for_each(|segment| self.text(segment));
+            }
+            None => self.byte(0),
+        }
     }
 
     fn optional(&mut self, text: Option<&str>) {
@@ -752,6 +859,75 @@ impl<'a> Reader<'a> {
 
     fn length(&mut self) -> Result<u32, IndexError> {
         self.array().map(u32::from_le_bytes)
+    }
+
+    /// The declared content types of a build record, each with its base and structure.
+    fn declared_types(&mut self) -> Result<Vec<ContentType>, IndexError> {
+        (0..self.length()?)
+            .map(|_| {
+                let kind = TypeSlug::new(self.text()?)
+                    .map(ContentKind::Custom)
+                    .map_err(invalid)?;
+                let name = TermName::new(self.text()?).map_err(invalid)?;
+                let declared = ContentType::new(kind, name, self.flag()?);
+                let base = self.segment()?;
+                let permalink = self.optional().and_then(|written| {
+                    written.map(Structure::parse).transpose().map_err(invalid)
+                })?;
+                declared.with_address(base, permalink).map_err(invalid)
+            })
+            .collect::<Result<Vec<_>, IndexError>>()
+    }
+
+    fn permalinks(&mut self) -> Result<Permalinks, IndexError> {
+        let posts = Structure::parse(self.text()?).map_err(invalid)?;
+        let category_base = self.base()?;
+        let tag_base = self.base()?;
+        let author_base = self.base()?;
+        let page_base = self.base()?;
+        let date_base = self.segment()?;
+        let per_page = PerPage::new(u64::from(self.byte()?)).map_err(invalid)?;
+        Ok(Permalinks {
+            posts,
+            category_base,
+            tag_base,
+            author_base,
+            page_base,
+            date_base,
+            per_page,
+        })
+    }
+
+    /// A base that must be given.
+    fn base(&mut self) -> Result<Segment, IndexError> {
+        self.text()
+            .and_then(|text| Segment::new(text).map_err(invalid))
+    }
+
+    fn segment(&mut self) -> Result<Option<Segment>, IndexError> {
+        self.optional()?
+            .map(Segment::new)
+            .transpose()
+            .map_err(invalid)
+    }
+
+    fn address(&mut self) -> Result<Option<Address>, IndexError> {
+        if self.flag()? {
+            let segments = (0..self.length()?)
+                .map(|_| self.text())
+                .collect::<Result<Vec<_>, _>>()?;
+            Address::new(segments).map(Some).map_err(invalid)
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn kind(&mut self, types: &ContentTypes) -> Result<ContentKind, IndexError> {
+        self.text().and_then(|folder| {
+            types
+                .kind_of(folder)
+                .ok_or_else(|| damaged("an address of a kind the site does not have"))
+        })
     }
 
     fn flag(&mut self) -> Result<bool, IndexError> {

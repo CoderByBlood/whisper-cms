@@ -14,6 +14,7 @@ use domain::content::{
 use domain::repository::CommitId;
 
 use super::fields::site_fields;
+use super::permalinks::{base_of, same_base, site_permalinks};
 use super::types::{keys_of, site_types, type_names};
 use super::walk::{Layer, Leaf, Walk, shown, suggestion, take};
 use super::{
@@ -67,12 +68,16 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
             .map(|l| l.table().and_then(|entries| environments(l, entries))),
         &mut problems,
     );
+    let permalinks = site_permalinks(&walk, &mut problems);
     let types = site_types(&walk, &taxonomy_names(&walk), &mut problems);
     let taxonomies = site_taxonomies(&walk, types.as_ref(), &mut problems);
     // A site whose time zone is invalid is refused; its dates are read in UTC meanwhile.
     let utc = TimeZoneName::utc();
     let zone = time_zone.as_ref().unwrap_or(&utc);
     let types = types.and_then(|types| site_fields(&walk, types, zone, &mut problems));
+    if let (Some(permalinks), Some(types), Some(taxonomies)) = (&permalinks, &types, &taxonomies) {
+        problems.extend(same_base(&walk, permalinks, types, taxonomies));
+    }
     // The types are checked against the taxonomies above, so the configuration takes them.
     let site = match (
         problems.is_empty(),
@@ -80,7 +85,7 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
         base_address,
         time_zone,
         environments,
-        (taxonomies, types),
+        (taxonomies, types, permalinks),
     ) {
         (
             true,
@@ -88,10 +93,10 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
             Some(base_address),
             Some(time_zone),
             Some(environments),
-            (Some(taxonomies), Some(types)),
+            (Some(taxonomies), Some(types), Some(permalinks)),
         ) => SiteConfiguration::new(title, description, base_address, time_zone, environments)
-            .with_taxonomies(taxonomies)
-            .with_content_types(types)
+            .with_permalinks(permalinks)
+            .and_then(|site| site.with_taxonomies(taxonomies).with_content_types(types))
             .ok(),
         _ => None,
     };
@@ -278,6 +283,10 @@ fn declared_taxonomy(
         ),
         &mut problems,
     );
+    let base = take(
+        Some(leaf_of("base").as_ref().map(base_of).transpose()),
+        &mut problems,
+    );
     let kinds_leaf = leaf_of("kinds");
     let taxonomy = take(
         kinds_leaf.as_ref().map(|l| {
@@ -286,7 +295,7 @@ fn declared_taxonomy(
                     (Some(slug), Some(name), Some(hierarchical)) => {
                         let declared = Taxonomy::new(slug.clone(), name, hierarchical, kinds);
                         declared
-                            .map(Some)
+                            .map(|taxonomy| Some(taxonomy.with_base(base.clone().flatten())))
                             .map_err(|error| vec![kinds_problem(l, &error)])
                     }
                     _ => Ok(None),
@@ -381,7 +390,8 @@ fn kinds_problem(leaf: &Leaf<'_>, error: &InvalidValue) -> Problem {
 }
 
 /// The help of a problem inside a taxonomy's table that has none of its own.
-const TAXONOMY_HELP: &str = "a taxonomy has a `name`, `kinds`, and optionally `hierarchical`";
+const TAXONOMY_HELP: &str =
+    "a taxonomy has a `name`, `kinds`, and optionally `hierarchical` and `base`";
 
 /// `problem`, found walking a table on its own, as a problem of `setting`'s table, whose key is
 /// at `position`: its setting and message name the whole setting, it is put at the key when it
@@ -593,6 +603,7 @@ pub(crate) const fn code_of(error: &InvalidValue) -> ProblemCode {
             ProblemCode::ReservedName
         }
         InvalidValue::Unsupported { .. } => ProblemCode::UnsupportedSchema,
+        InvalidValue::BadStructure { .. } => ProblemCode::BadStructure,
         _ => ProblemCode::InvalidValue,
     }
 }

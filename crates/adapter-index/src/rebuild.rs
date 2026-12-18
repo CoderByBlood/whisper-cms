@@ -6,17 +6,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use application::index::{
     IndexBuild, IndexError, IndexRebuild, IndexedItem, IndexedTerm, decode_item, encode_build,
-    encode_fields, encode_item, encode_term,
+    encode_fields, encode_item, encode_target, encode_term,
 };
+use domain::address::{Address, Target};
 use domain::content::{
     ContentItem, ContentTypes, FieldValue, Fields, TermId, TermPath, VisibleFrom,
 };
 use redb::{ReadableTable, Table, WriteTransaction};
 
 use crate::tables::{
-    ARCHIVE, BUILD, BUILD_KEY, BY_DATE, FIELD_VALUES, ITEMS, KIND_ORDER, SCHEDULE, SLUGS, STICKY,
-    TERM_NUMBERS, TERMS, all_key, archive_key, archive_value, damaged, date_key, field_key,
-    field_row, item_key, order_key, order_value, schedule_key, slug_key, term_key,
+    ADDRESSES, ARCHIVE, AUTHOR_ITEMS, BUILD, BUILD_KEY, BY_DATE, FIELD_VALUES, ITEMS, KIND_ORDER,
+    SCHEDULE, SLUGS, STICKY, TERM_NUMBERS, TERMS, all_key, archive_key, archive_value, author_key,
+    damaged, date_key, field_key, field_row, item_key, order_key, order_value, schedule_key,
+    slug_key, term_key,
 };
 
 /// A rebuild of a [`crate::RedbIndex`]. Dropping it without committing leaves the index as it
@@ -62,6 +64,8 @@ impl RedbRebuild {
                 .and_then(|()| transaction.open_table(TERM_NUMBERS).map(drop))
                 .and_then(|()| transaction.open_table(ARCHIVE).map(drop))
                 .and_then(|()| transaction.open_table(FIELD_VALUES).map(drop))
+                .and_then(|()| transaction.open_table(ADDRESSES).map(drop))
+                .and_then(|()| transaction.open_table(AUTHOR_ITEMS).map(drop))
                 .map_err(damaged)
         });
         created.map(|()| Self { transaction })
@@ -141,21 +145,31 @@ impl RedbRebuild {
             .and_then(|(items, slugs, dates, sticky, order, schedule, archive)| {
                 transaction.open_table(FIELD_VALUES).map(|values| {
                     (
-                        items,
-                        Lookups {
-                            slugs,
-                            dates,
-                            sticky,
-                            order,
-                            schedule,
-                            archive,
-                            values,
-                            types: build.types.clone(),
-                            numbers: BTreeMap::new(),
-                        },
+                        items, slugs, dates, sticky, order, schedule, archive, values,
                     )
                 })
             })
+            .and_then(
+                |(items, slugs, dates, sticky, order, schedule, archive, values)| {
+                    transaction.open_table(AUTHOR_ITEMS).map(|authors| {
+                        (
+                            items,
+                            Lookups {
+                                slugs,
+                                dates,
+                                sticky,
+                                order,
+                                schedule,
+                                archive,
+                                values,
+                                authors,
+                                types: build.types.clone(),
+                                numbers: BTreeMap::new(),
+                            },
+                        )
+                    })
+                },
+            )
             .map_err(damaged);
         let tables = numbers.and_then(|numbers| {
             tables.map(|(items, lookups)| (items, Lookups { numbers, ..lookups }))
@@ -184,6 +198,7 @@ struct Lookups<'a> {
     schedule: Table<'a, &'static [u8], ()>,
     archive: Table<'a, &'static [u8], &'static [u8]>,
     values: Table<'a, &'static [u8], &'static [u8]>,
+    authors: Table<'a, &'static [u8], ()>,
     /// The kinds of the build, with their fields.
     types: ContentTypes,
     /// Each term's number, by its key.
@@ -283,22 +298,32 @@ impl Lookups<'_> {
     }
 
     /// Writes when `indexed` becomes visible: into its kind's order, or for a sticky dated item
-    /// into [`STICKY`], unless it is never visible; and into the schedule, when it becomes
-    /// visible at an instant.
+    /// into [`STICKY`], and for a dated item into its author's items, unless it is never
+    /// visible; and into the schedule, when it becomes visible at an instant.
     fn insert_visibility(&mut self, indexed: &IndexedItem) -> Result<(), redb::StorageError> {
         if indexed.visible_from == VisibleFrom::Never {
             return Ok(());
         }
-        let table = match &indexed.item {
-            ContentItem::Post(post) if post.sticky() => &mut self.sticky,
-            _ => &mut self.order,
+        let (table, dated) = match &indexed.item {
+            ContentItem::Post(post) if post.sticky() => (&mut self.sticky, true),
+            ContentItem::Post(_) => (&mut self.order, true),
+            ContentItem::Page(_) => (&mut self.order, false),
         };
         let listed = table
             .insert(
                 order_key(indexed).as_slice(),
                 order_value(indexed).as_slice(),
             )
-            .map(drop);
+            .map(drop)
+            .and_then(|()| {
+                if dated {
+                    self.authors
+                        .insert(author_key(indexed).as_slice(), ())
+                        .map(drop)
+                } else {
+                    Ok(())
+                }
+            });
         listed.and_then(|()| {
             indexed.visible_from.instant().map_or(Ok(()), |instant| {
                 self.schedule
@@ -335,6 +360,18 @@ impl IndexRebuild for RedbRebuild {
                         term_key(term.term.id()).as_str(),
                         encode_term(term).as_slice(),
                     )
+                    .map(drop)
+                    .map_err(damaged)
+            })
+    }
+
+    fn put_address(&mut self, address: &Address, target: &Target) -> Result<(), IndexError> {
+        self.transaction
+            .open_table(ADDRESSES)
+            .map_err(damaged)
+            .and_then(|mut addresses| {
+                addresses
+                    .insert(address.key().as_str(), encode_target(target).as_slice())
                     .map(drop)
                     .map_err(damaged)
             })

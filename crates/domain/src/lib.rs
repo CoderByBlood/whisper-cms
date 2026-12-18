@@ -4,6 +4,7 @@
 //! framework, storage-engine, or other workspace crate. It compiles for every supported platform
 //! without target-specific code (Principle XVIII). Later features add the entities and rules.
 
+pub mod address;
 pub mod configuration;
 pub mod content;
 pub mod policy;

@@ -100,6 +100,17 @@ pub enum ProblemCode {
     UnknownReference,
     /// A taxonomy declared with a name the front matter already uses, or a built-in one's.
     ReservedName,
+    /// A permalink structure that cannot name each item (specs/014-permalinks-url-resolution).
+    BadStructure,
+    /// Two address bases that are the same.
+    SameBase,
+    /// Two items, or an item and a term's archive or a listing, with one address.
+    AddressCollision,
+    /// An item whose address has the shape of an archive or a numbered page, or lies under an
+    /// archive base.
+    ReservedAddress,
+    /// A post that needs a category for its address and has none.
+    NoAddress,
 }
 
 impl ProblemCode {
@@ -150,6 +161,11 @@ impl ProblemCode {
             Self::WrongKind => "wrong-kind",
             Self::UnknownReference => "unknown-reference",
             Self::ReservedName => "reserved-name",
+            Self::BadStructure => "bad-structure",
+            Self::SameBase => "same-base",
+            Self::AddressCollision => "address-collision",
+            Self::ReservedAddress => "reserved-address",
+            Self::NoAddress => "no-address",
         }
     }
 }

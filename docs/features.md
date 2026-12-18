@@ -211,7 +211,7 @@ validation treat custom types exactly like posts and pages.
 
 ### 14. Permalinks and URL resolution
 
-**Status:** Planned
+**Status:** Implemented — specs/014-permalinks-url-resolution/
 
 Resolve public URLs to content through a configurable permalink structure (for example
 `/{year}/{slug}/` or `/{category}/{slug}/`), with page hierarchy reflected in paths. Resolution is

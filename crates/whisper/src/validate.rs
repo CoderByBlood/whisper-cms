@@ -2,6 +2,7 @@
 //! content, and report every problem (contracts/whisper-cli.md;
 //! specs/009-posts-and-pages/contracts/whisper-cli.md).
 
+use domain::address::Permalinks;
 use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -68,7 +69,7 @@ fn counts(checked: &CheckedContent) -> Counts {
 type Outcome = Result<Checked, (Invalid, &'static str)>;
 
 /// What the configuration gave: the files read, its fingerprint when checked, the repository,
-/// the site's time zone, its taxonomies, and its content types.
+/// the site's time zone, its taxonomies, its content types, and its permalink settings.
 type Site = (
     Vec<PathBuf>,
     Option<Fingerprint>,
@@ -76,6 +77,7 @@ type Site = (
     TimeZoneName,
     Taxonomies,
     ContentTypes,
+    Permalinks,
 );
 
 /// Runs `validate` or `policy validate` and writes its report.
@@ -98,6 +100,7 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
                             zone,
                             taxonomies,
                             types,
+                            site.permalinks().clone(),
                         )
                     })
                 }
@@ -108,6 +111,7 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
                     TimeZoneName::utc(),
                     Taxonomies::default(),
                     ContentTypes::default(),
+                    Permalinks::default(),
                 )),
             }
         }
@@ -133,13 +137,14 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
                     loaded.site.time_zone().clone(),
                     loaded.site.taxonomies().clone(),
                     loaded.site.content_types().clone(),
+                    loaded.site.permalinks().clone(),
                 )
             }),
             Err(error) => return crate::fail(&error, ExitStatus::Usage),
         },
     };
     let outcome: Outcome = site.map_err(|invalid| (invalid, "configuration")).and_then(
-        |(files, configuration, repository, zone, taxonomies, types)| {
+        |(files, configuration, repository, zone, taxonomies, types, permalinks)| {
             let policy = load_policy(&TomlFiles, &CedarEngine, metrics, &repository);
             let content = (check == Check::All).then(|| {
                 let set = policy.as_ref().ok().map(|policy| &policy.set);
@@ -153,6 +158,7 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
                         zone: &zone,
                         taxonomies: &taxonomies,
                         types: &types,
+                        permalinks: &permalinks,
                     },
                     set,
                 )

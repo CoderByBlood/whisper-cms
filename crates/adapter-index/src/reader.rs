@@ -5,21 +5,23 @@ use std::sync::Arc;
 
 use application::index::{
     ContentIndex, Direction, FieldQuery, IndexBuild, IndexError, IndexedItem, IndexedTerm, Test,
-    decode_build, decode_fields, decode_item, decode_term, order,
+    decode_build, decode_fields, decode_item, decode_target, decode_term, order,
 };
+use domain::address::{AddressKey, Target};
 use domain::content::{
     ContentId, ContentKind, ContentPath, ContentType, FieldName, Fields, Slug, Sticky,
     TaxonomySlug, TermId,
 };
+use domain::policy::IdentityName;
 use jiff::Timestamp;
 use redb::{Database, ReadOnlyTable, ReadTransaction, ReadableTable, TableDefinition, TableError};
 
 use crate::tables::{
-    ARCHIVE, BUILD, BUILD_KEY, BY_DATE, FIELD_VALUES, ITEMS, KIND_ORDER, SCHEDULE, SLUGS, STICKY,
-    TERM_NUMBERS, TERMS, all_range, archive_path_start, archive_range, archived, children_end,
-    children_start, damaged, field_range, field_row_parts, item_key, kind_range, order_path_start,
-    order_start, schedule_after, scheduled_instant, slug_key, taxonomy_range, term_key,
-    value_range,
+    ADDRESSES, ARCHIVE, AUTHOR_ITEMS, BUILD, BUILD_KEY, BY_DATE, FIELD_VALUES, ITEMS, KIND_ORDER,
+    SCHEDULE, SLUGS, STICKY, TERM_NUMBERS, TERMS, all_range, archive_path_start, archive_range,
+    archived, author_range, between_range, children_end, children_start, damaged, field_range,
+    field_row_parts, item_key, kind_range, order_path_start, order_start, schedule_after,
+    scheduled_instant, slug_key, taxonomy_range, term_key, value_range,
 };
 
 /// A table of items in their kind's order, with the instant each becomes visible.
@@ -193,21 +195,20 @@ impl RedbReader {
         self.build.types.is_hierarchical(kind) == Some(false)
     }
 
-    /// The first `count` items of a dated `kind` in `table` visible at `moment`, with their keys,
-    /// newest first.
-    fn visible_in(
+    /// The first `count` items of a dated `kind` in `table` from key `start` to before `end`,
+    /// with their keys, newest first.
+    fn visible_in<V: redb::Value + 'static>(
         &self,
-        table: OrderTable,
+        table: TableDefinition<'static, &'static [u8], V>,
         kind: ContentKind,
-        moment: Timestamp,
+        (start, end, path_start): (&[u8], &[u8], usize),
         count: usize,
     ) -> Result<Vec<(Vec<u8>, ContentId)>, IndexError> {
-        let start = order_start(kind, true, moment);
-        let end = kind_range(kind).1;
-        let path_start = order_path_start(kind, true);
+        // An empty range, as of instants after the moment, has its start after its end.
+        let end = end.max(start);
         self.table(table).and_then(|items| {
             items
-                .range(start.as_slice()..end.as_slice())
+                .range(start..end)
                 .map_err(damaged)
                 .and_then(|entries| {
                     entries
@@ -222,6 +223,38 @@ impl RedbReader {
                         .collect()
                 })
         })
+    }
+
+    /// The items of the dated `kind` in `tables` from key `start` to before `end`, merged in key
+    /// order, at most `take` after the first `skip`. Each table is in key order, so the first
+    /// `skip + take` of the merged listing are among the first `skip + take` of each table
+    /// (research R4).
+    fn merged(
+        &self,
+        tables: &[OrderTable],
+        kind: ContentKind,
+        (start, end): &(Vec<u8>, Vec<u8>),
+        (skip, take): (usize, usize),
+    ) -> Result<Vec<ContentId>, IndexError> {
+        let keys = (
+            start.as_slice(),
+            end.as_slice(),
+            order_path_start(kind, true),
+        );
+        tables
+            .iter()
+            .map(|table| self.visible_in(*table, kind, keys, skip.saturating_add(take)))
+            .collect::<Result<Vec<_>, _>>()
+            .map(|listings| {
+                let mut merged: Vec<_> = listings.into_iter().flatten().collect();
+                merged.sort();
+                merged
+                    .into_iter()
+                    .skip(skip)
+                    .take(take)
+                    .map(|(_, id)| id)
+                    .collect()
+            })
     }
 
     /// The number of the term `id`, if the index has it.
@@ -380,22 +413,8 @@ impl ContentIndex for RedbReader {
             (true, Sticky::Only) => &[STICKY],
             (true, Sticky::Not) => &[KIND_ORDER],
         };
-        // Each table is in key order, so the first `skip + take` of the merged listing are among
-        // the first `skip + take` of each table (research R4).
-        tables
-            .iter()
-            .map(|table| self.visible_in(*table, kind, moment, skip.saturating_add(take)))
-            .collect::<Result<Vec<_>, _>>()
-            .map(|listings| {
-                let mut merged: Vec<_> = listings.into_iter().flatten().collect();
-                merged.sort();
-                merged
-                    .into_iter()
-                    .skip(skip)
-                    .take(take)
-                    .map(|(_, id)| id)
-                    .collect()
-            })
+        let range = (order_start(kind, true, moment), kind_range(kind).1);
+        self.merged(tables, kind, &range, (skip, take))
     }
 
     fn terms(&self, taxonomy: &TaxonomySlug) -> Result<Vec<IndexedTerm>, IndexError> {
@@ -561,6 +580,60 @@ impl ContentIndex for RedbReader {
                 }),
             }
         })
+    }
+
+    fn by_address(&self, key: &AddressKey) -> Result<Option<Target>, IndexError> {
+        self.table(ADDRESSES).and_then(|addresses| {
+            addresses
+                .get(key.as_str())
+                .map_err(damaged)
+                .and_then(|record| {
+                    record
+                        .map(|record| decode_target(record.value(), &self.build.types))
+                        .transpose()
+                })
+        })
+    }
+
+    fn between(
+        &self,
+        moment: Timestamp,
+        kind: ContentKind,
+        from: Timestamp,
+        until: Timestamp,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        let skip = usize::try_from(offset).unwrap_or(usize::MAX);
+        let take = usize::try_from(limit).unwrap_or(usize::MAX);
+        let tables: &[OrderTable] = if self.dated(kind) {
+            &[STICKY, KIND_ORDER]
+        } else {
+            &[]
+        };
+        let range = between_range(kind, moment, from, until);
+        self.merged(tables, kind, &range, (skip, take))
+    }
+
+    fn by_author(
+        &self,
+        moment: Timestamp,
+        kind: ContentKind,
+        author: &IdentityName,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        let skip = usize::try_from(offset).unwrap_or(usize::MAX);
+        let take = usize::try_from(limit).unwrap_or(usize::MAX);
+        // A hierarchical kind's items are never in the table.
+        let (start, end, path_start) = author_range(kind, author, moment);
+        self.visible_in(
+            AUTHOR_ITEMS,
+            kind,
+            (&start, &end, path_start),
+            skip.saturating_add(take),
+        )
+        .map(|items| items.into_iter().skip(skip).map(|(_, id)| id).collect())
     }
 
     fn next_change(&self, after: Timestamp) -> Result<Option<Timestamp>, IndexError> {

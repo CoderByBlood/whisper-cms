@@ -92,6 +92,9 @@ fn every_content_problem_code_is_documented() {
         ProblemCode::DuplicateTerm,
         ProblemCode::WrongKind,
         ProblemCode::UnknownReference,
+        ProblemCode::AddressCollision,
+        ProblemCode::ReservedAddress,
+        ProblemCode::NoAddress,
     ];
     let codes: Vec<&str> = codes.iter().map(|code| code.as_str()).collect();
     assert_eq!(documented, codes);

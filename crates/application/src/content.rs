@@ -5,6 +5,7 @@
 //! through the [`FrontMatter`] port, so file access and formats stay in their adapter
 //! (research R3). Problems never contain body text (FR-016).
 
+mod addresses;
 mod check;
 pub(crate) mod fields;
 mod ports;
@@ -14,6 +15,7 @@ mod terms;
 mod validate;
 mod write;
 
+pub(crate) use addresses::{item_context, pages_of};
 pub use check::{CONTENT_DIRECTORY, CheckedContent, check_content};
 pub use ports::{ContentEntry, ContentFiles, EntryKind, FrontMatter, FrontMatterFormat};
 pub use schema::{CONTENT_SCHEMA_VERSION, PAGE_SCHEMA, POST_SCHEMA};

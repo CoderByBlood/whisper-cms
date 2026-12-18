@@ -8,6 +8,7 @@ use domain::content::{
     ContentId, ContentItem, ContentKind, ContentPath, FieldValue, Slug, TaxonomySlug, TermId,
     VisibleFrom,
 };
+use domain::policy::IdentityName;
 use jiff::Timestamp;
 use redb::TableDefinition;
 
@@ -43,6 +44,13 @@ pub const ARCHIVE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("archive
 /// row by [`field_key`] for each value it has (each value of a list once), or one without a
 /// value; and one row by [`all_key`] in its kind's order. Every row's value is [`field_row`].
 pub const FIELD_VALUES: TableDefinition<&[u8], &[u8]> = TableDefinition::new("field_values");
+
+/// What each stored address names (`application::index::encode_target`), by its
+/// `AddressKey` (specs/014-permalinks-url-resolution research R4).
+pub const ADDRESSES: TableDefinition<&str, &[u8]> = TableDefinition::new("addresses");
+/// Each dated item visible at some moment, by [`author_key`]: each author's items of each kind,
+/// newest first (specs/014-permalinks-url-resolution data-model.md).
+pub const AUTHOR_ITEMS: TableDefinition<&[u8], ()> = TableDefinition::new("author_items");
 
 /// The number of the rows of every item in [`FIELD_VALUES`], above every field's, 0–7.
 const ALL: u8 = 0xFF;
@@ -261,6 +269,63 @@ pub fn field_row_parts(value: &[u8], moment: Timestamp) -> (bool, &[u8], &[u8]) 
     let length = usize::try_from(length).unwrap_or(usize::MAX);
     let (fields, path) = rest.split_at(rest.len().min(length));
     (from <= ascending(moment), fields, path)
+}
+
+/// The first bytes of the keys of `author`'s items of `kind` in [`AUTHOR_ITEMS`]: the kind's
+/// prefix, then the name and a NUL, which no identity name holds.
+fn author_prefix(kind: ContentKind, author: &IdentityName) -> Vec<u8> {
+    let mut key = kind_prefix(kind);
+    key.extend_from_slice(author.as_str().as_bytes());
+    key.push(0);
+    key
+}
+
+/// The key of a dated `indexed` in [`AUTHOR_ITEMS`]: its author's prefix, then its order.
+pub fn author_key(indexed: &IndexedItem) -> Vec<u8> {
+    let mut key = author_prefix(indexed.item.kind(), &indexed.item.details().author);
+    key.extend_from_slice(&order(indexed));
+    key
+}
+
+/// The first key of `author`'s items of `kind` visible at `moment`, the first key after all of
+/// them, and the bytes of each key before its item's path.
+pub fn author_range(
+    kind: ContentKind,
+    author: &IdentityName,
+    moment: Timestamp,
+) -> (Vec<u8>, Vec<u8>, usize) {
+    let prefix = author_prefix(kind, author);
+    let path_start = prefix.len() + 16;
+    let mut start = prefix.clone();
+    start.extend_from_slice(&descending(moment));
+    let mut end = prefix;
+    end.push(0xFF);
+    (start, end, path_start)
+}
+
+/// The first key of `kind`'s items in [`STICKY`] or [`KIND_ORDER`] visible at `moment` that
+/// became visible at an instant in `[from, until)`, and the first key after them. A path's UTF-8
+/// never holds 0xFF, so a key ending in it comes after every key of its instant; an item visible
+/// always is keyed at the first instant, which no range from a later instant takes in.
+pub fn between_range(
+    kind: ContentKind,
+    moment: Timestamp,
+    from: Timestamp,
+    until: Timestamp,
+) -> (Vec<u8>, Vec<u8>) {
+    let after = |instant: Timestamp| {
+        let mut key = kind_prefix(kind);
+        key.extend_from_slice(&descending(instant));
+        key.push(0xFF);
+        key
+    };
+    let start = after(until).max(order_start(kind, true, moment));
+    let end = if from == Timestamp::MIN {
+        order_start(kind, true, from)
+    } else {
+        after(from)
+    };
+    (start, end)
 }
 
 /// The key of an item visible from `instant` in [`SCHEDULE`]: the instant, oldest first, then

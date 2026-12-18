@@ -1,13 +1,16 @@
 //! Rebuilding the index from the checked-out commit (specs/010-content-index research R4, R6,
 //! R12).
 
+use crate::content::{item_context, pages_of};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use domain::address::{Address, Addresses, Target};
 use domain::configuration::SITE_CONFIGURATION_FILE;
 use domain::content::{
-    ContentItem, ContentKind, ContentPath, MAX_PAGE_LEVELS, Page, Taxonomies, TermSet, VisibleFrom,
+    ContentId, ContentItem, ContentKind, ContentPath, ContentTypes, MAX_PAGE_LEVELS, Page,
+    Taxonomies, TermSet, VisibleFrom,
 };
 use domain::policy::PolicySet;
 use domain::repository::{CommitId, RepositoryPath, UncommittedChange};
@@ -43,6 +46,36 @@ fn page_visibility(
     .fold(VisibleFrom::Always, VisibleFrom::later)
 }
 
+/// Stores the addresses of `items` and `terms`, and of the listing of each kind of `types` that
+/// has one, and gives how many it stored.
+fn put_addresses(
+    rebuild: &mut impl IndexRebuild,
+    addresses: Addresses<'_>,
+    items: &[(ContentId, Option<Address>)],
+    terms: &[IndexedTerm],
+    types: &ContentTypes,
+) -> Result<u64, IndexError> {
+    let listings = types.kinds().filter_map(|kind| {
+        addresses
+            .listing(kind)
+            .map(|address| (address, Target::Listing(kind)))
+    });
+    let items = items.iter().filter_map(|(id, address)| {
+        address
+            .clone()
+            .map(|address| (address, Target::Item(id.clone())))
+    });
+    let terms = terms
+        .iter()
+        .map(|term| (term.address.clone(), Target::Term(term.term.id().clone())));
+    listings
+        .chain(items)
+        .chain(terms)
+        .try_fold(0_u64, |count, (address, target)| {
+            rebuild.put_address(&address, &target).map(|()| count + 1)
+        })
+}
+
 /// What a rebuild built, and how long it took.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rebuilt {
@@ -50,6 +83,9 @@ pub struct Rebuilt {
     pub build: IndexBuild,
     /// The number of terms indexed.
     pub terms: u64,
+    /// The number of addresses stored: of items, term archives, and listings
+    /// (specs/014-permalinks-url-resolution research R10).
+    pub addresses: u64,
     /// The time from the first check to the commit.
     pub elapsed: Duration,
 }
@@ -127,6 +163,7 @@ fn rebuild_span() -> Span {
         outcome = tracing::field::Empty,
         custom_items = tracing::field::Empty,
         queryable_fields = tracing::field::Empty,
+        addresses = tracing::field::Empty,
     )
 }
 
@@ -184,13 +221,13 @@ pub fn rebuild_index(
             return Err(RebuildError::Invalid(invalid));
         }
         let items: Vec<ContentItem> = checked.set.items().cloned().collect();
-        let pages: BTreeMap<(ContentKind, &ContentPath), &Page> = checked
-            .set
-            .pages()
-            .map(|page| ((page.kind(), page.path()), page))
-            .collect();
+        let pages = pages_of(&checked.set);
         let mut rebuild = store.rebuild()?;
+        let addresses = Addresses::new(rules.permalinks, rules.types, rules.taxonomies, rules.zone);
+        let mut item_addresses = Vec::with_capacity(items.len());
         for item in items.iter().cloned() {
+            let address = addresses.item(&item, &item_context(&pages, &checked.terms, &item));
+            item_addresses.push((item.id(), address.clone()));
             let body = body(&files, &item)?;
             let visible_from = match &item {
                 ContentItem::Post(post) => VisibleFrom::of(post.details()),
@@ -202,12 +239,20 @@ pub fn rebuild_index(
                 body,
                 visible_from,
                 terms,
+                address,
             })?;
         }
-        let terms = indexed_terms(rules.taxonomies, &checked.terms);
+        let terms = indexed_terms(addresses, rules.taxonomies, &checked.terms);
         for term in &terms {
             rebuild.put_term(term)?;
         }
+        let stored = put_addresses(
+            &mut rebuild,
+            addresses,
+            &item_addresses,
+            &terms,
+            rules.types,
+        )?;
         let count = |kind| {
             let found = items.iter().filter(|item| item.kind() == kind).count();
             u64::try_from(found).unwrap_or(u64::MAX)
@@ -232,18 +277,25 @@ pub fn rebuild_index(
             taxonomies: rules.taxonomies.clone(),
             types: rules.types.clone(),
             custom,
+            permalinks: rules.permalinks.clone(),
         };
         rebuild.commit(&build)?;
-        Ok((build, u64::try_from(terms.len()).unwrap_or(u64::MAX)))
+        Ok((
+            build,
+            u64::try_from(terms.len()).unwrap_or(u64::MAX),
+            stored,
+        ))
     });
     span.record("outcome", outcome(result.as_ref().map(drop)));
-    result.map(|(build, terms)| {
+    result.map(|(build, terms, addresses)| {
         record_build(&span, &build);
+        span.record("addresses", addresses);
         let elapsed = started.elapsed();
         record(metrics, &build, elapsed);
         Rebuilt {
             build,
             terms,
+            addresses,
             elapsed,
         }
     })
@@ -251,7 +303,11 @@ pub fn rebuild_index(
 
 /// Every term of `terms`, taxonomy by taxonomy, with the numbers of items of each kind holding it
 /// or a term below it, of any status.
-fn indexed_terms(taxonomies: &Taxonomies, terms: &TermSet) -> Vec<IndexedTerm> {
+fn indexed_terms(
+    addresses: Addresses<'_>,
+    taxonomies: &Taxonomies,
+    terms: &TermSet,
+) -> Vec<IndexedTerm> {
     let counts = terms.counts();
     taxonomies
         .iter()
@@ -262,6 +318,7 @@ fn indexed_terms(taxonomies: &Taxonomies, terms: &TermSet) -> Vec<IndexedTerm> {
                 posts: count.posts,
                 pages: count.pages,
                 custom: count.custom,
+                address: addresses.term(term.id()),
                 term: term.clone(),
             }
         })

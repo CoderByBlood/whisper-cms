@@ -9,6 +9,7 @@ mod site;
 #[path = "support/site_repository.rs"]
 mod site_repository;
 
+mod address_resolve;
 mod cli;
 mod content_list;
 mod content_timing;

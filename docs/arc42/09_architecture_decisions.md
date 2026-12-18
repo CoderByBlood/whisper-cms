@@ -68,6 +68,8 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-053 | Terms are identified by path and expanded to their ancestors in the index | Archives of a term include the terms below it, and every query is a range scan |
 | AD-054 | Content kinds are named by slug, and custom items share the post and page shapes | A declared type is checked, indexed, and listed exactly as posts or pages are, by the same code |
 | AD-055 | Queryable fields are indexed by value in the kind's order | Filters and sorts by field answer the first page with one bounded range scan |
+| AD-056 | Fixed addresses are stored by folded key; archives and numbered pages are recognized by shape | Any request resolves with one point read and at most one range scan, and a hidden item is answered as a missing one |
+| AD-057 | Address collisions and reserved shapes are content problems | Two things never share an address, and a site sees every collision before publishing |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -1006,3 +1008,39 @@ A field declared `queryable = true`, at most 8 a kind and never `long_text`, `ad
 - A rare condition on a non-sorted query may scan many rows before the page fills; at most 8 queryable fields a kind keeps the rows bounded.  
 - Live updates (feature 39) must rewrite an item's rows when its values or visibility change, as for its archive entries (TD-25).  
 - Search (feature 41) and themes build on `Visitors::query`.
+
+## 9.57 AD-056 — Fixed Addresses Are Stored by Folded Key; Archives and Numbered Pages Are Recognized by Shape
+**Context:**  
+Sites move from WordPress and must keep their addresses: posts under a structure such as `/{year}/{month}/{day}/{slug}/` or `/{category}/{slug}/`, pages at their parents' slugs, term, date, and author archives, listings, and numbered pages of each. Resolving any of them must take under 10 ms on a site of 10,000 items with 500 terms (specs/014-permalinks-url-resolution SC-001), with no repository scan per request, and must answer a hidden item exactly as a missing one (FR-008). Computing the addresses may add at most 10 % to a rebuild (SC-004).
+
+**Decision:**  
+`domain::address` computes every address from `site.toml` (`Permalinks`, and each type's and taxonomy's `base` and `permalink`) and an item's slug, date, author, first category, and parents, through one view, `Addresses`, used by the content check, the rebuild, and the reference model alike. Addresses are written percent-encoded in Unicode composed form, and compared by an `AddressKey`, each segment folded to lowercase composed form. At rebuild, the index stores the key of every item's, term archive's, and listing's address with its `Target`, and the build records the permalinks. A request is parsed into a `RequestPath` (at most 2,048 bytes, refused before decoding, with no encoded `/`, control character, empty, or dot segment); a trailing `<page_base>/<n>/` is split off; the rest is looked up by key, or else read as the shape of a date or author archive. `Visitors::resolve` then finds the target at the moment: an item while visible and only on page 1, a term archive while the term is defined or holds a visible item, and a listing, a date or author archive, or a numbered page while it holds a visible item at its offset; date and author archives read the new `between` and `by_author` range queries. A request written otherwise than its target's canonical address is a `Redirect` there. Specification: `specs/014-permalinks-url-resolution/`.
+
+**Rationale:**  
+- One point read and at most one range scan per request keep resolution as quick as a lookup, whatever the site's size.  
+- Storing only fixed addresses keeps the table to one row per item, term, and kind; archives of dates and authors are unbounded in shape and recognized instead.  
+- Folding keys makes `/About/` and `/about/` one address, as visitors expect, while the canonical form stays the one written.  
+- Deciding visibility after the lookup, at a supplied moment, answers hidden and missing alike and needs no rebuild when time passes (AD-052).  
+- Rejected: matching every request against every structure at request time (grows with the settings and is ambiguous); storing every archive page (unbounded); routes declared by themes for content (feature 31 builds themes on resolution instead).
+
+**Consequences:**  
+- The index schema is 5; an index built with other permalinks is refused as built with another configuration until rebuilt.  
+- The reference model in `testkit::resolution` and the index conformance suite check every resolution and the new range queries on the fake and on `redb`; the equivalence gate's snapshot covers addresses and authors.  
+- Live updates (feature 39) must rewrite the addresses of an item, and of the pages below it, when its slug, date, category, or parent changes.  
+- An empty kind's listing, the home address included, is not found until site settings can name a front page (TD-28).
+
+## 9.58 AD-057 — Address Collisions and Reserved Shapes Are Content Problems
+**Context:**  
+Addresses compared without capitals or how accents are stored can meet: two items of different kinds, an item and a term archive or a type's listing, or an item whose address takes the shape of a date archive, a numbered page, or a base an archive uses. A structure with `{category}` gives no address to a post without a category when the site has no default category. Answering any of these at request time would make what an address names depend on the order of the files.
+
+**Decision:**  
+The content check computes every item's address with the same `Addresses` view the rebuild uses and reports, at each item, `address-collision` (at both items, or at the item for a term archive or listing), `reserved-address` (a date or numbered-page shape, or an address under the author base or a taxonomy's base), and `no-address`, each with the slug's position and its fix. Settings that could only collide, equal bases and `{category}` outside posts, are configuration problems (`same-base`, `bad-structure`). `whisper validate` reports them, and `whisper rebuild-index` refuses a site that has any, as for every content problem.
+
+**Rationale:**  
+- Every address names one thing, so resolution needs no tie-break and the reference model and the index agree.  
+- Authors see a collision, with its fix, before it is published, as for every other content problem.  
+- Rejected: first file wins (depends on order); renaming one item silently (changes an address without the author knowing).
+
+**Consequences:**  
+- Renaming a base or changing the structure can make a valid site invalid; `whisper validate` says which items to change.  
+- Live updates (feature 39) run the same check on the items a change touches before writing them.

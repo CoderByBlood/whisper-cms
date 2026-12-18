@@ -1,0 +1,228 @@
+//! The addresses of a site's items, and the problems they have: two items, or an item and a
+//! term's archive or a listing, with one address; an address of the shape of an archive or a
+//! numbered page; and a post whose structure needs a category it does not have
+//! (specs/014-permalinks-url-resolution research R7).
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use domain::address::{Address, AddressContext, AddressKey, Addresses, Reserved, Token};
+use domain::content::{
+    ContentId, ContentItem, ContentKind, ContentPath, ContentSet, ContentStatus, MAX_PAGE_LEVELS,
+    Page, Slug, TaxonomySlug, TermSet,
+};
+
+use super::SiteRules;
+use crate::configuration::{Position, Problem, ProblemCode};
+
+/// The pages of `set` by kind and path, for finding a page's parents.
+pub(crate) fn pages_of(set: &ContentSet) -> BTreeMap<(ContentKind, &ContentPath), &Page> {
+    set.pages()
+        .map(|page| ((page.kind(), page.path()), page))
+        .collect()
+}
+
+/// What an item's addresses take from the rest of the site: the slugs of its page's ancestors,
+/// top first, and its category (specs/014-permalinks-url-resolution data-model.md).
+pub(crate) fn item_context(
+    pages: &BTreeMap<(ContentKind, &ContentPath), &Page>,
+    terms: &TermSet,
+    item: &ContentItem,
+) -> AddressContext {
+    let mut ancestors: Vec<Slug> = match item {
+        ContentItem::Page(page) => std::iter::successors(Some(page), |page| {
+            page.parent()
+                .and_then(|parent| pages.get(&(page.kind(), parent)).copied())
+        })
+        .skip(1)
+        .take(MAX_PAGE_LEVELS)
+        .map(|ancestor| ancestor.details().slug.clone())
+        .collect(),
+        ContentItem::Post(_) => Vec::new(),
+    };
+    ancestors.reverse();
+    AddressContext {
+        ancestors,
+        category: terms.category(&item.id()).cloned(),
+    }
+}
+
+/// Where an item's problems are reported: its place among the folder's entries, its file, the
+/// file as reports name it, and where its slug is written.
+pub(super) struct ItemPlace<'a> {
+    pub(super) entry: usize,
+    pub(super) file: &'a Path,
+    pub(super) shown: String,
+    pub(super) slug: Option<Position>,
+}
+
+/// What else has an address an item may collide with.
+enum Other<'a> {
+    Item(&'a ItemPlace<'a>),
+    Term(&'a TaxonomySlug, String),
+    Listing(ContentKind),
+}
+
+/// The address problems of the items of `set`, each at its item's file.
+pub(super) fn address_problems(
+    set: &ContentSet,
+    terms: &TermSet,
+    rules: SiteRules<'_>,
+    places: &BTreeMap<ContentId, ItemPlace<'_>>,
+) -> Vec<(usize, Problem)> {
+    let addresses = Addresses::new(rules.permalinks, rules.types, rules.taxonomies, rules.zone);
+    let pages = pages_of(set);
+    let with_addresses: Vec<(&ItemPlace<'_>, &ContentItem, Option<Address>)> = set
+        .items()
+        .filter_map(|item| {
+            places.get(&item.id()).map(|place| {
+                let address = addresses.item(item, &item_context(&pages, terms, item));
+                (place, item, address)
+            })
+        })
+        .collect();
+    // Every address an item may collide with: other items', term archives', and listings'.
+    let mut taken: BTreeMap<AddressKey, Vec<Other<'_>>> = BTreeMap::new();
+    for (place, _, address) in &with_addresses {
+        if let Some(address) = address {
+            taken
+                .entry(address.key())
+                .or_default()
+                .push(Other::Item(place));
+        }
+    }
+    for taxonomy in rules.taxonomies.iter() {
+        for term in terms.terms(taxonomy.slug()) {
+            taken
+                .entry(addresses.term(term.id()).key())
+                .or_default()
+                .push(Other::Term(
+                    taxonomy.slug(),
+                    term.id().path().as_str().to_owned(),
+                ));
+        }
+    }
+    for kind in rules.types.kinds() {
+        if let Some(listing) = addresses.listing(kind) {
+            taken
+                .entry(listing.key())
+                .or_default()
+                .push(Other::Listing(kind));
+        }
+    }
+    with_addresses
+        .iter()
+        .filter_map(|(place, item, address)| {
+            let problem = match address {
+                None => no_address(item, terms, rules, place),
+                // A collision first: an item at a term's archive collides with it, though the
+                // address is also under the taxonomy's base.
+                Some(address) => taken
+                    .get(&address.key())
+                    .and_then(|others| {
+                        others
+                            .iter()
+                            .find(|other| {
+                                !matches!(other, Other::Item(same) if same.file == place.file)
+                            })
+                            .map(|other| collision(address, other, place))
+                    })
+                    .or_else(|| {
+                        addresses
+                            .reserved(address)
+                            .map(|reserved| reserved_address(address, &reserved, place))
+                    }),
+            };
+            problem.map(|problem| (place.entry, problem))
+        })
+        .collect()
+}
+
+/// `problem` at `place`'s slug, where it is written.
+fn at_slug(problem: Problem, place: &ItemPlace<'_>) -> Problem {
+    let problem = problem.setting("slug").help(Some(
+        "change the item's slug or path, or the base or structure in `site.toml`".to_owned(),
+    ));
+    match place.slug {
+        Some(position) => problem.at(position),
+        None => problem,
+    }
+}
+
+/// The problem of an item at `address`, which `other` has too.
+fn collision(address: &Address, other: &Other<'_>, place: &ItemPlace<'_>) -> Problem {
+    let what = match other {
+        Other::Item(other) => format!("the address of `{}`", other.shown),
+        Other::Term(taxonomy, path) => {
+            let noun = if **taxonomy == TaxonomySlug::categories() {
+                "the category".to_owned()
+            } else if **taxonomy == TaxonomySlug::tags() {
+                "the tag".to_owned()
+            } else {
+                format!("the `{taxonomy}` term")
+            };
+            format!("the archive of {noun} `{path}`")
+        }
+        Other::Listing(kind) => format!("the listing of `{}`", kind.folder()),
+    };
+    at_slug(
+        Problem::new(
+            ProblemCode::AddressCollision,
+            place.file,
+            format!("`{address}` is also {what}"),
+        ),
+        place,
+    )
+}
+
+/// The problem of an item whose address is reserved.
+fn reserved_address(address: &Address, reserved: &Reserved, place: &ItemPlace<'_>) -> Problem {
+    let why = match reserved {
+        Reserved::DateArchive => "has the shape of a date archive".to_owned(),
+        Reserved::NumberedPage => {
+            "has the shape of a numbered page (`permalinks.page_base`)".to_owned()
+        }
+        Reserved::AuthorBase => {
+            "is reserved for author archives (`permalinks.author_base`)".to_owned()
+        }
+        Reserved::TaxonomyBase { setting } => {
+            format!("is reserved for term archives (`{setting}`)")
+        }
+    };
+    at_slug(
+        Problem::new(
+            ProblemCode::ReservedAddress,
+            place.file,
+            format!("`{address}` {why}"),
+        ),
+        place,
+    )
+}
+
+/// The problem of a post that is not a draft and has no address because its structure needs a
+/// category it does not have; none for another item without an address, such as a draft without
+/// a date under a structure with `{year}`.
+fn no_address(
+    item: &ContentItem,
+    terms: &TermSet,
+    rules: SiteRules<'_>,
+    place: &ItemPlace<'_>,
+) -> Option<Problem> {
+    let needs_category = item.kind() == ContentKind::Post
+        && rules.permalinks.posts.has(Token::Category)
+        && item.details().status != ContentStatus::Draft
+        && terms.category(&item.id()).is_none();
+    needs_category.then(|| {
+        Problem::new(
+            ProblemCode::NoAddress,
+            place.file,
+            "the post has no category and the site no default category, so `{category}` has \
+             no value",
+        )
+        .setting("categories")
+        .help(Some(
+            "list a category in `categories`, or set `site.default_category` in `site.toml`"
+                .to_owned(),
+        ))
+    })
+}

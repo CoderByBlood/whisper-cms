@@ -91,6 +91,7 @@ fn validate_with(
             zone: &TimeZoneName::parse("Europe/London").unwrap(),
             taxonomies: &sample_taxonomies(),
             types,
+            permalinks: &domain::address::Permalinks::default(),
         },
     )
 }
@@ -496,6 +497,7 @@ fn check_site(recipes: Vec<(&str, Vec<(Key, Node)>)>) -> CheckedContent {
             zone: &TimeZoneName::parse("UTC").unwrap(),
             taxonomies: &sample_taxonomies(),
             types: &sample_field_types(),
+            permalinks: &domain::address::Permalinks::default(),
         },
         None,
     )

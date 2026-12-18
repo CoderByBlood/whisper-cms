@@ -32,6 +32,7 @@ fn build() -> IndexBuild {
         taxonomies: testkit::content::sample_taxonomies(),
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
+        permalinks: domain::address::Permalinks::default(),
     }
 }
 
@@ -608,6 +609,10 @@ pub(crate) enum Fails {
     Filtered,
     /// `query` fails.
     Query,
+    /// `by_address` fails.
+    Address,
+    /// `by_author` fails.
+    Author,
 }
 
 /// An index whose lookups fail as `fails` says.
@@ -766,6 +771,42 @@ impl ContentIndex for Failing {
         }
         self.index.query(moment, kind, query, offset, limit)
     }
+
+    fn by_address(
+        &self,
+        key: &domain::address::AddressKey,
+    ) -> Result<Option<domain::address::Target>, application::index::IndexError> {
+        if self.fails == Fails::Address {
+            return Err(failure());
+        }
+        self.index.by_address(key)
+    }
+
+    fn between(
+        &self,
+        moment: jiff::Timestamp,
+        kind: ContentKind,
+        from: jiff::Timestamp,
+        until: jiff::Timestamp,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<domain::content::ContentId>, application::index::IndexError> {
+        self.index.between(moment, kind, from, until, offset, limit)
+    }
+
+    fn by_author(
+        &self,
+        moment: jiff::Timestamp,
+        kind: ContentKind,
+        author: &domain::policy::IdentityName,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<domain::content::ContentId>, application::index::IndexError> {
+        if self.fails == Fails::Author {
+            return Err(failure());
+        }
+        self.index.by_author(moment, kind, author, offset, limit)
+    }
 }
 
 #[test]
@@ -796,6 +837,8 @@ fn a_failed_lookup_fails_the_snapshot() {
         Fails::TermItems(ContentKind::Post),
         Fails::TermItems(ContentKind::Page),
         Fails::Filtered,
+        Fails::Address,
+        Fails::Author,
     ] {
         assert_eq!(snapshot(&failing(fails)), Err(failure()));
     }

@@ -31,6 +31,7 @@ fn problems(kind: ContentKind, name: &str, text: &[u8]) -> Vec<Problem> {
             zone: &zone,
             taxonomies: &testkit::content::sample_taxonomies(),
             types: &testkit::content::sample_field_types(),
+            permalinks: &domain::address::Permalinks::default(),
         },
     );
     result.map_or_else(

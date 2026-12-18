@@ -43,6 +43,14 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Shape** | How a kind's items are arranged: dated, as posts are, newest first and possibly sticky, or hierarchical, as pages are, with parents (AD-054). |
 | **Custom Field** | A typed field a kind declares in `site.toml`, whose value an item gives under `fields` in its front matter, checked against the field's rules. |
 | **Queryable Field** | A custom field declared `queryable`, which the index holds by value so items can be found and sorted by it (AD-055). |
+| **Permalink** | The public address of an item, archive, or listing, from the site's permalink settings (AD-056). |
+| **Structure** | A pattern of tokens and words, such as `/{year}/{month}/{slug}/`, from which an item's address is computed. |
+| **Canonical Address** | The one way an address is written: percent-encoded, in composed form, with a trailing `/`. A request written otherwise is redirected to it. |
+| **Address Key** | An address folded to lowercase composed form, by which addresses are compared and stored (AD-056). |
+| **Archive Base** | The first segment of a term, author, or date archive's address, such as `category`; an item may not take it (AD-057). |
+| **Listing** | The items of one kind, newest first or depth first; the posts' listing is the home address. |
+| **Numbered Page** | One page of `per_page` items of an archive or listing, at `…/page/<n>/`. |
+| **Resolution** | What a request names at a moment: found, a redirect to its canonical address, or not found. |
 | **Field Query** | Up to 8 conditions on a kind's queryable fields, each equal to a value, a list containing a value, or a range, with an optional sort by one of them (AD-055). |
 | **Content Identity** | An item's kind and its path in its kind's folder without `.md`, such as the post `2026/hello`. Paths are compared in Unicode composed form. |
 | **Front Matter** | The fields at the start of a content file, in TOML between `+++` lines or YAML between `---` lines. The rest of the file is the body. |

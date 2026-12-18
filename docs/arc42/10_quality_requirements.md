@@ -102,6 +102,7 @@ Quality
 | **P-05** | Agent task is slow, or the model endpoint is unavailable, while the site serves traffic. | No request waits on the task; p95 latency stays < 50 ms; task ends within its budget and the failure is logged. |
 | **P-06** | No agentic extension is installed. | Agent runtime and model gateway stay idle; overhead stays within the target for zero-cost optional features. |
 | **P-07** | A commit changes site configuration while the site serves traffic. | A new instance starts on the commit; traffic switches only once it is ready; p95 latency stays within target and the running instance's configuration never changes. |
+| **P-08** | A visitor requests any address of a site of 10,000 items with 500 terms: an item, an archive or listing page, a non-canonical form, or nothing. | One point read and at most one range scan answer it in under 10 ms; computing addresses adds at most 10 % to a rebuild (AD-056; the index timing test). |
 
 ### 10.4.3 User Experience Scenarios
 | ID | Scenario | Response / Mechanism |

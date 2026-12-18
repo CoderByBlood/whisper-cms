@@ -78,6 +78,7 @@ fn build() -> IndexBuild {
         taxonomies: testkit::content::sample_taxonomies(),
         types: sample_field_types(),
         custom: std::collections::BTreeMap::new(),
+        permalinks: domain::address::Permalinks::default(),
     }
 }
 

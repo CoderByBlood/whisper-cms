@@ -56,7 +56,9 @@ fn a_verified_site_is_indexed_and_reported() {
     let commit = site.head("main");
     let report = text(&output.stdout);
     let expected = format!(
-        "indexed 2 posts, 1 page, and 4 terms from {} (schema {}) in ",
+        // The dated post, the page, the 4 term archives, and the posts' listing at home; the
+        // undated post has no `{year}` for the default structure.
+        "indexed 2 posts, 1 page, 4 terms, and 7 addresses from {} (schema {}) in ",
         short(&commit),
         application::index::INDEX_SCHEMA_VERSION
     );
@@ -77,6 +79,7 @@ fn a_verified_site_is_indexed_and_reported() {
         (Some(2), Some(1))
     );
     assert_eq!(report["terms"].as_u64(), Some(4));
+    assert_eq!(report["addresses"].as_u64(), Some(7));
     assert!(report["seconds"].as_f64().is_some());
 }
 
@@ -93,7 +96,11 @@ fn one_post_and_one_page_are_counted_in_the_singular() {
     assert_status(&site.pull(&[]), 0);
     let output = rebuild(&site, &[]);
     assert_status(&output, 0);
-    assert!(text(&output.stdout).starts_with("indexed 1 post, 1 page, and 0 terms from "));
+    let report = text(&output.stdout);
+    assert!(
+        report.starts_with("indexed 1 post, 1 page, 0 terms, and 2 addresses from "),
+        "{report}"
+    );
 }
 
 /// The site configuration of a site declaring `recipes`, dated, and `docs`, hierarchical.
@@ -128,12 +135,16 @@ fn custom_items_are_indexed_counted_and_reported_by_kind() {
     assert_status(&output, 0);
     let report = text(&output.stdout);
     assert!(
-        report.starts_with("indexed 1 post, 0 pages, 2 docs, 2 recipes, and 4 terms from "),
+        // The post, both recipes (a type's structure needs no date), both docs, the 4 term
+        // archives, and the listings of posts, recipes, and docs.
+        report.starts_with(
+            "indexed 1 post, 0 pages, 2 docs, 2 recipes, 4 terms, and 12 addresses from "
+        ),
         "{report}"
     );
-    assert!(report.contains("(schema 4)"), "{report}");
+    assert!(report.contains("(schema 5)"), "{report}");
     let report = json(&rebuild(&site, &["--format", "json"]));
-    assert_eq!(report["schema_version"], 4);
+    assert_eq!(report["schema_version"], 5);
     assert_eq!(
         report["custom"],
         serde_json::json!({ "docs": 2, "recipes": 2 })
@@ -237,6 +248,22 @@ fn invalid_content_is_reported_as_validate_reports_it_and_refused_with_78() {
     assert_eq!(report["reason"], "invalid");
     assert_eq!(report["valid"], false);
     assert_eq!(report["files"][0]["path"], broken.display().to_string());
+}
+
+#[test]
+fn a_site_with_an_address_problem_is_refused_with_78() {
+    let site = pulled();
+    // A page at the author base, which author archives keep.
+    site.commit("main", &[("content/pages/author.md", ABOUT)]);
+    assert_status(&site.pull(&[]), 0);
+    let output = rebuild(&site, &["--format", "json"]);
+    assert_status(&output, 78);
+    let report = json(&output);
+    assert_eq!(report["reason"], "invalid");
+    assert_eq!(
+        report["files"][0]["problems"][0]["code"],
+        "reserved-address"
+    );
 }
 
 #[test]

@@ -31,6 +31,7 @@ fn build(schema_version: u32) -> IndexBuild {
         taxonomies: domain::content::Taxonomies::default(),
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
+        permalinks: domain::address::Permalinks::default(),
     }
 }
 
@@ -103,8 +104,8 @@ fn a_damaged_file_or_one_of_another_format_is_reported_and_replaced() {
 #[test]
 fn an_index_of_another_schema_is_stale_until_rebuilt() {
     // Version 1, without visibility (feature 10); version 3, without custom kinds (feature 12);
-    // and a later one.
-    for other in [1, 3, INDEX_SCHEMA_VERSION + 1] {
+    // version 4, without addresses (feature 13); and a later one.
+    for other in [1, 3, 4, INDEX_SCHEMA_VERSION + 1] {
         let scratch = tempfile::tempdir().unwrap();
         let index = RedbIndex::new(scratch.path().to_path_buf());
         built(&index, &build(other)).unwrap();

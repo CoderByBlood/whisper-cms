@@ -7,8 +7,10 @@ use application::index::{
     ContentIndex, FieldQuery, IndexBuild, IndexError, IndexRebuild, IndexStore, IndexedItem,
     IndexedTerm, Test, order,
 };
+use domain::address::{Address, AddressKey, Target};
 use domain::configuration::TimeZoneName;
 use domain::content::{ContentId, ContentKind, ContentPath, Slug, TaxonomySlug, TermId};
+use domain::policy::IdentityName;
 use testkit::conformance::index_store;
 use testkit::content::{
     SAMPLE_INDEXED_ITEMS, SAMPLE_INDEXED_TERMS, SAMPLE_ZONE, generated_indexed_items,
@@ -109,6 +111,14 @@ enum Fault {
     RangeExclusive,
     /// `query` answers ties in reverse.
     TiesReversed,
+    /// `between` takes in the items at the end of its range.
+    RangeEndIncluded,
+    /// `between` answers a custom kind with the posts.
+    OtherKindBetween,
+    /// `by_author` lists items visible at any moment.
+    HiddenByAuthor,
+    /// `by_address` answers a key it did not store with the posts' listing.
+    AddressGuessed,
 }
 
 /// A fake store with one fault.
@@ -134,14 +144,17 @@ struct BrokenIndex<'a> {
 }
 
 impl BrokenIndex<'_> {
-    fn current(&self) -> FakeIndex {
+    /// The index a query reads: its own, or with `ReadersFollow` the latest one committed.
+    fn current(&self) -> std::borrow::Cow<'_, FakeIndex> {
         if self.store.fault == Fault::ReadersFollow {
-            self.store
-                .inner
-                .open()
-                .unwrap_or_else(|_| self.index.clone())
+            std::borrow::Cow::Owned(
+                self.store
+                    .inner
+                    .open()
+                    .unwrap_or_else(|_| self.index.clone()),
+            )
         } else {
-            self.index.clone()
+            std::borrow::Cow::Borrowed(&self.index)
         }
     }
 }
@@ -149,6 +162,54 @@ impl BrokenIndex<'_> {
 impl ContentIndex for BrokenIndex<'_> {
     fn build(&self) -> &IndexBuild {
         self.index.build()
+    }
+
+    fn by_address(&self, key: &AddressKey) -> Result<Option<Target>, IndexError> {
+        let found = self.current().by_address(key)?;
+        if self.store.fault == Fault::AddressGuessed {
+            return Ok(found.or(Some(Target::Listing(ContentKind::Post))));
+        }
+        Ok(found)
+    }
+
+    fn between(
+        &self,
+        moment: jiff::Timestamp,
+        kind: ContentKind,
+        from: jiff::Timestamp,
+        until: jiff::Timestamp,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        let (kind, until) = match (self.store.fault, kind) {
+            (Fault::OtherKindBetween, ContentKind::Custom(_)) => (ContentKind::Post, until),
+            (Fault::RangeEndIncluded, _) => (
+                kind,
+                until
+                    .checked_add(jiff::SignedDuration::from_nanos(1))
+                    .unwrap_or(until),
+            ),
+            _ => (kind, until),
+        };
+        self.current()
+            .between(moment, kind, from, until, offset, limit)
+    }
+
+    fn by_author(
+        &self,
+        moment: jiff::Timestamp,
+        kind: ContentKind,
+        author: &IdentityName,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        let moment = if self.store.fault == Fault::HiddenByAuthor {
+            jiff::Timestamp::MAX
+        } else {
+            moment
+        };
+        self.current()
+            .by_author(moment, kind, author, offset, limit)
     }
 
     fn get(&self, id: &ContentId) -> Result<Option<IndexedItem>, IndexError> {
@@ -411,6 +472,12 @@ impl IndexRebuild for BrokenRebuild<'_> {
             .map_or(Ok(()), |inner| inner.put_term(term))
     }
 
+    fn put_address(&mut self, address: &Address, target: &Target) -> Result<(), IndexError> {
+        self.inner
+            .as_mut()
+            .map_or(Ok(()), |inner| inner.put_address(address, target))
+    }
+
     fn commit(mut self, build: &IndexBuild) -> Result<(), IndexError> {
         self.committed.set(true);
         *self.store.last.borrow_mut() = Some(build.clone());
@@ -483,6 +550,7 @@ fn sample_build() -> IndexBuild {
         taxonomies: domain::content::Taxonomies::default(),
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
+        permalinks: domain::address::Permalinks::default(),
     }
 }
 
@@ -579,6 +647,10 @@ fn the_suite_catches_every_broken_rule() {
         (Fault::ListTwice, QUERY_RULE),
         (Fault::RangeExclusive, QUERY_RULE),
         (Fault::TiesReversed, QUERY_RULE),
+        (Fault::RangeEndIncluded, "between must list"),
+        (Fault::OtherKindBetween, "between must list"),
+        (Fault::HiddenByAuthor, "by_author must list"),
+        (Fault::AddressGuessed, "by_address must answer"),
     ] {
         // Each store lives for the rest of the test, as the suite holds them by reference.
         let leaked = || -> &'static Broken { Box::leak(Box::new(Broken::new(fault))) };

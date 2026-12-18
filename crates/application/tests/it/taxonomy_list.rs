@@ -31,6 +31,7 @@ fn build() -> IndexBuild {
         taxonomies: sample_taxonomies(),
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
+        permalinks: domain::address::Permalinks::default(),
     }
 }
 
@@ -50,6 +51,7 @@ fn list(store: &FakeIndexStore, moment: Timestamp) -> Result<TermListing, ListEr
             zone: &zone(),
             taxonomies: &sample_taxonomies(),
             types: &ContentTypes::default(),
+            permalinks: &domain::address::Permalinks::default(),
         },
         moment,
     )
@@ -150,6 +152,7 @@ fn an_index_of_other_taxonomies_is_refused() {
                 zone: &zone(),
                 taxonomies: &taxonomies,
                 types: &ContentTypes::default(),
+                permalinks: &domain::address::Permalinks::default(),
             },
             today(),
         )
@@ -174,6 +177,7 @@ fn an_index_of_other_taxonomies_is_refused() {
             zone: &zone(),
             taxonomies: &sample_taxonomies(),
             types: &testkit::content::sample_types(),
+            permalinks: &domain::address::Permalinks::default(),
         },
         today(),
     );
@@ -189,6 +193,7 @@ fn an_index_of_another_commit_or_time_zone_or_none_is_refused() {
             zone: &zone(),
             taxonomies: &sample_taxonomies(),
             types: &ContentTypes::default(),
+            permalinks: &domain::address::Permalinks::default(),
         },
         today(),
     );
@@ -200,6 +205,7 @@ fn an_index_of_another_commit_or_time_zone_or_none_is_refused() {
             zone: &TimeZoneName::utc(),
             taxonomies: &sample_taxonomies(),
             types: &ContentTypes::default(),
+            permalinks: &domain::address::Permalinks::default(),
         },
         today(),
     );
@@ -232,6 +238,7 @@ fn each_term_counts_the_items_of_each_custom_kind_holding_it() {
             zone: &zone(),
             taxonomies: &sample_taxonomies(),
             types: &types,
+            permalinks: &domain::address::Permalinks::default(),
         },
         today(),
     )

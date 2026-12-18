@@ -80,6 +80,13 @@ kinds = ["posts"]
 | `taxonomies` | table | no | — | At most 32 entries, each a [custom taxonomy](#custom-taxonomies) keyed by its slug: 1–32 lowercase letters, digits, and `-`. A slug may not be `categories` or `tags`, which are built in, nor a front-matter field (`title`, `slug`, `status`, `author`, `date`, `updated`, `excerpt`, `featured_image`, `sticky`, `parent`). |
 | `types` | table | no | — | At most 32 entries, each a [custom content type](#custom-content-types) keyed by its slug: 1–32 lowercase ASCII letters, digits, and `-`. A slug may not be `posts`, `pages`, or `taxonomies`, which are folders of `content/` already, nor a taxonomy's slug. |
 | `fields` | table | no | — | The [custom fields](#custom-fields) of each kind: a table keyed by `posts`, `pages`, or a declared type's slug, each holding at most 64 fields keyed by name, 8 of them queryable. |
+| `permalinks.posts` | string | no | `"/{year}/{month}/{day}/{slug}/"` | A [structure](#permalinks) of tokens and words; `{category}` may be used. |
+| `permalinks.category_base` | string | no | `"category"` | A [base](#permalinks): category archives are at `/<base>/<path>/`. |
+| `permalinks.tag_base` | string | no | `"tag"` | A [base](#permalinks): tag archives are at `/<base>/<slug>/`. |
+| `permalinks.author_base` | string | no | `"author"` | A [base](#permalinks): author archives are at `/<base>/<name>/`. |
+| `permalinks.page_base` | string | no | `"page"` | A [base](#permalinks): page 2 of an archive or listing is at `…/<base>/2/`. |
+| `permalinks.date_base` | string | no | `""` | Empty, for date archives at `/2026/12/`, or a [base](#permalinks), for `/<base>/2026/12/`. |
+| `permalinks.per_page` | integer | no | `10` | 1–100. |
 
 No other settings are allowed, at any level.
 
@@ -125,10 +132,40 @@ production = "main"
 # name = "Series"
 # hierarchical = true
 # kinds = ["posts"]
+
 # The site's own content types, each a `[types.<slug>]` table.
 # [types.recipes]
 # name = "Recipes"
 # hierarchical = false
+
+# The custom fields of each kind, each a `[fields.<kind>.<name>]` table.
+# [fields.posts.subtitle]
+# type = "text"
+# max_length = 200
+
+# The addresses of posts, archives, and numbered pages.
+# [permalinks]
+
+# The structure of posts' addresses.
+# posts = "/{year}/{month}/{day}/{slug}/"
+
+# The first segment of category archives.
+# category_base = "category"
+
+# The first segment of tag archives.
+# tag_base = "tag"
+
+# The first segment of author archives.
+# author_base = "author"
+
+# The segment before the number of a numbered page.
+# page_base = "page"
+
+# The first segment of date archives; empty for none.
+# date_base = ""
+
+# The number of items each page of an archive or listing shows, 1–100.
+# per_page = 10
 ```
 
 ## Custom taxonomies
@@ -143,6 +180,7 @@ them (see [Content](content.md#taxonomies)).
 | `name` | string | yes | — | 1–200 characters on one line. |
 | `hierarchical` | boolean | no | `false` | `true` lets its terms have parents, as categories do; `false` keeps them flat, as tags are. |
 | `kinds` | array of strings | yes | — | `posts`, `pages`, or [declared types](#custom-content-types), each once. |
+| `base` | string | no | — | A [base](#permalinks): its term archives are at `/<base>/<path>/`. Its slug when not given. |
 
 ## Custom content types
 
@@ -164,6 +202,8 @@ hierarchical = true
 | ------- | ---- | -------- | ------- | -------------- |
 | `name` | string | yes | — | 1–200 characters on one line. |
 | `hierarchical` | boolean | no | `false` | `true` gives its items parents and paths, as pages have; `false` gives them dates, `sticky`, and the newest-first order of posts. |
+| `base` | string | no | — | A [base](#permalinks): its listing is at `/<base>/`, and a hierarchical type's items at `/<base>/<parent slugs>/<slug>/`. Its slug when not given, which must then be a base too. |
+| `permalink` | string | no | — | A dated type's [structure](#permalinks), without `{category}`. `/<base>/{slug}/` when not given. A hierarchical type has none. |
 
 ## Custom fields
 
@@ -225,6 +265,61 @@ max_count = 100
 A rule the field's type does not have is refused as an unknown setting, and so is a field of a
 kind the site does not have. Changing a declaration changes the site's configuration fingerprint,
 so the index is rebuilt.
+
+## Permalinks
+
+Every post, page, item of a declared type, archive, and listing has one public address,
+computed from the `[permalinks]` table and the `base` and `permalink` of each type and taxonomy.
+A site that sets none gets WordPress's defaults, listed in the [site table](#site-configuration).
+Each of WordPress's common settings has a structure that keeps its addresses:
+
+| WordPress setting | WordPress structure | `permalinks.posts` | A post's address |
+| ----------------- | ------------------- | ------------------ | ---------------- |
+| Day and name (the default) | `/%year%/%monthnum%/%day%/%postname%/` | `"/{year}/{month}/{day}/{slug}/"` | `/2026/12/17/hello-world/` |
+| Month and name | `/%year%/%monthnum%/%postname%/` | `"/{year}/{month}/{slug}/"` | `/2026/12/hello-world/` |
+| Post name | `/%postname%/` | `"/{slug}/"` | `/hello-world/` |
+| Category and name | `/%category%/%postname%/` | `"/{category}/{slug}/"` | `/guides/rust/hello-world/` |
+| Custom, with a word | `/blog/%author%/%postname%/` | `"/blog/{author}/{slug}/"` | `/blog/ana/hello-world/` |
+
+WordPress's *Category base* and *Tag base* are `category_base` and `tag_base`, and *Blog pages
+show at most* is `per_page`. Its *Plain* (`/?p=123`) and *Numeric* (`/archives/123`) settings
+name posts by a database number, which files do not have, so have no structure. A site may also
+set some of each:
+
+```toml
+[permalinks]
+posts = "/{category}/{slug}/"
+category_base = "topics"
+date_base = "archive"
+per_page = 20
+
+[types.recipes]
+name = "Recipes"
+base = "food"
+permalink = "/food/{year}/{slug}/"
+
+[taxonomies.audience]
+name = "Audience"
+kinds = ["posts"]
+base = "for"
+```
+
+A **structure** is 1–255 characters: `/`, then segments each followed by `/`. A segment is a
+token or a word. The tokens are `{year}`, `{month}`, `{day}`, `{slug}`, `{author}`, and, for
+posts only, `{category}`, the full path of the post's first category or of the default
+category. `{slug}` must be the last token, each token appears at most once, `{month}` needs
+`{year}` before it, and `{day}` needs `{month}`. Dates are those of the site's time zone. A page
+is at its parents' slugs and its own: an about page is at `/about/`, and a page below it at
+`/about/team/`. An item of a hierarchical type is too, under its type's base.
+
+A **base**, and a word of a structure, is 1–100 lowercase ASCII letters, digits, and `-`, and
+not four digits, which is the shape of a year. No two bases may be the same: the category,
+tag, author, page, and date bases, and each type's and taxonomy's.
+
+Date archives are at `/2026/`, `/2026/12/`, and `/2026/12/17/`, author archives at
+`/author/<name>/`, and page 2 of any archive or listing at `…/page/2/`. These addresses, and
+the bases, are reserved: `whisper validate` reports an item whose address would be one. Each
+page of an archive or listing shows `per_page` items.
 
 ## Local instance settings
 

@@ -6,6 +6,7 @@
 mod signed;
 mod support;
 
+mod address_report;
 mod authorize;
 mod configuration;
 mod configuration_docs;
@@ -23,6 +24,7 @@ mod index_rebuild;
 mod index_snapshot;
 mod init;
 mod load;
+mod permalink_config;
 mod policy_docs;
 mod policy_load;
 mod policy_signers;
@@ -33,6 +35,8 @@ mod repository_judge;
 mod repository_pull_signed;
 mod repository_read;
 mod repository_verify;
+mod resolve;
+mod resolve_reference;
 mod secrets;
 mod secrets_properties;
 mod secrets_settings;

@@ -9,6 +9,7 @@ mod document;
 mod fields;
 mod init;
 pub(crate) mod load;
+mod permalinks;
 mod ports;
 mod problem;
 mod schema;

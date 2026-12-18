@@ -11,7 +11,7 @@ use application::content::SiteRules;
 use application::repository::{GitError, SiteRepositories, SiteRepository};
 use application::telemetry::Metrics;
 use application::visibility::{ContentListing, ListError, ListedItem, list_content};
-use domain::configuration::{InvalidValue, SiteConfiguration, TimeZoneName};
+use domain::configuration::{BaseAddress, InvalidValue, SiteConfiguration, TimeZoneName};
 use domain::content::{ContentDate, ContentKind, ContentTypes, WrittenDate};
 use jiff::Timestamp;
 
@@ -92,12 +92,18 @@ pub fn run(args: &ContentKindArgs, metrics: &impl Metrics) -> ExitStatus {
                 .transpose()
                 .and_then(|kind| {
                     list_content(store, commit, SiteRules::of(site), moment, kind)
+                        .map(|listing| (listing, site.base_address().clone()))
                         .map_err(Refusal::from)
                 })
         },
-        |listing, zone| human(listing, zone, only),
-        json,
+        |(listing, base), zone| human(listing, base, zone, only),
+        |(listing, base)| json(listing, base),
     )
+}
+
+/// The address of `item` written under `base`, if it has one.
+fn written(item: &ListedItem, base: &BaseAddress) -> Option<String> {
+    item.address.as_ref().map(|address| address.written(base))
 }
 
 /// The kind of `types` whose folder is `text`.
@@ -219,7 +225,12 @@ fn sections(listing: &ContentListing) -> Vec<(&str, bool, &[ListedItem])> {
 }
 
 /// The human listing: every section, or only the one `only` names.
-fn human(listing: &ContentListing, zone: &TimeZoneName, only: Option<&str>) -> String {
+fn human(
+    listing: &ContentListing,
+    base: &BaseAddress,
+    zone: &TimeZoneName,
+    only: Option<&str>,
+) -> String {
     let commit = listing.commit.as_str();
     let date = |item: &ListedItem| {
         item.date
@@ -235,16 +246,23 @@ fn human(listing: &ContentListing, zone: &TimeZoneName, only: Option<&str>) -> S
         .map(|item| date(item).chars().count())
         .max()
         .unwrap_or(1);
+    let path_width = shown
+        .iter()
+        .flat_map(|(_, _, items)| items.iter())
+        .map(|item| item.id.path().as_str().chars().count())
+        .max()
+        .unwrap_or(1);
     let line = |item: &ListedItem, sticky: Option<bool>| {
         let visible = if item.visible { "visible" } else { "hidden" };
         let sticky = sticky.map_or_else(String::new, |sticky| {
             format!("{:<6}  ", if sticky { "sticky" } else { "-" })
         });
         format!(
-            "  {visible:<7}  {:<9}  {:<width$}  {sticky}{}\n",
+            "  {visible:<7}  {:<9}  {:<width$}  {sticky}{:<path_width$}  {}\n",
             item.status.as_str(),
             date(item),
             item.id.path().as_str(),
+            written(item, base).unwrap_or_else(|| "(no address)".to_owned()),
         )
     };
     let mut text = format!(
@@ -269,7 +287,7 @@ fn human(listing: &ContentListing, zone: &TimeZoneName, only: Option<&str>) -> S
 }
 
 /// The JSON listing.
-fn json(listing: &ContentListing) -> serde_json::Value {
+fn json(listing: &ContentListing, base: &BaseAddress) -> serde_json::Value {
     let item = |item: &ListedItem, sticky: bool| {
         let mut value = serde_json::json!({
             "kind": item.id.kind().folder(),
@@ -277,6 +295,7 @@ fn json(listing: &ContentListing) -> serde_json::Value {
             "status": item.status.as_str(),
             "date": item.date.map(|date| date.to_string()),
             "visible": item.visible,
+            "address": written(item, base),
         });
         if let (true, Some(fields)) = (sticky, value.as_object_mut()) {
             fields.insert("sticky".to_owned(), serde_json::Value::Bool(item.sticky));
