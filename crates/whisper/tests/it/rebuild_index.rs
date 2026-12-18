@@ -149,7 +149,11 @@ fn invalid_content_is_reported_as_validate_reports_it_and_refused_with_78() {
     let output = rebuild(&site, &[]);
     assert_status(&output, 78);
     let report = text(&output.stderr);
-    assert!(report.contains("content/posts/broken.md"), "{report}");
+    // The human report names files with the platform's separator.
+    let broken = std::path::Path::new("content")
+        .join("posts")
+        .join("broken.md");
+    assert!(report.contains(&broken.display().to_string()), "{report}");
     assert!(report.contains("error: "), "{report}");
     let output = rebuild(&site, &["--format", "json"]);
     assert_status(&output, 78);
@@ -165,7 +169,9 @@ fn an_invalid_policy_is_refused_with_78() {
     fs::write(site.repository().join("policy/roles.toml"), "not = [toml").unwrap();
     let output = rebuild(&site, &[]);
     assert_status(&output, 78);
-    assert!(text(&output.stderr).contains("policy/roles.toml"));
+    let roles = std::path::Path::new("policy").join("roles.toml");
+    let report = text(&output.stderr);
+    assert!(report.contains(&roles.display().to_string()), "{report}");
 }
 
 #[test]
