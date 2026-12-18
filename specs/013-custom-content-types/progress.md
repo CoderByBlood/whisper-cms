@@ -73,3 +73,4 @@ Branch: `013-custom-content-types`
 - T045's timing test is a separate test function (its own site of 10,000 items: posts, two dated types, one hierarchical) rather than an extension of the 10,000-post test.
 - T046 found `docs/configuration.md` said `queryable` lets `content list` filter, and that `media` takes only paths; both corrected. `content_docs` gained `unknown-reference`.
 - The coverage gate found a region of `FieldText::new` (generic over `impl Into<String>`) missed by its best instantiation: its checks moved to a non-generic `checked`.
+- After the first CI run, whose Windows `tests` step took 1,207 s against 778 s on `main`: the custom-type timing test's items are 1 KiB instead of 10 KiB (SC-002 and SC-003 set no size), which cut it from 63 s to 43 s in debug on macOS; in release the rebuild with fields stayed at 1.08–1.15 times the one without.

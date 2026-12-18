@@ -82,9 +82,9 @@ fn terms(index: usize) -> String {
     )
 }
 
-/// A post of [`SIZE`] bytes: a sixth of them drafts, a sixth scheduled in 2027, and the rest
+/// A post of `size` bytes: a sixth of them drafts, a sixth scheduled in 2027, and the rest
 /// published in 2026; every fiftieth is sticky. With `classified`, it has [`terms`].
-fn post(index: usize, classified: bool) -> Vec<u8> {
+fn post(index: usize, classified: bool, size: usize) -> Vec<u8> {
     let (status, year) = match index % 6 {
         0 => ("draft", 2026),
         1 => ("scheduled", 2027),
@@ -103,10 +103,10 @@ fn post(index: usize, classified: bool) -> Vec<u8> {
         }
     );
     let line = "Some text of the body, which is never parsed as front matter.\n";
-    while text.len() + line.len() <= SIZE {
+    while text.len() + line.len() <= size {
         text.push_str(line);
     }
-    text.push_str(&"x".repeat(SIZE - text.len()));
+    text.push_str(&"x".repeat(size - text.len()));
     text.into_bytes()
 }
 
@@ -117,7 +117,7 @@ fn commit(site: &Site, classified: bool) {
         .map(|index| {
             (
                 format!("content/posts/{}/p{index}.md", index % 100),
-                post(index, classified),
+                post(index, classified, SIZE),
             )
         })
         .collect();
@@ -263,6 +263,11 @@ fn ten_thousand_posts_are_rebuilt_and_looked_up_within_the_bounds() {
 /// debug assertions spends its time differently, so is given more.
 const LONGER_WITH_FIELDS: f64 = if cfg!(debug_assertions) { 2.0 } else { 1.25 };
 
+/// The size of each item of the site of declared types. SC-002 and SC-003 of
+/// specs/013-custom-content-types set no size, and small bodies keep the rebuilds about the front
+/// matter, so the fields are a larger part of the rebuild than with [`SIZE`].
+const TYPED_SIZE: usize = 1024;
+
 /// The declared types: two dated, one hierarchical.
 const TYPES: [(&str, bool); 3] = [("recipes", false), ("events", false), ("docs", true)];
 
@@ -302,7 +307,7 @@ fn kind_of(index: usize) -> Option<(&'static str, bool)> {
     TYPES.get((index % 4).checked_sub(1)?).copied()
 }
 
-/// The file of item `index` and its text of [`SIZE`] bytes: a post as [`post`] writes it, or an
+/// The file of item `index` and its text of [`TYPED_SIZE`] bytes: a post as [`post`] writes it, or an
 /// item of a declared type, a sixth of them drafts and, if dated, a sixth scheduled in 2027; with
 /// `fields`, it gives its 10 fields, whose groups and labels come from `index / 4`, so every type
 /// has each.
@@ -310,7 +315,7 @@ fn typed_item(index: usize, fields: bool) -> (String, Vec<u8>) {
     let Some((slug, hierarchical)) = kind_of(index) else {
         return (
             format!("content/posts/{}/p{index}.md", index % 100),
-            post(index, false),
+            post(index, false, TYPED_SIZE),
         );
     };
     let (status, year) = match index % 6 {
@@ -346,7 +351,7 @@ fn typed_item(index: usize, fields: bool) -> (String, Vec<u8>) {
         );
     }
     text.push_str("+++\n");
-    while text.len() < SIZE {
+    while text.len() < TYPED_SIZE {
         text.push('x');
     }
     let folder = if hierarchical {
