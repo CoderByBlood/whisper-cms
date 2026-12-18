@@ -8,6 +8,7 @@ mod item;
 mod set;
 mod slug;
 mod text;
+mod visibility;
 
 pub use date::{ContentDate, Dates, WrittenDate};
 pub use id::{ContentId, ContentKind, ContentPath};
@@ -16,3 +17,4 @@ pub use item::{ContentItem, ContentStatus, Details, Page, Post};
 pub use set::{Conflict, ContentConflict, ContentSet, MAX_PAGE_LEVELS};
 pub use slug::Slug;
 pub use text::{ContentTitle, Excerpt};
+pub use visibility::{Sticky, VisibleFrom};

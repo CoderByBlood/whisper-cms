@@ -7,38 +7,55 @@ use super::{
     ContentId, ContentKind, ContentPath, ContentTitle, Dates, Excerpt, FeaturedImage, Slug,
 };
 
-/// Whether an item is public. Feature 11 adds scheduled and private items.
+/// Whether an item is public, and from when (specs/011-publishing-states data-model.md).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ContentStatus {
     /// Not public; the default.
     #[default]
     Draft,
-    /// Public.
+    /// Public from its date; a page without a date is always public.
     Published,
+    /// Public from its date, which it must have.
+    Scheduled,
+    /// Never public: only signed-in admins see it.
+    Private,
 }
 
 impl ContentStatus {
+    /// Every status, in the order of its name in messages.
+    pub const ALL: [Self; 4] = [Self::Draft, Self::Published, Self::Scheduled, Self::Private];
+
     /// Reads a status.
     ///
     /// # Errors
     ///
-    /// [`InvalidValue::Status`], saying whether it is a status a later release supports.
+    /// [`InvalidValue::Status`] for anything but the four names.
     pub fn parse(text: &str) -> Result<Self, InvalidValue> {
-        match text {
-            "draft" => Ok(Self::Draft),
-            "published" => Ok(Self::Published),
-            "scheduled" | "private" => Err(InvalidValue::Status { later: true }),
-            _ => Err(InvalidValue::Status { later: false }),
-        }
+        Self::ALL
+            .into_iter()
+            .find(|status| status.as_str() == text)
+            .ok_or(InvalidValue::Status)
     }
 
-    /// The status's name: `draft` or `published`.
+    /// The status's name: `draft`, `published`, `scheduled`, or `private`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Draft => "draft",
             Self::Published => "published",
+            Self::Scheduled => "scheduled",
+            Self::Private => "private",
         }
+    }
+
+    /// Whether an item of `kind` with this status must have a `date`: every scheduled item, and
+    /// published and private posts.
+    #[must_use]
+    pub const fn needs_date(self, kind: ContentKind) -> bool {
+        matches!(
+            (self, kind),
+            (Self::Scheduled, _) | (Self::Published | Self::Private, ContentKind::Post)
+        )
     }
 }
 
@@ -47,7 +64,20 @@ impl From<ContentStatus> for Status {
         match status {
             ContentStatus::Draft => Self::Draft,
             ContentStatus::Published => Self::Published,
+            ContentStatus::Scheduled => Self::Scheduled,
+            ContentStatus::Private => Self::Private,
         }
+    }
+}
+
+/// `Ok(())` unless an item of `kind` with `details` must have a date and has none.
+const fn dated(kind: ContentKind, details: &Details) -> Result<(), InvalidValue> {
+    if details.status.needs_date(kind) && details.dates.date().is_none() {
+        Err(InvalidValue::StatusNeedsDate {
+            status: details.status.as_str(),
+        })
+    } else {
+        Ok(())
     }
 }
 
@@ -84,17 +114,14 @@ impl Post {
     ///
     /// # Errors
     ///
-    /// [`InvalidValue::PublishedWithoutDate`] when it is published and has no date.
+    /// [`InvalidValue::StatusNeedsDate`] when it is published, scheduled, or private and has no
+    /// date.
     pub fn new(path: ContentPath, details: Details, sticky: bool) -> Result<Self, InvalidValue> {
-        if details.status == ContentStatus::Published && details.dates.date().is_none() {
-            Err(InvalidValue::PublishedWithoutDate)
-        } else {
-            Ok(Self {
-                path,
-                details,
-                sticky,
-            })
-        }
+        dated(ContentKind::Post, &details).map(|()| Self {
+            path,
+            details,
+            sticky,
+        })
     }
 
     /// Its path within `content/posts/`.
@@ -127,13 +154,20 @@ pub struct Page {
 impl Page {
     /// A page at `path` under `content/pages/`, below the page at `parent`, if any. Whether the
     /// parent exists is a rule of the whole site ([`super::ContentSet`]).
-    #[must_use]
-    pub const fn new(path: ContentPath, details: Details, parent: Option<ContentPath>) -> Self {
-        Self {
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::StatusNeedsDate`] when it is scheduled and has no date.
+    pub fn new(
+        path: ContentPath,
+        details: Details,
+        parent: Option<ContentPath>,
+    ) -> Result<Self, InvalidValue> {
+        dated(ContentKind::Page, &details).map(|()| Self {
             path,
             details,
             parent,
-        }
+        })
     }
 
     /// Its path within `content/pages/`.

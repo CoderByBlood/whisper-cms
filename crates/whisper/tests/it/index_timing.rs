@@ -1,5 +1,6 @@
-//! Rebuilding and reading the index are quick (SC-001, SC-002), through `whisper rebuild-index`
-//! and the index it builds. The bounds are the spec's in builds without debug assertions and ten
+//! Rebuilding and reading the index are quick (specs/010-content-index SC-001, SC-002), and so is
+//! the first page of the latest posts (specs/011-publishing-states SC-003), through
+//! `whisper rebuild-index` and the index it builds. The bounds are the spec's in builds without debug assertions and ten
 //! times them otherwise.
 
 use crate::site_repository;
@@ -8,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use adapter_index::RedbIndex;
 use application::index::{ContentIndex, IndexStore};
+use application::visibility::Visitors;
 use domain::content::{ContentId, ContentKind, ContentPath, Slug};
 use site_repository::{ONE, Site, assert_status};
 
@@ -23,11 +25,18 @@ const SIZE: usize = 10 * 1024;
 /// How many items are looked up.
 const LOOKUPS: usize = 1_000;
 
-/// A post of [`SIZE`] bytes.
+/// A post of [`SIZE`] bytes: a sixth of them drafts, a sixth scheduled in 2027, and the rest
+/// published in 2026; every fiftieth is sticky.
 fn post(index: usize) -> Vec<u8> {
+    let (status, year) = match index % 6 {
+        0 => ("draft", 2026),
+        1 => ("scheduled", 2027),
+        _ => ("published", 2026),
+    };
+    let sticky = index.is_multiple_of(50);
     let mut text = format!(
-        "+++\ntitle = \"Post {index}\"\nauthor = \"ana\"\nstatus = \"published\"\n\
-         date = 2026-{:02}-{:02}T09:30:00\n+++\n",
+        "+++\ntitle = \"Post {index}\"\nauthor = \"ana\"\nstatus = \"{status}\"\n\
+         date = {year}-{:02}-{:02}T09:30:00\nsticky = {sticky}\n+++\n",
         1 + index % 12,
         1 + index % 28
     );
@@ -83,5 +92,19 @@ fn ten_thousand_posts_are_rebuilt_and_looked_up_within_the_bounds() {
         let elapsed = started.elapsed();
         assert_eq!(found.map(|item| item.item.id()), Some(id));
         assert!(elapsed < bound, "looking up {slug:?} took {elapsed:?}");
+    }
+    // The first page of the latest posts at the end of 2026, past every published post and
+    // before every scheduled one, and a few later pages.
+    let moment = "2026-12-31T00:00:00Z".parse().unwrap();
+    let visitors = Visitors::new(&index, moment);
+    for offset in [0, 20, 100, 1_000] {
+        let started = Instant::now();
+        let page = visitors.latest_posts(offset, 20).unwrap();
+        let elapsed = started.elapsed();
+        assert_eq!(page.len(), 20);
+        assert!(
+            elapsed < bound,
+            "listing 20 latest posts from {offset} took {elapsed:?}"
+        );
     }
 }

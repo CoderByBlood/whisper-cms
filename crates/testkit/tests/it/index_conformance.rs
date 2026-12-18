@@ -9,7 +9,7 @@ use application::index::{
 use domain::configuration::TimeZoneName;
 use domain::content::{ContentId, ContentPath, Slug};
 use testkit::conformance::index_store;
-use testkit::content::{SAMPLE_ZONE, sample_indexed_items};
+use testkit::content::{SAMPLE_ZONE, generated_indexed_items, sample_indexed_items};
 use testkit::fakes::{FakeIndex, FakeIndexStore, FakeRebuild};
 
 #[expect(
@@ -24,6 +24,20 @@ fn zone() -> TimeZoneName {
 fn the_fake_index_store_conforms() {
     index_store::check(FakeIndexStore::default, &sample_indexed_items(), &zone()).unwrap();
 }
+
+proptest::proptest! {
+    #[test]
+    fn the_fake_conforms_for_generated_posts(
+        posts in proptest::collection::vec((0_u8..4, -48_i16..48, proptest::bool::ANY), 0..24),
+    ) {
+        let items = generated_indexed_items(&posts);
+        proptest::prop_assert_eq!(items.len(), posts.len() + PAGES);
+        proptest::prop_assert_eq!(index_store::check(FakeIndexStore::default, &items, &zone()), Ok(()));
+    }
+}
+
+/// The number of pages among the samples, which every generated set holds too.
+const PAGES: usize = 9;
 
 /// Which rule a [`Broken`] store breaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +62,12 @@ enum Fault {
     NoPut,
     /// The last item put is lost.
     LosesLast,
+    /// `visible_posts` lists posts visible at any moment, ignoring the one asked about.
+    IgnoresMoment,
+    /// `visible_posts` mixes sticky posts into `Sticky::Not`.
+    StickyInNot,
+    /// `next_change` counts the moment itself as after it.
+    NextIncludesMoment,
 }
 
 /// A fake store with one fault.
@@ -120,6 +140,33 @@ impl ContentIndex for BrokenIndex<'_> {
             children.reverse();
         }
         Ok(children)
+    }
+    fn visible_posts(
+        &self,
+        moment: jiff::Timestamp,
+        which: domain::content::Sticky,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        let (moment, which) = match (self.store.fault, which) {
+            (Fault::IgnoresMoment, _) => (jiff::Timestamp::MAX, which),
+            (Fault::StickyInNot, domain::content::Sticky::Not) => {
+                (moment, domain::content::Sticky::Any)
+            }
+            _ => (moment, which),
+        };
+        self.current().visible_posts(moment, which, offset, limit)
+    }
+
+    fn next_change(&self, after: jiff::Timestamp) -> Result<Option<jiff::Timestamp>, IndexError> {
+        let after = if self.store.fault == Fault::NextIncludesMoment {
+            after
+                .checked_sub(jiff::SignedDuration::from_nanos(1))
+                .unwrap_or(after)
+        } else {
+            after
+        };
+        self.current().next_change(after)
     }
 }
 
@@ -261,6 +308,18 @@ fn the_suite_catches_every_broken_rule() {
         (
             Fault::NoPut,
             "a built index must answer every query as the contract says",
+        ),
+        (
+            Fault::IgnoresMoment,
+            "visible_posts must list the posts visible at the moment",
+        ),
+        (
+            Fault::StickyInNot,
+            "visible_posts must list the posts visible at the moment",
+        ),
+        (
+            Fault::NextIncludesMoment,
+            "next_change must give the earliest instant after the moment",
         ),
     ] {
         // Each store lives for the rest of the test, as the suite holds them by reference.

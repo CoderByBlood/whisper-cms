@@ -52,11 +52,14 @@ fn post(path: &str, slug: &str, author: &str) -> ContentItem {
 
 #[expect(clippy::unwrap_used, reason = "test helper: a failure fails the test")]
 fn page(path: &str, slug: &str, parent: Option<&str>) -> ContentItem {
-    ContentItem::Page(Page::new(
-        ContentPath::new(path).unwrap(),
-        details(slug, "ana"),
-        parent.map(|p| ContentPath::new(p).unwrap()),
-    ))
+    ContentItem::Page(
+        Page::new(
+            ContentPath::new(path).unwrap(),
+            details(slug, "ana"),
+            parent.map(|p| ContentPath::new(p).unwrap()),
+        )
+        .unwrap(),
+    )
 }
 
 /// A site whose files hold `items`, written by `front_matter`, plus whatever `extra` adds.

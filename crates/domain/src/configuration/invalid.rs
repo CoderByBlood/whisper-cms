@@ -194,15 +194,8 @@ pub enum InvalidValue {
         suggestion: Option<Slug>,
     },
     /// Not a status of content.
-    #[error("{}", if *later {
-        "is not supported yet; use `draft` or `published`"
-    } else {
-        "must be `draft` or `published`"
-    })]
-    Status {
-        /// Whether a later release supports it.
-        later: bool,
-    },
+    #[error("must be `draft`, `published`, `scheduled`, or `private`")]
+    Status,
     /// Not a date in one of the accepted forms.
     #[error(
         "must be a date such as 2026-12-17, or a date and time such as 2026-12-17T09:30:00, \
@@ -227,9 +220,13 @@ pub enum InvalidValue {
     /// A last update without a publication date.
     #[error("needs a `date` as well")]
     UpdatedWithoutDate,
-    /// A published post without a date.
-    #[error("is required when `status` is `published`")]
-    PublishedWithoutDate,
+    /// An item without the date its status needs: a scheduled item, or a published or private
+    /// post.
+    #[error("is required when `status` is `{status}`")]
+    StatusNeedsDate {
+        /// The status's name.
+        status: &'static str,
+    },
     /// Not a media path or an address.
     #[error(
         "must be a path inside the `media/` folder, such as `2026/photo.jpg`, or an `https://` address"

@@ -8,6 +8,7 @@ use application::content::{ContentFile, FrontMatterFormat, write_content_file};
 use application::index::rebuild_index;
 use application::repository::{SiteRepositories, SiteRepository};
 use domain::configuration::{BranchName, RepositorySource, TimeZoneName};
+use domain::content::ContentKind;
 use domain::repository::VerifiedRecord;
 use testkit::content::{SAMPLE_ZONE, sample_indexed_items};
 use testkit::fakes::{FakeCredentials, FakeFrontMatter, FakeIndexStore, FakeRepository};
@@ -126,9 +127,20 @@ fn a_build_records_its_items_by_kind_and_its_duration() {
         .filter(|metric| metric.name == "whisper.index.items")
         .map(|metric| (metric.value, metric.labels.clone()))
         .collect();
+    let samples = sample_indexed_items();
+    let count = |kind| {
+        let found = samples
+            .iter()
+            .filter(|item| item.item.kind() == kind)
+            .count();
+        f64::from(u32::try_from(found).unwrap())
+    };
     assert_eq!(
         items,
-        [(6.0, vec![("kind", "post")]), (5.0, vec![("kind", "page")])]
+        [
+            (count(ContentKind::Post), vec![("kind", "post")]),
+            (count(ContentKind::Page), vec![("kind", "page")])
+        ]
     );
     let durations: Vec<&Vec<(&str, &str)>> = captured
         .metrics
@@ -163,4 +175,55 @@ fn a_rebuild_that_cannot_write_is_failed() {
     assert!(!built);
     assert_eq!(outcome(&captured), Some("failed"));
     assert!(discreet(&captured));
+}
+
+#[test]
+fn a_listing_runs_in_its_span_with_counts_and_no_content() {
+    let commit = domain::repository::CommitId::from_bytes([0xab; 20]);
+    let zone = TimeZoneName::parse(SAMPLE_ZONE).unwrap();
+    let build = application::index::IndexBuild {
+        schema_version: application::index::INDEX_SCHEMA_VERSION,
+        commit: commit.clone(),
+        zone: zone.clone(),
+        posts: 0,
+        pages: 0,
+    };
+    let store = FakeIndexStore::default().with_index(build, &sample_indexed_items());
+    let moment = jiff::Timestamp::from_second(1_797_000_000).unwrap();
+    let (listed, captured) = testkit::telemetry::capture(|_| {
+        application::visibility::list_content(&store, &commit, &zone, moment)
+    });
+    let listed = listed.unwrap();
+    let span = captured
+        .spans
+        .iter()
+        .find(|span| span.name == "whisper.content.list")
+        .unwrap();
+    let field = |name: &str| span.fields.get(name).map(String::as_str);
+    assert_eq!(field("commit"), Some(commit.as_str()));
+    assert_eq!(field("moment"), Some(moment.to_string().as_str()));
+    assert_eq!(
+        field("posts"),
+        Some(listed.posts.len().to_string().as_str())
+    );
+    assert_eq!(
+        field("pages"),
+        Some(listed.pages.len().to_string().as_str())
+    );
+    let texts = format!("{:?}{:?}", captured.spans, captured.events);
+    for secret in ["hello", "Hello", "équipe", "Heading", "2026/", "about"] {
+        assert!(!texts.contains(secret), "{secret} in {texts}");
+    }
+    // A refused listing counts nothing.
+    let other = domain::repository::CommitId::from_bytes([0xcd; 20]);
+    let (refused, captured) = testkit::telemetry::capture(|_| {
+        application::visibility::list_content(&store, &other, &zone, moment)
+    });
+    assert!(refused.is_err());
+    let span = captured
+        .spans
+        .iter()
+        .find(|span| span.name == "whisper.content.list")
+        .unwrap();
+    assert_eq!(span.fields.get("posts"), None);
 }

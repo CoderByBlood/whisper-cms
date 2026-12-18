@@ -89,10 +89,14 @@ fn posts_are_found_by_slug_and_pages_by_slug_under_their_parent() {
 #[test]
 fn posts_come_newest_first_with_ties_by_path_and_undated_last() {
     let index = index();
+    // Every post whatever its status: administration lists drafts, scheduled, and private ones.
     let all = [
+        post("2027/coming"),
+        post("2027/soon"),
         post("2026/hello"),
         post("2026/same-day-a"),
         post("2026/same-day-b"),
+        post("2026/notes"),
         post("draft"),
         post("undated-a"),
         post("undated-z"),
@@ -106,7 +110,7 @@ fn posts_come_newest_first_with_ties_by_path_and_undated_last() {
         index.posts_newest_first(5, 10),
         Ok(all.get(5..).unwrap().to_vec())
     );
-    assert_eq!(index.posts_newest_first(6, 10), Ok(Vec::new()));
+    assert_eq!(index.posts_newest_first(9, 10), Ok(Vec::new()));
     assert_eq!(index.posts_newest_first(u64::MAX, 1), Ok(Vec::new()));
     assert_eq!(index.posts_newest_first(0, 0), Ok(Vec::new()));
 }
@@ -114,7 +118,15 @@ fn posts_come_newest_first_with_ties_by_path_and_undated_last() {
 #[test]
 fn children_come_in_slug_order() {
     let index = index();
-    assert_eq!(index.children(None), Ok(vec![page("about"), page("docs")]));
+    assert_eq!(
+        index.children(None),
+        Ok(vec![
+            page("about"),
+            page("docs"),
+            page("events"),
+            page("news")
+        ])
+    );
     assert_eq!(
         index.children(Some(&path("about"))),
         Ok(vec![page("about/team")])
@@ -155,14 +167,12 @@ fn ancestors_come_nearest_first() {
 fn page_item(at: &str, parent: Option<&str>) -> IndexedItem {
     let about = sample(&page("about"));
     let details = about.item.details().clone();
-    IndexedItem {
-        item: domain::content::ContentItem::Page(domain::content::Page::new(
-            path(at),
-            details,
-            parent.map(path),
-        )),
-        body: String::new(),
-    }
+    IndexedItem::new(
+        domain::content::ContentItem::Page(
+            domain::content::Page::new(path(at), details, parent.map(path)).unwrap(),
+        ),
+        String::new(),
+    )
 }
 
 fn damaged_index(items: &[IndexedItem]) -> FakeIndex {
@@ -221,6 +231,22 @@ impl ContentIndex for PostsForPages {
         parent: Option<&ContentPath>,
     ) -> Result<Vec<ContentId>, application::index::IndexError> {
         self.0.children(parent)
+    }
+    fn visible_posts(
+        &self,
+        moment: jiff::Timestamp,
+        which: domain::content::Sticky,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, application::index::IndexError> {
+        self.0.visible_posts(moment, which, offset, limit)
+    }
+
+    fn next_change(
+        &self,
+        after: jiff::Timestamp,
+    ) -> Result<Option<jiff::Timestamp>, application::index::IndexError> {
+        self.0.next_change(after)
     }
 }
 

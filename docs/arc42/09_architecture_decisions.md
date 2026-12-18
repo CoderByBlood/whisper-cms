@@ -64,6 +64,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-049 | Verify SSH-signed commits by the parent commit's policy, from a pinned trusted commit | Nobody can authorize themselves, and trust never comes from the remote |
 | AD-050 | Content is Markdown with TOML or strict YAML front matter, checked by one schema | Authors use the format they know, and both mean exactly the same |
 | AD-051 | The content index is a `redb` database rebuilt atomically from the checked-out commit | An index is always complete, matches one verified commit, and is never migrated |
+| AD-052 | Visibility is stored as a visible-from moment and compared with a moment the caller supplies | What visitors see depends only on the commit and the moment, and needs no rebuild when time passes |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -906,7 +907,7 @@ A content item is a Markdown file under `content/posts/` or `content/pages/`, wh
 **Consequences:**  
 - `saphyr-parser` brings `arraydeque`, which is unmaintained (TD-22).  
 - `whisper validate` checks content after the configuration and the policy, and reports policy and content problems in one run.  
-- Later features (statuses `scheduled` and `private`, taxonomies, media) extend the schemas; a change of the content model is made by a migration.
+- Later features (taxonomies, media) extend the schemas; a change of the content model is made by a migration. The statuses `scheduled` and `private` arrived with AD-052.
 
 ## 9.52 AD-051 — The Content Index Is a `redb` Database Rebuilt Atomically From the Checked-Out Commit
 **Context:**  
@@ -927,3 +928,21 @@ Posts and pages must be read from a derived store, not from files, so that reque
 - Only one process can open the index at a time; another gets exit status 75 (R-25).  
 - A rebuild reads and writes every item, so its time grows with the site; 10,000 posts of 10 KB are rebuilt well within 60 seconds (SC-001).  
 - Incremental updates of a running index arrive with live content updates (feature 39), and search with its own feature.
+
+## 9.53 AD-052 — Visibility Is Stored as a Visible-From Moment and Compared With a Moment the Caller Supplies
+**Context:**  
+Posts and pages are `draft`, `published`, `scheduled`, or `private`, and a published or scheduled item appears at its date. Every later listing, archive, feed, sitemap, and search result must agree on what visitors see, and delivery must stay deterministic for a given commit and clock value (Principles I, XI). A page is visible only when every page above it is.
+
+**Decision:**  
+`domain` defines `VisibleFrom` (`Always`, `From(instant)`, `Never`): a draft or private item is `Never`; a published or scheduled item is `From` its date; a published page without a date is `Always`; and a page's value is the later of its own and its parent's. `rebuild_index` stores each item's `visible_from` in the index (schema version 2), with tables of sticky and other posts by descending instant and a schedule of instants, so that `visible_posts(moment, …)` and `next_change(after)` are range scans. Whether an item is visible is `visible_from.at(moment)`, where `moment` is always an argument: only the binary reads the clock. `application::visibility::Visitors` answers every visitor query for one index snapshot at one moment, puts sticky posts first in the latest-posts listing only, and answers a hidden item exactly as a missing one. `whisper content list --at MOMENT` shows the result for administration. Specification: `specs/011-publishing-states/`.
+
+**Rationale:**  
+- Storing the moment an item becomes visible, rather than whether it is visible, keeps the index a function of the commit alone: time passing needs no rebuild, and the same commit and moment always give the same answers.  
+- A moment passed in, never read inside, makes every rule testable at the exact instant and the nanosecond before it, and lets a server cache answers until `next_change`.  
+- Folding the parents into each page's value at rebuild makes lookups one comparison, with no walk up the hierarchy per request.  
+- Rejected: storing a visible flag recomputed on a timer (answers would depend on when the timer last ran); filtering by status and date at each query (every engine would repeat the rules, and listings would scan hidden posts); one sticky-first query in the port (a presentation rule in every engine).
+
+**Consequences:**  
+- An index of schema version 1 is reported stale and rebuilt.  
+- Live updates (feature 39) must recompute the `visible_from` of a changed page's descendants (TD-24).  
+- Feeds, sitemaps, archives, and search build on `Visitors` and inherit the rule.

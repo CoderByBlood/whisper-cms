@@ -54,8 +54,9 @@ fn a_verified_site_is_indexed_and_reported() {
     let commit = site.head("main");
     let report = text(&output.stdout);
     let expected = format!(
-        "indexed 2 posts and 1 page from {} (schema 1) in ",
-        short(&commit)
+        "indexed 2 posts and 1 page from {} (schema {}) in ",
+        short(&commit),
+        application::index::INDEX_SCHEMA_VERSION
     );
     assert!(report.starts_with(&expected), "{report}");
     assert!(report.ends_with(" s\n"), "{report}");
@@ -65,7 +66,10 @@ fn a_verified_site_is_indexed_and_reported() {
     let report = json(&output);
     assert_eq!(report["outcome"], "built");
     assert_eq!(report["commit"], commit.as_str());
-    assert_eq!(report["schema_version"], 1);
+    assert_eq!(
+        report["schema_version"],
+        application::index::INDEX_SCHEMA_VERSION
+    );
     assert_eq!(
         (report["posts"].as_u64(), report["pages"].as_u64()),
         (Some(2), Some(1))

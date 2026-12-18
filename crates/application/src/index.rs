@@ -18,4 +18,4 @@ pub use ports::{
     IndexedItem,
 };
 pub use rebuild::{RebuildError, Rebuilt, rebuild_index};
-pub use snapshot::{Children, IndexSnapshot, ancestors, snapshot};
+pub use snapshot::{AtMoment, Children, IndexSnapshot, ancestors, snapshot};

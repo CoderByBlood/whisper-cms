@@ -6,13 +6,18 @@ use std::sync::Arc;
 use application::index::{
     ContentIndex, IndexBuild, IndexError, IndexedItem, decode_build, decode_item,
 };
-use domain::content::{ContentId, ContentKind, ContentPath, Slug};
+use domain::content::{ContentId, ContentKind, ContentPath, Slug, Sticky};
+use jiff::Timestamp;
 use redb::{Database, ReadOnlyTable, ReadTransaction, ReadableTable, TableDefinition, TableError};
 
 use crate::tables::{
-    BUILD, BUILD_KEY, ITEMS, PAGE_SLUGS, POST_SLUGS, POSTS_BY_DATE, children_end, children_start,
-    damaged, item_key, page_slug_key,
+    BUILD, BUILD_KEY, ITEMS, PAGE_SLUGS, PLAIN_POSTS, POST_SLUGS, POSTS_BY_DATE, SCHEDULE,
+    STICKY_POSTS, children_end, children_start, damaged, item_key, page_slug_key, schedule_after,
+    scheduled_instant, visible_at,
 };
+
+/// A table of posts by the instant they become visible, newest first.
+type VisibleTable = TableDefinition<'static, &'static [u8], &'static str>;
 
 /// One entry of a lookup table: its key and the path it names.
 type Entry<'a, K> = (
@@ -96,6 +101,36 @@ impl RedbReader {
         .map(Option::flatten)
     }
 
+    /// The first `count` posts of `table` visible at `moment`, with their keys, newest first.
+    fn visible(
+        &self,
+        table: VisibleTable,
+        moment: Timestamp,
+        count: usize,
+    ) -> Result<Vec<(Vec<u8>, ContentId)>, IndexError> {
+        let start = visible_at(moment);
+        self.table(table).and_then(|posts| {
+            posts
+                .range(start.as_slice()..)
+                .map_err(damaged)
+                .and_then(|entries| {
+                    entries
+                        .take(count)
+                        .map(|entry| {
+                            entry.map_err(damaged).and_then(|(key, path)| {
+                                ContentPath::new(path.value()).map_err(damaged).map(|path| {
+                                    (
+                                        key.value().to_vec(),
+                                        ContentId::new(ContentKind::Post, path),
+                                    )
+                                })
+                            })
+                        })
+                        .collect()
+                })
+        })
+    }
+
     /// The identities of the `kind` items at the paths `entries` gives.
     fn ids<'a, K: redb::Key + 'static>(
         kind: ContentKind,
@@ -175,6 +210,53 @@ impl ContentIndex for RedbReader {
                 .range(start.as_str()..end.as_str())
                 .map_err(damaged)
                 .and_then(|entries| Self::ids(ContentKind::Page, entries))
+        })
+    }
+
+    fn visible_posts(
+        &self,
+        moment: Timestamp,
+        which: Sticky,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        let skip = usize::try_from(offset).unwrap_or(usize::MAX);
+        let take = usize::try_from(limit).unwrap_or(usize::MAX);
+        let tables: &[VisibleTable] = match which {
+            Sticky::Any => &[STICKY_POSTS, PLAIN_POSTS],
+            Sticky::Only => &[STICKY_POSTS],
+            Sticky::Not => &[PLAIN_POSTS],
+        };
+        // Each table is in key order, so the first `skip + take` of the merged listing are among
+        // the first `skip + take` of each table (research R4).
+        tables
+            .iter()
+            .map(|table| self.visible(*table, moment, skip.saturating_add(take)))
+            .collect::<Result<Vec<_>, _>>()
+            .map(|listings| {
+                let mut merged: Vec<_> = listings.into_iter().flatten().collect();
+                merged.sort();
+                merged
+                    .into_iter()
+                    .skip(skip)
+                    .take(take)
+                    .map(|(_, id)| id)
+                    .collect()
+            })
+    }
+
+    fn next_change(&self, after: Timestamp) -> Result<Option<Timestamp>, IndexError> {
+        let start = schedule_after(after);
+        self.table(SCHEDULE).and_then(|schedule| {
+            schedule
+                .range(start.as_slice()..)
+                .map_err(damaged)
+                .and_then(|mut entries| entries.next().transpose().map_err(damaged))
+                .and_then(|first| {
+                    first
+                        .map(|(key, _)| scheduled_instant(key.value()))
+                        .transpose()
+                })
         })
     }
 }

@@ -1,12 +1,14 @@
-//! The conformance suite of the `IndexStore` port (specs/010-content-index/contracts/library-api.md).
+//! The conformance suite of the `IndexStore` port (specs/010-content-index/contracts/library-api.md,
+//! and specs/011-publishing-states/contracts/library-api.md for `visible_posts` and `next_change`).
 
 use application::index::{
     ContentIndex, INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore,
     IndexedItem, snapshot,
 };
 use domain::configuration::TimeZoneName;
-use domain::content::{ContentDate, ContentId, ContentItem, ContentKind, Slug};
+use domain::content::{ContentDate, ContentId, ContentItem, ContentKind, Slug, Sticky};
 use domain::repository::CommitId;
+use jiff::{SignedDuration, Timestamp};
 
 use super::verdict;
 
@@ -102,13 +104,88 @@ fn answers(index: &impl ContentIndex, items: &[IndexedItem]) -> bool {
     every_item && slugs && unknown && all_posts && window && past_end && children
 }
 
+/// The posts of `items` visible at `moment` that `which` takes, newest first: by the instant they
+/// became visible descending, then by identity.
+fn visible_at(items: &[IndexedItem], moment: Timestamp, which: Sticky) -> Vec<ContentId> {
+    let mut posts: Vec<_> = items
+        .iter()
+        .filter_map(|item| match &item.item {
+            ContentItem::Post(post)
+                if item.visible_from.at(moment) && which.takes(post.sticky()) =>
+            {
+                Some((std::cmp::Reverse(item.visible_from), item.item.id()))
+            }
+            _ => None,
+        })
+        .collect();
+    posts.sort();
+    posts.into_iter().map(|(_, id)| id).collect()
+}
+
+/// The moments worth asking about: every instant an item becomes visible, the nanosecond before
+/// it, and the first and last instants there are.
+fn moments(items: &[IndexedItem]) -> Vec<Timestamp> {
+    items
+        .iter()
+        .filter_map(|item| item.visible_from.instant())
+        .flat_map(|instant| {
+            [
+                instant.checked_sub(SignedDuration::from_nanos(1)).ok(),
+                Some(instant),
+            ]
+        })
+        .flatten()
+        .chain([Timestamp::MIN, Timestamp::MAX])
+        .collect()
+}
+
+/// Whether `visible_posts` lists, at every moment worth asking about and for each filter, the
+/// posts visible then, whole and in consecutive windows of two without repeats or gaps.
+fn lists_visible_posts(index: &impl ContentIndex, items: &[IndexedItem]) -> bool {
+    moments(items).into_iter().all(|moment| {
+        [Sticky::Any, Sticky::Only, Sticky::Not]
+            .into_iter()
+            .all(|which| {
+                let expected = visible_at(items, moment, which);
+                let windows: Result<Vec<Vec<ContentId>>, _> = (0..=expected.len())
+                    .step_by(2)
+                    .map(|offset| {
+                        let offset = u64::try_from(offset).unwrap_or(u64::MAX);
+                        index.visible_posts(moment, which, offset, 2)
+                    })
+                    .collect();
+                let paged = windows.map(|windows| windows.concat());
+                index.visible_posts(moment, which, 0, u64::MAX).as_ref() == Ok(&expected)
+                    && paged.as_ref() == Ok(&expected)
+                    && index
+                        .visible_posts(moment, which, 0, 0)
+                        .is_ok_and(|ids| ids.is_empty())
+            })
+    })
+}
+
+/// Whether `next_change` answers, at every moment worth asking about, the earliest instant after
+/// it that any item becomes visible.
+fn finds_next_change(index: &impl ContentIndex, items: &[IndexedItem]) -> bool {
+    moments(items).into_iter().all(|after| {
+        let expected = items
+            .iter()
+            .filter_map(|item| item.visible_from.instant())
+            .filter(|instant| *instant > after)
+            .min();
+        index.next_change(after) == Ok(expected)
+    })
+}
+
 /// Checks through the port only, with stores from `fresh` that each start empty, and `items`, a
 /// valid set of at least three posts and pages whose dates mean instants in `zone`: that a new
 /// store has no index; that a built index answers every query as the contract says and has the
 /// build record it was given; that a reader keeps the index it opened while a later one commits;
 /// that a rebuild dropped before its commit changes nothing; that a second rebuild while one runs
-/// is refused with `InUse`; that a later `put` of the same identity replaces the earlier one; and
-/// that the order of `put`s does not change what the index answers.
+/// is refused with `InUse`; that a later `put` of the same identity replaces the earlier one; that
+/// the order of `put`s does not change what the index answers; and that `visible_posts` and
+/// `next_change` answer, at every instant an item becomes visible and the nanosecond before it,
+/// as a reference computed from every item does.
 ///
 /// # Errors
 ///
@@ -127,6 +204,12 @@ pub fn check<S: IndexStore>(
     let round_trip = opened
         .as_ref()
         .is_ok_and(|index| index.build() == &first && answers(index, items));
+    let visible = opened
+        .as_ref()
+        .is_ok_and(|index| lists_visible_posts(index, items));
+    let next = opened
+        .as_ref()
+        .is_ok_and(|index| finds_next_change(index, items));
     let kept = opened.as_ref().is_ok_and(|reader| {
         replace(&store, &fewer, &second).is_ok()
             && reader.build() == &first
@@ -167,6 +250,14 @@ pub fn check<S: IndexStore>(
             (
                 built && round_trip,
                 "a built index must answer every query as the contract says, with its build record",
+            ),
+            (
+                built && visible,
+                "visible_posts must list the posts visible at the moment, newest first, that the filter takes, in windows without repeats or gaps",
+            ),
+            (
+                built && next,
+                "next_change must give the earliest instant after the moment that an item becomes visible",
             ),
             (
                 kept,

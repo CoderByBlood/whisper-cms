@@ -10,6 +10,7 @@ mod site;
 mod site_repository;
 
 mod cli;
+mod content_list;
 mod content_timing;
 mod diagnostics;
 mod export;

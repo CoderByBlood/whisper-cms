@@ -14,3 +14,4 @@ mod secrets;
 mod sensitive;
 mod signing_key;
 mod verdict;
+mod visibility;

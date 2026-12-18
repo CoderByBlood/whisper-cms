@@ -16,25 +16,26 @@ use application::index::{
 };
 use site_repository::{ONE, Site, assert_status};
 
-/// A post of `index`: published with a date for most, a draft without one for every third.
+/// A post of `index`, of every status in turn: a draft without a date, published, published and
+/// sticky, scheduled, private, and scheduled and sticky, each dated but the draft.
 fn post(index: usize) -> Vec<u8> {
-    let status = if index.is_multiple_of(3) {
-        "status = \"draft\"\n".to_owned()
-    } else {
-        format!(
-            "status = \"published\"\ndate = 2026-{:02}-{:02}\n",
-            1 + index % 12,
-            1 + index % 28
-        )
+    let date = format!("date = 2026-{:02}-{:02}\n", 1 + index % 12, 1 + index % 28);
+    let status = match index % 6 {
+        0 => "status = \"draft\"\n".to_owned(),
+        1 => format!("status = \"published\"\n{date}"),
+        2 => format!("status = \"published\"\nsticky = true\n{date}"),
+        3 => format!("status = \"scheduled\"\n{date}"),
+        4 => format!("status = \"private\"\n{date}"),
+        _ => format!("status = \"scheduled\"\nsticky = true\n{date}"),
     };
     format!("+++\ntitle = \"Post {index}\"\nauthor = \"ana\"\n{status}+++\nBody {index}\n")
         .into_bytes()
 }
 
-/// A page of a three-level tree.
-fn page(title: &str, parent: Option<&str>) -> Vec<u8> {
+/// A page of a three-level tree, with `status` (such as `status: published`).
+fn page(title: &str, parent: Option<&str>, status: &str) -> Vec<u8> {
     let parent = parent.map_or_else(String::new, |parent| format!("parent: {parent}\n"));
-    format!("---\ntitle: {title}\nauthor: ana\n{parent}---\n{title} body\n").into_bytes()
+    format!("---\ntitle: {title}\nauthor: ana\n{parent}{status}\n---\n{title} body\n").into_bytes()
 }
 
 /// The content of a site: posts in two folders, and pages under one another.
@@ -47,16 +48,22 @@ fn content(posts: usize) -> Vec<(String, Vec<u8>)> {
             )
         })
         .collect();
-    files.push(("content/pages/docs.md".to_owned(), page("Docs", None)));
+    files.push((
+        "content/pages/docs.md".to_owned(),
+        page("Docs", None, "status: published\ndate: 2026-02-01"),
+    ));
     files.push((
         "content/pages/docs/guide.md".to_owned(),
-        page("Guide", Some("docs")),
+        page("Guide", Some("docs"), "status: scheduled\ndate: 2027-01-01"),
     ));
     files.push((
         "content/pages/docs/guide/start.md".to_owned(),
-        page("Start", Some("docs/guide")),
+        page("Start", Some("docs/guide"), "status: published"),
     ));
-    files.push(("content/pages/about.md".to_owned(), page("About", None)));
+    files.push((
+        "content/pages/about.md".to_owned(),
+        page("About", None, "status: private"),
+    ));
     files
 }
 

@@ -11,6 +11,7 @@ repository.workspace = true
 [dependencies]
 application = { path = "../application" }
 domain = { path = "../domain" }
+jiff.workspace = true
 redb.workspace = true
 
 [dev-dependencies]

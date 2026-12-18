@@ -22,7 +22,7 @@ every feature starts as a specification, becomes a plan, then tasks, then code.
 | `docs/policy.md` | Identities, roles, the action catalogue, Cedar policies, and the policy files' problem codes. |
 | `docs/content.md` | Posts and pages: folders, both front matter formats, fields, dates, the page hierarchy, limits, and problem codes. |
 | `docs/secrets.md` | The secrets store, where its protection key comes from, the `whisper secret` commands, backup, and exit statuses. |
-| `docs/usage.md` | Using the `whisper` commands, including `whisper pull` and `whisper integrity` for the site repository and `whisper rebuild-index` for the content index. |
+| `docs/usage.md` | Using the `whisper` commands, including `whisper pull` and `whisper integrity` for the site repository and `whisper rebuild-index` and `whisper content list` for the content index. |
 | `docs/observability.md` | Errors, logs, metrics, and exit statuses. |
 | `docs/arc42/` | Architecture documentation (arc42) — the rationale behind the constitution. |
 | `docs/workspace.dsl` | Structurizr C4 model (context, container, component, and deployment views). |

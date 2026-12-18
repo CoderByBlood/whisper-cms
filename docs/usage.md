@@ -159,7 +159,7 @@ interrupted leaves the previous index as it was. It finds the instance as `whisp
 
 ```text
 $ whisper rebuild-index
-indexed 3 posts and 2 pages from 5b6c7d8e9f0a (schema 1) in 0.2 s
+indexed 3 posts and 2 pages from 5b6c7d8e9f0a (schema 2) in 0.2 s
 ```
 
 It refuses, and leaves the index untouched, when:
@@ -172,7 +172,7 @@ It refuses, and leaves the index untouched, when:
 - the configuration, the policy, or the content is invalid, which it reports as `whisper validate`
   does.
 
-`--format json` prints `{"outcome":"built","commit":…,"schema_version":1,"posts":…,"pages":…,"seconds":…}`,
+`--format json` prints `{"outcome":"built","commit":…,"schema_version":2,"posts":…,"pages":…,"seconds":…}`,
 or `{"outcome":"refused"|"failed","reason":…,"message":…}`, with `changes` for uncommitted changes
 and the `whisper validate` fields `format`, `valid`, and `files` for invalid content.
 
@@ -186,3 +186,51 @@ and the `whisper validate` fields `format`, `valid`, and `files` for invalid con
 | 73 | The index folder cannot be created. |
 | 75 | Another WhisperCMS process is using the index; wait for it to finish and run the command again. |
 | 78 | Invalid settings, `site.toml`, policy, or content. |
+
+### `whisper content list [--at MOMENT] [--format human|json]`
+
+Lists every post and page in the index, with its status, its date as written, and whether visitors
+see it at a moment, then the next instant at which that changes (docs/content.md, Statuses and what
+visitors see). Posts come newest first, as administration lists them; pages come depth first, each
+page's children by slug. It finds the instance as `whisper validate` does.
+
+`--at` takes a moment in a form front matter accepts for dates: a day (`2026-12-21`, its first
+instant), a local date-time (`2026-12-21T09:00`) read in the site's time zone, or a date-time with
+an offset (`2026-12-21T09:00:00+01:00`, `…Z`). Without `--at`, the moment is now.
+
+```text
+$ whisper content list --at 2026-12-21T08:00:00Z
+at 2026-12-21T08:00:00+00:00 [Europe/London], commit 5b6c7d8e9f0a
+
+posts
+  hidden   scheduled  2026-12-21T09:00:00  -       2026/launch
+  visible  published  2026-12-17           sticky  2026/hello
+  hidden   private    2026-12-01           -       2026/internal
+  hidden   draft      -                    -       2026/notes
+
+pages
+  visible  published  -                    about
+  hidden   draft      -                    about/team
+
+next change: 2026-12-21T09:00:00+00:00 [Europe/London]
+```
+
+It reads the index only, and refuses when the index was not built from the checked-out commit
+with the site's time zone: run `whisper rebuild-index`, then try again.
+
+`--format json` prints `{"outcome":"listed","commit":…,"moment":…,"posts":[…],"pages":[…],"next_change":…}`,
+each post `{"path","status","date","sticky","visible"}` and each page the same without `sticky`;
+`moment` and `next_change` are UTC instants in RFC 3339, and `next_change` is `null` when nothing
+is waiting. A refusal prints `{"outcome":"refused","reason":…,"message":…}`, where `reason` is
+`no_repository`, `nothing_checked_out`, `no_index`, `stale_index`, `damaged_index`,
+`other_commit`, `other_time_zone`, or `in_use`.
+
+| Status | `whisper content list` |
+| ------ | ---------------------- |
+| 0 | The items were listed. |
+| 1 | A file could not be read. |
+| 2 | Bad options, including a moment that cannot be read. |
+| 65 | Nothing checked out, a damaged repository, or no index, or one that is stale, damaged, or built from another commit or time zone. |
+| 66 | The site directory holds no repository. |
+| 75 | Another WhisperCMS process is using the index. |
+| 78 | Invalid settings or `site.toml`. |

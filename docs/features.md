@@ -185,12 +185,12 @@ index arrive with live content updates (39). *(IV)*
 
 ### 11. Publishing states and scheduling
 
-**Status:** Planned
+**Status:** Implemented — specs/011-publishing-states/
 
 Support draft, published, scheduled (a future publish date, evaluated against the current time in a
-deterministic, testable way), and private (unlisted) states, plus sticky posts. Every later
-listing, archive, feed, sitemap, and search result respects these states. Delivery stays
-deterministic for a given commit and clock value. *(I, XI)*
+deterministic, testable way), and private (visible only to signed-in admins) states, plus sticky
+posts. Every later listing, archive, feed, sitemap, and search result respects these states.
+Delivery stays deterministic for a given commit and clock value. *(I, XI)*
 
 ### 12. Taxonomies
 

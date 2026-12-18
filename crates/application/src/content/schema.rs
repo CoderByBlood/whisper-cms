@@ -28,7 +28,7 @@ const STATUS: Field = Field {
     kind: FieldKind::String,
     required: false,
     default: Some("\"draft\""),
-    summary: "Whether it is public: `draft` or `published`.",
+    summary: "Whether visitors see it: `draft`, `published`, `scheduled`, or `private`.",
 };
 
 const AUTHOR: Field = Field {
@@ -74,7 +74,7 @@ pub const POST_SCHEMA: &[Field] = &[
         kind: FieldKind::DateTime,
         required: false,
         default: None,
-        summary: "When it was published: a date or date-time; required when `status` is `published`.",
+        summary: "When it is published: a date or date-time; required unless `status` is `draft`.",
     },
     UPDATED,
     EXCERPT,
@@ -99,7 +99,7 @@ pub const PAGE_SCHEMA: &[Field] = &[
         kind: FieldKind::DateTime,
         required: false,
         default: None,
-        summary: "When it was published: a date or date-time.",
+        summary: "When it is published: a date or date-time; required when `status` is `scheduled`.",
     },
     UPDATED,
     EXCERPT,
