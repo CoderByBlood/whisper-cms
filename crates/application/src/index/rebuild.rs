@@ -1,0 +1,232 @@
+//! Rebuilding the index from the checked-out commit (specs/010-content-index research R4, R6,
+//! R12).
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use domain::configuration::{SITE_CONFIGURATION_FILE, TimeZoneName};
+use domain::content::{ContentItem, ContentKind};
+use domain::policy::PolicySet;
+use domain::repository::{CommitId, RepositoryPath, UncommittedChange};
+use tracing::Span;
+
+use super::commit_content::CommitContent;
+use super::ports::{
+    INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore, IndexedItem,
+};
+use crate::configuration::Invalid;
+use crate::content::{CONTENT_DIRECTORY, ContentFiles, FrontMatter, check_content, split};
+use crate::policy::POLICY_DIRECTORY;
+use crate::repository::{GitError, READ_LIMIT, SiteRepository};
+use crate::telemetry::catalogue::{INDEX_ITEMS, INDEX_REBUILD_DURATION};
+use crate::telemetry::{Label, Metrics};
+
+/// What a rebuild built, and how long it took.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rebuilt {
+    /// The build record committed.
+    pub build: IndexBuild,
+    /// The time from the first check to the commit.
+    pub elapsed: Duration,
+}
+
+/// Why the index was not rebuilt. The previous index, if any, is unchanged.
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+pub enum RebuildError {
+    /// The site directory holds no repository.
+    #[error("the site directory holds no repository; run `whisper init` or `whisper pull` first")]
+    NoRepository,
+    /// No branch is checked out.
+    #[error("the repository has nothing checked out; run `whisper pull` first")]
+    NothingCheckedOut,
+    /// A working-copy update was interrupted.
+    #[error(
+        "an update of the working copy to {target} was interrupted; run `whisper pull` to finish it"
+    )]
+    UnfinishedUpdate {
+        /// The commit it was writing.
+        target: CommitId,
+    },
+    /// The checked-out commit is not in the history of its branch's verified commit.
+    #[error("the checked-out commit {commit} is not verified; run `whisper pull` to verify it")]
+    Unverified {
+        /// The checked-out commit.
+        commit: CommitId,
+    },
+    /// The working copy has uncommitted changes to the site's settings, policy, or content.
+    #[error("the working copy has uncommitted changes; commit or discard them first")]
+    Uncommitted(Vec<UncommittedChange>),
+    /// The content is not valid.
+    #[error(transparent)]
+    Invalid(Invalid),
+    /// The repository could not be read.
+    #[error(transparent)]
+    Git(GitError),
+    /// The index could not be written.
+    #[error(transparent)]
+    Index(#[from] IndexError),
+}
+
+impl RebuildError {
+    /// A short, stable name for the error: the JSON `error` code of `whisper rebuild-index`.
+    #[must_use]
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::NoRepository => "no_repository",
+            Self::NothingCheckedOut => "nothing_checked_out",
+            Self::UnfinishedUpdate { .. } => "unfinished_update",
+            Self::Unverified { .. } => "unverified",
+            Self::Uncommitted(_) => "uncommitted",
+            Self::Invalid(_) => "invalid",
+            Self::Git(error) => error.kind(),
+            Self::Index(IndexError::InUse) => "in_use",
+            Self::Index(IndexError::Unwritable { .. }) => "unwritable",
+            Self::Index(_) => "io",
+        }
+    }
+}
+
+impl From<GitError> for RebuildError {
+    fn from(error: GitError) -> Self {
+        match error {
+            GitError::NoRepository { .. } => Self::NoRepository,
+            other => Self::Git(other),
+        }
+    }
+}
+
+/// The span of one rebuild. Its fields never hold paths, titles, slugs, bodies, or commits.
+fn rebuild_span() -> Span {
+    tracing::info_span!("whisper.index.rebuild", outcome = tracing::field::Empty)
+}
+
+/// What a rebuild's result is called in its span: `built`, `refused` when a precondition or the
+/// content stopped it, or `failed`.
+fn outcome(result: Result<(), &RebuildError>) -> &'static str {
+    match result {
+        Ok(()) => "built",
+        Err(RebuildError::Git(_) | RebuildError::Index(_)) => "failed",
+        Err(_) => "refused",
+    }
+}
+
+/// Rebuilds the index of `store` from the commit `repository` has checked out, read from its Git
+/// tree, after checking in order that something is checked out, that no working-copy update is
+/// unfinished, that the commit is verified, and that the working copy has no uncommitted change
+/// to `site.toml`, `policy/`, or `content/`. The content is then checked as `whisper validate`
+/// checks it, with dates without an offset in `zone` and authors checked when `policy` is given;
+/// only valid content is written, every item with its body, in identity order, and committed
+/// whole. Opens span `whisper.index.rebuild`, and records `whisper.index.items` by kind and
+/// `whisper.index.rebuild.duration` for each build.
+///
+/// # Errors
+///
+/// A [`RebuildError`]; whatever it is, the previous index is unchanged.
+pub fn rebuild_index(
+    repository: &impl SiteRepository,
+    front_matter: &impl FrontMatter,
+    store: &impl IndexStore,
+    metrics: &impl Metrics,
+    zone: &TimeZoneName,
+    policy: Option<&PolicySet>,
+) -> Result<Rebuilt, RebuildError> {
+    let started = Instant::now();
+    let span = rebuild_span();
+    let result = span.in_scope(|| {
+        let commit = ready(repository)?;
+        let files = CommitContent::new(repository, commit.clone());
+        let checked = check_content(&files, front_matter, metrics, Path::new(""), zone, policy);
+        if let Some(invalid) = checked.invalid {
+            return Err(RebuildError::Invalid(invalid));
+        }
+        let mut items: Vec<ContentItem> = checked
+            .set
+            .posts()
+            .cloned()
+            .map(ContentItem::Post)
+            .chain(checked.set.pages().cloned().map(ContentItem::Page))
+            .collect();
+        items.sort_by_key(ContentItem::id);
+        let mut rebuild = store.rebuild()?;
+        for item in items.iter().cloned() {
+            let body = body(&files, &item)?;
+            rebuild.put(&IndexedItem { item, body })?;
+        }
+        let count = |kind| {
+            let found = items.iter().filter(|item| item.kind() == kind).count();
+            u64::try_from(found).unwrap_or(u64::MAX)
+        };
+        let build = IndexBuild {
+            schema_version: INDEX_SCHEMA_VERSION,
+            commit,
+            zone: zone.clone(),
+            posts: count(ContentKind::Post),
+            pages: count(ContentKind::Page),
+        };
+        rebuild.commit(&build)?;
+        Ok(build)
+    });
+    span.record("outcome", outcome(result.as_ref().map(drop)));
+    result.map(|build| {
+        let elapsed = started.elapsed();
+        record(metrics, &build, elapsed);
+        Rebuilt { build, elapsed }
+    })
+}
+
+/// The checked-out commit, once every precondition holds (research R4).
+fn ready(repository: &impl SiteRepository) -> Result<CommitId, RebuildError> {
+    let held = repository
+        .checked_out()?
+        .ok_or(RebuildError::NothingCheckedOut)?;
+    if let Some(target) = repository.unfinished_update()? {
+        return Err(RebuildError::UnfinishedUpdate { target });
+    }
+    let verified = repository.verified()?;
+    let trusted = match verified.get(&held.branch) {
+        Some(recorded) => repository.contains(recorded, &held.commit)?,
+        None => false,
+    };
+    if !trusted {
+        return Err(RebuildError::Unverified {
+            commit: held.commit,
+        });
+    }
+    let watched: Vec<RepositoryPath> =
+        [SITE_CONFIGURATION_FILE, POLICY_DIRECTORY, CONTENT_DIRECTORY]
+            .into_iter()
+            .filter_map(|name| RepositoryPath::new(name).ok())
+            .collect();
+    let changes = repository.uncommitted(&watched)?;
+    if changes.is_empty() {
+        Ok(held.commit)
+    } else {
+        Err(RebuildError::Uncommitted(changes))
+    }
+}
+
+/// The body of `item`, read again from the commit (research R6).
+fn body(files: &impl ContentFiles, item: &ContentItem) -> Result<String, RebuildError> {
+    let id = item.id();
+    let file = Path::new(CONTENT_DIRECTORY)
+        .join(id.kind().folder())
+        .join(format!("{}.md", id.path().as_str()));
+    let bytes = files
+        .read(&file, READ_LIMIT)
+        .map_err(|error| GitError::Damaged {
+            reason: format!("{}: {error:?}", file.display()),
+        })?;
+    // The check has split these very bytes already: a commit's files cannot change.
+    Ok(split(&bytes).map_or_default(|parts| parts.body.to_owned()))
+}
+
+/// Records the items written and the time taken.
+fn record(metrics: &impl Metrics, build: &IndexBuild, elapsed: Duration) {
+    for (kind, count) in [
+        (ContentKind::Post, build.posts),
+        (ContentKind::Page, build.pages),
+    ] {
+        metrics.add(&INDEX_ITEMS, count, &[Label::new("kind", kind.name())]);
+    }
+    metrics.record(&INDEX_REBUILD_DURATION, elapsed.as_secs_f64(), &[]);
+}

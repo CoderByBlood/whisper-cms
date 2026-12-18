@@ -4,3 +4,8 @@ validate-diagrams = "make validate-diagrams"
 clean-diagrams = "make clean-diagrams"
 # The single local command that runs every guardrail (docs/engineering-standards.md).
 xtask = "run --quiet --package xtask --"
+
+# The LLVM linker that ships with Rust links much faster than Microsoft's `link.exe`, which matters
+# most for the many test binaries on Windows.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"

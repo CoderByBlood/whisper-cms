@@ -47,9 +47,10 @@ changes meaning once released; a new kind of failure uses an existing status or 
 | 1 | Failure: an internal or otherwise unclassified error. |
 | 2 | Usage error: invalid options, arguments, or settings values. |
 | 65 | Invalid input data (`EX_DATAERR`), such as a pull that refuses a rewritten branch or an unsound repository. |
-| 66 | An input does not exist (`EX_NOINPUT`): `whisper integrity` finds no site repository. |
+| 66 | An input does not exist (`EX_NOINPUT`): `whisper integrity` or `whisper rebuild-index` finds no site repository. |
 | 69 | An external resource is unavailable (`EX_UNAVAILABLE`). |
-| 73 | A file or directory could not be created (`EX_CANTCREAT`), as when `whisper init` meets a non-empty directory or an existing settings file. |
+| 73 | A file or directory could not be created (`EX_CANTCREAT`), as when `whisper init` meets a non-empty directory or an existing settings file, or the content index's folder cannot be created. |
+| 75 | Try again later (`EX_TEMPFAIL`): another WhisperCMS process has the content index open. |
 | 77 | Permission denied (`EX_NOPERM`): the protection key does not open the secrets store, or a Git remote refuses the credentials. |
 | 78 | Invalid configuration (`EX_CONFIG`). |
 
@@ -127,7 +128,7 @@ for durations and sizes), or a `Gauge` (a current value).
 
 | Metric | Kind | Unit | Labels | Meaning |
 | ------ | ---- | ---- | ------ | ------- |
-| `whisper.command.duration` | histogram | `s` | `command`, `outcome` | Wall time of one `whisper` command; `outcome` is `success` or the failure kind (`usage`, `invalid_input`, `no_input`, `invalid_configuration`, `cannot_create`, `no_permission`, `unavailable`, `failure`). |
+| `whisper.command.duration` | histogram | `s` | `command`, `outcome` | Wall time of one `whisper` command; `outcome` is `success` or the failure kind (`usage`, `invalid_input`, `no_input`, `invalid_configuration`, `cannot_create`, `no_permission`, `temporary_failure`, `unavailable`, `failure`). |
 | `whisper.configuration.load.duration` | histogram | `s` | `outcome` | Time to read and validate configuration once; `outcome` is `valid` or `invalid`. Recorded inside span `whisper.configuration.load`, whose `layer` is `instance` or `site`. |
 | `whisper.policy.load.duration` | histogram | `s` | `outcome` | Time to load, validate, and compile the policy set once; `outcome` is `valid` or `invalid`. Recorded inside span `whisper.policy.load`. |
 | `whisper.policy.decisions` | counter | `1` | `outcome`, `reason` | Authorization decisions; `outcome` is `allow` or `deny`, and `reason` is `granted`, `not-granted`, `forbidden-by-policy`, `forbidden`, `disabled`, `unknown-identity`, or `wrong-resource`. Each decision also emits a `debug` event, `policy decision`, with the identity, action, outcome, reason, deciding rule, and policy fingerprint; never a display name. |
@@ -136,11 +137,13 @@ for durations and sizes), or a `Gauge` (a current value).
 | `whisper.git.duration` | histogram | `s` | `operation` | Time to clone, pull, or verify the site repository, or to verify the signers of new commits (`signers`). |
 | `whisper.git.commits` | counter | `1` | `outcome`, `reason` | Commits whose signer was verified; `outcome` is `accepted` or `refused`, and `reason` is `none` or why it was refused, as `whisper pull --format json` names it (docs/usage.md). Each refusal also emits a `warn` event, `commit refused`, with the commit, identity, key fingerprint, reason, and path; never a signature, a key's comment, or a display name. |
 | `whisper.content.items` | counter | `1` | `kind`, `outcome` | Content items checked by `whisper validate`; `kind` is `post` or `page`, and `outcome` is `valid` or `invalid`. Recorded inside span `whisper.content.check`, whose `outcome` field is `valid` or `invalid`. Paths, titles, slugs, and authors are never labels. |
+| `whisper.index.items` | counter | `1` | `kind` | Items written to the content index by a rebuild; `kind` is `post` or `page`. Paths, titles, slugs, bodies, and commits are never labels or span fields. |
+| `whisper.index.rebuild.duration` | histogram | `s` | none | Time to rebuild the content index with `whisper rebuild-index`, recorded for each build. Recorded inside span `whisper.index.rebuild`, whose `outcome` field is `built`, `refused`, or `failed`. |
 
 ## Instrumenting a use case
 
-The sample below is the test `crates/testkit/tests/telemetry.rs`; run it with
-`cargo test -p testkit --test telemetry`.
+The sample below is the test `crates/testkit/tests/it/telemetry.rs`; run it with
+`cargo test -p testkit --test it telemetry::`.
 
 ```rust
 fn publish(page: &str, metrics: &impl Metrics) -> usize {

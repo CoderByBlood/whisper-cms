@@ -252,17 +252,24 @@ fn report_json(outcome: &Outcome) -> serde_json::Value {
             "valid": false,
             "fingerprint": null,
             "policy_fingerprint": null,
-            "files": invalid
-                .files
-                .iter()
-                .map(|(file, problems)| serde_json::json!({
-                    "path": file.display().to_string(),
-                    "problems": problems.iter().map(problem_json).collect::<Vec<_>>(),
-                    "omitted": problems.omitted(),
-                }))
-                .collect::<Vec<_>>(),
+            "files": files_json(invalid),
         }),
     }
+}
+
+/// Each file of `invalid` with its problems, as the JSON report gives them.
+pub fn files_json(invalid: &Invalid) -> serde_json::Value {
+    invalid
+        .files
+        .iter()
+        .map(|(file, problems)| {
+            serde_json::json!({
+                "path": file.display().to_string(),
+                "problems": problems.iter().map(problem_json).collect::<Vec<_>>(),
+                "omitted": problems.omitted(),
+            })
+        })
+        .collect()
 }
 
 fn problem_json(problem: &Problem) -> serde_json::Value {

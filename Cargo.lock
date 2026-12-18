@@ -31,6 +31,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "adapter-index"
+version = "0.1.0"
+dependencies = [
+ "application",
+ "domain",
+ "proptest",
+ "redb",
+ "tempfile",
+ "testkit",
+]
+
+[[package]]
 name = "adapter-policy"
 version = "0.1.0"
 dependencies = [
@@ -3838,6 +3850,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "redb"
+version = "5.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef6032b210f6fbd634cb44e40f960d25b7b48f93f7e6a7d4b4e30692f5c7717c"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5304,6 +5325,7 @@ version = "0.1.0"
 dependencies = [
  "adapter-config",
  "adapter-git",
+ "adapter-index",
  "adapter-policy",
  "adapter-secrets",
  "adapter-signing",

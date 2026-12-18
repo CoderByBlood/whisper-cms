@@ -32,3 +32,7 @@ pub const SITE_CONFIGURATION_FILE: &str = "site.toml";
 
 /// The name of the instance's working copy of the site repository, inside the site directory.
 pub const REPOSITORY_DIRECTORY: &str = "repository";
+
+/// The folder of the derived content index, in the site directory beside the repository
+/// (specs/010-content-index FR-004).
+pub const INDEX_DIRECTORY: &str = "index";

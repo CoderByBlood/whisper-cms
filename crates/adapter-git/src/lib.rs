@@ -22,8 +22,8 @@ use application::repository::{
 };
 use domain::configuration::{BranchName, Environments, RepositorySource};
 use domain::repository::{
-    CheckedOut, CommitId, IntegrityReport, RepositoryPath, TreeEntry, VerifiedRecord,
-    WorkingCopyUpdate,
+    CheckedOut, CommitId, IntegrityReport, RepositoryPath, TreeEntry, UncommittedChange,
+    VerifiedRecord, WorkingCopyUpdate,
 };
 
 /// Creates, opens, and clones site repositories with `gix`.
@@ -254,6 +254,14 @@ impl SiteRepository for GixRepository {
 
     fn update_working_copy(&self) -> Result<WorkingCopyUpdate, GitError> {
         working_copy::update(self)
+    }
+
+    fn uncommitted(&self, under: &[RepositoryPath]) -> Result<Vec<UncommittedChange>, GitError> {
+        working_copy::uncommitted(self, under)
+    }
+
+    fn unfinished_update(&self) -> Result<Option<CommitId>, GitError> {
+        Ok(working_copy::unfinished(self))
     }
 
     fn verify(

@@ -29,6 +29,9 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Derived Store** | A data store fully rebuildable from Git; a disposable cache that is never backed up. |
 | **Authoritative Store** | A data store holding data that cannot be rebuilt from Git; backed up, with tested restores. |
 | **Content Index** | The derived store a runtime builds from the Git repository for queries and search. A `rebuild-index` command recreates it at any time. |
+| **Indexed Item** | A post or page in the content index, with its body, as checked from the commit the index was built from. |
+| **Index Schema Version** | The version of the content index's layout, recorded in each index; an index of another version must be rebuilt, never migrated. |
+| **Index Snapshot** | The answers of every query of a content index, used to decide that two indexes are equivalent. |
 | **Operational Store** | The authoritative store, held by each server, for change proposals, decisions, the audit log, visitor personal data, and operational settings. |
 | **Extension Data Store** | The authoritative store for host-provided per-extension data. Extensions write to it only through change proposals decided by policy. |
 | **Visitor Personal Data** | Names, email addresses, and IP addresses of site visitors. Held only in the operational store and never committed to Git. |

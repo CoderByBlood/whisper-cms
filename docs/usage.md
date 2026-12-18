@@ -142,3 +142,47 @@ followed by `N problems: the repository is not sound`. `--format json` prints
 | 73 | The site directory's `repository` exists and is not an empty directory or a repository. | — |
 | 77 | The remote refused the credentials. | — |
 | 78 | Invalid settings or `site.toml`, no `trusted_commit`, no `repository` to clone from, an SSH address, or an unusable `repository_certificate`. | Invalid settings or `site.toml`. |
+
+## The content index
+
+WhisperCMS reads posts and pages from an index in `<site directory>/index/`, built from the
+checked-out commit of the site repository. The index is derived: it holds nothing that is not in
+the repository, so it can be deleted and rebuilt at any time, and a new version of WhisperCMS whose
+index differs asks for a rebuild instead of converting the old one.
+
+### `whisper rebuild-index [--format human|json]`
+
+Builds the index from the checked-out commit, after the same checks as `whisper validate`, and
+replaces the previous index only when the new one is complete: a rebuild that fails or is
+interrupted leaves the previous index as it was. It finds the instance as `whisper validate` does
+(`--settings`, `--site-dir`, `--repository`, and their variables).
+
+```text
+$ whisper rebuild-index
+indexed 3 posts and 2 pages from 5b6c7d8e9f0a (schema 1) in 0.2 s
+```
+
+It refuses, and leaves the index untouched, when:
+
+- the site directory holds no repository (run `whisper init` or `whisper pull` first);
+- nothing is checked out, or a working-copy update was interrupted (run `whisper pull` again);
+- the checked-out commit is not one `whisper pull` verified;
+- the working copy has uncommitted changes under `content/`, `policy/`, or in `site.toml`, which it
+  lists, one per line, as `added`, `changed`, or `deleted`: commit or discard them first;
+- the configuration, the policy, or the content is invalid, which it reports as `whisper validate`
+  does.
+
+`--format json` prints `{"outcome":"built","commit":…,"schema_version":1,"posts":…,"pages":…,"seconds":…}`,
+or `{"outcome":"refused"|"failed","reason":…,"message":…}`, with `changes` for uncommitted changes
+and the `whisper validate` fields `format`, `valid`, and `files` for invalid content.
+
+| Status | `whisper rebuild-index` |
+| ------ | ----------------------- |
+| 0 | The index was rebuilt. |
+| 1 | The index could not be read or written. |
+| 2 | Bad options. |
+| 65 | Nothing checked out, an unfinished update, an unverified commit, uncommitted changes, or a damaged repository. |
+| 66 | The site directory holds no repository. |
+| 73 | The index folder cannot be created. |
+| 75 | Another WhisperCMS process is using the index; wait for it to finish and run the command again. |
+| 78 | Invalid settings, `site.toml`, policy, or content. |

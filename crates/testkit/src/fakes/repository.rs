@@ -17,7 +17,7 @@ use domain::configuration::{BranchName, Environments, RepositorySource};
 use domain::policy::SigningKey;
 use domain::repository::{
     CheckedOut, CommitId, EntryKind, EnvironmentHead, IntegrityProblem, IntegrityReport,
-    ObjectKind, RepositoryPath, TreeEntry, VerifiedRecord, WorkingCopyUpdate,
+    ObjectKind, RepositoryPath, TreeEntry, UncommittedChange, VerifiedRecord, WorkingCopyUpdate,
 };
 use domain::secrets::SecretValue;
 
@@ -562,6 +562,13 @@ impl FakeRepository {
             local.interrupt = true;
         }
     }
+    /// Leaves nothing checked out, as when `HEAD` names a branch the clone does not have.
+    pub fn detach(&self) {
+        let mut world = self.shared.lock();
+        if let Ok(local) = world.local(&self.path) {
+            local.head = None;
+        }
+    }
 }
 
 /// What `path` is in `files`.
@@ -618,6 +625,51 @@ fn working_copy_problems(world: &World, local: &Local) -> Vec<IntegrityProblem> 
                 .map(|target| IntegrityProblem::UnfinishedUpdate { target }),
         )
         .collect()
+}
+
+/// Whether the working-copy file `name` is under one of `under` and no part of its path starts
+/// with `.`.
+fn watched(name: &str, under: &[RepositoryPath]) -> bool {
+    let under_one = under.iter().any(|path| {
+        let path = path.as_str();
+        path.is_empty()
+            || name == path
+            || name
+                .strip_prefix(path)
+                .is_some_and(|rest| rest.starts_with('/'))
+    });
+    under_one && !name.split('/').any(|part| part.starts_with('.'))
+}
+
+/// The uncommitted changes of `local` under `under`.
+fn uncommitted_changes(
+    world: &World,
+    local: &Local,
+    under: &[RepositoryPath],
+) -> Vec<UncommittedChange> {
+    let held = local
+        .index
+        .as_ref()
+        .map_or_default(|commit| world.working(commit));
+    let tracked = held.iter().filter_map(|(name, bytes)| {
+        let path = name.clone();
+        match local.working.get(name) {
+            None => Some(UncommittedChange::Missing { path }),
+            Some(found) if found != bytes => Some(UncommittedChange::Changed { path }),
+            Some(_) => None,
+        }
+    });
+    let added = local
+        .working
+        .keys()
+        .filter(|name| !held.contains_key(*name))
+        .map(|name| UncommittedChange::Added { path: name.clone() });
+    let mut changes: Vec<UncommittedChange> = tracked
+        .chain(added)
+        .filter(|change| watched(change.path(), under))
+        .collect();
+    changes.sort();
+    changes
 }
 
 impl SiteRepository for FakeRepository {
@@ -881,6 +933,28 @@ impl SiteRepository for FakeRepository {
                 problems,
             })
         })
+    }
+
+    fn uncommitted(&self, under: &[RepositoryPath]) -> Result<Vec<UncommittedChange>, GitError> {
+        self.shared.enter("uncommitted").and_then(|world| {
+            let local = world
+                .locals
+                .get(&self.path)
+                .ok_or_else(|| GitError::NoRepository {
+                    path: self.path.clone(),
+                })?;
+            Ok(uncommitted_changes(&world, local, under))
+        })
+    }
+
+    fn unfinished_update(&self) -> Result<Option<CommitId>, GitError> {
+        self.shared
+            .enter("unfinished_update")
+            .and_then(|mut world| {
+                world
+                    .local(&self.path)
+                    .map(|local| local.unfinished.clone())
+            })
     }
 
     fn list(

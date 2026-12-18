@@ -1,0 +1,37 @@
+//! The integration tests of `application`, built as one test binary so that it is compiled
+//! and linked once (each `tests/*.rs` file would otherwise be its own binary).
+
+// Shared by the test modules below.
+#[path = "support/signed.rs"]
+mod signed;
+mod support;
+
+mod authorize;
+mod configuration;
+mod configuration_docs;
+mod content_check;
+mod content_docs;
+mod content_split;
+mod content_validate;
+mod index_codec;
+mod index_commit_content;
+mod index_queries;
+mod index_rebuild;
+mod index_snapshot;
+mod init;
+mod load;
+mod policy_docs;
+mod policy_load;
+mod policy_signers;
+mod policy_validate;
+mod repository;
+mod repository_decide;
+mod repository_judge;
+mod repository_pull_signed;
+mod repository_read;
+mod repository_verify;
+mod secrets;
+mod secrets_properties;
+mod secrets_settings;
+mod telemetry;
+mod validate;

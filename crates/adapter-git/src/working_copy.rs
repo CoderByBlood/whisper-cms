@@ -13,7 +13,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use application::repository::GitError;
-use domain::repository::{CommitId, IntegrityProblem, WorkingCopyUpdate};
+use domain::repository::{
+    CommitId, IntegrityProblem, RepositoryPath, UncommittedChange, WorkingCopyUpdate,
+};
 use gix::bstr::{BString, ByteSlice};
 use gix::index::entry::Mode;
 
@@ -84,6 +86,80 @@ fn differences(clone: &GixRepository, tracked: &Entries) -> (Vec<String>, Vec<St
 /// The id of a blob holding `bytes`.
 fn blob_id(bytes: &[u8]) -> Option<gix::ObjectId> {
     gix::objs::compute_hash(gix::hash::Kind::Sha1, gix::objs::Kind::Blob, bytes).ok()
+}
+
+/// Whether the repository path `name` is under one of `under` and no part of it starts with `.`.
+fn watched(name: &str, under: &[RepositoryPath]) -> bool {
+    let under_one = under.iter().any(|path| {
+        let path = path.as_str();
+        path.is_empty()
+            || name == path
+            || name
+                .strip_prefix(path)
+                .is_some_and(|rest| rest.starts_with('/'))
+    });
+    under_one && !name.split('/').any(|part| part.starts_with('.'))
+}
+
+/// The files on disk at or below the repository path `name`, as repository paths. Links count as
+/// files and are never followed; a path whose kind cannot be read counts as absent, and a folder
+/// that cannot be listed is an error.
+fn on_disk_below(clone: &GixRepository, name: &str) -> Result<Vec<String>, GitError> {
+    let disk = on_disk(clone, &BString::from(name));
+    match fs::symlink_metadata(&disk) {
+        Ok(metadata) if metadata.is_dir() => {
+            fs::read_dir(&disk)
+                .map_err(io_error(&disk))
+                .and_then(|listed| {
+                    // `name` is a repository path, never empty, so each child is below it.
+                    listed
+                        .flatten()
+                        .map(|entry| {
+                            let child = format!("{name}/{}", entry.file_name().to_string_lossy());
+                            on_disk_below(clone, &child)
+                        })
+                        .collect::<Result<Vec<_>, _>>()
+                        .map(|below| below.into_iter().flatten().collect())
+                })
+        }
+        Ok(_) => Ok(vec![name.to_owned()]),
+        Err(_) => Ok(Vec::new()),
+    }
+}
+
+/// The uncommitted changes under `under` (specs/010-content-index research R5).
+pub fn uncommitted(
+    clone: &GixRepository,
+    under: &[RepositoryPath],
+) -> Result<Vec<UncommittedChange>, GitError> {
+    let index = clone.repository.index_or_empty().map_err(damaged)?;
+    let tracked = entries(&index);
+    let (changed, missing) = differences(clone, &tracked);
+    under
+        .iter()
+        .map(|path| on_disk_below(clone, path.as_str()))
+        .collect::<Result<Vec<_>, _>>()
+        .map(|found| {
+            let added = found
+                .into_iter()
+                .flatten()
+                .filter(|name| !tracked.contains_key(&BString::from(name.as_str())))
+                .map(|path| UncommittedChange::Added { path });
+            let mut all: Vec<UncommittedChange> = changed
+                .into_iter()
+                .map(|path| UncommittedChange::Changed { path })
+                .chain(
+                    missing
+                        .into_iter()
+                        .map(|path| UncommittedChange::Missing { path }),
+                )
+                .chain(added)
+                .filter(|change| watched(change.path(), under))
+                .collect();
+            all.sort();
+            all.dedup();
+            all
+        })
 }
 
 /// The working copy's problems: changed and missing tracked files, and an interrupted update

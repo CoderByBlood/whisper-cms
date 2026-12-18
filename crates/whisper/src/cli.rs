@@ -63,6 +63,10 @@ pub enum Command {
     /// Creates a new site: its directory, an empty Git repository, a starter site configuration,
     /// the default roles with one administrator, and the local instance settings.
     Init(InitArgs),
+    /// Rebuilds the site's content index from the checked-out commit, once it is verified, has
+    /// no uncommitted changes, and its content is valid. The previous index stays until the new
+    /// one is complete.
+    RebuildIndex(RebuildIndexArgs),
     /// Exercises diagnostics, metrics, and error reporting; for testing.
     #[command(hide = true)]
     SelfTest(SelfTestArgs),
@@ -82,6 +86,7 @@ impl Command {
             Self::Pull(_) => "pull",
             Self::Integrity(_) => "integrity",
             Self::Init(_) => "init",
+            Self::RebuildIndex(_) => "rebuild-index",
             Self::SelfTest(_) => "self-test",
         }
     }
@@ -228,6 +233,18 @@ pub struct InstanceArgs {
     /// or a remote address [env: `WHISPER_REPOSITORY`].
     #[arg(long, value_name = "SOURCE")]
     pub repository: Option<String>,
+}
+
+/// Options of `rebuild-index`.
+#[derive(Args)]
+pub struct RebuildIndexArgs {
+    /// Which site's index to rebuild.
+    #[command(flatten)]
+    pub instance: InstanceArgs,
+
+    /// How to write the report.
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    pub format: ReportFormat,
 }
 
 /// Options of `validate`.

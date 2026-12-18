@@ -17,8 +17,8 @@ use domain::configuration::{
     BranchName, EnvironmentName, Environments, InvalidValue, RepositorySource,
 };
 use domain::repository::{
-    CheckedOut, CommitId, EntryKind, IntegrityProblem, RepositoryPath, TreeEntry, VerifiedRecord,
-    WorkingCopyUpdate,
+    CheckedOut, CommitId, EntryKind, IntegrityProblem, RepositoryPath, TreeEntry,
+    UncommittedChange, VerifiedRecord, WorkingCopyUpdate,
 };
 
 use super::verdict;
@@ -308,6 +308,14 @@ impl<F: RepositoryFixture> Session<'_, F> {
             .as_ref()
             .and_then(|clone| clone.record_verified(&record).ok())
             .map(|()| record)
+    }
+
+    fn uncommitted(&self, under: &[&str]) -> Option<Vec<UncommittedChange>> {
+        let under: Option<Vec<RepositoryPath>> = under.iter().map(|text| path(text)).collect();
+        self.clone
+            .as_ref()
+            .zip(under)
+            .and_then(|(clone, under)| clone.uncommitted(&under).ok())
     }
 
     fn edit(&self, path: &str, content: &[u8]) -> bool {
@@ -718,4 +726,80 @@ fn record_checks<F: RepositoryFixture>(
         .flatten()
         .and_then(|clone| clone.verified().ok());
     empty && kept && replaced && reopened == one
+}
+
+/// Checks `uncommitted` on a clone of the fixture's source: a fresh clone has no changes; edited
+/// tracked files are changed and new files are added, sorted by path; only paths under those
+/// asked for are reported, whether a folder or a file is asked for; names starting with `.` are
+/// ignored; and a fresh clone has no unfinished update
+/// (specs/010-content-index/contracts/library-api.md).
+///
+/// # Errors
+///
+/// A message naming each part of the contract that does not hold.
+pub fn check_uncommitted(fixture: &impl RepositoryFixture, names: &Names) -> Result<(), String> {
+    let c1 = fixture
+        .commit(
+            &names.main,
+            &[
+                ("site.toml", b"title = 1\n"),
+                ("content/a.md", b"a\n"),
+                ("content/sub/b.md", b"b\n"),
+                ("other/x.md", b"x\n"),
+            ],
+        )
+        .ok();
+    let mut session = Session {
+        fixture,
+        names,
+        source: fixture.source(),
+        destination: fixture.destination("uncommitted"),
+        credentials: FakeCredentials::default(),
+        clone: None,
+    };
+    session.start(c1.as_ref());
+    let watched = ["site.toml", "content"];
+    let clean = session.uncommitted(&watched) == Some(Vec::new())
+        && session
+            .clone
+            .as_ref()
+            .is_some_and(|clone| clone.unfinished_update() == Ok(None));
+    let edited = [
+        "content/a.md",
+        "content/new.md",
+        "content/.hidden",
+        "other/x.md",
+        "site.toml",
+    ]
+    .iter()
+    .all(|path| session.edit(path, b"edited\n"));
+    let change = |kind: fn(String) -> UncommittedChange, path: &str| kind(path.to_owned());
+    let changed = |path: String| UncommittedChange::Changed { path };
+    let added = |path: String| UncommittedChange::Added { path };
+    let reported = edited
+        && session.uncommitted(&watched)
+            == Some(vec![
+                change(changed, "content/a.md"),
+                change(added, "content/new.md"),
+                change(changed, "site.toml"),
+            ]);
+    let narrowed = session.uncommitted(&["content/sub"]) == Some(Vec::new())
+        && session.uncommitted(&["content/a.md"]) == Some(vec![change(changed, "content/a.md")]);
+    verdict(
+        "SiteRepository",
+        [
+            (
+                clean,
+                "uncommitted and unfinished_update must report nothing for a fresh clone",
+            ),
+            (
+                reported,
+                "uncommitted must report changed and added files under the paths given, sorted, ignoring names that start with `.`",
+            ),
+            (
+                narrowed,
+                "uncommitted must report only what is under the folders or files given",
+            ),
+        ],
+    )
 }

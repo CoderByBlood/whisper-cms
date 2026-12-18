@@ -1,0 +1,388 @@
+//! Contract tests for the item and build-record encodings (specs/010-content-index/research.md
+//! R8, R9, SC-005).
+
+use application::index::{
+    INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexedItem, decode_build, decode_item,
+    encode_build, encode_item,
+};
+use domain::configuration::TimeZoneName;
+use domain::content::{ContentItem, ContentTitle, Details, Page, Post};
+use domain::repository::CommitId;
+use proptest::prelude::*;
+use testkit::content::{SAMPLE_INDEXED_ITEMS, SAMPLE_ZONE, sample_indexed_items};
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failure fails the test"
+)]
+fn zone() -> TimeZoneName {
+    TimeZoneName::parse(SAMPLE_ZONE).unwrap()
+}
+
+fn is_damaged(result: &Result<IndexedItem, IndexError>) -> bool {
+    matches!(result, Err(IndexError::Damaged { .. }))
+}
+
+#[test]
+fn every_sample_item_round_trips() {
+    let items = sample_indexed_items();
+    assert_eq!(items.len(), SAMPLE_INDEXED_ITEMS);
+    for item in items {
+        assert_eq!(decode_item(&encode_item(&item), &zone()), Ok(item));
+    }
+}
+
+#[test]
+fn a_record_cut_short_or_followed_by_bytes_is_damaged() {
+    for item in sample_indexed_items() {
+        let record = encode_item(&item);
+        for end in 0..record.len() {
+            let cut = record.get(..end).unwrap();
+            assert!(is_damaged(&decode_item(cut, &zone())), "cut at {end}");
+        }
+        let mut longer = record.clone();
+        longer.push(0);
+        assert!(is_damaged(&decode_item(&longer, &zone())));
+    }
+}
+
+#[test]
+fn an_unknown_version_kind_or_flag_is_damaged() {
+    let items = sample_indexed_items();
+    let post = items
+        .iter()
+        .find(|item| matches!(item.item, ContentItem::Post(_)))
+        .unwrap();
+    let record = encode_item(post);
+    let changed = |at: usize, byte: u8| {
+        let mut record = record.clone();
+        *record.get_mut(at).unwrap() = byte;
+        decode_item(&record, &zone())
+    };
+    assert!(is_damaged(&changed(0, 2)), "version");
+    assert!(is_damaged(&changed(1, 7)), "kind");
+    // The sticky flag is the byte before the body's length.
+    let flag = record.len() - post.body.len() - 5;
+    assert!(is_damaged(&changed(flag, 2)), "flag");
+    assert_eq!(
+        changed(flag, 1).map(|i| i.item.details().title.clone()),
+        Ok(post.item.details().title.clone())
+    );
+}
+
+#[test]
+fn a_value_the_domain_refuses_is_damaged_never_accepted() {
+    let items = sample_indexed_items();
+    let item = items.first().unwrap();
+    let record = encode_item(item);
+    // The path is the first text: its length, then its bytes, after the version and the kind.
+    let mut bad_path = record.clone();
+    *bad_path.get_mut(6).unwrap() = b'/';
+    assert!(is_damaged(&decode_item(&bad_path, &zone())));
+    let mut not_utf8 = record;
+    *not_utf8.get_mut(6).unwrap() = 0xFF;
+    assert!(is_damaged(&decode_item(&not_utf8, &zone())));
+}
+
+#[test]
+fn a_date_that_does_not_exist_in_the_zone_is_damaged() {
+    // 01:30 on the last Sunday of March 2026 does not exist in London.
+    let items = sample_indexed_items();
+    let dated = items
+        .iter()
+        .find(|item| {
+            item.item.details().dates.date().is_some()
+                && item.item.details().dates.updated().is_none()
+        })
+        .unwrap();
+    let written = dated
+        .item
+        .details()
+        .dates
+        .date()
+        .unwrap()
+        .written()
+        .to_string();
+    let record = encode_item(dated);
+    let at = record
+        .windows(written.len())
+        .position(|window| window == written.as_bytes())
+        .unwrap();
+    // Replace the date's length and text with a time London skips.
+    let gap = "2026-03-29T01:30";
+    let mut record = record;
+    let length = u32::try_from(gap.len()).unwrap().to_le_bytes();
+    record.splice(
+        at - 4..at + written.len(),
+        length.into_iter().chain(gap.bytes()),
+    );
+    assert!(is_damaged(&decode_item(&record, &zone())));
+}
+
+/// `item` with `title` and `body`.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failure fails the test"
+)]
+fn with(item: &IndexedItem, title: &ContentTitle, body: String) -> IndexedItem {
+    let retitled = |details: &Details| Details {
+        title: title.clone(),
+        ..details.clone()
+    };
+    let item = match &item.item {
+        ContentItem::Post(post) => ContentItem::Post(
+            Post::new(post.path().clone(), retitled(post.details()), post.sticky()).unwrap(),
+        ),
+        ContentItem::Page(page) => ContentItem::Page(Page::new(
+            page.path().clone(),
+            retitled(page.details()),
+            page.parent().cloned(),
+        )),
+    };
+    IndexedItem { item, body }
+}
+
+/// Whether decoding gave a build record or one of the errors the contract allows.
+fn refused_or_read(decoded: &Result<IndexBuild, IndexError>) -> bool {
+    matches!(
+        decoded,
+        Ok(_) | Err(IndexError::Damaged { .. } | IndexError::Stale { .. })
+    )
+}
+
+fn build() -> IndexBuild {
+    IndexBuild {
+        schema_version: INDEX_SCHEMA_VERSION,
+        commit: CommitId::from_bytes([0xab; 20]),
+        zone: zone(),
+        posts: u64::MAX,
+        pages: 7,
+    }
+}
+
+#[test]
+fn a_build_record_round_trips() {
+    assert_eq!(decode_build(&encode_build(&build())), Ok(build()));
+}
+
+#[test]
+fn a_build_record_cut_short_or_followed_by_bytes_is_damaged() {
+    let record = encode_build(&build());
+    for end in 0..record.len() {
+        let cut = record.get(..end).unwrap();
+        assert!(
+            matches!(decode_build(cut), Err(IndexError::Damaged { .. })),
+            "cut at {end}"
+        );
+    }
+    let mut longer = record;
+    longer.push(0);
+    assert!(matches!(
+        decode_build(&longer),
+        Err(IndexError::Damaged { .. })
+    ));
+}
+
+#[test]
+fn a_build_record_of_another_schema_is_stale_whatever_follows() {
+    for version in [0, INDEX_SCHEMA_VERSION + 1, u32::MAX] {
+        let mut record = encode_build(&IndexBuild {
+            schema_version: version,
+            ..build()
+        });
+        assert_eq!(
+            decode_build(&record),
+            Err(IndexError::Stale { found: version })
+        );
+        record.truncate(4);
+        assert_eq!(
+            decode_build(&record),
+            Err(IndexError::Stale { found: version })
+        );
+    }
+}
+
+#[test]
+fn a_build_record_with_an_invalid_commit_or_zone_is_damaged() {
+    let record = encode_build(&build());
+    let commit = build().commit.as_str().to_owned();
+    let at = record
+        .windows(commit.len())
+        .position(|window| window == commit.as_bytes())
+        .unwrap();
+    let mut bad_commit = record.clone();
+    *bad_commit.get_mut(at).unwrap() = b'z';
+    let mut bad_zone = record;
+    let last = bad_zone.len() - 1;
+    *bad_zone.get_mut(last).unwrap() = b'!';
+    for record in [bad_commit, bad_zone] {
+        assert!(matches!(
+            decode_build(&record),
+            Err(IndexError::Damaged { .. })
+        ));
+    }
+}
+
+proptest! {
+    #[test]
+    fn any_bytes_decode_to_a_build_record_or_an_error(bytes in proptest::collection::vec(any::<u8>(), 0..80)) {
+        let decoded = decode_build(&bytes);
+        let encoded_again = decoded.as_ref().map(encode_build);
+        prop_assert!(refused_or_read(&decoded));
+        if let Ok(again) = encoded_again {
+            prop_assert_eq!(again, bytes);
+        }
+    }
+}
+
+proptest! {
+    #[test]
+    fn any_title_and_body_round_trip(
+        which in 0..SAMPLE_INDEXED_ITEMS,
+        title in "[^\\p{Cc}]{1,40}",
+        body in any::<String>(),
+    ) {
+        let items = sample_indexed_items();
+        let item = items.get(which).unwrap();
+        if let Ok(title) = ContentTitle::new(title.trim()) {
+            let item = with(item, &title, body);
+            prop_assert_eq!(decode_item(&encode_item(&item), &zone()), Ok(item));
+        }
+    }
+
+    #[test]
+    fn arbitrary_bytes_decode_to_a_valid_item_or_damage(bytes in proptest::collection::vec(any::<u8>(), 0..256)) {
+        match decode_item(&bytes, &zone()) {
+            Ok(item) => prop_assert_eq!(decode_item(&encode_item(&item), &zone()), Ok(item)),
+            Err(error) => prop_assert!(is_damaged(&Err(error))),
+        }
+    }
+
+    #[test]
+    fn one_changed_byte_gives_a_valid_item_or_damage(which in 0..SAMPLE_INDEXED_ITEMS, at in any::<prop::sample::Index>(), byte in any::<u8>()) {
+        let items = sample_indexed_items();
+        let mut record = encode_item(items.get(which).unwrap());
+        let at = at.index(record.len());
+        *record.get_mut(at).unwrap() = byte;
+        match decode_item(&record, &zone()) {
+            Ok(item) => prop_assert_eq!(decode_item(&encode_item(&item), &zone()), Ok(item)),
+            Err(error) => prop_assert!(is_damaged(&Err(error))),
+        }
+    }
+}
+
+#[test]
+fn an_unreadable_updated_date_is_damaged() {
+    let item = sample_indexed_items()
+        .into_iter()
+        .find(|item| item.item.details().dates.updated().is_some())
+        .unwrap();
+    let written = item
+        .item
+        .details()
+        .dates
+        .updated()
+        .unwrap()
+        .written()
+        .to_string();
+    let mut record = encode_item(&item);
+    let at = record
+        .windows(written.len())
+        .rposition(|window| window == written.as_bytes())
+        .unwrap();
+    let garbled = "x".repeat(written.len());
+    record.splice(at..at + written.len(), garbled.bytes());
+    assert!(is_damaged(&decode_item(&record, &zone())));
+}
+
+/// `record` with the text `old`, length and all, replaced by `new`.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failure fails the test"
+)]
+fn with_text(record: &[u8], old: &str, new: &str) -> Vec<u8> {
+    let prefixed = |text: &str| {
+        let mut bytes = u32::try_from(text.len()).unwrap().to_le_bytes().to_vec();
+        bytes.extend_from_slice(text.as_bytes());
+        bytes
+    };
+    let find = prefixed(old);
+    let at = record
+        .windows(find.len())
+        .position(|window| window == find.as_slice())
+        .unwrap();
+    let mut changed = record.to_vec();
+    changed.splice(at..at + find.len(), prefixed(new));
+    changed
+}
+
+/// The sample item at `path`.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failure fails the test"
+)]
+fn sample_at(path: &str) -> IndexedItem {
+    sample_indexed_items()
+        .into_iter()
+        .find(|item| item.item.path().as_str() == path)
+        .unwrap()
+}
+
+#[test]
+fn values_the_domain_refuses_are_damaged() {
+    // An update before the date.
+    let dated = sample_indexed_items()
+        .into_iter()
+        .find(|item| item.item.details().dates.updated().is_some())
+        .unwrap();
+    let updated = dated
+        .item
+        .details()
+        .dates
+        .updated()
+        .unwrap()
+        .written()
+        .to_string();
+    let record = with_text(&encode_item(&dated), &updated, "2000-01-01");
+    assert!(is_damaged(&decode_item(&record, &zone())));
+    // A featured image that is not `https`.
+    let pictured = sample_indexed_items()
+        .into_iter()
+        .find(|item| item.item.details().featured_image.is_some())
+        .unwrap();
+    let image = pictured
+        .item
+        .details()
+        .featured_image
+        .as_ref()
+        .unwrap()
+        .as_str()
+        .to_owned();
+    let record = with_text(&encode_item(&pictured), &image, "ftp://example.com/a.png");
+    assert!(is_damaged(&decode_item(&record, &zone())));
+    // An excerpt too long.
+    let excerpted = sample_indexed_items()
+        .into_iter()
+        .find(|item| item.item.details().excerpt.is_some())
+        .unwrap();
+    let excerpt = excerpted
+        .item
+        .details()
+        .excerpt
+        .as_ref()
+        .unwrap()
+        .as_str()
+        .to_owned();
+    let record = with_text(&encode_item(&excerpted), &excerpt, &"x".repeat(1001));
+    assert!(is_damaged(&decode_item(&record, &zone())));
+    // A page whose parent is not a content path.
+    let record = with_text(&encode_item(&sample_at("docs/guide")), "docs", "../docs");
+    assert!(is_damaged(&decode_item(&record, &zone())));
+    // A published post without a date.
+    let draft = sample_at("undated-a");
+    let record = with_text(&encode_item(&draft), "draft", "published");
+    assert!(is_damaged(&decode_item(&record, &zone())));
+    // The helper changes nothing else: the draft read back unchanged is still the draft.
+    let same = with_text(&encode_item(&draft), "draft", "draft");
+    assert_eq!(decode_item(&same, &zone()), Ok(draft));
+}

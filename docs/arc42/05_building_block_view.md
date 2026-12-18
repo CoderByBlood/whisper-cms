@@ -356,7 +356,7 @@ The design emphasizes power with predictability: developers can observe, compute
 | Element | Description |
 | ------- | ----------- |
 | **Git Repository** | Stores site content, configuration, extension packages, and history; forms the system-of-record. A review branch carries pending change proposals and their decisions and is never served. |
-| **Content Index** | Derived store for fast local querying, indexing, and search. Owned by `adapter-index`; a `rebuild-index` command recreates it from Git, and CI verifies that a rebuild matches the incrementally maintained index. |
+| **Content Index** | Derived store for fast local querying, indexing, and search. Owned by `adapter-index`, a `redb` database in `index/` in the site directory, reached through the `IndexStore`, `IndexRebuild`, and `ContentIndex` ports of `application` (AD-051). `whisper rebuild-index` recreates it from the checked-out commit, and CI verifies that every rebuild from one commit answers every query the same, whatever the index held before. |
 | **Operational Store** | Authoritative store, held by each server, for change proposals, decisions, the audit log, visitor personal data, and operational settings. Owned by `adapter-ops`; uses forward-only migrations and crash-safe durability; backed up with tested restores. |
 | **Extension Data Store** | Authoritative store for host-provided per-extension data, written only through change proposals decided by policy. Owned by one adapter crate; same migration, durability, and backup rules as the operational store. |
 | **Sync Engine** | Promotes validated local commits to Git and exchanges the review branch. |
@@ -396,7 +396,7 @@ Changes produced by extension code, including agents and themes handling visitor
 | --------- | ----------- |
 | **Command Interface** | Command definition and parsing for setup and maintenance tasks. |
 | **Git Operations** | Clone, pull, commit, and sync actions. |
-| **Content Scanner** | Parses raw files into structured data for the content index; `rebuild-index` recreates the index from Git. |
+| **Content Scanner** | Parses raw files into structured data for the content index; `whisper rebuild-index` checks the content of the checked-out commit, read from Git objects rather than the working copy, and recreates the index from it (AD-051). |
 | **Plugin/Theme Manager** | Installs, upgrades, and validates extensions, including their publisher signatures. |
 | **Server Control** | Starts and stops web and ingress services. |
 | **Secret Commands** | `whisper secret set`, `list`, `remove`, `rekey`, and `new-key` manage the instance's secrets store through the secrets use cases; no command prints a value. |

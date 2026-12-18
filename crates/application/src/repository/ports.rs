@@ -5,8 +5,8 @@ use std::path::Path;
 use domain::configuration::{BranchName, Environments, RepositorySource};
 use domain::policy::SigningKey;
 use domain::repository::{
-    CheckedOut, CommitId, IntegrityReport, RepositoryPath, TreeEntry, VerifiedRecord,
-    WorkingCopyUpdate,
+    CheckedOut, CommitId, IntegrityReport, RepositoryPath, TreeEntry, UncommittedChange,
+    VerifiedRecord, WorkingCopyUpdate,
 };
 use domain::secrets::SecretValue;
 
@@ -182,6 +182,25 @@ pub trait SiteRepository {
     /// [`GitError::WorkingCopyChanged`] naming the changed files, [`GitError::Damaged`], and
     /// [`GitError::Io`].
     fn update_working_copy(&self) -> Result<WorkingCopyUpdate, GitError>;
+
+    /// The uncommitted changes of the working copy under `under`, which names files or folders
+    /// by repository path: tracked files whose bytes differ from the Git index, tracked files that
+    /// are absent, and files that are not tracked, sorted by path (specs/010-content-index
+    /// research R5). Names starting with `.` are ignored, as the content check ignores them.
+    ///
+    /// # Errors
+    ///
+    /// [`GitError::Damaged`] when the Git index cannot be read, and [`GitError::Io`].
+    fn uncommitted(&self, under: &[RepositoryPath]) -> Result<Vec<UncommittedChange>, GitError>;
+
+    /// The commit an unfinished working-copy update was writing, if one was interrupted; the
+    /// next [`SiteRepository::update_working_copy`] finishes it. Reads only the record of the
+    /// update, so it is cheap to ask before every rebuild (specs/010-content-index research R4).
+    ///
+    /// # Errors
+    ///
+    /// [`GitError::NoRepository`] when the clone is gone.
+    fn unfinished_update(&self) -> Result<Option<CommitId>, GitError>;
 
     /// Checks the branches of `environments`, every object in their histories, and the working
     /// copy, without writing anything (FR-008, FR-009). A branch whose commit is neither in the

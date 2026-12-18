@@ -62,15 +62,22 @@ base64ct = { version = "1.8", default-features = false, features = ["alloc"] }
 # Content (specs/009-posts-and-pages/plan.md, Dependency Register).
 saphyr-parser = "0.4"
 unicode-normalization = "0.1"
+# Content index (specs/010-content-index/plan.md, Dependency Register).
+redb = "5.0"
 
 # Settings read by `cargo xtask` (specs/002-ci-pipeline/data-model.md).
 [workspace.metadata.xtask]
 # Crates used by admin clients: built for every mobile target in rust-toolchain.toml.
-admin-client-crates = ["domain", "application", "adapter-config", "adapter-secrets", "adapter-signing"]
+admin-client-crates = ["domain", "application", "adapter-config", "adapter-secrets", "adapter-signing", "adapter-index"]
 # The nightly that runs Miri on allowlisted `unsafe` crates; never used to build the product.
 miri-toolchain = "nightly-2026-12-14"
 
 # The lint table every crate inherits (docs/engineering-standards.md, Principles XIV and XV).
+# Line tables are enough for file and line numbers in panics and backtraces; full debug info only
+# makes every test binary slower to link, most of all on Windows. Coverage does not use it.
+[profile.dev]
+debug = "line-tables-only"
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 unsafe_op_in_unsafe_fn = "deny"

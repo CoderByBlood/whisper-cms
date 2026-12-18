@@ -84,6 +84,9 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Layered Persistence Model:**
   - **Git:** canonical system-of-record for content, configuration, and extension state; audit trail and deployment channel. A review branch carries pending change proposals and their decisions and is never served.
   - **Derived stores:** fully rebuildable from Git, never backed up, deletable at any time. The content index is derived, and CI verifies that a `rebuild-index` from Git matches the incrementally maintained index.
+    - A derived store is rebuilt atomically: the new contents are written in one transaction that replaces the old only when it commits, so a failed or interrupted rebuild leaves the previous store readable, and a reader keeps the snapshot it opened.
+    - A derived store's schema changes by rebuilding, never by migration: the store records its schema version, and a store of another version, or one that cannot be read, is reported as needing a rebuild and then replaced whole.
+    - Equivalence is defined by queries: two indexes are equivalent when every query of the `ContentIndex` port gives the same answer (an index snapshot), so the test holds whatever the engine stores inside.
   - **Authoritative stores:** hold data that cannot be rebuilt from Git; backed up and restore-tested. The operational store, held by each server, holds change proposals, decisions, the audit log, visitor personal data, and operational settings. The extension data store holds host-provided per-extension data, written only through change proposals decided by policy. The secrets store holds one instance's credentials; it belongs to the instance rather than the site, so each instance keeps its own and it is backed up with its protection key kept apart (AD-047).
 
 - **Store Rules:**

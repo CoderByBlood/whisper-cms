@@ -1,0 +1,271 @@
+//! The in-memory fake of the `IndexStore` port.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use application::index::{
+    ContentIndex, INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore,
+    IndexedItem,
+};
+use domain::content::{ContentDate, ContentId, ContentItem, ContentKind, ContentPath, Slug};
+
+/// A committed index: its build record and its items by identity.
+#[derive(Clone, Debug)]
+struct Committed {
+    build: IndexBuild,
+    items: BTreeMap<ContentId, IndexedItem>,
+}
+
+/// The state every handle on one fake store shares.
+#[derive(Debug, Default)]
+struct Shared {
+    committed: Option<Committed>,
+    damaged: bool,
+    other_process: bool,
+    rebuilding: bool,
+    failure: Option<Failure>,
+    commits: usize,
+}
+
+/// A failure the fake was told to give.
+#[derive(Clone, Copy, Debug)]
+enum Failure {
+    /// Every `put` after this many items fails.
+    PutAfter(usize),
+    /// Every commit fails.
+    Commit,
+}
+
+/// An index in memory with the semantics of the port: readers keep the index they opened, a
+/// rebuild replaces it whole at its commit, and a second rebuild while one runs is refused with
+/// `InUse`. Switches make it damaged, held by another process, or failing part-way through a
+/// rebuild, for the tests of what uses it.
+#[derive(Clone, Debug, Default)]
+pub struct FakeIndexStore {
+    shared: Arc<Mutex<Shared>>,
+}
+
+impl FakeIndexStore {
+    fn lock(&self) -> MutexGuard<'_, Shared> {
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A store already holding `items` built as `build`, which may have another schema version.
+    #[must_use]
+    pub fn with_index(self, build: IndexBuild, items: &[IndexedItem]) -> Self {
+        let items = items
+            .iter()
+            .map(|item| (item.item.id(), item.clone()))
+            .collect();
+        self.lock().committed = Some(Committed { build, items });
+        self
+    }
+
+    /// A store whose index is damaged until it is rebuilt.
+    #[must_use]
+    pub fn damaged(self) -> Self {
+        self.lock().damaged = true;
+        self
+    }
+
+    /// A store that another process holds open, so every open and rebuild is `InUse`.
+    #[must_use]
+    pub fn held_by_another_process(self) -> Self {
+        self.lock().other_process = true;
+        self
+    }
+
+    /// A store whose rebuilds fail with `Unwritable` when putting the item after the first `count`.
+    #[must_use]
+    pub fn failing_put_after(self, count: usize) -> Self {
+        self.lock().failure = Some(Failure::PutAfter(count));
+        self
+    }
+
+    /// A store whose every commit fails, as when the disk is full, leaving the index as it was.
+    #[must_use]
+    pub fn failing_commit(self) -> Self {
+        self.lock().failure = Some(Failure::Commit);
+        self
+    }
+
+    /// How many rebuilds have committed.
+    #[must_use]
+    pub fn commits(&self) -> usize {
+        self.lock().commits
+    }
+
+    /// The items of the committed index, if there is one, whatever its schema or damage.
+    #[must_use]
+    pub fn committed_items(&self) -> Option<Vec<IndexedItem>> {
+        self.lock()
+            .committed
+            .as_ref()
+            .map(|committed| committed.items.values().cloned().collect())
+    }
+}
+
+impl IndexStore for FakeIndexStore {
+    type Index = FakeIndex;
+    type Rebuild = FakeRebuild;
+
+    fn open(&self) -> Result<FakeIndex, IndexError> {
+        let shared = self.lock();
+        if shared.other_process {
+            return Err(IndexError::InUse);
+        }
+        if shared.damaged {
+            return Err(IndexError::Damaged {
+                reason: "the fake was told it is damaged".to_owned(),
+            });
+        }
+        let committed = shared.committed.clone().ok_or(IndexError::Missing)?;
+        if committed.build.schema_version == INDEX_SCHEMA_VERSION {
+            Ok(FakeIndex(committed))
+        } else {
+            Err(IndexError::Stale {
+                found: committed.build.schema_version,
+            })
+        }
+    }
+
+    fn rebuild(&self) -> Result<FakeRebuild, IndexError> {
+        let mut shared = self.lock();
+        if shared.other_process || shared.rebuilding {
+            return Err(IndexError::InUse);
+        }
+        shared.rebuilding = true;
+        Ok(FakeRebuild {
+            store: self.clone(),
+            items: BTreeMap::new(),
+            fail_after: match shared.failure {
+                Some(Failure::PutAfter(count)) => Some(count),
+                _ => None,
+            },
+        })
+    }
+}
+
+/// A rebuild of a [`FakeIndexStore`].
+#[derive(Debug)]
+pub struct FakeRebuild {
+    store: FakeIndexStore,
+    items: BTreeMap<ContentId, IndexedItem>,
+    fail_after: Option<usize>,
+}
+
+impl IndexRebuild for FakeRebuild {
+    fn put(&mut self, item: &IndexedItem) -> Result<(), IndexError> {
+        if self
+            .fail_after
+            .is_some_and(|count| self.items.len() >= count)
+        {
+            return Err(IndexError::Unwritable {
+                path: "fake".into(),
+                reason: "the fake was told to fail".to_owned(),
+            });
+        }
+        self.items.insert(item.item.id(), item.clone());
+        Ok(())
+    }
+
+    fn commit(mut self, build: &IndexBuild) -> Result<(), IndexError> {
+        let items = std::mem::take(&mut self.items);
+        let mut shared = self.store.lock();
+        if matches!(shared.failure, Some(Failure::Commit)) {
+            return Err(IndexError::Damaged {
+                reason: "the fake was told its commits fail".to_owned(),
+            });
+        }
+        shared.committed = Some(Committed {
+            build: build.clone(),
+            items,
+        });
+        shared.damaged = false;
+        shared.commits += 1;
+        Ok(())
+    }
+}
+
+impl Drop for FakeRebuild {
+    fn drop(&mut self) {
+        self.store.lock().rebuilding = false;
+    }
+}
+
+/// A snapshot of a [`FakeIndexStore`]'s index, as it was when opened.
+#[derive(Clone, Debug)]
+pub struct FakeIndex(Committed);
+
+impl FakeIndex {
+    fn items(&self) -> impl Iterator<Item = &IndexedItem> {
+        self.0.items.values()
+    }
+}
+
+impl ContentIndex for FakeIndex {
+    fn build(&self) -> &IndexBuild {
+        &self.0.build
+    }
+
+    fn get(&self, id: &ContentId) -> Result<Option<IndexedItem>, IndexError> {
+        Ok(self.0.items.get(id).cloned())
+    }
+
+    fn post_by_slug(&self, slug: &Slug) -> Result<Option<IndexedItem>, IndexError> {
+        Ok(self
+            .items()
+            .find(|item| item.item.kind() == ContentKind::Post && &item.item.details().slug == slug)
+            .cloned())
+    }
+
+    fn page_by_slug(
+        &self,
+        parent: Option<&ContentPath>,
+        slug: &Slug,
+    ) -> Result<Option<IndexedItem>, IndexError> {
+        Ok(self
+            .items()
+            .find(|item| match &item.item {
+                ContentItem::Page(page) => page.parent() == parent && &page.details().slug == slug,
+                ContentItem::Post(_) => false,
+            })
+            .cloned())
+    }
+
+    fn posts_newest_first(&self, offset: u64, limit: u64) -> Result<Vec<ContentId>, IndexError> {
+        let mut posts: Vec<&IndexedItem> = self
+            .items()
+            .filter(|item| item.item.kind() == ContentKind::Post)
+            .collect();
+        // Newest first; undated last. `Reverse` on the instant, so equal dates keep identity order.
+        posts.sort_by_key(|item| {
+            let instant = item.item.details().dates.date().map(ContentDate::instant);
+            (
+                instant.is_none(),
+                std::cmp::Reverse(instant),
+                item.item.id(),
+            )
+        });
+        let skip = usize::try_from(offset).unwrap_or(usize::MAX);
+        let take = usize::try_from(limit).unwrap_or(usize::MAX);
+        Ok(posts
+            .into_iter()
+            .skip(skip)
+            .take(take)
+            .map(|item| item.item.id())
+            .collect())
+    }
+
+    fn children(&self, parent: Option<&ContentPath>) -> Result<Vec<ContentId>, IndexError> {
+        let mut children: Vec<&IndexedItem> = self
+            .items()
+            .filter(|item| match &item.item {
+                ContentItem::Page(page) => page.parent() == parent,
+                ContentItem::Post(_) => false,
+            })
+            .collect();
+        children.sort_by(|a, b| a.item.details().slug.cmp(&b.item.details().slug));
+        Ok(children.into_iter().map(|item| item.item.id()).collect())
+    }
+}

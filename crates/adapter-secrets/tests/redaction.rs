@@ -2,6 +2,8 @@
 //! FR-015, FR-019), with the real adapters. In a test binary of its own, so the capture does not
 //! race with tests that run without a subscriber (docs/observability.md).
 
+#[path = "it/support/mod.rs"]
+#[expect(dead_code, reason = "this test uses only part of the support module")]
 mod support;
 
 use adapter_secrets::{EnvironmentKey, FileKey};
