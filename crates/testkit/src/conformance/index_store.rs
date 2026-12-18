@@ -354,7 +354,7 @@ fn visible_at(
 }
 
 /// The moments worth asking about: every instant an item becomes visible, the nanosecond before
-/// it, and the first and last instants there are.
+/// it, and the first and last instants there are, in order and each once.
 fn moments(items: &[IndexedItem]) -> Vec<Timestamp> {
     items
         .iter()
@@ -367,6 +367,8 @@ fn moments(items: &[IndexedItem]) -> Vec<Timestamp> {
         })
         .flatten()
         .chain([Timestamp::MIN, Timestamp::MAX])
+        .collect::<BTreeSet<_>>()
+        .into_iter()
         .collect()
 }
 
@@ -759,9 +761,7 @@ fn queries_of(declared: &ContentType, items: &[IndexedItem]) -> Vec<FieldQuery> 
 
 /// A few of the moments worth asking about, from first to last.
 fn query_moments(items: &[IndexedItem]) -> Vec<Timestamp> {
-    let mut all = moments(items);
-    all.sort_unstable();
-    all.dedup();
+    let all = moments(items);
     let step = all.len() / 3 + 1;
     all.into_iter()
         .step_by(step)
