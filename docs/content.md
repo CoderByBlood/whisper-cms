@@ -94,9 +94,9 @@ levels deep.
 | ----- | ---- | -------- | ------- | -------------- |
 | `title` | string | yes | — | The title: 1–200 characters on one line. |
 | `slug` | string | no | the file name | The name in its address: 1–100 lowercase letters and digits of any script, with single hyphens between them. |
-| `status` | string | no | `"draft"` | Whether it is public: `draft` or `published`. |
+| `status` | string | no | `"draft"` | Whether visitors see it: `draft`, `published`, `scheduled`, or `private`. |
 | `author` | string | yes | — | The admin it belongs to: the name of an admin in the policy, enabled or disabled. |
-| `date` | date-time | no | — | When it was published: a date or date-time; required when `status` is `published`. |
+| `date` | date-time | no | — | When it is published: a date or date-time; required unless `status` is `draft`. |
 | `updated` | date-time | no | — | When it was last changed: a date or date-time, not before `date`, which it needs. |
 | `excerpt` | string | no | — | A short summary: 1–1,000 characters of plain text; line breaks are allowed. |
 | `featured_image` | string | no | — | Its image: a path inside `media/`, or an `https://` address. |
@@ -108,18 +108,44 @@ levels deep.
 | ----- | ---- | -------- | ------- | -------------- |
 | `title` | string | yes | — | The title: 1–200 characters on one line. |
 | `slug` | string | no | the file name | The name in its address: 1–100 lowercase letters and digits of any script, with single hyphens between them. |
-| `status` | string | no | `"draft"` | Whether it is public: `draft` or `published`. |
+| `status` | string | no | `"draft"` | Whether visitors see it: `draft`, `published`, `scheduled`, or `private`. |
 | `author` | string | yes | — | The admin it belongs to: the name of an admin in the policy, enabled or disabled. |
-| `date` | date-time | no | — | When it was published: a date or date-time. |
+| `date` | date-time | no | — | When it is published: a date or date-time; required when `status` is `scheduled`. |
 | `updated` | date-time | no | — | When it was last changed: a date or date-time, not before `date`, which it needs. |
 | `excerpt` | string | no | — | A short summary: 1–1,000 characters of plain text; line breaks are allowed. |
 | `featured_image` | string | no | — | Its image: a path inside `media/`, or an `https://` address. |
 | `parent` | string | no | — | The page it is below: that page's path under `content/pages/`, without `.md`. |
 
 `sticky` is a field of posts only and `parent` of pages only: either on the other kind is a
-problem that says where the file belongs. The statuses `scheduled` and `private` belong to later
-releases and are refused for now. A slug taken from the file name is put in composed form first;
-a file name that is not a valid slug, such as `Hello World.md`, needs a `slug` field.
+problem that says where the file belongs. A slug taken from the file name is put in composed
+form first; a file name that is not a valid slug, such as `Hello World.md`, needs a `slug` field.
+
+## Statuses and what visitors see
+
+| Status | Visitors see it | `date` |
+| ------ | --------------- | ------ |
+| `draft` (the default) | Never. | Optional. |
+| `published` | From its `date`; a published page without a date always. | Required for a post. |
+| `scheduled` | From its `date`. | Required. |
+| `private` | Never: only signed-in admins see it. | Required for a post. |
+
+`published` and `scheduled` differ only in intent: a published item whose date is still to come
+is held until then, exactly as a scheduled one is, and a scheduled item whose date has passed is
+shown, exactly as a published one is. An item becomes visible at its date's instant, that instant
+included. A page is visible only when every page above it is, so a page under a draft or private
+page is hidden, and a page under a page scheduled later appears with it.
+
+A hidden item is answered as a missing one wherever visitors look: no listing, archive, feed,
+sitemap, or search result shows it, and its address gives the same answer as an address that names
+nothing. Administration still sees every item.
+
+A sticky post (`sticky = true`) comes before the others in the main listing of the latest posts,
+newest first among the sticky posts, and only while it is visible: a sticky draft, or a sticky
+post scheduled for later, is not listed. Every other listing keeps date order.
+
+What visitors see depends only on the commit and the moment: the same commit at the same moment
+always gives the same answers. `whisper content list --at MOMENT` shows it for any moment
+(docs/usage.md).
 
 ## Dates
 

@@ -1,11 +1,12 @@
 //! Rebuilding the index from the checked-out commit (specs/010-content-index research R4, R6,
 //! R12).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use domain::configuration::{SITE_CONFIGURATION_FILE, TimeZoneName};
-use domain::content::{ContentItem, ContentKind};
+use domain::content::{ContentItem, ContentKind, ContentPath, MAX_PAGE_LEVELS, Page, VisibleFrom};
 use domain::policy::PolicySet;
 use domain::repository::{CommitId, RepositoryPath, UncommittedChange};
 use tracing::Span;
@@ -20,6 +21,18 @@ use crate::policy::POLICY_DIRECTORY;
 use crate::repository::{GitError, READ_LIMIT, SiteRepository};
 use crate::telemetry::catalogue::{INDEX_ITEMS, INDEX_REBUILD_DURATION};
 use crate::telemetry::{Label, Metrics};
+
+/// From when visitors see `page`: no earlier than it and every page above it
+/// (specs/011-publishing-states research R1). The content check has refused loops and hierarchies
+/// deeper than [`MAX_PAGE_LEVELS`], so the walk ends.
+fn page_visibility(pages: &BTreeMap<&ContentPath, &Page>, page: &Page) -> VisibleFrom {
+    std::iter::successors(Some(page), |page| {
+        page.parent().and_then(|parent| pages.get(parent).copied())
+    })
+    .take(MAX_PAGE_LEVELS)
+    .map(|page| VisibleFrom::of(page.details()))
+    .fold(VisibleFrom::Always, VisibleFrom::later)
+}
 
 /// What a rebuild built, and how long it took.
 #[derive(Clone, Debug, PartialEq)]
@@ -147,10 +160,23 @@ pub fn rebuild_index(
             .chain(checked.set.pages().cloned().map(ContentItem::Page))
             .collect();
         items.sort_by_key(ContentItem::id);
+        let pages: BTreeMap<&ContentPath, &Page> = checked
+            .set
+            .pages()
+            .map(|page| (page.path(), page))
+            .collect();
         let mut rebuild = store.rebuild()?;
         for item in items.iter().cloned() {
             let body = body(&files, &item)?;
-            rebuild.put(&IndexedItem { item, body })?;
+            let visible_from = match &item {
+                ContentItem::Post(post) => VisibleFrom::of(post.details()),
+                ContentItem::Page(page) => page_visibility(&pages, page),
+            };
+            rebuild.put(&IndexedItem {
+                item,
+                body,
+                visible_from,
+            })?;
         }
         let count = |kind| {
             let found = items.iter().filter(|item| item.kind() == kind).count();

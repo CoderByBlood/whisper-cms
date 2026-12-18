@@ -111,6 +111,11 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Limits: 16 MiB a file, 64 KiB of front matter, 16 levels of YAML nesting, and 10 levels of pages. Items are written back with the fields that differ from their defaults, in schema order, and read back equal in either format.
   - Dates are kept as written; a date without an offset means a time in the site's time zone, and a local time that the zone skips or repeats is refused.
 
+- **Time and Publishing States (AD-052):**
+  - Time is an input: code that decides what visitors see takes the moment as an argument, and only the binary reads the clock. The same commit at the same moment always gives the same answers.
+  - Each item's visible-from moment is computed from its status, its date, and the pages above it when the index is built; a query compares it with the moment. A hidden item is answered exactly as a missing one, everywhere a visitor looks.
+  - Sticky posts come first in the main listing of the latest posts only; every other listing keeps date order.
+
 - **Repository Integrity (AD-048):**
   - Pulls only fast-forward. A branch whose remote history was rewritten is refused and reported, and the other branches still move; all branches that move do so in one reference transaction.
   - `whisper integrity` checks that each environment branch exists, that every object in their histories is present, hashes to its id, and decodes, that each branch is at a verified commit, and that the working copy matches the checked-out commit. It never writes.

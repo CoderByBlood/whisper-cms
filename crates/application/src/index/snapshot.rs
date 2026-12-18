@@ -3,12 +3,17 @@
 
 use std::collections::BTreeSet;
 
-use domain::content::{ContentId, ContentItem, ContentKind, ContentPath};
+use domain::content::{ContentId, ContentItem, ContentKind, ContentPath, Sticky};
+use jiff::{SignedDuration, Timestamp};
 
 use super::ports::{ContentIndex, IndexBuild, IndexError, IndexedItem};
 
 /// A page (`None`: the top) and its child pages, in order.
 pub type Children = (Option<ContentPath>, Vec<ContentId>);
+
+/// What the index answers at one moment: the visible posts with each filter (any, only sticky,
+/// not sticky), and the next change after it (specs/011-publishing-states research R10).
+pub type AtMoment = (Timestamp, [Vec<ContentId>; 3], Option<Timestamp>);
 
 /// The answer of every query for every item of one index. Two indexes are equivalent when their
 /// snapshots are equal.
@@ -25,6 +30,9 @@ pub struct IndexSnapshot {
     pub items: Vec<(ContentId, Option<IndexedItem>)>,
     /// For every item found, what looking up its slug gives (under its parent, for a page).
     pub slugs: Vec<(ContentId, Option<ContentId>)>,
+    /// What the index answers at the first instant there is, at each instant an item found
+    /// becomes visible, and at the nanosecond before each, in time order.
+    pub visibility: Vec<AtMoment>,
 }
 
 /// The snapshot of `index`.
@@ -56,13 +64,44 @@ pub fn snapshot(index: &impl ContentIndex) -> Result<IndexSnapshot, IndexError> 
             Ok((id.clone(), found.map(|found| found.item.id())))
         })
         .collect::<Result<Vec<_>, IndexError>>()?;
+    let moments: BTreeSet<Timestamp> = items
+        .iter()
+        .filter_map(|(_, item)| item.as_ref().and_then(|item| item.visible_from.instant()))
+        .flat_map(|instant| {
+            [
+                instant.checked_sub(SignedDuration::from_nanos(1)).ok(),
+                Some(instant),
+            ]
+        })
+        .flatten()
+        .chain([Timestamp::MIN])
+        .collect();
+    let visibility = moments
+        .into_iter()
+        .map(|moment| at_moment(index, moment))
+        .collect::<Result<Vec<_>, _>>()?;
     Ok(IndexSnapshot {
         build: index.build().clone(),
         posts,
         pages,
         items,
         slugs,
+        visibility,
     })
+}
+
+/// What `index` answers at `moment`.
+fn at_moment(index: &impl ContentIndex, moment: Timestamp) -> Result<AtMoment, IndexError> {
+    let visible = |which| index.visible_posts(moment, which, 0, u64::MAX);
+    Ok((
+        moment,
+        [
+            visible(Sticky::Any)?,
+            visible(Sticky::Only)?,
+            visible(Sticky::Not)?,
+        ],
+        index.next_change(moment)?,
+    ))
 }
 
 /// The pages with children, from the top down; each page is visited once, so a damaged index

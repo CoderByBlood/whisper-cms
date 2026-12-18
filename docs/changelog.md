@@ -70,6 +70,15 @@
   rebuilds the index. It refuses uncommitted changes to the content, policy, or `site.toml`, an
   unverified commit, and an interrupted update (65), and exits with the new status 75 when another
   process is using the index. It is documented in `docs/usage.md`.
+- Publishing states: posts and pages may be `draft`, `published`, `scheduled`, or `private`. A
+  published or scheduled item is shown from its date, that instant included; a private one is
+  only ever seen by admins; and a page is shown only when every page above it is. Scheduled items
+  and published or private posts need a `date`. Sticky posts come first in the main listing of the
+  latest posts. A hidden item is answered as a missing one.
+- `whisper content list [--at MOMENT]` lists every post and page with its status and whether
+  visitors see it at a moment, and when that next changes. It is documented in `docs/usage.md`.
+- The content index has schema version 2, so an index built by an earlier release is reported
+  stale: run `whisper rebuild-index`.
 
 ## v0.0.1
 

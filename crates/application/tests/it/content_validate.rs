@@ -292,7 +292,7 @@ fn every_problem_has_a_code_a_field_and_a_fix() {
     let found = problems_of(vec![
         entry(1, "title", Value::Integer(1)),
         entry(2, "author", text("ana")),
-        entry(3, "status", text("private")),
+        entry(3, "status", text("pending")),
         entry(4, "sticky", text("no")),
     ]);
     let summary: Vec<(&str, Option<&str>, bool)> = found
@@ -307,7 +307,7 @@ fn every_problem_has_a_code_a_field_and_a_fix() {
             ("wrong-type", Some("sticky"), true),
         ]
     );
-    assert!(found[1].message.contains("not supported yet"));
+    assert!(found[1].message.contains("`scheduled`, or `private`"));
     assert_eq!(found[0].expected.as_deref(), Some("a string"));
 }
 

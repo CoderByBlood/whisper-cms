@@ -1,13 +1,14 @@
 //! Contract tests for the item and build-record encodings (specs/010-content-index/research.md
-//! R8, R9, SC-005).
+//! R8, R9, SC-005), and of each item's `visible_from` (specs/011-publishing-states research R7).
 
 use application::index::{
     INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexedItem, decode_build, decode_item,
     encode_build, encode_item,
 };
 use domain::configuration::TimeZoneName;
-use domain::content::{ContentItem, ContentTitle, Details, Page, Post};
+use domain::content::{ContentItem, ContentKind, ContentTitle, Details, Page, Post, VisibleFrom};
 use domain::repository::CommitId;
+use jiff::{SignedDuration, Timestamp};
 use proptest::prelude::*;
 use testkit::content::{SAMPLE_INDEXED_ITEMS, SAMPLE_ZONE, sample_indexed_items};
 
@@ -59,10 +60,18 @@ fn an_unknown_version_kind_or_flag_is_damaged() {
         *record.get_mut(at).unwrap() = byte;
         decode_item(&record, &zone())
     };
-    assert!(is_damaged(&changed(0, 2)), "version");
+    assert!(is_damaged(&changed(0, 1)), "the version before visibility");
+    assert!(is_damaged(&changed(0, 9)), "version");
     assert!(is_damaged(&changed(1, 7)), "kind");
-    // The sticky flag is the byte before the body's length.
-    let flag = record.len() - post.body.len() - 5;
+    // The visibility is a tag, and for `From` an instant of 16 bytes, before the body's length;
+    // the sticky flag is the byte before it.
+    let instant = match post.visible_from {
+        VisibleFrom::From(_) => 16,
+        VisibleFrom::Always | VisibleFrom::Never => 0,
+    };
+    let tag = record.len() - post.body.len() - 4 - instant - 1;
+    assert!(is_damaged(&changed(tag, 3)), "visibility");
+    let flag = tag - 1;
     assert!(is_damaged(&changed(flag, 2)), "flag");
     assert_eq!(
         changed(flag, 1).map(|i| i.item.details().title.clone()),
@@ -133,13 +142,16 @@ fn with(item: &IndexedItem, title: &ContentTitle, body: String) -> IndexedItem {
         ContentItem::Post(post) => ContentItem::Post(
             Post::new(post.path().clone(), retitled(post.details()), post.sticky()).unwrap(),
         ),
-        ContentItem::Page(page) => ContentItem::Page(Page::new(
-            page.path().clone(),
-            retitled(page.details()),
-            page.parent().cloned(),
-        )),
+        ContentItem::Page(page) => ContentItem::Page(
+            Page::new(
+                page.path().clone(),
+                retitled(page.details()),
+                page.parent().cloned(),
+            )
+            .unwrap(),
+        ),
     };
-    IndexedItem { item, body }
+    IndexedItem::new(item, body)
 }
 
 /// Whether decoding gave a build record or one of the errors the contract allows.
@@ -330,6 +342,12 @@ fn sample_at(path: &str) -> IndexedItem {
 
 #[test]
 fn values_the_domain_refuses_are_damaged() {
+    // A page whose status needs a date it does not have: the draft page `about/team`, as if
+    // it were scheduled.
+    let team = sample_at("about/team");
+    assert_eq!(team.item.details().dates.date(), None);
+    let record = with_text(&encode_item(&team), "draft", "scheduled");
+    assert!(is_damaged(&decode_item(&record, &zone())));
     // An update before the date.
     let dated = sample_indexed_items()
         .into_iter()
@@ -385,4 +403,74 @@ fn values_the_domain_refuses_are_damaged() {
     // The helper changes nothing else: the draft read back unchanged is still the draft.
     let same = with_text(&encode_item(&draft), "draft", "draft");
     assert_eq!(decode_item(&same, &zone()), Ok(draft));
+}
+
+/// `item`, claiming to be visible from `visible_from`.
+fn visible(item: &IndexedItem, visible_from: VisibleFrom) -> IndexedItem {
+    IndexedItem {
+        visible_from,
+        ..item.clone()
+    }
+}
+
+#[test]
+fn a_post_is_visible_from_exactly_its_own_value() {
+    let items = sample_indexed_items();
+    for item in items
+        .iter()
+        .filter(|item| item.item.kind() == ContentKind::Post)
+    {
+        let own = VisibleFrom::of(item.item.details());
+        assert_eq!(item.visible_from, own);
+        for other in [VisibleFrom::Always, VisibleFrom::Never, later(own)] {
+            if other != own {
+                let claimed = encode_item(&visible(item, other));
+                assert!(is_damaged(&decode_item(&claimed, &zone())), "{other:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_page_is_visible_no_earlier_than_its_own_value() {
+    let items = sample_indexed_items();
+    for item in items
+        .iter()
+        .filter(|item| item.item.kind() == ContentKind::Page)
+    {
+        let own = VisibleFrom::of(item.item.details());
+        for other in [VisibleFrom::Always, later(own), VisibleFrom::Never] {
+            let decoded = decode_item(&encode_item(&visible(item, other)), &zone());
+            if other.later(own) == other {
+                assert_eq!(decoded, Ok(visible(item, other)), "{other:?}");
+            } else {
+                assert!(is_damaged(&decoded), "{other:?}");
+            }
+        }
+    }
+}
+
+/// A value later than `own`: an hour after its instant, from the Unix epoch when it has none.
+fn later(own: VisibleFrom) -> VisibleFrom {
+    let instant = own.instant().unwrap_or(Timestamp::UNIX_EPOCH);
+    instant
+        .checked_add(SignedDuration::from_hours(1))
+        .map_or(VisibleFrom::Never, VisibleFrom::From)
+        .later(own)
+}
+
+#[test]
+fn an_instant_out_of_range_is_damaged() {
+    let items = sample_indexed_items();
+    let dated = items
+        .iter()
+        .find(|item| matches!(item.visible_from, VisibleFrom::From(_)))
+        .unwrap();
+    let mut record = encode_item(dated);
+    let at = record.len() - dated.body.len() - 4 - 16;
+    record
+        .get_mut(at..at + 16)
+        .unwrap()
+        .copy_from_slice(&i128::MAX.to_le_bytes());
+    assert!(is_damaged(&decode_item(&record, &zone())));
 }

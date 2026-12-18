@@ -40,6 +40,11 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Content Item** | A post or a page: a Markdown file under `content/posts/` or `content/pages/` whose front matter is valid for its kind (AD-050). |
 | **Content Identity** | An item's kind and its path in its kind's folder without `.md`, such as the post `2026/hello`. Paths are compared in Unicode composed form. |
 | **Front Matter** | The fields at the start of a content file, in TOML between `+++` lines or YAML between `---` lines. The rest of the file is the body. |
+| **Publishing Status** | Whether and when visitors see a post or page: `draft` (never), `published` or `scheduled` (from its date), or `private` (only signed-in admins) (AD-052). |
+| **Visible From** | The moment from which visitors see an item, from its status, its date, and the pages above it: always, from an instant, or never (AD-052). |
+| **Moment** | The instant a visitor query is answered for. It is always given to the code that decides, never read inside it, so one commit and one moment always give the same answers. |
+| **Sticky Post** | A post marked `sticky`, shown before the others in the main listing of the latest posts while it is visible. |
+| **Next Change** | The first instant after a moment at which an item becomes visible; until then, every visitor answer stays the same. |
 | **Content Set** | The items of a site that fit together: unique slugs and paths, known authors, and a page hierarchy without loops, at most 10 levels deep. |
 | **Media Reference** | A typed reference from content to media stored and delivered by a media provider extension. |
 | **System-of-Record** | The authoritative data source. For content, configuration, and extension state it is always Git, and changes are durable only once committed. Operational data that cannot live in Git is held in the authoritative operational store. |

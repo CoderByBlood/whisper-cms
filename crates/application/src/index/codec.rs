@@ -4,22 +4,29 @@
 //! A record is a version byte, the kind, then every field as text, each prefixed with its length
 //! as four little-endian bytes; an optional field is a byte saying whether it is present. Dates
 //! are stored as written and decoded in the index's time zone, so a record decodes only through
-//! the `domain` constructors: anything they refuse is reported as damage, never accepted.
+//! the `domain` constructors: anything they refuse is reported as damage, never accepted. The
+//! item's `visible_from` follows (a tag byte, and for `From` its instant as a little-endian count
+//! of nanoseconds), and must agree with the item's own status and date (specs/011-publishing-states
+//! research R7).
 
 use domain::configuration::TimeZoneName;
 use domain::content::{
     ContentDate, ContentItem, ContentPath, ContentStatus, ContentTitle, Dates, Details, Excerpt,
-    FeaturedImage, Page, Post, Slug, WrittenDate,
+    FeaturedImage, Page, Post, Slug, VisibleFrom, WrittenDate,
 };
 use domain::policy::IdentityName;
 use domain::repository::CommitId;
+use jiff::Timestamp;
 
 use super::ports::{INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexedItem};
 
 /// The version of the record layout below; part of `INDEX_SCHEMA_VERSION`.
-const RECORD_VERSION: u8 = 1;
+const RECORD_VERSION: u8 = 2;
 const POST: u8 = 0;
 const PAGE: u8 = 1;
+const ALWAYS: u8 = 0;
+const FROM: u8 = 1;
+const NEVER: u8 = 2;
 
 /// `item` as one record.
 ///
@@ -38,8 +45,8 @@ const PAGE: u8 = 1;
 ///     excerpt: None,
 ///     featured_image: None,
 /// };
-/// let page = Page::new(ContentPath::new("about")?, details, None);
-/// let item = IndexedItem { item: ContentItem::Page(page), body: "Hello\n".to_owned() };
+/// let page = Page::new(ContentPath::new("about")?, details, None)?;
+/// let item = IndexedItem::new(ContentItem::Page(page), "Hello\n".to_owned());
 /// let zone = TimeZoneName::utc();
 /// assert_eq!(decode_item(&encode_item(&item), &zone), Ok(item));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
@@ -66,6 +73,16 @@ pub fn encode_item(item: &IndexedItem) -> Vec<u8> {
     match &item.item {
         ContentItem::Post(post) => record.byte(u8::from(post.sticky())),
         ContentItem::Page(page) => record.optional(page.parent().map(ContentPath::as_str)),
+    }
+    match item.visible_from {
+        VisibleFrom::Always => record.byte(ALWAYS),
+        VisibleFrom::From(instant) => {
+            record.byte(FROM);
+            record
+                .0
+                .extend_from_slice(&instant.as_nanosecond().to_le_bytes());
+        }
+        VisibleFrom::Never => record.byte(NEVER),
     }
     record.text(&item.body);
     record.0
@@ -130,13 +147,45 @@ pub fn decode_item(bytes: &[u8], zone: &TimeZoneName) -> Result<IndexedItem, Ind
                 .map(ContentPath::new)
                 .transpose()
                 .map_err(invalid)?;
-            ContentItem::Page(Page::new(path, details, parent))
+            ContentItem::Page(Page::new(path, details, parent).map_err(invalid)?)
         }
         _ => return Err(damaged("unknown item kind")),
     };
+    let visible_from = match reader.byte()? {
+        ALWAYS => VisibleFrom::Always,
+        FROM => reader
+            .array()
+            .map(i128::from_le_bytes)
+            .and_then(|nanoseconds| Timestamp::from_nanosecond(nanoseconds).map_err(invalid))
+            .map(VisibleFrom::From)?,
+        NEVER => VisibleFrom::Never,
+        _ => return Err(damaged("unknown visibility")),
+    };
+    agrees(&item, visible_from)?;
     let body = reader.text()?.to_owned();
     reader.end()?;
-    Ok(IndexedItem { item, body })
+    Ok(IndexedItem {
+        item,
+        body,
+        visible_from,
+    })
+}
+
+/// `Ok` when `visible_from` can be `item`'s: its own value for a post, and for a page no earlier
+/// than its own, since the pages above it may only make it later.
+fn agrees(item: &ContentItem, visible_from: VisibleFrom) -> Result<(), IndexError> {
+    let own = VisibleFrom::of(item.details());
+    let agrees = match item {
+        ContentItem::Post(_) => visible_from == own,
+        ContentItem::Page(_) => visible_from.later(own) == visible_from,
+    };
+    if agrees {
+        Ok(())
+    } else {
+        Err(damaged(
+            "the visibility disagrees with the item's status and date",
+        ))
+    }
 }
 
 /// `build` as one record: the schema version as four little-endian bytes, the numbers of posts

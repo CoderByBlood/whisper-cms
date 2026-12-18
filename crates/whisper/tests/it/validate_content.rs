@@ -281,3 +281,51 @@ fn policy_validate_does_not_check_content() {
     let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert!(report.get("content").is_none());
 }
+
+#[test]
+fn a_scheduled_or_private_post_needs_a_date_and_a_private_page_does_not() {
+    let (sandbox, repository) = initialized().unwrap();
+    let scheduled = write(
+        &repository,
+        "posts/later.md",
+        "+++\ntitle = \"Later\"\nauthor = \"ana\"\nstatus = \"scheduled\"\n+++\n",
+    );
+    let private = write(
+        &repository,
+        "posts/notes.md",
+        "---\ntitle: Notes\nauthor: ana\nstatus: private\n---\n",
+    );
+    write(
+        &repository,
+        "pages/staff.md",
+        "+++\ntitle = \"Staff\"\nauthor = \"ana\"\nstatus = \"private\"\n+++\n",
+    );
+    let (status, _, stderr) = run(&sandbox, &["validate"]);
+    assert_eq!(status, Some(78), "{stderr}");
+    for (file, status) in [(&scheduled, "scheduled"), (&private, "private")] {
+        let expected = format!(
+            "error[missing-setting]: `date` is required when `status` is `{status}`\n  --> {}:4:",
+            file.display()
+        );
+        assert!(stderr.contains(&expected), "{expected}\nin\n{stderr}");
+    }
+    assert!(!stderr.contains("staff.md"), "{stderr}");
+}
+
+#[test]
+fn a_scheduled_post_whose_date_has_passed_is_valid() {
+    let (sandbox, repository) = initialized().unwrap();
+    write(
+        &repository,
+        "posts/past.md",
+        "+++\ntitle = \"Past\"\nauthor = \"ana\"\nstatus = \"scheduled\"\ndate = 2001-01-01\n+++\n",
+    );
+    write(
+        &repository,
+        "pages/staff.md",
+        "+++\ntitle = \"Staff\"\nauthor = \"ana\"\nstatus = \"private\"\n+++\n",
+    );
+    let (status, stdout, stderr) = run(&sandbox, &["validate"]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert!(stdout.contains("checked 1 post and 1 page\n"), "{stdout}");
+}

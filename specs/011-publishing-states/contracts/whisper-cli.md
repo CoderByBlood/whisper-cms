@@ -1,0 +1,90 @@
+# CLI Contract: `whisper content list`
+
+```text
+whisper content list [--settings FILE] [--site-dir DIR] [--repository DIR] [--at MOMENT]
+                     [--format human|json]
+```
+
+The instance is found as `whisper validate` finds it, with the same options and variables.
+
+`--at` is a moment in a form front matter accepts for dates (docs/content.md, Dates): a day
+(`2026-12-21`, the first instant of that day), a local date-time (`2026-12-21T09:00`), or a
+date-time with an offset (`2026-12-21T09:00:00+01:00`, `…Z`). Without an offset it means that time
+in the site's time zone. Without `--at`, the moment is now.
+
+## Order of work
+
+1. Read the settings and `site.toml`; refuse as `whisper validate` does (78).
+2. Read `--at` in the site's time zone; a form that cannot be read, or a local time the time zone
+   skips or repeats, is a usage error (2) that names the accepted forms.
+3. Open the repository (66 when there is none) and find the checked-out commit (65 when nothing is
+   checked out).
+4. Open the index and check that it was built from that commit with the site's time zone (65, or
+   75 when another process holds it).
+5. Print every post, newest first as administration lists them, then every page, depth first by
+   slug, and the next change.
+
+## Human output
+
+On standard output; dates as written in front matter, moments in the site's time zone:
+
+```text
+at 2026-12-21T08:00:00+00:00 [UTC], commit 5b6c7d8e9f0a
+
+posts
+  hidden   scheduled  2026-12-21T09:00:00  -       2026/launch
+  visible  published  2026-12-17           sticky  2026/hello
+  hidden   private    2026-12-01           -       2026/internal
+  hidden   draft      -                    -       2026/notes
+
+pages
+  visible  published  -                    about
+  hidden   draft      -                    about/team
+
+next change: 2026-12-21T09:00:00+00:00 [UTC]
+```
+
+When nothing is waiting, the last line is `next change: none`.
+
+Dates are shown as front matter holds them (a local time with its seconds), and the date column
+is as wide as the longest date. Refusals, on standard error, one `error:` line that ends with the
+fix, as `whisper rebuild-index` reports them:
+
+```text
+error: the content index was built from commit 1a2b3c4d5e6f, but 5b6c7d8e9f0a is checked out; run `whisper rebuild-index`, then try again
+```
+
+## JSON output
+
+```json
+{
+  "outcome": "listed",
+  "commit": "5b6c7d8e9f0a…",
+  "moment": "2026-12-21T08:00:00Z",
+  "posts": [
+    {"path": "2026/hello", "status": "published", "date": "2026-12-17",
+     "sticky": true, "visible": true}
+  ],
+  "pages": [
+    {"path": "about", "status": "published", "date": null, "visible": true}
+  ],
+  "next_change": "2026-12-21T09:00:00Z"
+}
+```
+
+`moment` and `next_change` are UTC instants in RFC 3339; `next_change` is `null` when nothing is
+waiting. On refusal: `{"outcome": "refused", "reason": "<kind>", "message": "…"}` where `reason` is
+`no_repository`, `nothing_checked_out`, `no_index`, `stale_index`, `damaged_index`, `other_commit`,
+`other_time_zone`, or `in_use`; settings problems are reported as `whisper validate` reports them.
+
+## Exit statuses
+
+| Status | Meaning |
+|--------|---------|
+| 0 | The items were listed. |
+| 1 | A file could not be read. |
+| 2 | Bad options, including a moment that cannot be read. |
+| 65 | Nothing checked out, or no index, or an index that is stale, damaged, or built from another commit or time zone. |
+| 66 | The site directory holds no repository. |
+| 75 | The index is in use by another process. |
+| 78 | Invalid settings or `site.toml`. |

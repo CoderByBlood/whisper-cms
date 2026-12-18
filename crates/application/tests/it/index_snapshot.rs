@@ -9,9 +9,10 @@ use application::index::{
 use domain::configuration::TimeZoneName;
 use domain::content::{
     ContentDate, ContentItem, ContentKind, ContentPath, ContentTitle, Dates, Details, Page, Post,
-    Slug, WrittenDate,
+    Slug, Sticky, VisibleFrom, WrittenDate,
 };
 use domain::repository::CommitId;
+use jiff::{SignedDuration, Timestamp};
 use testkit::content::{SAMPLE_ZONE, sample_indexed_items};
 use testkit::fakes::FakeIndexStore;
 
@@ -65,9 +66,42 @@ fn a_snapshot_holds_the_answer_of_every_query() {
     let path = |text: &str| Some(ContentPath::new(text).unwrap());
     assert_eq!(
         parents,
-        [None, path("about"), path("docs"), path("docs/guide")]
+        [
+            None,
+            path("about"),
+            path("docs"),
+            path("docs/guide"),
+            path("events"),
+            path("news")
+        ]
     );
     assert_eq!(taken.slugs.len(), items.len());
+    // The answers at the first instant, then at each instant an item becomes visible and the
+    // nanosecond before it.
+    let mut moments: Vec<Timestamp> = items
+        .iter()
+        .filter_map(|item| item.visible_from.instant())
+        .flat_map(|instant| [instant - SignedDuration::from_nanos(1), instant])
+        .chain([Timestamp::MIN])
+        .collect();
+    moments.sort();
+    moments.dedup();
+    let expected: Vec<application::index::AtMoment> = moments
+        .into_iter()
+        .map(|moment| {
+            let visible = |which| index.visible_posts(moment, which, 0, u64::MAX).unwrap();
+            (
+                moment,
+                [
+                    visible(Sticky::Any),
+                    visible(Sticky::Only),
+                    visible(Sticky::Not),
+                ],
+                index.next_change(moment).unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(taken.visibility, expected);
     assert!(
         taken
             .slugs
@@ -92,16 +126,11 @@ fn changed(item: &IndexedItem, change: impl FnOnce(&mut Details)) -> IndexedItem
         ContentItem::Post(post) => {
             ContentItem::Post(Post::new(post.path().clone(), details, post.sticky()).unwrap())
         }
-        ContentItem::Page(page) => ContentItem::Page(Page::new(
-            page.path().clone(),
-            details,
-            page.parent().cloned(),
-        )),
+        ContentItem::Page(page) => ContentItem::Page(
+            Page::new(page.path().clone(), details, page.parent().cloned()).unwrap(),
+        ),
     };
-    IndexedItem {
-        item,
-        body: String::new(),
-    }
+    IndexedItem::new(item, String::new())
 }
 
 #[test]
@@ -123,7 +152,15 @@ fn any_change_to_any_item_gives_a_different_snapshot() {
         let dated = changed(item, |details| {
             details.dates = Dates::new(Some(date), None).unwrap();
         });
-        let mut variants = vec![body, title, slug, dated];
+        // Visible from another instant, or never, with the item otherwise unchanged.
+        let visible = IndexedItem {
+            visible_from: match item.visible_from {
+                VisibleFrom::Never => VisibleFrom::From(date.instant()),
+                VisibleFrom::Always | VisibleFrom::From(_) => VisibleFrom::Never,
+            },
+            ..item.clone()
+        };
+        let mut variants = vec![body, title, slug, dated, visible];
         if let ContentItem::Page(page) = &item.item {
             let parent = page
                 .parent()
@@ -132,14 +169,12 @@ fn any_change_to_any_item_gives_a_different_snapshot() {
                     |_| ContentPath::new("elsewhere"),
                 )
                 .unwrap();
-            variants.push(IndexedItem {
-                item: ContentItem::Page(Page::new(
-                    page.path().clone(),
-                    page.details().clone(),
-                    Some(parent),
-                )),
-                body: item.body.clone(),
-            });
+            variants.push(IndexedItem::new(
+                ContentItem::Page(
+                    Page::new(page.path().clone(), page.details().clone(), Some(parent)).unwrap(),
+                ),
+                item.body.clone(),
+            ));
         }
         for variant in variants {
             let mut altered = items.clone();
@@ -179,13 +214,18 @@ fn a_loop_of_pages_is_walked_once() {
         .into_iter()
         .find(|item| item.item.path().as_str() == "about")
         .unwrap();
-    let page = |at: &str, parent: &str| IndexedItem {
-        item: ContentItem::Page(Page::new(
-            ContentPath::new(at).unwrap(),
-            about.item.details().clone(),
-            Some(ContentPath::new(parent).unwrap()),
-        )),
-        body: String::new(),
+    let page = |at: &str, parent: &str| {
+        IndexedItem::new(
+            ContentItem::Page(
+                Page::new(
+                    ContentPath::new(at).unwrap(),
+                    about.item.details().clone(),
+                    Some(ContentPath::new(parent).unwrap()),
+                )
+                .unwrap(),
+            ),
+            String::new(),
+        )
     };
     // `a` and `b` are each other's parent, and neither is at the top.
     let looped = [page("a", "b"), page("b", "a")];
@@ -211,6 +251,10 @@ enum Fails {
     GetAbove,
     /// `get` of a page answers with the post at the same path.
     PostsForPages,
+    /// `visible_posts` with this filter fails.
+    Visible(domain::content::Sticky),
+    /// `next_change` fails.
+    Next,
 }
 
 /// An index whose lookups fail as `fails` says.
@@ -286,6 +330,28 @@ impl ContentIndex for Failing {
         }
         self.index.children(parent)
     }
+    fn visible_posts(
+        &self,
+        moment: jiff::Timestamp,
+        which: domain::content::Sticky,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<domain::content::ContentId>, application::index::IndexError> {
+        if self.fails == Fails::Visible(which) {
+            return Err(failure());
+        }
+        self.index.visible_posts(moment, which, offset, limit)
+    }
+
+    fn next_change(
+        &self,
+        after: jiff::Timestamp,
+    ) -> Result<Option<jiff::Timestamp>, application::index::IndexError> {
+        if self.fails == Fails::Next {
+            return Err(failure());
+        }
+        self.index.next_change(after)
+    }
 }
 
 #[test]
@@ -307,6 +373,10 @@ fn a_failed_lookup_fails_the_snapshot() {
         Fails::PageSlugs,
         Fails::Posts,
         Fails::Children,
+        Fails::Visible(domain::content::Sticky::Any),
+        Fails::Visible(domain::content::Sticky::Only),
+        Fails::Visible(domain::content::Sticky::Not),
+        Fails::Next,
     ] {
         assert_eq!(snapshot(&failing(fails)), Err(failure()));
     }
@@ -337,13 +407,13 @@ fn ancestors_stop_at_a_post_a_loop_or_a_missing_parent_in_any_index() {
         .into_iter()
         .find(|item| item.item.path().as_str() == "about")
         .unwrap();
-    let page = |at: &str, parent: &str| IndexedItem {
-        item: ContentItem::Page(Page::new(
-            path(at),
-            about.item.details().clone(),
-            Some(path(parent)),
-        )),
-        body: String::new(),
+    let page = |at: &str, parent: &str| {
+        IndexedItem::new(
+            ContentItem::Page(
+                Page::new(path(at), about.item.details().clone(), Some(path(parent))).unwrap(),
+            ),
+            String::new(),
+        )
     };
     let ancestors = application::index::ancestors;
     let looped = [page("a", "b"), page("b", "a")];

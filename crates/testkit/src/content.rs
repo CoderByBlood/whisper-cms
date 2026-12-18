@@ -1,10 +1,12 @@
 //! Sample content items, for the conformance suites and the tests that run them.
 
+use std::collections::BTreeMap;
+
 use application::index::IndexedItem;
 use domain::configuration::TimeZoneName;
 use domain::content::{
     ContentDate, ContentItem, ContentPath, ContentStatus, ContentTitle, Dates, Details, Excerpt,
-    FeaturedImage, Page, Post, Slug, WrittenDate,
+    FeaturedImage, MAX_PAGE_LEVELS, Page, Post, Slug, VisibleFrom, WrittenDate,
 };
 use domain::policy::IdentityName;
 
@@ -49,7 +51,7 @@ pub fn sample_items() -> Vec<ContentItem> {
         .and_then(|(path, details)| Post::new(path, details, false).ok());
     let page = path("about/team")
         .zip(details("2026-12-17", "équipe").zip(path("about")))
-        .map(|(path, (details, parent))| Page::new(path, details, Some(parent)));
+        .and_then(|(path, (details, parent))| Page::new(path, details, Some(parent)).ok());
     [
         post.map(ContentItem::Post),
         draft.map(ContentItem::Post),
@@ -82,57 +84,101 @@ fn details(title: &str, slug: &str) -> Option<Details> {
 }
 
 /// The number of items [`sample_indexed_items`] gives.
-pub const SAMPLE_INDEXED_ITEMS: usize = 11;
+pub const SAMPLE_INDEXED_ITEMS: usize = 18;
+
+/// A sample item: its slug, its path, its status, and its date.
+type Sample<'a> = (&'a str, &'a str, ContentStatus, Option<&'a str>);
 
 /// A valid set of items with bodies, for the index: the [`sample_items`]; the page `about` that
-/// is the sample page's parent; two posts on the same day and two without a date; and pages three
-/// levels deep. Bodies include an empty one, front matter delimiters, and non-ASCII text. As with
-/// [`sample_items`], tests count them with [`SAMPLE_INDEXED_ITEMS`].
+/// is the sample page's parent; posts of every status, sticky and not, two of them on the same
+/// day and two without a date; and pages of every status three levels deep, including published
+/// pages under a draft page, a scheduled page under one scheduled later, and an undated page
+/// under a dated one. Each item is visible from its own value, and each page no earlier than
+/// the pages above it (specs/011-publishing-states research R1). Bodies include an empty one,
+/// front matter delimiters, and non-ASCII text. As with [`sample_items`], tests count them with
+/// [`SAMPLE_INDEXED_ITEMS`].
 #[must_use]
 pub fn sample_indexed_items() -> Vec<IndexedItem> {
+    use ContentStatus::{Draft, Private, Published, Scheduled};
     let zone = TimeZoneName::parse(SAMPLE_ZONE).ok();
-    let dated = |text: &str| {
-        let written = WrittenDate::parse(text).ok();
-        written
-            .zip(zone.as_ref())
-            .and_then(|(written, zone)| ContentDate::new(written, zone).ok())
-            .and_then(|date| Dates::new(Some(date), None).ok())
-    };
-    let post = |at: &str, slug: &str, date: Option<&str>| {
-        let written = date.map_or(Some(Dates::default()), dated);
-        let status = if date.is_some() {
-            ContentStatus::Published
-        } else {
-            ContentStatus::Draft
+    let details_of = |(slug, _, status, date): Sample<'_>| {
+        let dates = match date {
+            None => Some(Dates::default()),
+            Some(text) => WrittenDate::parse(text)
+                .ok()
+                .zip(zone.as_ref())
+                .and_then(|(written, zone)| ContentDate::new(written, zone).ok())
+                .and_then(|date| Dates::new(Some(date), None).ok()),
         };
-        path(at)
-            .zip(details(slug, slug).zip(written))
-            .and_then(|(path, (details, dates))| {
-                let details = Details {
-                    status,
-                    dates,
-                    ..details
-                };
-                Post::new(path, details, false).ok()
+        details(slug, slug)
+            .zip(dates)
+            .map(|(details, dates)| Details {
+                status,
+                dates,
+                ..details
             })
+    };
+    let post = |sample: Sample<'_>, sticky: bool| {
+        path(sample.1)
+            .zip(details_of(sample))
+            .and_then(|(path, details)| Post::new(path, details, sticky).ok())
             .map(ContentItem::Post)
     };
-    let page = |at: &str, slug: &str, parent: Option<&str>| {
+    let page = |sample: Sample<'_>, parent: Option<&str>| {
         let parent = parent.and_then(path);
-        path(at)
-            .zip(details(slug, slug))
-            .map(|(path, details)| Page::new(path, details, parent))
+        path(sample.1)
+            .zip(details_of(sample))
+            .and_then(|(path, details)| Page::new(path, details, parent).ok())
             .map(ContentItem::Page)
     };
     let extra = [
-        page("about", "about", None),
-        post("2026/same-day-b", "same-day-b", Some("2026-03-01")),
-        post("2026/same-day-a", "same-day-a", Some("2026-03-01")),
-        post("undated-z", "undated-z", None),
-        post("undated-a", "undated-a", None),
-        page("docs", "docs", None),
-        page("docs/guide", "guide", Some("docs")),
-        page("docs/guide/start", "start", Some("docs/guide")),
+        page(("about", "about", Published, None), None),
+        post(
+            (
+                "same-day-b",
+                "2026/same-day-b",
+                Published,
+                Some("2026-03-01"),
+            ),
+            true,
+        ),
+        post(
+            (
+                "same-day-a",
+                "2026/same-day-a",
+                Published,
+                Some("2026-03-01"),
+            ),
+            false,
+        ),
+        post(("undated-z", "undated-z", Draft, None), false),
+        post(("undated-a", "undated-a", Draft, None), true),
+        post(
+            (
+                "coming",
+                "2027/coming",
+                Scheduled,
+                Some("2027-02-01T08:00:00Z"),
+            ),
+            true,
+        ),
+        post(("soon", "2027/soon", Scheduled, Some("2027-01-15")), false),
+        post(("notes", "2026/notes", Private, Some("2026-02-01")), false),
+        page(("docs", "docs", Draft, None), None),
+        page(("guide", "docs/guide", Published, None), Some("docs")),
+        page(
+            ("start", "docs/guide/start", Published, Some("2026-01-01")),
+            Some("docs/guide"),
+        ),
+        page(("events", "events", Scheduled, Some("2027-03-01")), None),
+        page(
+            ("launch", "events/launch", Scheduled, Some("2027-01-01")),
+            Some("events"),
+        ),
+        page(
+            ("news", "news", Published, Some("2026-01-01T12:00:00Z")),
+            None,
+        ),
     ];
     let bodies = [
         "",
@@ -140,15 +186,99 @@ pub fn sample_indexed_items() -> Vec<IndexedItem> {
         "Ünïcödé — 日本語\n",
         "# Heading\n\nA paragraph.\n",
     ];
-    sample_items()
+    let items: Vec<IndexedItem> = sample_items()
         .into_iter()
         .map(Some)
         .chain(extra)
+        .chain([page(
+            ("archive", "news/archive", Published, None),
+            Some("news"),
+        )])
         .flatten()
         .zip(bodies.iter().cycle())
-        .map(|(item, body)| IndexedItem {
-            item,
-            body: (*body).to_owned(),
+        .map(|(item, body)| IndexedItem::new(item, (*body).to_owned()))
+        .collect();
+    below_their_parents(items)
+}
+
+/// A generated post: its status, as a position in [`ContentStatus::ALL`] (taken modulo its
+/// length), its date in hours after midnight UTC on 1 June 2026, and whether it is sticky.
+pub type GeneratedPost = (u8, i16, bool);
+
+/// Posts made from `posts`, with the pages of [`sample_indexed_items`], for property tests of the
+/// listings at a moment: the posts are named by their position, and every one has a date, so
+/// that drafts and private posts are dated too, and two may share an instant.
+#[must_use]
+pub fn generated_indexed_items(posts: &[GeneratedPost]) -> Vec<IndexedItem> {
+    let zone = TimeZoneName::utc();
+    let base = jiff::Timestamp::from_second(1_780_272_000).ok();
+    let made = posts
+        .iter()
+        .enumerate()
+        .filter_map(|(at, &(status, hours, sticky))| {
+            let status = ContentStatus::ALL
+                .get(usize::from(status) % ContentStatus::ALL.len())
+                .copied();
+            // Every generated hour is a valid instant, so the chain gives a date.
+            let dates = base
+                .and_then(|base| {
+                    base.checked_add(jiff::SignedDuration::from_hours(i64::from(hours)))
+                        .ok()
+                })
+                .and_then(|instant| {
+                    WrittenDate::parse(&instant.to_string())
+                        .and_then(|written| ContentDate::new(written, &zone))
+                        .ok()
+                })
+                .and_then(|date| Dates::new(Some(date), None).ok());
+            let slug = format!("p{at}");
+            status
+                .zip(dates)
+                .zip(details(&slug, &slug))
+                .zip(path(&format!("generated/{slug}")))
+                .and_then(|(((status, dates), details), path)| {
+                    let details = Details {
+                        status,
+                        dates,
+                        ..details
+                    };
+                    Post::new(path, details, sticky).ok()
+                })
+        })
+        .map(|post| IndexedItem::new(ContentItem::Post(post), String::new()));
+    let pages = sample_indexed_items()
+        .into_iter()
+        .filter(|item| matches!(item.item, ContentItem::Page(_)));
+    made.chain(pages).collect()
+}
+
+/// `items`, each page visible no earlier than the pages above it among `items`.
+fn below_their_parents(items: Vec<IndexedItem>) -> Vec<IndexedItem> {
+    let own: BTreeMap<ContentPath, (VisibleFrom, Option<ContentPath>)> = items
+        .iter()
+        .filter_map(|indexed| match &indexed.item {
+            ContentItem::Page(page) => Some((
+                page.path().clone(),
+                (indexed.visible_from, page.parent().cloned()),
+            )),
+            ContentItem::Post(_) => None,
+        })
+        .collect();
+    let above = |parent: Option<&ContentPath>| {
+        std::iter::successors(parent.and_then(|path| own.get(path)), |(_, parent)| {
+            parent.as_ref().and_then(|path| own.get(path))
+        })
+        .take(MAX_PAGE_LEVELS)
+        .fold(VisibleFrom::Always, |visible, (own, _)| visible.later(*own))
+    };
+    items
+        .into_iter()
+        .map(|indexed| match &indexed.item {
+            ContentItem::Page(page) => {
+                let parent = above(page.parent());
+                indexed.below(parent)
+            }
+            ContentItem::Post(_) => indexed,
         })
         .collect()
 }

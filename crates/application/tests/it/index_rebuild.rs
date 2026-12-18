@@ -552,3 +552,55 @@ fn each_precondition_that_cannot_be_read_is_a_git_error() {
         );
     }
 }
+
+/// From when visitors see the item at `id`, written as a date-time in the sample zone.
+fn from(text: &str) -> domain::content::VisibleFrom {
+    let written = domain::content::WrittenDate::parse(text).unwrap();
+    let date = domain::content::ContentDate::new(written, &zone()).unwrap();
+    domain::content::VisibleFrom::From(date.instant())
+}
+
+#[test]
+fn each_item_is_put_visible_from_its_status_date_and_pages_above_it() {
+    use domain::content::VisibleFrom::{Always, Never};
+    let site = Site::new(&[]);
+    let store = FakeIndexStore::default();
+    site.rebuild(&store).unwrap();
+    let index = store.open().unwrap();
+    let visible_from = |kind, at: &str| {
+        let path = domain::content::ContentPath::new(at).unwrap();
+        index
+            .get(&ContentId::new(kind, path))
+            .unwrap()
+            .unwrap()
+            .visible_from
+    };
+    let expected = [
+        // Posts: drafts and private posts never; published and scheduled ones from their date.
+        (ContentKind::Post, "draft", Never),
+        (ContentKind::Post, "2026/notes", Never),
+        (ContentKind::Post, "2026/same-day-a", from("2026-03-01")),
+        (
+            ContentKind::Post,
+            "2027/coming",
+            from("2027-02-01T08:00:00Z"),
+        ),
+        // A published page without a date always, and a draft page under it never.
+        (ContentKind::Page, "about", Always),
+        (ContentKind::Page, "about/team", Never),
+        // Published pages under a draft page never.
+        (ContentKind::Page, "docs/guide", Never),
+        (ContentKind::Page, "docs/guide/start", Never),
+        // A page scheduled earlier than its parent from the parent's date.
+        (ContentKind::Page, "events/launch", from("2027-03-01")),
+        // An undated published page from its dated parent's date.
+        (
+            ContentKind::Page,
+            "news/archive",
+            from("2026-01-01T12:00:00Z"),
+        ),
+    ];
+    for (kind, at, visible) in expected {
+        assert_eq!(visible_from(kind, at), visible, "{at}");
+    }
+}

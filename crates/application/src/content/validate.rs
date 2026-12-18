@@ -216,26 +216,20 @@ fn build(
     };
     let path_in_kind = id.path().clone();
     let item = match id.kind() {
-        ContentKind::Post => Post::new(path_in_kind, details, sticky)
-            .map(ContentItem::Post)
-            .map_err(|error| {
-                let status = leaf("status").map(|l| l.node.position);
-                let problem = Problem::new(
-                    ProblemCode::MissingSetting,
-                    path,
-                    format!("`date` {error}"),
-                )
-                .setting("date")
-                .expected(FieldKind::DateTime.article())
-                .help(Some(
-                    "add the date it was published, such as `date: 2026-12-17`, or make it a \
-                     draft"
-                        .to_owned(),
-                ));
-                vec![status.map_or(problem.clone(), |p| problem.at(p))]
-            })?,
-        ContentKind::Page => ContentItem::Page(Page::new(path_in_kind, details, parent)),
-    };
+        ContentKind::Post => Post::new(path_in_kind, details, sticky).map(ContentItem::Post),
+        ContentKind::Page => Page::new(path_in_kind, details, parent).map(ContentItem::Page),
+    }
+    .map_err(|error| {
+        let status = leaf("status").map(|l| l.node.position);
+        let problem = Problem::new(ProblemCode::MissingSetting, path, format!("`date` {error}"))
+            .setting("date")
+            .expected(FieldKind::DateTime.article())
+            .help(Some(
+                "add the date it is published at, such as `date: 2026-12-17`, or make it a draft"
+                    .to_owned(),
+            ));
+        vec![status.map_or(problem.clone(), |p| problem.at(p))]
+    })?;
     Ok((item, places))
 }
 
@@ -359,7 +353,7 @@ fn help(error: &InvalidValue, field: &str) -> String {
         InvalidValue::Slug { suggestion: None } => {
             "use lowercase letters and digits with hyphens, such as `my-first-post`"
         }
-        InvalidValue::Status { .. } => "use `draft` or `published`",
+        InvalidValue::Status => "use `draft`, `published`, `scheduled`, or `private`",
         InvalidValue::Date => "for example 2026-12-17T09:30:00+01:00",
         InvalidValue::NoSuchLocalTime | InvalidValue::AmbiguousLocalTime => {
             "add the offset from UTC, such as +01:00"

@@ -195,26 +195,34 @@ fn details(status: ContentStatus, dates: Dates) -> Result<Details, InvalidValue>
 }
 
 #[test]
-fn a_published_post_needs_a_date() -> TestResult {
+fn posts_and_pages_need_the_date_their_status_needs() -> TestResult {
     let path = ContentPath::new("hello")?;
-    assert_eq!(
-        Post::new(
-            path.clone(),
-            details(ContentStatus::Published, Dates::default())?,
-            false
-        ),
-        Err(InvalidValue::PublishedWithoutDate)
-    );
-    let draft = Post::new(
-        path.clone(),
-        details(ContentStatus::Draft, Dates::default())?,
-        true,
-    )?;
-    assert!(draft.sticky());
-    assert_eq!(draft.path(), &path);
     let dated = Dates::new(Some(date("2026-12-17")?), None)?;
-    let published = Post::new(path, details(ContentStatus::Published, dated)?, false)?;
-    assert_eq!(published.details().status, ContentStatus::Published);
+    for status in ContentStatus::ALL {
+        let post = Post::new(path.clone(), details(status, Dates::default())?, true);
+        let page = Page::new(path.clone(), details(status, Dates::default())?, None);
+        let refused = InvalidValue::StatusNeedsDate {
+            status: status.as_str(),
+        };
+        match status {
+            ContentStatus::Draft => {
+                assert!(post?.sticky());
+                assert_eq!(page?.path(), &path);
+            }
+            ContentStatus::Scheduled => {
+                assert_eq!(post, Err(refused.clone()));
+                assert_eq!(page.map(|_| ()), Err(refused));
+            }
+            ContentStatus::Published | ContentStatus::Private => {
+                assert_eq!(post, Err(refused));
+                assert_eq!(page?.details().status, status);
+            }
+        }
+        let post = Post::new(path.clone(), details(status, dated)?, false)?;
+        assert_eq!(post.details().status, status);
+        let page = Page::new(path.clone(), details(status, dated)?, None)?;
+        assert_eq!(page.details().dates.date(), dated.date());
+    }
     Ok(())
 }
 
@@ -230,7 +238,7 @@ fn items_know_their_identity_kind_and_owner() -> TestResult {
         ContentPath::new("team")?,
         details(ContentStatus::Draft, Dates::default())?,
         Some(parent.clone()),
-    );
+    )?;
     assert_eq!(page.parent(), Some(&parent));
     assert_eq!(page.path().as_str(), "team");
     assert_eq!(page.details().title.as_str(), "Hello");

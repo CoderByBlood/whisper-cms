@@ -7,7 +7,10 @@ use application::index::{
     ContentIndex, INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore,
     IndexedItem,
 };
-use domain::content::{ContentDate, ContentId, ContentItem, ContentKind, ContentPath, Slug};
+use domain::content::{
+    ContentDate, ContentId, ContentItem, ContentKind, ContentPath, Slug, Sticky,
+};
+use jiff::Timestamp;
 
 /// A committed index: its build record and its items by identity.
 #[derive(Clone, Debug)]
@@ -267,5 +270,42 @@ impl ContentIndex for FakeIndex {
             .collect();
         children.sort_by(|a, b| a.item.details().slug.cmp(&b.item.details().slug));
         Ok(children.into_iter().map(|item| item.item.id()).collect())
+    }
+
+    fn visible_posts(
+        &self,
+        moment: Timestamp,
+        which: Sticky,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        let mut posts: Vec<_> = self
+            .items()
+            .filter_map(|item| match &item.item {
+                ContentItem::Post(post)
+                    if item.visible_from.at(moment) && which.takes(post.sticky()) =>
+                {
+                    Some((std::cmp::Reverse(item.visible_from), item.item.id()))
+                }
+                _ => None,
+            })
+            .collect();
+        posts.sort();
+        let skip = usize::try_from(offset).unwrap_or(usize::MAX);
+        let take = usize::try_from(limit).unwrap_or(usize::MAX);
+        Ok(posts
+            .into_iter()
+            .skip(skip)
+            .take(take)
+            .map(|(_, id)| id)
+            .collect())
+    }
+
+    fn next_change(&self, after: Timestamp) -> Result<Option<Timestamp>, IndexError> {
+        Ok(self
+            .items()
+            .filter_map(|item| item.visible_from.instant())
+            .filter(|instant| *instant > after)
+            .min())
     }
 }

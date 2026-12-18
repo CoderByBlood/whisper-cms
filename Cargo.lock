@@ -36,6 +36,7 @@ version = "0.1.0"
 dependencies = [
  "application",
  "domain",
+ "jiff 1.1.1",
  "proptest",
  "redb",
  "tempfile",
@@ -4717,6 +4718,7 @@ dependencies = [
  "domain",
  "jiff 1.1.1",
  "opentelemetry-proto",
+ "proptest",
  "prost",
  "rcgen",
  "reqwest",

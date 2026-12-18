@@ -131,7 +131,7 @@ fn built_json(rebuilt: &Rebuilt) -> serde_json::Value {
 }
 
 /// Reports invalid settings, policy, or content as `whisper validate` does, and returns 78.
-fn refuse_invalid(format: ReportFormat, invalid: &Invalid, subject: &str) -> ExitStatus {
+pub fn refuse_invalid(format: ReportFormat, invalid: &Invalid, subject: &str) -> ExitStatus {
     match format {
         ReportFormat::Human => report_invalid(invalid, subject),
         ReportFormat::Json => print(&format!(

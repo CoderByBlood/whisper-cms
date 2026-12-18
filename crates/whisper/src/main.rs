@@ -3,6 +3,7 @@
 //! docs/observability.md).
 
 mod cli;
+mod content_list;
 mod init;
 mod instance;
 mod rebuild_index;
@@ -24,7 +25,7 @@ use application::telemetry::catalogue::COMMAND_DURATION;
 use application::telemetry::{Label, Metrics};
 use clap::Parser;
 
-use crate::cli::{Cli, Command, PolicyCommand};
+use crate::cli::{Cli, Command, ContentCommand, PolicyCommand};
 use crate::report::ExitStatus;
 
 /// How long exported telemetry may take to flush at exit (SC-008).
@@ -113,6 +114,7 @@ fn execute(command: &Command, metrics: &OtelMetrics) -> ExitStatus {
         Command::Integrity(args) => repository::integrity(args, metrics),
         Command::Init(args) => init::run(args),
         Command::RebuildIndex(args) => rebuild_index::run(args, metrics),
+        Command::Content(ContentCommand::List(args)) => content_list::run(args, metrics),
         Command::SelfTest(args) => match self_test::run(args) {
             Ok(()) => {
                 let _ = writeln!(io::stdout(), "self-test passed");

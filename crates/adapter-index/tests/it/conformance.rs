@@ -5,7 +5,7 @@ use std::cell::Cell;
 use adapter_index::RedbIndex;
 use domain::configuration::TimeZoneName;
 use testkit::conformance::index_store;
-use testkit::content::{SAMPLE_ZONE, sample_indexed_items};
+use testkit::content::{SAMPLE_ZONE, generated_indexed_items, sample_indexed_items};
 
 #[test]
 fn redb_index_conforms() {
@@ -20,4 +20,23 @@ fn redb_index_conforms() {
         index_store::check(fresh, &sample_indexed_items(), &zone),
         Ok(())
     );
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(24))]
+
+    #[test]
+    fn redb_index_conforms_for_generated_posts(
+        posts in proptest::collection::vec((0_u8..4, -48_i16..48, proptest::bool::ANY), 0..24),
+    ) {
+        let scratch = tempfile::tempdir().unwrap();
+        let made = Cell::new(0_u32);
+        let fresh = || {
+            made.set(made.get() + 1);
+            RedbIndex::new(scratch.path().join(format!("index-{}", made.get())))
+        };
+        let zone = TimeZoneName::parse(SAMPLE_ZONE).unwrap();
+        let items = generated_indexed_items(&posts);
+        proptest::prop_assert_eq!(index_store::check(fresh, &items, &zone), Ok(()));
+    }
 }

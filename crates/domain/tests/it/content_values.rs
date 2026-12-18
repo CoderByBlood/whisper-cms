@@ -143,35 +143,44 @@ fn a_file_name_gives_the_default_slug() -> TestResult {
 }
 
 #[test]
-fn statuses_are_draft_or_published_for_now() -> TestResult {
+fn statuses_are_draft_published_scheduled_or_private() -> TestResult {
     assert_eq!(ContentStatus::default(), ContentStatus::Draft);
-    assert_eq!(ContentStatus::parse("draft")?, ContentStatus::Draft);
-    assert_eq!(ContentStatus::parse("published")?, ContentStatus::Published);
-    assert_eq!(ContentStatus::Draft.as_str(), "draft");
-    assert_eq!(ContentStatus::Published.as_str(), "published");
-    for later in ["scheduled", "private"] {
-        assert_eq!(
-            ContentStatus::parse(later),
-            Err(InvalidValue::Status { later: true })
-        );
+    let names = ContentStatus::ALL.map(ContentStatus::as_str);
+    assert_eq!(names, ["draft", "published", "scheduled", "private"]);
+    for status in ContentStatus::ALL {
+        assert_eq!(ContentStatus::parse(status.as_str())?, status);
+    }
+    for refused in ["Draft", "pending", "", " draft"] {
+        assert_eq!(ContentStatus::parse(refused), Err(InvalidValue::Status));
     }
     assert_eq!(
-        ContentStatus::parse("Draft"),
-        Err(InvalidValue::Status { later: false })
+        InvalidValue::Status.to_string(),
+        "must be `draft`, `published`, `scheduled`, or `private`"
     );
-    assert_eq!(Status::from(ContentStatus::Draft), Status::Draft);
-    assert_eq!(Status::from(ContentStatus::Published), Status::Published);
-    let messages = [
-        InvalidValue::Status { later: true }.to_string(),
-        InvalidValue::Status { later: false }.to_string(),
-    ];
-    assert!(
-        messages
-            .iter()
-            .all(|m| m.contains("`draft` or `published`"))
+    assert_eq!(
+        ContentStatus::ALL.map(Status::from),
+        [
+            Status::Draft,
+            Status::Published,
+            Status::Scheduled,
+            Status::Private
+        ]
     );
-    assert!(messages[0].contains("not supported yet"));
     Ok(())
+}
+
+#[test]
+fn scheduled_items_and_published_or_private_posts_need_a_date() {
+    let needs = |kind| ContentStatus::ALL.map(|status| status.needs_date(kind));
+    assert_eq!(needs(ContentKind::Post), [false, true, true, true]);
+    assert_eq!(needs(ContentKind::Page), [false, false, true, false]);
+    assert_eq!(
+        InvalidValue::StatusNeedsDate {
+            status: "scheduled"
+        }
+        .to_string(),
+        "is required when `status` is `scheduled`"
+    );
 }
 
 #[test]
@@ -239,7 +248,10 @@ fn messages_never_echo_the_value() {
         InvalidValue::AmbiguousLocalTime.to_string(),
         InvalidValue::UpdatedBeforeDate.to_string(),
         InvalidValue::UpdatedWithoutDate.to_string(),
-        InvalidValue::PublishedWithoutDate.to_string(),
+        InvalidValue::StatusNeedsDate {
+            status: "published",
+        }
+        .to_string(),
     ];
     assert!(messages.iter().all(|m| !m.is_empty()));
 }

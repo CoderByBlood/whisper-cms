@@ -3,20 +3,57 @@
 use std::path::PathBuf;
 
 use domain::configuration::TimeZoneName;
-use domain::content::{ContentId, ContentItem, ContentPath, Slug};
+use domain::content::{ContentId, ContentItem, ContentPath, Slug, Sticky, VisibleFrom};
 use domain::repository::CommitId;
+use jiff::Timestamp;
 
 /// The version of the index's layout and item encoding. An index of another version is rebuilt,
-/// never migrated (research R9).
-pub const INDEX_SCHEMA_VERSION: u32 = 1;
+/// never migrated (research R9). Version 2 adds each item's `visible_from` and the tables of
+/// specs/011-publishing-states research R4.
+pub const INDEX_SCHEMA_VERSION: u32 = 2;
 
-/// A post or page as the index holds it: the item and its Markdown body, byte for byte.
+/// A post or page as the index holds it: the item, its Markdown body, byte for byte, and from when
+/// visitors see it (specs/011-publishing-states data-model.md `IndexedItem`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct IndexedItem {
     /// The item.
     pub item: ContentItem,
     /// The Markdown after the front matter.
     pub body: String,
+    /// From when visitors see it: its own value for a post, and for a page also no earlier than
+    /// every page above it.
+    pub visible_from: VisibleFrom,
+}
+
+impl IndexedItem {
+    /// `item` and `body`, visible from the item's own value, as a post or a top page is.
+    ///
+    /// ```
+    /// # use application::index::IndexedItem;
+    /// # use domain::content::VisibleFrom;
+    /// # fn check(item: domain::content::ContentItem) {
+    /// let indexed = IndexedItem::new(item.clone(), String::new());
+    /// assert_eq!(indexed.visible_from, VisibleFrom::of(item.details()));
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn new(item: ContentItem, body: String) -> Self {
+        let visible_from = VisibleFrom::of(item.details());
+        Self {
+            item,
+            body,
+            visible_from,
+        }
+    }
+
+    /// The same item, below a page visible from `parent`: visible only once both are.
+    #[must_use]
+    pub fn below(self, parent: VisibleFrom) -> Self {
+        Self {
+            visible_from: self.visible_from.later(parent),
+            ..self
+        }
+    }
 }
 
 /// What an index was built from: its schema version, the commit, the site's time zone (which the
@@ -158,4 +195,27 @@ pub trait ContentIndex {
     ///
     /// [`IndexError::Damaged`].
     fn children(&self, parent: Option<&ContentPath>) -> Result<Vec<ContentId>, IndexError>;
+
+    /// At most `limit` identities of the posts whose `visible_from` is at or before `moment`, from
+    /// position `offset`, newest first: by date descending, then by identity. `which` takes all of
+    /// them, only the sticky ones, or only the others (specs/011-publishing-states research R3).
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    fn visible_posts(
+        &self,
+        moment: Timestamp,
+        which: Sticky,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError>;
+
+    /// The earliest instant `t` of an item, post or page, visible `From(t)` with `t` after
+    /// `after`; `None` when no item becomes visible later.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    fn next_change(&self, after: Timestamp) -> Result<Option<Timestamp>, IndexError>;
 }

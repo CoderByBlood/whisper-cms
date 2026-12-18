@@ -38,7 +38,7 @@ fn page(path: &str, slug: &str, parent: Option<&str>) -> Result<ContentItem, Inv
         ContentPath::new(path)?,
         details(slug, "ana")?,
         parent.map(ContentPath::new).transpose()?,
-    )))
+    )?))
 }
 
 fn id(kind: ContentKind, path: &str) -> Result<ContentId, InvalidValue> {

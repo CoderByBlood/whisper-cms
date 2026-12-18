@@ -93,11 +93,9 @@ fn item(
     };
     let path = ContentPath::new("folder/item").ok()?;
     if page {
-        Some(ContentItem::Page(Page::new(
-            path,
-            details,
-            ContentPath::new("folder").ok(),
-        )))
+        Some(ContentItem::Page(
+            Page::new(path, details, ContentPath::new("folder").ok()).ok()?,
+        ))
     } else {
         Post::new(path, details, sticky).ok().map(ContentItem::Post)
     }

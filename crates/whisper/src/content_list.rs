@@ -1,0 +1,238 @@
+//! `whisper content list`: every post and page in the content index, with its status and whether
+//! visitors see it at a moment (specs/011-publishing-states/contracts/whisper-cli.md).
+
+use std::io::{self, Write};
+
+use adapter_config::TomlFiles;
+use adapter_git::GixRepositories;
+use adapter_index::RedbIndex;
+use application::configuration::load;
+use application::repository::{GitError, SiteRepositories, SiteRepository};
+use application::telemetry::Metrics;
+use application::visibility::{ContentListing, ListError, ListedItem, list_content};
+use domain::configuration::{InvalidValue, TimeZoneName};
+use domain::content::{ContentDate, WrittenDate};
+use jiff::Timestamp;
+
+use crate::cli::{ContentListArgs, ReportFormat};
+use crate::instance::{current_directory, overrides, settings_location};
+use crate::rebuild_index::refuse_invalid;
+use crate::report::ExitStatus;
+use crate::repository::git_status;
+
+/// A `--at` that is not a moment.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "`--at {text}` is not a moment: it {reason}; use a day such as `2026-12-21`, a local date-time such as `2026-12-21T09:00`, or a date-time with an offset such as `2026-12-21T09:00:00+01:00`"
+)]
+struct BadMoment {
+    text: String,
+    reason: InvalidValue,
+}
+
+/// Why the content could not be listed.
+#[derive(Debug, thiserror::Error)]
+enum Refusal {
+    #[error("the site directory holds no repository; run `whisper init` or `whisper pull` first")]
+    NoRepository,
+    #[error("the repository has nothing checked out; run `whisper pull` first")]
+    NothingCheckedOut,
+    #[error(transparent)]
+    Git(GitError),
+    #[error(transparent)]
+    List(#[from] ListError),
+}
+
+impl Refusal {
+    /// The JSON `reason` of the refusal.
+    const fn kind(&self) -> &'static str {
+        match self {
+            Self::NoRepository => "no_repository",
+            Self::NothingCheckedOut => "nothing_checked_out",
+            Self::Git(error) => error.kind(),
+            Self::List(error) => error.kind(),
+        }
+    }
+
+    /// The exit status of the refusal: a repository's error as `whisper pull` gives it, and any
+    /// other from [`STATUSES`].
+    fn status(&self) -> ExitStatus {
+        match self {
+            Self::Git(error) => git_status(error),
+            other => STATUSES
+                .iter()
+                .find(|(kind, _)| *kind == other.kind())
+                .map_or(ExitStatus::InvalidInput, |(_, status)| *status),
+        }
+    }
+}
+
+/// The exit status of each refusal that is not 65 (contracts/whisper-cli.md).
+const STATUSES: [(&str, ExitStatus); 3] = [
+    ("no_repository", ExitStatus::NoInput),
+    ("in_use", ExitStatus::TemporaryFailure),
+    ("io", ExitStatus::Failure),
+];
+
+/// `whisper content list`.
+pub fn run(args: &ContentListArgs, metrics: &impl Metrics) -> ExitStatus {
+    let base = current_directory();
+    let location = match settings_location(args.instance.settings.as_deref(), &base) {
+        Ok(location) => location,
+        Err(error) => return crate::fail(&error, ExitStatus::Usage),
+    };
+    let loaded = match load(
+        &TomlFiles,
+        metrics,
+        &location,
+        &overrides(&args.instance, base),
+    ) {
+        Ok(loaded) => loaded,
+        Err(invalid) => return refuse_invalid(args.format, &invalid, "configuration"),
+    };
+    let zone = loaded.site.time_zone();
+    let moment = match args.at.as_deref().map(|text| moment(text, zone)) {
+        None => Timestamp::now(),
+        Some(Ok(moment)) => moment,
+        Some(Err(error)) => return crate::fail(&error, ExitStatus::Usage),
+    };
+    let directory = loaded.settings.site_directory();
+    let listed = checked_out(&directory.repository()).and_then(|commit| {
+        let store = RedbIndex::new(directory.index());
+        list_content(&store, &commit, zone, moment).map_err(Refusal::from)
+    });
+    match listed {
+        Ok(listing) => {
+            print(&match args.format {
+                ReportFormat::Human => human(&listing, zone),
+                ReportFormat::Json => format!("{}\n", json(&listing)),
+            });
+            ExitStatus::Success
+        }
+        Err(refusal) => refuse(args.format, &refusal),
+    }
+}
+
+/// The instant `text` means in `zone`.
+fn moment(text: &str, zone: &TimeZoneName) -> Result<Timestamp, BadMoment> {
+    WrittenDate::parse(text)
+        .and_then(|written| ContentDate::new(written, zone))
+        .map(|date| date.instant())
+        .map_err(|reason| BadMoment {
+            text: text.to_owned(),
+            reason,
+        })
+}
+
+/// The commit the repository at `path` has checked out.
+fn checked_out(path: &std::path::Path) -> Result<domain::repository::CommitId, Refusal> {
+    GixRepositories::default()
+        .open(path)
+        .map_err(Refusal::Git)
+        .and_then(|repository| repository.ok_or(Refusal::NoRepository))
+        .and_then(|repository| repository.checked_out().map_err(Refusal::Git))
+        .and_then(|held| held.ok_or(Refusal::NothingCheckedOut))
+        .map(|held| held.commit)
+}
+
+fn print(text: &str) {
+    let _ = io::stdout().write_all(text.as_bytes());
+}
+
+/// `moment` in `zone`, to the second, with its offset and the zone's name.
+fn in_zone(moment: Timestamp, zone: &TimeZoneName) -> String {
+    let tz = jiff::tz::TimeZone::get(zone.as_str()).unwrap_or(jiff::tz::TimeZone::UTC);
+    let local = moment.to_zoned_datetime(tz);
+    format!(
+        "{} [{}]",
+        local.strftime("%Y-%m-%dT%H:%M:%S%:z"),
+        zone.as_str()
+    )
+}
+
+/// The human listing.
+fn human(listing: &ContentListing, zone: &TimeZoneName) -> String {
+    let commit = listing.commit.as_str();
+    let date = |item: &ListedItem| {
+        item.date
+            .map_or_else(|| "-".to_owned(), |date| date.to_string())
+    };
+    let width = listing
+        .posts
+        .iter()
+        .chain(&listing.pages)
+        .map(|item| date(item).chars().count())
+        .max()
+        .unwrap_or(1);
+    let line = |item: &ListedItem, sticky: Option<bool>| {
+        let visible = if item.visible { "visible" } else { "hidden" };
+        let sticky = sticky.map_or_else(String::new, |sticky| {
+            format!("{:<6}  ", if sticky { "sticky" } else { "-" })
+        });
+        format!(
+            "  {visible:<7}  {:<9}  {:<width$}  {sticky}{}\n",
+            item.status.as_str(),
+            date(item),
+            item.id.path().as_str(),
+        )
+    };
+    let mut text = format!(
+        "at {}, commit {}\n\nposts\n",
+        in_zone(listing.moment, zone),
+        commit.get(..12).unwrap_or(commit)
+    );
+    text.extend(
+        listing
+            .posts
+            .iter()
+            .map(|item| line(item, Some(item.sticky))),
+    );
+    text.push_str("\npages\n");
+    text.extend(listing.pages.iter().map(|item| line(item, None)));
+    let next = listing
+        .next_change
+        .map_or_else(|| "none".to_owned(), |next| in_zone(next, zone));
+    text + &format!("\nnext change: {next}\n")
+}
+
+/// The JSON listing.
+fn json(listing: &ContentListing) -> serde_json::Value {
+    let item = |item: &ListedItem, sticky: bool| {
+        let mut value = serde_json::json!({
+            "path": item.id.path().as_str(),
+            "status": item.status.as_str(),
+            "date": item.date.map(|date| date.to_string()),
+            "visible": item.visible,
+        });
+        if let (true, Some(fields)) = (sticky, value.as_object_mut()) {
+            fields.insert("sticky".to_owned(), serde_json::Value::Bool(item.sticky));
+        }
+        value
+    };
+    serde_json::json!({
+        "outcome": "listed",
+        "commit": listing.commit.as_str(),
+        "moment": listing.moment.to_string(),
+        "posts": listing.posts.iter().map(|post| item(post, true)).collect::<Vec<_>>(),
+        "pages": listing.pages.iter().map(|page| item(page, false)).collect::<Vec<_>>(),
+        "next_change": listing.next_change.map(|next| next.to_string()),
+    })
+}
+
+/// Reports `refusal` and returns its status.
+fn refuse(format: ReportFormat, refusal: &Refusal) -> ExitStatus {
+    match format {
+        ReportFormat::Human => {
+            let _ = io::stderr().write_all(crate::report::render(refusal).as_bytes());
+        }
+        ReportFormat::Json => print(&format!(
+            "{}\n",
+            serde_json::json!({
+                "outcome": "refused",
+                "reason": refusal.kind(),
+                "message": refusal.to_string(),
+            })
+        )),
+    }
+    refusal.status()
+}

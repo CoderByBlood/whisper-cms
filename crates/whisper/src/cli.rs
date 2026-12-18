@@ -67,6 +67,9 @@ pub enum Command {
     /// no uncommitted changes, and its content is valid. The previous index stays until the new
     /// one is complete.
     RebuildIndex(RebuildIndexArgs),
+    /// Works with the site's posts and pages.
+    #[command(subcommand)]
+    Content(ContentCommand),
     /// Exercises diagnostics, metrics, and error reporting; for testing.
     #[command(hide = true)]
     SelfTest(SelfTestArgs),
@@ -87,9 +90,35 @@ impl Command {
             Self::Integrity(_) => "integrity",
             Self::Init(_) => "init",
             Self::RebuildIndex(_) => "rebuild-index",
+            Self::Content(ContentCommand::List(_)) => "content-list",
             Self::SelfTest(_) => "self-test",
         }
     }
+}
+
+/// The `content` commands (specs/011-publishing-states/contracts/whisper-cli.md).
+#[derive(Subcommand)]
+pub enum ContentCommand {
+    /// Lists every post and page in the content index, with its status and whether visitors see
+    /// it at a moment, and when that next changes.
+    List(ContentListArgs),
+}
+
+/// Options of `content list`.
+#[derive(Args)]
+pub struct ContentListArgs {
+    /// Which site's content to list.
+    #[command(flatten)]
+    pub instance: InstanceArgs,
+
+    /// The moment to list visibility at, in a form front matter accepts for dates: a day, a local
+    /// date-time in the site's time zone, or a date-time with an offset [default: now].
+    #[arg(long, value_name = "MOMENT")]
+    pub at: Option<String>,
+
+    /// How to write the listing.
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    pub format: ReportFormat,
 }
 
 /// The `policy` commands.
