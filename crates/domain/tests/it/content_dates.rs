@@ -3,8 +3,8 @@
 
 use domain::configuration::{InvalidValue, TimeZoneName};
 use domain::content::{
-    ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus, ContentTitle,
-    Dates, Details, Page, Post, Slug, WrittenDate,
+    Assignments, ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus,
+    ContentTitle, Dates, Details, Page, Post, Slug, WrittenDate,
 };
 use domain::policy::{IdentityId, IdentityName};
 
@@ -191,6 +191,7 @@ fn details(status: ContentStatus, dates: Dates) -> Result<Details, InvalidValue>
         dates,
         excerpt: None,
         featured_image: None,
+        terms: Assignments::default(),
     })
 }
 

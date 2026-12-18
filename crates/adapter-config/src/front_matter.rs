@@ -38,6 +38,10 @@ impl FrontMatter for DocumentFrontMatter {
                     FieldValue::Text(value) => quoted(&value),
                     FieldValue::Boolean(value) => value.to_string(),
                     FieldValue::Date(date) => date.to_string(),
+                    FieldValue::List(texts) => {
+                        let quoted: Vec<String> = texts.iter().map(|t| quoted(t)).collect();
+                        format!("[{}]", quoted.join(", "))
+                    }
                 };
                 let _ = writeln!(text, "{name}{separator}{value}");
                 text

@@ -213,6 +213,7 @@ fn a_name_that_is_not_unicode_is_refused_by_the_content_check() {
         &FakeMetrics::default(),
         Path::new("/site"),
         &TimeZoneName::utc(),
+        &testkit::content::sample_taxonomies(),
         None,
     );
     let invalid = checked.invalid.unwrap();

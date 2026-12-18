@@ -5,7 +5,9 @@ use std::cell::Cell;
 use adapter_index::RedbIndex;
 use domain::configuration::TimeZoneName;
 use testkit::conformance::index_store;
-use testkit::content::{SAMPLE_ZONE, generated_indexed_items, sample_indexed_items};
+use testkit::content::{
+    SAMPLE_ZONE, generated_indexed_items, indexed_terms, sample_indexed_items, sample_indexed_terms,
+};
 
 #[test]
 fn redb_index_conforms() {
@@ -17,7 +19,12 @@ fn redb_index_conforms() {
     };
     let zone = TimeZoneName::parse(SAMPLE_ZONE).unwrap();
     assert_eq!(
-        index_store::check(fresh, &sample_indexed_items(), &zone),
+        index_store::check(
+            fresh,
+            &sample_indexed_items(),
+            &sample_indexed_terms(),
+            &zone
+        ),
         Ok(())
     );
 }
@@ -27,7 +34,7 @@ proptest::proptest! {
 
     #[test]
     fn redb_index_conforms_for_generated_posts(
-        posts in proptest::collection::vec((0_u8..4, -48_i16..48, proptest::bool::ANY), 0..24),
+        posts in proptest::collection::vec((0_u8..4, -48_i16..48, proptest::bool::ANY, proptest::num::u8::ANY), 0..24),
     ) {
         let scratch = tempfile::tempdir().unwrap();
         let made = Cell::new(0_u32);
@@ -37,6 +44,7 @@ proptest::proptest! {
         };
         let zone = TimeZoneName::parse(SAMPLE_ZONE).unwrap();
         let items = generated_indexed_items(&posts);
-        proptest::prop_assert_eq!(index_store::check(fresh, &items, &zone), Ok(()));
+        let terms = indexed_terms(&items);
+        proptest::prop_assert_eq!(index_store::check(fresh, &items, &terms, &zone), Ok(()));
     }
 }

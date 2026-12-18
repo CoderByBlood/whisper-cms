@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use super::{InvalidValue, SETTINGS_SCHEMA, SITE_SCHEMA};
+use crate::content::Taxonomies;
 
 /// A schema version this release reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -393,12 +394,14 @@ pub struct SiteConfiguration {
     base_address: BaseAddress,
     time_zone: TimeZoneName,
     environments: Environments,
+    taxonomies: Taxonomies,
 }
 
 impl SiteConfiguration {
-    /// A site configuration of the current schema, [`SITE_SCHEMA`].
+    /// A site configuration of the current schema, [`SITE_SCHEMA`], with the built-in taxonomies
+    /// only.
     #[must_use]
-    pub const fn new(
+    pub fn new(
         title: SiteTitle,
         description: Option<SiteDescription>,
         base_address: BaseAddress,
@@ -411,7 +414,14 @@ impl SiteConfiguration {
             base_address,
             time_zone,
             environments,
+            taxonomies: Taxonomies::default(),
         }
+    }
+
+    /// The same configuration with `taxonomies` (specs/012-taxonomies research R1).
+    #[must_use]
+    pub fn with_taxonomies(self, taxonomies: Taxonomies) -> Self {
+        Self { taxonomies, ..self }
     }
 
     /// The schema version, always [`SITE_SCHEMA`].
@@ -448,5 +458,11 @@ impl SiteConfiguration {
     #[must_use]
     pub const fn environments(&self) -> &Environments {
         &self.environments
+    }
+
+    /// The site's taxonomies: the built-ins and those it declares, and its default category.
+    #[must_use]
+    pub const fn taxonomies(&self) -> &Taxonomies {
+        &self.taxonomies
     }
 }

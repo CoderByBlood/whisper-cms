@@ -255,3 +255,49 @@ fn messages_never_echo_the_value() {
     ];
     assert!(messages.iter().all(|m| !m.is_empty()));
 }
+
+#[test]
+fn an_item_lists_at_most_100_distinct_terms_a_taxonomy() -> TestResult {
+    use domain::content::{Assignments, TaxonomySlug, TermPath};
+    let paths = |count: usize| -> Result<Vec<TermPath>, InvalidValue> {
+        (0..count)
+            .map(|at| TermPath::new(&format!("t{at}")))
+            .collect()
+    };
+    let tags = TaxonomySlug::tags();
+    let categories = TaxonomySlug::categories();
+    let none = Assignments::default();
+    assert!(none.is_empty());
+    assert_eq!(none.get(&tags), []);
+    let listed = none
+        .with(tags.clone(), paths(Assignments::MAX_TERMS)?)?
+        .with(
+            categories.clone(),
+            vec![TermPath::new("news")?, TermPath::new("guides/rust")?],
+        )?;
+    assert_eq!(listed.get(&tags).len(), 100);
+    let order: Vec<&str> = listed.iter().map(|(t, _)| t.as_str()).collect();
+    assert_eq!(order, ["categories", "tags"]);
+    let written: Vec<&str> = listed
+        .get(&categories)
+        .iter()
+        .map(TermPath::as_str)
+        .collect();
+    assert_eq!(
+        written,
+        ["news", "guides/rust"],
+        "the order written is kept"
+    );
+    let emptied = listed.clone().with(tags.clone(), Vec::new())?;
+    assert_eq!(emptied.get(&tags), []);
+    assert_eq!(emptied.iter().count(), 1);
+    assert_eq!(
+        Assignments::default().with(tags.clone(), paths(101)?),
+        Err(InvalidValue::TooMany { max: 100 })
+    );
+    assert_eq!(
+        Assignments::default().with(tags, vec![TermPath::new("a")?, TermPath::new("a")?]),
+        Err(InvalidValue::Duplicate)
+    );
+    Ok(())
+}

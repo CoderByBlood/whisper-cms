@@ -15,7 +15,10 @@ use application::repository::{BranchMove, GitError, SiteRepositories, SiteReposi
 use domain::configuration::{BranchName, RepositorySource, TimeZoneName};
 use domain::content::{ContentId, ContentKind};
 use domain::repository::{CommitId, UncommittedChange, VerifiedRecord};
-use testkit::content::{SAMPLE_ZONE, sample_indexed_items};
+use testkit::content::{
+    SAMPLE_INDEXED_TERMS, SAMPLE_ZONE, sample_indexed_items, sample_indexed_terms,
+    sample_taxonomies, sample_term_files,
+};
 use testkit::fakes::{
     FakeCredentials, FakeFrontMatter, FakeIndexStore, FakeMetrics, FakeRepositories, FakeRepository,
 };
@@ -62,7 +65,8 @@ impl Site {
         let repositories = FakeRepositories::default();
         let source = RepositorySource::Local(PathBuf::from("/source"));
         let front_matter = FakeFrontMatter::default();
-        let written = files(&front_matter, &sample_indexed_items());
+        let mut written = files(&front_matter, &sample_indexed_items());
+        written.extend(sample_term_files(&front_matter));
         let mut all: Vec<(&str, &[u8])> = written
             .iter()
             .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
@@ -101,6 +105,7 @@ impl Site {
             store,
             &FakeMetrics::default(),
             &zone(),
+            &testkit::content::sample_taxonomies(),
             None,
         )
     }
@@ -115,6 +120,7 @@ fn earlier() -> (FakeIndexStore, Vec<IndexedItem>) {
         zone: zone(),
         posts: 2,
         pages: 0,
+        taxonomies: domain::content::Taxonomies::default(),
     };
     (FakeIndexStore::default().with_index(build, &items), items)
 }
@@ -142,9 +148,21 @@ fn a_rebuild_writes_every_item_with_its_body_and_the_build_record() {
             zone: zone(),
             posts: u64::try_from(posts).unwrap(),
             pages: u64::try_from(expected.len() - posts).unwrap(),
+            taxonomies: sample_taxonomies(),
         }
     );
     assert_eq!(store.committed_items(), Some(expected));
+    assert_eq!(rebuilt.terms, u64::try_from(SAMPLE_INDEXED_TERMS).unwrap());
+    let index = store.open().unwrap();
+    let indexed: Vec<_> = sample_taxonomies()
+        .iter()
+        .flat_map(|taxonomy| index.terms(taxonomy.slug()).unwrap())
+        .collect();
+    let mut expected_terms = sample_indexed_terms();
+    expected_terms.sort_by(|a, b| a.term.id().cmp(b.term.id()));
+    let mut indexed_sorted = indexed;
+    indexed_sorted.sort_by(|a, b| a.term.id().cmp(b.term.id()));
+    assert_eq!(indexed_sorted, expected_terms);
     assert_eq!(store.open().unwrap().build(), &rebuilt.build);
 }
 
@@ -164,6 +182,10 @@ impl IndexRebuild for RecordingRebuild {
     fn put(&mut self, item: &IndexedItem) -> Result<(), IndexError> {
         self.put.borrow_mut().push(item.item.id());
         self.inner.put(item)
+    }
+
+    fn put_term(&mut self, term: &application::index::IndexedTerm) -> Result<(), IndexError> {
+        self.inner.put_term(term)
     }
 
     fn commit(self, build: &IndexBuild) -> Result<(), IndexError> {
@@ -224,6 +246,7 @@ fn a_site_without_content_builds_an_empty_index() {
         &store,
         &FakeMetrics::default(),
         &zone(),
+        &testkit::content::sample_taxonomies(),
         None,
     )
     .unwrap();
@@ -242,6 +265,7 @@ fn a_missing_repository_is_refused_first() {
         &store,
         &FakeMetrics::default(),
         &zone(),
+        &testkit::content::sample_taxonomies(),
         None,
     );
     assert_eq!(refused, Err(RebuildError::NoRepository));
@@ -403,6 +427,18 @@ fn a_failing_put_leaves_the_previous_index() {
 }
 
 #[test]
+fn a_failing_term_put_leaves_the_previous_index() {
+    let site = Site::new(&[]);
+    let (store, items) = earlier();
+    let store = store.failing_put_term();
+    assert!(matches!(
+        site.rebuild(&store),
+        Err(RebuildError::Index(IndexError::Unwritable { .. }))
+    ));
+    assert!(unchanged(&store, &items));
+}
+
+#[test]
 fn an_index_in_use_is_refused() {
     let site = Site::new(&[]);
     let store = FakeIndexStore::default().held_by_another_process();
@@ -437,7 +473,8 @@ fn a_body_that_cannot_be_read_again_fails_the_rebuild() {
     let _ = probe.rebuild(&FakeIndexStore::default()).unwrap();
     let calls = probe.repositories.calls();
     let rebuild = calls.get(before..).unwrap();
-    let reads = sample_indexed_items().len();
+    // The first pass reads every item and every term file.
+    let reads = sample_indexed_items().len() + sample_term_files(&probe.front_matter).len();
     // The first read of the second pass.
     let at = rebuild
         .iter()

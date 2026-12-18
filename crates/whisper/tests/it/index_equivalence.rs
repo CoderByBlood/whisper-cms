@@ -12,12 +12,13 @@ use std::path::PathBuf;
 use adapter_index::{INDEX_FILE, RedbIndex};
 use application::index::{
     ContentIndex, IndexBuild, IndexError, IndexRebuild, IndexSnapshot, IndexStore, IndexedItem,
-    snapshot,
+    IndexedTerm, snapshot,
 };
 use site_repository::{ONE, Site, assert_status};
 
 /// A post of `index`, of every status in turn: a draft without a date, published, published and
-/// sticky, scheduled, private, and scheduled and sticky, each dated but the draft.
+/// sticky, scheduled, private, and scheduled and sticky, each dated but the draft. Each but every
+/// fifth has categories (`rust` naming `guides/rust` by its slug) and tags.
 fn post(index: usize) -> Vec<u8> {
     let date = format!("date = 2026-{:02}-{:02}\n", 1 + index % 12, 1 + index % 28);
     let status = match index % 6 {
@@ -28,7 +29,20 @@ fn post(index: usize) -> Vec<u8> {
         4 => format!("status = \"private\"\n{date}"),
         _ => format!("status = \"scheduled\"\nsticky = true\n{date}"),
     };
-    format!("+++\ntitle = \"Post {index}\"\nauthor = \"ana\"\n{status}+++\nBody {index}\n")
+    let categories = match index % 3 {
+        0 => "[\"rust\"]",
+        1 => "[\"guides\", \"news\"]",
+        _ => "[\"news\"]",
+    };
+    let terms = if index.is_multiple_of(5) {
+        String::new()
+    } else {
+        format!(
+            "categories = {categories}\ntags = [\"t{}\", \"all\"]\n",
+            index % 4
+        )
+    };
+    format!("+++\ntitle = \"Post {index}\"\nauthor = \"ana\"\n{status}{terms}+++\nBody {index}\n")
         .into_bytes()
 }
 
@@ -38,7 +52,10 @@ fn page(title: &str, parent: Option<&str>, status: &str) -> Vec<u8> {
     format!("---\ntitle: {title}\nauthor: ana\n{parent}{status}\n---\n{title} body\n").into_bytes()
 }
 
-/// The content of a site: posts in two folders, and pages under one another.
+/// The categories of the site.
+const CATEGORIES: &str = "[[terms]]\npath = \"guides\"\nname = \"Guides\"\n\n[[terms]]\npath = \"guides/rust\"\nname = \"Rust\"\n\n[[terms]]\npath = \"news\"\nname = \"News\"\ndescription = \"What is new.\"\n";
+
+/// The content of a site: posts in two folders, pages under one another, and the categories.
 fn content(posts: usize) -> Vec<(String, Vec<u8>)> {
     let mut files: Vec<(String, Vec<u8>)> = (0..posts)
         .map(|index| {
@@ -63,6 +80,10 @@ fn content(posts: usize) -> Vec<(String, Vec<u8>)> {
     files.push((
         "content/pages/about.md".to_owned(),
         page("About", None, "status: private"),
+    ));
+    files.push((
+        "content/taxonomies/categories.toml".to_owned(),
+        CATEGORIES.as_bytes().to_vec(),
     ));
     files
 }
@@ -90,8 +111,8 @@ fn snapshot_of(site: &Site) -> IndexSnapshot {
     snapshot(&index).unwrap()
 }
 
-/// The index's items, in identity order.
-fn items(site: &Site) -> (IndexBuild, Vec<IndexedItem>) {
+/// The index's items, in identity order, and its terms, in order.
+fn items(site: &Site) -> (IndexBuild, Vec<IndexedItem>, Vec<IndexedTerm>) {
     let index = RedbIndex::new(folder(site)).open().unwrap();
     let taken = snapshot(&index).unwrap();
     let items = taken
@@ -99,15 +120,24 @@ fn items(site: &Site) -> (IndexBuild, Vec<IndexedItem>) {
         .into_iter()
         .filter_map(|(_, item)| item)
         .collect();
-    (index.build().clone(), items)
+    let terms = taken.terms.into_iter().map(|(term, _)| term).collect();
+    (index.build().clone(), items, terms)
 }
 
-/// Writes `items` as `build` into a new index at `folder`, in the order given.
-fn written(folder: PathBuf, build: &IndexBuild, items: &[IndexedItem]) -> IndexSnapshot {
+/// Writes `items` and `terms` as `build` into a new index at `folder`, in the order given.
+fn written(
+    folder: PathBuf,
+    build: &IndexBuild,
+    items: &[IndexedItem],
+    terms: &[IndexedTerm],
+) -> IndexSnapshot {
     let index = RedbIndex::new(folder);
     let mut rebuild = index.rebuild().unwrap();
     for item in items {
         rebuild.put(item).unwrap();
+    }
+    for term in terms {
+        rebuild.put_term(term).unwrap();
     }
     rebuild.commit(build).unwrap();
     snapshot(&index.open().unwrap()).unwrap()
@@ -125,6 +155,13 @@ fn every_starting_state_rebuilds_to_the_same_index() {
     let expected = snapshot_of(&site);
     assert_ne!(expected, older);
     assert_eq!(expected.posts.len(), 40);
+    // `guides`, `guides/rust`, and `news`, then `all` and `t0` to `t3`; and archives and filters
+    // that hold visible posts.
+    assert_eq!(expected.terms.len(), 8);
+    assert!(expected.archives.iter().any(|(_, archives, filters)| {
+        archives.iter().any(|(_, [posts, _])| !posts.is_empty())
+            && filters.iter().any(|(_, posts)| !posts.is_empty())
+    }));
     // From nothing: the folder deleted.
     fs::remove_dir_all(folder(&site)).unwrap();
     rebuild(&site);
@@ -138,7 +175,7 @@ fn every_starting_state_rebuilds_to_the_same_index() {
     rebuild(&site);
     assert_eq!(snapshot_of(&site), expected);
     // Over an index of another schema version, which must be rebuilt before it is read.
-    let (build, items) = items(&site);
+    let (build, items, terms) = items(&site);
     let other = IndexBuild {
         schema_version: build.schema_version + 1,
         ..build.clone()
@@ -156,11 +193,13 @@ fn every_starting_state_rebuilds_to_the_same_index() {
     }
     rebuild(&site);
     assert_eq!(snapshot_of(&site), expected);
-    // With the items written in reverse and in a shuffled order.
+    // With the items and terms written in reverse and in a shuffled order.
     let mut reversed = items.clone();
     reversed.reverse();
+    let mut backwards = terms.clone();
+    backwards.reverse();
     assert_eq!(
-        written(site.work.join("reversed"), &build, &reversed),
+        written(site.work.join("reversed"), &build, &reversed, &backwards),
         expected
     );
     let mut shuffled = items;
@@ -169,7 +208,7 @@ fn every_starting_state_rebuilds_to_the_same_index() {
         shuffled.swap(at, (at * 7 + 3) % count);
     }
     assert_eq!(
-        written(site.work.join("shuffled"), &build, &shuffled),
+        written(site.work.join("shuffled"), &build, &shuffled, &terms),
         expected
     );
 }

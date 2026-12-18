@@ -12,12 +12,12 @@ use std::process::Output;
 
 use adapter_index::RedbIndex;
 use application::index::{ContentIndex, IndexStore, ancestors};
-use domain::content::{ContentId, ContentKind, ContentPath, Slug};
+use domain::content::{ContentId, ContentKind, ContentPath, Slug, TaxonomySlug, TermId, TermPath};
 use process::{command, text};
 use site_repository::{ONE, Site, assert_status, short, site_toml};
 
-const POST: &[u8] =
-    b"+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17\n+++\nBody\n";
+const POST: &[u8] = b"+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17\ncategories = [\"rust\"]\ntags = [\"release\", \"news\"]\n+++\nBody\n";
+const CATEGORIES: &[u8] = b"[[terms]]\npath = \"guides\"\nname = \"Guides\"\n\n[[terms]]\npath = \"guides/rust\"\nname = \"Rust\"\n";
 const SECOND: &[u8] = b"---\ntitle: Second\nauthor: ana\n---\nMore\n";
 const ABOUT: &[u8] = b"---\ntitle: About\nauthor: ana\n---\n";
 
@@ -30,6 +30,7 @@ fn pulled() -> Site {
             ("content/posts/2026/hello.md", POST),
             ("content/posts/second.md", SECOND),
             ("content/pages/about.md", ABOUT),
+            ("content/taxonomies/categories.toml", CATEGORIES),
         ],
     );
     assert_status(&site.pull(&[]), 0);
@@ -54,7 +55,7 @@ fn a_verified_site_is_indexed_and_reported() {
     let commit = site.head("main");
     let report = text(&output.stdout);
     let expected = format!(
-        "indexed 2 posts and 1 page from {} (schema {}) in ",
+        "indexed 2 posts, 1 page, and 4 terms from {} (schema {}) in ",
         short(&commit),
         application::index::INDEX_SCHEMA_VERSION
     );
@@ -74,6 +75,7 @@ fn a_verified_site_is_indexed_and_reported() {
         (report["posts"].as_u64(), report["pages"].as_u64()),
         (Some(2), Some(1))
     );
+    assert_eq!(report["terms"].as_u64(), Some(4));
     assert!(report["seconds"].as_f64().is_some());
 }
 
@@ -83,14 +85,14 @@ fn one_post_and_one_page_are_counted_in_the_singular() {
     site.commit(
         "main",
         &[
-            ("content/posts/hello.md", POST),
+            ("content/posts/hello.md", SECOND),
             ("content/pages/about.md", ABOUT),
         ],
     );
     assert_status(&site.pull(&[]), 0);
     let output = rebuild(&site, &[]);
     assert_status(&output, 0);
-    assert!(text(&output.stdout).starts_with("indexed 1 post and 1 page from "));
+    assert!(text(&output.stdout).starts_with("indexed 1 post, 1 page, and 0 terms from "));
 }
 
 #[test]
@@ -267,6 +269,22 @@ fn the_built_index_answers_queries() {
         Vec::<ContentId>::new()
     );
     assert_eq!(index.build().commit.as_str(), site.head("main"));
+    // The post's `rust` is the category `guides/rust`, and is in the archive of `guides` too.
+    let guides = TermId::new(TaxonomySlug::categories(), TermPath::new("guides").unwrap());
+    let moment = jiff::Timestamp::now();
+    assert_eq!(
+        index
+            .term_items(moment, &guides, ContentKind::Post, 0, 10)
+            .unwrap(),
+        [id(ContentKind::Post, "2026/hello")]
+    );
+    let tags: Vec<String> = index
+        .terms(&TaxonomySlug::tags())
+        .unwrap()
+        .iter()
+        .map(|term| format!("{} {}", term.term.id(), term.posts))
+        .collect();
+    assert_eq!(tags, ["tags:news 1", "tags:release 1"]);
 }
 
 #[test]

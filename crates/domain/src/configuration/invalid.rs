@@ -232,6 +232,24 @@ pub enum InvalidValue {
         "must be a path inside the `media/` folder, such as `2026/photo.jpg`, or an `https://` address"
     )]
     FeaturedImage,
+    /// A declared taxonomy named after a built-in taxonomy or a front-matter field.
+    #[error("is the name of a built-in taxonomy or of a front-matter field")]
+    ReservedTaxonomy {
+        /// The slug declared.
+        slug: String,
+    },
+    /// Not a kind of content.
+    #[error("must be `posts` or `pages`")]
+    UnknownKind,
+    /// A path with more levels than allowed.
+    #[error("must have at most {max} levels")]
+    TooDeep {
+        /// The most levels allowed.
+        max: usize,
+    },
+    /// A list that names one value twice.
+    #[error("lists the same value twice")]
+    Duplicate,
     /// No enabled admin may change policy.
     #[error(
         "leaves no enabled admin identity whose roles grant `policy.change`, so no one could \

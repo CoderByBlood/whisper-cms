@@ -194,7 +194,7 @@ Delivery stays deterministic for a given commit and clock value. *(I, XI)*
 
 ### 12. Taxonomies
 
-**Status:** Planned
+**Status:** Implemented — specs/012-taxonomies/
 
 Support WordPress-style classification: hierarchical categories, flat tags, and custom
 taxonomies declared in site configuration. Term definitions (names, descriptions, parent terms) and

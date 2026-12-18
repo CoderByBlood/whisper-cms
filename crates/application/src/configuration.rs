@@ -24,5 +24,5 @@ pub use ports::{
     WriteError, WriteErrorKind,
 };
 pub use problem::{COMMAND_LINE, Invalid, MAX_PROBLEMS_PER_FILE, Problem, ProblemCode, Problems};
-pub use schema::{Field, FieldKind, SETTINGS_SCHEMA, SITE_SCHEMA};
+pub use schema::{Field, FieldKind, SETTINGS_SCHEMA, SITE_SCHEMA, TAXONOMY_SCHEMA};
 pub use validate::{validate_settings, validate_site};

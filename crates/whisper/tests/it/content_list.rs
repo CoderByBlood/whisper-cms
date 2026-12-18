@@ -196,6 +196,7 @@ fn an_index_that_does_not_match_the_working_copy_is_refused_with_65() {
                 zone: TimeZoneName::parse(zone).unwrap(),
                 posts: 0,
                 pages: 0,
+                taxonomies: domain::content::Taxonomies::default(),
             })
             .unwrap();
     };

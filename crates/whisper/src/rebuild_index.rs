@@ -54,6 +54,7 @@ pub fn run(args: &RebuildIndexArgs, metrics: &impl Metrics) -> ExitStatus {
         &store,
         metrics,
         loaded.site.time_zone(),
+        loaded.site.taxonomies(),
         Some(&policy.set),
     );
     match rebuilt {
@@ -107,11 +108,13 @@ fn human(rebuilt: &Rebuilt) -> String {
     let noun = |count, one, many| if count == 1 { one } else { many };
     let commit = build.commit.as_str();
     format!(
-        "indexed {} {} and {} {} from {} (schema {}) in {:.1} s\n",
+        "indexed {} {}, {} {}, and {} {} from {} (schema {}) in {:.1} s\n",
         build.posts,
         noun(build.posts, "post", "posts"),
         build.pages,
         noun(build.pages, "page", "pages"),
+        rebuilt.terms,
+        noun(rebuilt.terms, "term", "terms"),
         commit.get(..12).unwrap_or(commit),
         build.schema_version,
         rebuilt.elapsed.as_secs_f64(),
@@ -126,6 +129,7 @@ fn built_json(rebuilt: &Rebuilt) -> serde_json::Value {
         "schema_version": build.schema_version,
         "posts": build.posts,
         "pages": build.pages,
+        "terms": rebuilt.terms,
         "seconds": rebuilt.elapsed.as_secs_f64(),
     })
 }

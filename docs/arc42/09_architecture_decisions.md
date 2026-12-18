@@ -65,6 +65,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-050 | Content is Markdown with TOML or strict YAML front matter, checked by one schema | Authors use the format they know, and both mean exactly the same |
 | AD-051 | The content index is a `redb` database rebuilt atomically from the checked-out commit | An index is always complete, matches one verified commit, and is never migrated |
 | AD-052 | Visibility is stored as a visible-from moment and compared with a moment the caller supplies | What visitors see depends only on the commit and the moment, and needs no rebuild when time passes |
+| AD-053 | Terms are identified by path and expanded to their ancestors in the index | Archives of a term include the terms below it, and every query is a range scan |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -946,3 +947,22 @@ Posts and pages are `draft`, `published`, `scheduled`, or `private`, and a publi
 - An index of schema version 1 is reported stale and rebuilt.  
 - Live updates (feature 39) must recompute the `visible_from` of a changed page's descendants (TD-24).  
 - Feeds, sitemaps, archives, and search build on `Visitors` and inherit the rule.
+
+## 9.54 AD-053 — Terms Are Identified by Path and Expanded to Their Ancestors in the Index
+**Context:**  
+Posts are filed under hierarchical categories and flat tags, and sites declare taxonomies of their own (Principle IV, X). A category's archive must list the posts of the categories below it, each once, and archives and filters must be as quick as one lookup on a site of 10,000 posts and 500 terms (specs/012-taxonomies SC-002). WordPress identifies a term by a number and a slug unique in its taxonomy, which a Git repository cannot keep stable across branches.
+
+**Decision:**  
+A term is identified by its taxonomy and its path, its slugs from the top, such as `guides/rust`; front matter names it by its path or, when unambiguous, by its last slug. Terms are defined in one TOML file a taxonomy under `content/taxonomies/`, and `domain::content::TermSet` checks every definition and reference and resolves each reference to a path. `rebuild_index` stores every term with how many posts and pages hold it, and each item's terms expanded to their ancestors in tables keyed by term and then by descending instant for posts or by path for pages (schema version 3). An archive is a range scan of one term's entries, and a filter scans the smallest of its terms by stored count and checks the others for each item. Visible counts are found at the moment, as every other visitor answer is (AD-052). Specification: `specs/012-taxonomies/`.
+
+**Rationale:**  
+- A path is readable, stable across branches and merges, and needs no counter; two terms with one slug under different parents stay distinct.  
+- Expanding to ancestors once, at rebuild, keeps archives a single range scan with no walk of the hierarchy per request, at the cost of a few entries more per item.  
+- Scanning the smallest term first bounds a filter by the rarest term's posts.  
+- Rejected: numeric term identifiers (not stable in Git, unreadable in front matter); slugs unique in a taxonomy, as WordPress has (forbids `news/rust` beside `guides/rust`); walking the hierarchy at query time (cost grows with depth on every request); an index entry for every pair of terms (grows with the square of an item's terms).
+
+**Consequences:**  
+- An index of schema version 2 is reported stale and rebuilt.  
+- Moving or removing a term changes the identity of the terms below it, so every reference to them must change in the same commit; `whisper validate` reports each one left behind.  
+- Live updates (feature 39) must rewrite the expanded entries of the items under a moved or removed term (TD-25).  
+- Routing, themes, feeds, menus, and widgets build archives on `Visitors::archive` and `Visitors::filtered`.

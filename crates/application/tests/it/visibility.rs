@@ -3,17 +3,21 @@
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
-use application::index::{ContentIndex, INDEX_SCHEMA_VERSION, IndexBuild, IndexStore, IndexedItem};
-use application::visibility::Visitors;
+use application::index::{
+    ContentIndex, INDEX_SCHEMA_VERSION, IndexBuild, IndexStore, IndexedItem, IndexedTerm,
+};
+use application::visibility::{FilterError, MAX_FILTER_TERMS, Visitors};
 use domain::configuration::TimeZoneName;
 use domain::content::{
     ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus, Dates, Details,
-    Page, Slug, VisibleFrom, WrittenDate,
+    Page, Slug, TaxonomySlug, Term, TermId, TermName, TermPath, VisibleFrom, WrittenDate,
 };
 use domain::repository::CommitId;
 use jiff::{SignedDuration, Timestamp};
 use proptest::prelude::*;
-use testkit::content::{SAMPLE_ZONE, generated_indexed_items, sample_indexed_items};
+use testkit::content::{
+    SAMPLE_ZONE, generated_indexed_items, sample_indexed_items, sample_indexed_terms,
+};
 use testkit::fakes::{FakeIndex, FakeIndexStore};
 
 fn zone() -> TimeZoneName {
@@ -27,6 +31,7 @@ fn index_of(items: &[IndexedItem]) -> FakeIndex {
         zone: zone(),
         posts: 0,
         pages: 0,
+        taxonomies: domain::content::Taxonomies::default(),
     };
     FakeIndexStore::default()
         .with_index(build, items)
@@ -425,7 +430,7 @@ fn sticky_first(items: &[IndexedItem], moment: Timestamp) -> Vec<ContentId> {
 proptest! {
     #[test]
     fn consecutive_windows_give_every_post_once_in_sticky_first_order(
-        posts in proptest::collection::vec((0_u8..4, -48_i16..48, any::<bool>()), 0..30),
+        posts in proptest::collection::vec((0_u8..4, -48_i16..48, any::<bool>(), any::<u8>()), 0..30),
         hours in -60_i64..60,
         window in 1_u64..7,
     ) {
@@ -448,4 +453,376 @@ proptest! {
         }
         prop_assert_eq!(paged, expected);
     }
+}
+
+fn term_id(taxonomy: &str, path: &str) -> TermId {
+    TermId::new(
+        TaxonomySlug::new(taxonomy).unwrap(),
+        TermPath::new(path).unwrap(),
+    )
+}
+
+/// An index of the sample items and `terms`.
+fn terms_index(terms: &[IndexedTerm]) -> FakeIndex {
+    let build = IndexBuild {
+        schema_version: INDEX_SCHEMA_VERSION,
+        commit: CommitId::from_bytes([5; 20]),
+        zone: zone(),
+        posts: 0,
+        pages: 0,
+        taxonomies: testkit::content::sample_taxonomies(),
+    };
+    FakeIndexStore::default()
+        .with_terms_index(build, &sample_indexed_items(), terms)
+        .open()
+        .unwrap()
+}
+
+/// Every instant a sample item becomes visible, the nanosecond before each, and today.
+fn moments() -> Vec<Timestamp> {
+    sample_indexed_items()
+        .iter()
+        .filter_map(|item| item.visible_from.instant())
+        .flat_map(|instant| [before(instant), instant])
+        .chain([today()])
+        .collect()
+}
+
+/// The sample items of `kind` holding `term` or a term below it, visible at `moment`: posts in
+/// the order of `Visitors::posts`, pages by path.
+fn reference(
+    index: &FakeIndex,
+    moment: Timestamp,
+    term: &TermId,
+    kind: ContentKind,
+) -> Vec<ContentId> {
+    let items = sample_indexed_items();
+    let holds = |id: &ContentId| {
+        items.iter().any(|item| {
+            &item.item.id() == id
+                && item.terms.iter().any(|held| {
+                    held.taxonomy() == term.taxonomy() && held.path().is_within(term.path())
+                })
+        })
+    };
+    let mut found: Vec<ContentId> = match kind {
+        ContentKind::Post => Visitors::new(index, moment).posts(0, u64::MAX).unwrap(),
+        ContentKind::Page => items
+            .iter()
+            .filter(|item| item.item.kind() == kind && item.visible_from.at(moment))
+            .map(|item| item.item.id())
+            .collect(),
+    };
+    found.retain(|id| holds(id));
+    if kind == ContentKind::Page {
+        found.sort();
+    }
+    found
+}
+
+#[test]
+fn a_term_is_found_by_its_path_or_by_a_slug_naming_only_it() {
+    let index = terms_index(&sample_indexed_terms());
+    let visitors = Visitors::new(&index, today());
+    let categories = TaxonomySlug::categories();
+    let found = |reference: &str| {
+        visitors
+            .term(&categories, reference)
+            .unwrap()
+            .map(|term| term.term.id().path().to_string())
+    };
+    assert_eq!(found("guides/rust").as_deref(), Some("guides/rust"));
+    assert_eq!(found("rust").as_deref(), Some("guides/rust"));
+    assert_eq!(found("async").as_deref(), Some("guides/rust/async"));
+    assert_eq!(found("guides").as_deref(), Some("guides"));
+    for unknown in ["nothing", "news/rust", "Not A Path", "", "a//b"] {
+        assert_eq!(found(unknown), None, "{unknown}");
+    }
+    // A term of another taxonomy is not found.
+    assert_eq!(
+        visitors.term(&TaxonomySlug::tags(), "guides").unwrap(),
+        None
+    );
+    let found = visitors.term(&TaxonomySlug::tags(), "release").unwrap();
+    assert_eq!(
+        found.map(|t| t.term.id().clone()),
+        Some(term_id("tags", "release"))
+    );
+}
+
+#[test]
+fn a_slug_naming_several_terms_names_none() {
+    let mut terms = sample_indexed_terms();
+    let other = term_id("categories", "news/rust");
+    terms.push(IndexedTerm {
+        term: Term::defined(other.clone(), TermName::new("Rust news").unwrap(), None),
+        posts: 0,
+        pages: 0,
+    });
+    let index = terms_index(&terms);
+    let visitors = Visitors::new(&index, today());
+    let categories = TaxonomySlug::categories();
+    assert_eq!(visitors.term(&categories, "rust").unwrap(), None);
+    let found = visitors.term(&categories, "news/rust").unwrap();
+    assert_eq!(found.map(|t| t.term.id().clone()), Some(other));
+    let found = visitors.term(&categories, "guides/rust").unwrap();
+    assert_eq!(
+        found.map(|t| t.term.id().clone()),
+        Some(term_id("categories", "guides/rust"))
+    );
+}
+
+#[test]
+fn a_term_counts_only_what_visitors_see() {
+    let terms = sample_indexed_terms();
+    let index = terms_index(&terms);
+    // `hidden` is held only by a draft and a private post: it is found, holding nothing.
+    let hidden = terms
+        .iter()
+        .find(|t| t.term.id() == &term_id("categories", "hidden"))
+        .unwrap();
+    assert!(hidden.posts > 0);
+    for moment in moments() {
+        let visitors = Visitors::new(&index, moment);
+        let found = visitors
+            .term(&TaxonomySlug::categories(), "hidden")
+            .unwrap()
+            .unwrap();
+        assert_eq!((found.posts, found.pages), (0, 0));
+        assert_eq!(found.term, hidden.term);
+        for indexed in &terms {
+            let id = indexed.term.id();
+            let found = visitors
+                .term(id.taxonomy(), id.path().as_str())
+                .unwrap()
+                .unwrap();
+            let count = |kind| u64::try_from(reference(&index, moment, id, kind).len()).unwrap();
+            assert_eq!(found.term, indexed.term);
+            assert_eq!(found.posts, count(ContentKind::Post), "{id} at {moment}");
+            assert_eq!(found.pages, count(ContentKind::Page), "{id} at {moment}");
+        }
+    }
+}
+
+#[test]
+fn an_archive_holds_the_visible_items_of_a_term_and_those_below_it_once() {
+    let terms = sample_indexed_terms();
+    let index = terms_index(&terms);
+    let unknown = term_id("categories", "nothing");
+    for moment in moments() {
+        let visitors = Visitors::new(&index, moment);
+        for kind in [ContentKind::Post, ContentKind::Page] {
+            assert_eq!(visitors.archive(&unknown, kind, 0, u64::MAX).unwrap(), []);
+            for indexed in &terms {
+                let id = indexed.term.id();
+                let expected = reference(&index, moment, id, kind);
+                let whole = visitors.archive(id, kind, 0, u64::MAX).unwrap();
+                assert_eq!(whole, expected, "{id} {kind:?} at {moment}");
+                for size in [1, 2, 3] {
+                    let mut windows = Vec::new();
+                    for offset in (0..=expected.len() as u64).step_by(size) {
+                        windows.extend(visitors.archive(id, kind, offset, size as u64).unwrap());
+                    }
+                    assert_eq!(windows, expected, "{id} {kind:?} in windows of {size}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_scheduled_post_joins_its_archives_at_its_instant() {
+    let index = terms_index(&sample_indexed_terms());
+    let coming = sample_indexed_items()
+        .into_iter()
+        .find(|item| item.item.id() == post("2027/coming"))
+        .unwrap();
+    let instant = coming.visible_from.instant().unwrap();
+    // `2027/coming` is in `guides/rust`, so in `guides` too.
+    for term in [
+        term_id("categories", "guides/rust"),
+        term_id("categories", "guides"),
+    ] {
+        let archive = |moment| {
+            Visitors::new(&index, moment)
+                .archive(&term, ContentKind::Post, 0, u64::MAX)
+                .unwrap()
+        };
+        assert!(!archive(before(instant)).contains(&post("2027/coming")));
+        assert_eq!(archive(instant).first(), Some(&post("2027/coming")));
+    }
+    let hidden = term_id("categories", "hidden");
+    for moment in moments() {
+        let visitors = Visitors::new(&index, moment);
+        assert_eq!(
+            visitors
+                .archive(&hidden, ContentKind::Post, 0, u64::MAX)
+                .unwrap(),
+            []
+        );
+    }
+}
+
+#[test]
+fn pages_are_in_the_archives_of_a_taxonomy_that_classifies_them() {
+    let index = terms_index(&sample_indexed_terms());
+    let beginners = term_id("audience", "beginners");
+    let visitors = Visitors::new(&index, today());
+    let pages = visitors
+        .archive(&beginners, ContentKind::Page, 0, u64::MAX)
+        .unwrap();
+    // The visible pages holding it, by path; `events/launch` is below a page not yet visible.
+    let expected = reference(&index, today(), &beginners, ContentKind::Page);
+    assert_eq!(pages, expected);
+    assert!(pages.contains(&page("about")), "{pages:?}");
+    let posts = visitors
+        .archive(&beginners, ContentKind::Post, 0, u64::MAX)
+        .unwrap();
+    assert_eq!(posts, [post("2026/hello")]);
+    let found = visitors
+        .term(&TaxonomySlug::new("audience").unwrap(), "beginners")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (found.posts, found.pages),
+        (1, u64::try_from(expected.len()).unwrap())
+    );
+}
+
+/// The posts visible at `moment` holding every one of `terms` or a term below it, in the order
+/// of `Visitors::posts`.
+fn filter_reference(index: &FakeIndex, moment: Timestamp, terms: &[TermId]) -> Vec<ContentId> {
+    let items = sample_indexed_items();
+    let known = sample_indexed_terms();
+    if terms.is_empty() || !terms.iter().all(|t| known.iter().any(|k| k.term.id() == t)) {
+        return Vec::new();
+    }
+    let mut posts = Visitors::new(index, moment).posts(0, u64::MAX).unwrap();
+    posts.retain(|id| {
+        items.iter().any(|item| {
+            &item.item.id() == id
+                && terms.iter().all(|term| {
+                    item.terms.iter().any(|held| {
+                        held.taxonomy() == term.taxonomy() && held.path().is_within(term.path())
+                    })
+                })
+        })
+    });
+    posts
+}
+
+#[test]
+fn a_filter_holds_the_visible_posts_with_every_term() {
+    let terms = sample_indexed_terms();
+    let index = terms_index(&terms);
+    let ids: Vec<TermId> = terms.iter().map(|t| t.term.id().clone()).collect();
+    for moment in moments() {
+        let visitors = Visitors::new(&index, moment);
+        for first in &ids {
+            for second in &ids {
+                let pair = [first.clone(), second.clone()];
+                let expected = filter_reference(&index, moment, &pair);
+                assert_eq!(
+                    visitors.filtered(&pair, 0, u64::MAX).unwrap(),
+                    expected,
+                    "{first} and {second} at {moment}"
+                );
+                for size in [1_usize, 2, 3] {
+                    let mut windows = Vec::new();
+                    for offset in (0..=expected.len()).step_by(size) {
+                        let offset = u64::try_from(offset).unwrap();
+                        let size = u64::try_from(size).unwrap();
+                        windows.extend(visitors.filtered(&pair, offset, size).unwrap());
+                    }
+                    assert_eq!(
+                        windows, expected,
+                        "{first} and {second} in windows of {size}"
+                    );
+                }
+            }
+        }
+    }
+    // A category counts the posts of the categories below it, and a filter of one term is its
+    // archive of posts.
+    let visitors = Visitors::new(&index, today());
+    let guides = term_id("categories", "guides");
+    let release = term_id("tags", "release");
+    let found = visitors
+        .filtered(&[guides.clone(), release.clone()], 0, u64::MAX)
+        .unwrap();
+    assert!(found.contains(&post("2026/same-day-a")), "{found:?}");
+    assert!(found.contains(&post("2026/hello")), "{found:?}");
+    assert_eq!(
+        visitors
+            .filtered(std::slice::from_ref(&guides), 0, u64::MAX)
+            .unwrap(),
+        visitors
+            .archive(&guides, ContentKind::Post, 0, u64::MAX)
+            .unwrap()
+    );
+}
+
+#[test]
+fn a_filter_of_no_terms_or_an_unknown_term_holds_nothing() {
+    let index = terms_index(&sample_indexed_terms());
+    let visitors = Visitors::new(&index, today());
+    assert_eq!(visitors.filtered(&[], 0, u64::MAX).unwrap(), []);
+    let unknown = [term_id("tags", "release"), term_id("tags", "nothing")];
+    assert_eq!(visitors.filtered(&unknown, 0, u64::MAX).unwrap(), []);
+    // The private and draft posts hold `hidden`: no filter tells they exist.
+    let hidden = [term_id("categories", "hidden")];
+    for moment in moments() {
+        assert_eq!(
+            Visitors::new(&index, moment)
+                .filtered(&hidden, 0, u64::MAX)
+                .unwrap(),
+            []
+        );
+    }
+}
+
+#[test]
+fn a_filter_names_at_most_8_terms() {
+    let index = terms_index(&sample_indexed_terms());
+    let visitors = Visitors::new(&index, today());
+    let release = term_id("tags", "release");
+    let eight = vec![release.clone(); MAX_FILTER_TERMS];
+    assert_eq!(
+        visitors.filtered(&eight, 0, u64::MAX).unwrap(),
+        visitors
+            .filtered(std::slice::from_ref(&release), 0, u64::MAX)
+            .unwrap()
+    );
+    let nine = vec![release; MAX_FILTER_TERMS + 1];
+    let refused = visitors.filtered(&nine, 0, u64::MAX).unwrap_err();
+    assert_eq!(refused, FilterError::TooManyTerms { max: 8, found: 9 });
+    assert!(refused.to_string().contains("at most 8"), "{refused}");
+}
+
+#[test]
+fn an_item_s_terms_are_answered_only_while_visitors_see_it() {
+    let index = terms_index(&sample_indexed_terms());
+    let items = sample_indexed_items();
+    for moment in moments() {
+        let visitors = Visitors::new(&index, moment);
+        for item in &items {
+            let expected = item.visible_from.at(moment).then(|| item.terms.clone());
+            assert_eq!(visitors.item_terms(&item.item.id()).unwrap(), expected);
+        }
+        assert_eq!(visitors.item_terms(&post("nothing")).unwrap(), None);
+    }
+    let hello = Visitors::new(&index, today())
+        .item_terms(&post("2026/hello"))
+        .unwrap()
+        .unwrap();
+    assert!(
+        hello.contains(&term_id("categories", "guides/rust")),
+        "{hello:?}"
+    );
+    assert_eq!(
+        Visitors::new(&index, today())
+            .item_terms(&post("draft"))
+            .unwrap(),
+        None
+    );
 }

@@ -53,6 +53,7 @@ fn validate(
         bytes.as_bytes(),
         &fake,
         &zone(zone_name),
+        &testkit::content::sample_taxonomies(),
     )
 }
 
@@ -234,6 +235,7 @@ fn a_written_file_reads_back_equal_in_both_formats() {
                 text.as_bytes(),
                 &fake,
                 &zone("Europe/London"),
+                &testkit::content::sample_taxonomies(),
             )
             .unwrap();
             assert_eq!(read, file);
@@ -328,6 +330,7 @@ fn more_than_50_problems_are_counted_and_the_rest_omitted() {
         format!("+++\n{FRONT}+++\n").as_bytes(),
         &fake,
         &zone("UTC"),
+        &testkit::content::sample_taxonomies(),
     )
     .unwrap_err();
     assert_eq!(invalid.total(), 57);
@@ -364,4 +367,159 @@ fn fields_of_the_other_kind_say_where_the_file_belongs() {
     ]);
     assert_eq!(found[0].code.as_str(), "field-of-other-kind");
     assert!(found[0].help.as_deref().unwrap().contains("content/pages/"));
+}
+
+/// A list of the texts given.
+fn list(texts: &[&str]) -> Value {
+    Value::Array(
+        texts
+            .iter()
+            .map(|t| Node {
+                position: Position::new(9, 1),
+                value: text(t),
+            })
+            .collect(),
+    )
+}
+
+#[test]
+fn an_item_lists_its_terms_as_written() {
+    let post = validate(
+        &id(ContentKind::Post, "p"),
+        FrontMatterFormat::Yaml,
+        vec![
+            entry(1, "title", text("T")),
+            entry(2, "author", text("ana")),
+            entry(3, "categories", list(&["rust", "guides/rust/async"])),
+            entry(4, "tags", list(&[])),
+            entry(5, "series", list(&["intro"])),
+        ],
+        "UTC",
+    )
+    .unwrap();
+    let listed: Vec<(String, Vec<String>)> = post
+        .item
+        .details()
+        .terms
+        .iter()
+        .map(|(taxonomy, paths)| {
+            let paths = paths.iter().map(ToString::to_string).collect();
+            (taxonomy.to_string(), paths)
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (
+                "categories".to_owned(),
+                vec!["rust".to_owned(), "guides/rust/async".to_owned()]
+            ),
+            ("series".to_owned(), vec!["intro".to_owned()]),
+        ]
+    );
+    let page = validate(
+        &id(ContentKind::Page, "p"),
+        FrontMatterFormat::Toml,
+        vec![
+            entry(1, "title", text("T")),
+            entry(2, "author", text("ana")),
+            entry(3, "audience", list(&["beginners"])),
+        ],
+        "UTC",
+    )
+    .unwrap();
+    assert_eq!(page.item.details().terms.iter().count(), 1);
+}
+
+#[test]
+fn a_field_lists_at_most_100_terms_and_needs_a_list() {
+    let many: Vec<String> = (0..=100).map(|n| format!("t{n}")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let found = problems_of(vec![
+        entry(1, "title", text("T")),
+        entry(2, "author", text("ana")),
+        entry(3, "tags", list(&many)),
+        entry(4, "categories", Value::Nothing),
+    ]);
+    let summary: Vec<(&str, Option<&str>)> = found
+        .iter()
+        .map(|p| (p.code.as_str(), p.setting.as_deref()))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("invalid-value", Some("tags")),
+            ("wrong-type", Some("categories"))
+        ]
+    );
+    assert!(
+        found[0].message.contains("101 terms"),
+        "{}",
+        found[0].message
+    );
+    assert_eq!(found[1].expected.as_deref(), Some("an array of strings"));
+}
+
+#[test]
+fn a_written_file_with_terms_reads_back_equal() {
+    let fake = FakeFrontMatter::default();
+    for indexed in testkit::content::sample_indexed_items() {
+        let file = application::content::ContentFile {
+            format: FrontMatterFormat::Yaml,
+            item: indexed.item.clone(),
+            body: indexed.body.clone(),
+        };
+        let text = application::content::write_content_file(&fake, &file);
+        let read = validate_content_file(
+            &indexed.item.id(),
+            Path::new("/site/content/x.md"),
+            text.as_bytes(),
+            &fake,
+            &zone("Europe/London"),
+            &testkit::content::sample_taxonomies(),
+        )
+        .unwrap();
+        assert_eq!(read, file);
+    }
+}
+
+#[test]
+fn a_declared_taxonomy_s_field_is_refused_on_a_kind_it_does_not_classify() {
+    // `series` classifies posts only; `audience` posts and pages.
+    let page = validate(
+        &id(ContentKind::Page, "p"),
+        FrontMatterFormat::Yaml,
+        vec![
+            entry(1, "title", text("T")),
+            entry(2, "author", text("ana")),
+            entry(3, "series", list(&["intro"])),
+            entry(4, "audience", list(&["beginners"])),
+        ],
+        "UTC",
+    )
+    .unwrap_err();
+    let found: Vec<(&str, Option<String>, Option<u32>)> = page
+        .files
+        .iter()
+        .flat_map(|(_, problems)| problems.iter())
+        .map(|p| {
+            (
+                p.code.as_str(),
+                p.setting.clone(),
+                p.position.map(|at| at.line),
+            )
+        })
+        .collect();
+    // Lines count from the opening delimiter.
+    assert_eq!(found, [("wrong-kind", Some("series".to_owned()), Some(4))]);
+    let help = page.files[0].1.iter().next().unwrap().help.clone().unwrap();
+    assert!(help.contains("classifies posts"), "{help}");
+    // An undeclared name is an unknown field, close to a declared one or not.
+    let found = problems_of(vec![
+        entry(1, "title", text("T")),
+        entry(2, "author", text("ana")),
+        entry(3, "audiences", list(&["beginners"])),
+    ]);
+    assert_eq!(found[0].code.as_str(), "unknown-setting");
+    assert_eq!(found[0].help.as_deref(), Some("did you mean `audience`?"));
 }

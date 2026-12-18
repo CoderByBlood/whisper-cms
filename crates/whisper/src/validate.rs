@@ -13,6 +13,7 @@ use application::content::{CheckedContent, check_content};
 use application::policy::load_policy;
 use application::telemetry::Metrics;
 use domain::configuration::{Fingerprint, SITE_CONFIGURATION_FILE, TimeZoneName};
+use domain::content::Taxonomies;
 use domain::policy::PolicyFingerprint;
 
 use crate::cli::{ReportFormat, ValidateArgs};
@@ -45,8 +46,14 @@ struct Checked {
 type Outcome = Result<Checked, (Invalid, &'static str)>;
 
 /// What the configuration gave: the files read, its fingerprint when checked, the repository,
-/// and the site's time zone.
-type Site = (Vec<PathBuf>, Option<Fingerprint>, PathBuf, TimeZoneName);
+/// the site's time zone, and its taxonomies.
+type Site = (
+    Vec<PathBuf>,
+    Option<Fingerprint>,
+    PathBuf,
+    TimeZoneName,
+    Taxonomies,
+);
 
 /// Runs `validate` or `policy validate` and writes its report.
 pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitStatus {
@@ -59,10 +66,17 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
                     load_site(&TomlFiles, metrics, &repository).map(|(site, fingerprint)| {
                         let files = vec![repository.join(SITE_CONFIGURATION_FILE)];
                         let zone = site.time_zone().clone();
-                        (files, Some(fingerprint), repository, zone)
+                        let taxonomies = site.taxonomies().clone();
+                        (files, Some(fingerprint), repository, zone, taxonomies)
                     })
                 }
-                Check::Policy => Ok((Vec::new(), None, repository, TimeZoneName::utc())),
+                Check::Policy => Ok((
+                    Vec::new(),
+                    None,
+                    repository,
+                    TimeZoneName::utc(),
+                    Taxonomies::default(),
+                )),
             }
         }
         None => match settings_location(args.instance.settings.as_deref(), &base) {
@@ -85,18 +99,27 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
                     fingerprint,
                     repository,
                     loaded.site.time_zone().clone(),
+                    loaded.site.taxonomies().clone(),
                 )
             }),
             Err(error) => return crate::fail(&error, ExitStatus::Usage),
         },
     };
     let outcome: Outcome = site.map_err(|invalid| (invalid, "configuration")).and_then(
-        |(files, configuration, repository, zone)| {
+        |(files, configuration, repository, zone, taxonomies)| {
             let policy = load_policy(&TomlFiles, &CedarEngine, metrics, &repository);
             let content = (check == Check::All).then(|| {
                 let set = policy.as_ref().ok().map(|policy| &policy.set);
                 let (files, front_matter) = (&ContentDirectory, &DocumentFrontMatter);
-                check_content(files, front_matter, metrics, &repository, &zone, set)
+                check_content(
+                    files,
+                    front_matter,
+                    metrics,
+                    &repository,
+                    &zone,
+                    &taxonomies,
+                    set,
+                )
             });
             let policy = policy.map(|policy| (policy.fingerprint, policy.files));
             combine(files, configuration, policy, content)

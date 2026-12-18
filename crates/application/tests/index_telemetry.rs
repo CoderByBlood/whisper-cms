@@ -41,9 +41,15 @@ fn site(verified: bool) -> (FakeRepository, FakeFrontMatter) {
             )
         })
         .collect();
+    let terms = testkit::content::sample_term_files(&front_matter);
     let files: Vec<(&str, &[u8])> = written
         .iter()
         .map(|(path, text)| (path.as_str(), text.as_bytes()))
+        .chain(
+            terms
+                .iter()
+                .map(|(path, bytes)| (path.as_str(), bytes.as_slice())),
+        )
         .collect();
     let repositories = testkit::fakes::FakeRepositories::default();
     let source = RepositorySource::Local(PathBuf::from("/source"));
@@ -77,7 +83,15 @@ fn rebuilt(
 ) -> (bool, Captured) {
     let zone = TimeZoneName::parse(SAMPLE_ZONE).unwrap();
     let (result, captured) = testkit::telemetry::capture(|metrics| {
-        rebuild_index(clone, front_matter, store, metrics, &zone, None)
+        rebuild_index(
+            clone,
+            front_matter,
+            store,
+            metrics,
+            &zone,
+            &testkit::content::sample_taxonomies(),
+            None,
+        )
     });
     (result.is_ok(), captured)
 }
@@ -187,6 +201,7 @@ fn a_listing_runs_in_its_span_with_counts_and_no_content() {
         zone: zone.clone(),
         posts: 0,
         pages: 0,
+        taxonomies: domain::content::Taxonomies::default(),
     };
     let store = FakeIndexStore::default().with_index(build, &sample_indexed_items());
     let moment = jiff::Timestamp::from_second(1_797_000_000).unwrap();
@@ -226,4 +241,61 @@ fn a_listing_runs_in_its_span_with_counts_and_no_content() {
         .find(|span| span.name == "whisper.content.list")
         .unwrap();
     assert_eq!(span.fields.get("posts"), None);
+}
+
+#[test]
+fn a_term_listing_runs_in_its_span_with_counts_and_no_names() {
+    let commit = domain::repository::CommitId::from_bytes([0xab; 20]);
+    let zone = TimeZoneName::parse(SAMPLE_ZONE).unwrap();
+    let taxonomies = testkit::content::sample_taxonomies();
+    let build = application::index::IndexBuild {
+        schema_version: application::index::INDEX_SCHEMA_VERSION,
+        commit: commit.clone(),
+        zone: zone.clone(),
+        posts: 0,
+        pages: 0,
+        taxonomies: taxonomies.clone(),
+    };
+    let store = FakeIndexStore::default().with_terms_index(
+        build,
+        &sample_indexed_items(),
+        &testkit::content::sample_indexed_terms(),
+    );
+    let moment = jiff::Timestamp::from_second(1_797_000_000).unwrap();
+    let (listed, captured) = testkit::telemetry::capture(|_| {
+        application::visibility::list_terms(&store, &commit, &zone, &taxonomies, moment)
+    });
+    let listed = listed.unwrap();
+    let span = captured
+        .spans
+        .iter()
+        .find(|span| span.name == "whisper.taxonomy.list")
+        .unwrap();
+    let field = |name: &str| span.fields.get(name).map(String::as_str);
+    assert_eq!(field("commit"), Some(commit.as_str()));
+    assert_eq!(field("moment"), Some(moment.to_string().as_str()));
+    assert_eq!(field("taxonomies"), Some("4"));
+    let terms: usize = listed.taxonomies.iter().map(|t| t.terms.len()).sum();
+    assert_eq!(field("terms"), Some(terms.to_string().as_str()));
+    let texts = format!("{:?}{:?}", captured.spans, captured.events);
+    for secret in ["guides", "Guides", "release", "beginners", "series", "Rust"] {
+        assert!(!texts.contains(secret), "{secret} in {texts}");
+    }
+    // A refused listing counts nothing.
+    let (refused, captured) = testkit::telemetry::capture(|_| {
+        application::visibility::list_terms(
+            &store,
+            &commit,
+            &zone,
+            &domain::content::Taxonomies::default(),
+            moment,
+        )
+    });
+    assert!(refused.is_err());
+    let span = captured
+        .spans
+        .iter()
+        .find(|span| span.name == "whisper.taxonomy.list")
+        .unwrap();
+    assert_eq!(span.fields.get("terms"), None);
 }

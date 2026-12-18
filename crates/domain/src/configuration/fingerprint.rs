@@ -71,10 +71,38 @@ impl SiteConfiguration {
             .environments()
             .iter()
             .map(|(name, branch)| (format!("environments.{name}"), Some(branch.as_str())));
+        // Taxonomy lines are written only when present, so a site that declares none keeps the
+        // fingerprint it had before taxonomies existed (specs/012-taxonomies data-model.md).
+        let taxonomies = self.taxonomies();
+        let default_category = taxonomies.default_category().map(|path| {
+            (
+                "site.default_category".to_owned(),
+                Some(path.as_str().to_owned()),
+            )
+        });
+        let declared = taxonomies.declared().flat_map(|taxonomy| {
+            let key = |field: &str| format!("taxonomies.{}.{field}", taxonomy.slug());
+            let kinds: Vec<&str> = taxonomy.kinds().iter().map(|kind| kind.folder()).collect();
+            [
+                (key("name"), Some(taxonomy.name().as_str().to_owned())),
+                (
+                    key("hierarchical"),
+                    Some(taxonomy.hierarchical().to_string()),
+                ),
+                (key("kinds"), Some(kinds.join(","))),
+            ]
+        });
+        let owned: Vec<(String, Option<String>)> =
+            default_category.into_iter().chain(declared).collect();
         let lines = fields
             .into_iter()
             .map(|(key, value)| (key.to_owned(), value))
-            .chain(environments);
+            .chain(environments)
+            .chain(
+                owned
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.as_deref())),
+            );
         let digest = lines.fold(
             Sha256::new_with_prefix(b"whispercms-site-configuration\n"),
             |mut hasher, (key, value)| {

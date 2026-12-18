@@ -1,7 +1,7 @@
 //! docs/configuration.md documents every setting of both schemas with the same name, type,
 //! required flag, and default (research R12).
 
-use application::configuration::{Field, SETTINGS_SCHEMA, SITE_SCHEMA};
+use application::configuration::{Field, SETTINGS_SCHEMA, SITE_SCHEMA, TAXONOMY_SCHEMA};
 
 const DOCS: &str = include_str!("../../../../docs/configuration.md");
 
@@ -51,4 +51,9 @@ fn the_site_configuration_table_matches_the_schema() {
 #[test]
 fn the_local_settings_table_matches_the_schema() {
     check("\n## Local instance settings\n", SETTINGS_SCHEMA);
+}
+
+#[test]
+fn the_custom_taxonomy_table_matches_the_schema() {
+    check("\n## Custom taxonomies\n", TAXONOMY_SCHEMA);
 }

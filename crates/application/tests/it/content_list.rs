@@ -26,6 +26,7 @@ fn build(schema_version: u32) -> IndexBuild {
         zone: zone(),
         posts: 0,
         pages: 0,
+        taxonomies: domain::content::Taxonomies::default(),
     }
 }
 

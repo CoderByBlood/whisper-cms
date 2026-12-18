@@ -13,7 +13,7 @@ use domain::content::{
 };
 use domain::repository::CommitId;
 use jiff::{SignedDuration, Timestamp};
-use testkit::content::{SAMPLE_ZONE, sample_indexed_items};
+use testkit::content::{SAMPLE_ZONE, indexed_terms, sample_indexed_items, sample_indexed_terms};
 use testkit::fakes::FakeIndexStore;
 
 fn zone() -> TimeZoneName {
@@ -27,12 +27,13 @@ fn build() -> IndexBuild {
         zone: zone(),
         posts: 6,
         pages: 5,
+        taxonomies: testkit::content::sample_taxonomies(),
     }
 }
 
 fn of(items: &[IndexedItem]) -> application::index::IndexSnapshot {
     let index = FakeIndexStore::default()
-        .with_index(build(), items)
+        .with_terms_index(build(), items, &indexed_terms(items))
         .open()
         .unwrap();
     snapshot(&index).unwrap()
@@ -42,7 +43,7 @@ fn of(items: &[IndexedItem]) -> application::index::IndexSnapshot {
 fn a_snapshot_holds_the_answer_of_every_query() {
     let items = sample_indexed_items();
     let index = FakeIndexStore::default()
-        .with_index(build(), &items)
+        .with_terms_index(build(), &items, &indexed_terms(&items))
         .open()
         .unwrap();
     let taken = snapshot(&index).unwrap();
@@ -108,6 +109,97 @@ fn a_snapshot_holds_the_answer_of_every_query() {
             .iter()
             .all(|(id, found)| found.as_ref() == Some(id))
     );
+}
+
+#[test]
+fn a_snapshot_holds_every_term_archive_and_filter() {
+    let items = sample_indexed_items();
+    let index = FakeIndexStore::default()
+        .with_terms_index(build(), &items, &indexed_terms(&items))
+        .open()
+        .unwrap();
+    let taken = snapshot(&index).unwrap();
+    // Every term of every taxonomy in order, found by its identity.
+    let mut terms = sample_indexed_terms();
+    let order: Vec<_> = build()
+        .taxonomies
+        .iter()
+        .map(|t| t.slug().clone())
+        .collect();
+    terms.sort_by_key(|term| {
+        let id = term.term.id();
+        let at = order.iter().position(|slug| slug == id.taxonomy());
+        (at, id.path().clone())
+    });
+    let found: Vec<_> = terms
+        .iter()
+        .map(|term| (term.clone(), Some(term.clone())))
+        .collect();
+    assert_eq!(taken.terms, found);
+    // At each moment, every term's posts and pages, and each pair a post holds together.
+    assert_eq!(taken.archives.len(), taken.visibility.len());
+    let ids: Vec<domain::content::TermId> = terms.iter().map(|t| t.term.id().clone()).collect();
+    for (moment, archives, filters) in &taken.archives {
+        let expected: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                let of = |kind| index.term_items(*moment, id, kind, 0, u64::MAX).unwrap();
+                (id.clone(), [of(ContentKind::Post), of(ContentKind::Page)])
+            })
+            .collect();
+        assert_eq!(archives, &expected);
+        for (pair, posts) in filters {
+            assert!(pair[0] < pair[1]);
+            assert_eq!(
+                posts,
+                &index.filtered_posts(*moment, pair, 0, u64::MAX).unwrap()
+            );
+        }
+    }
+    let term = |taxonomy, path| {
+        domain::content::TermId::new(
+            domain::content::TaxonomySlug::new(taxonomy).unwrap(),
+            domain::content::TermPath::new(path).unwrap(),
+        )
+    };
+    let pairs: Vec<_> = taken.archives[0]
+        .2
+        .iter()
+        .map(|(pair, _)| pair.clone())
+        .collect();
+    // `2026/same-day-a` holds `guides/rust`, so `guides` too, and `release`; no post holds a
+    // page's term.
+    for pair in [
+        [
+            term("categories", "guides"),
+            term("categories", "guides/rust"),
+        ],
+        [term("categories", "guides"), term("tags", "release")],
+        [term("categories", "news"), term("tags", "rust")],
+    ] {
+        assert!(pairs.contains(&pair), "{pair:?}");
+    }
+    // Exactly the pairs some post holds together, each a term or one above a term it lists.
+    let holds = |item: &IndexedItem, id: &domain::content::TermId| {
+        item.terms
+            .iter()
+            .any(|held| held.taxonomy() == id.taxonomy() && held.path().is_within(id.path()))
+    };
+    let mut expected = Vec::new();
+    for (at, first) in ids.iter().enumerate() {
+        for second in ids.iter().skip(at + 1) {
+            let together = items.iter().any(|item| {
+                item.item.kind() == ContentKind::Post && holds(item, first) && holds(item, second)
+            });
+            if together {
+                let mut pair = [first.clone(), second.clone()];
+                pair.sort();
+                expected.push(pair);
+            }
+        }
+    }
+    expected.sort();
+    assert_eq!(pairs, expected);
 }
 
 #[test]
@@ -197,6 +289,34 @@ fn any_change_to_any_item_gives_a_different_snapshot() {
         item.item.kind() != ContentKind::Post || item.item.path().as_str() != "draft"
     });
     assert_ne!(of(&fewer), original);
+    let terms_of = |terms: &[application::index::IndexedTerm]| {
+        let index = FakeIndexStore::default()
+            .with_terms_index(build(), &items, terms)
+            .open()
+            .unwrap();
+        snapshot(&index).unwrap()
+    };
+    let terms = sample_indexed_terms();
+    assert_eq!(terms_of(&terms), original);
+    for at in 0..terms.len() {
+        let mut fewer = terms.clone();
+        fewer.remove(at);
+        assert_ne!(terms_of(&fewer), original);
+        let mut renamed = terms.clone();
+        renamed[at].term = domain::content::Term::defined(
+            renamed[at].term.id().clone(),
+            domain::content::TermName::new("Renamed").unwrap(),
+            None,
+        );
+        assert_ne!(terms_of(&renamed), original);
+    }
+    let mut without = items.clone();
+    for item in &mut without {
+        if item.item.path().as_str() == "2026/same-day-a" {
+            *item = item.clone().with_terms(Vec::new());
+        }
+    }
+    assert_ne!(of(&without), original);
     let other_build = IndexBuild {
         commit: CommitId::from_bytes([8; 20]),
         ..build()
@@ -255,6 +375,14 @@ enum Fails {
     Visible(domain::content::Sticky),
     /// `next_change` fails.
     Next,
+    /// `terms` fails.
+    Terms,
+    /// `term` fails.
+    Term,
+    /// `term_items` of this kind fails.
+    TermItems(ContentKind),
+    /// `filtered_posts` fails.
+    Filtered,
 }
 
 /// An index whose lookups fail as `fails` says.
@@ -352,13 +480,60 @@ impl ContentIndex for Failing {
         }
         self.index.next_change(after)
     }
+
+    fn terms(
+        &self,
+        taxonomy: &domain::content::TaxonomySlug,
+    ) -> Result<Vec<application::index::IndexedTerm>, application::index::IndexError> {
+        if self.fails == Fails::Terms {
+            return Err(failure());
+        }
+        self.index.terms(taxonomy)
+    }
+
+    fn term(
+        &self,
+        id: &domain::content::TermId,
+    ) -> Result<Option<application::index::IndexedTerm>, application::index::IndexError> {
+        if self.fails == Fails::Term {
+            return Err(failure());
+        }
+        self.index.term(id)
+    }
+
+    fn term_items(
+        &self,
+        moment: jiff::Timestamp,
+        term: &domain::content::TermId,
+        kind: ContentKind,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<domain::content::ContentId>, application::index::IndexError> {
+        if self.fails == Fails::TermItems(kind) {
+            return Err(failure());
+        }
+        self.index.term_items(moment, term, kind, offset, limit)
+    }
+
+    fn filtered_posts(
+        &self,
+        moment: jiff::Timestamp,
+        terms: &[domain::content::TermId],
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<domain::content::ContentId>, application::index::IndexError> {
+        if self.fails == Fails::Filtered {
+            return Err(failure());
+        }
+        self.index.filtered_posts(moment, terms, offset, limit)
+    }
 }
 
 #[test]
 fn a_failed_lookup_fails_the_snapshot() {
     let failing = |fails| Failing {
         index: FakeIndexStore::default()
-            .with_index(build(), &sample_indexed_items())
+            .with_terms_index(build(), &sample_indexed_items(), &sample_indexed_terms())
             .open()
             .unwrap(),
         fails,
@@ -377,6 +552,11 @@ fn a_failed_lookup_fails_the_snapshot() {
         Fails::Visible(domain::content::Sticky::Only),
         Fails::Visible(domain::content::Sticky::Not),
         Fails::Next,
+        Fails::Terms,
+        Fails::Term,
+        Fails::TermItems(ContentKind::Post),
+        Fails::TermItems(ContentKind::Page),
+        Fails::Filtered,
     ] {
         assert_eq!(snapshot(&failing(fails)), Err(failure()));
     }
@@ -397,7 +577,7 @@ fn a_failed_lookup_fails_the_snapshot() {
 fn ancestors_stop_at_a_post_a_loop_or_a_missing_parent_in_any_index() {
     let over = |items: &[IndexedItem], fails| Failing {
         index: FakeIndexStore::default()
-            .with_index(build(), items)
+            .with_terms_index(build(), items, &indexed_terms(items))
             .open()
             .unwrap(),
         fails,

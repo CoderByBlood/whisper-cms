@@ -64,7 +64,44 @@ fn the_starter_site_configuration_explains_every_setting_and_shows_examples() {
     }
     assert!(text.contains("# description = "));
     assert!(text.contains("# staging = \"staging\""));
+    assert!(text.contains("# default_category = "));
+    assert!(text.contains("# [taxonomies.series]"));
     assert!(text.contains("docs/configuration.md"));
+}
+
+#[test]
+fn a_site_s_own_taxonomies_and_default_category_read_back_equal() {
+    use domain::content::{ContentKind, Taxonomies, Taxonomy, TaxonomySlug, TermName, TermPath};
+    use std::collections::BTreeSet;
+    let declared = |slug: &str, name: &str, hierarchical: bool, kinds: &[ContentKind]| {
+        Taxonomy::new(
+            TaxonomySlug::new(slug).unwrap(),
+            TermName::new(name).unwrap(),
+            hierarchical,
+            kinds.iter().copied().collect::<BTreeSet<_>>(),
+        )
+        .unwrap()
+    };
+    let taxonomies = Taxonomies::new(
+        vec![
+            declared("series", "Series \"one\"", true, &[ContentKind::Post]),
+            declared(
+                "audience",
+                "Audience",
+                false,
+                &[ContentKind::Post, ContentKind::Page],
+            ),
+        ],
+        Some(TermPath::new("news/general").unwrap()),
+    )
+    .unwrap();
+    let site = site(None).unwrap().with_taxonomies(taxonomies);
+    let text = render_site_configuration(&site);
+    let read = validate_site(&file("/s/site.toml", &text).unwrap()).unwrap();
+    assert_eq!(read, site, "{text}");
+    assert_eq!(read.fingerprint(), site.fingerprint());
+    assert!(!text.contains("# [taxonomies.series]"), "{text}");
+    assert!(!text.contains("# default_category"), "{text}");
 }
 
 #[test]

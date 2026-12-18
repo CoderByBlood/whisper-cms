@@ -3,8 +3,8 @@
 
 use domain::configuration::{InvalidValue, TimeZoneName};
 use domain::content::{
-    ContentDate, ContentItem, ContentPath, ContentStatus, ContentTitle, Dates, Details, Page, Post,
-    Slug, Sticky, VisibleFrom, WrittenDate,
+    Assignments, ContentDate, ContentItem, ContentPath, ContentStatus, ContentTitle, Dates,
+    Details, Page, Post, Slug, Sticky, VisibleFrom, WrittenDate,
 };
 use domain::policy::IdentityName;
 use jiff::{SignedDuration, Timestamp};
@@ -25,6 +25,7 @@ fn details(status: ContentStatus, date: Option<ContentDate>) -> Result<Details, 
         dates: Dates::new(date, None)?,
         excerpt: None,
         featured_image: None,
+        terms: Assignments::default(),
     })
 }
 

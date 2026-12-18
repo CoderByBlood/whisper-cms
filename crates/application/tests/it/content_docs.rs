@@ -2,7 +2,7 @@
 //! default, and allowed values (FR-011), and every problem code content can give.
 
 use application::configuration::{Field, ProblemCode};
-use application::content::{PAGE_SCHEMA, POST_SCHEMA};
+use application::content::{PAGE_SCHEMA, POST_SCHEMA, TERM_SCHEMA};
 
 const DOCS: &str = include_str!("../../../../docs/content.md");
 
@@ -54,6 +54,12 @@ fn the_page_table_matches_the_schema() {
 }
 
 #[test]
+fn the_term_table_matches_the_schema() {
+    let fields: Vec<Vec<String>> = TERM_SCHEMA.iter().map(expected).collect();
+    assert_eq!(rows("\n### Terms\n"), fields);
+}
+
+#[test]
 fn every_content_problem_code_is_documented() {
     let documented: Vec<String> = rows("\n## Problems\n")
         .into_iter()
@@ -80,6 +86,11 @@ fn every_content_problem_code_is_documented() {
         ProblemCode::UnknownParent,
         ProblemCode::PageCycle,
         ProblemCode::PageTooDeep,
+        ProblemCode::UnknownTerm,
+        ProblemCode::AmbiguousTerm,
+        ProblemCode::MissingParent,
+        ProblemCode::DuplicateTerm,
+        ProblemCode::WrongKind,
     ];
     let codes: Vec<&str> = codes.iter().map(|code| code.as_str()).collect();
     assert_eq!(documented, codes);

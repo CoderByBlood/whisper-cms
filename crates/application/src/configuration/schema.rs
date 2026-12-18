@@ -114,6 +114,46 @@ pub const SITE_SCHEMA: &[Field] = &[
         default: None,
         summary: "Each environment's name and the branch that holds it.",
     },
+    Field {
+        name: "site.default_category",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The path of the category a post without any is filed under.",
+    },
+    Field {
+        name: "taxonomies",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "The site's own taxonomies, each a `[taxonomies.<slug>]` table.",
+    },
+];
+
+/// The settings of each taxonomy a site declares, a `[taxonomies.<slug>]` table of `site.toml`
+/// (specs/012-taxonomies research R1).
+pub const TAXONOMY_SCHEMA: &[Field] = &[
+    Field {
+        name: "name",
+        kind: FieldKind::String,
+        required: true,
+        default: None,
+        summary: "The taxonomy's name.",
+    },
+    Field {
+        name: "hierarchical",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("false"),
+        summary: "Whether its terms may have parents.",
+    },
+    Field {
+        name: "kinds",
+        kind: FieldKind::StringArray,
+        required: true,
+        default: None,
+        summary: "The kinds of content it classifies.",
+    },
 ];
 
 /// The local instance settings (data-model.md "Local instance settings").
@@ -177,4 +217,5 @@ pub(crate) const SITE_SETTING_NAMES: &[&str] = &[
     "base_address",
     "time_zone",
     "environments",
+    "taxonomies",
 ];

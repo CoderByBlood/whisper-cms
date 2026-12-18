@@ -365,6 +365,84 @@ fn fingerprints_identify_values() -> TestResult {
 }
 
 #[test]
+fn taxonomies_are_part_of_a_site_and_of_its_fingerprint_only_when_declared() -> TestResult {
+    use std::collections::BTreeSet;
+
+    use domain::content::{ContentKind, Taxonomies, Taxonomy, TaxonomySlug, TermName, TermPath};
+    let base = site("Example", None, "UTC", &[("production", "main")])?;
+    assert_eq!(base.taxonomies(), &Taxonomies::default());
+    assert_eq!(
+        base.clone()
+            .with_taxonomies(Taxonomies::default())
+            .fingerprint(),
+        base.fingerprint(),
+        "a site without declarations keeps its fingerprint"
+    );
+    let taxonomy = |slug: &str, hierarchical: bool, kinds: &[ContentKind]| {
+        Taxonomy::new(
+            TaxonomySlug::new(slug)?,
+            TermName::new("Series")?,
+            hierarchical,
+            kinds.iter().copied().collect::<BTreeSet<_>>(),
+        )
+    };
+    let declared = |list: Vec<Taxonomy>, default: Option<&str>| -> Result<_, InvalidValue> {
+        let default = default.map(TermPath::new).transpose()?;
+        Ok(base
+            .clone()
+            .with_taxonomies(Taxonomies::new(list, default)?))
+    };
+    let series = declared(vec![taxonomy("series", true, &[ContentKind::Post])?], None)?;
+    assert_eq!(series.taxonomies().declared().count(), 1);
+    let variants = [
+        series.clone(),
+        declared(vec![taxonomy("series", false, &[ContentKind::Post])?], None)?,
+        declared(vec![taxonomy("series", true, &[ContentKind::Page])?], None)?,
+        declared(
+            vec![taxonomy(
+                "series",
+                true,
+                &[ContentKind::Post, ContentKind::Page],
+            )?],
+            None,
+        )?,
+        declared(vec![taxonomy("topics", true, &[ContentKind::Post])?], None)?,
+        declared(Vec::new(), Some("news"))?,
+        declared(Vec::new(), Some("news/general"))?,
+    ];
+    let prints: BTreeSet<String> = variants
+        .iter()
+        .map(|v| v.fingerprint().to_string())
+        .collect();
+    assert_eq!(
+        prints.len(),
+        variants.len(),
+        "every value changes the fingerprint"
+    );
+    assert!(!prints.contains(&base.fingerprint().to_string()));
+    let both = declared(
+        vec![
+            taxonomy("series", true, &[ContentKind::Post])?,
+            taxonomy("audience", false, &[ContentKind::Page])?,
+        ],
+        None,
+    )?;
+    let swapped = declared(
+        vec![
+            taxonomy("audience", false, &[ContentKind::Page])?,
+            taxonomy("series", true, &[ContentKind::Post])?,
+        ],
+        None,
+    )?;
+    assert_eq!(
+        both.fingerprint(),
+        swapped.fingerprint(),
+        "order does not matter"
+    );
+    Ok(())
+}
+
+#[test]
 fn the_fingerprint_of_a_fixed_configuration_never_changes() -> TestResult {
     // The same on every platform and every build of this release (research R6, SC-004).
     let fixed = site(

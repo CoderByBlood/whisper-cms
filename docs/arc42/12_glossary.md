@@ -46,6 +46,12 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Sticky Post** | A post marked `sticky`, shown before the others in the main listing of the latest posts while it is visible. |
 | **Next Change** | The first instant after a moment at which an item becomes visible; until then, every visitor answer stays the same. |
 | **Content Set** | The items of a site that fit together: unique slugs and paths, known authors, and a page hierarchy without loops, at most 10 levels deep. |
+| **Taxonomy** | A way to classify posts or pages: the built-in hierarchical `categories` and flat `tags`, or one a site declares in `site.toml`. Its slug is the front-matter field that lists an item's terms (AD-053). |
+| **Term** | One class of a taxonomy, such as the category `guides/rust` or the tag `release`, with a name and an optional description, defined in `content/taxonomies/<taxonomy>.toml`. |
+| **Term Path** | A term's slugs from the top of its taxonomy, separated by `/`; it identifies the term within its taxonomy. |
+| **Assignment** | An item's listing of a term in its front matter; a term holds the items assigned to it or to a term below it. |
+| **Archive** | The visible items holding a term at a moment: posts newest first, pages by path. |
+| **Default Category** | The category, named by `site.default_category`, that a post listing no category is filed under. |
 | **Media Reference** | A typed reference from content to media stored and delivered by a media provider extension. |
 | **System-of-Record** | The authoritative data source. For content, configuration, and extension state it is always Git, and changes are durable only once committed. Operational data that cannot live in Git is held in the authoritative operational store. |
 | **Commit** | A verifiable change recorded in Git that captures a snapshot of content and configuration state. |

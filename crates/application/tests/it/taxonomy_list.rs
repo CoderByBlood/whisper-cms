@@ -1,0 +1,184 @@
+//! Contract tests of `list_terms` (specs/012-taxonomies contracts/library-api.md, US5).
+
+#![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+
+use application::index::IndexStore;
+use application::index::{INDEX_SCHEMA_VERSION, IndexBuild, IndexError};
+use application::visibility::{ListError, TermListing, Visitors, list_terms};
+use domain::configuration::TimeZoneName;
+use domain::content::{ContentKind, Taxonomies, TaxonomySlug, TermPath};
+use domain::repository::CommitId;
+use jiff::Timestamp;
+use testkit::content::{
+    SAMPLE_ZONE, sample_indexed_items, sample_indexed_terms, sample_taxonomies,
+};
+use testkit::fakes::{FakeIndex, FakeIndexStore};
+
+const COMMIT: [u8; 20] = [5; 20];
+
+fn zone() -> TimeZoneName {
+    TimeZoneName::parse(SAMPLE_ZONE).unwrap()
+}
+
+fn build() -> IndexBuild {
+    IndexBuild {
+        schema_version: INDEX_SCHEMA_VERSION,
+        commit: CommitId::from_bytes(COMMIT),
+        zone: zone(),
+        posts: 0,
+        pages: 0,
+        taxonomies: sample_taxonomies(),
+    }
+}
+
+fn store() -> FakeIndexStore {
+    FakeIndexStore::default().with_terms_index(
+        build(),
+        &sample_indexed_items(),
+        &sample_indexed_terms(),
+    )
+}
+
+fn list(store: &FakeIndexStore, moment: Timestamp) -> Result<TermListing, ListError> {
+    list_terms(
+        store,
+        &CommitId::from_bytes(COMMIT),
+        &zone(),
+        &sample_taxonomies(),
+        moment,
+    )
+}
+
+fn today() -> Timestamp {
+    Timestamp::from_second(1_797_000_000).unwrap()
+}
+
+#[test]
+fn every_taxonomy_is_listed_with_its_terms_in_path_order() {
+    let listing = list(&store(), today()).unwrap();
+    assert_eq!(listing.commit, CommitId::from_bytes(COMMIT));
+    assert_eq!(listing.moment, today());
+    let taxonomies: Vec<&str> = listing
+        .taxonomies
+        .iter()
+        .map(|listed| listed.taxonomy.slug().as_str())
+        .collect();
+    assert_eq!(taxonomies, ["categories", "tags", "audience", "series"]);
+    assert_eq!(
+        listing
+            .taxonomies
+            .iter()
+            .map(|t| t.taxonomy.clone())
+            .collect::<Vec<_>>(),
+        sample_taxonomies().iter().cloned().collect::<Vec<_>>()
+    );
+    let terms = sample_indexed_terms();
+    for listed in &listing.taxonomies {
+        let paths: Vec<&TermPath> = listed.terms.iter().map(|t| t.term.id().path()).collect();
+        let mut sorted = paths.clone();
+        sorted.sort();
+        assert_eq!(paths, sorted, "{}", listed.taxonomy.slug());
+        let expected = terms
+            .iter()
+            .filter(|t| t.term.id().taxonomy() == listed.taxonomy.slug())
+            .count();
+        assert_eq!(listed.terms.len(), expected, "{}", listed.taxonomy.slug());
+    }
+}
+
+#[test]
+fn each_term_counts_its_items_and_those_visitors_see() {
+    let store = store();
+    let index: FakeIndex = store.open().unwrap();
+    let terms = sample_indexed_terms();
+    for moment in [Timestamp::MIN, today(), Timestamp::MAX] {
+        let listing = list(&store, moment).unwrap();
+        let visitors = Visitors::new(&index, moment);
+        for listed in listing.taxonomies.iter().flat_map(|t| &t.terms) {
+            let id = listed.term.id();
+            let indexed = terms.iter().find(|t| t.term.id() == id).unwrap();
+            assert_eq!(listed.term, indexed.term);
+            assert_eq!((listed.posts, listed.pages), (indexed.posts, indexed.pages));
+            let visible = visitors
+                .term(id.taxonomy(), id.path().as_str())
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                (listed.visible_posts, listed.visible_pages),
+                (visible.posts, visible.pages),
+                "{id} at {moment}"
+            );
+            assert!(listed.visible_posts <= listed.posts && listed.visible_pages <= listed.pages);
+        }
+    }
+    // `hidden` holds only a draft and a private post: counted, never visible.
+    let listing = list(&store, Timestamp::MAX).unwrap();
+    let hidden = listing.taxonomies[0]
+        .terms
+        .iter()
+        .find(|t| t.term.id().path().as_str() == "hidden")
+        .unwrap();
+    assert_eq!((hidden.posts, hidden.visible_posts), (2, 0));
+    // A page of `audience` is counted.
+    let beginners = &listing.taxonomies[2].terms[0];
+    assert!(
+        beginners.pages > 0 && beginners.visible_pages > 0,
+        "{beginners:?}"
+    );
+    assert_eq!(
+        Visitors::new(&index, Timestamp::MAX)
+            .archive(beginners.term.id(), ContentKind::Page, 0, u64::MAX)
+            .unwrap()
+            .len(),
+        usize::try_from(beginners.visible_pages).unwrap()
+    );
+}
+
+#[test]
+fn an_index_of_other_taxonomies_is_refused() {
+    let other = |taxonomies: Taxonomies| {
+        list_terms(
+            &store(),
+            &CommitId::from_bytes(COMMIT),
+            &zone(),
+            &taxonomies,
+            today(),
+        )
+    };
+    let refused = other(Taxonomies::default()).unwrap_err();
+    assert_eq!(refused, ListError::OtherTaxonomies);
+    assert_eq!(refused.kind(), "other_taxonomies");
+    assert!(
+        refused.to_string().contains("whisper rebuild-index"),
+        "{refused}"
+    );
+    let with_default = Taxonomies::new(
+        sample_taxonomies().declared().cloned().collect(),
+        Some(TermPath::new("news").unwrap()),
+    )
+    .unwrap();
+    assert_eq!(other(with_default), Err(ListError::OtherTaxonomies));
+}
+
+#[test]
+fn an_index_of_another_commit_or_time_zone_or_none_is_refused() {
+    let other_commit = list_terms(
+        &store(),
+        &CommitId::from_bytes([6; 20]),
+        &zone(),
+        &sample_taxonomies(),
+        today(),
+    );
+    assert!(matches!(other_commit, Err(ListError::OtherCommit { .. })));
+    let other_zone = list_terms(
+        &store(),
+        &CommitId::from_bytes(COMMIT),
+        &TimeZoneName::utc(),
+        &sample_taxonomies(),
+        today(),
+    );
+    assert!(matches!(other_zone, Err(ListError::OtherTimeZone { .. })));
+    let none = list(&FakeIndexStore::default(), today());
+    assert_eq!(none, Err(ListError::Index(IndexError::Missing)));
+    assert_eq!(TaxonomySlug::categories().as_str(), "categories");
+}

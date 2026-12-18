@@ -7,14 +7,16 @@ use std::path::{Component, Path, PathBuf};
 use domain::configuration::TimeZoneName;
 use domain::content::{
     Conflict, ContentConflict, ContentId, ContentItem, ContentKind, ContentPath, ContentSet,
-    MAX_PAGE_LEVELS,
+    MAX_PAGE_LEVELS, Taxonomies, Taxonomy, TaxonomySlug, Term, TermConflict, TermPath, TermPlace,
+    TermReason, TermSet,
 };
 use domain::policy::{IdentityName, PolicySet};
 
+use super::terms::{TAXONOMIES_DIRECTORY, term_file};
 use super::validate::{Places, inspect};
 use super::{ContentEntry, ContentFiles, EntryKind, FrontMatter};
 use crate::configuration::walk::{shown, suggestion};
-use crate::configuration::{Invalid, Problem, ProblemCode, ReadError};
+use crate::configuration::{Invalid, Position, Problem, ProblemCode, ReadError};
 use crate::repository::READ_LIMIT;
 use crate::telemetry::catalogue::CONTENT_ITEMS;
 use crate::telemetry::{Label, Metrics};
@@ -29,11 +31,16 @@ const PARENT_SUGGESTIONS: usize = 100;
 /// The most pages of a loop shown in its message.
 const LOOP_SHOWN: usize = 10;
 
+/// The site configuration file, where `site.default_category` is set.
+const SITE_FILE: &str = "site.toml";
+
 /// What checking a site's content found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckedContent {
     /// The valid items that fit together.
     pub set: ContentSet,
+    /// The terms of the site and of each item (specs/012-taxonomies research R4).
+    pub terms: TermSet,
     /// Every problem, grouped by file in path order, if there is any.
     pub invalid: Option<Invalid>,
 }
@@ -41,12 +48,22 @@ pub struct CheckedContent {
 /// One item read, and where it came from.
 struct Read {
     entry: usize,
+    id: ContentId,
     file: PathBuf,
     places: Places,
 }
 
+/// One valid term file, and where it came from.
+struct TermFile {
+    entry: usize,
+    file: PathBuf,
+    /// Where each definition's `path` is written, in file order.
+    places: Vec<Position>,
+}
+
 /// Checks every file under `<repository>/content/`: each on its own, then all together. Dates
-/// without an offset are in `zone`. Authors are checked only when `policy` is given. A missing
+/// without an offset are in `zone`. Term fields and the term files of `content/taxonomies/` are
+/// checked against `taxonomies`. Authors are checked only when `policy` is given. A missing
 /// `content` folder holds no items. Files and folders whose name starts with `.` are ignored.
 /// Reads nothing outside the folder and changes nothing (FR-020).
 ///
@@ -59,6 +76,7 @@ pub fn check_content(
     metrics: &impl Metrics,
     repository: &Path,
     zone: &TimeZoneName,
+    taxonomies: &Taxonomies,
     policy: Option<&PolicySet>,
 ) -> CheckedContent {
     let root = repository.join(CONTENT_DIRECTORY);
@@ -77,27 +95,37 @@ pub fn check_content(
     let mut items = Vec::new();
     let mut read = Vec::new();
     let mut others = Vec::new();
+    let mut defined = TermFiles::default();
     for (index, entry) in entries.iter().enumerate() {
         let file = root.join(&entry.path);
-        match identify(entry) {
+        match identify(entry, taxonomies) {
             Identified::Hidden => {}
             Identified::Problem(problem) => problems.push((index, problem.at_file(&file))),
+            Identified::Terms(taxonomy) => {
+                let checked = files
+                    .read(&file, READ_LIMIT)
+                    .map_err(|error| vec![read_problem(&file, error)])
+                    .and_then(|bytes| term_file(&file, &bytes, front_matter, &taxonomy));
+                let slug = taxonomy.slug().clone();
+                defined.add(index, file, slug, checked, &mut problems);
+            }
             Identified::Item(id) => {
                 let inspected = files
                     .read(&file, READ_LIMIT)
                     .map_err(|error| vec![read_problem(&file, error)])
                     .and_then(|bytes| {
-                        inspect(&id, &file, &bytes, front_matter, zone)
+                        inspect(&id, &file, &bytes, front_matter, zone, taxonomies)
                             .map(|(_, item, places, _)| (item, places))
                     });
                 match inspected {
                     Ok((item, places)) => {
-                        items.push(item);
                         read.push(Read {
                             entry: index,
+                            id: item.id(),
                             file,
                             places,
                         });
+                        items.push(item);
                     }
                     Err(found) => {
                         others.push(id);
@@ -130,12 +158,26 @@ pub fn check_content(
         }
     }
     record(metrics, &set, &others, &conflicts);
+    let (terms, term_conflicts) = TermSet::check(taxonomies, defined.definitions, &set);
+    let places = TermPlaces {
+        items: read.iter().map(|read| (read.id.clone(), read)).collect(),
+        files: &defined.files,
+        site: repository.join(SITE_FILE),
+        last: entries.len(),
+    };
+    problems.extend(term_problems(
+        &term_conflicts,
+        &defined.broken,
+        &places,
+        &terms,
+    ));
     problems.sort_by_key(|(entry, _)| *entry);
     let problems: Vec<Problem> = problems.into_iter().map(|(_, problem)| problem).collect();
     let valid = problems.is_empty();
     span.record("outcome", if valid { "valid" } else { "invalid" });
     CheckedContent {
         set,
+        terms,
         invalid: (!valid).then(|| Invalid::new(problems)),
     }
 }
@@ -156,6 +198,8 @@ enum Identified {
     Problem(Placed),
     /// The content file of this item.
     Item(ContentId),
+    /// The term file of this declared taxonomy.
+    Terms(Taxonomy),
 }
 
 /// A problem whose file is not known yet.
@@ -175,7 +219,7 @@ impl Placed {
 }
 
 /// What `entry` is.
-fn identify(entry: &ContentEntry) -> Identified {
+fn identify(entry: &ContentEntry, taxonomies: &Taxonomies) -> Identified {
     let names: Vec<&OsStr> = entry
         .path
         .components()
@@ -229,13 +273,16 @@ fn identify(entry: &ContentEntry) -> Identified {
             "rename it",
         ));
     };
+    if text.first() == Some(&TAXONOMIES_DIRECTORY) {
+        return identify_terms(&text, taxonomies);
+    }
     let kind = text
         .first()
         .and_then(|folder| ContentKind::from_folder(folder));
     let (Some(kind), true) = (kind, text.len() > 1) else {
         return Identified::Problem(Placed::new(
             ProblemCode::UnexpectedFile,
-            "only the folders `posts` and `pages` may be in `content/`",
+            "only the folders `posts`, `pages`, and `taxonomies` may be in `content/`",
             "move it into `content/posts/` or `content/pages/`, or out of `content/`",
         ));
     };
@@ -260,6 +307,215 @@ fn identify(entry: &ContentEntry) -> Identified {
             "rename it",
         )),
     }
+}
+
+/// What the entry at `text` (its names below `content/`, the first being `taxonomies`) is: the
+/// term file of a declared taxonomy, or a problem.
+fn identify_terms(text: &[&str], taxonomies: &Taxonomies) -> Identified {
+    let name = match text {
+        [_, name] => name.strip_suffix(".toml"),
+        _ => None,
+    };
+    let Some(name) = name else {
+        return Identified::Problem(Placed::new(
+            ProblemCode::UnexpectedFile,
+            "only `<taxonomy>.toml` files may be in `content/taxonomies/`",
+            "move it out of `content/taxonomies/`",
+        ));
+    };
+    let declared = TaxonomySlug::new(name)
+        .ok()
+        .and_then(|slug| taxonomies.get(&slug).cloned());
+    if let Some(taxonomy) = declared {
+        return Identified::Terms(taxonomy);
+    }
+    let similar = suggestion(name, taxonomies.iter().map(|t| t.slug().as_str()));
+    let help = similar.map_or_else(
+        || {
+            format!(
+                "declare `[taxonomies.{}]` in `site.toml`, or remove the file",
+                shown(name)
+            )
+        },
+        |slug| format!("did you mean `{slug}.toml`?"),
+    );
+    Identified::Problem(Placed(
+        Problem::new(
+            ProblemCode::UnexpectedFile,
+            Path::new(""),
+            format!("`{}` is not a taxonomy of the site", shown(name)),
+        )
+        .help(Some(help)),
+    ))
+}
+
+/// The term files read: the terms each defines, where each definition is, and the taxonomies
+/// whose file is invalid.
+#[derive(Default)]
+struct TermFiles {
+    definitions: Vec<(TaxonomySlug, Vec<Term>)>,
+    files: BTreeMap<TaxonomySlug, TermFile>,
+    broken: BTreeSet<TaxonomySlug>,
+}
+
+impl TermFiles {
+    /// Adds what the term file `file` of `taxonomy`, at `entry`, was found to hold: its terms, or
+    /// its problems, which go into `problems`.
+    fn add(
+        &mut self,
+        entry: usize,
+        file: PathBuf,
+        taxonomy: TaxonomySlug,
+        checked: Result<Vec<(Term, Position)>, Vec<Problem>>,
+        problems: &mut Vec<(usize, Problem)>,
+    ) {
+        match checked {
+            Ok(found) => {
+                let (terms, places): (Vec<Term>, Vec<Position>) = found.into_iter().unzip();
+                self.definitions.push((taxonomy.clone(), terms));
+                let read = TermFile {
+                    entry,
+                    file,
+                    places,
+                };
+                self.files.insert(taxonomy, read);
+            }
+            Err(found) => {
+                self.broken.insert(taxonomy);
+                problems.extend(found.into_iter().map(|problem| (entry, problem)));
+            }
+        }
+    }
+}
+
+/// The problems of `conflicts`, each with the place of its entry, leaving out those of a
+/// taxonomy whose term file is in `broken`: its terms are unknown, so its references are too.
+fn term_problems(
+    conflicts: &[TermConflict],
+    broken: &BTreeSet<TaxonomySlug>,
+    places: &TermPlaces<'_>,
+    terms: &TermSet,
+) -> Vec<(usize, Problem)> {
+    conflicts
+        .iter()
+        .filter(|conflict| !broken.contains(place_taxonomy(&conflict.place)))
+        .map(|conflict| term_problem(conflict, places, terms))
+        .collect()
+}
+
+/// Where term conflicts are put: the items read and the term files, by what they hold, and the
+/// site configuration.
+struct TermPlaces<'a> {
+    items: BTreeMap<ContentId, &'a Read>,
+    files: &'a BTreeMap<TaxonomySlug, TermFile>,
+    site: PathBuf,
+    /// The entry after the last, so problems of the site configuration come last.
+    last: usize,
+}
+
+/// The taxonomy a conflict is about.
+fn place_taxonomy(place: &TermPlace) -> &TaxonomySlug {
+    static CATEGORIES: std::sync::LazyLock<TaxonomySlug> =
+        std::sync::LazyLock::new(TaxonomySlug::categories);
+    match place {
+        TermPlace::Definition { taxonomy, .. } | TermPlace::Reference { taxonomy, .. } => taxonomy,
+        TermPlace::DefaultCategory { .. } => &CATEGORIES,
+    }
+}
+
+/// The problem for one term conflict, with the entry it belongs to.
+fn term_problem(
+    conflict: &TermConflict,
+    places: &TermPlaces<'_>,
+    terms: &TermSet,
+) -> (usize, Problem) {
+    let taxonomy = place_taxonomy(&conflict.place);
+    // A definition's file and a reference's item are always among those read: the conflicts are
+    // of what was read. The site file stands in otherwise, so no branch is left untested.
+    let site = (places.site.as_path(), places.last);
+    // The file, the entry, where, the setting, and the term as written.
+    let (file, entry, at, setting, written): (&Path, usize, Option<Position>, String, &TermPath) =
+        match &conflict.place {
+            TermPlace::Definition { path, index, .. } => {
+                let found = places.files.get(taxonomy);
+                let (file, entry) = found.map_or(site, |f| (f.file.as_path(), f.entry));
+                let at = found.and_then(|f| f.places.get(*index).copied());
+                (file, entry, at, "path".to_owned(), path)
+            }
+            TermPlace::Reference {
+                item, reference, ..
+            } => {
+                let read = places.items.get(item);
+                let (file, entry) = read.map_or(site, |r| (r.file.as_path(), r.entry));
+                let at = read.and_then(|r| {
+                    r.places
+                        .terms
+                        .iter()
+                        .find(|(slug, term, _)| slug == taxonomy && term == reference)
+                        .map(|(_, _, at)| *at)
+                });
+                (file, entry, at, taxonomy.to_string(), reference)
+            }
+            TermPlace::DefaultCategory { path } => (
+                places.site.as_path(),
+                places.last,
+                None,
+                "site.default_category".to_owned(),
+                path,
+            ),
+        };
+    let shown_term = shown(written.as_str());
+    let (code, message, help) = match &conflict.reason {
+        TermReason::DuplicateTerm { other } => (
+            ProblemCode::DuplicateTerm,
+            format!(
+                "`{shown_term}` is defined twice in this file, first by term {}",
+                other + 1
+            ),
+            "remove one of them, or change its `path`".to_owned(),
+        ),
+        TermReason::MissingParent { parent } => (
+            ProblemCode::MissingParent,
+            format!("`{shown_term}` is below `{parent}`, which this file does not define"),
+            format!("define `{parent}` too, or move `{shown_term}`"),
+        ),
+        TermReason::NestedFlatTerm => (
+            ProblemCode::WrongKind,
+            format!("`{taxonomy}` is flat, so `{shown_term}` cannot be below another term"),
+            format!("use one slug, such as `{}`", written.last()),
+        ),
+        TermReason::UndefinedTerm => {
+            let similar = suggestion(
+                written.as_str(),
+                terms.terms(taxonomy).map(|term| term.id().path().as_str()),
+            );
+            (
+                ProblemCode::UnknownTerm,
+                format!("`{setting}` names `{shown_term}`, which is not a term of `{taxonomy}`"),
+                similar.map_or_else(
+                    || format!("define it in `content/taxonomies/{taxonomy}.toml`"),
+                    |path| format!("did you mean `{path}`?"),
+                ),
+            )
+        }
+        TermReason::AmbiguousTerm { paths } => {
+            let paths: Vec<String> = paths.iter().map(|path| format!("`{path}`")).collect();
+            (
+                ProblemCode::AmbiguousTerm,
+                format!("`{shown_term}` could name any of {}", paths.join(", ")),
+                "write the term's whole path".to_owned(),
+            )
+        }
+        TermReason::DuplicateAssignment { term } => (
+            ProblemCode::DuplicateTerm,
+            format!("`{shown_term}` names `{term}`, which `{setting}` already names"),
+            "remove one of them".to_owned(),
+        ),
+    };
+    let problem = Problem::new(code, file, message)
+        .setting(setting)
+        .help(Some(help));
+    (entry, at.map_or(problem.clone(), |at| problem.at(at)))
 }
 
 /// The problem for a content file, or the content folder, that cannot be read.
@@ -303,7 +559,7 @@ fn conflict_problem(
     looked_up: &mut usize,
 ) -> Problem {
     let file = &read.file;
-    let places = read.places;
+    let places = &read.places;
     let at = |problem: Problem, place: Option<crate::configuration::Position>| match place {
         Some(position) => problem.at(position),
         None => problem,

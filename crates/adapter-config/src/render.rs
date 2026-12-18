@@ -12,7 +12,8 @@ use domain::policy::{
 };
 
 /// The starter site configuration for `site`: every setting with a comment saying what it is,
-/// and commented-out examples of a description and a second environment.
+/// and commented-out examples of a description, a default category, a second environment, and a
+/// taxonomy, when `site` has none of its own.
 #[must_use]
 pub fn render_site_configuration(site: &SiteConfiguration) -> String {
     let mut text = String::from(
@@ -46,12 +47,41 @@ pub fn render_site_configuration(site: &SiteConfiguration) -> String {
         "site.time_zone",
         &quote(site.time_zone().as_str()),
     );
+    let default_category = site.taxonomies().default_category().map_or_else(
+        || "# default_category = \"uncategorized\"".to_owned(),
+        |path| format!("default_category = {}", quote(path.as_str())),
+    );
+    comment(&mut text, SITE_SCHEMA, "site.default_category");
+    text.push_str(&default_category);
+    text.push('\n');
     comment(&mut text, SITE_SCHEMA, "environments");
     text.push_str("[environments]\n");
     for (name, branch) in site.environments().iter() {
         let _ = writeln!(text, "{name} = {}", quote(branch.as_str()));
     }
     text.push_str("# staging = \"staging\"\n");
+    comment(&mut text, SITE_SCHEMA, "taxonomies");
+    let mut declared = site.taxonomies().declared().peekable();
+    if declared.peek().is_none() {
+        text.push_str(
+            "# [taxonomies.series]\n# name = \"Series\"\n# hierarchical = true\n# kinds = [\"posts\"]\n",
+        );
+    }
+    for taxonomy in declared {
+        let kinds: Vec<String> = taxonomy
+            .kinds()
+            .iter()
+            .map(|kind| quote(kind.folder()))
+            .collect();
+        let _ = writeln!(
+            text,
+            "[taxonomies.{}]\nname = {}\nhierarchical = {}\nkinds = [{}]",
+            taxonomy.slug(),
+            quote(taxonomy.name().as_str()),
+            taxonomy.hierarchical(),
+            kinds.join(", ")
+        );
+    }
     text
 }
 

@@ -10,7 +10,7 @@ use application::configuration::load;
 use application::repository::{GitError, SiteRepositories, SiteRepository};
 use application::telemetry::Metrics;
 use application::visibility::{ContentListing, ListError, ListedItem, list_content};
-use domain::configuration::{InvalidValue, TimeZoneName};
+use domain::configuration::{InvalidValue, SiteConfiguration, TimeZoneName};
 use domain::content::{ContentDate, WrittenDate};
 use jiff::Timestamp;
 
@@ -76,6 +76,30 @@ const STATUSES: [(&str, ExitStatus); 3] = [
 
 /// `whisper content list`.
 pub fn run(args: &ContentListArgs, metrics: &impl Metrics) -> ExitStatus {
+    listed(
+        args,
+        metrics,
+        |store, commit, site, moment| list_content(store, commit, site.time_zone(), moment),
+        human,
+        json,
+    )
+}
+
+/// Lists what `list` gives for the site's index, as `human` or `json` writes it: the settings,
+/// the moment, the order of work, the refusals, and their statuses are those of `whisper content
+/// list`, for each command that lists the index.
+pub(crate) fn listed<T>(
+    args: &ContentListArgs,
+    metrics: &impl Metrics,
+    list: impl FnOnce(
+        &RedbIndex,
+        &domain::repository::CommitId,
+        &SiteConfiguration,
+        Timestamp,
+    ) -> Result<T, ListError>,
+    human: impl FnOnce(&T, &TimeZoneName) -> String,
+    json: impl FnOnce(&T) -> serde_json::Value,
+) -> ExitStatus {
     let base = current_directory();
     let location = match settings_location(args.instance.settings.as_deref(), &base) {
         Ok(location) => location,
@@ -99,7 +123,7 @@ pub fn run(args: &ContentListArgs, metrics: &impl Metrics) -> ExitStatus {
     let directory = loaded.settings.site_directory();
     let listed = checked_out(&directory.repository()).and_then(|commit| {
         let store = RedbIndex::new(directory.index());
-        list_content(&store, &commit, zone, moment).map_err(Refusal::from)
+        list(&store, &commit, &loaded.site, moment).map_err(Refusal::from)
     });
     match listed {
         Ok(listing) => {
@@ -140,7 +164,7 @@ fn print(text: &str) {
 }
 
 /// `moment` in `zone`, to the second, with its offset and the zone's name.
-fn in_zone(moment: Timestamp, zone: &TimeZoneName) -> String {
+pub(crate) fn in_zone(moment: Timestamp, zone: &TimeZoneName) -> String {
     let tz = jiff::tz::TimeZone::get(zone.as_str()).unwrap_or(jiff::tz::TimeZone::UTC);
     let local = moment.to_zoned_datetime(tz);
     format!(

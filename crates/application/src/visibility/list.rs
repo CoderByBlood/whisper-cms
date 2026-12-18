@@ -11,7 +11,7 @@ use domain::repository::CommitId;
 use jiff::Timestamp;
 use tracing::Span;
 
-use crate::index::{ContentIndex, IndexError, IndexStore, IndexedItem};
+use crate::index::{ContentIndex, IndexBuild, IndexError, IndexStore, IndexedItem};
 
 /// One item as `list_content` lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,6 +73,12 @@ pub enum ListError {
         /// The site's time zone.
         site: TimeZoneName,
     },
+    /// The index was built with other taxonomy declarations or another default category than
+    /// the site's.
+    #[error(
+        "the content index was built with other taxonomies; run `whisper rebuild-index`, then try again"
+    )]
+    OtherTaxonomies,
 }
 
 impl ListError {
@@ -87,6 +93,7 @@ impl ListError {
             Self::Index(IndexError::Unwritable { .. }) => "io",
             Self::OtherCommit { .. } => "other_commit",
             Self::OtherTimeZone { .. } => "other_time_zone",
+            Self::OtherTaxonomies => "other_taxonomies",
         }
     }
 }
@@ -114,23 +121,32 @@ pub fn list_content<S: IndexStore>(
     let span = list_span(checked_out, moment);
     let listed = span.in_scope(|| {
         let index = store.open()?;
-        let build = index.build();
-        if &build.commit != checked_out {
-            return Err(ListError::OtherCommit {
-                index: build.commit.clone(),
-                checked_out: checked_out.clone(),
-            });
-        }
-        if &build.zone != zone {
-            return Err(ListError::OtherTimeZone {
-                index: build.zone.clone(),
-                site: zone.clone(),
-            });
-        }
+        same_build(index.build(), checked_out, zone)?;
         listing(&index, moment).map_err(ListError::from)
     });
     record(&span, listed.as_ref().ok());
     listed
+}
+
+/// Checks that `build` is of the commit `checked_out` and the time zone `zone`.
+pub(super) fn same_build(
+    build: &IndexBuild,
+    checked_out: &CommitId,
+    zone: &TimeZoneName,
+) -> Result<(), ListError> {
+    if &build.commit != checked_out {
+        Err(ListError::OtherCommit {
+            index: build.commit.clone(),
+            checked_out: checked_out.clone(),
+        })
+    } else if &build.zone != zone {
+        Err(ListError::OtherTimeZone {
+            index: build.zone.clone(),
+            site: zone.clone(),
+        })
+    } else {
+        Ok(())
+    }
 }
 
 /// The span of a listing; not generic, so it is made once whatever the store.

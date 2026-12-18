@@ -1,12 +1,17 @@
 //! The conformance suite of the `IndexStore` port (specs/010-content-index/contracts/library-api.md,
-//! and specs/011-publishing-states/contracts/library-api.md for `visible_posts` and `next_change`).
+//! specs/011-publishing-states/contracts/library-api.md for `visible_posts` and `next_change`, and
+//! specs/012-taxonomies/contracts/library-api.md for terms).
+
+use std::collections::BTreeSet;
 
 use application::index::{
     ContentIndex, INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore,
-    IndexedItem, snapshot,
+    IndexedItem, IndexedTerm, snapshot,
 };
 use domain::configuration::TimeZoneName;
-use domain::content::{ContentDate, ContentId, ContentItem, ContentKind, Slug, Sticky};
+use domain::content::{
+    ContentDate, ContentId, ContentItem, ContentKind, Slug, Sticky, TaxonomySlug, TermId, TermPath,
+};
 use domain::repository::CommitId;
 use jiff::{SignedDuration, Timestamp};
 
@@ -27,18 +32,26 @@ fn build(commit: [u8; 20], zone: &TimeZoneName, items: &[IndexedItem]) -> IndexB
         zone: zone.clone(),
         posts: count(ContentKind::Post),
         pages: count(ContentKind::Page),
+        taxonomies: crate::content::sample_taxonomies(),
     }
 }
 
-/// Replaces the index of `store` with `items`, put in the order given, as `build`.
+/// Replaces the index of `store` with `items` and `terms`, put in the order given, the terms
+/// between the first item and the others, as `build`.
 fn replace<'a>(
     store: &impl IndexStore,
     items: impl IntoIterator<Item = &'a IndexedItem>,
+    terms: &[IndexedTerm],
     build: &IndexBuild,
 ) -> Result<(), IndexError> {
     let mut rebuild = store.rebuild()?;
-    items.into_iter().try_for_each(|item| rebuild.put(item))?;
-    rebuild.commit(build)
+    let mut items = items.into_iter();
+    items
+        .next()
+        .map_or(Ok(()), |item| rebuild.put(item))
+        .and_then(|()| terms.iter().try_for_each(|term| rebuild.put_term(term)))
+        .and_then(|()| items.try_for_each(|item| rebuild.put(item)))
+        .and_then(|()| rebuild.commit(build))
 }
 
 /// The posts of `items`, newest first: by date descending, then by identity; undated last.
@@ -177,6 +190,162 @@ fn finds_next_change(index: &impl ContentIndex, items: &[IndexedItem]) -> bool {
     })
 }
 
+/// Whether every query of `index` about terms answers as `terms` say it should: `terms` in path
+/// order for each taxonomy and none for one without terms, and `term` for each and for none.
+fn answers_terms(index: &impl ContentIndex, terms: &[IndexedTerm]) -> bool {
+    let taxonomies: BTreeSet<&TaxonomySlug> =
+        terms.iter().map(|t| t.term.id().taxonomy()).collect();
+    let listed = taxonomies.into_iter().all(|taxonomy| {
+        let mut expected: Vec<IndexedTerm> = terms
+            .iter()
+            .filter(|term| term.term.id().taxonomy() == taxonomy)
+            .cloned()
+            .collect();
+        expected.sort_by(|a, b| a.term.id().cmp(b.term.id()));
+        index.terms(taxonomy) == Ok(expected)
+    });
+    let found = terms
+        .iter()
+        .all(|term| index.term(term.term.id()) == Ok(Some(term.clone())));
+    let nothing = unknown_term().is_some_and(|unknown| {
+        index.term(&unknown) == Ok(None) && index.terms(unknown.taxonomy()) == Ok(Vec::new())
+    });
+    listed && found && nothing
+}
+
+/// A term no sample has, in a taxonomy none has.
+fn unknown_term() -> Option<TermId> {
+    TaxonomySlug::new("no-taxonomy")
+        .ok()
+        .zip(TermPath::new("no-term").ok())
+        .map(|(taxonomy, path)| TermId::new(taxonomy, path))
+}
+
+/// The items of `kind` of `items` visible at `moment` holding every one of `terms`, each counting
+/// the terms below it: posts newest first, pages by path; none when a term is not in `known`.
+fn holding(
+    items: &[IndexedItem],
+    known: &[IndexedTerm],
+    moment: Timestamp,
+    terms: &[TermId],
+    kind: ContentKind,
+) -> Vec<ContentId> {
+    let all_known = terms
+        .iter()
+        .all(|term| known.iter().any(|k| k.term.id() == term));
+    let mut found: Vec<_> = items
+        .iter()
+        .filter(|item| all_known && item.item.kind() == kind && item.visible_from.at(moment))
+        .filter(|item| {
+            terms.iter().all(|term| {
+                item.terms.iter().any(|held| {
+                    held.taxonomy() == term.taxonomy() && held.path().is_within(term.path())
+                })
+            })
+        })
+        .map(|item| {
+            let newest =
+                (kind == ContentKind::Post).then_some(std::cmp::Reverse(item.visible_from));
+            (newest, item.item.id())
+        })
+        .collect();
+    found.sort();
+    found.into_iter().map(|(_, id)| id).collect()
+}
+
+/// Whether `query` gives `expected` whole, nothing for a limit of 0, and `expected` again in
+/// consecutive windows of each size of `sizes`.
+fn pages(
+    expected: &[ContentId],
+    sizes: &[u64],
+    query: impl Fn(u64, u64) -> Result<Vec<ContentId>, IndexError>,
+) -> bool {
+    let whole = query(0, u64::MAX).as_deref() == Ok(expected);
+    let none = query(0, 0).is_ok_and(|ids| ids.is_empty());
+    let windows = sizes.iter().all(|&size| {
+        let length = u64::try_from(expected.len()).unwrap_or(u64::MAX);
+        let windows: Result<Vec<Vec<ContentId>>, _> = (0..=length / size)
+            .map(|at| query(at * size, size))
+            .collect();
+        windows.map(|windows| windows.concat()).as_deref() == Ok(expected)
+    });
+    whole && none && windows
+}
+
+/// Whether `term_items` lists, at every moment worth asking about, for every term and one no item
+/// has, and for each kind, the items holding it or a term below it visible then.
+fn lists_term_items(
+    index: &impl ContentIndex,
+    items: &[IndexedItem],
+    terms: &[IndexedTerm],
+) -> bool {
+    let asked: Vec<TermId> = terms
+        .iter()
+        .map(|term| term.term.id().clone())
+        .chain(unknown_term())
+        .collect();
+    moments(items).into_iter().all(|moment| {
+        asked.iter().all(|term| {
+            ContentKind::ALL.into_iter().all(|kind| {
+                let expected = holding(items, terms, moment, std::slice::from_ref(term), kind);
+                pages(&expected, &[1, 2, 7], |offset, limit| {
+                    index.term_items(moment, term, kind, offset, limit)
+                })
+            })
+        })
+    })
+}
+
+/// Whether `filtered_posts` lists, at every moment worth asking about, for no term, each pair of
+/// terms, all of them, and a pair with one no item has, the posts holding all of them visible
+/// then.
+fn lists_filtered_posts(
+    index: &impl ContentIndex,
+    items: &[IndexedItem],
+    terms: &[IndexedTerm],
+) -> bool {
+    let ids: Vec<TermId> = terms.iter().map(|term| term.term.id().clone()).collect();
+    let pairs = ids.iter().enumerate().flat_map(|(at, first)| {
+        ids.iter()
+            .skip(at + 1)
+            .map(move |second| vec![first.clone(), second.clone()])
+    });
+    let unknown: Vec<TermId> = ids.iter().take(1).cloned().chain(unknown_term()).collect();
+    let filters: Vec<Vec<TermId>> = [Vec::new(), ids.clone(), unknown]
+        .into_iter()
+        .chain(pairs)
+        .collect();
+    moments(items).into_iter().all(|moment| {
+        filters.iter().all(|filter| {
+            let expected = if filter.is_empty() {
+                Vec::new()
+            } else {
+                holding(items, terms, moment, filter, ContentKind::Post)
+            };
+            pages(&expected, &[2], |offset, limit| {
+                index.filtered_posts(moment, filter, offset, limit)
+            })
+        })
+    })
+}
+
+/// Whether two stores fresh from `fresh`, given `items` and `terms` in opposite orders, answer
+/// the same.
+fn order_free<S: IndexStore>(
+    fresh: impl Fn() -> S,
+    items: &[IndexedItem],
+    terms: &[IndexedTerm],
+    build: &IndexBuild,
+) -> bool {
+    let in_order = fresh();
+    let reversed = fresh();
+    let backwards: Vec<IndexedTerm> = terms.iter().rev().cloned().collect();
+    replace(&in_order, items, terms, build).is_ok()
+        && replace(&reversed, items.iter().rev(), &backwards, build).is_ok()
+        && in_order.open().and_then(|index| snapshot(&index))
+            == reversed.open().and_then(|index| snapshot(&index))
+}
+
 /// Checks through the port only, with stores from `fresh` that each start empty, and `items`, a
 /// valid set of at least three posts and pages whose dates mean instants in `zone`: that a new
 /// store has no index; that a built index answers every query as the contract says and has the
@@ -185,7 +354,9 @@ fn finds_next_change(index: &impl ContentIndex, items: &[IndexedItem]) -> bool {
 /// is refused with `InUse`; that a later `put` of the same identity replaces the earlier one; that
 /// the order of `put`s does not change what the index answers; and that `visible_posts` and
 /// `next_change` answer, at every instant an item becomes visible and the nanosecond before it,
-/// as a reference computed from every item does.
+/// as a reference computed from every item does; and that `terms` and `term` find each of `terms`,
+/// the terms of `items` with their counts, and that `term_items` and `filtered_posts` answer at
+/// those moments, whole and in windows, as a reference computed from every item and term does.
 ///
 /// # Errors
 ///
@@ -193,13 +364,14 @@ fn finds_next_change(index: &impl ContentIndex, items: &[IndexedItem]) -> bool {
 pub fn check<S: IndexStore>(
     fresh: impl Fn() -> S,
     items: &[IndexedItem],
+    terms: &[IndexedTerm],
     zone: &TimeZoneName,
 ) -> Result<(), String> {
     let fewer: Vec<IndexedItem> = items.iter().skip(1).cloned().collect();
     let (first, second) = (build(FIRST, zone, items), build(SECOND, zone, &fewer));
     let store = fresh();
     let missing = matches!(store.open(), Err(IndexError::Missing));
-    let built = replace(&store, items, &first).is_ok();
+    let built = replace(&store, items, terms, &first).is_ok();
     let opened = store.open();
     let round_trip = opened
         .as_ref()
@@ -210,8 +382,15 @@ pub fn check<S: IndexStore>(
     let next = opened
         .as_ref()
         .is_ok_and(|index| finds_next_change(index, items));
+    let (termed, archived, filtered) = opened.as_ref().map_or((false, false, false), |index| {
+        (
+            answers_terms(index, terms),
+            lists_term_items(index, items, terms),
+            lists_filtered_posts(index, items, terms),
+        )
+    });
     let kept = opened.as_ref().is_ok_and(|reader| {
-        replace(&store, &fewer, &second).is_ok()
+        replace(&store, &fewer, terms, &second).is_ok()
             && reader.build() == &first
             && answers(reader, items)
             && store
@@ -231,15 +410,10 @@ pub fn check<S: IndexStore>(
         let mut changed = item.clone();
         changed.body.push_str("changed\n");
         let store = fresh();
-        replace(&store, [&changed].into_iter().chain(items), &first).is_ok()
+        replace(&store, [&changed].into_iter().chain(items), terms, &first).is_ok()
             && store.open().is_ok_and(|index| answers(&index, items))
     });
-    let in_order = fresh();
-    let reversed = fresh();
-    let same = replace(&in_order, items, &first).is_ok()
-        && replace(&reversed, items.iter().rev(), &first).is_ok()
-        && in_order.open().and_then(|index| snapshot(&index))
-            == reversed.open().and_then(|index| snapshot(&index));
+    let same = order_free(&fresh, items, terms, &first);
     verdict(
         "IndexStore",
         [
@@ -258,6 +432,18 @@ pub fn check<S: IndexStore>(
             (
                 built && next,
                 "next_change must give the earliest instant after the moment that an item becomes visible",
+            ),
+            (
+                built && termed,
+                "terms must list a taxonomy's terms in path order, and term must find each term by identity",
+            ),
+            (
+                built && archived,
+                "term_items must list the items of a term and the terms below it visible at the moment, each once, posts newest first and pages by path, in windows without repeats or gaps",
+            ),
+            (
+                built && filtered,
+                "filtered_posts must list the posts visible at the moment holding every term, newest first, in windows without repeats or gaps",
             ),
             (
                 kept,

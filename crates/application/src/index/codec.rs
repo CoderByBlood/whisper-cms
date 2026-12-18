@@ -7,21 +7,26 @@
 //! the `domain` constructors: anything they refuse is reported as damage, never accepted. The
 //! item's `visible_from` follows (a tag byte, and for `From` its instant as a little-endian count
 //! of nanoseconds), and must agree with the item's own status and date (specs/011-publishing-states
-//! research R7).
+//! research R7). Then come the terms the item lists, as written, and the terms it has once
+//! resolved, sorted and without repeats (specs/012-taxonomies research R5). A list is its length as
+//! four little-endian bytes, then its elements.
 
 use domain::configuration::TimeZoneName;
+use std::collections::BTreeSet;
+
 use domain::content::{
-    ContentDate, ContentItem, ContentPath, ContentStatus, ContentTitle, Dates, Details, Excerpt,
-    FeaturedImage, Page, Post, Slug, VisibleFrom, WrittenDate,
+    Assignments, ContentDate, ContentItem, ContentKind, ContentPath, ContentStatus, ContentTitle,
+    Dates, Details, Excerpt, FeaturedImage, Page, Post, Slug, Taxonomies, Taxonomy, TaxonomySlug,
+    Term, TermDescription, TermId, TermName, TermPath, VisibleFrom, WrittenDate,
 };
 use domain::policy::IdentityName;
 use domain::repository::CommitId;
 use jiff::Timestamp;
 
-use super::ports::{INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexedItem};
+use super::ports::{INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexedItem, IndexedTerm};
 
 /// The version of the record layout below; part of `INDEX_SCHEMA_VERSION`.
-const RECORD_VERSION: u8 = 2;
+const RECORD_VERSION: u8 = 3;
 const POST: u8 = 0;
 const PAGE: u8 = 1;
 const ALWAYS: u8 = 0;
@@ -33,7 +38,7 @@ const NEVER: u8 = 2;
 /// ```
 /// use application::index::{IndexedItem, decode_item, encode_item};
 /// use domain::configuration::TimeZoneName;
-/// use domain::content::{ContentItem, ContentPath, ContentStatus, ContentTitle, Dates, Details, Page, Slug};
+/// use domain::content::{Assignments, ContentItem, ContentPath, ContentStatus, ContentTitle, Dates, Details, Page, Slug};
 /// use domain::policy::IdentityName;
 ///
 /// let details = Details {
@@ -44,6 +49,7 @@ const NEVER: u8 = 2;
 ///     dates: Dates::default(),
 ///     excerpt: None,
 ///     featured_image: None,
+///     terms: Assignments::default(),
 /// };
 /// let page = Page::new(ContentPath::new("about")?, details, None)?;
 /// let item = IndexedItem::new(ContentItem::Page(page), "Hello\n".to_owned());
@@ -84,6 +90,20 @@ pub fn encode_item(item: &IndexedItem) -> Vec<u8> {
         }
         VisibleFrom::Never => record.byte(NEVER),
     }
+    let assignments: Vec<_> = details.terms.iter().collect();
+    record.length(assignments.len());
+    for (taxonomy, paths) in assignments {
+        record.text(taxonomy.as_str());
+        record.length(paths.len());
+        for path in paths {
+            record.text(path.as_str());
+        }
+    }
+    record.length(item.terms.len());
+    for term in &item.terms {
+        record.text(term.taxonomy().as_str());
+        record.text(term.path().as_str());
+    }
     record.text(&item.body);
     record.0
 }
@@ -123,6 +143,8 @@ pub fn decode_item(bytes: &[u8], zone: &TimeZoneName) -> Result<IndexedItem, Ind
         .map(FeaturedImage::parse)
         .transpose()
         .map_err(invalid)?;
+    // The assignments come after the kind-specific part and the visibility; they are read into
+    // `details` only once those are read, so `Post::new` and `Page::new` check the rest first.
     let details = Details {
         title,
         slug,
@@ -131,6 +153,7 @@ pub fn decode_item(bytes: &[u8], zone: &TimeZoneName) -> Result<IndexedItem, Ind
         dates,
         excerpt,
         featured_image,
+        terms: Assignments::default(),
     };
     let item = match kind {
         POST => {
@@ -162,12 +185,36 @@ pub fn decode_item(bytes: &[u8], zone: &TimeZoneName) -> Result<IndexedItem, Ind
         _ => return Err(damaged("unknown visibility")),
     };
     agrees(&item, visible_from)?;
+    let assignments = (0..reader.length()?).try_fold(Assignments::default(), |terms, _| {
+        let taxonomy = TaxonomySlug::new(reader.text()?).map_err(invalid)?;
+        let paths = (0..reader.length()?)
+            .map(|_| {
+                reader
+                    .text()
+                    .and_then(|text| TermPath::new(text).map_err(invalid))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        terms.with(taxonomy, paths).map_err(invalid)
+    })?;
+    let item = item.with_terms(assignments);
+    let terms = (0..reader.length()?)
+        .map(|_| {
+            let taxonomy = TaxonomySlug::new(reader.text()?).map_err(invalid)?;
+            TermPath::new(reader.text()?)
+                .map(|path| TermId::new(taxonomy, path))
+                .map_err(invalid)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if !terms.is_sorted_by(|a, b| a < b) {
+        return Err(damaged("the terms are not sorted, or repeated"));
+    }
     let body = reader.text()?.to_owned();
     reader.end()?;
     Ok(IndexedItem {
         item,
         body,
         visible_from,
+        terms,
     })
 }
 
@@ -189,7 +236,9 @@ fn agrees(item: &ContentItem, visible_from: VisibleFrom) -> Result<(), IndexErro
 }
 
 /// `build` as one record: the schema version as four little-endian bytes, the numbers of posts
-/// and of pages as eight each, then the commit and the time zone as texts.
+/// and of pages as eight each, then the commit and the time zone as texts, the default category,
+/// and the declared taxonomies, each as its slug, name, whether it is hierarchical, and a byte of
+/// the kinds it classifies (1 posts, 2 pages, 3 both).
 ///
 /// ```
 /// use application::index::{INDEX_SCHEMA_VERSION, IndexBuild, decode_build, encode_build};
@@ -202,6 +251,7 @@ fn agrees(item: &ContentItem, visible_from: VisibleFrom) -> Result<(), IndexErro
 ///     zone: TimeZoneName::utc(),
 ///     posts: 3,
 ///     pages: 2,
+///     taxonomies: domain::content::Taxonomies::default(),
 /// };
 /// assert_eq!(decode_build(&encode_build(&build)), Ok(build));
 /// ```
@@ -212,6 +262,19 @@ pub fn encode_build(build: &IndexBuild) -> Vec<u8> {
     record.0.extend_from_slice(&build.pages.to_le_bytes());
     record.text(build.commit.as_str());
     record.text(build.zone.as_str());
+    let taxonomies = &build.taxonomies;
+    record.optional(taxonomies.default_category().map(TermPath::as_str));
+    let declared: Vec<&Taxonomy> = taxonomies.declared().collect();
+    record.length(declared.len());
+    for taxonomy in declared {
+        record.text(taxonomy.slug().as_str());
+        record.text(taxonomy.name().as_str());
+        record.byte(u8::from(taxonomy.hierarchical()));
+        record.byte(
+            u8::from(taxonomy.classifies(ContentKind::Post))
+                | (u8::from(taxonomy.classifies(ContentKind::Page)) << 1),
+        );
+    }
     record.0
 }
 
@@ -234,6 +297,30 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
     let pages = u64::from_le_bytes(reader.array()?);
     let commit = CommitId::parse(reader.text()?).map_err(invalid)?;
     let zone = TimeZoneName::parse(reader.text()?).map_err(invalid)?;
+    let default_category = reader
+        .optional()?
+        .map(TermPath::new)
+        .transpose()
+        .map_err(invalid)?;
+    let declared = (0..reader.length()?)
+        .map(|_| {
+            let slug = TaxonomySlug::new(reader.text()?).map_err(invalid)?;
+            let name = TermName::new(reader.text()?).map_err(invalid)?;
+            let hierarchical = reader.flag()?;
+            // Bits other than the two kinds' are damage; no kind at all is refused by `Taxonomy`.
+            let bits = Some(reader.byte()?)
+                .filter(|bits| bits & !3 == 0)
+                .ok_or_else(|| damaged("unknown kinds"))?;
+            let kinds: BTreeSet<ContentKind> = ContentKind::ALL
+                .into_iter()
+                .zip([1, 2])
+                .filter(|(_, bit)| bits & bit != 0)
+                .map(|(kind, _)| kind)
+                .collect();
+            Taxonomy::new(slug, name, hierarchical, kinds).map_err(invalid)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let taxonomies = Taxonomies::new(declared, default_category).map_err(invalid)?;
     reader.end()?;
     Ok(IndexBuild {
         schema_version,
@@ -241,7 +328,71 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
         zone,
         posts,
         pages,
+        taxonomies,
     })
+}
+
+/// `term` as one record: the version byte, its taxonomy, path, name, and optional description as
+/// texts, a byte saying whether it is defined, and its numbers of posts and pages as eight
+/// little-endian bytes each.
+///
+/// ```
+/// use application::index::{IndexedTerm, decode_term, encode_term};
+/// use domain::content::{TaxonomySlug, Term, TermId, TermPath};
+///
+/// let term = IndexedTerm {
+///     term: Term::undefined(TermId::new(TaxonomySlug::tags(), TermPath::new("rust")?)),
+///     posts: 3,
+///     pages: 0,
+/// };
+/// assert_eq!(decode_term(&encode_term(&term)), Ok(term));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[must_use]
+pub fn encode_term(term: &IndexedTerm) -> Vec<u8> {
+    let mut record = Record(vec![RECORD_VERSION]);
+    let id = term.term.id();
+    record.text(id.taxonomy().as_str());
+    record.text(id.path().as_str());
+    record.text(term.term.name().as_str());
+    record.optional(term.term.description().map(TermDescription::as_str));
+    record.byte(u8::from(term.term.is_defined()));
+    record.0.extend_from_slice(&term.posts.to_le_bytes());
+    record.0.extend_from_slice(&term.pages.to_le_bytes());
+    record.0
+}
+
+/// The term `bytes` holds.
+///
+/// # Errors
+///
+/// [`IndexError::Damaged`] when `bytes` is not a whole record of a valid term, or holds an
+/// undefined term with a name or description of its own.
+pub fn decode_term(bytes: &[u8]) -> Result<IndexedTerm, IndexError> {
+    let mut reader = Reader(bytes);
+    if reader.byte()? != RECORD_VERSION {
+        return Err(damaged("unknown record version"));
+    }
+    let taxonomy = TaxonomySlug::new(reader.text()?).map_err(invalid)?;
+    let path = TermPath::new(reader.text()?).map_err(invalid)?;
+    let name = TermName::new(reader.text()?).map_err(invalid)?;
+    let description = reader
+        .optional()?
+        .map(TermDescription::new)
+        .transpose()
+        .map_err(invalid)?;
+    let id = TermId::new(taxonomy, path);
+    let term = if reader.flag()? {
+        Term::defined(id, name, description)
+    } else {
+        Some(Term::undefined(id))
+            .filter(|term| term.name() == &name && description.is_none())
+            .ok_or_else(|| damaged("an undefined term has a name or description of its own"))?
+    };
+    let posts = u64::from_le_bytes(reader.array()?);
+    let pages = u64::from_le_bytes(reader.array()?);
+    reader.end()?;
+    Ok(IndexedTerm { term, posts, pages })
 }
 
 /// The date `text` means in `zone`.
@@ -276,6 +427,12 @@ impl Record {
         let length = u32::try_from(text.len()).unwrap_or(u32::MAX);
         self.0.extend_from_slice(&length.to_le_bytes());
         self.0.extend_from_slice(text.as_bytes());
+    }
+
+    fn length(&mut self, length: usize) {
+        // Every list is short: at most 100 terms a taxonomy, 32 taxonomies.
+        let length = u32::try_from(length).unwrap_or(u32::MAX);
+        self.0.extend_from_slice(&length.to_le_bytes());
     }
 
     fn optional(&mut self, text: Option<&str>) {
@@ -325,6 +482,18 @@ impl<'a> Reader<'a> {
         // A length that does not fit in memory cannot be followed by that many bytes.
         let length = usize::try_from(u32::from_le_bytes(length)).unwrap_or(usize::MAX);
         std::str::from_utf8(self.take(length)?).map_err(|_| damaged("a text is not UTF-8"))
+    }
+
+    fn length(&mut self) -> Result<u32, IndexError> {
+        self.array().map(u32::from_le_bytes)
+    }
+
+    fn flag(&mut self) -> Result<bool, IndexError> {
+        match self.byte()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(damaged("a flag is neither 0 nor 1")),
+        }
     }
 
     fn optional(&mut self) -> Result<Option<&'a str>, IndexError> {

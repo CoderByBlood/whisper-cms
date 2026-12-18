@@ -86,6 +86,20 @@ pub const POST_SCHEMA: &[Field] = &[
         default: Some("false"),
         summary: "Whether it is kept at the top of lists: `true` or `false`.",
     },
+    Field {
+        name: "categories",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: Some("`site.default_category`, if set"),
+        summary: "The categories it is filed under: each a defined category's path, such as `guides/rust`, or its last slug when no other category ends with it; at most 100.",
+    },
+    Field {
+        name: "tags",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: None,
+        summary: "Its tags: each a slug, such as `release`, defined in `content/taxonomies/tags.toml` or not; at most 100.",
+    },
 ];
 
 /// The fields of a page (data-model.md `application::content`).
