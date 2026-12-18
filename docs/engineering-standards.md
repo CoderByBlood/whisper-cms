@@ -193,6 +193,11 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   `arraydeque` dependency is an approved exception to the maintenance rule (TD-22). `domain` uses
   `unicode-normalization` to keep slugs and content paths in composed form. The content format is in
   [content.md](content.md).
+- **Content index:** only `adapter-index` uses a storage engine (`redb`, a pure-Rust embedded
+  transactional store), so the engine stays replaceable behind the `IndexStore` port; `redb` is
+  already on the `storage-engine` list of `banned-core-crates.toml`. Its single principal
+  maintainer is an approved exception to the maintenance rule (TD-23). The index is derived: a
+  rebuild replaces it in one transaction.
 - **Advisory ignores:** each `ignore` entry in `deny.toml` gives a reason that ends with its expiry
   date; reviewers reject an entry without one.
 

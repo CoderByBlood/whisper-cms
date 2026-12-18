@@ -5,7 +5,7 @@ use domain::configuration::{BranchName, EnvironmentName, InvalidValue};
 use domain::repository::{
     BranchUpdate, CheckedOut, CommitId, EntryKind, EnvironmentHead, IntegrityProblem,
     IntegrityReport, ObjectId, ObjectKind, PullOutcome, Refusal, RefusalReason, RepositoryPath,
-    TreeEntry, UpdateStatus, WorkingCopyUpdate,
+    TreeEntry, UncommittedChange, UpdateStatus, WorkingCopyUpdate,
 };
 
 type TestResult = Result<(), InvalidValue>;
@@ -446,4 +446,41 @@ fn a_report_is_sound_without_problems() -> TestResult {
     assert!(!unsound.is_sound());
     assert_eq!(unsound.heads, [head]);
     Ok(())
+}
+
+#[test]
+fn uncommitted_changes_sort_by_path_and_name_their_kind() {
+    let mut changes = [
+        UncommittedChange::Added {
+            path: "content/posts/b.md".to_owned(),
+        },
+        UncommittedChange::Missing {
+            path: "content/posts/a.md".to_owned(),
+        },
+        UncommittedChange::Changed {
+            path: "content/posts/a.md".to_owned(),
+        },
+        UncommittedChange::Changed {
+            path: "site.toml".to_owned(),
+        },
+    ];
+    changes.sort();
+    let shown: Vec<String> = changes.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        shown,
+        [
+            "changed: content/posts/a.md",
+            "missing: content/posts/a.md",
+            "added: content/posts/b.md",
+            "changed: site.toml",
+        ]
+    );
+    assert_eq!(changes[0].path(), "content/posts/a.md");
+    assert_eq!(
+        changes
+            .iter()
+            .map(UncommittedChange::kind)
+            .collect::<Vec<_>>(),
+        ["changed", "missing", "added", "changed"]
+    );
 }

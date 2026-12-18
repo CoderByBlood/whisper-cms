@@ -62,6 +62,14 @@
   file, line, column, and fix; the valid report counts the posts and pages, and the JSON report
   gains `content`. Policy and content problems are reported in one run.
 - Content is documented in `docs/content.md`.
+- Content index: posts and pages are read from an index in `index/` in the site directory, built
+  from the checked-out commit and never edited by hand. A rebuild replaces it only when complete,
+  so an interrupted or failed rebuild leaves the previous index; a damaged index, or one from
+  another version of WhisperCMS, is rebuilt rather than converted.
+- `whisper rebuild-index` checks the repository and the content as `whisper validate` does, then
+  rebuilds the index. It refuses uncommitted changes to the content, policy, or `site.toml`, an
+  unverified commit, and an interrupted update (65), and exits with the new status 75 when another
+  process is using the index. It is documented in `docs/usage.md`.
 
 ## v0.0.1
 

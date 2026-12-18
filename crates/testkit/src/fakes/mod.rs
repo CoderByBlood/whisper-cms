@@ -6,6 +6,7 @@
 mod configuration_files;
 mod content_files;
 mod front_matter;
+mod index_store;
 mod key_source;
 mod metrics;
 mod policy_engine;
@@ -20,6 +21,7 @@ pub use configuration_files::{
 };
 pub use content_files::FakeContentFiles;
 pub use front_matter::FakeFrontMatter;
+pub use index_store::{FakeIndex, FakeIndexStore, FakeRebuild};
 pub use key_source::FakeKeySource;
 pub use metrics::{FakeMetrics, Recorded};
 pub use policy_engine::FakePolicyEngine;

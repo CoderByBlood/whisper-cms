@@ -175,7 +175,7 @@ parent page. Invalid content is rejected with a precise error. *(X)*
 
 ### 10. Content ingestion and index
 
-**Status:** Planned
+**Status:** Implemented — specs/010-content-index/
 
 Scan the repository, split front matter from body, and build the derived content index through
 `adapter-index`, behind the `IndexStore` port. Adds `whisper rebuild-index`, and switches on the

@@ -83,6 +83,23 @@ pub const CONTENT_ITEMS: Counter = Counter::new(
     &["kind", "outcome"],
 );
 
+/// Items written to the content index by a rebuild; `kind` is `post` or `page`. Paths, titles,
+/// slugs, and commits are never labels.
+pub const INDEX_ITEMS: Counter = Counter::new(
+    "whisper.index.items",
+    Unit::Count,
+    "Items written to the content index.",
+    &["kind"],
+);
+
+/// Time to rebuild the content index from a commit.
+pub const INDEX_REBUILD_DURATION: Histogram = Histogram::new(
+    "whisper.index.rebuild.duration",
+    Unit::Seconds,
+    "Time to rebuild the content index.",
+    &[],
+);
+
 /// Every metric. A metric not listed here is not exported.
 pub const CATALOGUE: &[Metric] = &[
     COMMAND_DURATION.metric(),
@@ -94,6 +111,8 @@ pub const CATALOGUE: &[Metric] = &[
     GIT_DURATION.metric(),
     GIT_COMMITS.metric(),
     CONTENT_ITEMS.metric(),
+    INDEX_ITEMS.metric(),
+    INDEX_REBUILD_DURATION.metric(),
 ];
 
 /// Name endings that repeat the unit, which the unit field already gives.

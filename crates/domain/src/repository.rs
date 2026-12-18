@@ -7,12 +7,14 @@ mod id;
 mod path;
 mod pull;
 mod report;
+mod uncommitted;
 mod verdict;
 
 pub use id::{CommitId, ObjectId, ObjectKind};
 pub use path::RepositoryPath;
 pub use pull::{BranchUpdate, PullOutcome, UpdateStatus, WorkingCopyUpdate};
 pub use report::{CheckedOut, EnvironmentHead, IntegrityProblem, IntegrityReport};
+pub use uncommitted::UncommittedChange;
 pub use verdict::{CommitVerdict, Refusal, RefusalReason, VerifiedRecord};
 
 use std::fmt;

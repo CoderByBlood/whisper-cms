@@ -24,10 +24,12 @@ pub enum ExitStatus {
     CannotCreate,
     /// Permission denied (`EX_NOPERM`): the protection key does not open the secrets store.
     NoPermission,
+    /// Try again later (`EX_TEMPFAIL`): another process holds the content index.
+    TemporaryFailure,
 }
 
 /// The `outcome` label of each status, for `whisper.command.duration`.
-const OUTCOMES: [(ExitStatus, &str); 9] = [
+const OUTCOMES: [(ExitStatus, &str); 10] = [
     (ExitStatus::Success, "success"),
     (ExitStatus::Failure, "failure"),
     (ExitStatus::Usage, "usage"),
@@ -37,6 +39,7 @@ const OUTCOMES: [(ExitStatus, &str); 9] = [
     (ExitStatus::InvalidConfiguration, "invalid_configuration"),
     (ExitStatus::CannotCreate, "cannot_create"),
     (ExitStatus::NoPermission, "no_permission"),
+    (ExitStatus::TemporaryFailure, "temporary_failure"),
 ];
 
 impl ExitStatus {
@@ -59,6 +62,7 @@ impl ExitStatus {
             Self::Unavailable => 69,
             Self::InvalidConfiguration => 78,
             Self::CannotCreate => 73,
+            Self::TemporaryFailure => 75,
             Self::NoPermission => 77,
         }
     }

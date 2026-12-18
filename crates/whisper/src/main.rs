@@ -5,6 +5,7 @@
 mod cli;
 mod init;
 mod instance;
+mod rebuild_index;
 mod report;
 mod repository;
 mod secret;
@@ -111,6 +112,7 @@ fn execute(command: &Command, metrics: &OtelMetrics) -> ExitStatus {
         Command::Pull(args) => repository::run(args, metrics),
         Command::Integrity(args) => repository::integrity(args, metrics),
         Command::Init(args) => init::run(args),
+        Command::RebuildIndex(args) => rebuild_index::run(args, metrics),
         Command::SelfTest(args) => match self_test::run(args) {
             Ok(()) => {
                 let _ = writeln!(io::stdout(), "self-test passed");

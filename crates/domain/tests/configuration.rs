@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use domain::configuration::{
-    BaseAddress, BranchName, EnvironmentName, Environments, Fingerprint, InstanceSettings,
-    InvalidValue, REPOSITORY_DIRECTORY, RemoteAddress, RepositorySource, SETTINGS_SCHEMA,
-    SITE_CONFIGURATION_FILE, SITE_SCHEMA, SchemaVersion, SiteConfiguration, SiteDescription,
-    SiteDirectory, SiteTitle, TimeZoneName, time_zone_names,
+    BaseAddress, BranchName, EnvironmentName, Environments, Fingerprint, INDEX_DIRECTORY,
+    InstanceSettings, InvalidValue, REPOSITORY_DIRECTORY, RemoteAddress, RepositorySource,
+    SETTINGS_SCHEMA, SITE_CONFIGURATION_FILE, SITE_SCHEMA, SchemaVersion, SiteConfiguration,
+    SiteDescription, SiteDirectory, SiteTitle, TimeZoneName, time_zone_names,
 };
 use domain::repository::CommitId;
 
@@ -559,4 +559,13 @@ fn messages_name_the_rule() {
             .contains("user name or password")
     );
     assert!(InvalidValue::Insecure.to_string().contains("unencrypted"));
+}
+
+#[test]
+fn the_index_lives_beside_the_repository_never_inside_it() -> TestResult {
+    let directory = SiteDirectory::new(absolute("site"))?;
+    assert_eq!(directory.index(), absolute("site").join(INDEX_DIRECTORY));
+    assert!(!directory.index().starts_with(directory.repository()));
+    assert_eq!(directory.index().parent(), Some(directory.path()));
+    Ok(())
 }

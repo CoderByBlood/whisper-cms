@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{InvalidValue, REPOSITORY_DIRECTORY, SITE_CONFIGURATION_FILE};
+use super::{INDEX_DIRECTORY, InvalidValue, REPOSITORY_DIRECTORY, SITE_CONFIGURATION_FILE};
 use crate::repository::CommitId;
 
 /// The local directory that holds an instance's working copy of the site repository and, in later
@@ -37,6 +37,13 @@ impl SiteDirectory {
     #[must_use]
     pub fn repository(&self) -> PathBuf {
         self.0.join(REPOSITORY_DIRECTORY)
+    }
+
+    /// The folder of the derived content index: `<site directory>/index`, beside the repository
+    /// and never inside it.
+    #[must_use]
+    pub fn index(&self) -> PathBuf {
+        self.0.join(INDEX_DIRECTORY)
     }
 
     /// The site configuration file: `<site directory>/repository/site.toml`.

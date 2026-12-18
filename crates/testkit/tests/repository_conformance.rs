@@ -8,10 +8,12 @@ use application::repository::{
 };
 use domain::configuration::{BranchName, RemoteAddress, RepositorySource};
 use domain::repository::{
-    CommitId, IntegrityProblem, ObjectKind, RepositoryPath, VerifiedRecord, WorkingCopyUpdate,
+    CommitId, IntegrityProblem, ObjectKind, RepositoryPath, UncommittedChange, VerifiedRecord,
+    WorkingCopyUpdate,
 };
 use testkit::conformance::repository::{
     Names, RepositoryFixture, check_history, check_repositories, check_repository,
+    check_uncommitted,
 };
 use testkit::fakes::{FakeCommit, FakeCredentials, FakeRepositories};
 
@@ -83,6 +85,7 @@ fn the_fakes_pass_the_conformance_suites() {
     assert_eq!(check_repositories(&Fake::new(), &names), Ok(()));
     assert_eq!(check_repository(&Fake::new(), &names), Ok(()));
     assert_eq!(check_history(&Fake::new(), &names), Ok(()));
+    assert_eq!(check_uncommitted(&Fake::new(), &names), Ok(()));
 }
 
 /// A fixture whose source never existed and whose edits fail, so the suites report failures.
@@ -136,6 +139,9 @@ fn the_suites_name_every_rule_that_fails() {
     let history = check_history(&Broken(Fake::new()), &names).unwrap_err();
     assert!(history.contains("first_parents must follow first parents"));
     assert!(history.contains("the verified record must be empty at first"));
+    let uncommitted = check_uncommitted(&Broken(Fake::new()), &names).unwrap_err();
+    assert!(uncommitted.contains("must report nothing for a fresh clone"));
+    assert!(uncommitted.contains("only what is under the folders or files given"));
 }
 
 #[test]
@@ -154,12 +160,15 @@ fn a_handle_without_a_clone_reports_no_repository() {
     ));
     assert!(no_repository(missing.move_branches(&[]).unwrap_err()));
     assert!(no_repository(missing.update_working_copy().unwrap_err()));
+    assert!(no_repository(missing.unfinished_update().unwrap_err()));
+    assert!(no_repository(missing.uncommitted(&[]).unwrap_err()));
     assert!(no_repository(
         missing.verify(&names.environments, None).unwrap_err()
     ));
     missing.edit("a", Some(b"a"));
     missing.lose(&CommitId::from_bytes([1; 20]));
     missing.interrupt_next_update();
+    missing.detach();
     assert!(missing.working_copy().is_empty());
 }
 
@@ -309,6 +318,12 @@ fn the_fake_simulates_damage_and_interrupted_updates() {
     assert_eq!(problems(), std::slice::from_ref(&missing_branch));
     handle.edit("a", None);
     assert_eq!(
+        clone.uncommitted(&[RepositoryPath::new("a").unwrap()]),
+        Ok(vec![UncommittedChange::Missing {
+            path: "a".to_owned()
+        }])
+    );
+    assert_eq!(
         problems(),
         [
             missing_branch.clone(),
@@ -354,10 +369,12 @@ fn the_fake_simulates_damage_and_interrupted_updates() {
         Err(GitError::Io { .. })
     ));
     assert!(problems().contains(&IntegrityProblem::UnfinishedUpdate { target: c2.clone() }));
+    assert_eq!(clone.unfinished_update(), Ok(Some(c2.clone())));
     assert_eq!(
         clone.update_working_copy(),
         Ok(WorkingCopyUpdate::Finished { to: c2 })
     );
+    assert_eq!(clone.unfinished_update(), Ok(None));
     assert_eq!(
         handle.working_copy().get("b").map(Vec::as_slice),
         Some(b"b2".as_slice())

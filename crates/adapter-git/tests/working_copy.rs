@@ -267,10 +267,12 @@ fn an_interrupted_update_is_reported_and_finished_by_the_next() {
     assert!(problems.contains(&IntegrityProblem::UnfinishedUpdate {
         target: after.clone()
     }));
+    assert_eq!(clone.unfinished_update(), Ok(Some(after.clone())));
     assert_eq!(
         clone.update_working_copy(),
         Ok(WorkingCopyUpdate::Finished { to: after })
     );
+    assert_eq!(clone.unfinished_update(), Ok(None));
     assert_eq!(fs::read(path.join("b.md")).unwrap(), b"b2\n");
     assert_eq!(status(&fixture, &path), "");
 }

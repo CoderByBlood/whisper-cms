@@ -63,6 +63,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-048 | Read Git through `gix` with our own working-copy writer; pulls only fast-forward | Damage and rewritten history are caught, and no repository code or Git configuration runs |
 | AD-049 | Verify SSH-signed commits by the parent commit's policy, from a pinned trusted commit | Nobody can authorize themselves, and trust never comes from the remote |
 | AD-050 | Content is Markdown with TOML or strict YAML front matter, checked by one schema | Authors use the format they know, and both mean exactly the same |
+| AD-051 | The content index is a `redb` database rebuilt atomically from the checked-out commit | An index is always complete, matches one verified commit, and is never migrated |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -906,3 +907,23 @@ A content item is a Markdown file under `content/posts/` or `content/pages/`, wh
 - `saphyr-parser` brings `arraydeque`, which is unmaintained (TD-22).  
 - `whisper validate` checks content after the configuration and the policy, and reports policy and content problems in one run.  
 - Later features (statuses `scheduled` and `private`, taxonomies, media) extend the schemas; a change of the content model is made by a migration.
+
+## 9.52 AD-051 — The Content Index Is a `redb` Database Rebuilt Atomically From the Checked-Out Commit
+**Context:**  
+Posts and pages must be read from a derived store, not from files, so that requests stay fast (Principle IV, AD-012). The index must be rebuildable from Git at any time, must never show a half-built state, and must describe exactly the content that was verified and checked (Principles I, IV, X). The engine has to be pure Rust, embedded, and build for every desktop and mobile target.
+
+**Decision:**  
+`adapter-index` keeps the content index in one `redb` file, `index/content.redb` in the site directory, behind the `IndexStore` port of `application`. `rebuild_index` refuses unless the repository's checked-out commit is verified, with no unfinished update and no uncommitted change under `content/`, `policy/`, or in `site.toml`; it then checks the content of that commit, read from Git objects, and writes every item, with its body, into one write transaction that deletes and recreates every table. Lookup tables (post slugs, page slugs under their parent, posts newest first) are written at commit, with a build record naming the commit, the schema version, the number of posts and pages, and the time zone. An index of another schema version is reported as stale, and an unreadable one as damaged; both are replaced whole by the next rebuild. Specification: `specs/010-content-index/`.
+
+**Rationale:**  
+- One write transaction makes a rebuild atomic: until it commits, readers see the previous index, and an interrupted process leaves it untouched (SC-004).  
+- Reading the commit's objects, not the working copy, means the index describes exactly what was verified, and refusing uncommitted changes means nothing an author is still editing is half-indexed.  
+- Rebuilding instead of migrating keeps a derived store simple: a new schema version is one rebuild away.  
+- Defining equivalence by the answers of every query lets the merge gate test the contract, not the file layout.  
+- Rejected: SQLite (a C library built for every mobile target, and SQL where no relational query is needed); LMDB (C, and `unsafe` memory maps across the FFI boundary); `sled` (no stable release in years); `fjall` (an LSM store suits write-heavy loads, and the index is written in bulk and read often); `tantivy` (a search engine, heavy for lookups, which full-text search may add beside `redb` later); building a second file and renaming it over the first (that fails on Windows while the file is open).
+
+**Consequences:**  
+- `redb` has one principal maintainer (TD-23).  
+- Only one process can open the index at a time; another gets exit status 75 (R-25).  
+- A rebuild reads and writes every item, so its time grows with the site; 10,000 posts of 10 KB are rebuilt well within 60 seconds (SC-001).  
+- Incremental updates of a running index arrive with live content updates (feature 39), and search with its own feature.

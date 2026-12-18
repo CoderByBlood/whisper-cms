@@ -22,13 +22,13 @@ every feature starts as a specification, becomes a plan, then tasks, then code.
 | `docs/policy.md` | Identities, roles, the action catalogue, Cedar policies, and the policy files' problem codes. |
 | `docs/content.md` | Posts and pages: folders, both front matter formats, fields, dates, the page hierarchy, limits, and problem codes. |
 | `docs/secrets.md` | The secrets store, where its protection key comes from, the `whisper secret` commands, backup, and exit statuses. |
-| `docs/usage.md` | Using the `whisper` commands, including `whisper pull` and `whisper integrity` for the site repository. |
+| `docs/usage.md` | Using the `whisper` commands, including `whisper pull` and `whisper integrity` for the site repository and `whisper rebuild-index` for the content index. |
 | `docs/observability.md` | Errors, logs, metrics, and exit statuses. |
 | `docs/arc42/` | Architecture documentation (arc42) — the rationale behind the constitution. |
 | `docs/workspace.dsl` | Structurizr C4 model (context, container, component, and deployment views). |
 | `docs/flows/` | PlantUML activity diagrams for the runtime flows in arc42 section 06. |
 | `docs/diagrams/` | Rendered SVGs — generated, never edited by hand. |
-| `crates/` | The Cargo workspace: `domain`, `application`, the adapters (`adapter-config`, `adapter-git`, `adapter-policy`, `adapter-secrets`, `adapter-signing`, `adapter-telemetry`), `testkit`, the `whisper` binary, and `xtask` (the local guardrails). |
+| `crates/` | The Cargo workspace: `domain`, `application`, the adapters (`adapter-config`, `adapter-git`, `adapter-index`, `adapter-policy`, `adapter-secrets`, `adapter-signing`, `adapter-telemetry`), `testkit`, the `whisper` binary, and `xtask` (the local guardrails). |
 | `allowlist.toml`, `deny.toml` | Reviewed `dyn` and `unsafe` uses, and the dependency policy. |
 | `scripts/` | Documentation and project tooling. |
 
