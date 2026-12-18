@@ -66,6 +66,7 @@ fn the_starter_site_configuration_explains_every_setting_and_shows_examples() {
     assert!(text.contains("# staging = \"staging\""));
     assert!(text.contains("# default_category = "));
     assert!(text.contains("# [taxonomies.series]"));
+    assert!(text.contains("# [types.recipes]"));
     assert!(text.contains("docs/configuration.md"));
 }
 
@@ -102,6 +103,181 @@ fn a_site_s_own_taxonomies_and_default_category_read_back_equal() {
     assert_eq!(read.fingerprint(), site.fingerprint());
     assert!(!text.contains("# [taxonomies.series]"), "{text}");
     assert!(!text.contains("# default_category"), "{text}");
+}
+
+#[test]
+fn a_site_s_own_types_and_a_taxonomy_of_them_read_back_equal() {
+    use domain::content::{
+        ContentKind, ContentType, ContentTypes, Taxonomies, Taxonomy, TaxonomySlug, TermName,
+        TypeSlug,
+    };
+    let kind = |slug: &str| ContentKind::Custom(TypeSlug::new(slug).unwrap());
+    let types = ContentTypes::new(vec![
+        ContentType::new(
+            kind("recipes"),
+            TermName::new("Recipes \"all\"").unwrap(),
+            false,
+        ),
+        ContentType::new(kind("docs"), TermName::new("Docs").unwrap(), true),
+    ])
+    .unwrap();
+    let cuisines = Taxonomy::new(
+        TaxonomySlug::new("cuisines").unwrap(),
+        TermName::new("Cuisines").unwrap(),
+        false,
+        [kind("recipes"), ContentKind::Post].into_iter().collect(),
+    )
+    .unwrap();
+    let site = site(None)
+        .unwrap()
+        .with_taxonomies(Taxonomies::new(vec![cuisines], None).unwrap())
+        .with_content_types(types)
+        .unwrap();
+    let text = render_site_configuration(&site);
+    let read = validate_site(&file("/s/site.toml", &text).unwrap()).unwrap();
+    assert_eq!(read, site, "{text}");
+    assert_eq!(read.fingerprint(), site.fingerprint());
+    assert!(!text.contains("# [types.recipes]"), "{text}");
+}
+
+#[test]
+fn items_with_custom_fields_of_every_type_read_back_equal_in_both_formats() {
+    use adapter_config::DocumentFrontMatter;
+    use application::content::{
+        ContentFile, FrontMatterFormat, SiteRules, validate_content_file, write_content_file,
+    };
+    use testkit::content::{
+        SAMPLE_ZONE, sample_field_items, sample_field_types, sample_taxonomies,
+    };
+    let items = sample_field_items();
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0].details().fields.len(), 10, "every type");
+    let zone = TimeZoneName::parse(SAMPLE_ZONE).unwrap();
+    let rules = SiteRules {
+        zone: &zone,
+        taxonomies: &sample_taxonomies(),
+        types: &sample_field_types(),
+    };
+    for item in items {
+        for format in FrontMatterFormat::ALL {
+            let file = ContentFile {
+                format,
+                item: item.clone(),
+                body: "Body\n".to_owned(),
+            };
+            let text = write_content_file(&DocumentFrontMatter, &file);
+            let path = format!("{}/{}.md", item.kind().folder(), item.path());
+            let read = validate_content_file(
+                &item.id(),
+                Path::new(&path),
+                text.as_bytes(),
+                &DocumentFrontMatter,
+                rules,
+            )
+            .unwrap_or_else(|invalid| panic!("{invalid:?}\n{text}"));
+            assert_eq!(read.item, item, "{text}");
+            assert_eq!(text.matches("fields").count(), 1, "{text}");
+        }
+    }
+    // No default is added: an item without fields writes none.
+    let plain = testkit::content::sample_items().remove(0);
+    let file = ContentFile {
+        format: FrontMatterFormat::Toml,
+        item: plain,
+        body: String::new(),
+    };
+    assert!(!write_content_file(&DocumentFrontMatter, &file).contains("fields"));
+}
+
+#[test]
+fn declared_fields_of_every_type_read_back_equal() {
+    let declared = r#"schema = 1
+
+[site]
+title = "Example"
+base_address = "https://example.com/"
+time_zone = "Europe/London"
+
+[environments]
+production = "main"
+
+[types.recipes]
+name = "Recipes"
+
+[fields.recipes.servings]
+type = "integer"
+required = true
+queryable = true
+min = 1
+max = 50
+label = "Servings \"total\""
+
+[fields.recipes.rating]
+type = "decimal"
+default = 3
+min = -0.5
+max = 5.25
+
+[fields.recipes.cooked_on]
+type = "date"
+min = 2020-01-01
+default = 2026-01-01T09:30:00+01:00
+
+[fields.recipes.cuisine]
+type = "choice"
+values = ["thai", "french"]
+default = "french"
+
+[fields.recipes.ingredients]
+type = "text"
+list = true
+min_length = 2
+max_length = 200
+min_count = 1
+max_count = 100
+default = ["salt", "pepper"]
+
+[fields.recipes.related]
+type = "reference"
+list = true
+kinds = ["recipes", "posts"]
+default = ["recipes/2026/soup"]
+
+[fields.recipes.notes]
+type = "long_text"
+default = "line one\nline two"
+
+[fields.recipes.source]
+type = "address"
+default = "https://example.com/a"
+
+[fields.recipes.photo]
+type = "media"
+default = "2026/soup.jpg"
+
+[fields.recipes.vegan]
+type = "boolean"
+default = false
+
+[fields.posts.subtitle]
+type = "text"
+"#;
+    let site = validate_site(&file("/s/site.toml", declared).unwrap()).unwrap();
+    let text = render_site_configuration(&site);
+    let read = validate_site(&file("/s/site.toml", &text).unwrap()).unwrap();
+    assert_eq!(read, site, "{text}");
+    assert_eq!(read.fingerprint(), site.fingerprint());
+    assert!(!text.contains("# [fields.posts.subtitle]"), "{text}");
+    assert!(
+        text.contains("[fields.posts.subtitle]\ntype = \"text\"\n"),
+        "{text}"
+    );
+    let starter = render_site_configuration(
+        &site
+            .with_content_types(domain::content::ContentTypes::default())
+            .unwrap(),
+    );
+    assert!(starter.contains("# [fields.posts.subtitle]"), "{starter}");
 }
 
 #[test]

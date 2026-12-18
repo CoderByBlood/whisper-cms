@@ -117,13 +117,13 @@ fn the_json_listing_holds_every_field() {
             "terms": [
                 { "path": "guides", "name": "Guides", "description": "How to do things.",
                   "defined": true, "posts": 2, "pages": 0, "visible_posts": 1,
-                  "visible_pages": 0 },
+                  "visible_pages": 0, "custom": {} },
                 { "path": "guides/rust", "name": "Rust", "description": null,
                   "defined": true, "posts": 1, "pages": 0, "visible_posts": 1,
-                  "visible_pages": 0 },
+                  "visible_pages": 0, "custom": {} },
                 { "path": "news", "name": "News", "description": null,
                   "defined": true, "posts": 2, "pages": 0, "visible_posts": 0,
-                  "visible_pages": 0 },
+                  "visible_pages": 0, "custom": {} },
             ],
         })
     );
@@ -162,16 +162,22 @@ fn an_index_built_with_other_taxonomies_is_refused_with_65() {
                 posts: 0,
                 pages: 0,
                 taxonomies: domain::content::Taxonomies::default(),
+                types: domain::content::ContentTypes::default(),
+                custom: std::collections::BTreeMap::new(),
             })
             .unwrap();
     }
-    let message = refused(&list(&site, &["--format", "json"]), 65, "other_taxonomies");
+    let message = refused(
+        &list(&site, &["--format", "json"]),
+        65,
+        "other_configuration",
+    );
     assert!(message.contains("run `whisper rebuild-index`"), "{message}");
     let output = list(&site, &[]);
     assert_status(&output, 65);
     assert!(
         text(&output.stderr)
-            .starts_with("error: the content index was built with other taxonomies"),
+            .starts_with("error: the content index was built with another configuration"),
         "{}",
         text(&output.stderr)
     );
@@ -193,4 +199,60 @@ fn the_refusals_of_content_list_are_those_of_taxonomy_list() {
     // A usage error, as for `content list`.
     assert_status(&output, 2);
     assert!(text(&output.stderr).contains("is not a moment"));
+}
+
+const TYPES: &str = "\n[types.recipes]\nname = \"Recipes\"\n\n[types.docs]\nname = \"Docs\"\nhierarchical = true\n\n[taxonomies.cuisines]\nname = \"Cuisines\"\nkinds = [\"recipes\"]\n";
+const SOUP: &[u8] = b"+++\ntitle = \"Soup\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-10\nsticky = true\ncuisines = [\"thai\"]\n+++\n";
+const STEW: &[u8] = b"---\ntitle: Stew\nauthor: ana\ndate: 2026-12-12\ncuisines: [thai]\n---\n";
+const INTRO: &[u8] = b"---\ntitle: Intro\nauthor: ana\nstatus: published\n---\n";
+const START: &[u8] = b"---\ntitle: Start\nauthor: ana\nparent: intro\n---\n";
+
+/// A site in London declaring `recipes`, dated, `docs`, hierarchical, and `cuisines` for
+/// recipes, with a post, recipes, and docs, pulled and indexed.
+fn typed() -> Site {
+    let site = Site::new(ONE);
+    let toml =
+        site_toml(ONE).replace("[site]\n", "[site]\ntime_zone = \"Europe/London\"\n") + TYPES;
+    site.commit(
+        "main",
+        &[
+            ("site.toml", toml.as_bytes()),
+            ("content/posts/2026/hello.md", HELLO),
+            ("content/taxonomies/categories.toml", CATEGORIES),
+            ("content/recipes/soup.md", SOUP),
+            ("content/recipes/stew.md", STEW),
+            ("content/docs/intro.md", INTRO),
+            ("content/docs/intro/start.md", START),
+        ],
+    );
+    assert_status(&site.pull(&[]), 0);
+    assert_status(&site.whisper(&["rebuild-index"], &[], None), 0);
+    site
+}
+
+#[test]
+fn a_term_counts_the_items_of_each_declared_type_its_taxonomy_classifies() {
+    let site = typed();
+    let output = list(&site, &["--at", "2026-12-21"]);
+    assert_status(&output, 0);
+    let shown = text(&output.stdout);
+    assert!(
+        shown.contains("\ncuisines (Cuisines, recipes)\n"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("\n  thai     thai     2 recipes (1 visible)  undefined\n"),
+        "{shown}"
+    );
+    let report = json(&list(&site, &["--at", "2026-12-21", "--format", "json"]));
+    let cuisines = report["taxonomies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|taxonomy| taxonomy["slug"] == "cuisines")
+        .unwrap();
+    assert_eq!(
+        cuisines["terms"][0]["custom"],
+        serde_json::json!({ "recipes": { "total": 2, "visible": 1 } })
+    );
 }

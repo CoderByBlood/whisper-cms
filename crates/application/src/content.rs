@@ -6,6 +6,7 @@
 //! (research R3). Problems never contain body text (FR-016).
 
 mod check;
+pub(crate) mod fields;
 mod ports;
 mod schema;
 mod split;
@@ -18,5 +19,18 @@ pub use ports::{ContentEntry, ContentFiles, EntryKind, FrontMatter, FrontMatterF
 pub use schema::{CONTENT_SCHEMA_VERSION, PAGE_SCHEMA, POST_SCHEMA};
 pub use split::{MAX_FRONT_MATTER, Split, SplitError, split};
 pub use terms::{MAX_TERMS_A_FILE, TAXONOMIES_DIRECTORY, TERM_SCHEMA, TERMS_SCHEMA};
-pub use validate::{ContentFile, validate_content_file};
-pub use write::{FieldValue, document, fields, write_content_file};
+pub use validate::{ContentFile, SiteRules, validate_content_file};
+pub use write::{FieldValue, custom_fields, document, fields, write_content_file};
+
+/// The values of the `kind` label of content metrics: posts, pages, and every declared type
+/// together, so no type's slug is recorded (specs/013-custom-content-types research R14).
+pub(crate) const KIND_LABELS: [&str; 3] = ["post", "page", "custom"];
+
+/// The `kind` label of an item of `kind`.
+pub(crate) const fn kind_label(kind: domain::content::ContentKind) -> &'static str {
+    match kind {
+        domain::content::ContentKind::Post => "post",
+        domain::content::ContentKind::Page => "page",
+        domain::content::ContentKind::Custom(_) => "custom",
+    }
+}

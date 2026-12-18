@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use domain::configuration::{InvalidValue, SchemaVersion};
+use domain::content::TypeSlug;
 
 use super::schema::SITE_SETTING_NAMES;
 use super::validate::{code_of, help_for};
@@ -24,10 +25,14 @@ pub(crate) enum Layer {
     Site,
     /// Local instance settings.
     Settings,
-    /// The front matter of a post.
-    Post,
-    /// The front matter of a page.
-    Page,
+    /// The front matter of an item: of a hierarchical kind, as pages, or a dated one, as posts;
+    /// `custom` is a declared kind's slug, `None` for posts and pages.
+    Item {
+        /// Whether the item's kind is hierarchical.
+        hierarchical: bool,
+        /// The declared kind's slug.
+        custom: Option<TypeSlug>,
+    },
 }
 
 impl Layer {
@@ -35,7 +40,7 @@ impl Layer {
     pub(crate) const fn noun(self) -> &'static str {
         match self {
             Self::Site | Self::Settings => "setting",
-            Self::Post | Self::Page => "field",
+            Self::Item { .. } => "field",
         }
     }
 
@@ -43,7 +48,7 @@ impl Layer {
     const fn subject(self) -> &'static str {
         match self {
             Self::Site | Self::Settings => "the file",
-            Self::Post | Self::Page => "the front matter",
+            Self::Item { .. } => "the front matter",
         }
     }
 }
@@ -169,16 +174,48 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// What an item's field `setting` belongs to, and the help, when it is a field of the other
+    /// shape: `parent` on a dated item, or `sticky` on a hierarchical one
+    /// (specs/013-custom-content-types research R4).
+    fn other_kind(layer: Layer, setting: &str) -> Option<(String, String)> {
+        let Layer::Item {
+            hierarchical,
+            custom,
+        } = layer
+        else {
+            return None;
+        };
+        let (shape, field) = if hierarchical {
+            ("dated", "sticky")
+        } else {
+            ("hierarchical", "parent")
+        };
+        (setting == field).then(|| match custom {
+            None if hierarchical => (
+                "posts, not pages".to_owned(),
+                "remove it, or move the file to `content/posts/` if it is meant to be one"
+                    .to_owned(),
+            ),
+            None => (
+                "pages, not posts".to_owned(),
+                "remove it, or move the file to `content/pages/` if it is meant to be one"
+                    .to_owned(),
+            ),
+            Some(slug) => (
+                format!("{shape} items, and `{slug}` is not {shape}"),
+                format!(
+                    "remove it, or change `hierarchical` of `[types.{slug}]` in site.toml if its \
+                 items are meant to be {shape}"
+                ),
+            ),
+        })
+    }
+
     /// The problem for a key the schema does not have.
     fn unknown(&self, key: &Key, setting: &str, prefix: &str, schema: &'static [Field]) -> Problem {
         let siblings = siblings(schema, prefix);
         let shown = shown(setting);
-        let other_kind = match (self.layer, setting) {
-            (Layer::Post, "parent") => Some(("pages, not posts", "content/pages/")),
-            (Layer::Page, "sticky") => Some(("posts, not pages", "content/posts/")),
-            _ => None,
-        };
-        if let Some((belongs, folder)) = other_kind {
+        if let Some((belongs, help)) = Self::other_kind(self.layer, setting) {
             Problem::new(
                 ProblemCode::FieldOfOtherKind,
                 &self.file.path,
@@ -186,9 +223,7 @@ impl<'a> Walk<'a> {
             )
             .at(key.position)
             .setting(setting)
-            .help(Some(format!(
-                "remove it, or move the file to `{folder}` if it is meant to be one"
-            )))
+            .help(Some(help))
         } else if self.layer == Layer::Settings
             && prefix.is_empty()
             && SITE_SETTING_NAMES.contains(&setting)

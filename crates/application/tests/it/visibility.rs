@@ -32,6 +32,8 @@ fn index_of(items: &[IndexedItem]) -> FakeIndex {
         posts: 0,
         pages: 0,
         taxonomies: domain::content::Taxonomies::default(),
+        types: domain::content::ContentTypes::default(),
+        custom: std::collections::BTreeMap::new(),
     };
     FakeIndexStore::default()
         .with_index(build, items)
@@ -297,6 +299,7 @@ fn with_private_pages() -> Vec<IndexedItem> {
     let staff = IndexedItem::new(
         ContentItem::Page(
             Page::new(
+                ContentKind::Page,
                 path("staff"),
                 details("staff", ContentStatus::Private),
                 None,
@@ -308,6 +311,7 @@ fn with_private_pages() -> Vec<IndexedItem> {
     let rota = IndexedItem::new(
         ContentItem::Page(
             Page::new(
+                ContentKind::Page,
                 path("staff/rota"),
                 details("rota", ContentStatus::Published),
                 Some(path("staff")),
@@ -471,6 +475,8 @@ fn terms_index(terms: &[IndexedTerm]) -> FakeIndex {
         posts: 0,
         pages: 0,
         taxonomies: testkit::content::sample_taxonomies(),
+        types: domain::content::ContentTypes::default(),
+        custom: std::collections::BTreeMap::new(),
     };
     FakeIndexStore::default()
         .with_terms_index(build, &sample_indexed_items(), terms)
@@ -507,7 +513,7 @@ fn reference(
     };
     let mut found: Vec<ContentId> = match kind {
         ContentKind::Post => Visitors::new(index, moment).posts(0, u64::MAX).unwrap(),
-        ContentKind::Page => items
+        ContentKind::Page | ContentKind::Custom(_) => items
             .iter()
             .filter(|item| item.item.kind() == kind && item.visible_from.at(moment))
             .map(|item| item.item.id())
@@ -558,6 +564,7 @@ fn a_slug_naming_several_terms_names_none() {
         term: Term::defined(other.clone(), TermName::new("Rust news").unwrap(), None),
         posts: 0,
         pages: 0,
+        custom: std::collections::BTreeMap::new(),
     });
     let index = terms_index(&terms);
     let visitors = Visitors::new(&index, today());
@@ -825,4 +832,297 @@ fn an_item_s_terms_are_answered_only_while_visitors_see_it() {
             .unwrap(),
         None
     );
+}
+
+// ---- Custom kinds (specs/013-custom-content-types US3, T033) ----
+
+fn recipes() -> ContentKind {
+    ContentKind::Custom(domain::content::TypeSlug::new("recipes").unwrap())
+}
+
+fn docs() -> ContentKind {
+    ContentKind::Custom(domain::content::TypeSlug::new("docs").unwrap())
+}
+
+/// The sample custom items, the recipes of `sample_field_items` with their fields.
+fn custom_items() -> Vec<IndexedItem> {
+    let with_fields = testkit::content::sample_field_items();
+    testkit::content::sample_custom_items()
+        .into_iter()
+        .map(|indexed| {
+            match with_fields
+                .iter()
+                .find(|item| item.id() == indexed.item.id())
+            {
+                Some(item) => IndexedItem {
+                    item: item.clone(),
+                    ..indexed
+                },
+                None => indexed,
+            }
+        })
+        .collect()
+}
+
+/// The terms of the samples, each counting the recipes holding it.
+fn custom_terms() -> Vec<IndexedTerm> {
+    let items = custom_items();
+    sample_indexed_terms()
+        .into_iter()
+        .map(|indexed| {
+            let held = items
+                .iter()
+                .filter(|item| {
+                    item.item.kind() == recipes() && item.terms.contains(indexed.term.id())
+                })
+                .count();
+            let slug = domain::content::TypeSlug::new("recipes").unwrap();
+            IndexedTerm {
+                custom: [(slug, u64::try_from(held).unwrap())].into_iter().collect(),
+                ..indexed
+            }
+        })
+        .collect()
+}
+
+/// An index of the sample posts, pages, and custom items, with their types and fields.
+fn typed_index() -> FakeIndex {
+    let build = IndexBuild {
+        schema_version: INDEX_SCHEMA_VERSION,
+        commit: CommitId::from_bytes([5; 20]),
+        zone: zone(),
+        posts: 0,
+        pages: 0,
+        taxonomies: testkit::content::sample_taxonomies(),
+        types: testkit::content::sample_field_types(),
+        custom: std::collections::BTreeMap::new(),
+    };
+    let items: Vec<IndexedItem> = sample_indexed_items()
+        .into_iter()
+        .chain(custom_items())
+        .collect();
+    FakeIndexStore::default()
+        .with_terms_index(build, &items, &custom_terms())
+        .open()
+        .unwrap()
+}
+
+/// Every instant a custom item becomes visible, the nanosecond before each, and today.
+fn custom_moments() -> Vec<Timestamp> {
+    custom_items()
+        .iter()
+        .filter_map(|item| item.visible_from.instant())
+        .flat_map(|instant| [before(instant), instant])
+        .chain([today(), Timestamp::UNIX_EPOCH])
+        .collect()
+}
+
+/// `whole`, read in windows of `size` from `read`.
+fn windows(size: u64, read: impl Fn(u64, u64) -> Vec<ContentId>) -> Vec<ContentId> {
+    let mut paged = Vec::new();
+    let mut offset = 0;
+    loop {
+        let got = read(offset, size);
+        assert!(u64::try_from(got.len()).unwrap() <= size);
+        if got.is_empty() {
+            return paged;
+        }
+        paged.extend(got);
+        offset += size;
+    }
+}
+
+#[test]
+fn a_dated_custom_kind_lists_its_sticky_items_first_then_newest_first() {
+    let index = typed_index();
+    let items = custom_items();
+    for moment in custom_moments() {
+        let visitors = Visitors::new(&index, moment);
+        let mut expected: Vec<_> = items
+            .iter()
+            .filter_map(|item| match &item.item {
+                ContentItem::Post(post)
+                    if item.visible_from.at(moment) && item.item.kind() == recipes() =>
+                {
+                    Some((
+                        !post.sticky(),
+                        std::cmp::Reverse(item.visible_from),
+                        item.item.id(),
+                    ))
+                }
+                _ => None,
+            })
+            .collect();
+        expected.sort();
+        let expected: Vec<ContentId> = expected.into_iter().map(|(_, _, id)| id).collect();
+        assert_eq!(
+            visitors.items(recipes(), 0, u64::MAX),
+            Ok(expected.clone()),
+            "{moment}"
+        );
+        for size in [1, 2, 3] {
+            let paged = windows(size, |offset, limit| {
+                visitors.items(recipes(), offset, limit).unwrap()
+            });
+            assert_eq!(paged, expected, "{moment} in windows of {size}");
+        }
+        // Posts are listed as before, and an undeclared kind has nothing.
+        assert_eq!(
+            visitors.items(ContentKind::Post, 0, u64::MAX),
+            visitors.latest_posts(0, u64::MAX)
+        );
+        let events = ContentKind::Custom(domain::content::TypeSlug::new("events").unwrap());
+        assert_eq!(visitors.items(events, 0, u64::MAX), Ok(Vec::new()));
+    }
+}
+
+#[test]
+fn a_hierarchical_custom_kind_lists_each_item_before_its_children() {
+    let index = typed_index();
+    let items = custom_items();
+    for moment in custom_moments() {
+        let visitors = Visitors::new(&index, moment);
+        let listed = visitors.items(docs(), 0, u64::MAX).unwrap();
+        let mut visible: Vec<ContentId> = items
+            .iter()
+            .filter(|item| item.item.kind() == docs() && item.visible_from.at(moment))
+            .map(|item| item.item.id())
+            .collect();
+        let mut sorted = listed.clone();
+        sorted.sort();
+        visible.sort();
+        assert_eq!(sorted, visible, "every visible doc once at {moment}");
+        for (at, id) in listed.iter().enumerate() {
+            let parent =
+                items
+                    .iter()
+                    .find(|item| &item.item.id() == id)
+                    .and_then(|item| match &item.item {
+                        ContentItem::Page(page) => page.parent().cloned(),
+                        ContentItem::Post(_) => None,
+                    });
+            if let Some(parent) = parent {
+                let parent = ContentId::new(docs(), parent);
+                assert!(
+                    listed.get(..at).unwrap().contains(&parent),
+                    "{id} after {parent}"
+                );
+            }
+        }
+        // The same shape as pages, which the docs copy.
+        let page_paths: Vec<ContentPath> = visitors
+            .items(ContentKind::Page, 0, u64::MAX)
+            .unwrap()
+            .into_iter()
+            .map(|id| id.path().clone())
+            .collect();
+        let doc_paths: Vec<ContentPath> = listed.iter().map(|id| id.path().clone()).collect();
+        assert_eq!(doc_paths, page_paths);
+        for size in [1, 2, 3] {
+            let paged = windows(size, |offset, limit| {
+                visitors.items(docs(), offset, limit).unwrap()
+            });
+            assert_eq!(paged, listed, "{moment} in windows of {size}");
+        }
+    }
+}
+
+#[test]
+fn a_custom_item_is_found_by_its_slug_only_while_visible() {
+    let index = typed_index();
+    for item in custom_items() {
+        let parent = match &item.item {
+            ContentItem::Page(page) => page.parent().cloned(),
+            ContentItem::Post(_) => None,
+        };
+        let slug = item.item.details().slug.clone();
+        for moment in custom_moments() {
+            let visitors = Visitors::new(&index, moment);
+            let found = visitors
+                .item_by_slug(item.item.kind(), parent.as_ref(), &slug)
+                .unwrap();
+            let expected = item.visible_from.at(moment).then(|| item.item.id());
+            assert_eq!(
+                found.map(|f| f.item.id()),
+                expected,
+                "{:?} at {moment}",
+                item.item.id()
+            );
+        }
+    }
+}
+
+#[test]
+fn fields_are_answered_with_their_defaults_only_while_visible() {
+    use domain::content::{FieldName, FieldValue};
+    let index = typed_index();
+    let cuisine = FieldName::new("cuisine").unwrap();
+    for item in custom_items()
+        .into_iter()
+        .filter(|item| item.item.kind() == recipes())
+    {
+        for moment in custom_moments() {
+            let visitors = Visitors::new(&index, moment);
+            let fields = visitors.fields(&item.item.id()).unwrap();
+            if !item.visible_from.at(moment) {
+                assert_eq!(fields, None);
+                continue;
+            }
+            let fields = fields.unwrap();
+            let given = &item.item.details().fields;
+            for (name, value) in given.iter() {
+                assert_eq!(fields.get(name), Some(value));
+            }
+            // `cuisine` defaults to `thai`; a recipe that gives it keeps its own.
+            let expected = given
+                .get(&cuisine)
+                .cloned()
+                .unwrap_or_else(|| FieldValue::Choice("thai".to_owned()));
+            assert_eq!(fields.get(&cuisine), Some(&expected));
+        }
+    }
+    let visitors = Visitors::new(&index, today());
+    assert_eq!(visitors.fields(&post("nowhere")), Ok(None));
+    // A post has no `cuisine`: the defaults are its own kind's.
+    let hello = visitors.fields(&post("2026/hello")).unwrap().unwrap();
+    assert_eq!(hello.get(&cuisine), None);
+}
+
+#[test]
+fn custom_items_are_in_their_archives_and_counted_only_while_visible() {
+    let index = typed_index();
+    let items = custom_items();
+    let slug = domain::content::TypeSlug::new("recipes").unwrap();
+    for moment in custom_moments() {
+        let visitors = Visitors::new(&index, moment);
+        for indexed in custom_terms() {
+            let id = indexed.term.id();
+            let mut expected = index
+                .visible(moment, recipes(), domain::content::Sticky::Any, 0, u64::MAX)
+                .unwrap();
+            expected.retain(|item| {
+                items.iter().any(|held| {
+                    &held.item.id() == item
+                        && held
+                            .terms
+                            .iter()
+                            .any(|t| t.taxonomy() == id.taxonomy() && t.path().is_within(id.path()))
+                })
+            });
+            assert_eq!(
+                visitors.archive(id, recipes(), 0, u64::MAX).unwrap(),
+                expected,
+                "{id} at {moment}"
+            );
+            let found = visitors
+                .term(id.taxonomy(), id.path().as_str())
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                found.custom.get(&slug).copied(),
+                Some(u64::try_from(expected.len()).unwrap()),
+                "{id} at {moment}"
+            );
+        }
+    }
 }

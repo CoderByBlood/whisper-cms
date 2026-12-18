@@ -1,8 +1,10 @@
 //! Rebuilding and reading the index are quick (specs/010-content-index SC-001, SC-002), and so is
 //! the first page of the latest posts (specs/011-publishing-states SC-003), of an archive, and of
 //! a filter, while taxonomies add at most a fifth to a rebuild (specs/012-taxonomies SC-002,
-//! SC-003, research R9), through `whisper rebuild-index` and the index it builds. The bounds are the spec's in builds without debug assertions and ten
-//! times them otherwise.
+//! SC-003, research R9); so are the items of custom types, their fields, and queries by field,
+//! while custom fields add at most a quarter to a rebuild (specs/013-custom-content-types SC-002,
+//! SC-003), through `whisper rebuild-index` and the index it builds. The bounds are the spec's in
+//! builds without debug assertions and ten times them otherwise.
 
 #![expect(
     clippy::unwrap_used,
@@ -16,9 +18,12 @@ use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use adapter_index::RedbIndex;
-use application::index::{ContentIndex, IndexStore};
+use application::index::{Condition, ContentIndex, Direction, FieldQuery, IndexStore, Test};
 use application::visibility::Visitors;
-use domain::content::{ContentId, ContentKind, ContentPath, Slug, TaxonomySlug, TermId, TermPath};
+use domain::content::{
+    ContentId, ContentKind, ContentPath, FieldName, FieldValue, Slug, TaxonomySlug, TermId,
+    TermPath, TypeSlug,
+};
 use site_repository::{ONE, Site, assert_status, site_toml};
 
 /// How much slower a build with debug assertions may be.
@@ -77,9 +82,9 @@ fn terms(index: usize) -> String {
     )
 }
 
-/// A post of [`SIZE`] bytes: a sixth of them drafts, a sixth scheduled in 2027, and the rest
+/// A post of `size` bytes: a sixth of them drafts, a sixth scheduled in 2027, and the rest
 /// published in 2026; every fiftieth is sticky. With `classified`, it has [`terms`].
-fn post(index: usize, classified: bool) -> Vec<u8> {
+fn post(index: usize, classified: bool, size: usize) -> Vec<u8> {
     let (status, year) = match index % 6 {
         0 => ("draft", 2026),
         1 => ("scheduled", 2027),
@@ -98,10 +103,10 @@ fn post(index: usize, classified: bool) -> Vec<u8> {
         }
     );
     let line = "Some text of the body, which is never parsed as front matter.\n";
-    while text.len() + line.len() <= SIZE {
+    while text.len() + line.len() <= size {
         text.push_str(line);
     }
-    text.push_str(&"x".repeat(SIZE - text.len()));
+    text.push_str(&"x".repeat(size - text.len()));
     text.into_bytes()
 }
 
@@ -112,7 +117,7 @@ fn commit(site: &Site, classified: bool) {
         .map(|index| {
             (
                 format!("content/posts/{}/p{index}.md", index % 100),
-                post(index, classified),
+                post(index, classified, SIZE),
             )
         })
         .collect();
@@ -231,7 +236,7 @@ fn ten_thousand_posts_are_rebuilt_and_looked_up_within_the_bounds() {
         assert!(elapsed < bound, "looking up {id:?} took {elapsed:?}");
         let slug = Slug::new(format!("p{at}")).unwrap();
         let started = Instant::now();
-        let found = index.post_by_slug(&slug).unwrap();
+        let found = index.by_slug(ContentKind::Post, None, &slug).unwrap();
         let elapsed = started.elapsed();
         assert_eq!(found.map(|item| item.item.id()), Some(id));
         assert!(elapsed < bound, "looking up {slug:?} took {elapsed:?}");
@@ -252,4 +257,230 @@ fn ten_thousand_posts_are_rebuilt_and_looked_up_within_the_bounds() {
     }
     drop(index);
     taxonomies_are_quick(&site, bound);
+}
+
+/// How much longer a rebuild with custom fields may take than one without (SC-003); a build with
+/// debug assertions spends its time differently, so is given more.
+const LONGER_WITH_FIELDS: f64 = if cfg!(debug_assertions) { 2.0 } else { 1.25 };
+
+/// The size of each item of the site of declared types. SC-002 and SC-003 of
+/// specs/013-custom-content-types set no size, and small bodies keep the rebuilds about the front
+/// matter, so the fields are a larger part of the rebuild than with [`SIZE`].
+const TYPED_SIZE: usize = 1024;
+
+/// The declared types: two dated, one hierarchical.
+const TYPES: [(&str, bool); 3] = [("recipes", false), ("events", false), ("docs", true)];
+
+/// The declarations of the types, and with `fields` their 10 fields, 4 of them queryable.
+fn types_toml(fields: bool) -> String {
+    let mut toml = String::new();
+    for (slug, hierarchical) in TYPES {
+        let _ = write!(
+            toml,
+            "\n[types.{slug}]\nname = \"{slug}\"\nhierarchical = {hierarchical}\n"
+        );
+        if fields {
+            for (name, settings) in [
+                ("rank", "type = \"integer\"\nqueryable = true"),
+                ("score", "type = \"decimal\"\nqueryable = true"),
+                (
+                    "group",
+                    "type = \"choice\"\nvalues = [\"g0\", \"g1\", \"g2\", \"g3\"]\nqueryable = true",
+                ),
+                ("labels", "type = \"text\"\nlist = true\nqueryable = true"),
+                ("subtitle", "type = \"text\""),
+                ("notes", "type = \"long_text\""),
+                ("on", "type = \"date\""),
+                ("flag", "type = \"boolean\""),
+                ("link", "type = \"address\""),
+                ("photo", "type = \"media\""),
+            ] {
+                let _ = write!(toml, "\n[fields.{slug}.{name}]\n{settings}\n");
+            }
+        }
+    }
+    toml
+}
+
+/// The kind of item `index`: a post, then a recipe, an event, and a doc in turn.
+fn kind_of(index: usize) -> Option<(&'static str, bool)> {
+    TYPES.get((index % 4).checked_sub(1)?).copied()
+}
+
+/// The file of item `index` and its text of [`TYPED_SIZE`] bytes: a post as [`post`] writes it, or an
+/// item of a declared type, a sixth of them drafts and, if dated, a sixth scheduled in 2027; with
+/// `fields`, it gives its 10 fields, whose groups and labels come from `index / 4`, so every type
+/// has each.
+fn typed_item(index: usize, fields: bool) -> (String, Vec<u8>) {
+    let Some((slug, hierarchical)) = kind_of(index) else {
+        return (
+            format!("content/posts/{}/p{index}.md", index % 100),
+            post(index, false, TYPED_SIZE),
+        );
+    };
+    let (status, year) = match index % 6 {
+        0 => ("draft", 2026),
+        1 if !hierarchical => ("scheduled", 2027),
+        _ => ("published", 2026),
+    };
+    let dated = if hierarchical {
+        String::new()
+    } else {
+        format!(
+            "date = {year}-{:02}-{:02}T09:30:00\n",
+            1 + index % 12,
+            1 + index % 28
+        )
+    };
+    let mut text =
+        format!("+++\ntitle = \"Item {index}\"\nauthor = \"ana\"\nstatus = \"{status}\"\n{dated}");
+    if fields {
+        let _ = write!(
+            text,
+            "[fields]\nrank = {}\nscore = {}.5\ngroup = \"g{}\"\nlabels = [\"l{}\", \"m{}\"]\n\
+             subtitle = \"Subtitle {index}\"\nnotes = \"One line\\nand another\"\n\
+             on = 2025-{:02}-01\nflag = {}\nlink = \"https://example.com/{index}\"\n\
+             photo = \"https://example.com/{index}.jpg\"\n",
+            index % 1_000,
+            index % 97,
+            (index / 4) % 4,
+            (index / 4) % 50,
+            (index / 4) % 7,
+            1 + index % 12,
+            index.is_multiple_of(2),
+        );
+    }
+    text.push_str("+++\n");
+    while text.len() < TYPED_SIZE {
+        text.push('x');
+    }
+    let folder = if hierarchical {
+        String::new()
+    } else {
+        format!("{}/", index % 100)
+    };
+    (
+        format!("content/{slug}/{folder}i{index}.md"),
+        text.into_bytes(),
+    )
+}
+
+/// Commits the site of posts and declared types, the custom items with fields or not.
+fn commit_typed(site: &Site, fields: bool) {
+    let mut files: Vec<(String, Vec<u8>)> =
+        (0..POSTS).map(|index| typed_item(index, fields)).collect();
+    files.push((
+        "site.toml".to_owned(),
+        (site_toml(ONE) + &types_toml(fields)).into_bytes(),
+    ));
+    let files: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
+        .collect();
+    site.commit("main", &files);
+}
+
+fn condition(field: &str, test: Test) -> Condition {
+    Condition {
+        field: FieldName::new(field).unwrap(),
+        test,
+    }
+}
+
+/// The queries answered for each type: conditions on one, two, and three fields, sorts by each
+/// queryable field that is not a list, and a condition with a sort.
+fn timed_queries() -> Vec<FieldQuery> {
+    let group = || condition("group", Test::Equals(FieldValue::Choice("g1".to_owned())));
+    let label = |text: &str| {
+        condition(
+            "labels",
+            Test::Contains(FieldValue::Text(
+                domain::content::FieldText::new(text).unwrap(),
+            )),
+        )
+    };
+    let ranked = || {
+        condition(
+            "rank",
+            Test::Between {
+                from: Some(FieldValue::Integer(100)),
+                to: Some(FieldValue::Integer(900)),
+            },
+        )
+    };
+    let sorted = |field: &str, direction| Some((FieldName::new(field).unwrap(), direction));
+    let query = |conditions, sort| FieldQuery { conditions, sort };
+    vec![
+        query(vec![group()], None),
+        query(vec![label("l7")], None),
+        query(vec![group(), label("m3")], None),
+        query(vec![group(), label("m3"), ranked()], None),
+        query(Vec::new(), sorted("rank", Direction::Ascending)),
+        query(Vec::new(), sorted("score", Direction::Descending)),
+        query(Vec::new(), sorted("group", Direction::Descending)),
+        query(vec![ranked()], sorted("score", Direction::Ascending)),
+    ]
+}
+
+/// The first 20 visible items of each declared type, one item's fields, and each of
+/// [`timed_queries`] are answered within `bound`.
+fn custom_types_are_quick(site: &Site, bound: Duration) {
+    let index = RedbIndex::new(site.work.join("site").join("index"))
+        .open()
+        .unwrap();
+    let moment = "2026-12-31T00:00:00Z".parse().unwrap();
+    let visitors = Visitors::new(&index, moment);
+    for (slug, hierarchical) in TYPES {
+        let kind = ContentKind::Custom(TypeSlug::new(slug).unwrap());
+        let started = Instant::now();
+        let page = visitors.items(kind, 0, 20).unwrap();
+        let elapsed = started.elapsed();
+        assert_eq!(page.len(), 20, "{slug}");
+        assert!(elapsed < bound, "20 {slug} took {elapsed:?}");
+        // A published item of the type.
+        let at = (0..POSTS)
+            .find(|&at| kind_of(at).map(|(found, _)| found) == Some(slug) && at % 6 >= 2)
+            .unwrap();
+        let folder = if hierarchical {
+            String::new()
+        } else {
+            format!("{}/", at % 100)
+        };
+        let path = ContentPath::new(&format!("{folder}i{at}")).unwrap();
+        let started = Instant::now();
+        let fields = visitors.fields(&ContentId::new(kind, path)).unwrap();
+        let elapsed = started.elapsed();
+        assert_eq!(fields.map(|fields| fields.len()), Some(10), "{slug} {at}");
+        assert!(
+            elapsed < bound,
+            "the fields of {slug} {at} took {elapsed:?}"
+        );
+        for query in timed_queries() {
+            let started = Instant::now();
+            let page = visitors.query(kind, &query, 0, 20).unwrap();
+            let elapsed = started.elapsed();
+            assert!(!page.is_empty() && page.len() <= 20, "{slug} {query:?}");
+            assert!(elapsed < bound, "{slug} {query:?} took {elapsed:?}");
+        }
+    }
+}
+
+#[test]
+fn ten_thousand_items_of_custom_types_are_rebuilt_and_queried_within_the_bounds() {
+    let site = Site::new(ONE);
+    commit_typed(&site, false);
+    assert_status(&site.pull(&[]), 0);
+    // Without fields, rebuilt twice so both timed rebuilds replace an index.
+    rebuilt(&site);
+    let without = rebuilt(&site)["seconds"].as_f64().unwrap();
+    commit_typed(&site, true);
+    assert_status(&site.pull(&[]), 0);
+    let report = rebuilt(&site);
+    assert_eq!(report["posts"].as_u64(), Some(2_500));
+    let with = report["seconds"].as_f64().unwrap();
+    assert!(
+        with <= without * LONGER_WITH_FIELDS,
+        "rebuilding with custom fields took {with} s, against {without} s without"
+    );
+    custom_types_are_quick(&site, Duration::from_millis(10) * SLACK);
 }

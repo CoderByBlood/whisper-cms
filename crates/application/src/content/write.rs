@@ -14,8 +14,25 @@ pub enum FieldValue {
     Boolean(bool),
     /// A date, as written.
     Date(WrittenDate),
-    /// A list of text values.
-    List(Vec<String>),
+    /// A whole or decimal number, as written: a decimal always with a point or an exponent.
+    Number(String),
+    /// A list of values.
+    List(Vec<FieldValue>),
+}
+
+impl FieldValue {
+    /// The value front matter gives for the custom field value `value`.
+    fn of(value: &domain::content::FieldValue) -> Self {
+        use domain::content::FieldValue as Custom;
+        match value {
+            Custom::Integer(number) => Self::Number(number.to_string()),
+            Custom::Decimal(number) => Self::Number(format!("{:?}", number.get())),
+            Custom::Boolean(value) => Self::Boolean(*value),
+            Custom::Date(date) => Self::Date(date.written()),
+            Custom::List(values) => Self::List(values.iter().map(Self::of).collect()),
+            other => Self::Text(other.to_string()),
+        }
+    }
 }
 
 /// The fields of `item` that differ from their defaults, in schema order, then its terms of each
@@ -59,7 +76,10 @@ pub fn fields(item: &ContentItem) -> Vec<(String, FieldValue)> {
         ContentItem::Post(_) => {}
     }
     let terms = details.terms.iter().map(|(taxonomy, references)| {
-        let references = references.iter().map(ToString::to_string).collect();
+        let references = references
+            .iter()
+            .map(|term| text(&term.to_string()))
+            .collect();
         (taxonomy.as_str(), FieldValue::List(references))
     });
     fields.extend(terms);
@@ -69,44 +89,79 @@ pub fn fields(item: &ContentItem) -> Vec<(String, FieldValue)> {
         .collect()
 }
 
-/// The document tree that reading the front matter of `item` gives, one field a line.
+/// The custom fields of `item`, by name, as its `fields` table gives them: only the values it
+/// gives, never a default (specs/013-custom-content-types research R5).
+#[must_use]
+pub fn custom_fields(item: &ContentItem) -> Vec<(String, FieldValue)> {
+    item.details()
+        .fields
+        .iter()
+        .map(|(name, value)| (name.as_str().to_owned(), FieldValue::of(value)))
+        .collect()
+}
+
+/// The document tree that reading the front matter of `item` gives, one field a line, then its
+/// custom fields in a `fields` table.
 #[must_use]
 pub fn document(item: &ContentItem) -> Node {
     let at = |line: usize| Position::new(u32::try_from(line + 1).unwrap_or(u32::MAX), 1);
-    let entries = fields(item)
-        .into_iter()
-        .enumerate()
-        .map(|(line, (name, value))| {
-            let value = match value {
-                FieldValue::Text(text) => Value::String(text),
-                FieldValue::Boolean(value) => Value::Boolean(value),
-                FieldValue::Date(date) => Value::DateTime(date.to_string()),
-                FieldValue::List(texts) => Value::Array(
-                    texts
-                        .into_iter()
-                        .map(|text| Node {
-                            position: at(line),
-                            value: Value::String(text),
-                        })
-                        .collect(),
-                ),
-            };
-            let key = Key {
-                name,
-                position: at(line),
-            };
-            (
-                key,
-                Node {
+    let entries = |fields: Vec<(String, FieldValue)>, first: usize| -> Vec<(Key, Node)> {
+        fields
+            .into_iter()
+            .zip(first..)
+            .map(|((name, value), line)| {
+                let key = Key {
+                    name,
                     position: at(line),
-                    value,
-                },
-            )
-        })
-        .collect();
+                };
+                let node = Node {
+                    position: at(line),
+                    value: node_value(value, at(line)),
+                };
+                (key, node)
+            })
+            .collect()
+    };
+    let fields = fields(item);
+    let line = fields.len();
+    let mut top = entries(fields, 0);
+    let custom = custom_fields(item);
+    if !custom.is_empty() {
+        let key = Key {
+            name: "fields".to_owned(),
+            position: at(line),
+        };
+        let node = Node {
+            position: at(line),
+            value: Value::Table(entries(custom, line + 1)),
+        };
+        top.push((key, node));
+    }
     Node {
         position: Position::new(1, 1),
-        value: Value::Table(entries),
+        value: Value::Table(top),
+    }
+}
+
+/// The value reading `value`, written at `at`, gives.
+fn node_value(value: FieldValue, at: Position) -> Value {
+    match value {
+        FieldValue::Text(text) => Value::String(text),
+        FieldValue::Boolean(value) => Value::Boolean(value),
+        FieldValue::Date(date) => Value::DateTime(date.to_string()),
+        FieldValue::Number(text) => text.parse().map_or_else(
+            |_| Value::Float(text.parse().unwrap_or_default()),
+            Value::Integer,
+        ),
+        FieldValue::List(values) => Value::Array(
+            values
+                .into_iter()
+                .map(|value| Node {
+                    position: at,
+                    value: node_value(value, at),
+                })
+                .collect(),
+        ),
     }
 }
 

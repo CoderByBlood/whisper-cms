@@ -5,8 +5,10 @@ use std::collections::BTreeSet;
 
 use domain::configuration::TimeZoneName;
 use domain::content::{
-    ContentDate, ContentId, ContentItem, ContentPath, ContentStatus, WrittenDate,
+    ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus, WrittenDate,
 };
+
+use crate::content::SiteRules;
 use domain::repository::CommitId;
 use jiff::Timestamp;
 use tracing::Span;
@@ -22,7 +24,7 @@ pub struct ListedItem {
     pub status: ContentStatus,
     /// Its date, as written.
     pub date: Option<WrittenDate>,
-    /// Whether it is a sticky post; never for a page.
+    /// Whether it is a sticky item of a dated kind; never for a hierarchical one.
     pub sticky: bool,
     /// Whether visitors see it at the moment.
     pub visible: bool,
@@ -39,8 +41,21 @@ pub struct ContentListing {
     pub posts: Vec<ListedItem>,
     /// Every page, depth first, each page's children by slug.
     pub pages: Vec<ListedItem>,
+    /// The items of each declared type, by slug, in their kind's order.
+    pub custom: Vec<ListedKind>,
     /// The first instant after the moment at which an item becomes visible.
     pub next_change: Option<Timestamp>,
+}
+
+/// The items of one declared type, as `list_content` lists them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedKind {
+    /// The type's kind.
+    pub kind: ContentKind,
+    /// Whether its items have parents, as pages do, rather than dates.
+    pub hierarchical: bool,
+    /// Its items: newest first when dated, depth first when hierarchical.
+    pub items: Vec<ListedItem>,
 }
 
 /// Why `list_content` could not list the content.
@@ -73,12 +88,12 @@ pub enum ListError {
         /// The site's time zone.
         site: TimeZoneName,
     },
-    /// The index was built with other taxonomy declarations or another default category than
-    /// the site's.
+    /// The index was built with other content types, taxonomy declarations, or another default
+    /// category than the site's.
     #[error(
-        "the content index was built with other taxonomies; run `whisper rebuild-index`, then try again"
+        "the content index was built with another configuration of the site's types or taxonomies; run `whisper rebuild-index`, then try again"
     )]
-    OtherTaxonomies,
+    OtherConfiguration,
 }
 
 impl ListError {
@@ -93,7 +108,7 @@ impl ListError {
             Self::Index(IndexError::Unwritable { .. }) => "io",
             Self::OtherCommit { .. } => "other_commit",
             Self::OtherTimeZone { .. } => "other_time_zone",
-            Self::OtherTaxonomies => "other_taxonomies",
+            Self::OtherConfiguration => "other_configuration",
         }
     }
 }
@@ -104,25 +119,30 @@ fn short(commit: &CommitId) -> &str {
     text.get(..12).unwrap_or(text)
 }
 
-/// Every item of the index of `store` with its status and whether visitors see it at `moment`,
-/// after checking that the index was built from `checked_out` with the time zone `zone`. Runs in
-/// the span `whisper.content.list`, with the commit, the moment, and the numbers of posts and
-/// pages listed.
+/// Every item of the index of `store`, or only those of `kind`, with its status and whether
+/// visitors see it at `moment`, after checking that the index was built from `checked_out` with
+/// the time zone and the content types of `rules`. Runs in the span `whisper.content.list`, with
+/// the commit, the moment, and the numbers of posts, pages, and custom items listed.
 ///
 /// # Errors
 ///
-/// [`ListError::OtherCommit`], [`ListError::OtherTimeZone`], and [`ListError::Index`].
+/// [`ListError::OtherCommit`], [`ListError::OtherTimeZone`], [`ListError::OtherConfiguration`],
+/// and [`ListError::Index`].
 pub fn list_content<S: IndexStore>(
     store: &S,
     checked_out: &CommitId,
-    zone: &TimeZoneName,
+    rules: SiteRules<'_>,
     moment: Timestamp,
+    kind: Option<ContentKind>,
 ) -> Result<ContentListing, ListError> {
     let span = list_span(checked_out, moment);
     let listed = span.in_scope(|| {
         let index = store.open()?;
-        same_build(index.build(), checked_out, zone)?;
-        listing(&index, moment).map_err(ListError::from)
+        same_build(index.build(), checked_out, rules.zone)?;
+        if &index.build().types != rules.types {
+            return Err(ListError::OtherConfiguration);
+        }
+        listing(&index, moment, kind).map_err(ListError::from)
     });
     record(&span, listed.as_ref().ok());
     listed
@@ -157,44 +177,86 @@ fn list_span(commit: &CommitId, moment: Timestamp) -> Span {
         moment = %moment,
         posts = tracing::field::Empty,
         pages = tracing::field::Empty,
+        custom = tracing::field::Empty,
     )
 }
 
-/// Records how many posts and pages `listing` holds in `span`.
+/// Records how many posts, pages, and custom items `listing` holds in `span`.
 fn record(span: &Span, listing: Option<&ContentListing>) {
     if let Some(listing) = listing {
         span.record("posts", listing.posts.len());
         span.record("pages", listing.pages.len());
+        span.record(
+            "custom",
+            listing
+                .custom
+                .iter()
+                .map(|kind| kind.items.len())
+                .sum::<usize>(),
+        );
     }
 }
 
-/// The listing of `index` at `moment`. A failing query can only come from a damaged index, so
-/// the steps are chained rather than returned early.
-fn listing(index: &impl ContentIndex, moment: Timestamp) -> Result<ContentListing, IndexError> {
-    let all = |ids: Vec<ContentId>| {
+/// The listing of `index` at `moment`, of every kind its build declares or only `only`. A
+/// failing query can only come from a damaged index, so the steps are chained rather than
+/// returned early.
+fn listing(
+    index: &impl ContentIndex,
+    moment: Timestamp,
+    only: Option<ContentKind>,
+) -> Result<ContentListing, IndexError> {
+    let mut found = ContentListing {
+        commit: index.build().commit.clone(),
+        moment,
+        posts: Vec::new(),
+        pages: Vec::new(),
+        custom: Vec::new(),
+        next_change: None,
+    };
+    index
+        .build()
+        .types
+        .iter()
+        .filter(|declared| only.is_none_or(|kind| kind == declared.kind()))
+        .try_for_each(|declared| {
+            let kind = declared.kind();
+            let hierarchical = declared.hierarchical();
+            kind_items(index, kind, hierarchical, moment).map(|items| match kind {
+                ContentKind::Post => found.posts = items,
+                ContentKind::Page => found.pages = items,
+                ContentKind::Custom(_) => found.custom.push(ListedKind {
+                    kind,
+                    hierarchical,
+                    items,
+                }),
+            })
+        })
+        .and_then(|()| index.next_change(moment))
+        .map(|next_change| ContentListing {
+            next_change,
+            ..found
+        })
+}
+
+/// The items of `kind` at `moment`: newest first when dated, depth first when `hierarchical`.
+fn kind_items(
+    index: &impl ContentIndex,
+    kind: ContentKind,
+    hierarchical: bool,
+    moment: Timestamp,
+) -> Result<Vec<ListedItem>, IndexError> {
+    let ids = if hierarchical {
+        depth_first(index, kind)
+    } else {
+        index.newest_first(kind, 0, u64::MAX)
+    };
+    ids.and_then(|ids| {
         ids.into_iter()
             .map(|id| index.get(&id))
             .filter_map(Result::transpose)
             .map(|item| item.map(|item| listed(&item, moment)))
-            .collect::<Result<Vec<_>, IndexError>>()
-    };
-    index
-        .posts_newest_first(0, u64::MAX)
-        .and_then(&all)
-        .and_then(|posts| {
-            depth_first(index)
-                .and_then(&all)
-                .map(|pages| (posts, pages))
-        })
-        .and_then(|(posts, pages)| {
-            index.next_change(moment).map(|next_change| ContentListing {
-                commit: index.build().commit.clone(),
-                moment,
-                posts,
-                pages,
-                next_change,
-            })
-        })
+            .collect()
+    })
 }
 
 /// `indexed` as listed at `moment`.
@@ -209,28 +271,29 @@ fn listed(indexed: &IndexedItem, moment: Timestamp) -> ListedItem {
     }
 }
 
-/// Every page of `index`, depth first, each page's children by slug.
-fn depth_first(index: &impl ContentIndex) -> Result<Vec<ContentId>, IndexError> {
+/// Every item of the hierarchical `kind` of `index`, depth first, each item's children by slug.
+fn depth_first(index: &impl ContentIndex, kind: ContentKind) -> Result<Vec<ContentId>, IndexError> {
     let mut pages = Vec::new();
-    below(index, None, &mut BTreeSet::new(), &mut pages).map(|()| pages)
+    below(index, kind, None, &mut BTreeSet::new(), &mut pages).map(|()| pages)
 }
 
-/// Adds the pages under `parent` and their own, depth first, to `pages`; each page is visited
-/// once, so a damaged index whose pages form a loop still gives an answer.
+/// Adds the items of `kind` under `parent` and their own, depth first, to `pages`; each item is
+/// visited once, so a damaged index whose items form a loop still gives an answer.
 fn below(
     index: &impl ContentIndex,
+    kind: ContentKind,
     parent: Option<&ContentPath>,
     seen: &mut BTreeSet<ContentId>,
     pages: &mut Vec<ContentId>,
 ) -> Result<(), IndexError> {
-    index.children(parent).and_then(|children| {
+    index.children(kind, parent).and_then(|children| {
         let new: Vec<ContentId> = children
             .into_iter()
             .filter(|child| seen.insert(child.clone()))
             .collect();
         new.into_iter().try_for_each(|child| {
             pages.push(child.clone());
-            below(index, Some(child.path()), seen, pages)
+            below(index, kind, Some(child.path()), seen, pages)
         })
     })
 }

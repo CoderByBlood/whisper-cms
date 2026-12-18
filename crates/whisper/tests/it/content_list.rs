@@ -108,6 +108,7 @@ fn a_scheduled_post_is_visible_from_its_instant_and_json_says_so() {
     assert_eq!(
         before,
         serde_json::json!({
+            "kind": "posts",
             "path": "2026/launch",
             "status": "scheduled",
             "date": "2026-12-21T09:00:00",
@@ -130,6 +131,7 @@ fn a_scheduled_post_is_visible_from_its_instant_and_json_says_so() {
     assert_eq!(
         pages.first().unwrap(),
         &serde_json::json!({
+            "kind": "pages",
             "path": "about",
             "status": "published",
             "date": null,
@@ -197,6 +199,8 @@ fn an_index_that_does_not_match_the_working_copy_is_refused_with_65() {
                 posts: 0,
                 pages: 0,
                 taxonomies: domain::content::Taxonomies::default(),
+                types: domain::content::ContentTypes::default(),
+                custom: std::collections::BTreeMap::new(),
             })
             .unwrap();
     };
@@ -264,4 +268,124 @@ fn invalid_settings_or_options_are_refused() {
         .output()
         .unwrap();
     assert_status(&output, 2);
+}
+
+const TYPES: &str = "\n[types.recipes]\nname = \"Recipes\"\n\n[types.docs]\nname = \"Docs\"\nhierarchical = true\n\n[taxonomies.cuisines]\nname = \"Cuisines\"\nkinds = [\"recipes\"]\n";
+const SOUP: &[u8] = b"+++\ntitle = \"Soup\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-10\nsticky = true\ncuisines = [\"thai\"]\n+++\n";
+const STEW: &[u8] = b"---\ntitle: Stew\nauthor: ana\ndate: 2026-12-12\ncuisines: [thai]\n---\n";
+const INTRO: &[u8] = b"---\ntitle: Intro\nauthor: ana\nstatus: published\n---\n";
+const START: &[u8] = b"---\ntitle: Start\nauthor: ana\nparent: intro\n---\n";
+
+/// A site in London declaring `recipes`, dated, `docs`, hierarchical, and `cuisines` for
+/// recipes, with a post, recipes, and docs, pulled and indexed.
+fn typed() -> Site {
+    let site = Site::new(ONE);
+    let toml =
+        site_toml(ONE).replace("[site]\n", "[site]\ntime_zone = \"Europe/London\"\n") + TYPES;
+    site.commit(
+        "main",
+        &[
+            ("site.toml", toml.as_bytes()),
+            ("content/posts/2026/hello.md", HELLO),
+            ("content/recipes/soup.md", SOUP),
+            ("content/recipes/stew.md", STEW),
+            ("content/docs/intro.md", INTRO),
+            ("content/docs/intro/start.md", START),
+        ],
+    );
+    assert_status(&site.pull(&[]), 0);
+    assert_status(&site.whisper(&["rebuild-index"], &[], None), 0);
+    site
+}
+
+#[test]
+fn declared_types_follow_pages_by_slug_and_type_lists_one_kind() {
+    let site = typed();
+    let output = list(&site, &["--at", "2026-12-21T08:00:00Z"]);
+    assert_status(&output, 0);
+    let expected = format!(
+        "at 2026-12-21T08:00:00+00:00 [Europe/London], commit {}\n\
+         \n\
+         posts\n\
+         \x20 visible  published  2026-12-17  sticky  2026/hello\n\
+         \n\
+         pages\n\
+         \n\
+         docs\n\
+         \x20 visible  published  -           intro\n\
+         \x20 hidden   draft      -           intro/start\n\
+         \n\
+         recipes\n\
+         \x20 hidden   draft      2026-12-12  -       stew\n\
+         \x20 visible  published  2026-12-10  sticky  soup\n\
+         \n\
+         next change: none\n",
+        short(&site.head("main"))
+    );
+    assert_eq!(text(&output.stdout), expected);
+
+    let output = list(&site, &["--at", "2026-12-21", "--type", "recipes"]);
+    assert_status(&output, 0);
+    let shown = text(&output.stdout);
+    assert!(shown.contains("\nrecipes\n"), "{shown}");
+    for other in ["\nposts\n", "\npages\n", "\ndocs\n"] {
+        assert!(!shown.contains(other), "{other} in {shown}");
+    }
+    let output = list(&site, &["--type", "pages"]);
+    assert_status(&output, 0);
+    assert!(text(&output.stdout).contains("\npages\n\nnext change"));
+
+    let report = json(&list(&site, &["--at", "2026-12-21", "--format", "json"]));
+    assert_eq!(report["posts"][0]["kind"], "posts");
+    assert_eq!(report["custom"]["recipes"][0]["kind"], "recipes");
+    assert_eq!(report["custom"]["recipes"][0]["path"], "stew");
+    assert_eq!(report["custom"]["recipes"][1]["sticky"], true);
+    assert_eq!(report["custom"]["docs"][1]["path"], "intro/start");
+    assert_eq!(report["custom"]["docs"][0].get("sticky"), None);
+}
+
+#[test]
+fn a_type_the_site_does_not_declare_is_a_usage_error() {
+    let site = typed();
+    let message = refused(
+        &list(&site, &["--type", "events", "--format", "json"]),
+        2,
+        "unknown_kind",
+    );
+    assert_eq!(
+        message,
+        "`--type events` names no kind of this site; use `posts`, `pages`, `docs`, `recipes`"
+    );
+    let output = list(&site, &["--type", "Recipes"]);
+    assert_status(&output, 2);
+    assert!(text(&output.stderr).starts_with("error: `--type Recipes`"));
+}
+
+#[test]
+fn an_index_built_with_other_types_is_refused_with_65() {
+    let site = typed();
+    // An index of this commit and time zone, built with no declared types. The handle is
+    // dropped before the command runs, which would otherwise find it in use.
+    {
+        let index = RedbIndex::new(site.work.join("site/index"));
+        let rebuild = index.rebuild().unwrap();
+        rebuild
+            .commit(&IndexBuild {
+                schema_version: INDEX_SCHEMA_VERSION,
+                commit: CommitId::parse(&site.head("main")).unwrap(),
+                zone: TimeZoneName::parse("Europe/London").unwrap(),
+                posts: 0,
+                pages: 0,
+                taxonomies: domain::content::Taxonomies::default(),
+                types: domain::content::ContentTypes::default(),
+                custom: std::collections::BTreeMap::new(),
+            })
+            .unwrap();
+    }
+    let message = refused(
+        &list(&site, &["--format", "json"]),
+        65,
+        "other_configuration",
+    );
+    assert!(message.contains("run `whisper rebuild-index`"), "{message}");
 }

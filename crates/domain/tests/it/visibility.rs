@@ -3,8 +3,8 @@
 
 use domain::configuration::{InvalidValue, TimeZoneName};
 use domain::content::{
-    Assignments, ContentDate, ContentItem, ContentPath, ContentStatus, ContentTitle, Dates,
-    Details, Page, Post, Slug, Sticky, VisibleFrom, WrittenDate,
+    Assignments, ContentDate, ContentItem, ContentKind, ContentPath, ContentStatus, ContentTitle,
+    Dates, Details, Page, Post, Slug, Sticky, VisibleFrom, WrittenDate,
 };
 use domain::policy::IdentityName;
 use jiff::{SignedDuration, Timestamp};
@@ -18,6 +18,7 @@ fn date(text: &str) -> Result<ContentDate, InvalidValue> {
 
 fn details(status: ContentStatus, date: Option<ContentDate>) -> Result<Details, InvalidValue> {
     Ok(Details {
+        fields: domain::content::Fields::default(),
         title: ContentTitle::new("Hello")?,
         slug: Slug::new("hello")?,
         status,
@@ -30,11 +31,23 @@ fn details(status: ContentStatus, date: Option<ContentDate>) -> Result<Details, 
 }
 
 fn post(status: ContentStatus, date: Option<ContentDate>) -> Result<ContentItem, InvalidValue> {
-    Post::new(ContentPath::new("hello")?, details(status, date)?, false).map(ContentItem::Post)
+    Post::new(
+        ContentKind::Post,
+        ContentPath::new("hello")?,
+        details(status, date)?,
+        false,
+    )
+    .map(ContentItem::Post)
 }
 
 fn page(status: ContentStatus, date: Option<ContentDate>) -> Result<ContentItem, InvalidValue> {
-    Page::new(ContentPath::new("hello")?, details(status, date)?, None).map(ContentItem::Page)
+    Page::new(
+        ContentKind::Page,
+        ContentPath::new("hello")?,
+        details(status, date)?,
+        None,
+    )
+    .map(ContentItem::Page)
 }
 
 #[test]

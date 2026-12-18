@@ -1,10 +1,10 @@
 //! The site configuration and its values (data-model.md "Site configuration").
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use super::{InvalidValue, SETTINGS_SCHEMA, SITE_SCHEMA};
-use crate::content::Taxonomies;
+use crate::content::{ContentKind, ContentTypes, Taxonomies};
 
 /// A schema version this release reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -395,6 +395,7 @@ pub struct SiteConfiguration {
     time_zone: TimeZoneName,
     environments: Environments,
     taxonomies: Taxonomies,
+    content_types: ContentTypes,
 }
 
 impl SiteConfiguration {
@@ -415,6 +416,7 @@ impl SiteConfiguration {
             time_zone,
             environments,
             taxonomies: Taxonomies::default(),
+            content_types: ContentTypes::default(),
         }
     }
 
@@ -422,6 +424,37 @@ impl SiteConfiguration {
     #[must_use]
     pub fn with_taxonomies(self, taxonomies: Taxonomies) -> Self {
         Self { taxonomies, ..self }
+    }
+
+    /// The same configuration with `content_types` (specs/013-custom-content-types research R1),
+    /// checked against its taxonomies, which are given first.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::ReservedType`] for a declared type named after a taxonomy, and
+    /// [`InvalidValue::UnknownKind`] when a taxonomy classifies a kind the types do not have.
+    pub fn with_content_types(self, content_types: ContentTypes) -> Result<Self, InvalidValue> {
+        let kinds: BTreeSet<ContentKind> = content_types.kinds().collect();
+        if let Some(named) = content_types.declared().find(|t| {
+            self.taxonomies
+                .iter()
+                .any(|taxonomy| taxonomy.slug().as_str() == t.kind().folder())
+        }) {
+            Err(InvalidValue::ReservedType {
+                slug: named.kind().folder().to_owned(),
+            })
+        } else if self
+            .taxonomies
+            .iter()
+            .any(|taxonomy| !taxonomy.kinds().is_subset(&kinds))
+        {
+            Err(InvalidValue::UnknownKind)
+        } else {
+            Ok(Self {
+                content_types,
+                ..self
+            })
+        }
     }
 
     /// The schema version, always [`SITE_SCHEMA`].
@@ -464,5 +497,11 @@ impl SiteConfiguration {
     #[must_use]
     pub const fn taxonomies(&self) -> &Taxonomies {
         &self.taxonomies
+    }
+
+    /// The site's content types: posts, pages, and those it declares.
+    #[must_use]
+    pub const fn content_types(&self) -> &ContentTypes {
+        &self.content_types
     }
 }

@@ -3,17 +3,19 @@
 //! that an unpublished item exists (FR-007, SC-004).
 
 use domain::content::{
-    ContentId, ContentKind, ContentPath, Slug, Sticky, TaxonomySlug, TermId, TermPath,
+    ContentId, ContentKind, ContentPath, Fields, Slug, Sticky, TaxonomySlug, TermId, TermPath,
 };
 use jiff::Timestamp;
 
-use crate::index::{ContentIndex, IndexError, IndexedItem, IndexedTerm};
+use crate::index::{ContentIndex, FieldQuery, IndexError, IndexedItem, IndexedTerm, QueryError};
 
 mod list;
 mod terms;
+mod types;
 
-pub use list::{ContentListing, ListError, ListedItem, list_content};
-pub use terms::{ListedTaxonomy, ListedTerm, TermListing, list_terms};
+pub use list::{ContentListing, ListError, ListedItem, ListedKind, list_content};
+pub use terms::{Counted, ListedTaxonomy, ListedTerm, TermListing, list_terms};
+pub use types::{ListedType, TypeListing, list_types};
 
 /// The most terms one filter may name (FR-008).
 pub const MAX_FILTER_TERMS: usize = 8;
@@ -72,18 +74,96 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
     ///
     /// [`IndexError::Damaged`].
     pub fn latest_posts(&self, offset: u64, limit: u64) -> Result<Vec<ContentId>, IndexError> {
+        self.items(ContentKind::Post, offset, limit)
+    }
+
+    /// At most `limit` visible items of `kind` from position `offset`, in its main listing: a
+    /// dated kind's sticky items newest first, then the others newest first, as
+    /// [`Self::latest_posts`]; a hierarchical kind's depth first, each item's children by slug
+    /// after it, as pages are. Consecutive windows give every item once; a kind the site does
+    /// not have has none (specs/013-custom-content-types US3).
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    pub fn items(
+        &self,
+        kind: ContentKind,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        let skip = usize::try_from(offset).unwrap_or(usize::MAX);
+        let take = usize::try_from(limit).unwrap_or(usize::MAX);
+        if self.index.build().types.is_hierarchical(kind) == Some(true) {
+            return self
+                .depth_first(kind, None, skip.saturating_add(take), Vec::new())
+                .map(|all| all.into_iter().skip(skip).take(take).collect());
+        }
+        self.latest(kind, offset, limit)
+    }
+
+    /// `found`, then the visible items of `kind` below `parent`, depth first, until there are
+    /// `wanted`: the walk stops there, so the first page of a large tree reads only the items it
+    /// shows and their siblings' identities.
+    fn depth_first(
+        &self,
+        kind: ContentKind,
+        parent: Option<&ContentPath>,
+        wanted: usize,
+        found: Vec<ContentId>,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        self.index.children(kind, parent).and_then(|children| {
+            children.into_iter().try_fold(found, |found, id| {
+                if found.len() >= wanted {
+                    Ok(found)
+                } else {
+                    self.index
+                        .get(&id)
+                        .and_then(|item| self.below(kind, id, item, wanted, found))
+                }
+            })
+        })
+    }
+
+    /// `found`, then `id` and the visible items below it, depth first, until there are `wanted`,
+    /// if `item`, the item of `id`, is visible; `found` otherwise, since a hidden item hides
+    /// every item below it.
+    fn below(
+        &self,
+        kind: ContentKind,
+        id: ContentId,
+        item: Option<IndexedItem>,
+        wanted: usize,
+        mut found: Vec<ContentId>,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        if self.visible(item).is_none() {
+            return Ok(found);
+        }
+        let path = id.path().clone();
+        found.push(id);
+        self.depth_first(kind, Some(&path), wanted, found)
+    }
+
+    /// [`Self::items`] of the dated `kind`: sticky first.
+    fn latest(
+        &self,
+        kind: ContentKind,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
         let skip = usize::try_from(offset).unwrap_or(usize::MAX);
         let take = usize::try_from(limit).unwrap_or(usize::MAX);
         // Only a damaged index fails, so the two queries are chained rather than returned early.
         self.index
-            .visible_posts(self.moment, Sticky::Only, 0, u64::MAX)
+            .visible(self.moment, kind, Sticky::Only, 0, u64::MAX)
             .and_then(|sticky| {
                 let count = u64::try_from(sticky.len()).unwrap_or(u64::MAX);
                 let mut posts: Vec<ContentId> = sticky.into_iter().skip(skip).take(take).collect();
                 let taken = u64::try_from(posts.len()).unwrap_or(u64::MAX);
                 self.index
-                    .visible_posts(
+                    .visible(
                         self.moment,
+                        kind,
                         Sticky::Not,
                         offset.saturating_sub(count),
                         limit - taken,
@@ -102,7 +182,7 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
     /// [`IndexError::Damaged`].
     pub fn posts(&self, offset: u64, limit: u64) -> Result<Vec<ContentId>, IndexError> {
         self.index
-            .visible_posts(self.moment, Sticky::Any, offset, limit)
+            .visible(self.moment, ContentKind::Post, Sticky::Any, offset, limit)
     }
 
     /// The visible post with `slug`; a hidden post is answered as a missing one.
@@ -111,9 +191,71 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
     ///
     /// [`IndexError::Damaged`].
     pub fn post_by_slug(&self, slug: &Slug) -> Result<Option<IndexedItem>, IndexError> {
+        self.item_by_slug(ContentKind::Post, None, slug)
+    }
+
+    /// The visible item of `kind` with `slug`, under `parent` for a hierarchical kind (`None`:
+    /// a top item; a dated kind's items have none); a hidden item is answered as a missing one.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    pub fn item_by_slug(
+        &self,
+        kind: ContentKind,
+        parent: Option<&ContentPath>,
+        slug: &Slug,
+    ) -> Result<Option<IndexedItem>, IndexError> {
         self.index
-            .post_by_slug(slug)
+            .by_slug(kind, parent, slug)
             .map(|found| self.visible(found))
+    }
+
+    /// The custom fields of the visible item `id`, each field it does not give with its
+    /// default; `None` for a hidden item, as for a missing one.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    pub fn fields(&self, id: &ContentId) -> Result<Option<Fields>, IndexError> {
+        self.index.get(id).map(|found| {
+            self.visible(found).map(|item| {
+                let given = item.item.details().fields.clone();
+                self.index
+                    .build()
+                    .types
+                    .iter()
+                    .filter(|declared| declared.kind() == id.kind())
+                    .fold(given, |fields, declared| declared.complete(&fields))
+            })
+        })
+    }
+
+    /// At most `limit` visible items of `kind` meeting `query`, from position `offset`, as
+    /// [`ContentIndex::query`] orders them; a query its kind's declarations refuse is never asked
+    /// (specs/013-custom-content-types research R10).
+    ///
+    /// # Errors
+    ///
+    /// The [`QueryError`] that names the field of a refused query; [`QueryError::UnknownKind`]
+    /// for a kind the site does not have; [`QueryError::Index`] when the index cannot answer.
+    pub fn query(
+        &self,
+        kind: ContentKind,
+        query: &FieldQuery,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, QueryError> {
+        let declared =
+            self.index
+                .build()
+                .types
+                .get(kind)
+                .ok_or_else(|| QueryError::UnknownKind {
+                    kind: kind.folder().to_owned(),
+                })?;
+        query.check(declared)?;
+        Ok(self.index.query(self.moment, kind, query, offset, limit)?)
     }
 
     /// The visible page with `slug` under `parent` (`None`: a top page); a hidden page is
@@ -127,9 +269,7 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
         parent: Option<&ContentPath>,
         slug: &Slug,
     ) -> Result<Option<IndexedItem>, IndexError> {
-        self.index
-            .page_by_slug(parent, slug)
-            .map(|found| self.visible(found))
+        self.item_by_slug(ContentKind::Page, parent, slug)
     }
 
     /// The visible pages under `parent` (`None`: the top pages), by slug.
@@ -138,7 +278,16 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
     ///
     /// [`IndexError::Damaged`].
     pub fn children(&self, parent: Option<&ContentPath>) -> Result<Vec<ContentId>, IndexError> {
-        self.index.children(parent).and_then(|children| {
+        self.visible_children(ContentKind::Page, parent)
+    }
+
+    /// The visible items of the hierarchical `kind` under `parent`, by slug.
+    fn visible_children(
+        &self,
+        kind: ContentKind,
+        parent: Option<&ContentPath>,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        self.index.children(kind, parent).and_then(|children| {
             children
                 .into_iter()
                 .map(|id| {
@@ -232,7 +381,7 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
             });
         }
         self.index
-            .filtered_posts(self.moment, terms, offset, limit)
+            .filtered(self.moment, ContentKind::Post, terms, offset, limit)
             .map_err(FilterError::from)
     }
 
@@ -256,11 +405,19 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
                 .term_items(self.moment, &id, kind, 0, u64::MAX)
                 .map(|items| u64::try_from(items.len()).unwrap_or(u64::MAX))
         };
+        let custom = term
+            .custom
+            .keys()
+            .map(|slug| count(ContentKind::Custom(*slug)).map(|count| (*slug, count)))
+            .collect::<Result<_, _>>();
         count(ContentKind::Post).and_then(|posts| {
-            count(ContentKind::Page).map(|pages| IndexedTerm {
-                posts,
-                pages,
-                ..term
+            count(ContentKind::Page).and_then(|pages| {
+                custom.map(|custom| IndexedTerm {
+                    posts,
+                    pages,
+                    custom,
+                    ..term
+                })
             })
         })
     }

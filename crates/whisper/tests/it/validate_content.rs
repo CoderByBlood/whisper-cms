@@ -93,7 +93,7 @@ fn a_valid_site_counts_its_posts_and_pages() {
     let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(
         report["content"],
-        serde_json::json!({ "posts": 2, "pages": 1 })
+        serde_json::json!({ "posts": 2, "pages": 1, "custom": {} })
     );
     assert_eq!(snapshot(&repository), before);
 }
@@ -413,4 +413,222 @@ fn categories_tags_and_term_files_are_checked() {
         .map(|problem| problem["code"].as_str().unwrap())
         .collect();
     assert_eq!(codes, ["unknown-term", "ambiguous-term"]);
+}
+
+const TYPES: &str =
+    "\n[types.recipes]\nname = \"Recipes\"\n\n[types.docs]\nname = \"Docs\"\nhierarchical = true\n";
+
+/// Adds `extra` to the end of the site's `site.toml`.
+#[expect(clippy::unwrap_used, reason = "test helper: a failure fails the test")]
+fn declare(repository: &Path, extra: &str) {
+    let file = repository.join("site.toml");
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(&file, text + extra).unwrap();
+}
+
+#[test]
+fn items_of_declared_types_are_checked_and_counted_by_kind() {
+    let (sandbox, repository) = initialized().unwrap();
+    declare(&repository, TYPES);
+    write(&repository, "posts/hello.md", TOML_POST);
+    write(&repository, "recipes/2026/soup.md", TOML_POST);
+    write(&repository, "recipes/stew.md", YAML_POST);
+    write(&repository, "docs/intro.md", ABOUT);
+    let (status, stdout, stderr) = run(&sandbox, &["validate"]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert!(
+        stdout.contains("\nchecked 1 post, 0 pages, 1 docs, and 2 recipes\n"),
+        "{stdout}"
+    );
+    let (_, stdout, _) = run(&sandbox, &["validate", "--format", "json"]);
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(
+        report["content"],
+        serde_json::json!({ "posts": 1, "pages": 0, "custom": { "docs": 1, "recipes": 2 } })
+    );
+}
+
+#[test]
+fn custom_type_problems_are_reported_where_they_are_in_both_formats() {
+    let (sandbox, repository) = initialized().unwrap();
+    declare(&repository, TYPES);
+    let events = write(&repository, "events/launch.md", ABOUT);
+    let near = write(&repository, "recipe/soup.md", ABOUT);
+    let sticky = write(
+        &repository,
+        "docs/intro.md",
+        "+++\ntitle = \"Intro\"\nauthor = \"ana\"\nsticky = true\n+++\n",
+    );
+    let (status, stdout, stderr) = run(&sandbox, &["validate"]);
+    assert_eq!(status, Some(78), "{stdout}");
+    for expected in [
+        "error[unexpected-file]: ".to_owned(),
+        format!("  --> {}\n", events.display()),
+        format!("  --> {}\n", near.display()),
+        "did you mean `recipes`?".to_owned(),
+        "[types.events]".to_owned(),
+        format!(
+            "error[field-of-other-kind]: `sticky` is a field of dated items, and `docs` is not dated\n  --> {}:4:1\n",
+            sticky.display()
+        ),
+        "`hierarchical` of `[types.docs]`".to_owned(),
+        "error: content is invalid (3 problems in 3 files)\n".to_owned(),
+    ] {
+        assert!(stderr.contains(&expected), "{expected}\nin\n{stderr}");
+    }
+    let (_, stdout, _) = run(&sandbox, &["validate", "--format", "json"]);
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let codes: Vec<&str> = report["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|file| file["problems"].as_array().unwrap())
+        .map(|problem| problem["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        codes,
+        ["field-of-other-kind", "unexpected-file", "unexpected-file"]
+    );
+}
+
+#[test]
+fn a_reserved_or_invalid_type_is_a_configuration_problem() {
+    let (sandbox, repository) = initialized().unwrap();
+    declare(
+        &repository,
+        "\n[types.taxonomies]\nname = \"Terms\"\n\n[types.Recipes]\nname = \"Recipes\"\n",
+    );
+    let (status, _, stderr) = run(&sandbox, &["validate"]);
+    assert_eq!(status, Some(78));
+    assert!(stderr.contains("error[reserved-name]: "), "{stderr}");
+    assert!(stderr.contains("types.taxonomies"), "{stderr}");
+    assert!(stderr.contains("error[invalid-value]: "), "{stderr}");
+    assert!(stderr.contains("use `recipes`"), "{stderr}");
+    let (_, stdout, _) = run(&sandbox, &["validate", "--format", "json"]);
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let settings: Vec<&str> = report["files"][0]["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|problem| problem["setting"].as_str().unwrap())
+        .collect();
+    // In the order of the file's lines.
+    assert_eq!(settings, ["types.taxonomies", "types.Recipes"]);
+}
+
+/// `servings`, an integer of 1 to 50, and `cuisine`, a choice, both required, for recipes.
+const FIELDS: &str = "\n[fields.recipes.servings]\ntype = \"integer\"\nrequired = true\nmin = 1\nmax = 50\n\n\
+    [fields.recipes.cuisine]\ntype = \"choice\"\nvalues = [\"thai\", \"french\"]\nrequired = true\n";
+
+/// A recipe in `format` (`toml` or `yaml`) giving `fields` under `fields`, and `top` at the top
+/// of its front matter.
+fn recipe(format: &str, fields: &[(&str, &str)], top: &[(&str, &str)]) -> String {
+    let (delimiter, separator, table) = if format == "toml" {
+        ("+++", " = ", "[fields]\n")
+    } else {
+        ("---", ": ", "fields:\n")
+    };
+    let line =
+        |indent: &str, (name, value): &(&str, &str)| format!("{indent}{name}{separator}{value}\n");
+    let mut text = format!("{delimiter}\ntitle{separator}\"Soup\"\nauthor{separator}\"ana\"\n");
+    text.extend(top.iter().map(|field| line("", field)));
+    if !fields.is_empty() {
+        text.push_str(table);
+        let indent = if format == "toml" { "" } else { "  " };
+        text.extend(fields.iter().map(|field| line(indent, field)));
+    }
+    text + delimiter + "\n"
+}
+
+/// A recipe's name, the fields it gives under `fields` and at the top, and the problem it has.
+type Case = (
+    &'static str,
+    Vec<(&'static str, &'static str)>,
+    Vec<(&'static str, &'static str)>,
+    &'static str,
+);
+
+#[test]
+fn custom_field_problems_are_reported_alike_in_both_formats() {
+    let (sandbox, repository) = initialized().unwrap();
+    declare(&repository, &format!("{TYPES}{FIELDS}"));
+    let valid = [("servings", "4"), ("cuisine", "\"thai\"")];
+    for format in ["toml", "yaml"] {
+        write(
+            &repository,
+            &format!("recipes/{format}/soup-{format}.md"),
+            &recipe(format, &valid, &[]),
+        );
+    }
+    let (status, _, stderr) = run(&sandbox, &["validate"]);
+    assert_eq!(status, Some(0), "{stderr}");
+    let cases: [Case; 4] = [
+        (
+            "zero",
+            vec![("servings", "0"), ("cuisine", "\"thai\"")],
+            vec![],
+            "invalid-value",
+        ),
+        (
+            "four",
+            vec![("servings", "\"four\""), ("cuisine", "\"thai\"")],
+            vec![],
+            "wrong-type",
+        ),
+        (
+            "top",
+            vec![("cuisine", "\"thai\"")],
+            vec![("servings", "4")],
+            "unknown-setting",
+        ),
+        ("bare", vec![("servings", "4")], vec![], "missing-setting"),
+    ];
+    for format in ["toml", "yaml"] {
+        for (name, fields, top, _) in &cases {
+            write(
+                &repository,
+                &format!("recipes/{format}/{name}-{format}.md"),
+                &recipe(format, fields, top),
+            );
+        }
+    }
+    let (status, _, stderr) = run(&sandbox, &["validate"]);
+    assert_eq!(status, Some(78));
+    assert!(
+        stderr.contains("custom fields go under `fields`: move `servings` there"),
+        "{stderr}"
+    );
+    let (_, stdout, _) = run(&sandbox, &["validate", "--format", "json"]);
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let problems: BTreeMap<String, Vec<String>> = report["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| {
+            let path = PathBuf::from(file["path"].as_str().unwrap());
+            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            let codes = file["problems"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|problem| problem["code"].as_str().unwrap().to_owned())
+                .collect();
+            (name, codes)
+        })
+        .collect();
+    let expected: BTreeMap<String, Vec<String>> = ["toml", "yaml"]
+        .iter()
+        .flat_map(|format| {
+            cases.iter().map(move |(name, _, top, code)| {
+                // A misplaced field is also missing from `fields`.
+                let codes = if top.is_empty() {
+                    vec![(*code).to_owned()]
+                } else {
+                    vec![(*code).to_owned(), "missing-setting".to_owned()]
+                };
+                (format!("{name}-{format}"), codes)
+            })
+        })
+        .collect();
+    assert_eq!(problems, expected);
 }

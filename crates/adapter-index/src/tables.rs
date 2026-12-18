@@ -3,9 +3,10 @@
 
 use std::fmt::Display;
 
-use application::index::{IndexError, IndexedItem};
+use application::index::{IndexError, IndexedItem, sort_bytes};
 use domain::content::{
-    ContentId, ContentItem, ContentKind, ContentPath, Slug, TaxonomySlug, TermId, VisibleFrom,
+    ContentId, ContentItem, ContentKind, ContentPath, FieldValue, Slug, TaxonomySlug, TermId,
+    VisibleFrom,
 };
 use jiff::Timestamp;
 use redb::TableDefinition;
@@ -14,18 +15,18 @@ use redb::TableDefinition;
 pub const BUILD: TableDefinition<&str, &[u8]> = TableDefinition::new("build");
 /// Every item and its body (`application::index::encode_item`), by [`item_key`].
 pub const ITEMS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("items");
-/// Each post's path, by its slug.
-pub const POST_SLUGS: TableDefinition<&str, &str> = TableDefinition::new("post_slugs");
-/// Each page's path, by [`page_slug_key`].
-pub const PAGE_SLUGS: TableDefinition<&str, &str> = TableDefinition::new("page_slugs");
-/// Each post's path, by [`date_key`]: newest first, undated last.
-pub const POSTS_BY_DATE: TableDefinition<&[u8], &str> = TableDefinition::new("posts_by_date");
-/// Each sticky post visible from an instant, by [`visible_key`] (specs/011-publishing-states
-/// research R4); drafts and private posts are never in it.
-pub const STICKY_POSTS: TableDefinition<&[u8], &str> = TableDefinition::new("sticky_posts");
-/// Each other post visible from an instant, by [`visible_key`].
-pub const PLAIN_POSTS: TableDefinition<&[u8], &str> = TableDefinition::new("plain_posts");
-/// Every item visible from an instant, post or page, by [`schedule_key`].
+/// Each item's path, by [`slug_key`]: a dated kind's items as if at the top of their kind.
+pub const SLUGS: TableDefinition<&str, &str> = TableDefinition::new("slugs");
+/// Each dated item's path, by [`date_key`]: its kind's newest first, undated last.
+pub const BY_DATE: TableDefinition<&[u8], &str> = TableDefinition::new("by_date");
+/// Each sticky dated item visible at some moment, by [`order_key`] (specs/011-publishing-states
+/// research R4), with [`order_value`]; drafts and private items are never in it.
+pub const STICKY: TableDefinition<&[u8], &[u8]> = TableDefinition::new("sticky");
+/// Every other item visible at some moment, by [`order_key`], with [`order_value`]: a dated
+/// kind's newest first, a hierarchical kind's by path (specs/013-custom-content-types research
+/// R8).
+pub const KIND_ORDER: TableDefinition<&[u8], &[u8]> = TableDefinition::new("kind_order");
+/// Every item visible from an instant, of any kind, by [`schedule_key`].
 pub const SCHEDULE: TableDefinition<&[u8], ()> = TableDefinition::new("schedule");
 
 /// Every term (`application::index::encode_term`), by [`term_key`]: a taxonomy's terms in path
@@ -37,6 +38,15 @@ pub const TERM_NUMBERS: TableDefinition<&str, u32> = TableDefinition::new("term_
 /// [`archive_key`], with [`archive_value`].
 pub const ARCHIVE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("archive");
 
+/// The rows of every item visible at some moment for queries by field
+/// (specs/013-custom-content-types research R8): for each of its kind's queryable fields, one
+/// row by [`field_key`] for each value it has (each value of a list once), or one without a
+/// value; and one row by [`all_key`] in its kind's order. Every row's value is [`field_row`].
+pub const FIELD_VALUES: TableDefinition<&[u8], &[u8]> = TableDefinition::new("field_values");
+
+/// The number of the rows of every item in [`FIELD_VALUES`], above every field's, 0–7.
+const ALL: u8 = 0xFF;
+
 /// The one key of [`BUILD`].
 pub const BUILD_KEY: &str = "build";
 
@@ -47,31 +57,52 @@ pub fn damaged(error: impl Display) -> IndexError {
     }
 }
 
-/// The key of an item: its kind's byte, then its path.
+/// The first bytes of every key of `kind`'s items: its folder name, then a NUL, which no folder
+/// name, path, or slug holds, so no kind's keys start as another's do.
+fn kind_prefix(kind: ContentKind) -> Vec<u8> {
+    let mut key = kind.folder().as_bytes().to_vec();
+    key.push(0);
+    key
+}
+
+/// The first key of `kind`'s items in a table keyed by [`kind_prefix`], and the first key after
+/// them.
+pub fn kind_range(kind: ContentKind) -> (Vec<u8>, Vec<u8>) {
+    let start = kind_prefix(kind);
+    let mut end = kind.folder().as_bytes().to_vec();
+    end.push(1);
+    (start, end)
+}
+
+/// The key of an item: its kind's prefix, then its path.
 pub fn item_key(id: &ContentId) -> Vec<u8> {
-    let kind = match id.kind() {
-        ContentKind::Post => 0,
-        ContentKind::Page => 1,
-    };
-    let mut key = vec![kind];
+    let mut key = kind_prefix(id.kind());
     key.extend_from_slice(id.path().as_str().as_bytes());
     key
 }
 
-/// The first key of `parent`'s children (`None`: the top): the parent's path, then a NUL, which
-/// no path holds, so no grandchild's key starts the same way.
-pub fn children_start(parent: Option<&ContentPath>) -> String {
-    format!("{}\0", parent.map_or("", ContentPath::as_str))
+/// The first key of the children of `parent` (`None`: the top) among `kind`'s items: the kind,
+/// the parent's path, then a NUL, so no grandchild's key starts the same way.
+pub fn children_start(kind: ContentKind, parent: Option<&ContentPath>) -> String {
+    format!(
+        "{}\0{}\0",
+        kind.folder(),
+        parent.map_or("", ContentPath::as_str)
+    )
 }
 
-/// The first key after `parent`'s children.
-pub fn children_end(parent: Option<&ContentPath>) -> String {
-    format!("{}\u{1}", parent.map_or("", ContentPath::as_str))
+/// The first key after the children of `parent` among `kind`'s items.
+pub fn children_end(kind: ContentKind, parent: Option<&ContentPath>) -> String {
+    format!(
+        "{}\0{}\u{1}",
+        kind.folder(),
+        parent.map_or("", ContentPath::as_str)
+    )
 }
 
-/// The key of the page with `slug` under `parent`.
-pub fn page_slug_key(parent: Option<&ContentPath>, slug: &Slug) -> String {
-    children_start(parent) + slug.as_str()
+/// The key of `kind`'s item with `slug` under `parent`.
+pub fn slug_key(kind: ContentKind, parent: Option<&ContentPath>, slug: &Slug) -> String {
+    children_start(kind, parent) + slug.as_str()
 }
 
 /// `instant` as a number whose order is time order: its nanoseconds from the Unix epoch, with the
@@ -85,33 +116,151 @@ fn descending(instant: Timestamp) -> [u8; 16] {
     (!ascending(instant)).to_be_bytes()
 }
 
-/// The key of a post in [`POSTS_BY_DATE`]: dated posts first, by their instant inverted so the
-/// newest comes first, then undated ones; then the path.
+/// The key of a dated item in [`BY_DATE`]: its kind's prefix; dated items first, by their
+/// instant inverted so the newest comes first, then undated ones; then the path.
 pub fn date_key(item: &ContentItem) -> Vec<u8> {
-    let mut key = item.details().dates.date().map_or_else(
-        || vec![1],
-        |date| {
-            let mut key = vec![0];
+    let mut key = kind_prefix(item.kind());
+    match item.details().dates.date() {
+        Some(date) => {
+            key.push(0);
             key.extend_from_slice(&descending(date.instant()));
-            key
-        },
-    );
+        }
+        None => key.push(1),
+    }
     key.extend_from_slice(item.path().as_str().as_bytes());
     key
 }
 
-/// The key of a post visible from `instant` in [`STICKY_POSTS`] or [`PLAIN_POSTS`]: the instant,
-/// newest first, then the path.
-pub fn visible_key(instant: Timestamp, path: &ContentPath) -> Vec<u8> {
-    let mut key = descending(instant).to_vec();
-    key.extend_from_slice(path.as_str().as_bytes());
+/// The instant from which an item visible at some moment is: `Always` as the first instant.
+fn visible_instant(visible: VisibleFrom) -> Timestamp {
+    visible.instant().unwrap_or(Timestamp::MIN)
+}
+
+/// The order of `indexed` among its kind's visible items: for a dated kind the instant it becomes
+/// visible, newest first, then its path; for a hierarchical kind its path.
+fn order(indexed: &IndexedItem) -> Vec<u8> {
+    let mut key = match indexed.item {
+        ContentItem::Post(_) => descending(visible_instant(indexed.visible_from)).to_vec(),
+        ContentItem::Page(_) => Vec::new(),
+    };
+    key.extend_from_slice(indexed.item.path().as_str().as_bytes());
     key
 }
 
-/// The first key of the posts visible at `moment`: those visible from `moment` or earlier come
-/// at and after it.
-pub fn visible_at(moment: Timestamp) -> [u8; 16] {
-    descending(moment)
+/// The key of `indexed` in [`STICKY`] or [`KIND_ORDER`]: its kind's prefix, then its order.
+pub fn order_key(indexed: &IndexedItem) -> Vec<u8> {
+    let mut key = kind_prefix(indexed.item.kind());
+    key.extend_from_slice(&order(indexed));
+    key
+}
+
+/// The value of `indexed` in [`STICKY`] and [`KIND_ORDER`]: the instant it becomes visible,
+/// oldest first.
+pub fn order_value(indexed: &IndexedItem) -> Vec<u8> {
+    ascending(visible_instant(indexed.visible_from))
+        .to_be_bytes()
+        .to_vec()
+}
+
+/// The first key of `kind`'s items in [`STICKY`] or [`KIND_ORDER`] that may be visible at
+/// `moment`: for a dated kind those visible from `moment` or earlier come at and after it.
+pub fn order_start(kind: ContentKind, dated: bool, moment: Timestamp) -> Vec<u8> {
+    let mut key = kind_prefix(kind);
+    if dated {
+        key.extend_from_slice(&descending(moment));
+    }
+    key
+}
+
+/// The bytes of a [`STICKY`] or [`KIND_ORDER`] key of `kind` before the item's path.
+pub fn order_path_start(kind: ContentKind, dated: bool) -> usize {
+    kind.folder().len() + 1 + if dated { 16 } else { 0 }
+}
+
+/// The key of `indexed` among the rows of its kind's queryable field numbered `number` in
+/// [`FIELD_VALUES`]: its kind's prefix, the number, then 0 and the sort bytes of `value`, or 1
+/// when it has no value, so that the items without one come last; then its order, so that the
+/// items with one value come in their kind's order.
+pub fn field_key(number: u8, value: Option<&FieldValue>, indexed: &IndexedItem) -> Vec<u8> {
+    let mut key = kind_prefix(indexed.item.kind());
+    key.push(number);
+    match value {
+        Some(value) => {
+            key.push(0);
+            key.extend_from_slice(&sort_bytes(value));
+        }
+        None => key.push(1),
+    }
+    key.extend_from_slice(&order(indexed));
+    key
+}
+
+/// The key of `indexed` among every item of its kind in [`FIELD_VALUES`]: its kind's prefix,
+/// [`ALL`], then its order.
+pub fn all_key(indexed: &IndexedItem) -> Vec<u8> {
+    let mut key = kind_prefix(indexed.item.kind());
+    key.push(ALL);
+    key.extend_from_slice(&order(indexed));
+    key
+}
+
+/// The first key of the rows of `kind`'s field numbered `number` with a value (`valued`) or
+/// without, and the first key after them.
+pub fn field_range(kind: ContentKind, number: u8, valued: bool) -> (Vec<u8>, Vec<u8>) {
+    let marker = u8::from(!valued);
+    let mut start = kind_prefix(kind);
+    start.push(number);
+    let mut end = start.clone();
+    start.push(marker);
+    end.push(marker + 1);
+    (start, end)
+}
+
+/// The first key of the rows of `kind`'s field numbered `number` with `value`, and the first
+/// key after them. Every key of them is the first followed by an item's order, whose first byte
+/// is never 0xFF: a path starts with a byte of UTF-8, and an instant there is newest first with
+/// 0x7F or 0x80.
+pub fn value_range(kind: ContentKind, number: u8, value: &FieldValue) -> (Vec<u8>, Vec<u8>) {
+    let mut start = kind_prefix(kind);
+    start.extend_from_slice(&[number, 0]);
+    start.extend_from_slice(&sort_bytes(value));
+    let mut end = start.clone();
+    end.push(0xFF);
+    (start, end)
+}
+
+/// The first key of the rows of every item of `kind` in [`FIELD_VALUES`], and the first key
+/// after them.
+pub fn all_range(kind: ContentKind) -> (Vec<u8>, Vec<u8>) {
+    let mut start = kind_prefix(kind);
+    start.push(ALL);
+    (start, kind_range(kind).1)
+}
+
+/// The value of every row of `indexed` in [`FIELD_VALUES`]: the instant it becomes visible,
+/// oldest first; the length of `fields`, its queryable fields with their defaults as
+/// `application::index::encode_fields` wrote them; `fields`; then its path.
+pub fn field_row(indexed: &IndexedItem, fields: &[u8]) -> Vec<u8> {
+    let mut value = ascending(visible_instant(indexed.visible_from))
+        .to_be_bytes()
+        .to_vec();
+    // An item's fields are far shorter than 4 GiB: its file is at most 16 MiB (feature 09).
+    let length = u32::try_from(fields.len()).unwrap_or(u32::MAX);
+    value.extend_from_slice(&length.to_be_bytes());
+    value.extend_from_slice(fields);
+    value.extend_from_slice(indexed.item.path().as_str().as_bytes());
+    value
+}
+
+/// Whether a [`FIELD_VALUES`] value's item is visible at `moment`, its fields, and its path.
+pub fn field_row_parts(value: &[u8], moment: Timestamp) -> (bool, &[u8], &[u8]) {
+    let (instant, rest) = value.split_at(value.len().min(16));
+    let from = instant.try_into().map_or(u128::MAX, u128::from_be_bytes);
+    let (length, rest) = rest.split_at(rest.len().min(4));
+    let length = length.try_into().map_or(0, u32::from_be_bytes);
+    let length = usize::try_from(length).unwrap_or(usize::MAX);
+    let (fields, path) = rest.split_at(rest.len().min(length));
+    (from <= ascending(moment), fields, path)
 }
 
 /// The key of an item visible from `instant` in [`SCHEDULE`]: the instant, oldest first, then
@@ -123,10 +272,10 @@ pub fn schedule_key(instant: Timestamp, id: &ContentId) -> Vec<u8> {
 }
 
 /// The first key of the items visible from after `after`: after every key of `after` itself,
-/// whose item keys start with a kind byte of 0 or 1.
+/// whose item keys start with a folder name, which holds no byte above 0x7F.
 pub fn schedule_after(after: Timestamp) -> Vec<u8> {
     let mut key = ascending(after).to_be_bytes().to_vec();
-    key.push(2);
+    key.push(0xFF);
     key
 }
 
@@ -149,53 +298,31 @@ pub fn taxonomy_range(taxonomy: &TaxonomySlug) -> (String, String) {
     (format!("{taxonomy}\0"), format!("{taxonomy}\u{1}"))
 }
 
-/// The byte of `kind` in [`ARCHIVE`] keys.
-const fn kind_byte(kind: ContentKind) -> u8 {
-    match kind {
-        ContentKind::Post => 0,
-        ContentKind::Page => 1,
-    }
+/// The first key of the items of `kind` under the term numbered `number` that may be visible at
+/// `moment`, and the first key after every item of `kind` under it.
+pub fn archive_range(
+    number: u32,
+    kind: ContentKind,
+    dated: bool,
+    moment: Timestamp,
+) -> (Vec<u8>, Vec<u8>) {
+    let mut start = number.to_be_bytes().to_vec();
+    start.extend_from_slice(&order_start(kind, dated, moment));
+    let mut end = number.to_be_bytes().to_vec();
+    end.extend_from_slice(&kind_range(kind).1);
+    (start, end)
 }
 
-/// The first key of the items of `kind` under the term numbered `number` visible at `moment`,
-/// and the first key after every item of `kind` under it.
-pub fn archive_range(number: u32, kind: ContentKind, moment: Timestamp) -> (Vec<u8>, Vec<u8>) {
-    let prefix = |kind: u8| {
-        let mut key = number.to_be_bytes().to_vec();
-        key.push(kind);
-        key
-    };
-    let mut start = prefix(kind_byte(kind));
-    if kind == ContentKind::Post {
-        start.extend_from_slice(&visible_at(moment));
-    }
-    (start, prefix(kind_byte(kind) + 1))
+/// The bytes of an [`ARCHIVE`] key of `kind` before an item's path.
+pub fn archive_path_start(kind: ContentKind, dated: bool) -> usize {
+    4 + order_path_start(kind, dated)
 }
 
-/// The bytes of an [`ARCHIVE`] key before an item's path.
-pub const fn archive_path_start(kind: ContentKind) -> usize {
-    match kind {
-        ContentKind::Post => 5 + 16,
-        ContentKind::Page => 5,
-    }
-}
-
-/// The instant from which an item visible at some moment is: `Always` as the first instant.
-fn visible_instant(visible: VisibleFrom) -> Timestamp {
-    visible.instant().unwrap_or(Timestamp::MIN)
-}
-
-/// The key of `indexed` under the term numbered `number` in [`ARCHIVE`]: the number, the kind's
-/// byte, for a post the instant it becomes visible, newest first, then the path. Pages come by
-/// path (spec Assumptions).
+/// The key of `indexed` under the term numbered `number` in [`ARCHIVE`]: the number, then its
+/// [`order_key`]. Hierarchical items come by path (spec Assumptions).
 pub fn archive_key(number: u32, indexed: &IndexedItem) -> Vec<u8> {
-    let kind = indexed.item.kind();
     let mut key = number.to_be_bytes().to_vec();
-    key.push(kind_byte(kind));
-    if kind == ContentKind::Post {
-        key.extend_from_slice(&descending(visible_instant(indexed.visible_from)));
-    }
-    key.extend_from_slice(indexed.item.path().as_str().as_bytes());
+    key.extend_from_slice(&order_key(indexed));
     key
 }
 

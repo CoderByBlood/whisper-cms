@@ -11,8 +11,8 @@ use application::content::{
 };
 use domain::configuration::TimeZoneName;
 use domain::content::{
-    Assignments, ContentItem, ContentPath, ContentStatus, ContentTitle, Dates, Details, Page, Post,
-    Slug,
+    Assignments, ContentItem, ContentKind, ContentPath, ContentStatus, ContentTitle, Dates,
+    Details, Page, Post, Slug,
 };
 use domain::policy::{IdentityName, PolicySet};
 use support::{abs, policy_set};
@@ -29,6 +29,7 @@ fn content(path: &str) -> PathBuf {
 #[expect(clippy::unwrap_used, reason = "test helper: a failure fails the test")]
 fn details(slug: &str, author: &str) -> Details {
     Details {
+        fields: domain::content::Fields::default(),
         title: ContentTitle::new("T").unwrap(),
         slug: Slug::new(slug).unwrap(),
         status: ContentStatus::Draft,
@@ -44,6 +45,7 @@ fn details(slug: &str, author: &str) -> Details {
 fn post(path: &str, slug: &str, author: &str) -> ContentItem {
     ContentItem::Post(
         Post::new(
+            ContentKind::Post,
             ContentPath::new(path).unwrap(),
             details(slug, author),
             false,
@@ -56,6 +58,7 @@ fn post(path: &str, slug: &str, author: &str) -> ContentItem {
 fn page(path: &str, slug: &str, parent: Option<&str>) -> ContentItem {
     ContentItem::Page(
         Page::new(
+            ContentKind::Page,
             ContentPath::new(path).unwrap(),
             details(slug, "ana"),
             parent.map(|p| ContentPath::new(p).unwrap()),
@@ -95,9 +98,46 @@ fn check(
         front_matter,
         &FakeMetrics::default(),
         repository(),
-        &TimeZoneName::parse("UTC").unwrap(),
-        &testkit::content::sample_taxonomies(),
+        application::content::SiteRules {
+            zone: &TimeZoneName::parse("UTC").unwrap(),
+            taxonomies: &testkit::content::sample_taxonomies(),
+            types: &testkit::content::sample_types(),
+        },
         policy,
+    )
+}
+
+/// The kind of the sample type `slug`: `recipes`, dated, or `docs`, hierarchical.
+#[expect(clippy::unwrap_used, reason = "test helper: a failure fails the test")]
+fn kind(slug: &str) -> ContentKind {
+    ContentKind::Custom(domain::content::TypeSlug::new(slug).unwrap())
+}
+
+/// A recipe, dated as a post is.
+#[expect(clippy::unwrap_used, reason = "test helper: a failure fails the test")]
+fn recipe(path: &str, slug: &str) -> ContentItem {
+    ContentItem::Post(
+        Post::new(
+            kind("recipes"),
+            ContentPath::new(path).unwrap(),
+            details(slug, "ana"),
+            false,
+        )
+        .unwrap(),
+    )
+}
+
+/// A doc, with a parent as a page has.
+#[expect(clippy::unwrap_used, reason = "test helper: a failure fails the test")]
+fn doc(path: &str, slug: &str, parent: Option<&str>) -> ContentItem {
+    ContentItem::Page(
+        Page::new(
+            kind("docs"),
+            ContentPath::new(path).unwrap(),
+            details(slug, "ana"),
+            parent.map(|p| ContentPath::new(p).unwrap()),
+        )
+        .unwrap(),
     )
 }
 
@@ -369,8 +409,11 @@ fn files_that_cannot_be_read_are_named_with_why() {
         &fm,
         &FakeMetrics::default(),
         repository(),
-        &TimeZoneName::parse("UTC").unwrap(),
-        &testkit::content::sample_taxonomies(),
+        application::content::SiteRules {
+            zone: &TimeZoneName::parse("UTC").unwrap(),
+            taxonomies: &testkit::content::sample_taxonomies(),
+            types: &domain::content::ContentTypes::default(),
+        },
         None,
     );
     let codes: Vec<&str> = problems(&checked)
@@ -395,8 +438,11 @@ fn files_that_cannot_be_read_are_named_with_why() {
         &fm,
         &FakeMetrics::default(),
         repository(),
-        &TimeZoneName::parse("UTC").unwrap(),
-        &testkit::content::sample_taxonomies(),
+        application::content::SiteRules {
+            zone: &TimeZoneName::parse("UTC").unwrap(),
+            taxonomies: &testkit::content::sample_taxonomies(),
+            types: &domain::content::ContentTypes::default(),
+        },
         None,
     );
     assert_eq!(problems(&checked), [(String::new(), "unreadable", None)]);
@@ -697,8 +743,11 @@ fn an_undefined_default_category_is_reported_in_the_site_configuration() {
         &front_matter,
         &FakeMetrics::default(),
         repository(),
-        &TimeZoneName::parse("UTC").unwrap(),
-        &taxonomies,
+        application::content::SiteRules {
+            zone: &TimeZoneName::parse("UTC").unwrap(),
+            taxonomies: &taxonomies,
+            types: &domain::content::ContentTypes::default(),
+        },
         None,
     );
     let invalid = checked.invalid.unwrap();
@@ -708,4 +757,118 @@ fn an_undefined_default_category_is_reported_in_the_site_configuration() {
     assert_eq!(problem.setting.as_deref(), Some("site.default_category"));
     assert_eq!(problem.position, None);
     assert!(problem.message.contains("`news`"), "{}", problem.message);
+}
+
+#[test]
+fn items_of_declared_types_are_checked_and_kept_as_posts_and_pages_are() {
+    let fm = FakeFrontMatter::default();
+    let files = site(
+        &fm,
+        &[
+            post("a", "a", "ana"),
+            page("a", "a", None),
+            recipe("a", "a"),
+            recipe("2026/soup", "soup"),
+            doc("a", "a", None),
+            doc("a/install", "install", Some("a")),
+        ],
+        |files| files,
+    );
+    let checked = check(&files, &fm, Some(&policy_set().unwrap()));
+    assert_eq!(
+        checked.invalid, None,
+        "one slug or path in each kind is no conflict"
+    );
+    assert_eq!(checked.set.count(kind("recipes")), 2);
+    assert_eq!(checked.set.count(kind("docs")), 2);
+    assert_eq!(checked.set.count(ContentKind::Post), 1);
+    let ancestors = checked
+        .set
+        .ancestors(kind("docs"), &ContentPath::new("a/install").unwrap());
+    assert_eq!(ancestors.len(), 1);
+}
+
+#[test]
+fn slugs_parents_cycles_and_depth_are_checked_within_each_declared_type() {
+    let fm = FakeFrontMatter::default();
+    let mut items = vec![
+        recipe("2026/a", "a"),
+        recipe("2027/a", "a"),
+        page("guide", "guide", None),
+        // A doc's parent is a doc: the page `guide` is not one.
+        doc("intro", "intro", Some("guide")),
+        doc("x", "x", Some("y")),
+        doc("y", "y", Some("x")),
+        doc("d0", "d0", None),
+    ];
+    for level in 1..=11 {
+        items.push(doc(
+            &format!("d{level}"),
+            &format!("d{level}"),
+            Some(&format!("d{}", level - 1)),
+        ));
+    }
+    let checked = check(&site(&fm, &items, |files| files), &fm, None);
+    let found = problems(&checked);
+    let has = |file: &str, code: &str| found.iter().any(|(at, c, _)| at == file && *c == code);
+    assert!(has("recipes/2026/a.md", "duplicate-slug"), "{found:?}");
+    assert!(has("docs/intro.md", "unknown-parent"), "{found:?}");
+    assert!(has("docs/x.md", "page-cycle"), "{found:?}");
+    assert!(has("docs/d11.md", "page-too-deep"), "{found:?}");
+    assert!(
+        !found.iter().any(|(at, _, _)| at.starts_with("pages/")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_folder_of_no_declared_type_is_unexpected_with_the_closest_type_as_help() {
+    let fm = FakeFrontMatter::default();
+    let files = FakeContentFiles::default()
+        .with_file(&content("events/a.md"), "x")
+        .with_file(&content("recipe/b.md"), "x");
+    let checked = check(&files, &fm, None);
+    assert_eq!(
+        problems(&checked),
+        [
+            ("events/a.md".to_owned(), "unexpected-file", None),
+            ("recipe/b.md".to_owned(), "unexpected-file", None),
+        ]
+    );
+    let all: Vec<Problem> = checked
+        .invalid
+        .unwrap()
+        .files
+        .into_iter()
+        .flat_map(|(_, problems)| problems.iter().cloned().collect::<Vec<_>>())
+        .collect();
+    let events = &all[0];
+    assert!(events.message.contains("`events`"), "{}", events.message);
+    assert!(
+        events.message.contains("`recipes`") && events.message.contains("`docs`"),
+        "the declared folders are named: {}",
+        events.message
+    );
+    assert!(
+        events.help.as_deref().unwrap().contains("[types.events]"),
+        "{events:?}"
+    );
+    assert!(
+        all[1]
+            .help
+            .as_deref()
+            .unwrap()
+            .contains("did you mean `recipes`?"),
+        "{:?}",
+        all[1]
+    );
+}
+
+#[test]
+fn a_declared_type_without_a_folder_is_valid() {
+    let fm = FakeFrontMatter::default();
+    let files = site(&fm, &[post("a", "a", "ana")], |files| files);
+    let checked = check(&files, &fm, None);
+    assert_eq!(checked.invalid, None);
+    assert_eq!(checked.set.count(kind("recipes")), 0);
 }

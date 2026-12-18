@@ -365,6 +365,93 @@ fn fingerprints_identify_values() -> TestResult {
 }
 
 #[test]
+fn content_types_are_part_of_a_site_and_of_its_fingerprint_only_when_declared() -> TestResult {
+    use std::collections::BTreeSet;
+
+    use domain::content::{
+        ContentKind, ContentType, ContentTypes, Taxonomies, Taxonomy, TaxonomySlug, TermName,
+        TypeSlug,
+    };
+    let base = site("Example", None, "UTC", &[("production", "main")])?;
+    assert_eq!(base.content_types(), &ContentTypes::default());
+    assert_eq!(
+        base.clone()
+            .with_content_types(ContentTypes::default())?
+            .fingerprint(),
+        base.fingerprint(),
+        "a site without declarations keeps its fingerprint"
+    );
+    let kind = |slug: &str| TypeSlug::new(slug).map(ContentKind::Custom);
+    let declared = |list: &[(&str, &str, bool)]| -> Result<_, InvalidValue> {
+        let types = list
+            .iter()
+            .map(|&(slug, name, hierarchical)| {
+                Ok(ContentType::new(
+                    kind(slug)?,
+                    TermName::new(name)?,
+                    hierarchical,
+                ))
+            })
+            .collect::<Result<Vec<_>, InvalidValue>>()?;
+        base.clone().with_content_types(ContentTypes::new(types)?)
+    };
+    let recipes = declared(&[("recipes", "Recipes", false)])?;
+    assert_eq!(recipes.content_types().declared().count(), 1);
+    let variants = [
+        recipes.clone(),
+        declared(&[("recipes", "Recipes", true)])?,
+        declared(&[("recipes", "Dishes", false)])?,
+        declared(&[("dishes", "Recipes", false)])?,
+    ];
+    let prints: BTreeSet<String> = variants
+        .iter()
+        .map(|v| v.fingerprint().to_string())
+        .collect();
+    assert_eq!(prints.len(), variants.len(), "every value changes it");
+    assert!(!prints.contains(&base.fingerprint().to_string()));
+    assert_eq!(
+        declared(&[("recipes", "Recipes", false), ("docs", "Docs", true)])?.fingerprint(),
+        declared(&[("docs", "Docs", true), ("recipes", "Recipes", false)])?.fingerprint(),
+        "order does not matter"
+    );
+    let series = Taxonomies::new(
+        vec![Taxonomy::new(
+            TaxonomySlug::new("series")?,
+            TermName::new("Series")?,
+            true,
+            BTreeSet::from([kind("recipes")?]),
+        )?],
+        None,
+    )?;
+    let classified = base.clone().with_taxonomies(series);
+    assert_eq!(
+        classified
+            .clone()
+            .with_content_types(ContentTypes::default()),
+        Err(InvalidValue::UnknownKind),
+        "a taxonomy may classify only declared kinds"
+    );
+    let with_recipes = ContentTypes::new(vec![ContentType::new(
+        kind("recipes")?,
+        TermName::new("Recipes")?,
+        false,
+    )])?;
+    assert!(classified.with_content_types(with_recipes).is_ok());
+    let named_like_a_taxonomy = ContentTypes::new(vec![ContentType::new(
+        kind("tags")?,
+        TermName::new("Tags")?,
+        false,
+    )])?;
+    assert_eq!(
+        base.with_content_types(named_like_a_taxonomy),
+        Err(InvalidValue::ReservedType {
+            slug: "tags".to_owned()
+        })
+    );
+    Ok(())
+}
+
+#[test]
 fn taxonomies_are_part_of_a_site_and_of_its_fingerprint_only_when_declared() -> TestResult {
     use std::collections::BTreeSet;
 

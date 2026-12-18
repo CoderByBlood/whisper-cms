@@ -10,8 +10,8 @@ use application::content::{
 };
 use domain::configuration::TimeZoneName;
 use domain::content::{
-    Assignments, ContentDate, ContentItem, ContentPath, ContentStatus, ContentTitle, Dates,
-    Details, Excerpt, FeaturedImage, Page, Post, Slug, TaxonomySlug, TermPath, WrittenDate,
+    Assignments, ContentDate, ContentItem, ContentKind, ContentPath, ContentStatus, ContentTitle,
+    Dates, Details, Excerpt, FeaturedImage, Page, Post, Slug, TaxonomySlug, TermPath, WrittenDate,
 };
 use domain::policy::IdentityName;
 use proptest::prelude::*;
@@ -77,6 +77,7 @@ fn item(
         .transpose()
         .ok()?;
     let details = Details {
+        fields: domain::content::Fields::default(),
         title: ContentTitle::new(title).ok()?,
         slug: slug
             .and_then(Slug::suggest)
@@ -95,10 +96,18 @@ fn item(
     let path = ContentPath::new("folder/item").ok()?;
     if page {
         Some(ContentItem::Page(
-            Page::new(path, details, ContentPath::new("folder").ok()).ok()?,
+            Page::new(
+                ContentKind::Page,
+                path,
+                details,
+                ContentPath::new("folder").ok(),
+            )
+            .ok()?,
         ))
     } else {
-        Post::new(path, details, sticky).ok().map(ContentItem::Post)
+        Post::new(ContentKind::Post, path, details, sticky)
+            .ok()
+            .map(ContentItem::Post)
     }
 }
 
@@ -139,8 +148,11 @@ proptest! {
                 Path::new("/site/content/folder/item.md"),
                 text.as_bytes(),
                 &DocumentFrontMatter,
-                &zone,
-                &testkit::content::sample_taxonomies(),
+                application::content::SiteRules {
+                    zone: &zone,
+                    taxonomies: &testkit::content::sample_taxonomies(),
+                    types: &domain::content::ContentTypes::default(),
+                },
             );
             prop_assert_eq!(read.as_ref().ok(), Some(&file), "{}", text);
             let rendered = DocumentFrontMatter.render(format, &item);

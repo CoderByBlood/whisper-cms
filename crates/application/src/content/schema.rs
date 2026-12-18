@@ -63,6 +63,14 @@ const FEATURED_IMAGE: Field = Field {
     summary: "Its image: a path inside `media/`, or an `https://` address.",
 };
 
+const FIELDS: Field = Field {
+    name: "fields",
+    kind: FieldKind::Table,
+    required: false,
+    default: None,
+    summary: "The values of the custom fields its kind declares in `site.toml`, keyed by name.",
+};
+
 /// The fields of a post (data-model.md `application::content`).
 pub const POST_SCHEMA: &[Field] = &[
     TITLE,
@@ -100,6 +108,7 @@ pub const POST_SCHEMA: &[Field] = &[
         default: None,
         summary: "Its tags: each a slug, such as `release`, defined in `content/taxonomies/tags.toml` or not; at most 100.",
     },
+    FIELDS,
 ];
 
 /// The fields of a page (data-model.md `application::content`).
@@ -125,4 +134,5 @@ pub const PAGE_SCHEMA: &[Field] = &[
         default: None,
         summary: "The page it is below: that page's path under `content/pages/`, without `.md`.",
     },
+    FIELDS,
 ];

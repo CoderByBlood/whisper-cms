@@ -3,21 +3,26 @@
 
 use std::collections::BTreeSet;
 
-use domain::content::{ContentId, ContentItem, ContentKind, ContentPath, Sticky, TermId, TermPath};
+use domain::content::{
+    ContentId, ContentItem, ContentKind, ContentPath, ContentType, ContentTypes, FieldValue,
+    Sticky, TermId, TermPath,
+};
 use jiff::{SignedDuration, Timestamp};
 
 use super::ports::{ContentIndex, IndexBuild, IndexError, IndexedItem, IndexedTerm};
+use super::query::{Condition, Direction, FieldQuery, Test};
 
-/// A page (`None`: the top) and its child pages, in order.
+/// An item of a hierarchical kind (`None`: the top) and its children, in order.
 pub type Children = (Option<ContentPath>, Vec<ContentId>);
 
-/// What the index answers at one moment: the visible posts with each filter (any, only sticky,
-/// not sticky), and the next change after it (specs/011-publishing-states research R10).
-pub type AtMoment = (Timestamp, [Vec<ContentId>; 3], Option<Timestamp>);
+/// What the index answers at one moment: for each dated kind in order, its visible items with
+/// each filter (any, only sticky, not sticky); and the next change after it
+/// (specs/011-publishing-states research R10, specs/013-custom-content-types FR-008).
+pub type AtMoment = (Timestamp, Vec<[Vec<ContentId>; 3]>, Option<Timestamp>);
 
-/// A term and its visible posts and pages at one moment, in order
+/// A term and its visible items of each kind at one moment, kinds in order
 /// (specs/012-taxonomies contracts/library-api.md).
-pub type Archive = (TermId, [Vec<ContentId>; 2]);
+pub type Archive = (TermId, Vec<Vec<ContentId>>);
 
 /// Two terms some post holds together, and the visible posts holding both at one moment.
 pub type Filtered = ([TermId; 2], Vec<ContentId>);
@@ -25,20 +30,29 @@ pub type Filtered = ([TermId; 2], Vec<ContentId>);
 /// What the index answers of terms at one moment: every term's archive, then every filter.
 pub type TermsAtMoment = (Timestamp, Vec<Archive>, Vec<Filtered>);
 
+/// A query of a kind by its fields and its answer (specs/013-custom-content-types FR-008).
+pub type Queried = (ContentKind, FieldQuery, Vec<ContentId>);
+
+/// The answers of the queries by field at one moment.
+pub type QueriesAtMoment = (Timestamp, Vec<Queried>);
+
 /// The answer of every query for every item of one index. Two indexes are equivalent when their
 /// snapshots are equal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IndexSnapshot {
     /// The build record.
     pub build: IndexBuild,
-    /// Every post, newest first.
-    pub posts: Vec<ContentId>,
-    /// Each page that has children, or `None` for the top, with its children in order; from the
-    /// top down, parents before their children.
-    pub pages: Vec<Children>,
-    /// Every post and page found above, in identity order, with what looking it up gives.
+    /// Each dated kind, in order, with every item of it newest first.
+    pub dated: Vec<(ContentKind, Vec<ContentId>)>,
+    /// Each hierarchical kind, in order, with each of its items that has children, or `None`
+    /// for the top, and those children in order; from the top down, parents before their
+    /// children.
+    pub trees: Vec<(ContentKind, Vec<Children>)>,
+    /// Every item found above, in identity order, with what looking it up gives, its custom
+    /// fields included.
     pub items: Vec<(ContentId, Option<IndexedItem>)>,
-    /// For every item found, what looking up its slug gives (under its parent, for a page).
+    /// For every item found, what looking up its slug gives (under its parent, for an item of a
+    /// hierarchical kind).
     pub slugs: Vec<(ContentId, Option<ContentId>)>,
     /// What the index answers at the first instant there is, at each instant an item found
     /// becomes visible, and at the nanosecond before each, in time order.
@@ -47,6 +61,10 @@ pub struct IndexSnapshot {
     pub terms: Vec<(IndexedTerm, Option<IndexedTerm>)>,
     /// What the index answers of those terms at each moment of `visibility`.
     pub archives: Vec<TermsAtMoment>,
+    /// At each moment of `visibility`, for each kind in order: for each queryable field, the
+    /// items equal to each value an item found has, its default included, or for a list
+    /// containing it; then those sorted by it both ways, unless it is a list.
+    pub queries: Vec<QueriesAtMoment>,
 }
 
 /// The snapshot of `index`.
@@ -55,11 +73,34 @@ pub struct IndexSnapshot {
 ///
 /// Any error a query gives.
 pub fn snapshot(index: &impl ContentIndex) -> Result<IndexSnapshot, IndexError> {
-    let posts = index.posts_newest_first(0, u64::MAX)?;
-    let pages = page_tree(index)?;
-    let ids: BTreeSet<ContentId> = posts
+    let types = &index.build().types;
+    let kinds: Vec<ContentKind> = types.kinds().collect();
+    let dated_kinds: Vec<ContentKind> = types
         .iter()
-        .chain(pages.iter().flat_map(|(_, children)| children))
+        .filter(|declared| !declared.hierarchical())
+        .map(ContentType::kind)
+        .collect();
+    let dated = dated_kinds
+        .iter()
+        .map(|kind| {
+            index
+                .newest_first(*kind, 0, u64::MAX)
+                .map(|items| (*kind, items))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let trees = types
+        .iter()
+        .filter(|declared| declared.hierarchical())
+        .map(|declared| tree(index, declared.kind()).map(|tree| (declared.kind(), tree)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let ids: BTreeSet<ContentId> = dated
+        .iter()
+        .flat_map(|(_, items)| items)
+        .chain(
+            trees
+                .iter()
+                .flat_map(|(_, tree)| tree.iter().flat_map(|(_, children)| children)),
+        )
         .cloned()
         .collect();
     let items = ids
@@ -71,11 +112,13 @@ pub fn snapshot(index: &impl ContentIndex) -> Result<IndexSnapshot, IndexError> 
         .filter_map(|(id, item)| item.as_ref().map(|item| (id, item)))
         .map(|(id, item)| {
             let slug = &item.item.details().slug;
-            let found = match &item.item {
-                ContentItem::Post(_) => index.post_by_slug(slug)?,
-                ContentItem::Page(page) => index.page_by_slug(page.parent(), slug)?,
+            let parent = match &item.item {
+                ContentItem::Post(_) => None,
+                ContentItem::Page(page) => page.parent(),
             };
-            Ok((id.clone(), found.map(|found| found.item.id())))
+            index
+                .by_slug(item.item.kind(), parent, slug)
+                .map(|found| (id.clone(), found.map(|found| found.item.id())))
         })
         .collect::<Result<Vec<_>, IndexError>>()?;
     let moments: BTreeSet<Timestamp> = items
@@ -92,7 +135,7 @@ pub fn snapshot(index: &impl ContentIndex) -> Result<IndexSnapshot, IndexError> 
         .collect();
     let visibility = moments
         .iter()
-        .map(|moment| at_moment(index, *moment))
+        .map(|moment| at_moment(index, *moment, &dated_kinds))
         .collect::<Result<Vec<_>, _>>()?;
     let terms = all_terms(index)?;
     let ids: Vec<TermId> = terms
@@ -101,19 +144,97 @@ pub fn snapshot(index: &impl ContentIndex) -> Result<IndexSnapshot, IndexError> 
         .collect();
     let pairs = pairs(&items);
     let archives = moments
+        .iter()
+        .map(|moment| terms_at_moment(index, *moment, &ids, &pairs, &kinds))
+        .collect::<Result<Vec<_>, _>>()?;
+    let asked = field_queries(types, &items);
+    let queries = moments
         .into_iter()
-        .map(|moment| terms_at_moment(index, moment, &ids, &pairs))
+        .map(|moment| {
+            asked
+                .iter()
+                .map(|(kind, query)| {
+                    index
+                        .query(moment, *kind, query, 0, u64::MAX)
+                        .map(|found| (*kind, query.clone(), found))
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map(|answers| (moment, answers))
+        })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(IndexSnapshot {
         build: index.build().clone(),
-        posts,
-        pages,
+        dated,
+        trees,
         items,
         slugs,
         visibility,
         terms,
         archives,
+        queries,
     })
+}
+
+/// The queries of [`IndexSnapshot::queries`], from `items`, of kinds of `types`.
+fn field_queries(
+    types: &ContentTypes,
+    items: &[(ContentId, Option<IndexedItem>)],
+) -> Vec<(ContentKind, FieldQuery)> {
+    let mut queries = Vec::new();
+    for declared in types.iter() {
+        let kind = declared.kind();
+        for (_, field) in declared.queryable() {
+            let name = field.name();
+            let list = field.options().list;
+            let held: BTreeSet<FieldValue> = items
+                .iter()
+                .filter_map(|(_, item)| item.as_ref())
+                .filter(|item| item.item.kind() == kind)
+                .filter_map(|item| {
+                    declared
+                        .complete(&item.item.details().fields)
+                        .get(name)
+                        .cloned()
+                })
+                .flat_map(|value| match value {
+                    FieldValue::List(values) => values,
+                    value => vec![value],
+                })
+                .collect();
+            queries.extend(held.into_iter().map(|value| {
+                let test = if list {
+                    Test::Contains(value)
+                } else {
+                    Test::Equals(value)
+                };
+                let condition = Condition {
+                    field: name.clone(),
+                    test,
+                };
+                (
+                    kind,
+                    FieldQuery {
+                        conditions: vec![condition],
+                        sort: None,
+                    },
+                )
+            }));
+            if !list {
+                queries.extend(
+                    [Direction::Ascending, Direction::Descending].map(|direction| {
+                        (
+                            kind,
+                            FieldQuery {
+                                conditions: Vec::new(),
+                                sort: Some((name.clone(), direction)),
+                            },
+                        )
+                    }),
+                );
+            }
+        }
+    }
+    queries
 }
 
 /// Every term of every taxonomy of the build of `index`, with what looking it up gives.
@@ -162,56 +283,60 @@ fn terms_at_moment(
     moment: Timestamp,
     terms: &[TermId],
     pairs: &BTreeSet<[TermId; 2]>,
+    kinds: &[ContentKind],
 ) -> Result<TermsAtMoment, IndexError> {
-    let archive = |term: &TermId, kind| index.term_items(moment, term, kind, 0, u64::MAX);
     let archives = terms
         .iter()
         .map(|term| {
-            Ok((
-                term.clone(),
-                [
-                    archive(term, ContentKind::Post)?,
-                    archive(term, ContentKind::Page)?,
-                ],
-            ))
+            kinds
+                .iter()
+                .map(|kind| index.term_items(moment, term, *kind, 0, u64::MAX))
+                .collect::<Result<Vec<_>, _>>()
+                .map(|archive| (term.clone(), archive))
         })
         .collect::<Result<Vec<_>, IndexError>>()?;
     let filters = pairs
         .iter()
         .map(|pair| {
             index
-                .filtered_posts(moment, pair, 0, u64::MAX)
+                .filtered(moment, ContentKind::Post, pair, 0, u64::MAX)
                 .map(|posts| (pair.clone(), posts))
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok((moment, archives, filters))
 }
 
-/// What `index` answers at `moment`.
-fn at_moment(index: &impl ContentIndex, moment: Timestamp) -> Result<AtMoment, IndexError> {
-    let visible = |which| index.visible_posts(moment, which, 0, u64::MAX);
-    Ok((
-        moment,
-        [
-            visible(Sticky::Any)?,
-            visible(Sticky::Only)?,
-            visible(Sticky::Not)?,
-        ],
-        index.next_change(moment)?,
-    ))
+/// What `index` answers at `moment` of each of the dated `kinds`.
+fn at_moment(
+    index: &impl ContentIndex,
+    moment: Timestamp,
+    kinds: &[ContentKind],
+) -> Result<AtMoment, IndexError> {
+    let lists = kinds
+        .iter()
+        .map(|kind| {
+            let visible = |which| index.visible(moment, *kind, which, 0, u64::MAX);
+            Ok([
+                visible(Sticky::Any)?,
+                visible(Sticky::Only)?,
+                visible(Sticky::Not)?,
+            ])
+        })
+        .collect::<Result<Vec<_>, IndexError>>()?;
+    Ok((moment, lists, index.next_change(moment)?))
 }
 
-/// The pages with children, from the top down; each page is visited once, so a damaged index
-/// whose pages form a loop still gives an answer.
-fn page_tree(index: &impl ContentIndex) -> Result<Vec<Children>, IndexError> {
+/// The items of the hierarchical `kind` with children, from the top down; each item is visited
+/// once, so a damaged index whose items form a loop still gives an answer.
+fn tree(index: &impl ContentIndex, kind: ContentKind) -> Result<Vec<Children>, IndexError> {
     let mut tree = Vec::new();
     let mut seen = BTreeSet::new();
     let mut next = vec![None];
     while let Some(parent) = next.pop() {
-        let children = index.children(parent.as_ref())?;
+        let children = index.children(kind, parent.as_ref())?;
         let new: Vec<ContentPath> = children
             .iter()
-            .filter(|child| child.kind() == ContentKind::Page && seen.insert(child.path().clone()))
+            .filter(|child| child.kind() == kind && seen.insert(child.path().clone()))
             .map(|child| child.path().clone())
             .collect();
         next.extend(new.into_iter().rev().map(Some));

@@ -8,16 +8,24 @@
 mod codec;
 mod commit_content;
 mod ports;
+mod query;
 mod rebuild;
 mod snapshot;
 
-pub use codec::{decode_build, decode_item, decode_term, encode_build, encode_item, encode_term};
+pub use codec::{
+    decode_build, decode_fields, decode_item, decode_term, encode_build, encode_fields,
+    encode_item, encode_term,
+};
 pub use commit_content::CommitContent;
 pub use ports::{
     ContentIndex, INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore,
     IndexedItem, IndexedTerm,
 };
+pub use query::{
+    Condition, Direction, FieldQuery, MAX_CONDITIONS, QueryError, Test, order, sort_bytes,
+};
 pub use rebuild::{RebuildError, Rebuilt, rebuild_index};
 pub use snapshot::{
-    Archive, AtMoment, Children, Filtered, IndexSnapshot, TermsAtMoment, ancestors, snapshot,
+    Archive, AtMoment, Children, Filtered, IndexSnapshot, Queried, QueriesAtMoment, TermsAtMoment,
+    ancestors, snapshot,
 };

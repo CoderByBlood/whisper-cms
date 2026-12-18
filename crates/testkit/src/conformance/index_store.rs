@@ -1,16 +1,21 @@
 //! The conformance suite of the `IndexStore` port (specs/010-content-index/contracts/library-api.md,
-//! specs/011-publishing-states/contracts/library-api.md for `visible_posts` and `next_change`, and
-//! specs/012-taxonomies/contracts/library-api.md for terms).
+//! specs/011-publishing-states/contracts/library-api.md for visibility and `next_change`,
+//! specs/012-taxonomies/contracts/library-api.md for terms, and
+//! specs/013-custom-content-types/contracts/library-api.md for kinds: every query runs for posts,
+//! pages, and the custom kinds of [`crate::content::sample_types`]).
 
-use std::collections::BTreeSet;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
 
 use application::index::{
-    ContentIndex, INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore,
-    IndexedItem, IndexedTerm, snapshot,
+    Condition, ContentIndex, Direction, FieldQuery, INDEX_SCHEMA_VERSION, IndexBuild, IndexError,
+    IndexRebuild, IndexStore, IndexedItem, IndexedTerm, MAX_CONDITIONS, Test, snapshot,
 };
 use domain::configuration::TimeZoneName;
 use domain::content::{
-    ContentDate, ContentId, ContentItem, ContentKind, Slug, Sticky, TaxonomySlug, TermId, TermPath,
+    ContentDate, ContentId, ContentItem, ContentKind, ContentType, ContentTypes, Decimal,
+    FieldDeclaration, FieldName, FieldOptions, FieldRules, FieldText, FieldType, FieldValue,
+    Fields, Slug, Sticky, TaxonomySlug, TermId, TermPath, TypeSlug, WrittenDate,
 };
 use domain::repository::CommitId;
 use jiff::{SignedDuration, Timestamp};
@@ -20,12 +25,24 @@ use super::verdict;
 const FIRST: [u8; 20] = [0x11; 20];
 const SECOND: [u8; 20] = [0x22; 20];
 
-/// The build record of `items` from `commit`.
+/// The build record of `items` from `commit`, with the kinds of
+/// [`crate::content::sample_types`].
 fn build(commit: [u8; 20], zone: &TimeZoneName, items: &[IndexedItem]) -> IndexBuild {
     let count = |kind| {
         let count = items.iter().filter(|item| item.item.kind() == kind).count();
         u64::try_from(count).unwrap_or(u64::MAX)
     };
+    let types = crate::content::sample_types();
+    let custom = items
+        .iter()
+        .filter_map(|item| match item.item.kind() {
+            ContentKind::Custom(slug) => Some(slug),
+            ContentKind::Post | ContentKind::Page => None,
+        })
+        .fold(BTreeMap::new(), |mut counts, slug| {
+            *counts.entry(slug).or_insert(0_u64) += 1;
+            counts
+        });
     IndexBuild {
         schema_version: INDEX_SCHEMA_VERSION,
         commit: CommitId::from_bytes(commit),
@@ -33,7 +50,19 @@ fn build(commit: [u8; 20], zone: &TimeZoneName, items: &[IndexedItem]) -> IndexB
         posts: count(ContentKind::Post),
         pages: count(ContentKind::Page),
         taxonomies: crate::content::sample_taxonomies(),
+        types,
+        custom,
     }
+}
+
+/// Whether `item` is of a dated kind: a post's shape.
+const fn dated(item: &IndexedItem) -> bool {
+    matches!(item.item, ContentItem::Post(_))
+}
+
+/// The kinds every query is asked about: those of the build, in their order.
+fn kinds(index: &impl ContentIndex) -> Vec<ContentKind> {
+    index.build().types.kinds().collect()
 }
 
 /// Replaces the index of `store` with `items` and `terms`, put in the order given, the terms
@@ -54,11 +83,12 @@ fn replace<'a>(
         .and_then(|()| rebuild.commit(build))
 }
 
-/// The posts of `items`, newest first: by date descending, then by identity; undated last.
-fn newest_first(items: &[IndexedItem]) -> Vec<ContentId> {
+/// The items of `kind` of `items` when it is dated, newest first: by date descending, then by
+/// identity; undated last. None for a hierarchical kind.
+fn newest_first(items: &[IndexedItem], kind: ContentKind) -> Vec<ContentId> {
     let mut posts: Vec<&IndexedItem> = items
         .iter()
-        .filter(|item| item.item.kind() == ContentKind::Post)
+        .filter(|item| item.item.kind() == kind && dated(item))
         .collect();
     posts.sort_by(|a, b| {
         let date = |item: &IndexedItem| item.item.details().dates.date().map(ContentDate::instant);
@@ -73,58 +103,77 @@ fn newest_first(items: &[IndexedItem]) -> Vec<ContentId> {
     posts.into_iter().map(|item| item.item.id()).collect()
 }
 
-/// Whether every query of `index` answers as `items` say it should.
+/// Whether every query of `index` answers as `items` say it should, for every kind.
 fn answers(index: &impl ContentIndex, items: &[IndexedItem]) -> bool {
     let every_item = items
         .iter()
         .all(|item| index.get(&item.item.id()).as_ref() == Ok(&Some(item.clone())));
     let slugs = items.iter().all(|item| {
         let slug = &item.item.details().slug;
-        let found = match &item.item {
-            ContentItem::Post(_) => index.post_by_slug(slug),
-            ContentItem::Page(page) => index.page_by_slug(page.parent(), slug),
+        let parent = match &item.item {
+            ContentItem::Post(_) => None,
+            ContentItem::Page(page) => page.parent(),
         };
-        found == Ok(Some(item.clone()))
+        let found = index.by_slug(item.item.kind(), parent, slug) == Ok(Some(item.clone()));
+        // Never another kind's item, and a dated item never under a parent.
+        let elsewhere = kinds(index).into_iter().all(|kind| {
+            index
+                .by_slug(kind, parent, slug)
+                .is_ok_and(|found| found.is_none_or(|found| found.item.kind() == kind))
+        });
+        let under = dated(item)
+            && index.by_slug(item.item.kind(), Some(item.item.path()), slug) != Ok(None);
+        found && elsewhere && !under
     });
-    // A slug no item has finds nothing, at the top and under every parent.
-    let unknown = Slug::new("no-item-has-this-slug").is_ok_and(|slug| {
-        index.post_by_slug(&slug) == Ok(None)
-            && items.iter().all(|item| {
-                index.page_by_slug(Some(item.item.path()), &slug) == Ok(None)
-                    && index.page_by_slug(None, &slug) == Ok(None)
-            })
-    });
-    let posts = newest_first(items);
-    let all_posts = index.posts_newest_first(0, u64::MAX).as_ref() == Ok(&posts);
-    let window = index.posts_newest_first(1, 2).as_ref()
-        == Ok(&posts.iter().skip(1).take(2).cloned().collect());
-    let past_end = index
-        .posts_newest_first(u64::try_from(posts.len()).unwrap_or(u64::MAX), 5)
-        .is_ok_and(|ids| ids.is_empty());
-    let parents = items.iter().filter_map(|item| match &item.item {
-        ContentItem::Page(page) => Some(page.parent()),
-        ContentItem::Post(_) => None,
-    });
-    let children = parents.clone().chain([None]).all(|parent| {
-        let mut expected: Vec<&IndexedItem> = items
-            .iter()
-            .filter(|item| matches!(&item.item, ContentItem::Page(page) if page.parent() == parent))
-            .collect();
-        expected.sort_by(|a, b| a.item.details().slug.cmp(&b.item.details().slug));
-        let expected: Vec<ContentId> = expected.into_iter().map(|item| item.item.id()).collect();
-        index.children(parent).as_ref() == Ok(&expected)
-    });
-    every_item && slugs && unknown && all_posts && window && past_end && children
+    kinds(index).into_iter().all(|kind| {
+        let unknown = Slug::new("no-item-has-this-slug").is_ok_and(|slug| {
+            index.by_slug(kind, None, &slug) == Ok(None)
+                && items
+                    .iter()
+                    .all(|item| index.by_slug(kind, Some(item.item.path()), &slug) == Ok(None))
+        });
+        let expected = newest_first(items, kind);
+        let newest = pages(&expected, &[1, 2, 7], |offset, limit| {
+            index.newest_first(kind, offset, limit)
+        });
+        let parents = items.iter().filter_map(|item| match &item.item {
+            ContentItem::Page(page) => Some(page.parent()),
+            ContentItem::Post(_) => None,
+        });
+        let children = parents.chain([None]).all(|parent| {
+            let mut expected: Vec<&IndexedItem> = items
+                .iter()
+                .filter(|item| {
+                    item.item.kind() == kind
+                        && matches!(&item.item, ContentItem::Page(page) if page.parent() == parent)
+                })
+                .collect();
+            expected.sort_by(|a, b| a.item.details().slug.cmp(&b.item.details().slug));
+            let expected: Vec<ContentId> =
+                expected.into_iter().map(|item| item.item.id()).collect();
+            index.children(kind, parent).as_ref() == Ok(&expected)
+        });
+        unknown && newest && children
+    }) && every_item
+        && slugs
 }
 
-/// The posts of `items` visible at `moment` that `which` takes, newest first: by the instant they
-/// became visible descending, then by identity.
-fn visible_at(items: &[IndexedItem], moment: Timestamp, which: Sticky) -> Vec<ContentId> {
+/// The items of a dated `kind` of `items` visible at `moment` that `which` takes, newest first:
+/// by the instant they became visible descending, then by identity. None for a hierarchical
+/// kind.
+fn visible_at(
+    items: &[IndexedItem],
+    moment: Timestamp,
+    kind: ContentKind,
+    which: Sticky,
+) -> Vec<ContentId> {
     let mut posts: Vec<_> = items
         .iter()
         .filter_map(|item| match &item.item {
             ContentItem::Post(post)
-                if item.visible_from.at(moment) && which.takes(post.sticky()) =>
+                if post.kind() == kind
+                    && item.visible_from.at(moment)
+                    && which.takes(post.sticky()) =>
             {
                 Some((std::cmp::Reverse(item.visible_from), item.item.id()))
             }
@@ -152,28 +201,20 @@ fn moments(items: &[IndexedItem]) -> Vec<Timestamp> {
         .collect()
 }
 
-/// Whether `visible_posts` lists, at every moment worth asking about and for each filter, the
-/// posts visible then, whole and in consecutive windows of two without repeats or gaps.
-fn lists_visible_posts(index: &impl ContentIndex, items: &[IndexedItem]) -> bool {
+/// Whether `visible` lists, at every moment worth asking about, for each kind and each filter,
+/// the items of the kind visible then, whole and in consecutive windows without repeats or gaps.
+fn lists_visible(index: &impl ContentIndex, items: &[IndexedItem]) -> bool {
     moments(items).into_iter().all(|moment| {
-        [Sticky::Any, Sticky::Only, Sticky::Not]
-            .into_iter()
-            .all(|which| {
-                let expected = visible_at(items, moment, which);
-                let windows: Result<Vec<Vec<ContentId>>, _> = (0..=expected.len())
-                    .step_by(2)
-                    .map(|offset| {
-                        let offset = u64::try_from(offset).unwrap_or(u64::MAX);
-                        index.visible_posts(moment, which, offset, 2)
+        kinds(index).into_iter().all(|kind| {
+            [Sticky::Any, Sticky::Only, Sticky::Not]
+                .into_iter()
+                .all(|which| {
+                    let expected = visible_at(items, moment, kind, which);
+                    pages(&expected, &[1, 2, 7], |offset, limit| {
+                        index.visible(moment, kind, which, offset, limit)
                     })
-                    .collect();
-                let paged = windows.map(|windows| windows.concat());
-                index.visible_posts(moment, which, 0, u64::MAX).as_ref() == Ok(&expected)
-                    && paged.as_ref() == Ok(&expected)
-                    && index
-                        .visible_posts(moment, which, 0, 0)
-                        .is_ok_and(|ids| ids.is_empty())
-            })
+                })
+        })
     })
 }
 
@@ -222,7 +263,8 @@ fn unknown_term() -> Option<TermId> {
 }
 
 /// The items of `kind` of `items` visible at `moment` holding every one of `terms`, each counting
-/// the terms below it: posts newest first, pages by path; none when a term is not in `known`.
+/// the terms below it: a dated kind's newest first, a hierarchical kind's by path; none when a
+/// term is not in `known`.
 fn holding(
     items: &[IndexedItem],
     known: &[IndexedTerm],
@@ -244,8 +286,7 @@ fn holding(
             })
         })
         .map(|item| {
-            let newest =
-                (kind == ContentKind::Post).then_some(std::cmp::Reverse(item.visible_from));
+            let newest = dated(item).then_some(std::cmp::Reverse(item.visible_from));
             (newest, item.item.id())
         })
         .collect();
@@ -286,7 +327,7 @@ fn lists_term_items(
         .collect();
     moments(items).into_iter().all(|moment| {
         asked.iter().all(|term| {
-            ContentKind::ALL.into_iter().all(|kind| {
+            kinds(index).into_iter().all(|kind| {
                 let expected = holding(items, terms, moment, std::slice::from_ref(term), kind);
                 pages(&expected, &[1, 2, 7], |offset, limit| {
                     index.term_items(moment, term, kind, offset, limit)
@@ -296,14 +337,10 @@ fn lists_term_items(
     })
 }
 
-/// Whether `filtered_posts` lists, at every moment worth asking about, for no term, each pair of
-/// terms, all of them, and a pair with one no item has, the posts holding all of them visible
-/// then.
-fn lists_filtered_posts(
-    index: &impl ContentIndex,
-    items: &[IndexedItem],
-    terms: &[IndexedTerm],
-) -> bool {
+/// Whether `filtered` lists, at every moment worth asking about, for each kind, and for no term,
+/// each pair of terms, all of them, and a pair with one no item has, the items of a dated kind
+/// holding all of them visible then; and nothing for a hierarchical kind.
+fn lists_filtered(index: &impl ContentIndex, items: &[IndexedItem], terms: &[IndexedTerm]) -> bool {
     let ids: Vec<TermId> = terms.iter().map(|term| term.term.id().clone()).collect();
     let pairs = ids.iter().enumerate().flat_map(|(at, first)| {
         ids.iter()
@@ -315,18 +352,312 @@ fn lists_filtered_posts(
         .into_iter()
         .chain(pairs)
         .collect();
+    let hierarchical = |kind| index.build().types.is_hierarchical(kind) != Some(false);
     moments(items).into_iter().all(|moment| {
-        filters.iter().all(|filter| {
-            let expected = if filter.is_empty() {
-                Vec::new()
-            } else {
-                holding(items, terms, moment, filter, ContentKind::Post)
-            };
-            pages(&expected, &[2], |offset, limit| {
-                index.filtered_posts(moment, filter, offset, limit)
+        kinds(index).into_iter().all(|kind| {
+            filters.iter().all(|filter| {
+                let expected = if filter.is_empty() || hierarchical(kind) {
+                    Vec::new()
+                } else {
+                    holding(items, terms, moment, filter, kind)
+                };
+                pages(&expected, &[2], |offset, limit| {
+                    index.filtered(moment, kind, filter, offset, limit)
+                })
             })
         })
     })
+}
+
+/// The kinds of [`crate::content::sample_field_types`], with queryable fields for posts
+/// (`score`) and docs (`version`, and `topic` with a default) besides the recipes'.
+fn query_types() -> ContentTypes {
+    let field = |name: &str, field_type, options| {
+        FieldName::new(name)
+            .ok()
+            .and_then(|name| FieldDeclaration::new(name, field_type, options).ok())
+    };
+    let queryable = FieldOptions {
+        queryable: true,
+        ..FieldOptions::default()
+    };
+    let topic = FieldOptions {
+        default: Some(FieldValue::Choice("guide".to_owned())),
+        rules: FieldRules {
+            values: vec!["guide".to_owned(), "reference".to_owned()],
+            ..FieldRules::default()
+        },
+        ..queryable.clone()
+    };
+    let posts = [field("score", FieldType::Integer, queryable.clone())];
+    let docs = [
+        field("version", FieldType::Decimal, queryable),
+        field("topic", FieldType::Choice, topic),
+    ];
+    TypeSlug::new("docs")
+        .ok()
+        .and_then(|docs_slug| {
+            crate::content::sample_field_types()
+                .with_fields(ContentKind::Post, posts.into_iter().flatten().collect())
+                .and_then(|types| {
+                    types.with_fields(
+                        ContentKind::Custom(docs_slug),
+                        docs.into_iter().flatten().collect(),
+                    )
+                })
+                .ok()
+        })
+        .unwrap_or_default()
+}
+
+/// The values of the queryable fields of [`query_types`] for `item`, the `n`th item: they vary
+/// with `n`, so that some items share a value, some have none, and some have a default.
+fn query_values(item: &IndexedItem, n: usize, zone: &TimeZoneName) -> Fields {
+    let integer = |value: usize| i64::try_from(value).ok().map(FieldValue::Integer);
+    let decimal = |value: usize| {
+        let half = f64::from(u8::try_from(value).unwrap_or(0)) * 0.5;
+        Decimal::new(half).ok().map(FieldValue::Decimal)
+    };
+    let text = |value: String| FieldText::new(value).ok().map(FieldValue::Text);
+    let date = WrittenDate::parse(&format!("2020-01-0{}", 1 + n % 3))
+        .ok()
+        .and_then(|written| ContentDate::new(written, zone).ok())
+        .map(FieldValue::Date);
+    let choice = |values: [&str; 2]| match n % 3 {
+        0 => None,
+        at => values
+            .get(at - 1)
+            .map(|value| FieldValue::Choice((*value).to_owned())),
+    };
+    let ingredients = [text("salt".to_owned()), text(format!("i{}", n % 3))]
+        .into_iter()
+        .collect::<Option<Vec<_>>>()
+        .map(FieldValue::List);
+    let values: Vec<(&str, Option<FieldValue>)> = match item.item.kind().folder() {
+        "posts" => vec![("score", integer(n % 4).filter(|_| n % 3 != 2))],
+        "recipes" => vec![
+            ("servings", integer(1 + n % 3).filter(|_| n % 5 != 4)),
+            ("rating", decimal(n % 4).filter(|_| n % 6 != 5)),
+            ("cooked_on", date.filter(|_| n % 7 != 6)),
+            ("cuisine", choice(["thai", "french"])),
+            (
+                "vegan",
+                n.is_multiple_of(2)
+                    .then_some(FieldValue::Boolean(n.is_multiple_of(4))),
+            ),
+            ("ingredients", ingredients.filter(|_| n % 5 != 3)),
+            (
+                "related",
+                (!n.is_multiple_of(2))
+                    .then(|| FieldValue::List(vec![FieldValue::Reference(item.item.id())])),
+            ),
+        ],
+        "docs" => vec![
+            ("version", decimal(n % 3).filter(|_| n % 4 != 3)),
+            ("topic", choice(["guide", "reference"])),
+        ],
+        _ => Vec::new(),
+    };
+    values
+        .into_iter()
+        .filter_map(|(name, value)| FieldName::new(name).ok().zip(value))
+        .collect()
+}
+
+/// `items`, each with the values of [`query_values`].
+fn with_query_values(items: &[IndexedItem], zone: &TimeZoneName) -> Vec<IndexedItem> {
+    items
+        .iter()
+        .zip(0_usize..)
+        .map(|(item, n)| IndexedItem {
+            item: item.item.clone().with_fields(query_values(item, n, zone)),
+            ..item.clone()
+        })
+        .collect()
+}
+
+/// The items of `declared`'s kind of `items` visible at `moment` meeting every condition of
+/// `query`, with the kind's defaults applied: in the kind's order (a dated kind's newest first
+/// by when they became visible, then by identity; a hierarchical kind's by identity), then
+/// sorted as `query` says, ties keeping that order.
+fn queried(
+    items: &[IndexedItem],
+    declared: &ContentType,
+    moment: Timestamp,
+    query: &FieldQuery,
+) -> Vec<ContentId> {
+    let mut found: Vec<_> = items
+        .iter()
+        .filter(|item| item.item.kind() == declared.kind() && item.visible_from.at(moment))
+        .map(|item| {
+            let order = (!declared.hierarchical()).then_some(Reverse(item.visible_from));
+            let fields = declared.complete(&item.item.details().fields);
+            (order, item.item.id(), fields)
+        })
+        .filter(|(_, _, fields)| query.matches(fields))
+        .collect();
+    found.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    found.sort_by(|a, b| query.compare(&a.2, &b.2));
+    found.into_iter().map(|(_, id, _)| id).collect()
+}
+
+/// The queries asked about `declared`'s kind: none at all; each queryable field sorted both
+/// ways unless it is a list; equal to each value an item of the kind has, or for a list
+/// containing it; for a field with ranges, between each two values next to each other, from the
+/// least on, and up to the greatest; and the conditions every value of one item meets, eight of
+/// them, sorted by its first field that is not a list.
+fn queries_of(declared: &ContentType, items: &[IndexedItem]) -> Vec<FieldQuery> {
+    let on = |field: &FieldName, test| Condition {
+        field: field.clone(),
+        test,
+    };
+    let filter = |conditions| FieldQuery {
+        conditions,
+        sort: None,
+    };
+    let of_kind: Vec<Fields> = items
+        .iter()
+        .filter(|item| item.item.kind() == declared.kind())
+        .map(|item| declared.complete(&item.item.details().fields))
+        .collect();
+    let mut queries = vec![FieldQuery::default()];
+    let mut together = Vec::new();
+    for (_, field) in declared.queryable() {
+        let name = field.name();
+        let list = field.options().list;
+        let held: BTreeSet<FieldValue> = of_kind
+            .iter()
+            .filter_map(|fields| fields.get(name).cloned())
+            .flat_map(|value| match value {
+                FieldValue::List(values) => values,
+                value => vec![value],
+            })
+            .collect();
+        let test = |value: &FieldValue| {
+            if list {
+                Test::Contains(value.clone())
+            } else {
+                Test::Equals(value.clone())
+            }
+        };
+        queries.extend(held.iter().map(|value| filter(vec![on(name, test(value))])));
+        together.extend(held.first().map(|value| on(name, test(value))));
+        if !list {
+            queries.extend(
+                [Direction::Ascending, Direction::Descending].map(|direction| FieldQuery {
+                    conditions: Vec::new(),
+                    sort: Some((name.clone(), direction)),
+                }),
+            );
+        }
+        if !list && field.field_type().has_range() {
+            let values: Vec<&FieldValue> = held.iter().collect();
+            let between = |from: Option<&FieldValue>, to: Option<&FieldValue>| {
+                filter(vec![on(
+                    name,
+                    Test::Between {
+                        from: from.cloned(),
+                        to: to.cloned(),
+                    },
+                )])
+            };
+            queries.extend(
+                values
+                    .iter()
+                    .zip(values.iter().skip(1))
+                    .map(|(from, to)| between(Some(from), Some(to))),
+            );
+            queries.extend(values.first().map(|first| between(Some(first), None)));
+            queries.extend(values.last().map(|last| between(None, Some(last))));
+        }
+    }
+    let sort = declared
+        .queryable()
+        .find(|(_, field)| !field.options().list)
+        .map(|(_, field)| (field.name().clone(), Direction::Descending));
+    let eight = together
+        .iter()
+        .cycle()
+        .take(MAX_CONDITIONS)
+        .cloned()
+        .collect();
+    queries.push(FieldQuery {
+        conditions: eight,
+        sort,
+    });
+    queries
+}
+
+/// A few of the moments worth asking about, from first to last.
+fn query_moments(items: &[IndexedItem]) -> Vec<Timestamp> {
+    let mut all = moments(items);
+    all.sort_unstable();
+    all.dedup();
+    let step = all.len() / 3 + 1;
+    all.into_iter()
+        .step_by(step)
+        .chain([Timestamp::MAX])
+        .collect()
+}
+
+/// Whether `query` answers, at a few moments and for every kind of the build, each query of
+/// [`queries_of`] as [`queried`] says, whole and in consecutive windows, and nothing for a kind
+/// the build does not have.
+fn answers_queries(index: &impl ContentIndex, items: &[IndexedItem]) -> bool {
+    let unknown = TypeSlug::new("no-such-kind").is_ok_and(|slug| {
+        let kind = ContentKind::Custom(slug);
+        index.query(Timestamp::MAX, kind, &FieldQuery::default(), 0, u64::MAX) == Ok(Vec::new())
+    });
+    let moments = query_moments(items);
+    unknown
+        && index.build().types.iter().all(|declared| {
+            let queries = queries_of(declared, items);
+            moments.iter().all(|&moment| {
+                queries.iter().all(|query| {
+                    let expected = queried(items, declared, moment, query);
+                    pages(&expected, &[3], |offset, limit| {
+                        index.query(moment, declared.kind(), query, offset, limit)
+                    })
+                })
+            })
+        })
+}
+
+/// Whether a store fresh from `fresh`, given `items` and `terms` with the first item put once
+/// changed and then again as it is, answers as `items` say.
+fn later_put_wins<S: IndexStore>(
+    fresh: &impl Fn() -> S,
+    items: &[IndexedItem],
+    terms: &[IndexedTerm],
+    build: &IndexBuild,
+) -> bool {
+    items.first().is_some_and(|item| {
+        let mut changed = item.clone();
+        changed.body.push_str("changed\n");
+        let store = fresh();
+        replace(&store, [&changed].into_iter().chain(items), terms, build).is_ok()
+            && store.open().is_ok_and(|index| answers(&index, items))
+    })
+}
+
+/// Whether a store fresh from `fresh`, given `items` with values of queryable fields
+/// ([`with_query_values`]) and `terms`, answers every query by field as [`answers_queries`] says.
+fn queries_hold<S: IndexStore>(
+    fresh: &impl Fn() -> S,
+    items: &[IndexedItem],
+    terms: &[IndexedTerm],
+    zone: &TimeZoneName,
+) -> bool {
+    let valued = with_query_values(items, zone);
+    let valued_build = IndexBuild {
+        types: query_types(),
+        ..build(FIRST, zone, &valued)
+    };
+    let store = fresh();
+    replace(&store, &valued, terms, &valued_build).is_ok()
+        && store
+            .open()
+            .is_ok_and(|index| answers_queries(&index, &valued))
 }
 
 /// Whether two stores fresh from `fresh`, given `items` and `terms` in opposite orders, answer
@@ -347,16 +678,18 @@ fn order_free<S: IndexStore>(
 }
 
 /// Checks through the port only, with stores from `fresh` that each start empty, and `items`, a
-/// valid set of at least three posts and pages whose dates mean instants in `zone`: that a new
+/// valid set of at least three items of posts, pages, and the kinds of
+/// [`crate::content::sample_types`] whose dates mean instants in `zone`: that a new
 /// store has no index; that a built index answers every query as the contract says and has the
 /// build record it was given; that a reader keeps the index it opened while a later one commits;
 /// that a rebuild dropped before its commit changes nothing; that a second rebuild while one runs
 /// is refused with `InUse`; that a later `put` of the same identity replaces the earlier one; that
-/// the order of `put`s does not change what the index answers; and that `visible_posts` and
-/// `next_change` answer, at every instant an item becomes visible and the nanosecond before it,
+/// the order of `put`s does not change what the index answers; that every query answers for
+/// every kind of the build; and that `visible` and `next_change` answer, at every instant an item becomes visible and the nanosecond before it,
 /// as a reference computed from every item does; and that `terms` and `term` find each of `terms`,
 /// the terms of `items` with their counts, and that `term_items` and `filtered_posts` answer at
 /// those moments, whole and in windows, as a reference computed from every item and term does.
+/// A dated kind's items come newest first, a hierarchical kind's by path or slug.
 ///
 /// # Errors
 ///
@@ -378,7 +711,7 @@ pub fn check<S: IndexStore>(
         .is_ok_and(|index| index.build() == &first && answers(index, items));
     let visible = opened
         .as_ref()
-        .is_ok_and(|index| lists_visible_posts(index, items));
+        .is_ok_and(|index| lists_visible(index, items));
     let next = opened
         .as_ref()
         .is_ok_and(|index| finds_next_change(index, items));
@@ -386,7 +719,7 @@ pub fn check<S: IndexStore>(
         (
             answers_terms(index, terms),
             lists_term_items(index, items, terms),
-            lists_filtered_posts(index, items, terms),
+            lists_filtered(index, items, terms),
         )
     });
     let kept = opened.as_ref().is_ok_and(|reader| {
@@ -406,14 +739,9 @@ pub fn check<S: IndexStore>(
         .rebuild()
         .is_ok_and(|_running| matches!(store.rebuild(), Err(IndexError::InUse)))
         && store.rebuild().is_ok();
-    let replaced = items.first().is_some_and(|item| {
-        let mut changed = item.clone();
-        changed.body.push_str("changed\n");
-        let store = fresh();
-        replace(&store, [&changed].into_iter().chain(items), terms, &first).is_ok()
-            && store.open().is_ok_and(|index| answers(&index, items))
-    });
+    let replaced = later_put_wins(&fresh, items, terms, &first);
     let same = order_free(&fresh, items, terms, &first);
+    let queries = queries_hold(&fresh, items, terms, zone);
     verdict(
         "IndexStore",
         [
@@ -427,7 +755,7 @@ pub fn check<S: IndexStore>(
             ),
             (
                 built && visible,
-                "visible_posts must list the posts visible at the moment, newest first, that the filter takes, in windows without repeats or gaps",
+                "visible must list the items of a dated kind visible at the moment, newest first, that the filter takes, in windows without repeats or gaps, and none of a hierarchical kind",
             ),
             (
                 built && next,
@@ -439,11 +767,11 @@ pub fn check<S: IndexStore>(
             ),
             (
                 built && archived,
-                "term_items must list the items of a term and the terms below it visible at the moment, each once, posts newest first and pages by path, in windows without repeats or gaps",
+                "term_items must list the items of a term and the terms below it visible at the moment, each once, a dated kind's newest first and a hierarchical kind's by path, in windows without repeats or gaps",
             ),
             (
                 built && filtered,
-                "filtered_posts must list the posts visible at the moment holding every term, newest first, in windows without repeats or gaps",
+                "filtered must list the items of a dated kind visible at the moment holding every term, newest first, in windows without repeats or gaps, and none of a hierarchical kind",
             ),
             (
                 kept,
@@ -464,6 +792,10 @@ pub fn check<S: IndexStore>(
             (
                 same,
                 "the order of puts must not change what the index answers",
+            ),
+            (
+                queries,
+                "query must list the items of a kind visible at the moment meeting every condition, each once, in the kind's order or by the sort field with ties in the kind's order and items without a value last, in windows without repeats or gaps, and none of a kind the build does not have",
             ),
         ],
     )

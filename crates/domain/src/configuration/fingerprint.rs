@@ -82,7 +82,11 @@ impl SiteConfiguration {
         });
         let declared = taxonomies.declared().flat_map(|taxonomy| {
             let key = |field: &str| format!("taxonomies.{}.{field}", taxonomy.slug());
-            let kinds: Vec<&str> = taxonomy.kinds().iter().map(|kind| kind.folder()).collect();
+            let kinds: Vec<&str> = taxonomy
+                .kinds()
+                .iter()
+                .map(crate::content::ContentKind::folder)
+                .collect();
             [
                 (key("name"), Some(taxonomy.name().as_str().to_owned())),
                 (
@@ -92,8 +96,33 @@ impl SiteConfiguration {
                 (key("kinds"), Some(kinds.join(","))),
             ]
         });
-        let owned: Vec<(String, Option<String>)> =
-            default_category.into_iter().chain(declared).collect();
+        // Type lines likewise (specs/013-custom-content-types research R1).
+        let types = self.content_types().declared().flat_map(|declared| {
+            let key = |field: &str| format!("types.{}.{field}", declared.kind().folder());
+            [
+                (key("name"), Some(declared.name().as_str().to_owned())),
+                (
+                    key("hierarchical"),
+                    Some(declared.hierarchical().to_string()),
+                ),
+            ]
+        });
+        // Field lines likewise, one per field in declaration order, which numbers the queryable
+        // ones.
+        let fields_of = self.content_types().iter().flat_map(|declared| {
+            declared.fields().iter().map(|field| {
+                (
+                    format!("fields.{}.{}", declared.kind().folder(), field.name()),
+                    Some(field_line(field)),
+                )
+            })
+        });
+        let owned: Vec<(String, Option<String>)> = default_category
+            .into_iter()
+            .chain(declared)
+            .chain(types)
+            .chain(fields_of)
+            .collect();
         let lines = fields
             .into_iter()
             .map(|(key, value)| (key.to_owned(), value))
@@ -112,6 +141,45 @@ impl SiteConfiguration {
         );
         Fingerprint(digest.finalize().into())
     }
+}
+
+/// The settings of `field`, each `name=value` and separated by `;`, absent ones as `-`.
+fn field_line(field: &crate::content::FieldDeclaration) -> String {
+    let options = field.options();
+    let rules = &options.rules;
+    let shown = |value: Option<String>| value.unwrap_or_else(|| "-".to_owned());
+    let number = |value: Option<usize>| shown(value.map(|n| n.to_string()));
+    let kinds: Vec<&str> = rules
+        .kinds
+        .iter()
+        .map(crate::content::ContentKind::folder)
+        .collect();
+    [
+        ("type", field.field_type().as_str().to_owned()),
+        ("list", options.list.to_string()),
+        ("required", options.required.to_string()),
+        ("queryable", options.queryable.to_string()),
+        (
+            "default",
+            shown(options.default.as_ref().map(ToString::to_string)),
+        ),
+        (
+            "label",
+            shown(options.label.as_ref().map(|l| l.as_str().to_owned())),
+        ),
+        ("min_length", number(rules.min_length)),
+        ("max_length", number(rules.max_length)),
+        ("min", shown(rules.min.as_ref().map(ToString::to_string))),
+        ("max", shown(rules.max.as_ref().map(ToString::to_string))),
+        ("values", rules.values.join(",")),
+        ("kinds", kinds.join(",")),
+        ("min_count", number(rules.min_count)),
+        ("max_count", number(rules.max_count)),
+    ]
+    .iter()
+    .map(|(name, value)| format!("{name}={}:{value}", value.len()))
+    .collect::<Vec<_>>()
+    .join(";")
 }
 
 /// One line of the encoding: `key:<len>:<value>\n`, or `key:-\n` when absent.

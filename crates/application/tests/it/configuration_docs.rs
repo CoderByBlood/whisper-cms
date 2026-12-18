@@ -1,7 +1,10 @@
 //! docs/configuration.md documents every setting of both schemas with the same name, type,
 //! required flag, and default (research R12).
 
-use application::configuration::{Field, SETTINGS_SCHEMA, SITE_SCHEMA, TAXONOMY_SCHEMA};
+use application::configuration::{
+    FIELD_SCHEMA, Field, SETTINGS_SCHEMA, SITE_SCHEMA, TAXONOMY_SCHEMA, TYPE_SCHEMA,
+};
+use domain::content::FieldType;
 
 const DOCS: &str = include_str!("../../../../docs/configuration.md");
 
@@ -56,4 +59,25 @@ fn the_local_settings_table_matches_the_schema() {
 #[test]
 fn the_custom_taxonomy_table_matches_the_schema() {
     check("\n## Custom taxonomies\n", TAXONOMY_SCHEMA);
+}
+
+#[test]
+fn the_custom_type_table_matches_the_schema() {
+    check("\n## Custom content types\n", TYPE_SCHEMA);
+}
+
+#[test]
+fn the_custom_field_tables_match_the_schema_and_the_field_types() {
+    let section = "\n## Custom fields\n";
+    check(section, FIELD_SCHEMA);
+    let types: Vec<String> = rows(section)
+        .into_iter()
+        .filter(|row| row.len() == 2)
+        .filter_map(|row| row.into_iter().next())
+        .collect();
+    let all_types: Vec<String> = FieldType::ALL
+        .iter()
+        .map(|field_type| format!("`{}`", field_type.as_str()))
+        .collect();
+    assert_eq!(types, all_types);
 }

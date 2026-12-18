@@ -5,23 +5,9 @@ use domain::configuration::InvalidValue;
 use domain::content::{
     ContentId, ContentKind, ContentPath, ContentStatus, ContentTitle, Excerpt, FeaturedImage, Slug,
 };
-use domain::policy::{ItemKind, Status};
+use domain::policy::Status;
 
 type TestResult = Result<(), InvalidValue>;
-
-#[test]
-fn kinds_have_folders_and_names() {
-    assert_eq!(ContentKind::ALL, [ContentKind::Post, ContentKind::Page]);
-    assert_eq!(ContentKind::Post.folder(), "posts");
-    assert_eq!(ContentKind::Page.folder(), "pages");
-    assert_eq!(ContentKind::Post.name(), "post");
-    assert_eq!(ContentKind::Page.name(), "page");
-    assert_eq!(ContentKind::from_folder("pages"), Some(ContentKind::Page));
-    assert_eq!(ContentKind::from_folder("posts"), Some(ContentKind::Post));
-    assert_eq!(ContentKind::from_folder("Posts"), None);
-    assert_eq!(ItemKind::from(ContentKind::Post), ItemKind::Post);
-    assert_eq!(ItemKind::from(ContentKind::Page), ItemKind::Page);
-}
 
 #[test]
 fn content_paths_are_kept_in_composed_form() -> TestResult {
@@ -171,9 +157,9 @@ fn statuses_are_draft_published_scheduled_or_private() -> TestResult {
 
 #[test]
 fn scheduled_items_and_published_or_private_posts_need_a_date() {
-    let needs = |kind| ContentStatus::ALL.map(|status| status.needs_date(kind));
-    assert_eq!(needs(ContentKind::Post), [false, true, true, true]);
-    assert_eq!(needs(ContentKind::Page), [false, false, true, false]);
+    let needs = |dated| ContentStatus::ALL.map(|status| status.needs_date(dated));
+    assert_eq!(needs(true), [false, true, true, true]);
+    assert_eq!(needs(false), [false, false, true, false]);
     assert_eq!(
         InvalidValue::StatusNeedsDate {
             status: "scheduled"

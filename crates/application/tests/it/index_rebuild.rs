@@ -62,10 +62,19 @@ fn files(front_matter: &FakeFrontMatter, items: &[IndexedItem]) -> Vec<(String, 
 impl Site {
     /// A site whose commit holds the sample items, `site.toml`, and `extra`.
     fn new(extra: &[(&str, &[u8])]) -> Self {
+        Self::with(&[], extra)
+    }
+
+    /// A site whose commit holds the sample items, `items`, `site.toml`, and `extra`.
+    fn with(items: &[IndexedItem], extra: &[(&str, &[u8])]) -> Self {
         let repositories = FakeRepositories::default();
         let source = RepositorySource::Local(PathBuf::from("/source"));
         let front_matter = FakeFrontMatter::default();
-        let mut written = files(&front_matter, &sample_indexed_items());
+        let all_items: Vec<IndexedItem> = sample_indexed_items()
+            .into_iter()
+            .chain(items.iter().cloned())
+            .collect();
+        let mut written = files(&front_matter, &all_items);
         written.extend(sample_term_files(&front_matter));
         let mut all: Vec<(&str, &[u8])> = written
             .iter()
@@ -104,8 +113,11 @@ impl Site {
             &self.front_matter,
             store,
             &FakeMetrics::default(),
-            &zone(),
-            &testkit::content::sample_taxonomies(),
+            application::content::SiteRules {
+                zone: &zone(),
+                taxonomies: &testkit::content::sample_taxonomies(),
+                types: &domain::content::ContentTypes::default(),
+            },
             None,
         )
     }
@@ -121,6 +133,8 @@ fn earlier() -> (FakeIndexStore, Vec<IndexedItem>) {
         posts: 2,
         pages: 0,
         taxonomies: domain::content::Taxonomies::default(),
+        types: domain::content::ContentTypes::default(),
+        custom: std::collections::BTreeMap::new(),
     };
     (FakeIndexStore::default().with_index(build, &items), items)
 }
@@ -149,6 +163,8 @@ fn a_rebuild_writes_every_item_with_its_body_and_the_build_record() {
             posts: u64::try_from(posts).unwrap(),
             pages: u64::try_from(expected.len() - posts).unwrap(),
             taxonomies: sample_taxonomies(),
+            types: domain::content::ContentTypes::default(),
+            custom: std::collections::BTreeMap::new(),
         }
     );
     assert_eq!(store.committed_items(), Some(expected));
@@ -245,8 +261,11 @@ fn a_site_without_content_builds_an_empty_index() {
         &FakeFrontMatter::default(),
         &store,
         &FakeMetrics::default(),
-        &zone(),
-        &testkit::content::sample_taxonomies(),
+        application::content::SiteRules {
+            zone: &zone(),
+            taxonomies: &testkit::content::sample_taxonomies(),
+            types: &domain::content::ContentTypes::default(),
+        },
         None,
     )
     .unwrap();
@@ -264,8 +283,11 @@ fn a_missing_repository_is_refused_first() {
         &site.front_matter,
         &store,
         &FakeMetrics::default(),
-        &zone(),
-        &testkit::content::sample_taxonomies(),
+        application::content::SiteRules {
+            zone: &zone(),
+            taxonomies: &testkit::content::sample_taxonomies(),
+            types: &domain::content::ContentTypes::default(),
+        },
         None,
     );
     assert_eq!(refused, Err(RebuildError::NoRepository));
@@ -640,4 +662,96 @@ fn each_item_is_put_visible_from_its_status_date_and_pages_above_it() {
     for (kind, at, visible) in expected {
         assert_eq!(visible_from(kind, at), visible, "{at}");
     }
+}
+
+/// `indexed` without any terms: the custom samples copy terms of taxonomies that classify posts
+/// and pages only.
+fn without_terms(indexed: IndexedItem) -> IndexedItem {
+    use domain::content::{Assignments, ContentItem, Details, Page, Post};
+    let strip = |details: &Details| Details {
+        terms: Assignments::default(),
+        ..details.clone()
+    };
+    let item = match &indexed.item {
+        ContentItem::Post(post) => ContentItem::Post(
+            Post::new(
+                post.kind(),
+                post.path().clone(),
+                strip(post.details()),
+                post.sticky(),
+            )
+            .unwrap(),
+        ),
+        ContentItem::Page(page) => ContentItem::Page(
+            Page::new(
+                page.kind(),
+                page.path().clone(),
+                strip(page.details()),
+                page.parent().cloned(),
+            )
+            .unwrap(),
+        ),
+    };
+    IndexedItem {
+        item,
+        terms: Vec::new(),
+        ..indexed
+    }
+}
+
+#[test]
+fn custom_items_are_written_and_counted_by_kind_and_the_build_records_the_types() {
+    let custom: Vec<IndexedItem> = testkit::content::sample_custom_items()
+        .into_iter()
+        .map(without_terms)
+        .collect();
+    let site = Site::with(&custom, &[]);
+    let store = FakeIndexStore::default();
+    let types = testkit::content::sample_types();
+    let rebuilt = rebuild_index(
+        &site.clone,
+        &site.front_matter,
+        &store,
+        &FakeMetrics::default(),
+        application::content::SiteRules {
+            zone: &zone(),
+            taxonomies: &sample_taxonomies(),
+            types: &types,
+        },
+        None,
+    )
+    .unwrap();
+    let count = |kind: ContentKind| {
+        u64::try_from(
+            custom
+                .iter()
+                .filter(|item| item.item.kind() == kind)
+                .count(),
+        )
+        .unwrap()
+    };
+    let slug = |text: &str| domain::content::TypeSlug::new(text).unwrap();
+    assert_eq!(rebuilt.build.types, types);
+    assert_eq!(
+        rebuilt.build.custom,
+        std::collections::BTreeMap::from([
+            (slug("docs"), count(ContentKind::Custom(slug("docs")))),
+            (slug("recipes"), count(ContentKind::Custom(slug("recipes")))),
+        ])
+    );
+    let samples = sample_indexed_items();
+    assert_eq!(
+        (rebuilt.build.posts + rebuilt.build.pages),
+        u64::try_from(samples.len()).unwrap()
+    );
+    // Each custom item is written under its kind, visible when the post or page it copies is.
+    let committed = store.committed_items().unwrap();
+    for expected in &custom {
+        let found = committed
+            .iter()
+            .find(|item| item.item.id() == expected.item.id())
+            .unwrap();
+        assert_eq!(found, expected);
+    }
+    assert_eq!(committed.len(), samples.len() + custom.len());
 }

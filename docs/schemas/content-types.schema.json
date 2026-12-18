@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "whisper type list --format json",
+  "description": "A site's content types and their custom fields, as `whisper type list --format json` writes them (specs/013-custom-content-types research R13). Posts, then pages, then the types site.toml declares, by slug.",
+  "type": "object",
+  "required": ["outcome", "commit", "types"],
+  "additionalProperties": false,
+  "properties": {
+    "outcome": { "const": "listed" },
+    "commit": {
+      "description": "The commit the content index was built from.",
+      "type": "string"
+    },
+    "types": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/type" }
+    }
+  },
+  "$defs": {
+    "type": {
+      "type": "object",
+      "required": ["kind", "name", "hierarchical", "items", "fields"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "description": "`posts`, `pages`, or the slug of a declared type, which is also its folder under content/.",
+          "type": "string"
+        },
+        "name": { "type": "string" },
+        "hierarchical": {
+          "description": "Whether its items have parents, as pages do; otherwise they are dated, as posts are.",
+          "type": "boolean"
+        },
+        "items": {
+          "description": "Its items in the content index, of any status.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "fields": {
+          "description": "Its custom fields, in the order site.toml declares them.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/field" }
+        }
+      }
+    },
+    "field": {
+      "type": "object",
+      "required": ["name", "label", "type", "list", "required", "queryable", "default", "rules"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "label": {
+          "description": "The label editors show: its `label`, or its name when it has none.",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "text",
+            "long_text",
+            "integer",
+            "decimal",
+            "boolean",
+            "date",
+            "choice",
+            "address",
+            "media",
+            "reference"
+          ]
+        },
+        "list": {
+          "description": "Whether its value is a list of values of its type.",
+          "type": "boolean"
+        },
+        "required": { "type": "boolean" },
+        "queryable": {
+          "description": "Whether items may be found and sorted by it.",
+          "type": "boolean"
+        },
+        "default": {
+          "description": "The value an item that does not give it has, as front matter writes it: a string for text, choices, addresses, media, dates, and references (`kind/path`); a number; a boolean; or a list of those. `null` when it has none.",
+          "type": ["string", "integer", "number", "boolean", "array", "null"],
+          "items": { "type": ["string", "integer", "number", "boolean"] }
+        },
+        "rules": { "$ref": "#/$defs/rules" }
+      }
+    },
+    "rules": {
+      "description": "The rules its declaration gives; those it does not give are left out.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "min_length": { "type": "integer", "minimum": 1 },
+        "max_length": { "type": "integer", "minimum": 1 },
+        "min": {
+          "description": "The least integer or number, or the earliest date as written.",
+          "type": ["integer", "number", "string"]
+        },
+        "max": {
+          "description": "The greatest integer or number, or the latest date as written.",
+          "type": ["integer", "number", "string"]
+        },
+        "values": {
+          "description": "The values of a choice.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "kinds": {
+          "description": "The kinds a reference may name.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "min_count": { "type": "integer", "minimum": 1 },
+        "max_count": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

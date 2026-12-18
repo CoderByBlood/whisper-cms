@@ -93,8 +93,11 @@ pub enum ProblemCode {
     MissingParent,
     /// A term defined twice, or an item naming one term twice.
     DuplicateTerm,
-    /// A taxonomy field on a kind it does not classify, or a nested path in a flat taxonomy.
+    /// A taxonomy field on a kind it does not classify, a nested path in a flat taxonomy, or a
+    /// reference to an item of a kind its field does not take.
     WrongKind,
+    /// A reference field naming no item.
+    UnknownReference,
     /// A taxonomy declared with a name the front matter already uses, or a built-in one's.
     ReservedName,
 }
@@ -145,6 +148,7 @@ impl ProblemCode {
             Self::MissingParent => "missing-parent",
             Self::DuplicateTerm => "duplicate-term",
             Self::WrongKind => "wrong-kind",
+            Self::UnknownReference => "unknown-reference",
             Self::ReservedName => "reserved-name",
         }
     }

@@ -26,5 +26,6 @@ mod rebuild_index;
 mod secret;
 mod signers_timing;
 mod taxonomy_list;
+mod type_list;
 mod validate;
 mod validate_content;

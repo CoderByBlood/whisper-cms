@@ -78,6 +78,8 @@ kinds = ["posts"]
 | `environments` | table of strings | yes | — | 1–16 entries. Each name is 1–32 characters: a lowercase letter, then lowercase letters, digits, or `-`. Each value is a Git branch name of 1–100 ASCII letters, digits, `-`, `_`, `.`, and `/`, not starting with `-`, `.`, or `/`, not ending with `/`, `.`, or `.lock`, without `..`, `//`, or `/.`, and not `HEAD`. No two environments may name the same branch. |
 | `site.default_category` | string | no | — | The path of a category, such as `uncategorized` or `news/general`: 1–10 slugs separated by `/`. Posts that list no category are filed under it, and `content/taxonomies/categories.toml` must define it. |
 | `taxonomies` | table | no | — | At most 32 entries, each a [custom taxonomy](#custom-taxonomies) keyed by its slug: 1–32 lowercase letters, digits, and `-`. A slug may not be `categories` or `tags`, which are built in, nor a front-matter field (`title`, `slug`, `status`, `author`, `date`, `updated`, `excerpt`, `featured_image`, `sticky`, `parent`). |
+| `types` | table | no | — | At most 32 entries, each a [custom content type](#custom-content-types) keyed by its slug: 1–32 lowercase ASCII letters, digits, and `-`. A slug may not be `posts`, `pages`, or `taxonomies`, which are folders of `content/` already, nor a taxonomy's slug. |
+| `fields` | table | no | — | The [custom fields](#custom-fields) of each kind: a table keyed by `posts`, `pages`, or a declared type's slug, each holding at most 64 fields keyed by name, 8 of them queryable. |
 
 No other settings are allowed, at any level.
 
@@ -123,6 +125,10 @@ production = "main"
 # name = "Series"
 # hierarchical = true
 # kinds = ["posts"]
+# The site's own content types, each a `[types.<slug>]` table.
+# [types.recipes]
+# name = "Recipes"
+# hierarchical = false
 ```
 
 ## Custom taxonomies
@@ -136,7 +142,89 @@ them (see [Content](content.md#taxonomies)).
 | ------- | ---- | -------- | ------- | -------------- |
 | `name` | string | yes | — | 1–200 characters on one line. |
 | `hierarchical` | boolean | no | `false` | `true` lets its terms have parents, as categories do; `false` keeps them flat, as tags are. |
-| `kinds` | array of strings | yes | — | `posts`, `pages`, or both, each once. |
+| `kinds` | array of strings | yes | — | `posts`, `pages`, or [declared types](#custom-content-types), each once. |
+
+## Custom content types
+
+Besides posts and pages, a site may declare its own kinds of content. Each `[types.<slug>]` table
+declares one; its items are the files under `content/<slug>/`, checked, indexed, and listed as
+posts and pages are (see [Content](content.md#custom-content-types)). A type is dated, as posts
+are, unless it is hierarchical, as pages are.
+
+```toml
+[types.recipes]
+name = "Recipes"
+
+[types.docs]
+name = "Docs"
+hierarchical = true
+```
+
+| Setting | Type | Required | Default | Allowed values |
+| ------- | ---- | -------- | ------- | -------------- |
+| `name` | string | yes | — | 1–200 characters on one line. |
+| `hierarchical` | boolean | no | `false` | `true` gives its items parents and paths, as pages have; `false` gives them dates, `sticky`, and the newest-first order of posts. |
+
+## Custom fields
+
+Each kind, posts and pages included, may declare typed fields of its own. A
+`[fields.<kind>.<name>]` table declares one: `<kind>` is `posts`, `pages`, or a declared type's
+slug, and `<name>` is 1–64 lowercase ASCII letters, digits, and `_`, starting with a letter. Items
+give their values under a `fields` table in their front matter (see
+[Content](content.md#custom-fields)), where each is checked against its declaration.
+
+```toml
+[fields.recipes.servings]
+type = "integer"
+required = true
+min = 1
+max = 50
+queryable = true
+
+[fields.recipes.cuisine]
+type = "choice"
+values = ["thai", "french", "mexican"]
+default = "thai"
+
+[fields.recipes.ingredients]
+type = "text"
+list = true
+max_count = 100
+```
+
+| Setting | Type | Required | Default | Allowed values |
+| ------- | ---- | -------- | ------- | -------------- |
+| `type` | string | yes | — | One of the field types below. |
+| `list` | boolean | no | `false` | `true` makes the value a list of values of the type; an empty list is no value. |
+| `required` | boolean | no | `false` | `true` makes every item of the kind give a value. Refused with `default`. |
+| `default` | the field's type | no | — | The value of an item that gives none, which every rule of the field must accept. Refused with `required`. |
+| `queryable` | boolean | no | `false` | `true` indexes the field, so the site can list the items of the kind whose values meet up to 8 conditions (equal to a value, a list holding a value, or a range), sorted by it; at most 8 fields of a kind. Refused for `long_text`, `address`, and `media`. |
+| `label` | string | no | — | The label editors show, 1–200 characters on one line; the field's name when none. |
+| `min_length` | integer | no | — | For `text` and `long_text`: the fewest characters. |
+| `max_length` | integer | no | — | For `text` and `long_text`: the most characters, at most 10,000. |
+| `min` | the field's type | no | — | For `integer`, `decimal`, and `date`: the least value. |
+| `max` | the field's type | no | — | For `integer`, `decimal`, and `date`: the greatest value, not below `min`. |
+| `values` | array of strings | no | — | For `choice`, and required there: the values allowed, 1–100 different strings. |
+| `kinds` | array of strings | no | — | For `reference`, and required there: the kinds of items it may name, `posts`, `pages`, or declared types. |
+| `min_count` | integer | no | — | For lists: the fewest values. |
+| `max_count` | integer | no | — | For lists: the most values, at most 1,000. |
+
+| Field type | Value in front matter |
+| ---------- | --------------------- |
+| `text` | A string of 1–10,000 characters on one line. |
+| `long_text` | A string of 1–10,000 characters; line breaks allowed. |
+| `integer` | A whole number. |
+| `decimal` | A number, finite; whole numbers are accepted. |
+| `boolean` | `true` or `false`. |
+| `date` | A date or date and time without quotes, in the site's time zone unless it gives an offset. |
+| `choice` | One of the field's `values`. |
+| `address` | An `https://` address. |
+| `media` | A path under `media/`, such as `2026/soup.jpg`, or an `https://` address. |
+| `reference` | An item of the site, `<kind>/<path>`, such as `recipes/2026/thai-soup`, of one of the field's `kinds`. |
+
+A rule the field's type does not have is refused as an unknown setting, and so is a field of a
+kind the site does not have. Changing a declaration changes the site's configuration fingerprint,
+so the index is rebuilt.
 
 ## Local instance settings
 
@@ -191,7 +279,7 @@ share. At most 50 problems are listed per file, followed by a count of the rest.
 | `wrong-type` | A setting has the wrong kind of value. |
 | `invalid-value` | A setting's value breaks its rule. |
 | `duplicate-branch` | Two environments name the same branch. |
-| `reserved-name` | A declared taxonomy's slug is `categories`, `tags`, or a front-matter field. |
+| `reserved-name` | A declared taxonomy's slug is `categories`, `tags`, or a front-matter field; or a declared type's slug is `posts`, `pages`, `taxonomies`, or a taxonomy's. |
 | `credential-in-address` | An address contains a user name or password. |
 | `insecure-address` | A repository address uses `http://` or `git://`. |
 

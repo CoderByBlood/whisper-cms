@@ -4,9 +4,9 @@
 use domain::configuration::{InvalidValue, TimeZoneName};
 use domain::content::{
     Assignments, ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus,
-    ContentTitle, Dates, Details, Page, Post, Slug, WrittenDate,
+    ContentTitle, Dates, Details, Page, Post, Slug, TypeSlug, WrittenDate,
 };
-use domain::policy::{IdentityId, IdentityName};
+use domain::policy::{IdentityId, IdentityName, ItemKind};
 
 type TestResult = Result<(), InvalidValue>;
 
@@ -184,6 +184,7 @@ fn updated_needs_a_date_and_may_not_come_before_it() -> TestResult {
 
 fn details(status: ContentStatus, dates: Dates) -> Result<Details, InvalidValue> {
     Ok(Details {
+        fields: domain::content::Fields::default(),
         title: ContentTitle::new("Hello")?,
         slug: Slug::new("hello")?,
         status,
@@ -200,8 +201,18 @@ fn posts_and_pages_need_the_date_their_status_needs() -> TestResult {
     let path = ContentPath::new("hello")?;
     let dated = Dates::new(Some(date("2026-12-17")?), None)?;
     for status in ContentStatus::ALL {
-        let post = Post::new(path.clone(), details(status, Dates::default())?, true);
-        let page = Page::new(path.clone(), details(status, Dates::default())?, None);
+        let post = Post::new(
+            ContentKind::Post,
+            path.clone(),
+            details(status, Dates::default())?,
+            true,
+        );
+        let page = Page::new(
+            ContentKind::Page,
+            path.clone(),
+            details(status, Dates::default())?,
+            None,
+        );
         let refused = InvalidValue::StatusNeedsDate {
             status: status.as_str(),
         };
@@ -219,9 +230,19 @@ fn posts_and_pages_need_the_date_their_status_needs() -> TestResult {
                 assert_eq!(page?.details().status, status);
             }
         }
-        let post = Post::new(path.clone(), details(status, dated)?, false)?;
+        let post = Post::new(
+            ContentKind::Post,
+            path.clone(),
+            details(status, dated)?,
+            false,
+        )?;
         assert_eq!(post.details().status, status);
-        let page = Page::new(path.clone(), details(status, dated)?, None)?;
+        let page = Page::new(
+            ContentKind::Page,
+            path.clone(),
+            details(status, dated)?,
+            None,
+        )?;
         assert_eq!(page.details().dates.date(), dated.date());
     }
     Ok(())
@@ -230,12 +251,14 @@ fn posts_and_pages_need_the_date_their_status_needs() -> TestResult {
 #[test]
 fn items_know_their_identity_kind_and_owner() -> TestResult {
     let post = ContentItem::Post(Post::new(
+        ContentKind::Post,
         ContentPath::new("a/hello")?,
         details(ContentStatus::Draft, Dates::default())?,
         false,
     )?);
     let parent = ContentPath::new("about")?;
     let page = Page::new(
+        ContentKind::Page,
         ContentPath::new("team")?,
         details(ContentStatus::Draft, Dates::default())?,
         Some(parent.clone()),
@@ -254,5 +277,46 @@ fn items_know_their_identity_kind_and_owner() -> TestResult {
     assert_eq!(post.details().slug.as_str(), "hello");
     assert_eq!(page.details().author.as_str(), "ana");
     assert_eq!(page.owner(), IdentityId::Admin(IdentityName::new("ana")?));
+    Ok(())
+}
+
+#[test]
+fn items_of_declared_kinds_have_the_shape_their_constructor_gives() -> TestResult {
+    let recipes = ContentKind::Custom(TypeSlug::new("recipes")?);
+    let draft = || details(ContentStatus::Draft, Dates::default());
+    let path = ContentPath::new("soup")?;
+    let recipe = ContentItem::Post(Post::new(recipes, path.clone(), draft()?, true)?);
+    assert_eq!(recipe.kind(), recipes);
+    assert_eq!(recipe.item_kind(), ItemKind::Post);
+    assert_eq!(recipe.id().to_string(), "content/recipes/soup.md");
+    let docs = ContentKind::Custom(TypeSlug::new("docs")?);
+    let doc = Page::new(docs, path.clone(), draft()?, None)?;
+    assert_eq!(doc.kind(), docs);
+    assert_eq!(ContentItem::Page(doc).item_kind(), ItemKind::Page);
+    assert_eq!(
+        ContentItem::Page(Page::new(ContentKind::Page, path.clone(), draft()?, None)?).item_kind(),
+        ItemKind::Page
+    );
+    assert_eq!(
+        Post::new(ContentKind::Page, path.clone(), draft()?, false),
+        Err(InvalidValue::WrongShape { shape: "dated" })
+    );
+    assert_eq!(
+        Page::new(ContentKind::Post, path, draft()?, None),
+        Err(InvalidValue::WrongShape {
+            shape: "hierarchical"
+        })
+    );
+    assert_eq!(
+        InvalidValue::WrongShape { shape: "dated" }.to_string(),
+        "is not a kind of dated items"
+    );
+    let published = details(ContentStatus::Published, Dates::default())?;
+    assert_eq!(
+        Post::new(recipes, ContentPath::new("x")?, published, false),
+        Err(InvalidValue::StatusNeedsDate {
+            status: "published"
+        })
+    );
     Ok(())
 }

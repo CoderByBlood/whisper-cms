@@ -91,6 +91,22 @@
   terms indexed.
 - `whisper taxonomy list [--at MOMENT]` lists every taxonomy and its terms, with how many items
   hold each and how many visitors see.
+- Custom content types: a site may declare its own kinds of content in `site.toml`, under
+  `[types.<slug>]`, dated as posts are or hierarchical as pages are, with items in
+  `content/<slug>/`. They are checked, indexed, listed, and classified by taxonomies exactly as
+  posts and pages are.
+- Custom fields: each kind, posts and pages included, may declare typed fields under
+  `[fields.<kind>.<name>]`: text, long text, integer, decimal, boolean, date, choice, address,
+  media, or a reference to another item, each optionally a list, required, defaulted, and limited
+  by rules. Items give their values under a `fields` table in front matter, and `whisper validate`
+  checks each, with the new problem code `unknown-reference`.
+- The content index (schema 4) holds every custom item and its fields, and answers the items of
+  any kind, and of a kind whose queryable fields meet up to 8 conditions, sorted by any of them, at
+  any moment; `whisper rebuild-index` reports the items of each declared type.
+- `whisper content list` lists custom items after pages, and `--type KIND` lists one kind.
+  `whisper type list` lists every content type and its fields, in JSON as
+  `docs/schemas/content-types.schema.json` describes. An index built with other taxonomies, types,
+  or fields than `site.toml` declares is refused with the reason `other_configuration`.
 
 ## v0.0.1
 

@@ -1,6 +1,7 @@
 //! Contract tests for the item and build-record encodings (specs/010-content-index/research.md
-//! R8, R9, SC-005), of each item's `visible_from` (specs/011-publishing-states research R7), and of
-//! terms (specs/012-taxonomies research R5).
+//! R8, R9, SC-005), of each item's `visible_from` (specs/011-publishing-states research R7), of
+//! terms (specs/012-taxonomies research R5), and of custom kinds (specs/013-custom-content-types
+//! research R11).
 
 use std::collections::BTreeSet;
 
@@ -10,13 +11,16 @@ use application::index::{
 };
 use domain::configuration::TimeZoneName;
 use domain::content::{
-    Assignments, ContentItem, ContentKind, ContentTitle, Details, Page, Post, Taxonomies, Taxonomy,
-    TaxonomySlug, Term, TermDescription, TermId, TermName, TermPath, VisibleFrom,
+    Assignments, ContentItem, ContentKind, ContentTitle, ContentType, ContentTypes, Details, Page,
+    Post, Taxonomies, Taxonomy, TaxonomySlug, Term, TermDescription, TermId, TermName, TermPath,
+    TypeSlug, VisibleFrom,
 };
 use domain::repository::CommitId;
 use jiff::{SignedDuration, Timestamp};
 use proptest::prelude::*;
-use testkit::content::{SAMPLE_INDEXED_ITEMS, SAMPLE_ZONE, sample_indexed_items};
+use testkit::content::{
+    SAMPLE_INDEXED_ITEMS, SAMPLE_ZONE, sample_custom_items, sample_indexed_items,
+};
 
 #[expect(
     clippy::unwrap_used,
@@ -24,6 +28,10 @@ use testkit::content::{SAMPLE_INDEXED_ITEMS, SAMPLE_ZONE, sample_indexed_items};
 )]
 fn zone() -> TimeZoneName {
     TimeZoneName::parse(SAMPLE_ZONE).unwrap()
+}
+
+fn types() -> domain::content::ContentTypes {
+    testkit::content::sample_types()
 }
 
 fn is_damaged(result: &Result<IndexedItem, IndexError>) -> bool {
@@ -35,7 +43,10 @@ fn every_sample_item_round_trips() {
     let items = sample_indexed_items();
     assert_eq!(items.len(), SAMPLE_INDEXED_ITEMS);
     for item in items {
-        assert_eq!(decode_item(&encode_item(&item), &zone()), Ok(item));
+        assert_eq!(
+            decode_item(&encode_item(&item), &zone(), &types()),
+            Ok(item)
+        );
     }
 }
 
@@ -45,11 +56,14 @@ fn a_record_cut_short_or_followed_by_bytes_is_damaged() {
         let record = encode_item(&item);
         for end in 0..record.len() {
             let cut = record.get(..end).unwrap();
-            assert!(is_damaged(&decode_item(cut, &zone())), "cut at {end}");
+            assert!(
+                is_damaged(&decode_item(cut, &zone(), &types())),
+                "cut at {end}"
+            );
         }
         let mut longer = record.clone();
         longer.push(0);
-        assert!(is_damaged(&decode_item(&longer, &zone())));
+        assert!(is_damaged(&decode_item(&longer, &zone(), &types())));
     }
 }
 
@@ -64,12 +78,17 @@ fn an_unknown_version_kind_or_flag_is_damaged() {
     let changed = |at: usize, byte: u8| {
         let mut record = record.clone();
         *record.get_mut(at).unwrap() = byte;
-        decode_item(&record, &zone())
+        decode_item(&record, &zone(), &types())
     };
     assert!(is_damaged(&changed(0, 1)), "the version before visibility");
     assert!(is_damaged(&changed(0, 2)), "the version before terms");
+    assert!(
+        is_damaged(&changed(0, 3)),
+        "the version before custom kinds"
+    );
     assert!(is_damaged(&changed(0, 9)), "version");
-    assert!(is_damaged(&changed(1, 7)), "kind");
+    assert!(is_damaged(&changed(1, 7)), "shape");
+    assert!(is_damaged(&changed(1, 1)), "a post as hierarchical");
     // The visibility is a tag, and for `From` an instant of 16 bytes, before the body's length;
     // the sticky flag is the byte before it.
     let instant = match post.visible_from {
@@ -91,13 +110,14 @@ fn a_value_the_domain_refuses_is_damaged_never_accepted() {
     let items = sample_indexed_items();
     let item = items.first().unwrap();
     let record = encode_item(item);
-    // The path is the first text: its length, then its bytes, after the version and the kind.
+    // The path is the second text, after the version, the shape, and the kind's folder name.
+    let at = 2 + 4 + item.item.kind().folder().len() + 4;
     let mut bad_path = record.clone();
-    *bad_path.get_mut(6).unwrap() = b'/';
-    assert!(is_damaged(&decode_item(&bad_path, &zone())));
+    *bad_path.get_mut(at).unwrap() = b'/';
+    assert!(is_damaged(&decode_item(&bad_path, &zone(), &types())));
     let mut not_utf8 = record;
-    *not_utf8.get_mut(6).unwrap() = 0xFF;
-    assert!(is_damaged(&decode_item(&not_utf8, &zone())));
+    *not_utf8.get_mut(at).unwrap() = 0xFF;
+    assert!(is_damaged(&decode_item(&not_utf8, &zone(), &types())));
 }
 
 #[test]
@@ -132,7 +152,7 @@ fn a_date_that_does_not_exist_in_the_zone_is_damaged() {
         at - 4..at + written.len(),
         length.into_iter().chain(gap.bytes()),
     );
-    assert!(is_damaged(&decode_item(&record, &zone())));
+    assert!(is_damaged(&decode_item(&record, &zone(), &types())));
 }
 
 /// `item` with `title` and `body`.
@@ -147,10 +167,17 @@ fn with(item: &IndexedItem, title: &ContentTitle, body: String) -> IndexedItem {
     };
     let item = match &item.item {
         ContentItem::Post(post) => ContentItem::Post(
-            Post::new(post.path().clone(), retitled(post.details()), post.sticky()).unwrap(),
+            Post::new(
+                ContentKind::Post,
+                post.path().clone(),
+                retitled(post.details()),
+                post.sticky(),
+            )
+            .unwrap(),
         ),
         ContentItem::Page(page) => ContentItem::Page(
             Page::new(
+                ContentKind::Page,
                 page.path().clone(),
                 retitled(page.details()),
                 page.parent().cloned(),
@@ -177,6 +204,8 @@ fn build() -> IndexBuild {
         posts: u64::MAX,
         pages: 7,
         taxonomies: domain::content::Taxonomies::default(),
+        types: domain::content::ContentTypes::default(),
+        custom: std::collections::BTreeMap::new(),
     }
 }
 
@@ -270,14 +299,14 @@ proptest! {
         let item = items.get(which).unwrap();
         if let Ok(title) = ContentTitle::new(title.trim()) {
             let item = with(item, &title, body);
-            prop_assert_eq!(decode_item(&encode_item(&item), &zone()), Ok(item));
+            prop_assert_eq!(decode_item(&encode_item(&item), &zone(), &types()), Ok(item));
         }
     }
 
     #[test]
     fn arbitrary_bytes_decode_to_a_valid_item_or_damage(bytes in proptest::collection::vec(any::<u8>(), 0..256)) {
-        match decode_item(&bytes, &zone()) {
-            Ok(item) => prop_assert_eq!(decode_item(&encode_item(&item), &zone()), Ok(item)),
+        match decode_item(&bytes, &zone(), &types()) {
+            Ok(item) => prop_assert_eq!(decode_item(&encode_item(&item), &zone(), &types()), Ok(item)),
             Err(error) => prop_assert!(is_damaged(&Err(error))),
         }
     }
@@ -288,8 +317,8 @@ proptest! {
         let mut record = encode_item(items.get(which).unwrap());
         let at = at.index(record.len());
         *record.get_mut(at).unwrap() = byte;
-        match decode_item(&record, &zone()) {
-            Ok(item) => prop_assert_eq!(decode_item(&encode_item(&item), &zone()), Ok(item)),
+        match decode_item(&record, &zone(), &types()) {
+            Ok(item) => prop_assert_eq!(decode_item(&encode_item(&item), &zone(), &types()), Ok(item)),
             Err(error) => prop_assert!(is_damaged(&Err(error))),
         }
     }
@@ -316,7 +345,7 @@ fn an_unreadable_updated_date_is_damaged() {
         .unwrap();
     let garbled = "x".repeat(written.len());
     record.splice(at..at + written.len(), garbled.bytes());
-    assert!(is_damaged(&decode_item(&record, &zone())));
+    assert!(is_damaged(&decode_item(&record, &zone(), &types())));
 }
 
 /// `record` with the text `old`, length and all, replaced by `new`.
@@ -359,7 +388,7 @@ fn values_the_domain_refuses_are_damaged() {
     let team = sample_at("about/team");
     assert_eq!(team.item.details().dates.date(), None);
     let record = with_text(&encode_item(&team), "draft", "scheduled");
-    assert!(is_damaged(&decode_item(&record, &zone())));
+    assert!(is_damaged(&decode_item(&record, &zone(), &types())));
     // An update before the date.
     let dated = sample_indexed_items()
         .into_iter()
@@ -374,7 +403,7 @@ fn values_the_domain_refuses_are_damaged() {
         .written()
         .to_string();
     let record = with_text(&encode_item(&dated), &updated, "2000-01-01");
-    assert!(is_damaged(&decode_item(&record, &zone())));
+    assert!(is_damaged(&decode_item(&record, &zone(), &types())));
     // A featured image that is not `https`.
     let pictured = sample_indexed_items()
         .into_iter()
@@ -389,7 +418,7 @@ fn values_the_domain_refuses_are_damaged() {
         .as_str()
         .to_owned();
     let record = with_text(&encode_item(&pictured), &image, "ftp://example.com/a.png");
-    assert!(is_damaged(&decode_item(&record, &zone())));
+    assert!(is_damaged(&decode_item(&record, &zone(), &types())));
     // An excerpt too long.
     let excerpted = sample_indexed_items()
         .into_iter()
@@ -404,17 +433,17 @@ fn values_the_domain_refuses_are_damaged() {
         .as_str()
         .to_owned();
     let record = with_text(&encode_item(&excerpted), &excerpt, &"x".repeat(1001));
-    assert!(is_damaged(&decode_item(&record, &zone())));
+    assert!(is_damaged(&decode_item(&record, &zone(), &types())));
     // A page whose parent is not a content path.
     let record = with_text(&encode_item(&sample_at("docs/guide")), "docs", "../docs");
-    assert!(is_damaged(&decode_item(&record, &zone())));
+    assert!(is_damaged(&decode_item(&record, &zone(), &types())));
     // A published post without a date.
     let draft = sample_at("undated-a");
     let record = with_text(&encode_item(&draft), "draft", "published");
-    assert!(is_damaged(&decode_item(&record, &zone())));
+    assert!(is_damaged(&decode_item(&record, &zone(), &types())));
     // The helper changes nothing else: the draft read back unchanged is still the draft.
     let same = with_text(&encode_item(&draft), "draft", "draft");
-    assert_eq!(decode_item(&same, &zone()), Ok(draft));
+    assert_eq!(decode_item(&same, &zone(), &types()), Ok(draft));
 }
 
 /// `item`, claiming to be visible from `visible_from`.
@@ -437,7 +466,10 @@ fn a_post_is_visible_from_exactly_its_own_value() {
         for other in [VisibleFrom::Always, VisibleFrom::Never, later(own)] {
             if other != own {
                 let claimed = encode_item(&visible(item, other));
-                assert!(is_damaged(&decode_item(&claimed, &zone())), "{other:?}");
+                assert!(
+                    is_damaged(&decode_item(&claimed, &zone(), &types())),
+                    "{other:?}"
+                );
             }
         }
     }
@@ -452,7 +484,7 @@ fn a_page_is_visible_no_earlier_than_its_own_value() {
     {
         let own = VisibleFrom::of(item.item.details());
         for other in [VisibleFrom::Always, later(own), VisibleFrom::Never] {
-            let decoded = decode_item(&encode_item(&visible(item, other)), &zone());
+            let decoded = decode_item(&encode_item(&visible(item, other)), &zone(), &types());
             if other.later(own) == other {
                 assert_eq!(decoded, Ok(visible(item, other)), "{other:?}");
             } else {
@@ -484,10 +516,11 @@ fn an_instant_out_of_range_is_damaged() {
         .get_mut(at..at + 16)
         .unwrap()
         .copy_from_slice(&i128::MAX.to_le_bytes());
-    assert!(is_damaged(&decode_item(&record, &zone())));
+    assert!(is_damaged(&decode_item(&record, &zone(), &types())));
 }
 
-/// The bytes of `item`'s terms in its record: the lists of terms it lists and of terms it has.
+/// The bytes of `item`'s terms in its record: the lists of terms it lists and of terms it has,
+/// and the count of its custom fields between them (it has none).
 fn terms_length(item: &IndexedItem) -> usize {
     let listed: usize = item
         .item
@@ -503,7 +536,7 @@ fn terms_length(item: &IndexedItem) -> usize {
         .iter()
         .map(|t| 8 + t.taxonomy().as_str().len() + t.path().as_str().len())
         .sum();
-    8 + listed + held
+    12 + listed + held
 }
 
 #[expect(
@@ -555,11 +588,14 @@ fn an_item_s_terms_round_trip() {
         term_id("tags", "news"),
         term_id("tags", "release"),
     ]);
-    assert_eq!(decode_item(&encode_item(&item), &zone()), Ok(item.clone()));
+    assert_eq!(
+        decode_item(&encode_item(&item), &zone(), &types()),
+        Ok(item.clone())
+    );
     let record = encode_item(&item);
     for end in 0..record.len() {
         assert!(
-            is_damaged(&decode_item(record.get(..end).unwrap(), &zone())),
+            is_damaged(&decode_item(record.get(..end).unwrap(), &zone(), &types())),
             "cut at {end}"
         );
     }
@@ -586,7 +622,8 @@ fn unsorted_repeated_or_invalid_terms_are_damaged() {
     ] {
         assert!(is_damaged(&decode_item(
             &encode_item(&post_with_terms(held)),
-            &zone()
+            &zone(),
+            &types()
         )));
     }
     let record = encode_item(&post_with_terms(vec![term_id("tags", "zz")]));
@@ -597,18 +634,23 @@ fn unsorted_repeated_or_invalid_terms_are_damaged() {
         ("news", "release"),
     ] {
         let changed = with_text(&record, old, new);
-        assert!(is_damaged(&decode_item(&changed, &zone())), "{old} → {new}");
+        assert!(
+            is_damaged(&decode_item(&changed, &zone(), &types())),
+            "{old} → {new}"
+        );
     }
     let listed = encode_item(&post_with_terms(Vec::new()));
     assert!(is_damaged(&decode_item(
         &with_text(&listed, "rust", "Rust"),
-        &zone()
+        &zone(),
+        &types()
     )));
     // A held term whose taxonomy is not a slug; `audience` is in no other text of the record.
     let held = encode_item(&post_with_terms(vec![term_id("audience", "zz")]));
     assert!(is_damaged(&decode_item(
         &with_text(&held, "audience", "Audience"),
-        &zone()
+        &zone(),
+        &types()
     )));
 }
 
@@ -624,7 +666,10 @@ fn an_invalid_title_slug_status_or_author_is_damaged() {
         (details.author.as_str(), ""),
     ] {
         let changed = with_text(&record, old, new);
-        assert!(is_damaged(&decode_item(&changed, &zone())), "{old} → {new}");
+        assert!(
+            is_damaged(&decode_item(&changed, &zone(), &types())),
+            "{old} → {new}"
+        );
     }
 }
 
@@ -645,7 +690,7 @@ fn an_optional_value_whose_flag_is_neither_0_nor_1_is_damaged() {
     // The byte before the excerpt says it is present.
     assert_eq!(record[at - 1], 1);
     record[at - 1] = 2;
-    assert!(is_damaged(&decode_item(&record, &zone())));
+    assert!(is_damaged(&decode_item(&record, &zone(), &types())));
 }
 
 #[expect(
@@ -695,10 +740,10 @@ fn a_build_record_with_taxonomies_round_trips() {
 fn a_build_record_with_invalid_taxonomies_is_damaged() {
     let record = encode_build(&declaring_build());
     let damaged = |record: &[u8]| matches!(decode_build(record), Err(IndexError::Damaged { .. }));
-    // The last taxonomy is `series`: its name, then its hierarchical flag and its kinds.
+    // The last taxonomy is `series`: its name, its hierarchical flag, and its one kind, `posts`.
     let last = record.len() - 1;
-    let flag = last - 1;
-    for (at, byte) in [(last, 0), (last, 4), (flag, 2)] {
+    let flag = last - 5 - 4 - 4;
+    for (at, byte) in [(last, 0), (last, b'S'), (flag, 2)] {
         let mut changed = record.clone();
         *changed.get_mut(at).unwrap() = byte;
         assert!(damaged(&changed), "byte {at} = {byte}");
@@ -725,16 +770,19 @@ fn indexed_terms() -> Vec<IndexedTerm> {
             ),
             posts: 3,
             pages: u64::MAX,
+            custom: std::collections::BTreeMap::new(),
         },
         IndexedTerm {
             term: Term::defined(id.clone(), TermName::new("Rust").unwrap(), None),
             posts: 0,
             pages: 0,
+            custom: std::collections::BTreeMap::new(),
         },
         IndexedTerm {
             term: Term::undefined(term_id("tags", "release")),
             posts: 1,
             pages: 0,
+            custom: std::collections::BTreeMap::new(),
         },
     ]
 }
@@ -778,13 +826,13 @@ fn a_term_record_the_domain_refuses_is_damaged() {
     ] {
         assert!(damaged(&with_text(&record, old, new)), "{old} → {new}");
     }
-    // The defined flag is the byte before the two counts.
-    let flag = record.len() - 17;
+    // The defined flag is the byte before the two counts and the empty list of custom counts.
+    let flag = record.len() - 21;
     let mut flag_two = record.clone();
     *flag_two.get_mut(flag).unwrap() = 2;
     assert!(damaged(&flag_two));
     let mut not_defined = encode_term(&defined);
-    let flag = not_defined.len() - 17;
+    let flag = not_defined.len() - 21;
     *not_defined.get_mut(flag).unwrap() = 0;
     assert!(
         damaged(&not_defined),
@@ -815,5 +863,375 @@ proptest! {
     fn any_bytes_decode_to_a_term_or_damage(bytes in proptest::collection::vec(any::<u8>(), 0..120)) {
         let decoded = decode_term(&bytes);
         prop_assert!(matches!(decoded, Ok(_) | Err(IndexError::Damaged { .. })), "{decoded:?}");
+    }
+}
+
+/// The types of [`types`] with each kind's shape swapped.
+#[expect(clippy::unwrap_used, reason = "test helper: a failure fails the test")]
+fn reshaped() -> ContentTypes {
+    ContentTypes::new(
+        types()
+            .declared()
+            .map(|declared| {
+                ContentType::new(
+                    declared.kind(),
+                    declared.name().clone(),
+                    !declared.hierarchical(),
+                )
+            })
+            .collect(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn custom_items_of_both_shapes_round_trip_by_their_kind_s_name() {
+    let items = sample_custom_items();
+    assert_eq!(items.len(), SAMPLE_INDEXED_ITEMS);
+    for item in items {
+        let record = encode_item(&item);
+        assert_eq!(decode_item(&record, &zone(), &types()), Ok(item.clone()));
+        let undeclared = decode_item(&record, &zone(), &ContentTypes::default());
+        assert!(is_damaged(&undeclared), "{:?} undeclared", item.item.id());
+        let wrong_shape = decode_item(&record, &zone(), &reshaped());
+        assert!(is_damaged(&wrong_shape), "{:?} reshaped", item.item.id());
+    }
+}
+
+#[expect(clippy::unwrap_used, reason = "test helper: a failure fails the test")]
+fn typed_build() -> IndexBuild {
+    let recipes = ContentKind::Custom(TypeSlug::new("recipes").unwrap());
+    let taxonomy = Taxonomy::new(
+        TaxonomySlug::new("cuisines").unwrap(),
+        TermName::new("Cuisines").unwrap(),
+        false,
+        [ContentKind::Post, recipes].into_iter().collect(),
+    )
+    .unwrap();
+    IndexBuild {
+        taxonomies: Taxonomies::new(vec![taxonomy], None).unwrap(),
+        types: types(),
+        custom: [("docs", 2), ("recipes", 3)]
+            .into_iter()
+            .map(|(slug, count)| (TypeSlug::new(slug).unwrap(), count))
+            .collect(),
+        ..build()
+    }
+}
+
+#[test]
+fn a_build_record_with_types_round_trips_and_is_damaged_when_cut() {
+    let record = encode_build(&typed_build());
+    assert_eq!(decode_build(&record), Ok(typed_build()));
+    for end in 0..record.len() {
+        assert!(
+            matches!(
+                decode_build(record.get(..end).unwrap()),
+                Err(IndexError::Damaged { .. })
+            ),
+            "cut at {end}"
+        );
+    }
+}
+
+#[test]
+fn a_build_record_with_invalid_types_or_counts_is_damaged() {
+    let damaged = |build: &IndexBuild| {
+        matches!(
+            decode_build(&encode_build(build)),
+            Err(IndexError::Damaged { .. })
+        )
+    };
+    let record = encode_build(&typed_build());
+    let damaged_record =
+        |record: &[u8]| matches!(decode_build(record), Err(IndexError::Damaged { .. }));
+    // A type whose slug is no slug, a reserved one, or a name that is no name.
+    for (old, new) in [("docs", "Docs"), ("docs", "posts"), ("Recipes", " Recipes")] {
+        assert!(
+            damaged_record(&with_text(&record, old, new)),
+            "{old} → {new}"
+        );
+    }
+    // The second type's hierarchical flag, the byte after its name, is neither 0 nor 1.
+    let name = b"Recipes";
+    let at = record
+        .windows(name.len())
+        .position(|window| window == name)
+        .unwrap()
+        + name.len();
+    let mut flag = record.clone();
+    flag[at] = 2;
+    assert!(damaged_record(&flag));
+    // Counts of an undeclared kind, and a taxonomy of one.
+    assert!(damaged(&IndexBuild {
+        types: ContentTypes::default(),
+        taxonomies: Taxonomies::default(),
+        ..typed_build()
+    }));
+    assert!(damaged(&IndexBuild {
+        types: ContentTypes::default(),
+        custom: std::collections::BTreeMap::new(),
+        ..typed_build()
+    }));
+    // A count repeated: the second slug written as the first.
+    let repeated = with_text(&record, "recipes", "docs");
+    assert!(damaged_record(&repeated));
+}
+
+#[test]
+fn a_term_record_with_custom_counts_round_trips_and_is_damaged_when_unsorted() {
+    let described = indexed_terms().into_iter().next().unwrap();
+    let term = IndexedTerm {
+        custom: [("docs", 1), ("recipes", u64::MAX)]
+            .into_iter()
+            .map(|(slug, count)| (TypeSlug::new(slug).unwrap(), count))
+            .collect(),
+        ..described
+    };
+    let record = encode_term(&term);
+    assert_eq!(decode_term(&record), Ok(term));
+    for end in 0..record.len() {
+        assert!(matches!(
+            decode_term(record.get(..end).unwrap()),
+            Err(IndexError::Damaged { .. })
+        ));
+    }
+    let damaged = |record: &[u8]| matches!(decode_term(record), Err(IndexError::Damaged { .. }));
+    assert!(damaged(&with_text(&record, "recipes", "docs")), "repeated");
+    assert!(
+        damaged(&with_text(&record, "recipes", "apples")),
+        "unsorted"
+    );
+    assert!(
+        damaged(&with_text(&record, "recipes", "Recipes")),
+        "no slug"
+    );
+}
+
+// ---- Custom fields (specs/013-custom-content-types research R11, T031) ----
+
+fn field_types() -> ContentTypes {
+    testkit::content::sample_field_types()
+}
+
+fn field_items() -> Vec<IndexedItem> {
+    testkit::content::sample_field_items()
+        .into_iter()
+        .map(|item| IndexedItem::new(item, "Body\n".to_owned()))
+        .collect()
+}
+
+/// The first field item with `fields` instead of its own.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failure fails the test"
+)]
+fn with_fields(fields: Vec<(&str, domain::content::FieldValue)>) -> IndexedItem {
+    let fields = fields
+        .into_iter()
+        .map(|(name, value)| (domain::content::FieldName::new(name).unwrap(), value))
+        .collect();
+    let item = field_items().remove(0).item.with_fields(fields);
+    IndexedItem::new(item, "Body\n".to_owned())
+}
+
+/// `record` with the `n`th (from 0) text `old`, length and all, replaced by `new`.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failure fails the test"
+)]
+fn with_nth_text(record: &[u8], old: &str, new: &str, n: usize) -> Vec<u8> {
+    let prefixed = |text: &str| {
+        let mut bytes = u32::try_from(text.len()).unwrap().to_le_bytes().to_vec();
+        bytes.extend_from_slice(text.as_bytes());
+        bytes
+    };
+    let find = prefixed(old);
+    let at = record
+        .windows(find.len())
+        .enumerate()
+        .filter(|(_, window)| *window == find.as_slice())
+        .nth(n)
+        .map(|(at, _)| at)
+        .unwrap();
+    let mut changed = record.to_vec();
+    changed.splice(at..at + find.len(), prefixed(new));
+    changed
+}
+
+#[test]
+fn fields_of_every_type_round_trip_and_need_their_declarations() {
+    for item in field_items() {
+        let record = encode_item(&item);
+        assert_eq!(
+            decode_item(&record, &zone(), &field_types()),
+            Ok(item.clone())
+        );
+        // Without the declarations, a field is one the kind does not declare.
+        assert!(is_damaged(&decode_item(&record, &zone(), &types())));
+        for end in 0..record.len() {
+            let cut = record.get(..end).unwrap();
+            assert!(
+                is_damaged(&decode_item(cut, &zone(), &field_types())),
+                "cut at {end}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_field_value_its_declaration_or_type_refuses_is_damaged() {
+    use domain::content::{FieldText, FieldValue};
+    let text = |text: &str| FieldValue::Text(FieldText::new(text).unwrap());
+    for fields in [
+        vec![("servings", FieldValue::Integer(51))],
+        vec![("servings", text("4"))],
+        vec![("ingredients", FieldValue::List(Vec::new()))],
+        vec![("vegan", FieldValue::List(vec![FieldValue::Boolean(true)]))],
+    ] {
+        let record = encode_item(&with_fields(fields.clone()));
+        assert!(
+            is_damaged(&decode_item(&record, &zone(), &field_types())),
+            "{fields:?}"
+        );
+    }
+}
+
+#[test]
+fn fields_out_of_name_order_or_repeated_or_with_an_unknown_tag_are_damaged() {
+    use domain::content::{FieldText, FieldValue};
+    let notes = FieldValue::LongText(FieldText::new("thai").unwrap());
+    let record = encode_item(&with_fields(vec![
+        ("cuisine", FieldValue::Choice("thai".to_owned())),
+        ("notes", notes),
+    ]));
+    let repeated = with_nth_text(&record, "cuisine", "notes", 0);
+    assert!(is_damaged(&decode_item(&repeated, &zone(), &field_types())));
+    let unknown = with_nth_text(&record, "cuisine", "flavour", 0);
+    assert!(is_damaged(&decode_item(&unknown, &zone(), &field_types())));
+    let invalid = with_nth_text(&record, "cuisine", "Cuisine", 0);
+    assert!(is_damaged(&decode_item(&invalid, &zone(), &field_types())));
+    // The tag byte follows the field's name.
+    let name = with_nth_text(&record, "cuisine", "cuisine", 0);
+    let at = name
+        .windows(7)
+        .position(|window| window == b"cuisine")
+        .unwrap()
+        + 7;
+    let mut tagged = record;
+    tagged[at] = 9;
+    assert!(is_damaged(&decode_item(&tagged, &zone(), &field_types())));
+}
+
+#[test]
+fn dates_of_fields_are_decoded_in_the_index_s_time_zone() {
+    use domain::content::{ContentDate, FieldName, FieldValue, WrittenDate};
+    let written = WrittenDate::parse("2026-12-17T09:30:00").unwrap();
+    let london = ContentDate::new(written, &zone()).unwrap();
+    let item = with_fields(vec![("cooked_on", FieldValue::Date(london))]);
+    let tokyo = TimeZoneName::parse("Asia/Tokyo").unwrap();
+    let decoded = decode_item(&encode_item(&item), &tokyo, &field_types()).unwrap();
+    let date = decoded
+        .item
+        .details()
+        .fields
+        .get(&FieldName::new("cooked_on").unwrap())
+        .cloned();
+    let expected = ContentDate::new(written, &tokyo).unwrap();
+    assert_eq!(date, Some(FieldValue::Date(expected)));
+}
+
+fn field_build() -> IndexBuild {
+    IndexBuild {
+        types: field_types(),
+        ..build()
+    }
+}
+
+#[test]
+fn a_build_record_keeps_its_field_declarations() {
+    let record = encode_build(&field_build());
+    assert_eq!(decode_build(&record), Ok(field_build()));
+    for end in 0..record.len() {
+        let cut = record.get(..end).unwrap();
+        assert!(
+            matches!(decode_build(cut), Err(IndexError::Damaged { .. })),
+            "cut at {end}"
+        );
+    }
+}
+
+#[test]
+fn a_field_declaration_its_rules_refuse_is_damaged() {
+    let record = encode_build(&field_build());
+    let damaged = |old: &str, new: &str, n: usize| {
+        let changed = with_nth_text(&record, old, new, n);
+        assert!(
+            matches!(decode_build(&changed), Err(IndexError::Damaged { .. })),
+            "{old} → {new} ({n})"
+        );
+    };
+    damaged("servings", "Servings", 0);
+    damaged("integer", "integr", 0);
+    damaged("Servings", "two\nlines", 0);
+    damaged("choice", "integer", 0);
+    // The first `text` is the type of posts' `subtitle`; the second, `ingredients`, is queryable.
+    damaged("text", "long_text", 1);
+    damaged("rating", "vegan", 0);
+    // `recipes`: the type, then the kind its fields are of, then the kind `related` takes.
+    damaged("recipes", "events", 1);
+    damaged("recipes", "events", 2);
+}
+
+#[test]
+fn a_build_record_whose_kinds_of_fields_are_not_slugs_is_damaged() {
+    // The types, the kinds of their fields, and the items counted of each kind name `recipes`.
+    let recipes = domain::content::TypeSlug::new("recipes").unwrap();
+    let record = encode_build(&IndexBuild {
+        custom: [(recipes, 4)].into_iter().collect(),
+        ..field_build()
+    });
+    let mut prefixed = 7_u32.to_le_bytes().to_vec();
+    prefixed.extend_from_slice(b"recipes");
+    let occurrences = record
+        .windows(prefixed.len())
+        .filter(|window| *window == prefixed.as_slice())
+        .count();
+    assert!(
+        occurrences >= 3,
+        "the types, the kinds of fields, and the counts"
+    );
+    for n in 0..occurrences {
+        let changed = with_nth_text(&record, "recipes", "Not a slug", n);
+        assert!(
+            matches!(decode_build(&changed), Err(IndexError::Damaged { .. })),
+            "{n}"
+        );
+    }
+}
+
+#[test]
+fn fields_round_trip_alone_and_bytes_they_did_not_write_are_damaged() {
+    let types = field_types();
+    let recipes = types
+        .get(ContentKind::Custom(
+            domain::content::TypeSlug::new("recipes").unwrap(),
+        ))
+        .unwrap();
+    let item = testkit::content::sample_field_items()
+        .into_iter()
+        .find(|item| item.kind() != ContentKind::Post)
+        .unwrap();
+    let fields = item.details().fields.clone();
+    let bytes = application::index::encode_fields(&fields);
+    assert_eq!(
+        application::index::decode_fields(&bytes, recipes, &zone(), &types),
+        Ok(fields)
+    );
+    for damaged in [&[1_u8, 0, 0, 0][..], &[0, 0, 0, 0, 9][..]] {
+        assert!(matches!(
+            application::index::decode_fields(damaged, recipes, &zone(), &types),
+            Err(IndexError::Damaged { .. })
+        ));
     }
 }

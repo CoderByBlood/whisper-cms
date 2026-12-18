@@ -27,8 +27,11 @@ fn problems(kind: ContentKind, name: &str, text: &[u8]) -> Vec<Problem> {
         Path::new("/site/content/posts/item.md"),
         text,
         &DocumentFrontMatter,
-        &zone,
-        &testkit::content::sample_taxonomies(),
+        application::content::SiteRules {
+            zone: &zone,
+            taxonomies: &testkit::content::sample_taxonomies(),
+            types: &testkit::content::sample_field_types(),
+        },
     );
     result.map_or_else(
         |invalid: Invalid| {
@@ -500,6 +503,81 @@ fn catalogue() -> Vec<Defect> {
             (4, 1),
             Some("serie"),
             "did you mean `series`?",
+        ),
+    ]
+    .into_iter()
+    .chain(field_defects())
+    .collect()
+}
+
+/// A defect of a custom field, whose place differs between the formats by more than a
+/// separator.
+const fn custom(
+    name: &'static str,
+    (toml, yaml): (&'static str, &'static str),
+    code: &'static str,
+    at: [(u32, u32); 2],
+    field: &'static str,
+    fix: &'static str,
+) -> Defect {
+    Defect {
+        name,
+        kind: POST,
+        toml,
+        yaml,
+        code: [code, code],
+        at,
+        field: Some(field),
+        fix,
+    }
+}
+
+/// The defects of custom fields: posts declare `subtitle`, a text
+/// (specs/013-custom-content-types US2).
+fn field_defects() -> Vec<Defect> {
+    vec![
+        custom(
+            "a custom field of another type",
+            ("[fields]\nsubtitle = 1", "fields:\n  subtitle: 1"),
+            "wrong-type",
+            [(5, 12), (5, 13)],
+            "fields.subtitle",
+            "[fields.posts.subtitle]",
+        ),
+        custom(
+            "a custom field on two lines",
+            (
+                "[fields]\nsubtitle = \"a\\nb\"",
+                "fields:\n  subtitle: \"a\\nb\"",
+            ),
+            "invalid-value",
+            [(5, 12), (5, 13)],
+            "fields.subtitle",
+            "[fields.posts.subtitle]",
+        ),
+        custom(
+            "a custom field close to a declared one",
+            ("[fields]\nsubtitel = \"x\"", "fields:\n  subtitel: x"),
+            "unknown-setting",
+            [(5, 1), (5, 3)],
+            "fields.subtitel",
+            "did you mean `subtitle`?",
+        ),
+        custom(
+            "a custom field outside `fields`",
+            ("subtitle = \"x\"", "subtitle: x"),
+            "unknown-setting",
+            [(4, 1), (4, 1)],
+            "subtitle",
+            "move `subtitle` there",
+        ),
+        custom(
+            "`fields` that is not a table",
+            ("fields = 1", "fields: 1"),
+            "wrong-type",
+            [(4, 10), (4, 9)],
+            "fields",
+            "a table under `fields`",
         ),
     ]
 }

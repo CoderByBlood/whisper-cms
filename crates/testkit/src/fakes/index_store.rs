@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use application::index::{
-    ContentIndex, INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore,
-    IndexedItem, IndexedTerm,
+    ContentIndex, FieldQuery, INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild,
+    IndexStore, IndexedItem, IndexedTerm,
 };
 use domain::content::{
     ContentDate, ContentId, ContentItem, ContentKind, ContentPath, Slug, Sticky, TaxonomySlug,
@@ -254,7 +254,8 @@ impl FakeIndex {
     }
 
     /// The items of `kind` visible at `moment` that hold every one of `terms`, each counting the
-    /// terms below it: posts newest first, pages by path; empty when a term is unknown.
+    /// terms below it: a dated kind's newest first, a hierarchical kind's by path; empty when a
+    /// term is unknown.
     fn holding(&self, moment: Timestamp, terms: &[TermId], kind: ContentKind) -> Vec<ContentId> {
         if terms.iter().any(|term| !self.0.terms.contains_key(term)) {
             return Vec::new();
@@ -270,9 +271,9 @@ impl FakeIndex {
                 })
             })
             .map(|item| {
-                let order = match kind {
-                    ContentKind::Post => Some(std::cmp::Reverse(item.visible_from)),
-                    ContentKind::Page => None,
+                let order = match item.item {
+                    ContentItem::Post(_) => Some(std::cmp::Reverse(item.visible_from)),
+                    ContentItem::Page(_) => None,
                 };
                 (order, item.item.id())
             })
@@ -298,34 +299,38 @@ impl ContentIndex for FakeIndex {
         Ok(self.0.items.get(id).cloned())
     }
 
-    fn post_by_slug(&self, slug: &Slug) -> Result<Option<IndexedItem>, IndexError> {
-        Ok(self
-            .items()
-            .find(|item| item.item.kind() == ContentKind::Post && &item.item.details().slug == slug)
-            .cloned())
-    }
-
-    fn page_by_slug(
+    fn by_slug(
         &self,
+        kind: ContentKind,
         parent: Option<&ContentPath>,
         slug: &Slug,
     ) -> Result<Option<IndexedItem>, IndexError> {
         Ok(self
             .items()
-            .find(|item| match &item.item {
-                ContentItem::Page(page) => page.parent() == parent && &page.details().slug == slug,
-                ContentItem::Post(_) => false,
+            .find(|item| {
+                let item_parent = match &item.item {
+                    ContentItem::Page(page) => page.parent(),
+                    ContentItem::Post(_) => None,
+                };
+                item.item.kind() == kind
+                    && item_parent == parent
+                    && &item.item.details().slug == slug
             })
             .cloned())
     }
 
-    fn posts_newest_first(&self, offset: u64, limit: u64) -> Result<Vec<ContentId>, IndexError> {
-        let mut posts: Vec<&IndexedItem> = self
+    fn newest_first(
+        &self,
+        kind: ContentKind,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        let mut dated: Vec<&IndexedItem> = self
             .items()
-            .filter(|item| item.item.kind() == ContentKind::Post)
+            .filter(|item| item.item.kind() == kind && matches!(item.item, ContentItem::Post(_)))
             .collect();
         // Newest first; undated last. `Reverse` on the instant, so equal dates keep identity order.
-        posts.sort_by_key(|item| {
+        dated.sort_by_key(|item| {
             let instant = item.item.details().dates.date().map(ContentDate::instant);
             (
                 instant.is_none(),
@@ -333,21 +338,22 @@ impl ContentIndex for FakeIndex {
                 item.item.id(),
             )
         });
-        let skip = usize::try_from(offset).unwrap_or(usize::MAX);
-        let take = usize::try_from(limit).unwrap_or(usize::MAX);
-        Ok(posts
-            .into_iter()
-            .skip(skip)
-            .take(take)
-            .map(|item| item.item.id())
-            .collect())
+        Ok(window(
+            dated.into_iter().map(|item| item.item.id()).collect(),
+            offset,
+            limit,
+        ))
     }
 
-    fn children(&self, parent: Option<&ContentPath>) -> Result<Vec<ContentId>, IndexError> {
+    fn children(
+        &self,
+        kind: ContentKind,
+        parent: Option<&ContentPath>,
+    ) -> Result<Vec<ContentId>, IndexError> {
         let mut children: Vec<&IndexedItem> = self
             .items()
             .filter(|item| match &item.item {
-                ContentItem::Page(page) => page.parent() == parent,
+                ContentItem::Page(page) => page.kind() == kind && page.parent() == parent,
                 ContentItem::Post(_) => false,
             })
             .collect();
@@ -355,33 +361,33 @@ impl ContentIndex for FakeIndex {
         Ok(children.into_iter().map(|item| item.item.id()).collect())
     }
 
-    fn visible_posts(
+    fn visible(
         &self,
         moment: Timestamp,
+        kind: ContentKind,
         which: Sticky,
         offset: u64,
         limit: u64,
     ) -> Result<Vec<ContentId>, IndexError> {
-        let mut posts: Vec<_> = self
+        let mut dated: Vec<_> = self
             .items()
             .filter_map(|item| match &item.item {
                 ContentItem::Post(post)
-                    if item.visible_from.at(moment) && which.takes(post.sticky()) =>
+                    if post.kind() == kind
+                        && item.visible_from.at(moment)
+                        && which.takes(post.sticky()) =>
                 {
                     Some((std::cmp::Reverse(item.visible_from), item.item.id()))
                 }
                 _ => None,
             })
             .collect();
-        posts.sort();
-        let skip = usize::try_from(offset).unwrap_or(usize::MAX);
-        let take = usize::try_from(limit).unwrap_or(usize::MAX);
-        Ok(posts
-            .into_iter()
-            .skip(skip)
-            .take(take)
-            .map(|(_, id)| id)
-            .collect())
+        dated.sort();
+        Ok(window(
+            dated.into_iter().map(|(_, id)| id).collect(),
+            offset,
+            limit,
+        ))
     }
 
     fn next_change(&self, after: Timestamp) -> Result<Option<Timestamp>, IndexError> {
@@ -418,18 +424,53 @@ impl ContentIndex for FakeIndex {
         Ok(window(holding, offset, limit))
     }
 
-    fn filtered_posts(
+    fn filtered(
         &self,
         moment: Timestamp,
+        kind: ContentKind,
         terms: &[TermId],
         offset: u64,
         limit: u64,
     ) -> Result<Vec<ContentId>, IndexError> {
-        let holding = if terms.is_empty() {
+        let hierarchical = self.0.build.types.is_hierarchical(kind) != Some(false);
+        let holding = if terms.is_empty() || hierarchical {
             Vec::new()
         } else {
-            self.holding(moment, terms, ContentKind::Post)
+            self.holding(moment, terms, kind)
         };
         Ok(window(holding, offset, limit))
+    }
+
+    fn query(
+        &self,
+        moment: Timestamp,
+        kind: ContentKind,
+        query: &FieldQuery,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        let Some(declared) = self.0.build.types.get(kind) else {
+            return Ok(Vec::new());
+        };
+        // The kind's order: a dated kind's newest first, then by path; a hierarchical kind's by
+        // path. A stable sort by the query's field then keeps ties in it.
+        let mut found: Vec<_> = self
+            .items()
+            .filter(|item| item.item.kind() == kind && item.visible_from.at(moment))
+            .map(|item| {
+                let order =
+                    (!declared.hierarchical()).then_some(std::cmp::Reverse(item.visible_from));
+                let fields = declared.complete(&item.item.details().fields);
+                (order, item.item.id(), fields)
+            })
+            .filter(|(_, _, fields)| query.matches(fields))
+            .collect();
+        found.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+        found.sort_by(|a, b| query.compare(&a.2, &b.2));
+        Ok(window(
+            found.into_iter().map(|(_, id, _)| id).collect(),
+            offset,
+            limit,
+        ))
     }
 }

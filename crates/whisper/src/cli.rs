@@ -73,6 +73,9 @@ pub enum Command {
     /// Works with the site's taxonomies and their terms.
     #[command(subcommand)]
     Taxonomy(TaxonomyCommand),
+    /// Works with the site's content types and their custom fields.
+    #[command(subcommand)]
+    Type(TypeCommand),
     /// Exercises diagnostics, metrics, and error reporting; for testing.
     #[command(hide = true)]
     SelfTest(SelfTestArgs),
@@ -95,6 +98,7 @@ impl Command {
             Self::RebuildIndex(_) => "rebuild-index",
             Self::Content(ContentCommand::List(_)) => "content-list",
             Self::Taxonomy(TaxonomyCommand::List(_)) => "taxonomy-list",
+            Self::Type(TypeCommand::List(_)) => "type-list",
             Self::SelfTest(_) => "self-test",
         }
     }
@@ -103,9 +107,22 @@ impl Command {
 /// The `content` commands (specs/011-publishing-states/contracts/whisper-cli.md).
 #[derive(Subcommand)]
 pub enum ContentCommand {
-    /// Lists every post and page in the content index, with its status and whether visitors see
-    /// it at a moment, and when that next changes.
-    List(ContentListArgs),
+    /// Lists every post, page, and item of a declared type in the content index, with its status
+    /// and whether visitors see it at a moment, and when that next changes.
+    List(ContentKindArgs),
+}
+
+/// Options of `content list` (specs/013-custom-content-types/contracts/whisper-cli.md).
+#[derive(Args)]
+pub struct ContentKindArgs {
+    /// The options of every listing.
+    #[command(flatten)]
+    pub list: ContentListArgs,
+
+    /// Lists only the items of one kind: `posts`, `pages`, or the slug of a type `site.toml`
+    /// declares.
+    #[arg(long = "type", value_name = "KIND")]
+    pub kind: Option<String>,
 }
 
 /// The `taxonomy` commands (specs/012-taxonomies/contracts/whisper-cli.md).
@@ -115,6 +132,26 @@ pub enum TaxonomyCommand {
     /// hold each and how many of those visitors see at a moment. Its options are those of
     /// `content list`.
     List(ContentListArgs),
+}
+
+/// The `type` commands (specs/013-custom-content-types/contracts/whisper-cli.md).
+#[derive(Subcommand)]
+pub enum TypeCommand {
+    /// Lists posts, pages, and every type `site.toml` declares, each with its custom fields and
+    /// how many items of it the content index holds.
+    List(TypeListArgs),
+}
+
+/// Options of `type list`.
+#[derive(Args)]
+pub struct TypeListArgs {
+    /// Which site's types to list.
+    #[command(flatten)]
+    pub instance: InstanceArgs,
+
+    /// How to write the listing.
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    pub format: ReportFormat,
 }
 
 /// Options of `content list` and `taxonomy list`.

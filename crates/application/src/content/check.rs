@@ -4,17 +4,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
-use domain::configuration::TimeZoneName;
 use domain::content::{
     Conflict, ContentConflict, ContentId, ContentItem, ContentKind, ContentPath, ContentSet,
-    MAX_PAGE_LEVELS, Taxonomies, Taxonomy, TaxonomySlug, Term, TermConflict, TermPath, TermPlace,
-    TermReason, TermSet,
+    ContentType, ContentTypes, MAX_PAGE_LEVELS, Taxonomies, Taxonomy, TaxonomySlug, Term,
+    TermConflict, TermPath, TermPlace, TermReason, TermSet,
 };
 use domain::policy::{IdentityName, PolicySet};
 
 use super::terms::{TAXONOMIES_DIRECTORY, term_file};
-use super::validate::{Places, inspect};
+use super::validate::{Places, SiteRules, inspect};
 use super::{ContentEntry, ContentFiles, EntryKind, FrontMatter};
+use super::{KIND_LABELS, kind_label};
 use crate::configuration::walk::{shown, suggestion};
 use crate::configuration::{Invalid, Position, Problem, ProblemCode, ReadError};
 use crate::repository::READ_LIMIT;
@@ -61,9 +61,10 @@ struct TermFile {
     places: Vec<Position>,
 }
 
-/// Checks every file under `<repository>/content/`: each on its own, then all together. Dates
-/// without an offset are in `zone`. Term fields and the term files of `content/taxonomies/` are
-/// checked against `taxonomies`. Authors are checked only when `policy` is given. A missing
+/// Checks every file under `<repository>/content/`: each on its own, then all together, against
+/// `rules`: dates without an offset are in its zone, term fields and the term files of
+/// `content/taxonomies/` are checked against its taxonomies, and each declared type's items are
+/// in the folder named after it (specs/013-custom-content-types research R7). Authors are checked only when `policy` is given. A missing
 /// `content` folder holds no items. Files and folders whose name starts with `.` are ignored.
 /// Reads nothing outside the folder and changes nothing (FR-020).
 ///
@@ -75,8 +76,7 @@ pub fn check_content(
     front_matter: &impl FrontMatter,
     metrics: &impl Metrics,
     repository: &Path,
-    zone: &TimeZoneName,
-    taxonomies: &Taxonomies,
+    rules: SiteRules<'_>,
     policy: Option<&PolicySet>,
 ) -> CheckedContent {
     let root = repository.join(CONTENT_DIRECTORY);
@@ -98,7 +98,7 @@ pub fn check_content(
     let mut defined = TermFiles::default();
     for (index, entry) in entries.iter().enumerate() {
         let file = root.join(&entry.path);
-        match identify(entry, taxonomies) {
+        match identify(entry, rules) {
             Identified::Hidden => {}
             Identified::Problem(problem) => problems.push((index, problem.at_file(&file))),
             Identified::Terms(taxonomy) => {
@@ -114,7 +114,7 @@ pub fn check_content(
                     .read(&file, READ_LIMIT)
                     .map_err(|error| vec![read_problem(&file, error)])
                     .and_then(|bytes| {
-                        inspect(&id, &file, &bytes, front_matter, zone, taxonomies)
+                        inspect(&id, &file, &bytes, front_matter, rules)
                             .map(|(_, item, places, _)| (item, places))
                     });
                 match inspected {
@@ -158,7 +158,7 @@ pub fn check_content(
         }
     }
     record(metrics, &set, &others, &conflicts);
-    let (terms, term_conflicts) = TermSet::check(taxonomies, defined.definitions, &set);
+    let (terms, term_conflicts) = TermSet::check(rules.taxonomies, defined.definitions, &set);
     let places = TermPlaces {
         items: read.iter().map(|read| (read.id.clone(), read)).collect(),
         files: &defined.files,
@@ -206,8 +206,8 @@ enum Identified {
 struct Placed(Problem);
 
 impl Placed {
-    fn new(code: ProblemCode, message: impl Into<String>, help: &str) -> Self {
-        Self(Problem::new(code, Path::new(""), message).help(Some(help.to_owned())))
+    fn new(code: ProblemCode, message: impl Into<String>, help: impl Into<String>) -> Self {
+        Self(Problem::new(code, Path::new(""), message).help(Some(help.into())))
     }
 
     fn at_file(self, file: &Path) -> Problem {
@@ -219,7 +219,7 @@ impl Placed {
 }
 
 /// What `entry` is.
-fn identify(entry: &ContentEntry, taxonomies: &Taxonomies) -> Identified {
+fn identify(entry: &ContentEntry, rules: SiteRules<'_>) -> Identified {
     let names: Vec<&OsStr> = entry
         .path
         .components()
@@ -274,17 +274,11 @@ fn identify(entry: &ContentEntry, taxonomies: &Taxonomies) -> Identified {
         ));
     };
     if text.first() == Some(&TAXONOMIES_DIRECTORY) {
-        return identify_terms(&text, taxonomies);
+        return identify_terms(&text, rules.taxonomies);
     }
-    let kind = text
-        .first()
-        .and_then(|folder| ContentKind::from_folder(folder));
+    let kind = text.first().and_then(|folder| rules.types.kind_of(folder));
     let (Some(kind), true) = (kind, text.len() > 1) else {
-        return Identified::Problem(Placed::new(
-            ProblemCode::UnexpectedFile,
-            "only the folders `posts`, `pages`, and `taxonomies` may be in `content/`",
-            "move it into `content/posts/` or `content/pages/`, or out of `content/`",
-        ));
+        return Identified::Problem(unexpected_folder(&text, rules.types));
     };
     let relative = text.get(1..).unwrap_or_default().join("/");
     let Some(stem) = relative.strip_suffix(".md") else {
@@ -306,6 +300,47 @@ fn identify(entry: &ContentEntry, taxonomies: &Taxonomies) -> Identified {
             format!("its path {error}"),
             "rename it",
         )),
+    }
+}
+
+/// The problem of an entry at `text` (its names below `content/`) that is in no kind's folder:
+/// directly in `content/`, or in a folder no type is declared for, with the closest declared
+/// type as help (specs/013-custom-content-types research R7).
+fn unexpected_folder(text: &[&str], types: &ContentTypes) -> Placed {
+    let folders: Vec<String> = types
+        .kinds()
+        .map(|kind| format!("`{}`", kind.folder()))
+        .chain(std::iter::once(format!("`{TAXONOMIES_DIRECTORY}`")))
+        .collect();
+    let message = format!(
+        "only the folders {} may be in `content/`",
+        folders.join(", ")
+    );
+    match text {
+        [folder, _, ..] => {
+            let declared: Vec<ContentKind> = types.declared().map(ContentType::kind).collect();
+            let similar = suggestion(folder, declared.iter().map(ContentKind::folder));
+            let help = similar.map_or_else(
+                || format!("declare `[types.{folder}]` in site.toml to add the type, or move it"),
+                |similar| {
+                    format!(
+                        "did you mean `{similar}`? declare `[types.{folder}]` in site.toml to add \
+                         the type"
+                    )
+                },
+            );
+            Placed::new(
+                ProblemCode::UnexpectedFile,
+                format!("no type `{folder}` is declared; {message}"),
+                help,
+            )
+        }
+        _ => Placed::new(
+            ProblemCode::UnexpectedFile,
+            message,
+            "move it into the folder of its kind, such as `content/posts/`, or out of `content/`"
+                .to_owned(),
+        ),
     }
 }
 
@@ -626,6 +661,27 @@ fn conflict_problem(
             )),
             places.parent,
         ),
+        Conflict::UnknownReference { field, target } => at(
+            Problem::new(
+                ProblemCode::UnknownReference,
+                file,
+                format!(
+                    "`fields.{field}` names `{}/{}`, which is not an item",
+                    target.kind().folder(),
+                    target.path().as_str()
+                ),
+            )
+            .setting(format!("fields.{field}"))
+            .help(Some(
+                "name an item by its kind and path under `content/`, such as `recipes/2026/soup`"
+                    .to_owned(),
+            )),
+            places
+                .fields
+                .iter()
+                .find(|(name, _)| name == field)
+                .map(|(_, at)| *at),
+        ),
     }
 }
 
@@ -637,15 +693,18 @@ fn record(
     conflicts: &[ContentConflict],
 ) {
     let conflicted: BTreeSet<usize> = conflicts.iter().map(|c| c.index).collect();
-    for kind in ContentKind::ALL {
-        let valid = match kind {
-            ContentKind::Post => set.posts().count(),
-            ContentKind::Page => set.pages().count(),
-        };
-        let invalid = others.iter().filter(|id| id.kind() == kind).count()
+    for label in KIND_LABELS {
+        let valid = set
+            .items()
+            .filter(|item| kind_label(item.kind()) == label)
+            .count();
+        let invalid = others
+            .iter()
+            .filter(|id| kind_label(id.kind()) == label)
+            .count()
             + conflicts
                 .iter()
-                .filter(|c| c.id.kind() == kind && conflicted.contains(&c.index))
+                .filter(|c| kind_label(c.id.kind()) == label && conflicted.contains(&c.index))
                 .map(|c| c.index)
                 .collect::<BTreeSet<_>>()
                 .len();
@@ -654,10 +713,7 @@ fn record(
                 metrics.add(
                     &CONTENT_ITEMS,
                     u64::try_from(count).unwrap_or(u64::MAX),
-                    &[
-                        Label::new("kind", kind.name()),
-                        Label::new("outcome", outcome),
-                    ],
+                    &[Label::new("kind", label), Label::new("outcome", outcome)],
                 );
             }
         }

@@ -107,6 +107,7 @@ levels deep.
 | `sticky` | boolean | no | `false` | Whether it is kept at the top of lists: `true` or `false`. |
 | `categories` | array of strings | no | `site.default_category`, if set | The categories it is filed under: each a defined category's path, such as `guides/rust`, or its last slug when no other category ends with it; at most 100. |
 | `tags` | array of strings | no | — | Its tags: each a slug, such as `release`, defined in `content/taxonomies/tags.toml` or not; at most 100. |
+| `fields` | table | no | — | The values of the custom fields its kind declares in `site.toml`, keyed by name. |
 
 ## Fields of a page
 
@@ -121,11 +122,60 @@ levels deep.
 | `excerpt` | string | no | — | A short summary: 1–1,000 characters of plain text; line breaks are allowed. |
 | `featured_image` | string | no | — | Its image: a path inside `media/`, or an `https://` address. |
 | `parent` | string | no | — | The page it is below: that page's path under `content/pages/`, without `.md`. |
+| `fields` | table | no | — | The values of the custom fields its kind declares in `site.toml`, keyed by name. |
 
 `sticky` is a field of posts only and `parent` of pages only: either on the other kind is a
 problem that says where the file belongs. A page has the field of each [custom
 taxonomy](#taxonomies) that classifies pages. A slug taken from the file name is put in composed
 form first; a file name that is not a valid slug, such as `Hello World.md`, needs a `slug` field.
+
+## Custom content types
+
+A site may declare its own kinds of content in `site.toml` (see
+[Configuration](configuration.md#custom-content-types)). The items of a declared type live under
+`content/<slug>/`, such as `content/recipes/2026/thai-soup.md`, and have the fields of posts when
+the type is dated, or of pages when it is hierarchical: `content/recipes/` holds dated items, with
+`date` and `sticky`, and a hierarchical type's items have `parent`, naming an item of the same
+type. A folder of `content/` that no type declares is a problem.
+
+## Custom fields
+
+Each kind, posts and pages included, may declare typed fields of its own (see
+[Configuration](configuration.md#custom-fields)). An item gives their values in its `fields` table:
+
+```toml
++++
+title = "Thai soup"
+author = "ana"
+date = 2026-12-17
+
+[fields]
+servings = 4
+cuisine = "thai"
+ingredients = ["lemongrass", "coconut milk"]
+related = ["recipes/2026/green-curry"]
++++
+```
+
+```yaml
+---
+title: Thai soup
+author: ana
+date: 2026-12-17
+fields:
+  servings: 4
+  cuisine: thai
+  ingredients: [lemongrass, coconut milk]
+  related: [recipes/2026/green-curry]
+---
+```
+
+Each value is checked against its field's type and rules; a field the kind does not declare, a
+declared field written outside `fields`, and a required field without a value are problems. An
+empty list is no value. A field without a value takes its default when it is read, and a file is
+never rewritten to add one. A `reference` names an item of the site by kind and path; naming an
+item that does not exist is the problem `unknown-reference`, and naming one of a kind the field
+does not take is `wrong-kind`.
 
 ## Taxonomies
 
@@ -272,21 +322,22 @@ characters escaped, and the body is never quoted.
 | `too-large` | The file or its front matter is over its limit. |
 | `is-link` | A link under `content/`. |
 | `unreadable` | A file or folder that cannot be read. |
-| `unexpected-file` | Anything under `content/` that is not an `.md` file in `posts/` or `pages/`, or the `.toml` file of a declared taxonomy in `taxonomies/`. |
-| `unknown-setting` | A field that items do not have. |
+| `unexpected-file` | Anything under `content/` that is not an `.md` file in `posts/`, `pages/`, or a declared type's folder, or the `.toml` file of a declared taxonomy in `taxonomies/`; a folder of an undeclared type suggests the nearest declared one. |
+| `unknown-setting` | A field that items do not have, or a custom field its kind does not declare, which suggests the nearest declared one. |
 | `field-of-other-kind` | `sticky` on a page, or `parent` on a post. |
-| `missing-setting` | A required field is missing, or a published post has no `date`. |
-| `wrong-type` | A value of the wrong type, such as a quoted date or `sticky = "yes"`. |
-| `invalid-value` | A value its rules refuse. |
+| `missing-setting` | A required field or required custom field is missing, or a published post, or item of a dated type, has no `date`. |
+| `wrong-type` | A value of the wrong type, such as a quoted date, `sticky = "yes"`, or a string for an `integer` field. |
+| `invalid-value` | A value its rules refuse, such as a custom field's value outside its `min` and `max` or a list naming a value twice. |
 | `credential-in-address` | The featured image's address holds a user name or password. |
-| `duplicate-slug` | Two posts, or two pages with the same parent, share a slug. |
+| `duplicate-slug` | Two posts, two items of one dated type, or two pages or items of one hierarchical type with the same parent, share a slug. |
 | `duplicate-path` | Two paths differ only in capitals or composed form. |
 | `unknown-author` | The author is not an admin in the policy. |
-| `unknown-parent` | The parent is not a page. |
+| `unknown-parent` | The parent is not an item of the same kind: a page for a page. |
 | `page-cycle` | The page is its own ancestor. |
 | `page-too-deep` | The page is more than 10 levels deep. |
 | `unknown-term` | A term reference, or `site.default_category`, names no term of a taxonomy whose terms must be defined. |
 | `ambiguous-term` | A one-slug reference is the last slug of several terms; write the whole path. |
 | `missing-parent` | A term file defines a term below a path it does not define. |
 | `duplicate-term` | A term file defines a path twice, or an item lists one term twice. |
-| `wrong-kind` | A taxonomy's field on a kind it does not classify, or a path of more than one slug in a flat taxonomy. |
+| `wrong-kind` | A taxonomy's field on a kind it does not classify, a path of more than one slug in a flat taxonomy, or a reference to an item of a kind its field does not take. |
+| `unknown-reference` | A reference field names no item of the site. |

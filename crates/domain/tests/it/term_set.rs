@@ -78,6 +78,7 @@ fn assignments(listed: Listed<'_>) -> Result<Assignments, InvalidValue> {
 
 fn details(name: &str, listed: Listed<'_>) -> Result<Details, InvalidValue> {
     Ok(Details {
+        fields: domain::content::Fields::default(),
         title: ContentTitle::new("T")?,
         slug: Slug::new(name)?,
         status: ContentStatus::Draft,
@@ -91,6 +92,7 @@ fn details(name: &str, listed: Listed<'_>) -> Result<Details, InvalidValue> {
 
 fn post(name: &str, listed: Listed<'_>) -> Result<ContentItem, InvalidValue> {
     Ok(ContentItem::Post(Post::new(
+        ContentKind::Post,
         ContentPath::new(name)?,
         details(name, listed)?,
         false,
@@ -99,6 +101,7 @@ fn post(name: &str, listed: Listed<'_>) -> Result<ContentItem, InvalidValue> {
 
 fn page(name: &str, listed: Listed<'_>) -> Result<ContentItem, InvalidValue> {
     Ok(ContentItem::Page(Page::new(
+        ContentKind::Page,
         ContentPath::new(&format!("pages/{name}"))?,
         details(name, listed)?,
         None,
@@ -452,8 +455,9 @@ fn counts_are_those_of_holding_for_every_term() -> TestResult {
             let expected = TermCounts {
                 posts: of(ContentKind::Post),
                 pages: of(ContentKind::Page),
+                ..TermCounts::default()
             };
-            let found = counts.get(term.id()).copied().unwrap_or_default();
+            let found = counts.get(term.id()).cloned().unwrap_or_default();
             assert_eq!(found, expected, "{}", term.id());
             held += usize::from(expected != TermCounts::default());
         }
@@ -522,5 +526,56 @@ fn a_set_without_taxonomy_use_is_empty() -> TestResult {
         .flat_map(|t| terms.terms(t.slug()).map(|term| term.id().clone()))
         .collect();
     assert!(all.is_empty());
+    Ok(())
+}
+
+#[test]
+fn items_of_declared_types_hold_the_terms_of_taxonomies_classifying_their_kind() -> TestResult {
+    use domain::content::TypeSlug;
+    let recipes = ContentKind::Custom(TypeSlug::new("recipes")?);
+    let docs = ContentKind::Custom(TypeSlug::new("docs")?);
+    let cuisines = Taxonomy::new(
+        slug("cuisines")?,
+        TermName::new("Cuisines")?,
+        false,
+        [recipes, docs].into_iter().collect(),
+    )?;
+    let taxonomies = Taxonomies::new(vec![cuisines], Some(path("news")?))?;
+    let listed: Listed<'_> = &[("cuisines", &["thai"])];
+    let soup = ContentItem::Post(Post::new(
+        recipes,
+        ContentPath::new("soup")?,
+        details("soup", listed)?,
+        false,
+    )?);
+    let guide = ContentItem::Page(Page::new(
+        docs,
+        ContentPath::new("guide")?,
+        details("guide", listed)?,
+        None,
+    )?);
+    let (terms, conflicts) = TermSet::check(
+        &taxonomies,
+        vec![file("categories", &["news"])?],
+        &set(vec![soup, guide]),
+    );
+    assert_eq!(conflicts, []);
+    let thai = term_id("cuisines", "thai")?;
+    let soup = ContentId::new(recipes, ContentPath::new("soup")?);
+    let guide = ContentId::new(docs, ContentPath::new("guide")?);
+    // Each under its own kind, and without the default category, which is for posts.
+    assert_eq!(terms.item_terms(&soup), std::slice::from_ref(&thai));
+    assert_eq!(terms.item_terms(&guide), std::slice::from_ref(&thai));
+    assert_eq!(
+        terms.holding(&thai).cloned().collect::<Vec<_>>(),
+        [guide, soup]
+    );
+    let counts = terms.counts();
+    let counted = counts.get(&thai).cloned().unwrap_or_default();
+    assert_eq!((counted.posts, counted.pages), (0, 0));
+    assert_eq!(
+        counted.custom,
+        BTreeMap::from([(TypeSlug::new("docs")?, 1), (TypeSlug::new("recipes")?, 1)])
+    );
     Ok(())
 }

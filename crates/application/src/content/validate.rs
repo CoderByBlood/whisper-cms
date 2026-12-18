@@ -3,19 +3,20 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use domain::configuration::{InvalidValue, TimeZoneName};
+use domain::configuration::{InvalidValue, SiteConfiguration, TimeZoneName};
 use domain::content::{
     Assignments, ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus,
-    ContentTitle, Dates, Details, Excerpt, FeaturedImage, Page, Post, Slug, Taxonomies, Taxonomy,
-    TaxonomySlug, TermPath, WrittenDate,
+    ContentTitle, ContentType, ContentTypes, Dates, Details, Excerpt, FeaturedImage, FieldName,
+    Page, Post, Slug, Taxonomies, Taxonomy, TaxonomySlug, TermPath, WrittenDate,
 };
 use domain::policy::IdentityName;
 
+use super::fields::{ValueRules, item_fields, moved_field_help};
 use super::terms::path_help;
 use super::{FrontMatter, FrontMatterFormat, PAGE_SCHEMA, POST_SCHEMA, SplitError, split};
 use crate::configuration::walk::{Layer, Leaf, Walk, shown, suggestion, take};
 use crate::configuration::{
-    FieldKind, Invalid, Key, Node, Position, Problem, ProblemCode, SourceFile, Value,
+    Field, FieldKind, Invalid, Key, Node, Position, Problem, ProblemCode, SourceFile, Value,
 };
 
 /// A valid content file.
@@ -37,15 +38,42 @@ pub(crate) struct Places {
     pub(crate) parent: Option<Position>,
     /// Each term reference: its taxonomy, the reference, and where it is written.
     pub(crate) terms: Vec<(TaxonomySlug, TermPath, Position)>,
+    /// Each custom field given and where its value is written.
+    pub(crate) fields: Vec<(FieldName, Position)>,
+}
+
+/// What a site's items are checked against: the time zone dates without an offset are in, its
+/// taxonomies, and its content types (specs/013-custom-content-types research R3).
+#[derive(Clone, Copy, Debug)]
+pub struct SiteRules<'a> {
+    /// The time zone dates without an offset are in.
+    pub zone: &'a TimeZoneName,
+    /// The taxonomies: a field named after one lists terms.
+    pub taxonomies: &'a Taxonomies,
+    /// The content types: their kinds, shapes, and fields.
+    pub types: &'a ContentTypes,
+}
+
+impl<'a> SiteRules<'a> {
+    /// The rules of `site`: its time zone, taxonomies, and content types.
+    #[must_use]
+    pub const fn of(site: &'a SiteConfiguration) -> Self {
+        Self {
+            zone: site.time_zone(),
+            taxonomies: site.taxonomies(),
+            types: site.content_types(),
+        }
+    }
 }
 
 /// An item read from a file, where its fields are, and its body.
 pub(crate) type Inspected<'a> = (FrontMatterFormat, ContentItem, Places, &'a str);
 
-/// Checks the content file at `path`, holding `bytes`, as the item `id`; dates without an offset
-/// are in `zone`. A field named after a taxonomy of `taxonomies` lists terms (specs/012-taxonomies
-/// research R3). Only the file's own rules are checked: slugs, authors, parents, and whether
-/// terms are defined are rules of the whole site (FR-014).
+/// Checks the content file at `path`, holding `bytes`, as the item `id`, against `rules`: dates
+/// without an offset are in its zone, a field named after one of its taxonomies lists terms
+/// (specs/012-taxonomies research R3), and the item has the shape its kind has. Only the file's
+/// own rules are checked: slugs, authors, parents, and whether terms are defined are rules of the
+/// whole site (FR-014).
 ///
 /// # Errors
 ///
@@ -55,10 +83,9 @@ pub fn validate_content_file(
     path: &Path,
     bytes: &[u8],
     front_matter: &impl FrontMatter,
-    zone: &TimeZoneName,
-    taxonomies: &Taxonomies,
+    rules: SiteRules<'_>,
 ) -> Result<ContentFile, Invalid> {
-    inspect(id, path, bytes, front_matter, zone, taxonomies)
+    inspect(id, path, bytes, front_matter, rules)
         .map(|(format, item, _, body)| ContentFile {
             format,
             item,
@@ -73,8 +100,7 @@ pub(crate) fn inspect<'b>(
     path: &Path,
     bytes: &'b [u8],
     front_matter: &impl FrontMatter,
-    zone: &TimeZoneName,
-    taxonomies: &Taxonomies,
+    rules: SiteRules<'_>,
 ) -> Result<Inspected<'b>, Vec<Problem>> {
     let parts = split(bytes).map_err(|error| vec![split_problem(path, error)])?;
     let shift = parts.first_line - 1;
@@ -93,7 +119,7 @@ pub(crate) fn inspect<'b>(
                 })
                 .collect::<Vec<_>>()
         })?;
-    build(id, path, node, zone, taxonomies)
+    build(id, path, node, rules)
         .map(|(item, places)| {
             let shifted = |place: Option<Position>| place.map(|p| moved(p, shift));
             let places = Places {
@@ -104,6 +130,11 @@ pub(crate) fn inspect<'b>(
                     .terms
                     .into_iter()
                     .map(|(taxonomy, term, at)| (taxonomy, term, moved(at, shift)))
+                    .collect(),
+                fields: places
+                    .fields
+                    .into_iter()
+                    .map(|(name, at)| (name, moved(at, shift)))
                     .collect(),
             };
             (parts.format, item, places, parts.body)
@@ -189,17 +220,17 @@ fn build(
     id: &ContentId,
     path: &Path,
     node: Node,
-    zone: &TimeZoneName,
-    taxonomies: &Taxonomies,
+    rules: SiteRules<'_>,
 ) -> Result<(ContentItem, Places), Vec<Problem>> {
+    let SiteRules {
+        zone, taxonomies, ..
+    } = rules;
+    let (declared, schema, layer) = shape(id, path, rules.types)?;
+    let hierarchical = declared.hierarchical();
     let (node, term_fields) = taxonomy_fields(node, taxonomies);
     let file = SourceFile {
         path: path.to_path_buf(),
         root: node,
-    };
-    let (schema, layer) = match id.kind() {
-        ContentKind::Post => (POST_SCHEMA, Layer::Post),
-        ContentKind::Page => (PAGE_SCHEMA, Layer::Page),
     };
     let walk = Walk::new(&file, schema, layer, &[]);
     let mut problems: Vec<Problem> = walk
@@ -208,14 +239,25 @@ fn build(
         .cloned()
         .map(|problem| with_taxonomy_help(problem, taxonomies, id.kind()))
         .map(with_help)
+        .map(|problem| moved_field_help(problem, declared))
         .collect();
     let (terms, term_places) = assigned(id.kind(), &term_fields, path, &mut problems);
     let leaf = |name| walk.leaf(name);
+    let values = ValueRules {
+        zone,
+        types: rules.types,
+    };
+    let (fields, field_places) = take(
+        Some(item_fields(path, leaf("fields"), declared, values)),
+        &mut problems,
+    )
+    .unwrap_or_default();
     let places = Places {
         slug: leaf("slug").map(|l| l.node.position),
         author: leaf("author").map(|l| l.node.position),
         parent: leaf("parent").map(|l| l.node.position),
         terms: term_places,
+        fields: field_places,
     };
     let title = take(text(leaf("title"), ContentTitle::new), &mut problems);
     let slug = match leaf("slug") {
@@ -262,6 +304,7 @@ fn build(
         return Err(problems);
     }
     let details = Details {
+        fields,
         title,
         slug,
         status,
@@ -272,22 +315,67 @@ fn build(
         terms,
     };
     let path_in_kind = id.path().clone();
-    let item = match id.kind() {
-        ContentKind::Post => Post::new(path_in_kind, details, sticky).map(ContentItem::Post),
-        ContentKind::Page => Page::new(path_in_kind, details, parent).map(ContentItem::Page),
+    let item = if hierarchical {
+        Page::new(id.kind(), path_in_kind, details, parent).map(ContentItem::Page)
+    } else {
+        Post::new(id.kind(), path_in_kind, details, sticky).map(ContentItem::Post)
     }
-    .map_err(|error| {
-        let status = leaf("status").map(|l| l.node.position);
-        let problem = Problem::new(ProblemCode::MissingSetting, path, format!("`date` {error}"))
-            .setting("date")
-            .expected(FieldKind::DateTime.article())
-            .help(Some(
-                "add the date it is published at, such as `date: 2026-12-17`, or make it a draft"
-                    .to_owned(),
-            ));
-        vec![status.map_or(problem.clone(), |p| problem.at(p))]
-    })?;
+    .map_err(|error| undated(path, &error, leaf("status").map(|l| l.node.position)))?;
     Ok((item, places))
+}
+
+/// The problem of an item that needs a date and has none, `error`, at its `status`.
+fn undated(path: &Path, error: &InvalidValue, status: Option<Position>) -> Vec<Problem> {
+    let problem = Problem::new(ProblemCode::MissingSetting, path, format!("`date` {error}"))
+        .setting("date")
+        .expected(FieldKind::DateTime.article())
+        .help(Some(
+            "add the date it is published at, such as `date: 2026-12-17`, or make it a draft"
+                .to_owned(),
+        ));
+    vec![status.map_or(problem.clone(), |p| problem.at(p))]
+}
+
+/// The type of the item `id`, the schema of its front matter, and the layer it is walked as; or
+/// the problem of a file whose kind the site does not have.
+fn shape<'t>(
+    id: &ContentId,
+    path: &Path,
+    types: &'t ContentTypes,
+) -> Result<(&'t ContentType, &'static [Field], Layer), Vec<Problem>> {
+    let custom = match id.kind() {
+        ContentKind::Custom(slug) => Some(slug),
+        ContentKind::Post | ContentKind::Page => None,
+    };
+    types
+        .get(id.kind())
+        .map(|declared| {
+            let hierarchical = declared.hierarchical();
+            let schema = if hierarchical {
+                PAGE_SCHEMA
+            } else {
+                POST_SCHEMA
+            };
+            let layer = Layer::Item {
+                hierarchical,
+                custom,
+            };
+            (declared, schema, layer)
+        })
+        .ok_or_else(|| vec![undeclared(id, path)])
+}
+
+/// The problem of a file whose kind the site does not have.
+fn undeclared(id: &ContentId, path: &Path) -> Problem {
+    Problem::new(
+        ProblemCode::UnexpectedFile,
+        path,
+        format!("no type `{}` is declared", id.kind().folder()),
+    )
+    .help(Some(format!(
+        "declare `[types.{}]` in site.toml, or move the file to another kind's folder",
+        id.kind().folder()
+    )))
 }
 
 /// The fields of `node` named after a taxonomy of `taxonomies`, taken out of it, with their
@@ -335,7 +423,7 @@ fn term_field(
             .help(Some(help))
     };
     if !taxonomy.classifies(kind) {
-        let kinds: Vec<&str> = taxonomy.kinds().iter().map(|k| k.folder()).collect();
+        let kinds: Vec<&str> = taxonomy.kinds().iter().map(ContentKind::folder).collect();
         return Err(vec![problem(
             ProblemCode::WrongKind,
             key.position,

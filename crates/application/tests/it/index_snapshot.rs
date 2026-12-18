@@ -6,7 +6,9 @@
 use application::index::{
     ContentIndex, INDEX_SCHEMA_VERSION, IndexBuild, IndexStore, IndexedItem, snapshot,
 };
+use application::index::{Direction, Test};
 use domain::configuration::TimeZoneName;
+use domain::content::FieldValue;
 use domain::content::{
     ContentDate, ContentItem, ContentKind, ContentPath, ContentTitle, Dates, Details, Page, Post,
     Slug, Sticky, VisibleFrom, WrittenDate,
@@ -28,6 +30,8 @@ fn build() -> IndexBuild {
         posts: 6,
         pages: 5,
         taxonomies: testkit::content::sample_taxonomies(),
+        types: domain::content::ContentTypes::default(),
+        custom: std::collections::BTreeMap::new(),
     }
 }
 
@@ -48,7 +52,16 @@ fn a_snapshot_holds_the_answer_of_every_query() {
         .unwrap();
     let taken = snapshot(&index).unwrap();
     assert_eq!(taken.build, build());
-    assert_eq!(taken.posts, index.posts_newest_first(0, u64::MAX).unwrap());
+    assert_eq!(
+        taken.dated,
+        [(
+            ContentKind::Post,
+            index.newest_first(ContentKind::Post, 0, u64::MAX).unwrap()
+        )]
+    );
+    assert_eq!(taken.trees.len(), 1);
+    let (kind, pages) = &taken.trees[0];
+    assert_eq!(*kind, ContentKind::Page);
     let mut expected: Vec<_> = items
         .iter()
         .map(|item| (item.item.id(), Some(item.clone())))
@@ -56,14 +69,10 @@ fn a_snapshot_holds_the_answer_of_every_query() {
     expected.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(taken.items, expected);
     assert_eq!(
-        taken.pages.first(),
-        Some(&(None, index.children(None).unwrap()))
+        pages.first(),
+        Some(&(None, index.children(ContentKind::Page, None).unwrap()))
     );
-    let parents: Vec<_> = taken
-        .pages
-        .iter()
-        .map(|(parent, _)| parent.clone())
-        .collect();
+    let parents: Vec<_> = pages.iter().map(|(parent, _)| parent.clone()).collect();
     let path = |text: &str| Some(ContentPath::new(text).unwrap());
     assert_eq!(
         parents,
@@ -90,14 +99,18 @@ fn a_snapshot_holds_the_answer_of_every_query() {
     let expected: Vec<application::index::AtMoment> = moments
         .into_iter()
         .map(|moment| {
-            let visible = |which| index.visible_posts(moment, which, 0, u64::MAX).unwrap();
+            let visible = |which| {
+                index
+                    .visible(moment, ContentKind::Post, which, 0, u64::MAX)
+                    .unwrap()
+            };
             (
                 moment,
-                [
+                vec![[
                     visible(Sticky::Any),
                     visible(Sticky::Only),
                     visible(Sticky::Not),
-                ],
+                ]],
                 index.next_change(moment).unwrap(),
             )
         })
@@ -144,7 +157,10 @@ fn a_snapshot_holds_every_term_archive_and_filter() {
             .iter()
             .map(|id| {
                 let of = |kind| index.term_items(*moment, id, kind, 0, u64::MAX).unwrap();
-                (id.clone(), [of(ContentKind::Post), of(ContentKind::Page)])
+                (
+                    id.clone(),
+                    vec![of(ContentKind::Post), of(ContentKind::Page)],
+                )
             })
             .collect();
         assert_eq!(archives, &expected);
@@ -152,7 +168,9 @@ fn a_snapshot_holds_every_term_archive_and_filter() {
             assert!(pair[0] < pair[1]);
             assert_eq!(
                 posts,
-                &index.filtered_posts(*moment, pair, 0, u64::MAX).unwrap()
+                &index
+                    .filtered(*moment, ContentKind::Post, pair, 0, u64::MAX)
+                    .unwrap()
             );
         }
     }
@@ -202,6 +220,192 @@ fn a_snapshot_holds_every_term_archive_and_filter() {
     assert_eq!(pairs, expected);
 }
 
+/// The sample posts, pages, and custom items, the recipes of `sample_field_items` with their
+/// fields.
+fn typed_items() -> Vec<IndexedItem> {
+    let with_fields = testkit::content::sample_field_items();
+    let custom =
+        testkit::content::sample_custom_items()
+            .into_iter()
+            .map(|indexed| {
+                match with_fields
+                    .iter()
+                    .find(|item| item.id() == indexed.item.id())
+                {
+                    Some(item) => IndexedItem {
+                        item: item.clone(),
+                        ..indexed
+                    },
+                    None => indexed,
+                }
+            });
+    sample_indexed_items().into_iter().chain(custom).collect()
+}
+
+fn typed_build() -> IndexBuild {
+    IndexBuild {
+        types: testkit::content::sample_field_types(),
+        ..build()
+    }
+}
+
+#[test]
+fn a_snapshot_holds_every_kind_and_every_item_s_fields() {
+    let items = typed_items();
+    let index = FakeIndexStore::default()
+        .with_terms_index(typed_build(), &items, &indexed_terms(&items))
+        .open()
+        .unwrap();
+    let taken = snapshot(&index).unwrap();
+    let recipes = ContentKind::Custom(domain::content::TypeSlug::new("recipes").unwrap());
+    let docs = ContentKind::Custom(domain::content::TypeSlug::new("docs").unwrap());
+    let dated: Vec<ContentKind> = taken.dated.iter().map(|(kind, _)| *kind).collect();
+    let trees: Vec<ContentKind> = taken.trees.iter().map(|(kind, _)| *kind).collect();
+    assert_eq!(
+        (dated, trees),
+        (
+            vec![ContentKind::Post, recipes],
+            vec![ContentKind::Page, docs]
+        )
+    );
+    assert_eq!(
+        taken.dated[1].1,
+        index.newest_first(recipes, 0, u64::MAX).unwrap()
+    );
+    // Every item, fields and all, and each found by its slug.
+    let mut expected: Vec<_> = items
+        .iter()
+        .map(|item| (item.item.id(), Some(item.clone())))
+        .collect();
+    expected.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(taken.items, expected);
+    assert!(taken.items.iter().any(|(_, item)| {
+        item.as_ref()
+            .is_some_and(|item| !item.item.details().fields.is_empty())
+    }));
+    assert!(
+        taken
+            .slugs
+            .iter()
+            .all(|(id, found)| found.as_ref() == Some(id))
+    );
+    for (moment, lists, _) in &taken.visibility {
+        assert_eq!(lists.len(), 2);
+        assert_eq!(
+            lists[1][0],
+            index
+                .visible(*moment, recipes, Sticky::Any, 0, u64::MAX)
+                .unwrap()
+        );
+    }
+    for (moment, archives, _) in &taken.archives {
+        for (term, kinds) in archives {
+            // Posts, pages, then the declared kinds by slug: `docs`, `recipes`.
+            assert_eq!(kinds.len(), 4);
+            assert_eq!(
+                kinds[3],
+                index
+                    .term_items(*moment, term, recipes, 0, u64::MAX)
+                    .unwrap()
+            );
+        }
+    }
+    // A change to a field changes the snapshot.
+    let mut changed = items.clone();
+    let at = changed
+        .iter()
+        .position(|item| !item.item.details().fields.is_empty())
+        .unwrap();
+    changed[at] = IndexedItem {
+        item: changed[at]
+            .item
+            .clone()
+            .with_fields(domain::content::Fields::default()),
+        ..changed[at].clone()
+    };
+    let other = FakeIndexStore::default()
+        .with_terms_index(typed_build(), &changed, &indexed_terms(&changed))
+        .open()
+        .unwrap();
+    assert_ne!(snapshot(&other).unwrap(), taken);
+}
+
+#[test]
+fn a_snapshot_holds_every_query_by_field_at_every_moment() {
+    let items = typed_items();
+    let index = FakeIndexStore::default()
+        .with_terms_index(typed_build(), &items, &indexed_terms(&items))
+        .open()
+        .unwrap();
+    let taken = snapshot(&index).unwrap();
+    let recipes = ContentKind::Custom(domain::content::TypeSlug::new("recipes").unwrap());
+    // At each moment, every queryable value of each kind's items, defaults included, and each
+    // sort both ways, as the index answers them.
+    assert_eq!(taken.queries.len(), taken.visibility.len());
+    for (moment, answers) in &taken.queries {
+        for (kind, query, found) in answers {
+            assert_eq!(
+                found,
+                &index.query(*moment, *kind, query, 0, u64::MAX).unwrap()
+            );
+        }
+    }
+    let asked: Vec<&application::index::FieldQuery> = taken.queries[0]
+        .1
+        .iter()
+        .filter(|(kind, _, _)| *kind == recipes)
+        .map(|(_, query, _)| query)
+        .collect();
+    let field = |name: &str| domain::content::FieldName::new(name).unwrap();
+    let on = |name: &str, test| application::index::FieldQuery {
+        conditions: vec![application::index::Condition {
+            field: field(name),
+            test,
+        }],
+        sort: None,
+    };
+    let sorted = |direction| application::index::FieldQuery {
+        conditions: Vec::new(),
+        sort: Some((field("servings"), direction)),
+    };
+    for expected in [
+        // `thai` is a value and the default; `french` no recipe has.
+        on(
+            "cuisine",
+            Test::Equals(FieldValue::Choice("thai".to_owned())),
+        ),
+        on("servings", Test::Equals(FieldValue::Integer(50))),
+        on(
+            "ingredients",
+            Test::Contains(FieldValue::Text(
+                domain::content::FieldText::new("salt").unwrap(),
+            )),
+        ),
+        sorted(Direction::Ascending),
+        sorted(Direction::Descending),
+    ] {
+        assert!(asked.contains(&&expected), "{expected:?}");
+    }
+    assert!(
+        !asked
+            .iter()
+            .any(|query| query.conditions.is_empty() && query.sort.is_none())
+    );
+    assert!(!asked.contains(&&on(
+        "cuisine",
+        Test::Equals(FieldValue::Choice("french".to_owned()))
+    )));
+    // A query that fails fails the snapshot.
+    let failing = Failing {
+        index: FakeIndexStore::default()
+            .with_terms_index(typed_build(), &items, &indexed_terms(&items))
+            .open()
+            .unwrap(),
+        fails: Fails::Query,
+    };
+    assert_eq!(snapshot(&failing), Err(failure()));
+}
+
 #[test]
 fn equal_items_in_any_order_give_equal_snapshots() {
     let items = sample_indexed_items();
@@ -215,14 +419,44 @@ fn changed(item: &IndexedItem, change: impl FnOnce(&mut Details)) -> IndexedItem
     let mut details = item.item.details().clone();
     change(&mut details);
     let item = match &item.item {
-        ContentItem::Post(post) => {
-            ContentItem::Post(Post::new(post.path().clone(), details, post.sticky()).unwrap())
-        }
+        ContentItem::Post(post) => ContentItem::Post(
+            Post::new(
+                ContentKind::Post,
+                post.path().clone(),
+                details,
+                post.sticky(),
+            )
+            .unwrap(),
+        ),
         ContentItem::Page(page) => ContentItem::Page(
-            Page::new(page.path().clone(), details, page.parent().cloned()).unwrap(),
+            Page::new(
+                ContentKind::Page,
+                page.path().clone(),
+                details,
+                page.parent().cloned(),
+            )
+            .unwrap(),
         ),
     };
     IndexedItem::new(item, String::new())
+}
+
+/// `page` under another parent: `docs` for a top page, `elsewhere` for one with a parent.
+fn reparented(page: &Page, body: &str) -> IndexedItem {
+    let parent = page
+        .parent()
+        .map_or_else(
+            || ContentPath::new("docs"),
+            |_| ContentPath::new("elsewhere"),
+        )
+        .unwrap();
+    let moved = Page::new(
+        page.kind(),
+        page.path().clone(),
+        page.details().clone(),
+        Some(parent),
+    );
+    IndexedItem::new(ContentItem::Page(moved.unwrap()), body.to_owned())
 }
 
 #[test]
@@ -254,19 +488,7 @@ fn any_change_to_any_item_gives_a_different_snapshot() {
         };
         let mut variants = vec![body, title, slug, dated, visible];
         if let ContentItem::Page(page) = &item.item {
-            let parent = page
-                .parent()
-                .map_or_else(
-                    || ContentPath::new("docs"),
-                    |_| ContentPath::new("elsewhere"),
-                )
-                .unwrap();
-            variants.push(IndexedItem::new(
-                ContentItem::Page(
-                    Page::new(page.path().clone(), page.details().clone(), Some(parent)).unwrap(),
-                ),
-                item.body.clone(),
-            ));
+            variants.push(reparented(page, &item.body));
         }
         for variant in variants {
             let mut altered = items.clone();
@@ -338,6 +560,7 @@ fn a_loop_of_pages_is_walked_once() {
         IndexedItem::new(
             ContentItem::Page(
                 Page::new(
+                    ContentKind::Page,
                     ContentPath::new(at).unwrap(),
                     about.item.details().clone(),
                     Some(ContentPath::new(parent).unwrap()),
@@ -354,13 +577,13 @@ fn a_loop_of_pages_is_walked_once() {
         .open()
         .unwrap();
     let taken = snapshot(&index).unwrap();
-    assert_eq!(taken.pages, Vec::new());
+    assert_eq!(taken.trees, [(ContentKind::Page, Vec::new())]);
     assert_eq!(taken.items, Vec::new());
 }
 
 /// Which lookup of [`Failing`] fails.
 #[derive(Clone, Copy, PartialEq)]
-enum Fails {
+pub(crate) enum Fails {
     Nothing,
     Get,
     Slugs,
@@ -383,15 +606,17 @@ enum Fails {
     TermItems(ContentKind),
     /// `filtered_posts` fails.
     Filtered,
+    /// `query` fails.
+    Query,
 }
 
 /// An index whose lookups fail as `fails` says.
-struct Failing {
-    index: testkit::fakes::FakeIndex,
-    fails: Fails,
+pub(crate) struct Failing {
+    pub(crate) index: testkit::fakes::FakeIndex,
+    pub(crate) fails: Fails,
 }
 
-fn failure() -> application::index::IndexError {
+pub(crate) fn failure() -> application::index::IndexError {
     application::index::IndexError::Damaged {
         reason: "told to fail".to_owned(),
     }
@@ -417,50 +642,49 @@ impl ContentIndex for Failing {
         self.index.get(id)
     }
 
-    fn post_by_slug(
+    fn by_slug(
         &self,
-        slug: &Slug,
-    ) -> Result<Option<IndexedItem>, application::index::IndexError> {
-        if self.fails == Fails::Slugs {
-            return Err(failure());
-        }
-        self.index.post_by_slug(slug)
-    }
-
-    fn page_by_slug(
-        &self,
+        kind: ContentKind,
         parent: Option<&ContentPath>,
         slug: &Slug,
     ) -> Result<Option<IndexedItem>, application::index::IndexError> {
-        if self.fails == Fails::PageSlugs {
+        let fails = match kind {
+            ContentKind::Page => Fails::PageSlugs,
+            _ => Fails::Slugs,
+        };
+        if self.fails == fails {
             return Err(failure());
         }
-        self.index.page_by_slug(parent, slug)
+        self.index.by_slug(kind, parent, slug)
     }
 
-    fn posts_newest_first(
+    fn newest_first(
         &self,
+        kind: ContentKind,
         offset: u64,
         limit: u64,
     ) -> Result<Vec<domain::content::ContentId>, application::index::IndexError> {
         if self.fails == Fails::Posts {
             return Err(failure());
         }
-        self.index.posts_newest_first(offset, limit)
+        self.index.newest_first(kind, offset, limit)
     }
 
     fn children(
         &self,
+        kind: ContentKind,
         parent: Option<&ContentPath>,
     ) -> Result<Vec<domain::content::ContentId>, application::index::IndexError> {
         if self.fails == Fails::Children {
             return Err(failure());
         }
-        self.index.children(parent)
+        self.index.children(kind, parent)
     }
-    fn visible_posts(
+
+    fn visible(
         &self,
         moment: jiff::Timestamp,
+        kind: ContentKind,
         which: domain::content::Sticky,
         offset: u64,
         limit: u64,
@@ -468,7 +692,7 @@ impl ContentIndex for Failing {
         if self.fails == Fails::Visible(which) {
             return Err(failure());
         }
-        self.index.visible_posts(moment, which, offset, limit)
+        self.index.visible(moment, kind, which, offset, limit)
     }
 
     fn next_change(
@@ -515,9 +739,10 @@ impl ContentIndex for Failing {
         self.index.term_items(moment, term, kind, offset, limit)
     }
 
-    fn filtered_posts(
+    fn filtered(
         &self,
         moment: jiff::Timestamp,
+        kind: ContentKind,
         terms: &[domain::content::TermId],
         offset: u64,
         limit: u64,
@@ -525,7 +750,21 @@ impl ContentIndex for Failing {
         if self.fails == Fails::Filtered {
             return Err(failure());
         }
-        self.index.filtered_posts(moment, terms, offset, limit)
+        self.index.filtered(moment, kind, terms, offset, limit)
+    }
+
+    fn query(
+        &self,
+        moment: jiff::Timestamp,
+        kind: ContentKind,
+        query: &application::index::FieldQuery,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<domain::content::ContentId>, application::index::IndexError> {
+        if self.fails == Fails::Query {
+            return Err(failure());
+        }
+        self.index.query(moment, kind, query, offset, limit)
     }
 }
 
@@ -590,7 +829,13 @@ fn ancestors_stop_at_a_post_a_loop_or_a_missing_parent_in_any_index() {
     let page = |at: &str, parent: &str| {
         IndexedItem::new(
             ContentItem::Page(
-                Page::new(path(at), about.item.details().clone(), Some(path(parent))).unwrap(),
+                Page::new(
+                    ContentKind::Page,
+                    path(at),
+                    about.item.details().clone(),
+                    Some(path(parent)),
+                )
+                .unwrap(),
             ),
             String::new(),
         )

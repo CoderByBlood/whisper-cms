@@ -7,14 +7,15 @@ use adapter_config::TomlFiles;
 use adapter_git::GixRepositories;
 use adapter_index::RedbIndex;
 use application::configuration::load;
+use application::content::SiteRules;
 use application::repository::{GitError, SiteRepositories, SiteRepository};
 use application::telemetry::Metrics;
 use application::visibility::{ContentListing, ListError, ListedItem, list_content};
 use domain::configuration::{InvalidValue, SiteConfiguration, TimeZoneName};
-use domain::content::{ContentDate, WrittenDate};
+use domain::content::{ContentDate, ContentKind, ContentTypes, WrittenDate};
 use jiff::Timestamp;
 
-use crate::cli::{ContentListArgs, ReportFormat};
+use crate::cli::{ContentKindArgs, InstanceArgs, ReportFormat};
 use crate::instance::{current_directory, overrides, settings_location};
 use crate::rebuild_index::refuse_invalid;
 use crate::report::ExitStatus;
@@ -32,7 +33,7 @@ struct BadMoment {
 
 /// Why the content could not be listed.
 #[derive(Debug, thiserror::Error)]
-enum Refusal {
+pub(crate) enum Refusal {
     #[error("the site directory holds no repository; run `whisper init` or `whisper pull` first")]
     NoRepository,
     #[error("the repository has nothing checked out; run `whisper pull` first")]
@@ -41,6 +42,8 @@ enum Refusal {
     Git(GitError),
     #[error(transparent)]
     List(#[from] ListError),
+    #[error("`--type {kind}` names no kind of this site; use {expected}")]
+    UnknownKind { kind: String, expected: String },
 }
 
 impl Refusal {
@@ -51,6 +54,7 @@ impl Refusal {
             Self::NothingCheckedOut => "nothing_checked_out",
             Self::Git(error) => error.kind(),
             Self::List(error) => error.kind(),
+            Self::UnknownKind { .. } => "unknown_kind",
         }
     }
 
@@ -68,54 +72,76 @@ impl Refusal {
 }
 
 /// The exit status of each refusal that is not 65 (contracts/whisper-cli.md).
-const STATUSES: [(&str, ExitStatus); 3] = [
+const STATUSES: [(&str, ExitStatus); 4] = [
     ("no_repository", ExitStatus::NoInput),
+    ("unknown_kind", ExitStatus::Usage),
     ("in_use", ExitStatus::TemporaryFailure),
     ("io", ExitStatus::Failure),
 ];
 
 /// `whisper content list`.
-pub fn run(args: &ContentListArgs, metrics: &impl Metrics) -> ExitStatus {
+pub fn run(args: &ContentKindArgs, metrics: &impl Metrics) -> ExitStatus {
+    let only = args.kind.as_deref();
     listed(
-        args,
+        &args.list.instance,
+        args.list.at.as_deref(),
+        args.list.format,
         metrics,
-        |store, commit, site, moment| list_content(store, commit, site.time_zone(), moment),
-        human,
+        |store, commit, site, moment| {
+            only.map(|text| kind_named(text, site.content_types()))
+                .transpose()
+                .and_then(|kind| {
+                    list_content(store, commit, SiteRules::of(site), moment, kind)
+                        .map_err(Refusal::from)
+                })
+        },
+        |listing, zone| human(listing, zone, only),
         json,
     )
+}
+
+/// The kind of `types` whose folder is `text`.
+fn kind_named(text: &str, types: &ContentTypes) -> Result<ContentKind, Refusal> {
+    types.kind_of(text).ok_or_else(|| {
+        let names: Vec<String> = types
+            .kinds()
+            .map(|kind| format!("`{}`", kind.folder()))
+            .collect();
+        Refusal::UnknownKind {
+            kind: text.to_owned(),
+            expected: names.join(", "),
+        }
+    })
 }
 
 /// Lists what `list` gives for the site's index, as `human` or `json` writes it: the settings,
 /// the moment, the order of work, the refusals, and their statuses are those of `whisper content
 /// list`, for each command that lists the index.
 pub(crate) fn listed<T>(
-    args: &ContentListArgs,
+    instance: &InstanceArgs,
+    at: Option<&str>,
+    format: ReportFormat,
     metrics: &impl Metrics,
     list: impl FnOnce(
         &RedbIndex,
         &domain::repository::CommitId,
         &SiteConfiguration,
         Timestamp,
-    ) -> Result<T, ListError>,
+    ) -> Result<T, Refusal>,
     human: impl FnOnce(&T, &TimeZoneName) -> String,
     json: impl FnOnce(&T) -> serde_json::Value,
 ) -> ExitStatus {
     let base = current_directory();
-    let location = match settings_location(args.instance.settings.as_deref(), &base) {
+    let location = match settings_location(instance.settings.as_deref(), &base) {
         Ok(location) => location,
         Err(error) => return crate::fail(&error, ExitStatus::Usage),
     };
-    let loaded = match load(
-        &TomlFiles,
-        metrics,
-        &location,
-        &overrides(&args.instance, base),
-    ) {
+    let loaded = match load(&TomlFiles, metrics, &location, &overrides(instance, base)) {
         Ok(loaded) => loaded,
-        Err(invalid) => return refuse_invalid(args.format, &invalid, "configuration"),
+        Err(invalid) => return refuse_invalid(format, &invalid, "configuration"),
     };
     let zone = loaded.site.time_zone();
-    let moment = match args.at.as_deref().map(|text| moment(text, zone)) {
+    let moment = match at.map(|text| moment(text, zone)) {
         None => Timestamp::now(),
         Some(Ok(moment)) => moment,
         Some(Err(error)) => return crate::fail(&error, ExitStatus::Usage),
@@ -123,17 +149,17 @@ pub(crate) fn listed<T>(
     let directory = loaded.settings.site_directory();
     let listed = checked_out(&directory.repository()).and_then(|commit| {
         let store = RedbIndex::new(directory.index());
-        list(&store, &commit, &loaded.site, moment).map_err(Refusal::from)
+        list(&store, &commit, &loaded.site, moment)
     });
     match listed {
         Ok(listing) => {
-            print(&match args.format {
+            print(&match format {
                 ReportFormat::Human => human(&listing, zone),
                 ReportFormat::Json => format!("{}\n", json(&listing)),
             });
             ExitStatus::Success
         }
-        Err(refusal) => refuse(args.format, &refusal),
+        Err(refusal) => refuse(format, &refusal),
     }
 }
 
@@ -174,17 +200,38 @@ pub(crate) fn in_zone(moment: Timestamp, zone: &TimeZoneName) -> String {
     )
 }
 
-/// The human listing.
-fn human(listing: &ContentListing, zone: &TimeZoneName) -> String {
+/// The sections of `listing`: posts, pages, then each declared type, each named by its folder,
+/// with whether its items are dated, and so may be sticky.
+fn sections(listing: &ContentListing) -> Vec<(&str, bool, &[ListedItem])> {
+    [
+        ("posts", true, listing.posts.as_slice()),
+        ("pages", false, listing.pages.as_slice()),
+    ]
+    .into_iter()
+    .chain(listing.custom.iter().map(|listed| {
+        (
+            listed.kind.folder(),
+            !listed.hierarchical,
+            listed.items.as_slice(),
+        )
+    }))
+    .collect()
+}
+
+/// The human listing: every section, or only the one `only` names.
+fn human(listing: &ContentListing, zone: &TimeZoneName, only: Option<&str>) -> String {
     let commit = listing.commit.as_str();
     let date = |item: &ListedItem| {
         item.date
             .map_or_else(|| "-".to_owned(), |date| date.to_string())
     };
-    let width = listing
-        .posts
+    let shown: Vec<_> = sections(listing)
+        .into_iter()
+        .filter(|(name, _, _)| only.is_none_or(|only| only == *name))
+        .collect();
+    let width = shown
         .iter()
-        .chain(&listing.pages)
+        .flat_map(|(_, _, items)| items.iter())
         .map(|item| date(item).chars().count())
         .max()
         .unwrap_or(1);
@@ -201,18 +248,20 @@ fn human(listing: &ContentListing, zone: &TimeZoneName) -> String {
         )
     };
     let mut text = format!(
-        "at {}, commit {}\n\nposts\n",
+        "at {}, commit {}\n",
         in_zone(listing.moment, zone),
         commit.get(..12).unwrap_or(commit)
     );
-    text.extend(
-        listing
-            .posts
-            .iter()
-            .map(|item| line(item, Some(item.sticky))),
-    );
-    text.push_str("\npages\n");
-    text.extend(listing.pages.iter().map(|item| line(item, None)));
+    for (name, dated, items) in shown {
+        text.push('\n');
+        text.push_str(name);
+        text.push('\n');
+        text.extend(
+            items
+                .iter()
+                .map(|item| line(item, dated.then_some(item.sticky))),
+        );
+    }
     let next = listing
         .next_change
         .map_or_else(|| "none".to_owned(), |next| in_zone(next, zone));
@@ -223,6 +272,7 @@ fn human(listing: &ContentListing, zone: &TimeZoneName) -> String {
 fn json(listing: &ContentListing) -> serde_json::Value {
     let item = |item: &ListedItem, sticky: bool| {
         let mut value = serde_json::json!({
+            "kind": item.id.kind().folder(),
             "path": item.id.path().as_str(),
             "status": item.status.as_str(),
             "date": item.date.map(|date| date.to_string()),
@@ -239,6 +289,18 @@ fn json(listing: &ContentListing) -> serde_json::Value {
         "moment": listing.moment.to_string(),
         "posts": listing.posts.iter().map(|post| item(post, true)).collect::<Vec<_>>(),
         "pages": listing.pages.iter().map(|page| item(page, false)).collect::<Vec<_>>(),
+        "custom": listing
+            .custom
+            .iter()
+            .map(|listed| {
+                let items = listed
+                    .items
+                    .iter()
+                    .map(|one| item(one, !listed.hierarchical))
+                    .collect();
+                (listed.kind.folder().to_owned(), serde_json::Value::Array(items))
+            })
+            .collect::<serde_json::Map<_, _>>(),
         "next_change": listing.next_change.map(|next| next.to_string()),
     })
 }

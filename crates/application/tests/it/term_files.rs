@@ -73,8 +73,11 @@ fn check(files: &FakeContentFiles, front_matter: &FakeFrontMatter) -> CheckedCon
         front_matter,
         &FakeMetrics::default(),
         repository(),
-        &TimeZoneName::parse("UTC").unwrap(),
-        &sample_taxonomies(),
+        application::content::SiteRules {
+            zone: &TimeZoneName::parse("UTC").unwrap(),
+            taxonomies: &sample_taxonomies(),
+            types: &domain::content::ContentTypes::default(),
+        },
         None,
     )
 }

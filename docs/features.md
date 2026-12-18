@@ -203,7 +203,7 @@ queries. *(IV, X)*
 
 ### 13. Custom content types and fields
 
-**Status:** Planned
+**Status:** Implemented — specs/013-custom-content-types/
 
 Let site configuration declare additional content types and typed custom fields with validation
 rules. This covers WordPress custom post types and custom meta fields. Ingestion, indexing, and

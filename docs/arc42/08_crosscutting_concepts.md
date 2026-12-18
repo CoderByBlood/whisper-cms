@@ -122,6 +122,12 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - A post with no category is filed under `site.default_category`, when set.
   - A term holds the items that list it and those of the terms below it, each once; counts and archives include only what visitors see at the moment.
 
+- **Content Types and Custom Fields (AD-054, AD-055):**
+  - A site may declare content types in `site.toml`, each dated, as posts are, or hierarchical, as pages are, with items in `content/<slug>/`. A type's items have the fields, statuses, visibility, and checks of their shape; only the kind in their identity differs, and every listing, count, archive, and query takes a kind.
+  - Every kind may declare typed fields: text, long text, integer, decimal, boolean, date, choice, address, media, or a reference to another item, each optionally a list, required, defaulted, labelled, and limited by rules. Values are given under `fields` in front matter, parsed once by type, and checked against their declarations; references are checked against the whole content set.
+  - A query sees each item with its kind's defaults applied. Queryable fields are indexed by value, and a field query is checked against the kind's fields before it reaches the index, which answers it at a moment like every other visitor query.
+  - The types and their fields are listed by `whisper type list`, in JSON as `docs/schemas/content-types.schema.json` describes, for templates, extensions, and the admin editor.
+
 - **Repository Integrity (AD-048):**
   - Pulls only fast-forward. A branch whose remote history was rewritten is refused and reported, and the other branches still move; all branches that move do so in one reference transaction.
   - `whisper integrity` checks that each environment branch exists, that every object in their histories is present, hashes to its id, and decodes, that each branch is at a verified commit, and that the working copy matches the checked-out commit. It never writes.

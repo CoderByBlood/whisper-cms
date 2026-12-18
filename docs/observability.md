@@ -93,11 +93,14 @@ install a subscriber, built by `adapter-telemetry`; libraries never set up outpu
   (`page = %path`, `attempt = 3`), and never sensitive values unless wrapped (see
   *Sensitive values*). Record a result that is known only later with
   `tracing::field::Empty` and `span.record(...)`.
-- **Use-case spans so far.** `whisper.index.rebuild` (field `outcome`) around a rebuild of the
-  content index, `whisper.content.list` (fields `commit`, `moment`, and the numbers of `posts`
-  and `pages` listed) around `whisper content list`, and `whisper.taxonomy.list` (fields `commit`,
-  `moment`, and the numbers of `taxonomies` and `terms` listed) around `whisper taxonomy list`.
-  None records a path, title, name, or body.
+- **Use-case spans so far.** `whisper.index.rebuild` (field `outcome`, and once built the numbers
+  of `custom_items`, the items of declared types, and of `queryable_fields` the types declare)
+  around a rebuild of the content index, `whisper.content.list` (fields `commit`, `moment`, and
+  the numbers of `posts`, `pages`, and `custom` items listed) around `whisper content list`,
+  `whisper.taxonomy.list` (fields `commit`, `moment`, and the numbers of `taxonomies` and `terms`
+  listed) around `whisper taxonomy list`, and `whisper.type.list` (field `outcome`, `listed` or the
+  refusal's reason, and the number of `types` listed) around `whisper type list`. None records a
+  path, title, name, slug, field value, or body.
 - **Events** say what happened in a short lowercase sentence without a trailing full stop, with the
   details as fields: `tracing::warn!(attempt, "retrying the push")`.
 - **Levels:**

@@ -6,15 +6,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use application::index::{
     IndexBuild, IndexError, IndexRebuild, IndexedItem, IndexedTerm, decode_item, encode_build,
-    encode_item, encode_term,
+    encode_fields, encode_item, encode_term,
 };
-use domain::content::{ContentItem, TermId, TermPath, VisibleFrom};
+use domain::content::{
+    ContentItem, ContentTypes, FieldValue, Fields, TermId, TermPath, VisibleFrom,
+};
 use redb::{ReadableTable, Table, WriteTransaction};
 
 use crate::tables::{
-    ARCHIVE, BUILD, BUILD_KEY, ITEMS, PAGE_SLUGS, PLAIN_POSTS, POST_SLUGS, POSTS_BY_DATE, SCHEDULE,
-    STICKY_POSTS, TERM_NUMBERS, TERMS, archive_key, archive_value, damaged, date_key, item_key,
-    page_slug_key, schedule_key, term_key, visible_key,
+    ARCHIVE, BUILD, BUILD_KEY, BY_DATE, FIELD_VALUES, ITEMS, KIND_ORDER, SCHEDULE, SLUGS, STICKY,
+    TERM_NUMBERS, TERMS, all_key, archive_key, archive_value, damaged, date_key, field_key,
+    field_row, item_key, order_key, order_value, schedule_key, slug_key, term_key,
 };
 
 /// A rebuild of a [`crate::RedbIndex`]. Dropping it without committing leaves the index as it
@@ -51,15 +53,15 @@ impl RedbRebuild {
                 .open_table(BUILD)
                 .map(drop)
                 .and_then(|()| transaction.open_table(ITEMS).map(drop))
-                .and_then(|()| transaction.open_table(POST_SLUGS).map(drop))
-                .and_then(|()| transaction.open_table(PAGE_SLUGS).map(drop))
-                .and_then(|()| transaction.open_table(POSTS_BY_DATE).map(drop))
-                .and_then(|()| transaction.open_table(STICKY_POSTS).map(drop))
-                .and_then(|()| transaction.open_table(PLAIN_POSTS).map(drop))
+                .and_then(|()| transaction.open_table(SLUGS).map(drop))
+                .and_then(|()| transaction.open_table(BY_DATE).map(drop))
+                .and_then(|()| transaction.open_table(STICKY).map(drop))
+                .and_then(|()| transaction.open_table(KIND_ORDER).map(drop))
                 .and_then(|()| transaction.open_table(SCHEDULE).map(drop))
                 .and_then(|()| transaction.open_table(TERMS).map(drop))
                 .and_then(|()| transaction.open_table(TERM_NUMBERS).map(drop))
                 .and_then(|()| transaction.open_table(ARCHIVE).map(drop))
+                .and_then(|()| transaction.open_table(FIELD_VALUES).map(drop))
                 .map_err(damaged)
         });
         created.map(|()| Self { transaction })
@@ -101,7 +103,8 @@ impl RedbRebuild {
         })
     }
 
-    /// Writes the tables found from the items: slugs, children, dates, visibility, and archives.
+    /// Writes the tables found from the items: slugs, children, dates, visibility, archives, and
+    /// the rows of queryable fields.
     /// They are written at the commit, when the time zone of the dates and every term are known,
     /// so a later `put` of an item replaces everything an earlier one would have written.
     fn write_lookups(&self, build: &IndexBuild) -> Result<(), IndexError> {
@@ -109,48 +112,45 @@ impl RedbRebuild {
         let transaction = &self.transaction;
         let tables = transaction
             .open_table(ITEMS)
-            .and_then(|items| {
+            .and_then(|items| transaction.open_table(SLUGS).map(|slugs| (items, slugs)))
+            .and_then(|(items, slugs)| {
                 transaction
-                    .open_table(POST_SLUGS)
-                    .map(|posts| (items, posts))
+                    .open_table(BY_DATE)
+                    .map(|dates| (items, slugs, dates))
             })
-            .and_then(|(items, posts)| {
+            .and_then(|(items, slugs, dates)| {
                 transaction
-                    .open_table(PAGE_SLUGS)
-                    .map(|pages| (items, posts, pages))
+                    .open_table(STICKY)
+                    .map(|sticky| (items, slugs, dates, sticky))
             })
-            .and_then(|(items, posts, pages)| {
+            .and_then(|(items, slugs, dates, sticky)| {
                 transaction
-                    .open_table(POSTS_BY_DATE)
-                    .map(|dates| (items, posts, pages, dates))
+                    .open_table(KIND_ORDER)
+                    .map(|order| (items, slugs, dates, sticky, order))
             })
-            .and_then(|(items, posts, pages, dates)| {
-                transaction
-                    .open_table(STICKY_POSTS)
-                    .map(|sticky| (items, posts, pages, dates, sticky))
-            })
-            .and_then(|(items, posts, pages, dates, sticky)| {
-                transaction
-                    .open_table(PLAIN_POSTS)
-                    .map(|plain| (items, posts, pages, dates, sticky, plain))
-            })
-            .and_then(|(items, posts, pages, dates, sticky, plain)| {
+            .and_then(|(items, slugs, dates, sticky, order)| {
                 transaction
                     .open_table(SCHEDULE)
-                    .map(|schedule| (items, posts, pages, dates, sticky, plain, schedule))
+                    .map(|schedule| (items, slugs, dates, sticky, order, schedule))
             })
-            .and_then(|(items, posts, pages, dates, sticky, plain, schedule)| {
-                transaction.open_table(ARCHIVE).map(|archive| {
+            .and_then(|(items, slugs, dates, sticky, order, schedule)| {
+                transaction
+                    .open_table(ARCHIVE)
+                    .map(|archive| (items, slugs, dates, sticky, order, schedule, archive))
+            })
+            .and_then(|(items, slugs, dates, sticky, order, schedule, archive)| {
+                transaction.open_table(FIELD_VALUES).map(|values| {
                     (
                         items,
                         Lookups {
-                            posts,
-                            pages,
+                            slugs,
                             dates,
                             sticky,
-                            plain,
+                            order,
                             schedule,
                             archive,
+                            values,
+                            types: build.types.clone(),
                             numbers: BTreeMap::new(),
                         },
                     )
@@ -165,7 +165,9 @@ impl RedbRebuild {
                 entries.try_for_each(|entry| {
                     entry
                         .map_err(damaged)
-                        .and_then(|(_, record)| decode_item(record.value(), &build.zone))
+                        .and_then(|(_, record)| {
+                            decode_item(record.value(), &build.zone, &build.types)
+                        })
                         .and_then(|indexed| lookups.insert(&indexed))
                 })
             })
@@ -175,13 +177,15 @@ impl RedbRebuild {
 
 /// The lookup tables a rebuild writes at its commit.
 struct Lookups<'a> {
-    posts: Table<'a, &'static str, &'static str>,
-    pages: Table<'a, &'static str, &'static str>,
+    slugs: Table<'a, &'static str, &'static str>,
     dates: Table<'a, &'static [u8], &'static str>,
-    sticky: Table<'a, &'static [u8], &'static str>,
-    plain: Table<'a, &'static [u8], &'static str>,
+    sticky: Table<'a, &'static [u8], &'static [u8]>,
+    order: Table<'a, &'static [u8], &'static [u8]>,
     schedule: Table<'a, &'static [u8], ()>,
     archive: Table<'a, &'static [u8], &'static [u8]>,
+    values: Table<'a, &'static [u8], &'static [u8]>,
+    /// The kinds of the build, with their fields.
+    types: ContentTypes,
     /// Each term's number, by its key.
     numbers: BTreeMap<String, u32>,
 }
@@ -189,26 +193,68 @@ struct Lookups<'a> {
 impl Lookups<'_> {
     /// Writes the lookups of `indexed`.
     fn insert(&mut self, indexed: &IndexedItem) -> Result<(), IndexError> {
-        let path = indexed.item.path().as_str();
-        let inserted = match &indexed.item {
-            ContentItem::Post(post) => self
-                .posts
-                .insert(post.details().slug.as_str(), path)
-                .map(drop)
-                .and_then(|()| {
-                    self.dates
-                        .insert(date_key(&indexed.item).as_slice(), path)
-                        .map(drop)
-                }),
-            ContentItem::Page(page) => {
-                let key = page_slug_key(page.parent(), &page.details().slug);
-                self.pages.insert(key.as_str(), path).map(drop)
-            }
+        let item = &indexed.item;
+        let path = item.path().as_str();
+        let (parent, dated) = match item {
+            ContentItem::Post(_) => (None, true),
+            ContentItem::Page(page) => (page.parent(), false),
         };
+        let key = slug_key(item.kind(), parent, &item.details().slug);
+        let inserted = self
+            .slugs
+            .insert(key.as_str(), path)
+            .map(drop)
+            .and_then(|()| {
+                if dated {
+                    self.dates.insert(date_key(item).as_slice(), path).map(drop)
+                } else {
+                    Ok(())
+                }
+            });
         inserted
             .and_then(|()| self.insert_visibility(indexed))
             .and_then(|()| self.insert_archive(indexed))
+            .and_then(|()| self.insert_values(indexed))
             .map_err(damaged)
+    }
+
+    /// Writes the rows of `indexed` into [`FIELD_VALUES`], unless it is never visible: one for
+    /// each value of each queryable field of its kind, its default included, each value of a
+    /// list once; one for each such field it has no value of; and one in its kind's order. Each
+    /// row holds its queryable fields.
+    fn insert_values(&mut self, indexed: &IndexedItem) -> Result<(), redb::StorageError> {
+        let visible = indexed.visible_from != VisibleFrom::Never;
+        // Every item is of a kind of the build: `decode_item` refuses any other.
+        let rows: Vec<(Vec<u8>, Vec<u8>)> = self
+            .types
+            .get(indexed.item.kind())
+            .filter(|_| visible)
+            .map_or_else(Vec::new, |declared| {
+                let given = declared.complete(&indexed.item.details().fields);
+                let fields: Fields = declared
+                    .queryable()
+                    .filter_map(|(_, field)| {
+                        given
+                            .get(field.name())
+                            .map(|value| (field.name().clone(), value.clone()))
+                    })
+                    .collect();
+                let row = field_row(indexed, &encode_fields(&fields));
+                declared
+                    .queryable()
+                    .flat_map(|(number, field)| match fields.get(field.name()) {
+                        Some(FieldValue::List(values)) => values
+                            .iter()
+                            .map(|value| field_key(number, Some(value), indexed))
+                            .collect(),
+                        value => vec![field_key(number, value, indexed)],
+                    })
+                    .chain([all_key(indexed)])
+                    .map(|key| (key, row.clone()))
+                    .collect()
+            });
+        rows.iter()
+            .try_for_each(|(key, row)| self.values.insert(key.as_slice(), row.as_slice()).map(drop))
     }
 
     /// Writes `indexed` into the archive of each term it holds and each ancestor of them that is a
@@ -236,29 +282,29 @@ impl Lookups<'_> {
         })
     }
 
-    /// Writes when `indexed` becomes visible: into the schedule, and for a post into the table of
-    /// its sticky flag. An item visible always or never has no such instant.
+    /// Writes when `indexed` becomes visible: into its kind's order, or for a sticky dated item
+    /// into [`STICKY`], unless it is never visible; and into the schedule, when it becomes
+    /// visible at an instant.
     fn insert_visibility(&mut self, indexed: &IndexedItem) -> Result<(), redb::StorageError> {
-        let Some(instant) = indexed.visible_from.instant() else {
+        if indexed.visible_from == VisibleFrom::Never {
             return Ok(());
+        }
+        let table = match &indexed.item {
+            ContentItem::Post(post) if post.sticky() => &mut self.sticky,
+            _ => &mut self.order,
         };
-        let item = &indexed.item;
-        let listed = match item {
-            ContentItem::Post(post) => {
-                let table = if post.sticky() {
-                    &mut self.sticky
-                } else {
-                    &mut self.plain
-                };
-                let key = visible_key(instant, item.path());
-                table.insert(key.as_slice(), item.path().as_str()).map(drop)
-            }
-            ContentItem::Page(_) => Ok(()),
-        };
+        let listed = table
+            .insert(
+                order_key(indexed).as_slice(),
+                order_value(indexed).as_slice(),
+            )
+            .map(drop);
         listed.and_then(|()| {
-            self.schedule
-                .insert(schedule_key(instant, &item.id()).as_slice(), ())
-                .map(drop)
+            indexed.visible_from.instant().map_or(Ok(()), |instant| {
+                self.schedule
+                    .insert(schedule_key(instant, &indexed.item.id()).as_slice(), ())
+                    .map(drop)
+            })
         })
     }
 }

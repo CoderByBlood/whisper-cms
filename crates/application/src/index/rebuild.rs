@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use domain::configuration::{SITE_CONFIGURATION_FILE, TimeZoneName};
+use domain::configuration::SITE_CONFIGURATION_FILE;
 use domain::content::{
     ContentItem, ContentKind, ContentPath, MAX_PAGE_LEVELS, Page, Taxonomies, TermSet, VisibleFrom,
 };
@@ -19,18 +19,24 @@ use super::ports::{
     IndexedTerm,
 };
 use crate::configuration::Invalid;
-use crate::content::{CONTENT_DIRECTORY, ContentFiles, FrontMatter, check_content, split};
+use crate::content::{
+    CONTENT_DIRECTORY, ContentFiles, FrontMatter, SiteRules, check_content, split,
+};
 use crate::policy::POLICY_DIRECTORY;
 use crate::repository::{GitError, READ_LIMIT, SiteRepository};
 use crate::telemetry::catalogue::{INDEX_ITEMS, INDEX_REBUILD_DURATION};
 use crate::telemetry::{Label, Metrics};
 
-/// From when visitors see `page`: no earlier than it and every page above it
+/// From when visitors see `page`: no earlier than it and every item of its kind above it
 /// (specs/011-publishing-states research R1). The content check has refused loops and hierarchies
 /// deeper than [`MAX_PAGE_LEVELS`], so the walk ends.
-fn page_visibility(pages: &BTreeMap<&ContentPath, &Page>, page: &Page) -> VisibleFrom {
+fn page_visibility(
+    pages: &BTreeMap<(ContentKind, &ContentPath), &Page>,
+    page: &Page,
+) -> VisibleFrom {
     std::iter::successors(Some(page), |page| {
-        page.parent().and_then(|parent| pages.get(parent).copied())
+        page.parent()
+            .and_then(|parent| pages.get(&(page.kind(), parent)).copied())
     })
     .take(MAX_PAGE_LEVELS)
     .map(|page| VisibleFrom::of(page.details()))
@@ -113,9 +119,29 @@ impl From<GitError> for RebuildError {
     }
 }
 
-/// The span of one rebuild. Its fields never hold paths, titles, slugs, bodies, or commits.
+/// The span of one rebuild. Its fields never hold paths, titles, slugs, bodies, or commits: once
+/// built, only how many items of declared types it holds and how many fields are queryable.
 fn rebuild_span() -> Span {
-    tracing::info_span!("whisper.index.rebuild", outcome = tracing::field::Empty)
+    tracing::info_span!(
+        "whisper.index.rebuild",
+        outcome = tracing::field::Empty,
+        custom_items = tracing::field::Empty,
+        queryable_fields = tracing::field::Empty,
+    )
+}
+
+/// Records in `span` how many items of declared types `build` holds and how many queryable
+/// fields its types declare.
+fn record_build(span: &Span, build: &IndexBuild) {
+    span.record("custom_items", build.custom.values().sum::<u64>());
+    span.record(
+        "queryable_fields",
+        build
+            .types
+            .iter()
+            .map(|declared| declared.queryable().count())
+            .sum::<usize>(),
+    );
 }
 
 /// What a rebuild's result is called in its span: `built`, `refused` when a precondition or the
@@ -132,10 +158,9 @@ fn outcome(result: Result<(), &RebuildError>) -> &'static str {
 /// tree, after checking in order that something is checked out, that no working-copy update is
 /// unfinished, that the commit is verified, and that the working copy has no uncommitted change
 /// to `site.toml`, `policy/`, or `content/`. The content is then checked as `whisper validate`
-/// checks it, with dates without an offset in `zone`, terms against `taxonomies`, and authors
-/// checked when `policy` is given; only valid content is written, every item with its body and its
-/// terms, in identity order, then every term with the numbers of posts and pages holding it, and
-/// committed whole. Opens span `whisper.index.rebuild`, and records `whisper.index.items` by kind and
+/// checks it, against `rules`, and authors checked when `policy` is given; only valid content is
+/// written, every item of every kind with its body and its terms, in identity order, then every
+/// term with the numbers of items of each kind holding it, and committed whole. Opens span `whisper.index.rebuild`, and records `whisper.index.items` by kind and
 /// `whisper.index.rebuild.duration` for each build.
 ///
 /// # Errors
@@ -146,8 +171,7 @@ pub fn rebuild_index(
     front_matter: &impl FrontMatter,
     store: &impl IndexStore,
     metrics: &impl Metrics,
-    zone: &TimeZoneName,
-    taxonomies: &Taxonomies,
+    rules: SiteRules<'_>,
     policy: Option<&PolicySet>,
 ) -> Result<Rebuilt, RebuildError> {
     let started = Instant::now();
@@ -155,30 +179,15 @@ pub fn rebuild_index(
     let result = span.in_scope(|| {
         let commit = ready(repository)?;
         let files = CommitContent::new(repository, commit.clone());
-        let checked = check_content(
-            &files,
-            front_matter,
-            metrics,
-            Path::new(""),
-            zone,
-            taxonomies,
-            policy,
-        );
+        let checked = check_content(&files, front_matter, metrics, Path::new(""), rules, policy);
         if let Some(invalid) = checked.invalid {
             return Err(RebuildError::Invalid(invalid));
         }
-        let mut items: Vec<ContentItem> = checked
-            .set
-            .posts()
-            .cloned()
-            .map(ContentItem::Post)
-            .chain(checked.set.pages().cloned().map(ContentItem::Page))
-            .collect();
-        items.sort_by_key(ContentItem::id);
-        let pages: BTreeMap<&ContentPath, &Page> = checked
+        let items: Vec<ContentItem> = checked.set.items().cloned().collect();
+        let pages: BTreeMap<(ContentKind, &ContentPath), &Page> = checked
             .set
             .pages()
-            .map(|page| (page.path(), page))
+            .map(|page| ((page.kind(), page.path()), page))
             .collect();
         let mut rebuild = store.rebuild()?;
         for item in items.iter().cloned() {
@@ -195,7 +204,7 @@ pub fn rebuild_index(
                 terms,
             })?;
         }
-        let terms = indexed_terms(taxonomies, &checked.terms);
+        let terms = indexed_terms(rules.taxonomies, &checked.terms);
         for term in &terms {
             rebuild.put_term(term)?;
         }
@@ -203,19 +212,33 @@ pub fn rebuild_index(
             let found = items.iter().filter(|item| item.kind() == kind).count();
             u64::try_from(found).unwrap_or(u64::MAX)
         };
+        // The items of each custom kind that has any: every item is of a kind `rules` declares.
+        let custom = items
+            .iter()
+            .filter_map(|item| match item.kind() {
+                ContentKind::Custom(slug) => Some(slug),
+                ContentKind::Post | ContentKind::Page => None,
+            })
+            .fold(BTreeMap::new(), |mut counts, slug| {
+                *counts.entry(slug).or_insert(0_u64) += 1;
+                counts
+            });
         let build = IndexBuild {
             schema_version: INDEX_SCHEMA_VERSION,
             commit,
-            zone: zone.clone(),
+            zone: rules.zone.clone(),
             posts: count(ContentKind::Post),
             pages: count(ContentKind::Page),
-            taxonomies: taxonomies.clone(),
+            taxonomies: rules.taxonomies.clone(),
+            types: rules.types.clone(),
+            custom,
         };
         rebuild.commit(&build)?;
         Ok((build, u64::try_from(terms.len()).unwrap_or(u64::MAX)))
     });
     span.record("outcome", outcome(result.as_ref().map(drop)));
     result.map(|(build, terms)| {
+        record_build(&span, &build);
         let elapsed = started.elapsed();
         record(metrics, &build, elapsed);
         Rebuilt {
@@ -226,18 +249,19 @@ pub fn rebuild_index(
     })
 }
 
-/// Every term of `terms`, taxonomy by taxonomy, with the numbers of posts and pages holding it or
-/// a term below it, of any status.
+/// Every term of `terms`, taxonomy by taxonomy, with the numbers of items of each kind holding it
+/// or a term below it, of any status.
 fn indexed_terms(taxonomies: &Taxonomies, terms: &TermSet) -> Vec<IndexedTerm> {
     let counts = terms.counts();
     taxonomies
         .iter()
         .flat_map(|taxonomy| terms.terms(taxonomy.slug()))
         .map(|term| {
-            let count = counts.get(term.id()).copied().unwrap_or_default();
+            let count = counts.get(term.id()).cloned().unwrap_or_default();
             IndexedTerm {
                 posts: count.posts,
                 pages: count.pages,
+                custom: count.custom,
                 term: term.clone(),
             }
         })
@@ -292,11 +316,14 @@ fn body(files: &impl ContentFiles, item: &ContentItem) -> Result<String, Rebuild
 
 /// Records the items written and the time taken.
 fn record(metrics: &impl Metrics, build: &IndexBuild, elapsed: Duration) {
-    for (kind, count) in [
-        (ContentKind::Post, build.posts),
-        (ContentKind::Page, build.pages),
+    for (label, count) in [
+        ("post", build.posts),
+        ("page", build.pages),
+        ("custom", build.custom.values().sum()),
     ] {
-        metrics.add(&INDEX_ITEMS, count, &[Label::new("kind", kind.name())]);
+        if label != "custom" || count > 0 {
+            metrics.add(&INDEX_ITEMS, count, &[Label::new("kind", label)]);
+        }
     }
     metrics.record(&INDEX_REBUILD_DURATION, elapsed.as_secs_f64(), &[]);
 }

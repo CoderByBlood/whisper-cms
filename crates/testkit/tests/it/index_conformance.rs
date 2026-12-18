@@ -4,15 +4,21 @@
 use std::cell::{Cell, RefCell};
 
 use application::index::{
-    ContentIndex, IndexBuild, IndexError, IndexRebuild, IndexStore, IndexedItem, IndexedTerm,
+    ContentIndex, FieldQuery, IndexBuild, IndexError, IndexRebuild, IndexStore, IndexedItem,
+    IndexedTerm, Test, order,
 };
 use domain::configuration::TimeZoneName;
 use domain::content::{ContentId, ContentKind, ContentPath, Slug, TaxonomySlug, TermId};
 use testkit::conformance::index_store;
 use testkit::content::{
-    SAMPLE_INDEXED_TERMS, SAMPLE_ZONE, generated_indexed_items, indexed_terms,
-    sample_indexed_items, sample_indexed_terms,
+    SAMPLE_INDEXED_ITEMS, SAMPLE_INDEXED_TERMS, SAMPLE_ZONE, generated_indexed_items,
+    indexed_terms, sample_custom_items, sample_indexed_items, sample_indexed_terms,
 };
+
+/// The sample items of every kind: posts, pages, and the custom kinds of `sample_types`.
+fn all_samples() -> Vec<IndexedItem> {
+    [sample_indexed_items(), sample_custom_items()].concat()
+}
 use testkit::fakes::{FakeIndex, FakeIndexStore, FakeRebuild};
 
 #[expect(
@@ -25,15 +31,10 @@ fn zone() -> TimeZoneName {
 
 #[test]
 fn the_fake_index_store_conforms() {
-    let terms = sample_indexed_terms();
-    assert_eq!(terms.len(), SAMPLE_INDEXED_TERMS);
-    index_store::check(
-        FakeIndexStore::default,
-        &sample_indexed_items(),
-        &terms,
-        &zone(),
-    )
-    .unwrap();
+    assert_eq!(sample_indexed_terms().len(), SAMPLE_INDEXED_TERMS);
+    let items = all_samples();
+    let terms = indexed_terms(&items);
+    index_store::check(FakeIndexStore::default, &items, &terms, &zone()).unwrap();
 }
 
 proptest::proptest! {
@@ -41,8 +42,8 @@ proptest::proptest! {
     fn the_fake_conforms_for_generated_posts(
         posts in proptest::collection::vec((0_u8..4, -48_i16..48, proptest::bool::ANY, proptest::num::u8::ANY), 0..24),
     ) {
-        let items = generated_indexed_items(&posts);
-        proptest::prop_assert_eq!(items.len(), posts.len() + PAGES);
+        let items = [generated_indexed_items(&posts), sample_custom_items()].concat();
+        proptest::prop_assert_eq!(items.len(), posts.len() + PAGES + SAMPLE_INDEXED_ITEMS);
         let terms = indexed_terms(&items);
         proptest::prop_assert_eq!(index_store::check(FakeIndexStore::default, &items, &terms, &zone()), Ok(()));
     }
@@ -74,9 +75,9 @@ enum Fault {
     NoPut,
     /// The last item put is lost.
     LosesLast,
-    /// `visible_posts` lists posts visible at any moment, ignoring the one asked about.
+    /// `visible` lists items visible at any moment, ignoring the one asked about.
     IgnoresMoment,
-    /// `visible_posts` mixes sticky posts into `Sticky::Not`.
+    /// `visible` mixes sticky items into `Sticky::Not`.
     StickyInNot,
     /// `next_change` counts the moment itself as after it.
     NextIncludesMoment,
@@ -90,8 +91,24 @@ enum Fault {
     ItemTwice,
     /// `term_items` lists pages newest first, as posts.
     PagesByDate,
-    /// `filtered_posts` takes posts holding only the first term.
+    /// `filtered` takes items holding only the first term.
     FilterAny,
+    /// `newest_first` answers a custom kind with the posts.
+    KindsMixed,
+    /// `visible` answers a hierarchical kind with its top items.
+    WrongShapeAnswered,
+    /// `term_items` lists a custom kind's items visible at any moment, as if no parent hid them.
+    CustomUnhidden,
+    /// `query` sorts the items without a value first.
+    NoValueFirst,
+    /// `query` answers items visible at any later moment.
+    HiddenMatch,
+    /// `query` answers an item twice when a list holds the value it contains.
+    ListTwice,
+    /// `query` leaves out the items whose value is the start of a range.
+    RangeExclusive,
+    /// `query` answers ties in reverse.
+    TiesReversed,
 }
 
 /// A fake store with one fault.
@@ -142,32 +159,44 @@ impl ContentIndex for BrokenIndex<'_> {
         }
     }
 
-    fn post_by_slug(&self, slug: &Slug) -> Result<Option<IndexedItem>, IndexError> {
-        self.current().post_by_slug(slug)
-    }
-
-    fn page_by_slug(
+    fn by_slug(
         &self,
+        kind: ContentKind,
         parent: Option<&ContentPath>,
         slug: &Slug,
     ) -> Result<Option<IndexedItem>, IndexError> {
-        self.current().page_by_slug(parent, slug)
+        self.current().by_slug(kind, parent, slug)
     }
 
-    fn posts_newest_first(&self, offset: u64, limit: u64) -> Result<Vec<ContentId>, IndexError> {
-        self.current().posts_newest_first(offset, limit)
+    fn newest_first(
+        &self,
+        kind: ContentKind,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        let kind = match (self.store.fault, kind) {
+            (Fault::KindsMixed, ContentKind::Custom(_)) => ContentKind::Post,
+            _ => kind,
+        };
+        self.current().newest_first(kind, offset, limit)
     }
 
-    fn children(&self, parent: Option<&ContentPath>) -> Result<Vec<ContentId>, IndexError> {
-        let mut children = self.current().children(parent)?;
+    fn children(
+        &self,
+        kind: ContentKind,
+        parent: Option<&ContentPath>,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        let mut children = self.current().children(kind, parent)?;
         if self.store.fault == Fault::ChildrenReversed {
             children.reverse();
         }
         Ok(children)
     }
-    fn visible_posts(
+
+    fn visible(
         &self,
         moment: jiff::Timestamp,
+        kind: ContentKind,
         which: domain::content::Sticky,
         offset: u64,
         limit: u64,
@@ -179,7 +208,14 @@ impl ContentIndex for BrokenIndex<'_> {
             }
             _ => (moment, which),
         };
-        self.current().visible_posts(moment, which, offset, limit)
+        let hierarchical = self.index.build().types.is_hierarchical(kind) == Some(true);
+        if self.store.fault == Fault::WrongShapeAnswered && hierarchical {
+            return self
+                .current()
+                .children(kind, None)
+                .map(|top| window(top, offset, limit));
+        }
+        self.current().visible(moment, kind, which, offset, limit)
     }
 
     fn next_change(&self, after: jiff::Timestamp) -> Result<Option<jiff::Timestamp>, IndexError> {
@@ -227,6 +263,9 @@ impl ContentIndex for BrokenIndex<'_> {
                     .collect();
                 Ok(window(exact, offset, limit))
             }
+            Fault::CustomUnhidden if matches!(kind, ContentKind::Custom(_)) => {
+                index.term_items(jiff::Timestamp::MAX, term, kind, offset, limit)
+            }
             Fault::HiddenInArchive => {
                 index.term_items(jiff::Timestamp::MAX, term, kind, offset, limit)
             }
@@ -252,9 +291,10 @@ impl ContentIndex for BrokenIndex<'_> {
         }
     }
 
-    fn filtered_posts(
+    fn filtered(
         &self,
         moment: jiff::Timestamp,
+        kind: ContentKind,
         terms: &[TermId],
         offset: u64,
         limit: u64,
@@ -264,7 +304,68 @@ impl ContentIndex for BrokenIndex<'_> {
         } else {
             terms
         };
-        self.current().filtered_posts(moment, terms, offset, limit)
+        self.current().filtered(moment, kind, terms, offset, limit)
+    }
+
+    fn query(
+        &self,
+        moment: jiff::Timestamp,
+        kind: ContentKind,
+        query: &FieldQuery,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        let index = self.current();
+        let moment = if self.store.fault == Fault::HiddenMatch {
+            jiff::Timestamp::MAX
+        } else {
+            moment
+        };
+        let mut all = index.query(moment, kind, query, 0, u64::MAX)?;
+        // An item's fields with its kind's defaults.
+        let fields = |id: &ContentId| -> domain::content::Fields {
+            let types = &index.build().types;
+            index
+                .get(id)
+                .ok()
+                .flatten()
+                .zip(types.get(id.kind()))
+                .map_or_else(domain::content::Fields::default, |(item, declared)| {
+                    declared.complete(&item.item.details().fields)
+                })
+        };
+        let contains = query
+            .conditions
+            .iter()
+            .any(|condition| matches!(condition.test, Test::Contains(_)));
+        match (self.store.fault, &query.sort) {
+            (Fault::NoValueFirst, Some((name, _))) => {
+                all.sort_by_key(|id| fields(id).get(name).is_some());
+            }
+            (Fault::ListTwice, _) if contains => {
+                all = all.into_iter().flat_map(|id| [id.clone(), id]).collect();
+            }
+            (Fault::RangeExclusive, _) => all.retain(|id| {
+                let fields = fields(id);
+                query
+                    .conditions
+                    .iter()
+                    .all(|condition| match &condition.test {
+                        Test::Between {
+                            from: Some(from), ..
+                        } => fields
+                            .get(&condition.field)
+                            .is_none_or(|value| !order(value, from).is_eq()),
+                        _ => true,
+                    })
+            }),
+            (Fault::TiesReversed, _) => {
+                all.reverse();
+                all.sort_by(|a, b| query.compare(&fields(a), &fields(b)));
+            }
+            _ => {}
+        }
+        Ok(window(all, offset, limit))
     }
 }
 
@@ -380,13 +481,19 @@ fn sample_build() -> IndexBuild {
         posts: 0,
         pages: 0,
         taxonomies: domain::content::Taxonomies::default(),
+        types: domain::content::ContentTypes::default(),
+        custom: std::collections::BTreeMap::new(),
     }
 }
 
+/// The rule every fault of `query` breaks.
+const QUERY_RULE: &str =
+    "query must list the items of a kind visible at the moment meeting every condition";
+
 #[test]
 fn the_suite_catches_every_broken_rule() {
-    let items = sample_indexed_items();
-    let terms = sample_indexed_terms();
+    let items = all_samples();
+    let terms = indexed_terms(&items);
     for (fault, rule) in [
         (Fault::NoMissing, "open must fail with Missing"),
         (Fault::Forgets, "answer every query as the contract says"),
@@ -424,11 +531,11 @@ fn the_suite_catches_every_broken_rule() {
         ),
         (
             Fault::IgnoresMoment,
-            "visible_posts must list the posts visible at the moment",
+            "visible must list the items of a dated kind visible at the moment",
         ),
         (
             Fault::StickyInNot,
-            "visible_posts must list the posts visible at the moment",
+            "visible must list the items of a dated kind visible at the moment",
         ),
         (
             Fault::NextIncludesMoment,
@@ -456,8 +563,22 @@ fn the_suite_catches_every_broken_rule() {
         ),
         (
             Fault::FilterAny,
-            "filtered_posts must list the posts visible at the moment holding every term",
+            "filtered must list the items of a dated kind visible at the moment holding every term",
         ),
+        (Fault::KindsMixed, "answer every query as the contract says"),
+        (
+            Fault::WrongShapeAnswered,
+            "visible must list the items of a dated kind visible at the moment",
+        ),
+        (
+            Fault::CustomUnhidden,
+            "term_items must list the items of a term and the terms below it",
+        ),
+        (Fault::NoValueFirst, QUERY_RULE),
+        (Fault::HiddenMatch, QUERY_RULE),
+        (Fault::ListTwice, QUERY_RULE),
+        (Fault::RangeExclusive, QUERY_RULE),
+        (Fault::TiesReversed, QUERY_RULE),
     ] {
         // Each store lives for the rest of the test, as the suite holds them by reference.
         let leaked = || -> &'static Broken { Box::leak(Box::new(Broken::new(fault))) };

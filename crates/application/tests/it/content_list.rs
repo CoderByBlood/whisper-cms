@@ -2,11 +2,13 @@
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
+use application::content::SiteRules;
 use application::index::{INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexedItem};
 use application::visibility::{ContentListing, ListError, ListedItem, list_content};
 use domain::configuration::TimeZoneName;
 use domain::content::{
-    ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus, Page, WrittenDate,
+    ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus, ContentTypes,
+    Page, Taxonomies, WrittenDate,
 };
 use domain::repository::CommitId;
 use jiff::Timestamp;
@@ -27,6 +29,8 @@ fn build(schema_version: u32) -> IndexBuild {
         posts: 0,
         pages: 0,
         taxonomies: domain::content::Taxonomies::default(),
+        types: domain::content::ContentTypes::default(),
+        custom: std::collections::BTreeMap::new(),
     }
 }
 
@@ -39,8 +43,26 @@ fn at(text: &str) -> Timestamp {
     ContentDate::new(written, &zone()).unwrap().instant()
 }
 
+/// The rules of a site of `zone` and the default types.
+fn rules(zone: &TimeZoneName) -> SiteRules<'_> {
+    SiteRules {
+        zone,
+        taxonomies: &TAXONOMIES,
+        types: &TYPES,
+    }
+}
+
+static TAXONOMIES: std::sync::LazyLock<Taxonomies> = std::sync::LazyLock::new(Taxonomies::default);
+static TYPES: std::sync::LazyLock<ContentTypes> = std::sync::LazyLock::new(ContentTypes::default);
+
 fn list(store: &FakeIndexStore, moment: Timestamp) -> Result<ContentListing, ListError> {
-    list_content(store, &CommitId::from_bytes(COMMIT), &zone(), moment)
+    list_content(
+        store,
+        &CommitId::from_bytes(COMMIT),
+        rules(&zone()),
+        moment,
+        None,
+    )
 }
 
 fn id(kind: ContentKind, path: &str) -> ContentId {
@@ -139,7 +161,8 @@ fn a_listing_changes_only_at_the_next_change() {
 fn an_index_of_another_commit_or_time_zone_is_refused() {
     let store = store_of(&sample_indexed_items());
     let other = CommitId::from_bytes([6; 20]);
-    let refused = list_content(&store, &other, &zone(), Timestamp::UNIX_EPOCH).unwrap_err();
+    let refused =
+        list_content(&store, &other, rules(&zone()), Timestamp::UNIX_EPOCH, None).unwrap_err();
     assert_eq!(
         refused,
         ListError::OtherCommit {
@@ -157,8 +180,9 @@ fn an_index_of_another_commit_or_time_zone_is_refused() {
     let refused = list_content(
         &store,
         &CommitId::from_bytes(COMMIT),
-        &utc,
+        rules(&utc),
         Timestamp::UNIX_EPOCH,
+        None,
     )
     .unwrap_err();
     assert_eq!(
@@ -208,6 +232,7 @@ fn pages_that_no_top_page_leads_to_are_not_listed() {
         IndexedItem::new(
             ContentItem::Page(
                 Page::new(
+                    ContentKind::Page,
                     ContentPath::new(at).unwrap(),
                     about.item.details().clone(),
                     Some(ContentPath::new(parent).unwrap()),
@@ -221,4 +246,117 @@ fn pages_that_no_top_page_leads_to_are_not_listed() {
     let looped = [page("a", "b"), page("b", "a"), about.clone()];
     let listing = list(&store_of(&looped), Timestamp::UNIX_EPOCH).unwrap();
     assert_eq!(shown(&listing.pages), [("about", true)]);
+}
+
+/// A store whose index declares the sample types and holds the sample items and their custom
+/// copies.
+fn typed_store() -> FakeIndexStore {
+    let items: Vec<IndexedItem> = sample_indexed_items()
+        .into_iter()
+        .chain(testkit::content::sample_custom_items())
+        .collect();
+    let build = IndexBuild {
+        types: testkit::content::sample_types(),
+        ..build(INDEX_SCHEMA_VERSION)
+    };
+    FakeIndexStore::default().with_index(build, &items)
+}
+
+fn custom(slug: &str) -> ContentKind {
+    ContentKind::Custom(domain::content::TypeSlug::new(slug).unwrap())
+}
+
+#[test]
+fn custom_kinds_follow_pages_by_slug_each_in_its_shape_s_order() {
+    let types = testkit::content::sample_types();
+    let rules = SiteRules {
+        zone: &zone(),
+        taxonomies: &TAXONOMIES,
+        types: &types,
+    };
+    let moment = at("2026-12-17T12:00:00Z");
+    let commit = CommitId::from_bytes(COMMIT);
+    let all = list_content(&typed_store(), &commit, rules, moment, None).unwrap();
+    let kinds: Vec<(ContentKind, bool)> = all
+        .custom
+        .iter()
+        .map(|listed| (listed.kind, listed.hierarchical))
+        .collect();
+    assert_eq!(kinds, [(custom("docs"), true), (custom("recipes"), false)]);
+    let paths = |items: &[ListedItem]| -> Vec<String> {
+        items
+            .iter()
+            .map(|item| item.id.path().as_str().to_owned())
+            .collect()
+    };
+    // A copy of the posts and pages in each shape lists as they do, in the same order.
+    assert_eq!(paths(&all.custom[1].items), paths(&all.posts));
+    assert_eq!(paths(&all.custom[0].items), paths(&all.pages));
+    assert!(all.custom[1].items.iter().any(|item| item.sticky));
+    assert!(all.custom[0].items.iter().all(|item| !item.sticky));
+    assert!(all.custom.iter().all(|listed| {
+        listed
+            .items
+            .iter()
+            .all(|item| item.id.kind() == listed.kind)
+    }));
+
+    let only = list_content(
+        &typed_store(),
+        &commit,
+        rules,
+        moment,
+        Some(custom("recipes")),
+    )
+    .unwrap();
+    assert_eq!((only.posts.len(), only.pages.len()), (0, 0));
+    assert_eq!(only.custom.len(), 1);
+    assert_eq!(only.custom[0].items, all.custom[1].items);
+    assert_eq!(only.next_change, all.next_change);
+    let posts = list_content(
+        &typed_store(),
+        &commit,
+        rules,
+        moment,
+        Some(ContentKind::Post),
+    )
+    .unwrap();
+    assert_eq!(posts.posts, all.posts);
+    assert_eq!((posts.pages.len(), posts.custom.len()), (0, 0));
+    let pages = list_content(
+        &typed_store(),
+        &commit,
+        rules,
+        moment,
+        Some(ContentKind::Page),
+    )
+    .unwrap();
+    assert_eq!(pages.pages, all.pages);
+    let undeclared = list_content(
+        &typed_store(),
+        &commit,
+        rules,
+        moment,
+        Some(custom("events")),
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            undeclared.posts.len(),
+            undeclared.pages.len(),
+            undeclared.custom.len()
+        ),
+        (0, 0, 0)
+    );
+}
+
+#[test]
+fn an_index_of_other_types_is_refused() {
+    let refused = list(&typed_store(), Timestamp::UNIX_EPOCH).unwrap_err();
+    assert_eq!(refused, ListError::OtherConfiguration);
+    assert_eq!(refused.kind(), "other_configuration");
+    assert!(
+        refused.to_string().contains("whisper rebuild-index"),
+        "{refused}"
+    );
 }
