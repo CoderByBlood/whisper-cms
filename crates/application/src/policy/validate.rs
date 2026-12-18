@@ -13,7 +13,7 @@ use domain::policy::{
 
 use super::schema::{COMMON_SCHEMA, IDENTITIES_SCHEMA, ROLES_SCHEMA, SIGNERS_SCHEMA};
 use super::{IDENTITIES_KIND, POLICY_DIRECTORY, ROLES_KIND, SIGNERS_KIND};
-use crate::configuration::validate::suggestion;
+use crate::configuration::walk::suggestion;
 use crate::configuration::{
     Field, FieldKind, Invalid, Key, Node, Position, Problem, ProblemCode, SourceFile, Value,
 };

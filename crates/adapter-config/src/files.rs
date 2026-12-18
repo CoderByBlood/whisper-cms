@@ -188,7 +188,7 @@ fn temporary_path(path: &Path) -> PathBuf {
 }
 
 /// The [`ReadError`] for an input or output error.
-fn read_error(e: &io::Error) -> ReadError {
+pub(crate) fn read_error(e: &io::Error) -> ReadError {
     if e.kind() == io::ErrorKind::NotFound {
         ReadError::NotFound
     } else {

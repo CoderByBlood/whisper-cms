@@ -1,0 +1,114 @@
+//! The schemas of posts and pages, as data. docs/content.md lists the same fields, which a test
+//! checks (FR-011).
+
+use crate::configuration::{Field, FieldKind};
+
+/// The version of the content schema. Files do not state it: a change of the content model is
+/// made by a migration (Principle X.4).
+pub const CONTENT_SCHEMA_VERSION: u32 = 1;
+
+const TITLE: Field = Field {
+    name: "title",
+    kind: FieldKind::String,
+    required: true,
+    default: None,
+    summary: "The title: 1–200 characters on one line.",
+};
+
+const SLUG: Field = Field {
+    name: "slug",
+    kind: FieldKind::String,
+    required: false,
+    default: Some("the file name"),
+    summary: "The name in its address: 1–100 lowercase letters and digits of any script, with single hyphens between them.",
+};
+
+const STATUS: Field = Field {
+    name: "status",
+    kind: FieldKind::String,
+    required: false,
+    default: Some("\"draft\""),
+    summary: "Whether it is public: `draft` or `published`.",
+};
+
+const AUTHOR: Field = Field {
+    name: "author",
+    kind: FieldKind::String,
+    required: true,
+    default: None,
+    summary: "The admin it belongs to: the name of an admin in the policy, enabled or disabled.",
+};
+
+const UPDATED: Field = Field {
+    name: "updated",
+    kind: FieldKind::DateTime,
+    required: false,
+    default: None,
+    summary: "When it was last changed: a date or date-time, not before `date`, which it needs.",
+};
+
+const EXCERPT: Field = Field {
+    name: "excerpt",
+    kind: FieldKind::String,
+    required: false,
+    default: None,
+    summary: "A short summary: 1–1,000 characters of plain text; line breaks are allowed.",
+};
+
+const FEATURED_IMAGE: Field = Field {
+    name: "featured_image",
+    kind: FieldKind::String,
+    required: false,
+    default: None,
+    summary: "Its image: a path inside `media/`, or an `https://` address.",
+};
+
+/// The fields of a post (data-model.md `application::content`).
+pub const POST_SCHEMA: &[Field] = &[
+    TITLE,
+    SLUG,
+    STATUS,
+    AUTHOR,
+    Field {
+        name: "date",
+        kind: FieldKind::DateTime,
+        required: false,
+        default: None,
+        summary: "When it was published: a date or date-time; required when `status` is `published`.",
+    },
+    UPDATED,
+    EXCERPT,
+    FEATURED_IMAGE,
+    Field {
+        name: "sticky",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("false"),
+        summary: "Whether it is kept at the top of lists: `true` or `false`.",
+    },
+];
+
+/// The fields of a page (data-model.md `application::content`).
+pub const PAGE_SCHEMA: &[Field] = &[
+    TITLE,
+    SLUG,
+    STATUS,
+    AUTHOR,
+    Field {
+        name: "date",
+        kind: FieldKind::DateTime,
+        required: false,
+        default: None,
+        summary: "When it was published: a date or date-time.",
+    },
+    UPDATED,
+    EXCERPT,
+    FEATURED_IMAGE,
+    Field {
+        name: "parent",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The page it is below: that page's path under `content/pages/`, without `.md`.",
+    },
+];

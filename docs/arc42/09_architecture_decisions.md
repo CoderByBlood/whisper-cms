@@ -62,6 +62,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-047 | Seal each instance's secrets in one authenticated file under a platform or operator key | Tampering is detected, credentials stay per instance, and extensions cannot reach them |
 | AD-048 | Read Git through `gix` with our own working-copy writer; pulls only fast-forward | Damage and rewritten history are caught, and no repository code or Git configuration runs |
 | AD-049 | Verify SSH-signed commits by the parent commit's policy, from a pinned trusted commit | Nobody can authorize themselves, and trust never comes from the remote |
+| AD-050 | Content is Markdown with TOML or strict YAML front matter, checked by one schema | Authors use the format they know, and both mean exactly the same |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -887,3 +888,21 @@ The operator pins a `trusted_commit` in the instance settings; it and its histor
 - A branch the instance has never had is judged from the verified commit it starts from, so a person an older policy allowed and who can still push could create it.  
 - Naming a later `trusted_commit` accepts everything before it, which is how an operator recovers when no allowed admin remains.  
 - The server runtime (feature 18) calls `verify_environments` before serving.
+
+## 9.51 AD-050 — Content Is Markdown With TOML or Strict YAML Front Matter, Checked by One Schema
+**Context:**  
+Posts and pages are the site's core content (Principle X). Authors coming from static site generators write front matter in TOML or YAML, and YAML's full language has features that make one text mean different things (implicit types, anchors and aliases, tags, merge keys). Every invalid file must be rejected with a precise error before anything uses it (Principles I, X).
+
+**Decision:**  
+A content item is a Markdown file under `content/posts/` or `content/pages/`, whose first line chooses TOML (`+++`) or YAML (`---`) front matter. `adapter-config` reads both into the same format-neutral document tree behind the `FrontMatter` port: TOML with the configuration parser, YAML with `saphyr-parser` events and an explicit stack, typing plain values as TOML would and refusing anchors, aliases, tags, merge keys, duplicate keys, further documents, and nesting past 16 levels. `application` checks the tree against one schema per kind, then `domain`'s `ContentSet` checks the rules of the whole site: unique slugs and paths, authors who are admins in the policy, and a page hierarchy. Items are written back in double-quoted text that both formats read the same way. Specification: `specs/009-posts-and-pages/`.
+
+**Rationale:**  
+- One tree and one schema mean a field is valid or not whatever the format, and every problem has one code and one fix.  
+- Restricting YAML to what TOML can say removes the cases where YAML guesses (`no` as false) or expands (alias bombs), so reading is bounded and predictable.  
+- An explicit stack and limits checked before parsing keep hostile files from exhausting the stack or memory.  
+- Rejected: TOML only (most imported content uses YAML); full YAML through a general deserializer (implicit typing and expansion); a second YAML data model for writing (`saphyr`), where a few lines of quoting do.
+
+**Consequences:**  
+- `saphyr-parser` brings `arraydeque`, which is unmaintained (TD-22).  
+- `whisper validate` checks content after the configuration and the policy, and reports policy and content problems in one run.  
+- Later features (statuses `scheduled` and `private`, taxonomies, media) extend the schemas; a change of the content model is made by a migration.

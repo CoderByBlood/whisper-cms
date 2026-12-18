@@ -63,6 +63,7 @@ This section outlines:
 | **TD-19** | **No RSA Signing Keys** | The pure-Rust `rsa` crate has an unfixed timing advisory (RUSTSEC-2023-0071), so it is left out of the tree and RSA keys are refused (AD-049). | Admins with only an RSA key must make an Ed25519 key to sign commits. | Accept RSA signatures when a verifier without the advisory is available. |
 | **TD-20** | **No OpenPGP Signatures** | Only SSH signatures are verified (AD-049); OpenPGP and X.509 signatures are refused as unsupported. | Admins who sign with GnuPG must switch Git to SSH signing. | Add an OpenPGP verifier behind the `SignatureVerifier` port if sites need it. |
 | **TD-21** | **Hosting-Service Merges Are Refused** | A merge or squash made with a hosting service's button is signed by the service, whose key belongs to no admin. | Pull requests must be merged on an admin's machine, signed, and pushed. | Decide with the change-proposal features whether a service key may merge commits that are each already accepted. |
+| **TD-22** | **`arraydeque` Is Unmaintained** | `saphyr-parser`, which reads YAML front matter (AD-050), depends on `arraydeque`, a small fixed-capacity queue whose author no longer maintains it. No advisory is known. | A future advisory would have no upstream fix. | Watch `cargo deny` and `cargo audit`; replace it through `saphyr-parser` or a fork if an advisory appears. |
 
 ## 11.4 Strategic Risks
 **Summary:** Broader systemic or organizational risks.

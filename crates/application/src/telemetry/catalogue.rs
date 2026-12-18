@@ -74,6 +74,15 @@ pub const GIT_COMMITS: Counter = Counter::new(
     &["outcome", "reason"],
 );
 
+/// Content items checked; `kind` is `post` or `page`, and `outcome` is `valid` or `invalid`.
+/// Paths, titles, and authors are never labels.
+pub const CONTENT_ITEMS: Counter = Counter::new(
+    "whisper.content.items",
+    Unit::Count,
+    "Content items checked.",
+    &["kind", "outcome"],
+);
+
 /// Every metric. A metric not listed here is not exported.
 pub const CATALOGUE: &[Metric] = &[
     COMMAND_DURATION.metric(),
@@ -84,6 +93,7 @@ pub const CATALOGUE: &[Metric] = &[
     GIT_OPERATIONS.metric(),
     GIT_DURATION.metric(),
     GIT_COMMITS.metric(),
+    CONTENT_ITEMS.metric(),
 ];
 
 /// Name endings that repeat the unit, which the unit field already gives.

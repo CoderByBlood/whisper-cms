@@ -188,6 +188,11 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   `whisper` uses `rpassword` to read a value at a prompt without echo; its tests use
   `portable-pty` (dev-dependency only) to give that prompt a terminal on every platform. The store
   and its keys are described in [secrets.md](secrets.md).
+- **Content:** only `adapter-config` reads YAML (`saphyr-parser`, used as an event parser with
+  anchors, aliases, tags, and merges refused), so no YAML value is ever expanded or guessed; its
+  `arraydeque` dependency is an approved exception to the maintenance rule (TD-22). `domain` uses
+  `unicode-normalization` to keep slugs and content paths in composed form. The content format is in
+  [content.md](content.md).
 - **Advisory ignores:** each `ignore` entry in `deny.toml` gives a reason that ends with its expiry
   date; reviewers reject an entry without one.
 

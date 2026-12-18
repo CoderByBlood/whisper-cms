@@ -65,14 +65,15 @@ fn a_valid_site_reports_the_files_checked_and_its_fingerprint() {
         lines[4],
         format!("checked {}", policy.join("signers.toml").display())
     );
-    assert_eq!(lines[5], "configuration is valid");
-    let fingerprint = lines[6].strip_prefix("fingerprint sha256:").unwrap();
+    assert_eq!(lines[5], "checked 0 posts and 0 pages");
+    assert_eq!(lines[6], "configuration is valid");
+    let fingerprint = lines[7].strip_prefix("fingerprint sha256:").unwrap();
     assert_eq!(fingerprint.len(), 64);
     assert!(fingerprint.chars().all(|c| c.is_ascii_hexdigit()));
-    let policy_fingerprint = lines[7].strip_prefix("policy fingerprint sha256:").unwrap();
+    let policy_fingerprint = lines[8].strip_prefix("policy fingerprint sha256:").unwrap();
     assert_eq!(policy_fingerprint.len(), 64);
     assert_ne!(policy_fingerprint, fingerprint);
-    assert_eq!(lines.len(), 8);
+    assert_eq!(lines.len(), 9);
     assert_eq!(text(&output.stderr), "");
 }
 
@@ -316,7 +317,7 @@ fn site_checks_only_the_repository_and_refuses_instance_options() {
     let stdout = text(&output.stdout);
     assert_eq!(output.status.code(), Some(0), "{}", text(&output.stderr));
     assert!(stdout.starts_with(&format!(
-        "checked {}\nchecked {}\nchecked {}\nchecked {}\nconfiguration is valid\n",
+        "checked {}\nchecked {}\nchecked {}\nchecked {}\nchecked 0 posts and 0 pages\nconfiguration is valid\n",
         repository.join("site.toml").display(),
         repository.join("policy").join("identities.toml").display(),
         repository.join("policy").join("roles.toml").display(),

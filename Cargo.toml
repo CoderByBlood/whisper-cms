@@ -59,6 +59,9 @@ portable-pty = "0.9"
 # Commit signatures (specs/008-commit-signer-verification/plan.md, Dependency Register).
 ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "p256", "p384"] }
 base64ct = { version = "1.8", default-features = false, features = ["alloc"] }
+# Content (specs/009-posts-and-pages/plan.md, Dependency Register).
+saphyr-parser = "0.4"
+unicode-normalization = "0.1"
 
 # Settings read by `cargo xtask` (specs/002-ci-pipeline/data-model.md).
 [workspace.metadata.xtask]

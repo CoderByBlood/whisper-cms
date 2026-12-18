@@ -1,0 +1,367 @@
+//! Contract tests of `validate_content_file` on valid files (FR-002 to FR-013), on document trees
+//! given by the fake front matter reader.
+
+mod support;
+
+use std::path::Path;
+
+use application::configuration::{Node, Position, Value};
+use application::content::{FrontMatterFormat, validate_content_file};
+use domain::configuration::TimeZoneName;
+use domain::content::{
+    ContentId, ContentItem, ContentKind, ContentPath, ContentStatus, FeaturedImage,
+};
+use support::{entry, table, text};
+use testkit::fakes::FakeFrontMatter;
+
+const FRONT: &str = "front matter\n";
+
+#[expect(clippy::unwrap_used, reason = "test helper: a failure fails the test")]
+fn id(kind: ContentKind, path: &str) -> ContentId {
+    ContentId::new(kind, ContentPath::new(path).unwrap())
+}
+
+fn root(entries: Vec<(application::configuration::Key, Node)>) -> Node {
+    Node {
+        position: Position::new(1, 1),
+        value: table(entries),
+    }
+}
+
+fn date(text: &str) -> Value {
+    Value::DateTime(text.to_owned())
+}
+
+#[expect(clippy::unwrap_used, reason = "test helper: a failure fails the test")]
+fn zone(name: &str) -> TimeZoneName {
+    TimeZoneName::parse(name).unwrap()
+}
+
+/// Validates `entries` as the `format` front matter of `id`.
+fn validate(
+    id: &ContentId,
+    format: FrontMatterFormat,
+    entries: Vec<(application::configuration::Key, Node)>,
+    zone_name: &str,
+) -> Result<application::content::ContentFile, application::configuration::Invalid> {
+    let fake = FakeFrontMatter::default().with_document(format, FRONT, root(entries));
+    let delimiter = format.delimiter();
+    let bytes = format!("{delimiter}\n{FRONT}{delimiter}\nThe body.\n");
+    validate_content_file(
+        id,
+        Path::new("/site/content/x.md"),
+        bytes.as_bytes(),
+        &fake,
+        &zone(zone_name),
+    )
+}
+
+#[test]
+fn a_post_with_every_field_is_read() {
+    let post_id = id(ContentKind::Post, "2026/hello");
+    let file = validate(
+        &post_id,
+        FrontMatterFormat::Toml,
+        vec![
+            entry(1, "title", text("Hello, world")),
+            entry(2, "slug", text("hello-world")),
+            entry(3, "status", text("published")),
+            entry(4, "author", text("ana")),
+            entry(5, "date", date("2026-12-17T09:30:00")),
+            entry(6, "updated", date("2026-12-18")),
+            entry(7, "excerpt", text("A first post.")),
+            entry(8, "featured_image", text("2026/photo.jpg")),
+            entry(9, "sticky", Value::Boolean(true)),
+        ],
+        "Europe/London",
+    )
+    .unwrap();
+    assert_eq!(file.format, FrontMatterFormat::Toml);
+    assert_eq!(file.body, "The body.\n");
+    let ContentItem::Post(post) = &file.item else {
+        panic!("not a post")
+    };
+    assert_eq!(file.item.id(), post_id);
+    assert!(post.sticky());
+    let details = post.details();
+    assert_eq!(details.title.as_str(), "Hello, world");
+    assert_eq!(details.slug.as_str(), "hello-world");
+    assert_eq!(details.status, ContentStatus::Published);
+    assert_eq!(details.author.as_str(), "ana");
+    assert_eq!(
+        details.dates.date().unwrap().instant().to_string(),
+        "2026-12-17T09:30:00Z"
+    );
+    assert_eq!(
+        details.dates.updated().unwrap().instant().to_string(),
+        "2026-12-18T00:00:00Z"
+    );
+    assert_eq!(details.excerpt.as_ref().unwrap().as_str(), "A first post.");
+    assert!(matches!(
+        details.featured_image,
+        Some(FeaturedImage::Media(_))
+    ));
+}
+
+#[test]
+fn a_page_with_only_the_required_fields_takes_every_default() {
+    let file = validate(
+        &id(ContentKind::Page, "about/team-2026"),
+        FrontMatterFormat::Yaml,
+        vec![
+            entry(1, "title", text("Team")),
+            entry(2, "author", text("bo")),
+        ],
+        "UTC",
+    )
+    .unwrap();
+    let ContentItem::Page(page) = &file.item else {
+        panic!("not a page")
+    };
+    let details = page.details();
+    assert_eq!(details.slug.as_str(), "team-2026");
+    assert_eq!(details.status, ContentStatus::Draft);
+    assert_eq!(details.dates.date(), None);
+    assert_eq!(details.dates.updated(), None);
+    assert_eq!(details.excerpt, None);
+    assert_eq!(details.featured_image, None);
+    assert_eq!(page.parent(), None);
+}
+
+#[test]
+fn a_page_names_its_parent_and_a_draft_post_needs_no_date() {
+    let page = validate(
+        &id(ContentKind::Page, "about/team"),
+        FrontMatterFormat::Toml,
+        vec![
+            entry(1, "title", text("Team")),
+            entry(2, "author", text("ana")),
+            entry(3, "parent", text("about")),
+            entry(4, "featured_image", text("https://example.com/a.png")),
+        ],
+        "UTC",
+    )
+    .unwrap();
+    let ContentItem::Page(page) = &page.item else {
+        panic!("not a page")
+    };
+    assert_eq!(page.parent().map(ContentPath::as_str), Some("about"));
+    assert!(matches!(
+        page.details().featured_image,
+        Some(FeaturedImage::Address(_))
+    ));
+    let draft = validate(
+        &id(ContentKind::Post, "draft"),
+        FrontMatterFormat::Toml,
+        vec![
+            entry(1, "title", text("Draft")),
+            entry(2, "author", text("ana")),
+        ],
+        "UTC",
+    )
+    .unwrap();
+    let ContentItem::Post(post) = &draft.item else {
+        panic!("not a post")
+    };
+    assert!(!post.sticky());
+}
+
+#[test]
+fn a_date_without_an_offset_is_in_the_site_time_zone() {
+    let instant = |zone_name: &str, written: &str| {
+        let file = validate(
+            &id(ContentKind::Post, "p"),
+            FrontMatterFormat::Toml,
+            vec![
+                entry(1, "title", text("T")),
+                entry(2, "author", text("ana")),
+                entry(3, "date", date(written)),
+            ],
+            zone_name,
+        )
+        .unwrap();
+        file.item
+            .details()
+            .dates
+            .date()
+            .unwrap()
+            .instant()
+            .to_string()
+    };
+    assert_eq!(
+        instant("Asia/Tokyo", "2026-12-17T09:00:00"),
+        "2026-12-17T00:00:00Z"
+    );
+    assert_eq!(instant("Asia/Tokyo", "2026-12-17"), "2026-12-16T15:00:00Z");
+    assert_eq!(
+        instant("Asia/Tokyo", "2026-12-17T09:00:00+01:00"),
+        "2026-12-17T08:00:00Z"
+    );
+}
+
+#[test]
+fn the_order_of_the_fields_does_not_matter() {
+    let fields = vec![
+        entry(1, "title", text("T")),
+        entry(2, "author", text("ana")),
+        entry(3, "status", text("published")),
+        entry(4, "date", date("2026-12-17")),
+    ];
+    let mut reversed = fields.clone();
+    reversed.reverse();
+    let post = id(ContentKind::Post, "p");
+    assert_eq!(
+        validate(&post, FrontMatterFormat::Yaml, fields, "UTC").map(|f| f.item),
+        validate(&post, FrontMatterFormat::Yaml, reversed, "UTC").map(|f| f.item)
+    );
+}
+
+#[test]
+fn a_written_file_reads_back_equal_in_both_formats() {
+    let fake = FakeFrontMatter::default();
+    for item in testkit::content::sample_items() {
+        for format in FrontMatterFormat::ALL {
+            let file = application::content::ContentFile {
+                format,
+                item: item.clone(),
+                body: "# Title\r\n\n+++\n---\nlast line without an ending".to_owned(),
+            };
+            let text = application::content::write_content_file(&fake, &file);
+            let path = Path::new("/site/content/x.md");
+            let read = validate_content_file(
+                &item.id(),
+                path,
+                text.as_bytes(),
+                &fake,
+                &zone("Europe/London"),
+            )
+            .unwrap();
+            assert_eq!(read, file);
+        }
+    }
+}
+
+#[test]
+fn only_fields_that_differ_from_their_defaults_are_written() {
+    use application::content::{FieldValue, fields};
+    let items = testkit::content::sample_items();
+    let names = |item| {
+        fields(item)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(&items[0]),
+        [
+            "title",
+            "slug",
+            "status",
+            "author",
+            "date",
+            "updated",
+            "excerpt",
+            "featured_image",
+            "sticky"
+        ]
+    );
+    assert_eq!(names(&items[1]), ["title", "author"]);
+    assert_eq!(names(&items[2]), ["title", "slug", "author", "parent"]);
+    assert_eq!(fields(&items[0])[8].1, FieldValue::Boolean(true));
+}
+
+/// The problems of `entries` as the front matter of a post.
+fn problems_of(
+    entries: Vec<(application::configuration::Key, Node)>,
+) -> Vec<application::configuration::Problem> {
+    validate(
+        &id(ContentKind::Post, "p"),
+        FrontMatterFormat::Toml,
+        entries,
+        "UTC",
+    )
+    .err()
+    .into_iter()
+    .flat_map(|invalid| invalid.files)
+    .flat_map(|(_, problems)| problems.iter().cloned().collect::<Vec<_>>())
+    .collect()
+}
+
+#[test]
+fn every_problem_has_a_code_a_field_and_a_fix() {
+    let found = problems_of(vec![
+        entry(1, "title", Value::Integer(1)),
+        entry(2, "author", text("ana")),
+        entry(3, "status", text("private")),
+        entry(4, "sticky", text("no")),
+    ]);
+    let summary: Vec<(&str, Option<&str>, bool)> = found
+        .iter()
+        .map(|p| (p.code.as_str(), p.setting.as_deref(), p.help.is_some()))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("wrong-type", Some("title"), true),
+            ("invalid-value", Some("status"), true),
+            ("wrong-type", Some("sticky"), true),
+        ]
+    );
+    assert!(found[1].message.contains("not supported yet"));
+    assert_eq!(found[0].expected.as_deref(), Some("a string"));
+}
+
+#[test]
+fn more_than_50_problems_are_counted_and_the_rest_omitted() {
+    let mut entries = vec![
+        entry(1, "title", text("T")),
+        entry(2, "author", text("ana")),
+    ];
+    for line in 3..60 {
+        entries.push(entry(line, &format!("unknown{line}"), text("x")));
+    }
+    let fake =
+        FakeFrontMatter::default().with_document(FrontMatterFormat::Toml, FRONT, root(entries));
+    let invalid = validate_content_file(
+        &id(ContentKind::Post, "p"),
+        Path::new("/site/content/x.md"),
+        format!("+++\n{FRONT}+++\n").as_bytes(),
+        &fake,
+        &zone("UTC"),
+    )
+    .unwrap_err();
+    assert_eq!(invalid.total(), 57);
+    assert_eq!(invalid.files[0].1.iter().count(), 50);
+    assert_eq!(invalid.files[0].1.omitted(), 7);
+}
+
+#[test]
+fn quoted_text_is_cut_and_escaped_and_the_body_is_never_quoted() {
+    let long = format!("\u{202E}{}\u{7}", "x".repeat(100));
+    let found = problems_of(vec![
+        entry(1, "title", text("T")),
+        entry(2, "author", text("ana")),
+        entry(3, "slug", text(&long)),
+    ]);
+    assert_eq!(found.len(), 1);
+    let message = &found[0].message;
+    assert!(message.contains("\\u{202e}"), "{message}");
+    assert!(message.contains('…'), "{message}");
+    assert!(
+        !message.contains('\u{202E}') && !message.contains('\u{7}'),
+        "{message}"
+    );
+    assert!(!message.contains(&"x".repeat(61)), "{message}");
+    assert!(!format!("{found:?}").contains("The body"));
+}
+
+#[test]
+fn fields_of_the_other_kind_say_where_the_file_belongs() {
+    let found = problems_of(vec![
+        entry(1, "title", text("T")),
+        entry(2, "author", text("ana")),
+        entry(3, "parent", text("about")),
+    ]);
+    assert_eq!(found[0].code.as_str(), "field-of-other-kind");
+    assert!(found[0].help.as_deref().unwrap().contains("content/pages/"));
+}

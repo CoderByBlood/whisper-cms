@@ -1,0 +1,187 @@
+# Content
+
+A site's posts and pages are Markdown files in its repository, under `content/`. Each starts with
+front matter, its fields, in TOML or YAML. `whisper validate` checks every file and reports every
+problem with its place and its fix (specs/009-posts-and-pages).
+
+## Folders
+
+```text
+repository/
+  content/
+    posts/          dated items, listed in archives
+      2026/
+        hello.md
+    pages/          standalone items, in a hierarchy
+      about.md
+      about/
+        team.md
+```
+
+- Only `content/posts/` and `content/pages/` may be in `content/`, and only files ending in `.md`
+  may be in them, in folders as deep as you like. Anything else is a problem: images belong in
+  `media/`.
+- Files and folders whose name starts with `.` are ignored, at any depth.
+- Links are never followed: a link under `content/` is a problem.
+
+## Identity
+
+An item is known by its kind and its path in its kind's folder, without `.md`:
+`content/posts/2026/hello.md` is the post `2026/hello`, and `content/pages/about/team.md` is the
+page `about/team`. Paths are compared in Unicode composed form (NFC), so two paths that differ only
+in capitals or in how an accent is stored are a problem: they cannot both exist on macOS and
+Windows.
+
+## Front matter
+
+The first line chooses the format: `+++` for TOML and `---` for YAML. The front matter ends at the
+next line that is the same delimiter; everything after it is the body, kept exactly as written.
+Spaces and tabs after a delimiter are allowed, and lines may end with LF or CRLF.
+
+### A complete post in TOML
+
+```markdown
++++
+title = "Hello, world"
+slug = "hello-world"
+status = "published"
+author = "ana"
+date = 2026-12-17T09:30:00
+updated = 2026-12-18
+excerpt = "The first post of the site."
+featured_image = "2026/hello.jpg"
+sticky = true
++++
+# Hello
+
+The body, in Markdown.
+```
+
+### A complete post in YAML
+
+```markdown
+---
+title: Hello, world
+slug: hello-world
+status: published
+author: ana
+date: 2026-12-17T09:30:00
+updated: 2026-12-18
+excerpt: |-
+  The first post of the site,
+  on two lines.
+featured_image: https://example.com/hello.jpg
+sticky: true
+---
+# Hello
+
+The body, in Markdown.
+```
+
+### YAML
+
+YAML front matter means what the same TOML means. Values are typed as TOML types them:
+`true` and `false` are booleans, and dates are dates; every other value is text, so `yes`, `no`,
+and `on` are text. An empty value, `~`, or `null` is no value. Text may be quoted or not.
+
+These are refused, each where it is: anchors (`&`), aliases (`*`), tags (`!`), merge keys (`<<`),
+a key given twice, keys that are not text, a second document, and collections nested more than 16
+levels deep.
+
+## Fields of a post
+
+| Field | Type | Required | Default | Allowed values |
+| ----- | ---- | -------- | ------- | -------------- |
+| `title` | string | yes | — | The title: 1–200 characters on one line. |
+| `slug` | string | no | the file name | The name in its address: 1–100 lowercase letters and digits of any script, with single hyphens between them. |
+| `status` | string | no | `"draft"` | Whether it is public: `draft` or `published`. |
+| `author` | string | yes | — | The admin it belongs to: the name of an admin in the policy, enabled or disabled. |
+| `date` | date-time | no | — | When it was published: a date or date-time; required when `status` is `published`. |
+| `updated` | date-time | no | — | When it was last changed: a date or date-time, not before `date`, which it needs. |
+| `excerpt` | string | no | — | A short summary: 1–1,000 characters of plain text; line breaks are allowed. |
+| `featured_image` | string | no | — | Its image: a path inside `media/`, or an `https://` address. |
+| `sticky` | boolean | no | `false` | Whether it is kept at the top of lists: `true` or `false`. |
+
+## Fields of a page
+
+| Field | Type | Required | Default | Allowed values |
+| ----- | ---- | -------- | ------- | -------------- |
+| `title` | string | yes | — | The title: 1–200 characters on one line. |
+| `slug` | string | no | the file name | The name in its address: 1–100 lowercase letters and digits of any script, with single hyphens between them. |
+| `status` | string | no | `"draft"` | Whether it is public: `draft` or `published`. |
+| `author` | string | yes | — | The admin it belongs to: the name of an admin in the policy, enabled or disabled. |
+| `date` | date-time | no | — | When it was published: a date or date-time. |
+| `updated` | date-time | no | — | When it was last changed: a date or date-time, not before `date`, which it needs. |
+| `excerpt` | string | no | — | A short summary: 1–1,000 characters of plain text; line breaks are allowed. |
+| `featured_image` | string | no | — | Its image: a path inside `media/`, or an `https://` address. |
+| `parent` | string | no | — | The page it is below: that page's path under `content/pages/`, without `.md`. |
+
+`sticky` is a field of posts only and `parent` of pages only: either on the other kind is a
+problem that says where the file belongs. The statuses `scheduled` and `private` belong to later
+releases and are refused for now. A slug taken from the file name is put in composed form first;
+a file name that is not a valid slug, such as `Hello World.md`, needs a `slug` field.
+
+## Dates
+
+A date is written as TOML writes it, without quotes in either format:
+
+| Form | Example | Means |
+| ---- | ------- | ----- |
+| Day | `2026-12-17` | The first instant of that day in the site's time zone. |
+| Local date-time | `2026-12-17T09:30:00`, `2026-12-17 09:30` | That time in the site's time zone. |
+| Date-time with offset | `2026-12-17T09:30:00+01:00`, `2026-12-17T08:30:00Z` | That exact instant. |
+
+Seconds may be left out, and fractions of a second have at most nine digits. The site's time zone
+is `site.time_zone` in `site.toml` (docs/configuration.md). A local time that the time zone skips
+when clocks go forward, or repeats when they go back, is refused: give its offset instead. A date
+is kept as written, so writing an item back gives the same text.
+
+## Hierarchy
+
+A page names the page it is below with `parent`, by its path. The parent must be a page whose file
+exists: a parent whose file has problems of its own is not reported again. A page may not be its
+own ancestor, and a hierarchy may be at most 10 levels deep, the top page being level 1. Two posts
+may not share a slug, and neither may two pages with the same parent.
+
+## Limits
+
+| Limit | Value |
+| ----- | ----- |
+| File size | 16 MiB |
+| Front matter size | 64 KiB |
+| YAML nesting | 16 levels |
+| Page levels | 10 |
+| Title | 200 characters |
+| Slug | 100 characters |
+| Excerpt | 1,000 characters |
+| Image address | 2,048 characters |
+| Problems listed per file | 50; the rest are counted |
+
+## Problems
+
+Each problem names its code, the file, the line and column where there is one, the field, what was
+expected, and how to fix it. Text quoted in a message is cut to 60 characters, with control
+characters escaped, and the body is never quoted.
+
+| Code | Meaning |
+| ---- | ------- |
+| `missing-front-matter` | The file does not start with `+++` or `---`, or the front matter is never closed. |
+| `syntax` | The front matter is not valid TOML or YAML, or uses a refused YAML feature. |
+| `not-utf8` | The file is not UTF-8 text. |
+| `byte-order-mark` | The file starts with a byte-order mark. |
+| `too-large` | The file or its front matter is over its limit. |
+| `is-link` | A link under `content/`. |
+| `unreadable` | A file or folder that cannot be read. |
+| `unexpected-file` | Anything under `content/` that is not an `.md` file in `posts/` or `pages/`. |
+| `unknown-setting` | A field that items do not have. |
+| `field-of-other-kind` | `sticky` on a page, or `parent` on a post. |
+| `missing-setting` | A required field is missing, or a published post has no `date`. |
+| `wrong-type` | A value of the wrong type, such as a quoted date or `sticky = "yes"`. |
+| `invalid-value` | A value its rules refuse. |
+| `credential-in-address` | The featured image's address holds a user name or password. |
+| `duplicate-slug` | Two posts, or two pages with the same parent, share a slug. |
+| `duplicate-path` | Two paths differ only in capitals or composed form. |
+| `unknown-author` | The author is not an admin in the policy. |
+| `unknown-parent` | The parent is not a page. |
+| `page-cycle` | The page is its own ancestor. |
+| `page-too-deep` | The page is more than 10 levels deep. |

@@ -13,6 +13,8 @@ pub enum FieldKind {
     StringTable,
     /// `true` or `false`.
     Boolean,
+    /// A date, or a date and time, written without quotes.
+    DateTime,
     /// An array of text values.
     StringArray,
     /// A table.
@@ -30,6 +32,7 @@ impl FieldKind {
             Self::String => "string",
             Self::StringTable => "table of strings",
             Self::Boolean => "boolean",
+            Self::DateTime => "date-time",
             Self::StringArray => "array of strings",
             Self::Table => "table",
             Self::TableArray => "array of tables",
@@ -44,6 +47,7 @@ impl FieldKind {
             Self::String => "a string",
             Self::StringTable => "a table of strings",
             Self::Boolean => "a boolean",
+            Self::DateTime => "a date-time",
             Self::StringArray => "an array of strings",
             Self::Table => "a table",
             Self::TableArray => "an array of tables",

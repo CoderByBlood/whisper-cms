@@ -3,6 +3,7 @@
 use std::fmt;
 
 use super::EnvironmentName;
+use crate::content::Slug;
 use crate::policy::{
     Action, IdentityId, IdentityKind, IdentityName, KeyFingerprint, RoleName, SigningKey,
     SystemIdentity,
@@ -186,6 +187,54 @@ pub enum InvalidValue {
         /// The rule broken, as a sentence ending.
         reason: &'static str,
     },
+    /// Not a slug; the closest valid slug, if there is one.
+    #[error("must be lowercase letters and digits, with single hyphens between them")]
+    Slug {
+        /// The closest valid slug.
+        suggestion: Option<Slug>,
+    },
+    /// Not a status of content.
+    #[error("{}", if *later {
+        "is not supported yet; use `draft` or `published`"
+    } else {
+        "must be `draft` or `published`"
+    })]
+    Status {
+        /// Whether a later release supports it.
+        later: bool,
+    },
+    /// Not a date in one of the accepted forms.
+    #[error(
+        "must be a date such as 2026-12-17, or a date and time such as 2026-12-17T09:30:00, \
+         with or without an offset such as +01:00"
+    )]
+    Date,
+    /// A local time the site's time zone skips.
+    #[error(
+        "does not exist in the site's time zone, whose clocks skip it; give an offset such as \
+         +01:00"
+    )]
+    NoSuchLocalTime,
+    /// A local time the site's time zone repeats.
+    #[error(
+        "happens twice in the site's time zone, whose clocks go back; give an offset such as \
+         +01:00"
+    )]
+    AmbiguousLocalTime,
+    /// A last update before the publication date.
+    #[error("must not be before `date`")]
+    UpdatedBeforeDate,
+    /// A last update without a publication date.
+    #[error("needs a `date` as well")]
+    UpdatedWithoutDate,
+    /// A published post without a date.
+    #[error("is required when `status` is `published`")]
+    PublishedWithoutDate,
+    /// Not a media path or an address.
+    #[error(
+        "must be a path inside the `media/` folder, such as `2026/photo.jpg`, or an `https://` address"
+    )]
+    FeaturedImage,
     /// No enabled admin may change policy.
     #[error(
         "leaves no enabled admin identity whose roles grant `policy.change`, so no one could \

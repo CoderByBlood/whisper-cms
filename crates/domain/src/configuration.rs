@@ -8,7 +8,7 @@
 mod fingerprint;
 mod invalid;
 mod settings;
-mod site;
+pub(crate) mod site;
 
 pub use fingerprint::Fingerprint;
 pub use invalid::InvalidValue;

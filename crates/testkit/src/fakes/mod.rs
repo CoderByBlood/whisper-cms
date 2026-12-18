@@ -4,6 +4,8 @@
 //! conformance suite proves it.
 
 mod configuration_files;
+mod content_files;
+mod front_matter;
 mod key_source;
 mod metrics;
 mod policy_engine;
@@ -16,6 +18,8 @@ pub use configuration_files::{
     FakeConfigurationFiles, Step, identities_document, roles_document, settings_document,
     signers_document, site_document,
 };
+pub use content_files::FakeContentFiles;
+pub use front_matter::FakeFrontMatter;
 pub use key_source::FakeKeySource;
 pub use metrics::{FakeMetrics, Recorded};
 pub use policy_engine::FakePolicyEngine;

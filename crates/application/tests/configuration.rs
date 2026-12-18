@@ -34,6 +34,7 @@ fn every_value_kind_has_a_name() {
         (Value::DateTime("1979-05-27".to_owned()), "a date-time"),
         (Value::Array(Vec::new()), "an array"),
         (Value::Table(Vec::new()), "a table"),
+        (Value::Nothing, "an empty value"),
     ];
     for (value, name) in kinds {
         assert_eq!(value.kind(), name);
@@ -77,6 +78,14 @@ fn problem_codes_have_their_kebab_names() {
         (ProblemCode::NoAdministrator, "no-administrator"),
         (ProblemCode::CedarSyntax, "cedar-syntax"),
         (ProblemCode::CedarInvalid, "cedar-invalid"),
+        (ProblemCode::MissingFrontMatter, "missing-front-matter"),
+        (ProblemCode::FieldOfOtherKind, "field-of-other-kind"),
+        (ProblemCode::DuplicateSlug, "duplicate-slug"),
+        (ProblemCode::DuplicatePath, "duplicate-path"),
+        (ProblemCode::UnknownAuthor, "unknown-author"),
+        (ProblemCode::UnknownParent, "unknown-parent"),
+        (ProblemCode::PageCycle, "page-cycle"),
+        (ProblemCode::PageTooDeep, "page-too-deep"),
     ];
     for (code, name) in codes {
         assert_eq!(code.as_str(), name);
@@ -205,6 +214,7 @@ fn every_field_kind_has_a_name_and_an_article() {
             "a table of strings",
         ),
         (FieldKind::Boolean, "boolean", "a boolean"),
+        (FieldKind::DateTime, "date-time", "a date-time"),
         (
             FieldKind::StringArray,
             "array of strings",
@@ -221,4 +231,25 @@ fn every_field_kind_has_a_name_and_an_article() {
         assert_eq!(kind.name(), name);
         assert_eq!(kind.article(), article);
     }
+}
+
+#[test]
+fn thousands_of_files_keep_their_first_named_order() {
+    let names: Vec<String> = (0..5_000).rev().map(|n| format!("/f{n}")).collect();
+    let problems: Vec<Problem> = names
+        .iter()
+        .chain(names.iter().take(10))
+        .map(|name| problem(name, Some(1)))
+        .collect();
+    let started = std::time::Instant::now();
+    let invalid = Invalid::new(problems);
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    let files: Vec<String> = invalid
+        .files
+        .iter()
+        .map(|(file, _)| file.display().to_string())
+        .collect();
+    assert_eq!(files, names);
+    assert_eq!(invalid.total(), 5_010);
+    assert_eq!(invalid.files.first().map(|(_, p)| p.total()), Some(2));
 }

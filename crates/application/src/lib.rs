@@ -5,6 +5,7 @@
 //! code (Principle XVIII).
 
 pub mod configuration;
+pub mod content;
 pub mod policy;
 pub mod repository;
 pub mod secrets;
