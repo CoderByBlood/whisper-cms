@@ -16,11 +16,15 @@ repository/
       about.md
       about/
         team.md
+    taxonomies/     the terms of each taxonomy
+      categories.toml
+      tags.toml
 ```
 
-- Only `content/posts/` and `content/pages/` may be in `content/`, and only files ending in `.md`
-  may be in them, in folders as deep as you like. Anything else is a problem: images belong in
-  `media/`.
+- Only `content/posts/`, `content/pages/`, and `content/taxonomies/` may be in `content/`. Only
+  files ending in `.md` may be in the first two, in folders as deep as you like, and only the
+  `<taxonomy>.toml` file of each taxonomy in the last ([Taxonomies](#taxonomies)). Anything else is
+  a problem: images belong in `media/`.
 - Files and folders whose name starts with `.` are ignored, at any depth.
 - Links are never followed: a link under `content/` is a problem.
 
@@ -101,6 +105,8 @@ levels deep.
 | `excerpt` | string | no | — | A short summary: 1–1,000 characters of plain text; line breaks are allowed. |
 | `featured_image` | string | no | — | Its image: a path inside `media/`, or an `https://` address. |
 | `sticky` | boolean | no | `false` | Whether it is kept at the top of lists: `true` or `false`. |
+| `categories` | array of strings | no | `site.default_category`, if set | The categories it is filed under: each a defined category's path, such as `guides/rust`, or its last slug when no other category ends with it; at most 100. |
+| `tags` | array of strings | no | — | Its tags: each a slug, such as `release`, defined in `content/taxonomies/tags.toml` or not; at most 100. |
 
 ## Fields of a page
 
@@ -117,8 +123,76 @@ levels deep.
 | `parent` | string | no | — | The page it is below: that page's path under `content/pages/`, without `.md`. |
 
 `sticky` is a field of posts only and `parent` of pages only: either on the other kind is a
-problem that says where the file belongs. A slug taken from the file name is put in composed
+problem that says where the file belongs. A page has the field of each [custom
+taxonomy](#taxonomies) that classifies pages. A slug taken from the file name is put in composed
 form first; a file name that is not a valid slug, such as `Hello World.md`, needs a `slug` field.
+
+## Taxonomies
+
+Taxonomies classify posts and pages, as on WordPress. Every site has two, for posts:
+
+- `categories`, **hierarchical**: a category may be below another, such as `guides/rust` below
+  `guides`;
+- `tags`, **flat**: each tag stands alone.
+
+A site may declare its own in `site.toml` ([Configuration](configuration.md#custom-taxonomies)),
+hierarchical or flat, for posts, pages, or both. Each taxonomy's slug is the front-matter field
+that lists an item's terms:
+
+```toml
++++
+title = "Hello"
+author = "ana"
+categories = ["rust", "news"]
+tags = ["release"]
+series = ["intro/part-1"]
++++
+```
+
+### Terms
+
+A term is known by its taxonomy and its **path**: its slug, after its parent's path and a `/` when
+it has one, at most 10 slugs deep. Each slug is 1–100 lowercase letters and digits of any script,
+with single hyphens between them. A field lists at most 100 terms, each once, and each by its
+whole path, or, in a hierarchical taxonomy, by its last slug when no other term of the taxonomy
+ends with it: `rust` names `guides/rust` unless `news/rust` is defined too. A term holds the items
+that list it and those of the terms below it, each once.
+
+The terms of a taxonomy are defined in `content/taxonomies/<taxonomy>.toml`, in path order or not:
+
+```toml
+[[terms]]
+path = "guides"
+name = "Guides"
+description = "How to do things."
+
+[[terms]]
+path = "guides/rust"
+name = "Rust"
+```
+
+| Setting | Type | Required | Default | Allowed values |
+| ------- | ---- | -------- | ------- | -------------- |
+| `path` | string | yes | — | Where the term is: its slug, after its parent's path and a `/` when it has one, such as `guides/rust`; at most 10 slugs. |
+| `name` | string | yes | — | The name visitors see: 1–200 characters on one line. |
+| `description` | string | no | — | What it is about: 1–1,000 characters of plain text; line breaks are allowed. |
+
+A term's parent must be defined in the same file. A file defines at most 10,000 terms, each path
+once. Every term of a hierarchical taxonomy must be
+defined. A flat taxonomy's terms may be used without a definition, as WordPress tags are: they are
+named after their slug, and `whisper taxonomy list` marks them `undefined`.
+
+### The default category
+
+When `site.default_category` names a category ([Configuration](configuration.md#site-configuration)),
+a post that lists no category is filed under it. It must be defined in
+`content/taxonomies/categories.toml`.
+
+### What visitors see
+
+The index answers, at any moment, each term's visible posts (newest first) and pages (by path),
+and the visible posts holding every one of up to 8 terms. A hidden item is in no answer, and no
+answer counts it ([Statuses and what visitors see](#statuses-and-what-visitors-see)).
 
 ## Statuses and what visitors see
 
@@ -198,7 +272,7 @@ characters escaped, and the body is never quoted.
 | `too-large` | The file or its front matter is over its limit. |
 | `is-link` | A link under `content/`. |
 | `unreadable` | A file or folder that cannot be read. |
-| `unexpected-file` | Anything under `content/` that is not an `.md` file in `posts/` or `pages/`. |
+| `unexpected-file` | Anything under `content/` that is not an `.md` file in `posts/` or `pages/`, or the `.toml` file of a declared taxonomy in `taxonomies/`. |
 | `unknown-setting` | A field that items do not have. |
 | `field-of-other-kind` | `sticky` on a page, or `parent` on a post. |
 | `missing-setting` | A required field is missing, or a published post has no `date`. |
@@ -211,3 +285,8 @@ characters escaped, and the body is never quoted.
 | `unknown-parent` | The parent is not a page. |
 | `page-cycle` | The page is its own ancestor. |
 | `page-too-deep` | The page is more than 10 levels deep. |
+| `unknown-term` | A term reference, or `site.default_category`, names no term of a taxonomy whose terms must be defined. |
+| `ambiguous-term` | A one-slug reference is the last slug of several terms; write the whole path. |
+| `missing-parent` | A term file defines a term below a path it does not define. |
+| `duplicate-term` | A term file defines a path twice, or an item lists one term twice. |
+| `wrong-kind` | A taxonomy's field on a kind it does not classify, or a path of more than one slug in a flat taxonomy. |

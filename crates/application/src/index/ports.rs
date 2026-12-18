@@ -3,14 +3,18 @@
 use std::path::PathBuf;
 
 use domain::configuration::TimeZoneName;
-use domain::content::{ContentId, ContentItem, ContentPath, Slug, Sticky, VisibleFrom};
+use domain::content::{
+    ContentId, ContentItem, ContentKind, ContentPath, Slug, Sticky, Taxonomies, TaxonomySlug, Term,
+    TermId, VisibleFrom,
+};
 use domain::repository::CommitId;
 use jiff::Timestamp;
 
 /// The version of the index's layout and item encoding. An index of another version is rebuilt,
 /// never migrated (research R9). Version 2 adds each item's `visible_from` and the tables of
-/// specs/011-publishing-states research R4.
-pub const INDEX_SCHEMA_VERSION: u32 = 2;
+/// specs/011-publishing-states research R4; version 3 adds terms (specs/012-taxonomies research
+/// R5).
+pub const INDEX_SCHEMA_VERSION: u32 = 3;
 
 /// A post or page as the index holds it: the item, its Markdown body, byte for byte, and from when
 /// visitors see it (specs/011-publishing-states data-model.md `IndexedItem`).
@@ -23,6 +27,10 @@ pub struct IndexedItem {
     /// From when visitors see it: its own value for a post, and for a page also no earlier than
     /// every page above it.
     pub visible_from: VisibleFrom,
+    /// The terms it has once its references are resolved and the default category applied:
+    /// sorted, without repeats, each of a taxonomy that classifies its kind
+    /// (specs/012-taxonomies data-model.md).
+    pub terms: Vec<TermId>,
 }
 
 impl IndexedItem {
@@ -43,7 +51,16 @@ impl IndexedItem {
             item,
             body,
             visible_from,
+            terms: Vec::new(),
         }
+    }
+
+    /// The same item with `terms`, sorted and without repeats.
+    #[must_use]
+    pub fn with_terms(self, mut terms: Vec<TermId>) -> Self {
+        terms.sort();
+        terms.dedup();
+        Self { terms, ..self }
     }
 
     /// The same item, below a page visible from `parent`: visible only once both are.
@@ -56,8 +73,20 @@ impl IndexedItem {
     }
 }
 
+/// A term as the index holds it: the term, and how many posts and pages hold it or a term below
+/// it, whatever their status (specs/012-taxonomies data-model.md `IndexedTerm`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct IndexedTerm {
+    /// The term.
+    pub term: Term,
+    /// The posts holding it or a descendant, each counted once.
+    pub posts: u64,
+    /// The pages holding it or a descendant, each counted once.
+    pub pages: u64,
+}
+
 /// What an index was built from: its schema version, the commit, the site's time zone (which the
-/// items' dates mean instants in), and how many posts and pages it holds.
+/// items' dates mean instants in), the taxonomies, and how many posts and pages it holds.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct IndexBuild {
     /// [`INDEX_SCHEMA_VERSION`] when it was written.
@@ -70,6 +99,8 @@ pub struct IndexBuild {
     pub posts: u64,
     /// The number of pages.
     pub pages: u64,
+    /// The site's taxonomies and default category the items' terms were resolved with.
+    pub taxonomies: Taxonomies,
 }
 
 /// Why the index cannot be read or written (data-model.md `index::IndexError`).
@@ -141,6 +172,14 @@ pub trait IndexRebuild {
     ///
     /// [`IndexError::Unwritable`] and [`IndexError::Damaged`].
     fn put(&mut self, item: &IndexedItem) -> Result<(), IndexError>;
+
+    /// Adds `term`, replacing a term with the same identity. Order does not matter, before or
+    /// after the items that hold it.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Unwritable`] and [`IndexError::Damaged`].
+    fn put_term(&mut self, term: &IndexedTerm) -> Result<(), IndexError>;
 
     /// Makes the items put so far, with `build`, the whole index, atomically and durably.
     ///
@@ -218,4 +257,52 @@ pub trait ContentIndex {
     ///
     /// [`IndexError::Damaged`].
     fn next_change(&self, after: Timestamp) -> Result<Option<Timestamp>, IndexError>;
+
+    /// The terms of `taxonomy`, in path order: every parent before its children
+    /// (specs/012-taxonomies research R6).
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    fn terms(&self, taxonomy: &TaxonomySlug) -> Result<Vec<IndexedTerm>, IndexError>;
+
+    /// The term `id`.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    fn term(&self, id: &TermId) -> Result<Option<IndexedTerm>, IndexError>;
+
+    /// At most `limit` identities of the items of `kind` holding `term` or a term below it whose
+    /// `visible_from` is at or before `moment`, each once, from position `offset`: posts newest
+    /// first as [`ContentIndex::visible_posts`] orders them, pages by path. Empty for an unknown
+    /// term.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    fn term_items(
+        &self,
+        moment: Timestamp,
+        term: &TermId,
+        kind: ContentKind,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError>;
+
+    /// At most `limit` identities of the posts whose `visible_from` is at or before `moment` and
+    /// that hold every one of `terms`, each counting the terms below it, from position `offset`,
+    /// newest first as [`ContentIndex::visible_posts`] orders them. Empty when `terms` is empty or
+    /// names an unknown term.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    fn filtered_posts(
+        &self,
+        moment: Timestamp,
+        terms: &[TermId],
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError>;
 }

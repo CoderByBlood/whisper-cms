@@ -19,6 +19,7 @@ fn index() -> FakeIndex {
         zone: TimeZoneName::parse(SAMPLE_ZONE).unwrap(),
         posts: 6,
         pages: 5,
+        taxonomies: domain::content::Taxonomies::default(),
     };
     FakeIndexStore::default()
         .with_index(build, &sample_indexed_items())
@@ -247,6 +248,41 @@ impl ContentIndex for PostsForPages {
         after: jiff::Timestamp,
     ) -> Result<Option<jiff::Timestamp>, application::index::IndexError> {
         self.0.next_change(after)
+    }
+
+    fn terms(
+        &self,
+        taxonomy: &domain::content::TaxonomySlug,
+    ) -> Result<Vec<application::index::IndexedTerm>, application::index::IndexError> {
+        self.0.terms(taxonomy)
+    }
+
+    fn term(
+        &self,
+        id: &domain::content::TermId,
+    ) -> Result<Option<application::index::IndexedTerm>, application::index::IndexError> {
+        self.0.term(id)
+    }
+
+    fn term_items(
+        &self,
+        moment: jiff::Timestamp,
+        term: &domain::content::TermId,
+        kind: ContentKind,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<domain::content::ContentId>, application::index::IndexError> {
+        self.0.term_items(moment, term, kind, offset, limit)
+    }
+
+    fn filtered_posts(
+        &self,
+        moment: jiff::Timestamp,
+        terms: &[domain::content::TermId],
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<domain::content::ContentId>, application::index::IndexError> {
+        self.0.filtered_posts(moment, terms, offset, limit)
     }
 }
 

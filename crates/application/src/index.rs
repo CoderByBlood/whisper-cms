@@ -11,11 +11,13 @@ mod ports;
 mod rebuild;
 mod snapshot;
 
-pub use codec::{decode_build, decode_item, encode_build, encode_item};
+pub use codec::{decode_build, decode_item, decode_term, encode_build, encode_item, encode_term};
 pub use commit_content::CommitContent;
 pub use ports::{
     ContentIndex, INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore,
-    IndexedItem,
+    IndexedItem, IndexedTerm,
 };
 pub use rebuild::{RebuildError, Rebuilt, rebuild_index};
-pub use snapshot::{AtMoment, Children, IndexSnapshot, ancestors, snapshot};
+pub use snapshot::{
+    Archive, AtMoment, Children, Filtered, IndexSnapshot, TermsAtMoment, ancestors, snapshot,
+};

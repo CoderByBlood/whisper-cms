@@ -2,15 +2,19 @@
 //! (research R3). A failure inside the transaction, such as a full disk, is reported as damage:
 //! nothing is committed, and the rebuild can be run again.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use application::index::{
-    IndexBuild, IndexError, IndexRebuild, IndexedItem, decode_item, encode_build, encode_item,
+    IndexBuild, IndexError, IndexRebuild, IndexedItem, IndexedTerm, decode_item, encode_build,
+    encode_item, encode_term,
 };
-use domain::content::ContentItem;
+use domain::content::{ContentItem, TermId, TermPath, VisibleFrom};
 use redb::{ReadableTable, Table, WriteTransaction};
 
 use crate::tables::{
-    BUILD, BUILD_KEY, ITEMS, PAGE_SLUGS, PLAIN_POSTS, POST_SLUGS, POSTS_BY_DATE, SCHEDULE,
-    STICKY_POSTS, damaged, date_key, item_key, page_slug_key, schedule_key, visible_key,
+    ARCHIVE, BUILD, BUILD_KEY, ITEMS, PAGE_SLUGS, PLAIN_POSTS, POST_SLUGS, POSTS_BY_DATE, SCHEDULE,
+    STICKY_POSTS, TERM_NUMBERS, TERMS, archive_key, archive_value, damaged, date_key, item_key,
+    page_slug_key, schedule_key, term_key, visible_key,
 };
 
 /// A rebuild of a [`crate::RedbIndex`]. Dropping it without committing leaves the index as it
@@ -53,16 +57,55 @@ impl RedbRebuild {
                 .and_then(|()| transaction.open_table(STICKY_POSTS).map(drop))
                 .and_then(|()| transaction.open_table(PLAIN_POSTS).map(drop))
                 .and_then(|()| transaction.open_table(SCHEDULE).map(drop))
+                .and_then(|()| transaction.open_table(TERMS).map(drop))
+                .and_then(|()| transaction.open_table(TERM_NUMBERS).map(drop))
+                .and_then(|()| transaction.open_table(ARCHIVE).map(drop))
                 .map_err(damaged)
         });
         created.map(|()| Self { transaction })
     }
 
-    /// Writes the tables found from the items: slugs, children, dates, and visibility. They are
-    /// written at
-    /// the commit, when the time zone of the dates is known, so a later `put` of an item replaces
-    /// everything an earlier one would have written.
+    /// Numbers the terms put, in key order, into [`TERM_NUMBERS`], and gives the numbers by key.
+    fn number_terms(&self) -> Result<BTreeMap<String, u32>, IndexError> {
+        let transaction = &self.transaction;
+        let keys: Result<Vec<String>, IndexError> = transaction
+            .open_table(TERMS)
+            .map_err(damaged)
+            .and_then(|terms| {
+                terms.iter().map_err(damaged).and_then(|entries| {
+                    entries
+                        .map(|entry| {
+                            entry
+                                .map(|(key, _)| key.value().to_owned())
+                                .map_err(damaged)
+                        })
+                        .collect()
+                })
+            });
+        let numbered = keys.map(|keys| {
+            keys.into_iter()
+                .zip(0_u32..)
+                .collect::<BTreeMap<String, u32>>()
+        });
+        numbered.and_then(|numbers| {
+            transaction
+                .open_table(TERM_NUMBERS)
+                .and_then(|mut table| {
+                    numbers
+                        .iter()
+                        .try_for_each(|(key, number)| table.insert(key.as_str(), number).map(drop))
+                        .map_err(redb::TableError::from)
+                })
+                .map_err(damaged)
+                .map(|()| numbers)
+        })
+    }
+
+    /// Writes the tables found from the items: slugs, children, dates, visibility, and archives.
+    /// They are written at the commit, when the time zone of the dates and every term are known,
+    /// so a later `put` of an item replaces everything an earlier one would have written.
     fn write_lookups(&self, build: &IndexBuild) -> Result<(), IndexError> {
+        let numbers = self.number_terms();
         let transaction = &self.transaction;
         let tables = transaction
             .open_table(ITEMS)
@@ -92,7 +135,12 @@ impl RedbRebuild {
                     .map(|plain| (items, posts, pages, dates, sticky, plain))
             })
             .and_then(|(items, posts, pages, dates, sticky, plain)| {
-                transaction.open_table(SCHEDULE).map(|schedule| {
+                transaction
+                    .open_table(SCHEDULE)
+                    .map(|schedule| (items, posts, pages, dates, sticky, plain, schedule))
+            })
+            .and_then(|(items, posts, pages, dates, sticky, plain, schedule)| {
+                transaction.open_table(ARCHIVE).map(|archive| {
                     (
                         items,
                         Lookups {
@@ -102,11 +150,16 @@ impl RedbRebuild {
                             sticky,
                             plain,
                             schedule,
+                            archive,
+                            numbers: BTreeMap::new(),
                         },
                     )
                 })
             })
             .map_err(damaged);
+        let tables = numbers.and_then(|numbers| {
+            tables.map(|(items, lookups)| (items, Lookups { numbers, ..lookups }))
+        });
         tables.and_then(|(items, mut lookups)| {
             items.iter().map_err(damaged).and_then(|mut entries| {
                 entries.try_for_each(|entry| {
@@ -128,6 +181,9 @@ struct Lookups<'a> {
     sticky: Table<'a, &'static [u8], &'static str>,
     plain: Table<'a, &'static [u8], &'static str>,
     schedule: Table<'a, &'static [u8], ()>,
+    archive: Table<'a, &'static [u8], &'static [u8]>,
+    /// Each term's number, by its key.
+    numbers: BTreeMap<String, u32>,
 }
 
 impl Lookups<'_> {
@@ -151,7 +207,33 @@ impl Lookups<'_> {
         };
         inserted
             .and_then(|()| self.insert_visibility(indexed))
+            .and_then(|()| self.insert_archive(indexed))
             .map_err(damaged)
+    }
+
+    /// Writes `indexed` into the archive of each term it holds and each ancestor of them that is a
+    /// term, once each, unless it is never visible.
+    fn insert_archive(&mut self, indexed: &IndexedItem) -> Result<(), redb::StorageError> {
+        let numbers: BTreeSet<u32> = indexed
+            .terms
+            .iter()
+            .flat_map(|term| {
+                std::iter::successors(Some(term.path().clone()), TermPath::parent)
+                    .map(|path| TermId::new(term.taxonomy().clone(), path))
+            })
+            .filter_map(|term| self.numbers.get(&term_key(&term)).copied())
+            .collect();
+        let numbers: Vec<u32> = if indexed.visible_from == VisibleFrom::Never {
+            Vec::new()
+        } else {
+            numbers.into_iter().collect()
+        };
+        let value = archive_value(indexed, &numbers);
+        numbers.iter().try_for_each(|number| {
+            self.archive
+                .insert(archive_key(*number, indexed).as_slice(), value.as_slice())
+                .map(drop)
+        })
     }
 
     /// Writes when `indexed` becomes visible: into the schedule, and for a post into the table of
@@ -191,6 +273,21 @@ impl IndexRebuild for RedbRebuild {
                     .insert(
                         item_key(&item.item.id()).as_slice(),
                         encode_item(item).as_slice(),
+                    )
+                    .map(drop)
+                    .map_err(damaged)
+            })
+    }
+
+    fn put_term(&mut self, term: &IndexedTerm) -> Result<(), IndexError> {
+        self.transaction
+            .open_table(TERMS)
+            .map_err(damaged)
+            .and_then(|mut terms| {
+                terms
+                    .insert(
+                        term_key(term.term.id()).as_str(),
+                        encode_term(term).as_slice(),
                     )
                     .map(drop)
                     .map_err(damaged)

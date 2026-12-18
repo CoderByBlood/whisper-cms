@@ -39,6 +39,11 @@ impl FakeFrontMatter {
         self
     }
 
+    /// Makes parsing `text` as `format` give `root` from now on.
+    pub fn register(&self, format: FrontMatterFormat, text: &str, root: Node) {
+        self.insert(format, text, Ok(root));
+    }
+
     fn insert(&self, format: FrontMatterFormat, text: &str, parsed: Parsed) {
         self.documents
             .lock()

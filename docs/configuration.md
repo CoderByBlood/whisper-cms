@@ -56,10 +56,16 @@ title = "Example"
 description = "Notes on examples"
 base_address = "https://example.com/"
 time_zone = "Europe/London"
+default_category = "uncategorized"
 
 [environments]
 production = "main"
 staging = "staging"
+
+[taxonomies.series]
+name = "Series"
+hierarchical = true
+kinds = ["posts"]
 ```
 
 | Setting | Type | Required | Default | Allowed values |
@@ -70,6 +76,8 @@ staging = "staging"
 | `site.base_address` | string | yes | — | An absolute `http` or `https` address with a host and no user name, password, query, or fragment. A trailing `/` is added. |
 | `site.time_zone` | string | no | `"UTC"` | An IANA time zone name, such as `Europe/London`. |
 | `environments` | table of strings | yes | — | 1–16 entries. Each name is 1–32 characters: a lowercase letter, then lowercase letters, digits, or `-`. Each value is a Git branch name of 1–100 ASCII letters, digits, `-`, `_`, `.`, and `/`, not starting with `-`, `.`, or `/`, not ending with `/`, `.`, or `.lock`, without `..`, `//`, or `/.`, and not `HEAD`. No two environments may name the same branch. |
+| `site.default_category` | string | no | — | The path of a category, such as `uncategorized` or `news/general`: 1–10 slugs separated by `/`. Posts that list no category are filed under it, and `content/taxonomies/categories.toml` must define it. |
+| `taxonomies` | table | no | — | At most 32 entries, each a [custom taxonomy](#custom-taxonomies) keyed by its slug: 1–32 lowercase letters, digits, and `-`. A slug may not be `categories` or `tags`, which are built in, nor a front-matter field (`title`, `slug`, `status`, `author`, `date`, `updated`, `excerpt`, `featured_image`, `sticky`, `parent`). |
 
 No other settings are allowed, at any level.
 
@@ -102,11 +110,33 @@ base_address = "http://localhost:8080/"
 # The IANA time zone dates are shown in.
 time_zone = "UTC"
 
+# The path of the category a post without any is filed under.
+# default_category = "uncategorized"
+
 # Each environment's name and the branch that holds it.
 [environments]
 production = "main"
 # staging = "staging"
+
+# The site's own taxonomies, each a `[taxonomies.<slug>]` table.
+# [taxonomies.series]
+# name = "Series"
+# hierarchical = true
+# kinds = ["posts"]
 ```
+
+## Custom taxonomies
+
+Besides the built-in `categories` (hierarchical) and `tags` (flat), which classify posts, a site
+may declare its own taxonomies. Each `[taxonomies.<slug>]` table declares one; its slug becomes
+the front-matter field that lists an item's terms, and `content/taxonomies/<slug>.toml` defines
+them (see [Content](content.md#taxonomies)).
+
+| Setting | Type | Required | Default | Allowed values |
+| ------- | ---- | -------- | ------- | -------------- |
+| `name` | string | yes | — | 1–200 characters on one line. |
+| `hierarchical` | boolean | no | `false` | `true` lets its terms have parents, as categories do; `false` keeps them flat, as tags are. |
+| `kinds` | array of strings | yes | — | `posts`, `pages`, or both, each once. |
 
 ## Local instance settings
 
@@ -161,6 +191,7 @@ share. At most 50 problems are listed per file, followed by a count of the rest.
 | `wrong-type` | A setting has the wrong kind of value. |
 | `invalid-value` | A setting's value breaks its rule. |
 | `duplicate-branch` | Two environments name the same branch. |
+| `reserved-name` | A declared taxonomy's slug is `categories`, `tags`, or a front-matter field. |
 | `credential-in-address` | An address contains a user name or password. |
 | `insecure-address` | A repository address uses `http://` or `git://`. |
 

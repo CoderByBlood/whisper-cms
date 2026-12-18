@@ -4,7 +4,8 @@ use crate::configuration::InvalidValue;
 use crate::policy::{IdentityId, IdentityName, Status};
 
 use super::{
-    ContentId, ContentKind, ContentPath, ContentTitle, Dates, Excerpt, FeaturedImage, Slug,
+    Assignments, ContentId, ContentKind, ContentPath, ContentTitle, Dates, Excerpt, FeaturedImage,
+    Slug,
 };
 
 /// Whether an item is public, and from when (specs/011-publishing-states data-model.md).
@@ -99,6 +100,8 @@ pub struct Details {
     pub excerpt: Option<Excerpt>,
     /// Its featured image.
     pub featured_image: Option<FeaturedImage>,
+    /// The terms it lists, by taxonomy, as written.
+    pub terms: Assignments,
 }
 
 /// A dated item, listed in archives.
@@ -229,6 +232,28 @@ impl ContentItem {
         match self {
             Self::Post(post) => post.details(),
             Self::Page(page) => page.details(),
+        }
+    }
+
+    /// The same item listing `terms`. Nothing else changes, and no rule of an item depends on its
+    /// terms, so it needs no check.
+    #[must_use]
+    pub fn with_terms(self, terms: Assignments) -> Self {
+        match self {
+            Self::Post(post) => Self::Post(Post {
+                details: Details {
+                    terms,
+                    ..post.details
+                },
+                ..post
+            }),
+            Self::Page(page) => Self::Page(Page {
+                details: Details {
+                    terms,
+                    ..page.details
+                },
+                ..page
+            }),
         }
     }
 

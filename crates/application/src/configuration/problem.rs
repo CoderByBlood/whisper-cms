@@ -85,6 +85,18 @@ pub enum ProblemCode {
     PageCycle,
     /// A page more than ten levels deep.
     PageTooDeep,
+    /// A term reference, or the default category, that names no defined term.
+    UnknownTerm,
+    /// A slug that is the last slug of several terms.
+    AmbiguousTerm,
+    /// A term definition whose parent is not defined.
+    MissingParent,
+    /// A term defined twice, or an item naming one term twice.
+    DuplicateTerm,
+    /// A taxonomy field on a kind it does not classify, or a nested path in a flat taxonomy.
+    WrongKind,
+    /// A taxonomy declared with a name the front matter already uses, or a built-in one's.
+    ReservedName,
 }
 
 impl ProblemCode {
@@ -128,6 +140,12 @@ impl ProblemCode {
             Self::UnknownParent => "unknown-parent",
             Self::PageCycle => "page-cycle",
             Self::PageTooDeep => "page-too-deep",
+            Self::UnknownTerm => "unknown-term",
+            Self::AmbiguousTerm => "ambiguous-term",
+            Self::MissingParent => "missing-parent",
+            Self::DuplicateTerm => "duplicate-term",
+            Self::WrongKind => "wrong-kind",
+            Self::ReservedName => "reserved-name",
         }
     }
 }

@@ -6,7 +6,9 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use domain::configuration::{SITE_CONFIGURATION_FILE, TimeZoneName};
-use domain::content::{ContentItem, ContentKind, ContentPath, MAX_PAGE_LEVELS, Page, VisibleFrom};
+use domain::content::{
+    ContentItem, ContentKind, ContentPath, MAX_PAGE_LEVELS, Page, Taxonomies, TermSet, VisibleFrom,
+};
 use domain::policy::PolicySet;
 use domain::repository::{CommitId, RepositoryPath, UncommittedChange};
 use tracing::Span;
@@ -14,6 +16,7 @@ use tracing::Span;
 use super::commit_content::CommitContent;
 use super::ports::{
     INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore, IndexedItem,
+    IndexedTerm,
 };
 use crate::configuration::Invalid;
 use crate::content::{CONTENT_DIRECTORY, ContentFiles, FrontMatter, check_content, split};
@@ -39,6 +42,8 @@ fn page_visibility(pages: &BTreeMap<&ContentPath, &Page>, page: &Page) -> Visibl
 pub struct Rebuilt {
     /// The build record committed.
     pub build: IndexBuild,
+    /// The number of terms indexed.
+    pub terms: u64,
     /// The time from the first check to the commit.
     pub elapsed: Duration,
 }
@@ -127,9 +132,10 @@ fn outcome(result: Result<(), &RebuildError>) -> &'static str {
 /// tree, after checking in order that something is checked out, that no working-copy update is
 /// unfinished, that the commit is verified, and that the working copy has no uncommitted change
 /// to `site.toml`, `policy/`, or `content/`. The content is then checked as `whisper validate`
-/// checks it, with dates without an offset in `zone` and authors checked when `policy` is given;
-/// only valid content is written, every item with its body, in identity order, and committed
-/// whole. Opens span `whisper.index.rebuild`, and records `whisper.index.items` by kind and
+/// checks it, with dates without an offset in `zone`, terms against `taxonomies`, and authors
+/// checked when `policy` is given; only valid content is written, every item with its body and its
+/// terms, in identity order, then every term with the numbers of posts and pages holding it, and
+/// committed whole. Opens span `whisper.index.rebuild`, and records `whisper.index.items` by kind and
 /// `whisper.index.rebuild.duration` for each build.
 ///
 /// # Errors
@@ -141,6 +147,7 @@ pub fn rebuild_index(
     store: &impl IndexStore,
     metrics: &impl Metrics,
     zone: &TimeZoneName,
+    taxonomies: &Taxonomies,
     policy: Option<&PolicySet>,
 ) -> Result<Rebuilt, RebuildError> {
     let started = Instant::now();
@@ -148,7 +155,15 @@ pub fn rebuild_index(
     let result = span.in_scope(|| {
         let commit = ready(repository)?;
         let files = CommitContent::new(repository, commit.clone());
-        let checked = check_content(&files, front_matter, metrics, Path::new(""), zone, policy);
+        let checked = check_content(
+            &files,
+            front_matter,
+            metrics,
+            Path::new(""),
+            zone,
+            taxonomies,
+            policy,
+        );
         if let Some(invalid) = checked.invalid {
             return Err(RebuildError::Invalid(invalid));
         }
@@ -172,11 +187,17 @@ pub fn rebuild_index(
                 ContentItem::Post(post) => VisibleFrom::of(post.details()),
                 ContentItem::Page(page) => page_visibility(&pages, page),
             };
+            let terms = checked.terms.item_terms(&item.id()).to_vec();
             rebuild.put(&IndexedItem {
                 item,
                 body,
                 visible_from,
+                terms,
             })?;
+        }
+        let terms = indexed_terms(taxonomies, &checked.terms);
+        for term in &terms {
+            rebuild.put_term(term)?;
         }
         let count = |kind| {
             let found = items.iter().filter(|item| item.kind() == kind).count();
@@ -188,16 +209,39 @@ pub fn rebuild_index(
             zone: zone.clone(),
             posts: count(ContentKind::Post),
             pages: count(ContentKind::Page),
+            taxonomies: taxonomies.clone(),
         };
         rebuild.commit(&build)?;
-        Ok(build)
+        Ok((build, u64::try_from(terms.len()).unwrap_or(u64::MAX)))
     });
     span.record("outcome", outcome(result.as_ref().map(drop)));
-    result.map(|build| {
+    result.map(|(build, terms)| {
         let elapsed = started.elapsed();
         record(metrics, &build, elapsed);
-        Rebuilt { build, elapsed }
+        Rebuilt {
+            build,
+            terms,
+            elapsed,
+        }
     })
+}
+
+/// Every term of `terms`, taxonomy by taxonomy, with the numbers of posts and pages holding it or
+/// a term below it, of any status.
+fn indexed_terms(taxonomies: &Taxonomies, terms: &TermSet) -> Vec<IndexedTerm> {
+    let counts = terms.counts();
+    taxonomies
+        .iter()
+        .flat_map(|taxonomy| terms.terms(taxonomy.slug()))
+        .map(|term| {
+            let count = counts.get(term.id()).copied().unwrap_or_default();
+            IndexedTerm {
+                posts: count.posts,
+                pages: count.pages,
+                term: term.clone(),
+            }
+        })
+        .collect()
 }
 
 /// The checked-out commit, once every precondition holds (research R4).

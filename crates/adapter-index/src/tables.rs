@@ -3,8 +3,10 @@
 
 use std::fmt::Display;
 
-use application::index::IndexError;
-use domain::content::{ContentId, ContentItem, ContentKind, ContentPath, Slug};
+use application::index::{IndexError, IndexedItem};
+use domain::content::{
+    ContentId, ContentItem, ContentKind, ContentPath, Slug, TaxonomySlug, TermId, VisibleFrom,
+};
 use jiff::Timestamp;
 use redb::TableDefinition;
 
@@ -25,6 +27,15 @@ pub const STICKY_POSTS: TableDefinition<&[u8], &str> = TableDefinition::new("sti
 pub const PLAIN_POSTS: TableDefinition<&[u8], &str> = TableDefinition::new("plain_posts");
 /// Every item visible from an instant, post or page, by [`schedule_key`].
 pub const SCHEDULE: TableDefinition<&[u8], ()> = TableDefinition::new("schedule");
+
+/// Every term (`application::index::encode_term`), by [`term_key`]: a taxonomy's terms in path
+/// order (specs/012-taxonomies research R5).
+pub const TERMS: TableDefinition<&str, &[u8]> = TableDefinition::new("terms");
+/// Each term's number, by [`term_key`]: its position among all terms, given at the commit.
+pub const TERM_NUMBERS: TableDefinition<&str, u32> = TableDefinition::new("term_numbers");
+/// Each item visible at some moment under each term it holds and each ancestor of them, by
+/// [`archive_key`], with [`archive_value`].
+pub const ARCHIVE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("archive");
 
 /// The one key of [`BUILD`].
 pub const BUILD_KEY: &str = "build";
@@ -125,4 +136,90 @@ pub fn scheduled_instant(key: &[u8]) -> Result<Timestamp, IndexError> {
     let bytes = key.first_chunk::<16>().copied().unwrap_or([0; 16]);
     let nanoseconds = (u128::from_be_bytes(bytes) ^ (1 << 127)).cast_signed();
     Timestamp::from_nanosecond(nanoseconds).map_err(damaged)
+}
+
+/// The key of a term in [`TERMS`] and [`TERM_NUMBERS`]: its taxonomy, a NUL, which neither a
+/// taxonomy nor a path holds, then its path; so keys sort by taxonomy, then by path.
+pub fn term_key(id: &TermId) -> String {
+    format!("{}\0{}", id.taxonomy(), id.path())
+}
+
+/// The first key of `taxonomy`'s terms, and the first key after them.
+pub fn taxonomy_range(taxonomy: &TaxonomySlug) -> (String, String) {
+    (format!("{taxonomy}\0"), format!("{taxonomy}\u{1}"))
+}
+
+/// The byte of `kind` in [`ARCHIVE`] keys.
+const fn kind_byte(kind: ContentKind) -> u8 {
+    match kind {
+        ContentKind::Post => 0,
+        ContentKind::Page => 1,
+    }
+}
+
+/// The first key of the items of `kind` under the term numbered `number` visible at `moment`,
+/// and the first key after every item of `kind` under it.
+pub fn archive_range(number: u32, kind: ContentKind, moment: Timestamp) -> (Vec<u8>, Vec<u8>) {
+    let prefix = |kind: u8| {
+        let mut key = number.to_be_bytes().to_vec();
+        key.push(kind);
+        key
+    };
+    let mut start = prefix(kind_byte(kind));
+    if kind == ContentKind::Post {
+        start.extend_from_slice(&visible_at(moment));
+    }
+    (start, prefix(kind_byte(kind) + 1))
+}
+
+/// The bytes of an [`ARCHIVE`] key before an item's path.
+pub const fn archive_path_start(kind: ContentKind) -> usize {
+    match kind {
+        ContentKind::Post => 5 + 16,
+        ContentKind::Page => 5,
+    }
+}
+
+/// The instant from which an item visible at some moment is: `Always` as the first instant.
+fn visible_instant(visible: VisibleFrom) -> Timestamp {
+    visible.instant().unwrap_or(Timestamp::MIN)
+}
+
+/// The key of `indexed` under the term numbered `number` in [`ARCHIVE`]: the number, the kind's
+/// byte, for a post the instant it becomes visible, newest first, then the path. Pages come by
+/// path (spec Assumptions).
+pub fn archive_key(number: u32, indexed: &IndexedItem) -> Vec<u8> {
+    let kind = indexed.item.kind();
+    let mut key = number.to_be_bytes().to_vec();
+    key.push(kind_byte(kind));
+    if kind == ContentKind::Post {
+        key.extend_from_slice(&descending(visible_instant(indexed.visible_from)));
+    }
+    key.extend_from_slice(indexed.item.path().as_str().as_bytes());
+    key
+}
+
+/// The value of `indexed` in [`ARCHIVE`]: the instant it becomes visible, oldest first, then the
+/// numbers of the terms it holds with their ancestors, ascending, four bytes each.
+pub fn archive_value(indexed: &IndexedItem, numbers: &[u32]) -> Vec<u8> {
+    let mut value = ascending(visible_instant(indexed.visible_from))
+        .to_be_bytes()
+        .to_vec();
+    for number in numbers {
+        value.extend_from_slice(&number.to_be_bytes());
+    }
+    value
+}
+
+/// Whether an [`ARCHIVE`] value's item is visible at `moment`, and the term numbers it holds.
+pub fn archived(value: &[u8], moment: Timestamp) -> (bool, impl Iterator<Item = u32> + '_) {
+    let (instant, numbers) = value.split_at(value.len().min(16));
+    let from = instant.try_into().map_or(u128::MAX, u128::from_be_bytes);
+    let numbers = numbers
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .copied()
+        .map(u32::from_be_bytes);
+    (from <= ascending(moment), numbers)
 }

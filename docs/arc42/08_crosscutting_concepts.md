@@ -116,6 +116,12 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Each item's visible-from moment is computed from its status, its date, and the pages above it when the index is built; a query compares it with the moment. A hidden item is answered exactly as a missing one, everywhere a visitor looks.
   - Sticky posts come first in the main listing of the latest posts only; every other listing keeps date order.
 
+- **Taxonomies (AD-053):**
+  - Every site has hierarchical `categories` and flat `tags` for posts; a site may declare its own taxonomies in `site.toml`, for posts, pages, or both. A taxonomy's slug is the front-matter field that lists an item's terms.
+  - A term is identified by its taxonomy and its path, such as `guides/rust`; front matter may name it by its last slug when no other term ends with it. Terms are defined in `content/taxonomies/<taxonomy>.toml`; every term of a hierarchical taxonomy must be defined, while a flat one's may be used without a definition.
+  - A post with no category is filed under `site.default_category`, when set.
+  - A term holds the items that list it and those of the terms below it, each once; counts and archives include only what visitors see at the moment.
+
 - **Repository Integrity (AD-048):**
   - Pulls only fast-forward. A branch whose remote history was rewritten is refused and reported, and the other branches still move; all branches that move do so in one reference transaction.
   - `whisper integrity` checks that each environment branch exists, that every object in their histories is present, hashes to its id, and decodes, that each branch is at a verified commit, and that the working copy matches the checked-out commit. It never writes.

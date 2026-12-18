@@ -17,6 +17,7 @@ fn read(kind: ContentKind, text: &str) -> ContentFile {
         text.as_bytes(),
         &DocumentFrontMatter,
         &TimeZoneName::parse("Europe/Paris").unwrap(),
+        &testkit::content::sample_taxonomies(),
     )
     .unwrap()
 }

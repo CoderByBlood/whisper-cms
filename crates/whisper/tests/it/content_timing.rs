@@ -97,6 +97,7 @@ fn ten_thousand_files_of_ten_kilobytes_are_checked_within_the_bound() {
         &FakeMetrics::default(),
         site.path(),
         &zone,
+        &testkit::content::sample_taxonomies(),
         None,
     );
     let elapsed = started.elapsed();

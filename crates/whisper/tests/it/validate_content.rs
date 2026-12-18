@@ -329,3 +329,88 @@ fn a_scheduled_post_whose_date_has_passed_is_valid() {
     assert_eq!(status, Some(0), "{stderr}");
     assert!(stdout.contains("checked 1 post and 1 page\n"), "{stdout}");
 }
+
+const CATEGORIES: &str = "[[terms]]\npath = \"guides\"\nname = \"Guides\"\n\n[[terms]]\npath = \"guides/rust\"\nname = \"Rust\"\ndescription = \"All about Rust.\"\n\n[[terms]]\npath = \"news/rust\"\nname = \"Rust news\"\n";
+
+#[test]
+fn categories_tags_and_term_files_are_checked() {
+    let (sandbox, repository) = initialized().unwrap();
+    write(
+        &repository,
+        "taxonomies/categories.toml",
+        &CATEGORIES.replace("news/rust", "news"),
+    );
+    write(
+        &repository,
+        "posts/hello.md",
+        "+++\ntitle = \"A\"\nauthor = \"ana\"\ncategories = [\"rust\", \"guides\"]\ntags = [\"release\"]\n+++\n",
+    );
+    write(
+        &repository,
+        "posts/second.md",
+        "---\ntitle: B\nauthor: ana\ntags: [release, news]\n---\n",
+    );
+    let (status, stdout, stderr) = run(&sandbox, &["validate"]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert!(stdout.contains("2 posts"), "{stdout}");
+    // Then one problem of each kind.
+    let categories = write(&repository, "taxonomies/categories.toml", CATEGORIES);
+    let tags = write(&repository, "taxonomies/colours.toml", "");
+    let hello = write(
+        &repository,
+        "posts/hello.md",
+        "+++\ntitle = \"A\"\nauthor = \"ana\"\ncategories = [\"guide\", \"rust\"]\ntags = [\"a/b\"]\n+++\n",
+    );
+    let (status, stdout, stderr) = run(&sandbox, &["validate"]);
+    assert_eq!(status, Some(78), "{stdout}");
+    for expected in [
+        format!(
+            "error[wrong-kind]: `tags` is flat, so its term `a/b` cannot be below another\n  --> {}:5:9\n",
+            hello.display()
+        ),
+        format!(
+            "error[missing-parent]: `news/rust` is below `news`, which this file does not define\n  --> {}:11:8\n",
+            categories.display()
+        ),
+        format!(
+            "error[unexpected-file]: `colours` is not a taxonomy of the site\n  --> {}\n",
+            tags.display()
+        ),
+    ] {
+        assert!(stderr.contains(&expected), "{expected}\nin\n{stderr}");
+    }
+    // Once the file check passes, the references are checked against the terms.
+    write(
+        &repository,
+        "posts/hello.md",
+        "+++\ntitle = \"A\"\nauthor = \"ana\"\ncategories = [\"guide\", \"rust\"]\n+++\n",
+    );
+    fs::remove_file(&tags).unwrap();
+    write(
+        &repository,
+        "taxonomies/categories.toml",
+        &format!("{CATEGORIES}\n[[terms]]\npath = \"news\"\nname = \"News\"\n"),
+    );
+    let (status, _, stderr) = run(&sandbox, &["validate"]);
+    assert_eq!(status, Some(78));
+    for expected in [
+        format!(
+            "error[unknown-term]: `categories` names `guide`, which is not a term of `categories`\n  --> {}:4:15\n",
+            hello.display()
+        ),
+        "did you mean `guides`?".to_owned(),
+        "error[ambiguous-term]: `rust` could name any of `guides/rust`, `news/rust`".to_owned(),
+    ] {
+        assert!(stderr.contains(&expected), "{expected}\nin\n{stderr}");
+    }
+    let (_, stdout, _) = run(&sandbox, &["validate", "--format", "json"]);
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let codes: Vec<&str> = report["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|file| file["problems"].as_array().unwrap())
+        .map(|problem| problem["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(codes, ["unknown-term", "ambiguous-term"]);
+}

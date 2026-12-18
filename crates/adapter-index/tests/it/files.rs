@@ -28,6 +28,7 @@ fn build(schema_version: u32) -> IndexBuild {
         zone: TimeZoneName::parse(SAMPLE_ZONE).unwrap(),
         posts: 0,
         pages: 0,
+        taxonomies: domain::content::Taxonomies::default(),
     }
 }
 

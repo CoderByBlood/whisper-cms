@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use domain::configuration::InvalidValue;
 use domain::content::{
-    Conflict, ContentConflict, ContentId, ContentItem, ContentKind, ContentPath, ContentSet,
-    ContentStatus, ContentTitle, Dates, Details, MAX_PAGE_LEVELS, Page, Post, Slug,
+    Assignments, Conflict, ContentConflict, ContentId, ContentItem, ContentKind, ContentPath,
+    ContentSet, ContentStatus, ContentTitle, Dates, Details, MAX_PAGE_LEVELS, Page, Post, Slug,
 };
 use domain::policy::IdentityName;
 
@@ -22,6 +22,7 @@ fn details(slug: &str, author: &str) -> Result<Details, InvalidValue> {
         dates: Dates::default(),
         excerpt: None,
         featured_image: None,
+        terms: Assignments::default(),
     })
 }
 

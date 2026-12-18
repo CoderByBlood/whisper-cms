@@ -14,15 +14,17 @@ pub enum FieldValue {
     Boolean(bool),
     /// A date, as written.
     Date(WrittenDate),
+    /// A list of text values.
+    List(Vec<String>),
 }
 
-/// The fields of `item` that differ from their defaults, in schema order, as front matter
-/// gives them. Reading them back gives an equal item.
+/// The fields of `item` that differ from their defaults, in schema order, then its terms of each
+/// taxonomy in taxonomy order, as front matter gives them. Reading them back gives an equal item.
 #[must_use]
-pub fn fields(item: &ContentItem) -> Vec<(&'static str, FieldValue)> {
+pub fn fields(item: &ContentItem) -> Vec<(String, FieldValue)> {
     let details = item.details();
     let text = |value: &str| FieldValue::Text(value.to_owned());
-    let mut fields = vec![("title", text(details.title.as_str()))];
+    let mut fields: Vec<(&str, FieldValue)> = vec![("title", text(details.title.as_str()))];
     if Slug::from_file_name(item.path().name()).as_ref() != Ok(&details.slug) {
         fields.push(("slug", text(details.slug.as_str())));
     }
@@ -56,7 +58,15 @@ pub fn fields(item: &ContentItem) -> Vec<(&'static str, FieldValue)> {
         }
         ContentItem::Post(_) => {}
     }
+    let terms = details.terms.iter().map(|(taxonomy, references)| {
+        let references = references.iter().map(ToString::to_string).collect();
+        (taxonomy.as_str(), FieldValue::List(references))
+    });
+    fields.extend(terms);
     fields
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect()
 }
 
 /// The document tree that reading the front matter of `item` gives, one field a line.
@@ -71,9 +81,18 @@ pub fn document(item: &ContentItem) -> Node {
                 FieldValue::Text(text) => Value::String(text),
                 FieldValue::Boolean(value) => Value::Boolean(value),
                 FieldValue::Date(date) => Value::DateTime(date.to_string()),
+                FieldValue::List(texts) => Value::Array(
+                    texts
+                        .into_iter()
+                        .map(|text| Node {
+                            position: at(line),
+                            value: Value::String(text),
+                        })
+                        .collect(),
+                ),
             };
             let key = Key {
-                name: name.to_owned(),
+                name,
                 position: at(line),
             };
             (

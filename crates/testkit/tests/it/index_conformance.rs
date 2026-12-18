@@ -4,12 +4,15 @@
 use std::cell::{Cell, RefCell};
 
 use application::index::{
-    ContentIndex, IndexBuild, IndexError, IndexRebuild, IndexStore, IndexedItem,
+    ContentIndex, IndexBuild, IndexError, IndexRebuild, IndexStore, IndexedItem, IndexedTerm,
 };
 use domain::configuration::TimeZoneName;
-use domain::content::{ContentId, ContentPath, Slug};
+use domain::content::{ContentId, ContentKind, ContentPath, Slug, TaxonomySlug, TermId};
 use testkit::conformance::index_store;
-use testkit::content::{SAMPLE_ZONE, generated_indexed_items, sample_indexed_items};
+use testkit::content::{
+    SAMPLE_INDEXED_TERMS, SAMPLE_ZONE, generated_indexed_items, indexed_terms,
+    sample_indexed_items, sample_indexed_terms,
+};
 use testkit::fakes::{FakeIndex, FakeIndexStore, FakeRebuild};
 
 #[expect(
@@ -22,17 +25,26 @@ fn zone() -> TimeZoneName {
 
 #[test]
 fn the_fake_index_store_conforms() {
-    index_store::check(FakeIndexStore::default, &sample_indexed_items(), &zone()).unwrap();
+    let terms = sample_indexed_terms();
+    assert_eq!(terms.len(), SAMPLE_INDEXED_TERMS);
+    index_store::check(
+        FakeIndexStore::default,
+        &sample_indexed_items(),
+        &terms,
+        &zone(),
+    )
+    .unwrap();
 }
 
 proptest::proptest! {
     #[test]
     fn the_fake_conforms_for_generated_posts(
-        posts in proptest::collection::vec((0_u8..4, -48_i16..48, proptest::bool::ANY), 0..24),
+        posts in proptest::collection::vec((0_u8..4, -48_i16..48, proptest::bool::ANY, proptest::num::u8::ANY), 0..24),
     ) {
         let items = generated_indexed_items(&posts);
         proptest::prop_assert_eq!(items.len(), posts.len() + PAGES);
-        proptest::prop_assert_eq!(index_store::check(FakeIndexStore::default, &items, &zone()), Ok(()));
+        let terms = indexed_terms(&items);
+        proptest::prop_assert_eq!(index_store::check(FakeIndexStore::default, &items, &terms, &zone()), Ok(()));
     }
 }
 
@@ -68,6 +80,18 @@ enum Fault {
     StickyInNot,
     /// `next_change` counts the moment itself as after it.
     NextIncludesMoment,
+    /// `terms` comes in reverse path order.
+    TermsReversed,
+    /// `term_items` leaves out the items of the terms below the one asked about.
+    DescendantsLeftOut,
+    /// `term_items` lists items visible at any moment.
+    HiddenInArchive,
+    /// `term_items` lists its first item twice.
+    ItemTwice,
+    /// `term_items` lists pages newest first, as posts.
+    PagesByDate,
+    /// `filtered_posts` takes posts holding only the first term.
+    FilterAny,
 }
 
 /// A fake store with one fault.
@@ -168,6 +192,87 @@ impl ContentIndex for BrokenIndex<'_> {
         };
         self.current().next_change(after)
     }
+
+    fn terms(&self, taxonomy: &TaxonomySlug) -> Result<Vec<IndexedTerm>, IndexError> {
+        let mut terms = self.current().terms(taxonomy)?;
+        if self.store.fault == Fault::TermsReversed {
+            terms.reverse();
+        }
+        Ok(terms)
+    }
+
+    fn term(&self, id: &TermId) -> Result<Option<IndexedTerm>, IndexError> {
+        self.current().term(id)
+    }
+
+    fn term_items(
+        &self,
+        moment: jiff::Timestamp,
+        term: &TermId,
+        kind: ContentKind,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        let index = self.current();
+        match self.store.fault {
+            Fault::DescendantsLeftOut => {
+                let all = index.term_items(moment, term, kind, 0, u64::MAX)?;
+                let exact: Vec<ContentId> = all
+                    .into_iter()
+                    .filter(|id| {
+                        index
+                            .get(id)
+                            .is_ok_and(|item| item.is_some_and(|item| item.terms.contains(term)))
+                    })
+                    .collect();
+                Ok(window(exact, offset, limit))
+            }
+            Fault::HiddenInArchive => {
+                index.term_items(jiff::Timestamp::MAX, term, kind, offset, limit)
+            }
+            Fault::ItemTwice => {
+                let mut all = index.term_items(moment, term, kind, 0, u64::MAX)?;
+                if let Some(first) = all.first().cloned() {
+                    all.insert(0, first);
+                }
+                Ok(window(all, offset, limit))
+            }
+            Fault::PagesByDate if kind == ContentKind::Page => {
+                let mut all = index.term_items(moment, term, kind, 0, u64::MAX)?;
+                all.sort_by_key(|id| {
+                    index
+                        .get(id)
+                        .ok()
+                        .flatten()
+                        .map(|item| std::cmp::Reverse(item.visible_from))
+                });
+                Ok(window(all, offset, limit))
+            }
+            _ => index.term_items(moment, term, kind, offset, limit),
+        }
+    }
+
+    fn filtered_posts(
+        &self,
+        moment: jiff::Timestamp,
+        terms: &[TermId],
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        let terms = if self.store.fault == Fault::FilterAny {
+            terms.get(..1).unwrap_or(terms)
+        } else {
+            terms
+        };
+        self.current().filtered_posts(moment, terms, offset, limit)
+    }
+}
+
+/// At most `limit` of `ids` from position `offset`.
+fn window(ids: Vec<ContentId>, offset: u64, limit: u64) -> Vec<ContentId> {
+    let skip = usize::try_from(offset).unwrap_or(usize::MAX);
+    let take = usize::try_from(limit).unwrap_or(usize::MAX);
+    ids.into_iter().skip(skip).take(take).collect()
 }
 
 struct BrokenRebuild<'a> {
@@ -197,6 +302,12 @@ impl IndexRebuild for BrokenRebuild<'_> {
             return Ok(());
         }
         self.inner.as_mut().map_or(Ok(()), |inner| inner.put(item))
+    }
+
+    fn put_term(&mut self, term: &IndexedTerm) -> Result<(), IndexError> {
+        self.inner
+            .as_mut()
+            .map_or(Ok(()), |inner| inner.put_term(term))
     }
 
     fn commit(mut self, build: &IndexBuild) -> Result<(), IndexError> {
@@ -268,12 +379,14 @@ fn sample_build() -> IndexBuild {
         zone: zone(),
         posts: 0,
         pages: 0,
+        taxonomies: domain::content::Taxonomies::default(),
     }
 }
 
 #[test]
 fn the_suite_catches_every_broken_rule() {
     let items = sample_indexed_items();
+    let terms = sample_indexed_terms();
     for (fault, rule) in [
         (Fault::NoMissing, "open must fail with Missing"),
         (Fault::Forgets, "answer every query as the contract says"),
@@ -321,10 +434,34 @@ fn the_suite_catches_every_broken_rule() {
             Fault::NextIncludesMoment,
             "next_change must give the earliest instant after the moment",
         ),
+        (
+            Fault::TermsReversed,
+            "terms must list a taxonomy's terms in path order",
+        ),
+        (
+            Fault::DescendantsLeftOut,
+            "term_items must list the items of a term and the terms below it",
+        ),
+        (
+            Fault::HiddenInArchive,
+            "term_items must list the items of a term and the terms below it",
+        ),
+        (
+            Fault::ItemTwice,
+            "term_items must list the items of a term and the terms below it",
+        ),
+        (
+            Fault::PagesByDate,
+            "term_items must list the items of a term and the terms below it",
+        ),
+        (
+            Fault::FilterAny,
+            "filtered_posts must list the posts visible at the moment holding every term",
+        ),
     ] {
         // Each store lives for the rest of the test, as the suite holds them by reference.
         let leaked = || -> &'static Broken { Box::leak(Box::new(Broken::new(fault))) };
-        let found = index_store::check(leaked, &items, &zone()).unwrap_err();
+        let found = index_store::check(leaked, &items, &terms, &zone()).unwrap_err();
         assert!(found.contains(rule), "{fault:?}: {found}");
     }
 }

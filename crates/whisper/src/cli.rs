@@ -70,6 +70,9 @@ pub enum Command {
     /// Works with the site's posts and pages.
     #[command(subcommand)]
     Content(ContentCommand),
+    /// Works with the site's taxonomies and their terms.
+    #[command(subcommand)]
+    Taxonomy(TaxonomyCommand),
     /// Exercises diagnostics, metrics, and error reporting; for testing.
     #[command(hide = true)]
     SelfTest(SelfTestArgs),
@@ -91,6 +94,7 @@ impl Command {
             Self::Init(_) => "init",
             Self::RebuildIndex(_) => "rebuild-index",
             Self::Content(ContentCommand::List(_)) => "content-list",
+            Self::Taxonomy(TaxonomyCommand::List(_)) => "taxonomy-list",
             Self::SelfTest(_) => "self-test",
         }
     }
@@ -104,7 +108,16 @@ pub enum ContentCommand {
     List(ContentListArgs),
 }
 
-/// Options of `content list`.
+/// The `taxonomy` commands (specs/012-taxonomies/contracts/whisper-cli.md).
+#[derive(Subcommand)]
+pub enum TaxonomyCommand {
+    /// Lists every taxonomy in the content index and its terms, with how many posts and pages
+    /// hold each and how many of those visitors see at a moment. Its options are those of
+    /// `content list`.
+    List(ContentListArgs),
+}
+
+/// Options of `content list` and `taxonomy list`.
 #[derive(Args)]
 pub struct ContentListArgs {
     /// Which site's content to list.

@@ -159,7 +159,7 @@ interrupted leaves the previous index as it was. It finds the instance as `whisp
 
 ```text
 $ whisper rebuild-index
-indexed 3 posts and 2 pages from 5b6c7d8e9f0a (schema 2) in 0.2 s
+indexed 3 posts, 2 pages, and 5 terms from 5b6c7d8e9f0a (schema 3) in 0.2 s
 ```
 
 It refuses, and leaves the index untouched, when:
@@ -172,7 +172,7 @@ It refuses, and leaves the index untouched, when:
 - the configuration, the policy, or the content is invalid, which it reports as `whisper validate`
   does.
 
-`--format json` prints `{"outcome":"built","commit":…,"schema_version":2,"posts":…,"pages":…,"seconds":…}`,
+`--format json` prints `{"outcome":"built","commit":…,"schema_version":3,"posts":…,"pages":…,"terms":…,"seconds":…}`,
 or `{"outcome":"refused"|"failed","reason":…,"message":…}`, with `changes` for uncommitted changes
 and the `whisper validate` fields `format`, `valid`, and `files` for invalid content.
 
@@ -231,6 +231,53 @@ is waiting. A refusal prints `{"outcome":"refused","reason":…,"message":…}`,
 | 1 | A file could not be read. |
 | 2 | Bad options, including a moment that cannot be read. |
 | 65 | Nothing checked out, a damaged repository, or no index, or one that is stale, damaged, or built from another commit or time zone. |
+| 66 | The site directory holds no repository. |
+| 75 | Another WhisperCMS process is using the index. |
+| 78 | Invalid settings or `site.toml`. |
+
+### `whisper taxonomy list [--at MOMENT] [--format human|json]`
+
+Lists every taxonomy in the index, `categories` and `tags` first, then the site's own by slug, and
+each taxonomy's terms in path order, each below its parent. Each term shows its name, how many
+posts and pages hold it or a term below it, how many of those visitors see at the moment, and
+`undefined` when it is a flat taxonomy's term that no file defines (docs/content.md, Taxonomies).
+It takes the options of `whisper content list`.
+
+```text
+$ whisper taxonomy list --at 2026-12-21T08:00:00Z
+moment: 2026-12-21T08:00:00+00:00 [Europe/London]
+
+categories (Categories, hierarchical)
+  guides     Guides     2 posts (1 visible)
+    rust     Rust       1 post (1 visible)
+  news       News       2 posts (0 visible)
+
+tags (Tags)
+  release    release    1 post (1 visible)  undefined
+
+audience (Audience, posts and pages)
+  beginners  beginners  0 posts (0 visible), 1 page (1 visible)  undefined
+
+series (Series, hierarchical)
+  (no terms)
+```
+
+It refuses as `whisper content list` does, and also when the index was built with other taxonomy
+declarations or another default category than `site.toml`'s: run `whisper rebuild-index`, then
+try again.
+
+`--format json` prints `{"outcome":"listed","commit":…,"moment":…,"taxonomies":[…]}`, each
+taxonomy `{"slug","name","hierarchical","kinds","terms"}` and each term
+`{"path","name","description","defined","posts","pages","visible_posts","visible_pages"}`, with
+`description` `null` when there is none. A refusal is that of `whisper content list`, whose
+`reason` may also be `other_taxonomies`.
+
+| Status | `whisper taxonomy list` |
+| ------ | ----------------------- |
+| 0 | The terms were listed. |
+| 1 | A file could not be read. |
+| 2 | Bad options, including a moment that cannot be read. |
+| 65 | Nothing checked out, a damaged repository, or no index, or one that is stale, damaged, or built from another commit, time zone, or taxonomies. |
 | 66 | The site directory holds no repository. |
 | 75 | Another WhisperCMS process is using the index. |
 | 78 | Invalid settings or `site.toml`. |

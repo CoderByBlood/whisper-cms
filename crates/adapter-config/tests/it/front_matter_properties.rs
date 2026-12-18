@@ -10,8 +10,8 @@ use application::content::{
 };
 use domain::configuration::TimeZoneName;
 use domain::content::{
-    ContentDate, ContentItem, ContentPath, ContentStatus, ContentTitle, Dates, Details, Excerpt,
-    FeaturedImage, Page, Post, Slug, WrittenDate,
+    Assignments, ContentDate, ContentItem, ContentPath, ContentStatus, ContentTitle, Dates,
+    Details, Excerpt, FeaturedImage, Page, Post, Slug, TaxonomySlug, TermPath, WrittenDate,
 };
 use domain::policy::IdentityName;
 use proptest::prelude::*;
@@ -90,6 +90,7 @@ fn item(
         dates: Dates::new(date, date).ok()?,
         excerpt: excerpt.map(Excerpt::new).transpose().ok()?,
         featured_image: image.map(FeaturedImage::parse).transpose().ok()?,
+        terms: Assignments::default(),
     };
     let path = ContentPath::new("folder/item").ok()?;
     if page {
@@ -118,6 +119,8 @@ proptest! {
             Just("https://example.com/a b\"c.png".to_owned()),
         ]),
         body in "[^\\x00]{0,80}",
+        hierarchical in proptest::collection::btree_set("[a-zé]{1,6}(/[a-z0-9]{1,6}){0,2}", 0..4),
+        flat in proptest::collection::btree_set("[a-z0-9]{1,6}", 0..4),
     ) {
         let Some(item) = item(
             &title, slug.as_deref(), excerpt.as_deref(), date.as_deref(), published, sticky, page,
@@ -125,6 +128,7 @@ proptest! {
         ) else {
             return Ok(());
         };
+        let item = item.with_terms(assigned(page, &hierarchical, &flat));
         let zone = TimeZoneName::parse("America/Santiago").unwrap();
         let expected = format!("{:?}", values(&document(&item)));
         for format in FrontMatterFormat::ALL {
@@ -136,6 +140,7 @@ proptest! {
                 text.as_bytes(),
                 &DocumentFrontMatter,
                 &zone,
+                &testkit::content::sample_taxonomies(),
             );
             prop_assert_eq!(read.as_ref().ok(), Some(&file), "{}", text);
             let rendered = DocumentFrontMatter.render(format, &item);
@@ -145,6 +150,38 @@ proptest! {
     }
 }
 
+/// Terms of the taxonomies of `testkit::content::sample_taxonomies` for a page or a post: `audience` for a
+/// page, `categories`, `tags`, and `series` for a post.
+fn assigned(
+    page: bool,
+    hierarchical: &std::collections::BTreeSet<String>,
+    flat: &std::collections::BTreeSet<String>,
+) -> Assignments {
+    let paths = |texts: &std::collections::BTreeSet<String>| -> Vec<TermPath> {
+        texts
+            .iter()
+            .filter_map(|text| TermPath::new(text).ok())
+            .collect()
+    };
+    let lists = if page {
+        vec![("audience", paths(flat))]
+    } else {
+        vec![
+            ("categories", paths(hierarchical)),
+            ("tags", paths(flat)),
+            ("series", paths(hierarchical).into_iter().rev().collect()),
+        ]
+    };
+    lists
+        .into_iter()
+        .fold(Assignments::default(), |terms, (taxonomy, list)| {
+            TaxonomySlug::new(taxonomy)
+                .ok()
+                .and_then(|taxonomy| terms.clone().with(taxonomy, list).ok())
+                .unwrap_or(terms)
+        })
+}
+
 /// The values of `node`, without positions.
 fn values(
     node: &application::configuration::Node,
@@ -152,8 +189,25 @@ fn values(
     match &node.value {
         application::configuration::Value::Table(entries) => entries
             .iter()
-            .map(|(key, node)| (key.name.clone(), node.value.clone()))
+            .map(|(key, node)| (key.name.clone(), unplaced(&node.value)))
             .collect(),
         _ => Vec::new(),
+    }
+}
+
+/// `value`, with the positions of the elements of a list cleared.
+fn unplaced(value: &application::configuration::Value) -> application::configuration::Value {
+    use application::configuration::{Node, Position, Value};
+    match value {
+        Value::Array(elements) => Value::Array(
+            elements
+                .iter()
+                .map(|element| Node {
+                    position: Position::new(1, 1),
+                    value: unplaced(&element.value),
+                })
+                .collect(),
+        ),
+        other => other.clone(),
     }
 }

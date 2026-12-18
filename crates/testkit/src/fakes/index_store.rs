@@ -5,18 +5,20 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use application::index::{
     ContentIndex, INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore,
-    IndexedItem,
+    IndexedItem, IndexedTerm,
 };
 use domain::content::{
-    ContentDate, ContentId, ContentItem, ContentKind, ContentPath, Slug, Sticky,
+    ContentDate, ContentId, ContentItem, ContentKind, ContentPath, Slug, Sticky, TaxonomySlug,
+    TermId,
 };
 use jiff::Timestamp;
 
-/// A committed index: its build record and its items by identity.
+/// A committed index: its build record, its items, and its terms, by identity.
 #[derive(Clone, Debug)]
 struct Committed {
     build: IndexBuild,
     items: BTreeMap<ContentId, IndexedItem>,
+    terms: BTreeMap<TermId, IndexedTerm>,
 }
 
 /// The state every handle on one fake store shares.
@@ -35,6 +37,8 @@ struct Shared {
 enum Failure {
     /// Every `put` after this many items fails.
     PutAfter(usize),
+    /// Every `put_term` fails.
+    PutTerm,
     /// Every commit fails.
     Commit,
 }
@@ -53,14 +57,34 @@ impl FakeIndexStore {
         self.shared.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A store already holding `items` built as `build`, which may have another schema version.
+    /// A store already holding `items` built as `build`, which may have another schema version,
+    /// and no terms.
     #[must_use]
     pub fn with_index(self, build: IndexBuild, items: &[IndexedItem]) -> Self {
+        self.with_terms_index(build, items, &[])
+    }
+
+    /// A store already holding `items` and `terms` built as `build`.
+    #[must_use]
+    pub fn with_terms_index(
+        self,
+        build: IndexBuild,
+        items: &[IndexedItem],
+        terms: &[IndexedTerm],
+    ) -> Self {
         let items = items
             .iter()
             .map(|item| (item.item.id(), item.clone()))
             .collect();
-        self.lock().committed = Some(Committed { build, items });
+        let terms = terms
+            .iter()
+            .map(|term| (term.term.id().clone(), term.clone()))
+            .collect();
+        self.lock().committed = Some(Committed {
+            build,
+            items,
+            terms,
+        });
         self
     }
 
@@ -82,6 +106,13 @@ impl FakeIndexStore {
     #[must_use]
     pub fn failing_put_after(self, count: usize) -> Self {
         self.lock().failure = Some(Failure::PutAfter(count));
+        self
+    }
+
+    /// A store whose rebuilds fail with `Unwritable` when putting any term.
+    #[must_use]
+    pub fn failing_put_term(self) -> Self {
+        self.lock().failure = Some(Failure::PutTerm);
         self
     }
 
@@ -141,10 +172,12 @@ impl IndexStore for FakeIndexStore {
         Ok(FakeRebuild {
             store: self.clone(),
             items: BTreeMap::new(),
+            terms: BTreeMap::new(),
             fail_after: match shared.failure {
                 Some(Failure::PutAfter(count)) => Some(count),
                 _ => None,
             },
+            fail_terms: matches!(shared.failure, Some(Failure::PutTerm)),
         })
     }
 }
@@ -154,7 +187,9 @@ impl IndexStore for FakeIndexStore {
 pub struct FakeRebuild {
     store: FakeIndexStore,
     items: BTreeMap<ContentId, IndexedItem>,
+    terms: BTreeMap<TermId, IndexedTerm>,
     fail_after: Option<usize>,
+    fail_terms: bool,
 }
 
 impl IndexRebuild for FakeRebuild {
@@ -172,8 +207,20 @@ impl IndexRebuild for FakeRebuild {
         Ok(())
     }
 
+    fn put_term(&mut self, term: &IndexedTerm) -> Result<(), IndexError> {
+        if self.fail_terms {
+            return Err(IndexError::Unwritable {
+                path: "fake".into(),
+                reason: "the fake was told its terms fail".to_owned(),
+            });
+        }
+        self.terms.insert(term.term.id().clone(), term.clone());
+        Ok(())
+    }
+
     fn commit(mut self, build: &IndexBuild) -> Result<(), IndexError> {
         let items = std::mem::take(&mut self.items);
+        let terms = std::mem::take(&mut self.terms);
         let mut shared = self.store.lock();
         if matches!(shared.failure, Some(Failure::Commit)) {
             return Err(IndexError::Damaged {
@@ -183,6 +230,7 @@ impl IndexRebuild for FakeRebuild {
         shared.committed = Some(Committed {
             build: build.clone(),
             items,
+            terms,
         });
         shared.damaged = false;
         shared.commits += 1;
@@ -204,6 +252,41 @@ impl FakeIndex {
     fn items(&self) -> impl Iterator<Item = &IndexedItem> {
         self.0.items.values()
     }
+
+    /// The items of `kind` visible at `moment` that hold every one of `terms`, each counting the
+    /// terms below it: posts newest first, pages by path; empty when a term is unknown.
+    fn holding(&self, moment: Timestamp, terms: &[TermId], kind: ContentKind) -> Vec<ContentId> {
+        if terms.iter().any(|term| !self.0.terms.contains_key(term)) {
+            return Vec::new();
+        }
+        let mut found: Vec<_> = self
+            .items()
+            .filter(|item| item.item.kind() == kind && item.visible_from.at(moment))
+            .filter(|item| {
+                terms.iter().all(|term| {
+                    item.terms.iter().any(|held| {
+                        held.taxonomy() == term.taxonomy() && held.path().is_within(term.path())
+                    })
+                })
+            })
+            .map(|item| {
+                let order = match kind {
+                    ContentKind::Post => Some(std::cmp::Reverse(item.visible_from)),
+                    ContentKind::Page => None,
+                };
+                (order, item.item.id())
+            })
+            .collect();
+        found.sort();
+        found.into_iter().map(|(_, id)| id).collect()
+    }
+}
+
+/// At most `limit` of `ids` from position `offset`.
+fn window(ids: Vec<ContentId>, offset: u64, limit: u64) -> Vec<ContentId> {
+    let skip = usize::try_from(offset).unwrap_or(usize::MAX);
+    let take = usize::try_from(limit).unwrap_or(usize::MAX);
+    ids.into_iter().skip(skip).take(take).collect()
 }
 
 impl ContentIndex for FakeIndex {
@@ -307,5 +390,46 @@ impl ContentIndex for FakeIndex {
             .filter_map(|item| item.visible_from.instant())
             .filter(|instant| *instant > after)
             .min())
+    }
+
+    fn terms(&self, taxonomy: &TaxonomySlug) -> Result<Vec<IndexedTerm>, IndexError> {
+        Ok(self
+            .0
+            .terms
+            .values()
+            .filter(|term| term.term.id().taxonomy() == taxonomy)
+            .cloned()
+            .collect())
+    }
+
+    fn term(&self, id: &TermId) -> Result<Option<IndexedTerm>, IndexError> {
+        Ok(self.0.terms.get(id).cloned())
+    }
+
+    fn term_items(
+        &self,
+        moment: Timestamp,
+        term: &TermId,
+        kind: ContentKind,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        let holding = self.holding(moment, std::slice::from_ref(term), kind);
+        Ok(window(holding, offset, limit))
+    }
+
+    fn filtered_posts(
+        &self,
+        moment: Timestamp,
+        terms: &[TermId],
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        let holding = if terms.is_empty() {
+            Vec::new()
+        } else {
+            self.holding(moment, terms, ContentKind::Post)
+        };
+        Ok(window(holding, offset, limit))
     }
 }

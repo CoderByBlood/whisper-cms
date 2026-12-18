@@ -1,18 +1,21 @@
 //! Checking one content file against its kind's schema (FR-002 to FR-013).
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use domain::configuration::{InvalidValue, TimeZoneName};
 use domain::content::{
-    ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus, ContentTitle,
-    Dates, Details, Excerpt, FeaturedImage, Page, Post, Slug, WrittenDate,
+    Assignments, ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus,
+    ContentTitle, Dates, Details, Excerpt, FeaturedImage, Page, Post, Slug, Taxonomies, Taxonomy,
+    TaxonomySlug, TermPath, WrittenDate,
 };
 use domain::policy::IdentityName;
 
+use super::terms::path_help;
 use super::{FrontMatter, FrontMatterFormat, PAGE_SCHEMA, POST_SCHEMA, SplitError, split};
-use crate::configuration::walk::{Layer, Leaf, Walk, shown, take};
+use crate::configuration::walk::{Layer, Leaf, Walk, shown, suggestion, take};
 use crate::configuration::{
-    FieldKind, Invalid, Node, Position, Problem, ProblemCode, SourceFile, Value,
+    FieldKind, Invalid, Key, Node, Position, Problem, ProblemCode, SourceFile, Value,
 };
 
 /// A valid content file.
@@ -27,19 +30,22 @@ pub struct ContentFile {
 }
 
 /// Where the fields that site-wide rules are about are written, for their problems.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Places {
     pub(crate) slug: Option<Position>,
     pub(crate) author: Option<Position>,
     pub(crate) parent: Option<Position>,
+    /// Each term reference: its taxonomy, the reference, and where it is written.
+    pub(crate) terms: Vec<(TaxonomySlug, TermPath, Position)>,
 }
 
 /// An item read from a file, where its fields are, and its body.
 pub(crate) type Inspected<'a> = (FrontMatterFormat, ContentItem, Places, &'a str);
 
 /// Checks the content file at `path`, holding `bytes`, as the item `id`; dates without an offset
-/// are in `zone`. Only the file's own rules are checked: slugs, authors, and parents are rules
-/// of the whole site (FR-014).
+/// are in `zone`. A field named after a taxonomy of `taxonomies` lists terms (specs/012-taxonomies
+/// research R3). Only the file's own rules are checked: slugs, authors, parents, and whether
+/// terms are defined are rules of the whole site (FR-014).
 ///
 /// # Errors
 ///
@@ -50,8 +56,9 @@ pub fn validate_content_file(
     bytes: &[u8],
     front_matter: &impl FrontMatter,
     zone: &TimeZoneName,
+    taxonomies: &Taxonomies,
 ) -> Result<ContentFile, Invalid> {
-    inspect(id, path, bytes, front_matter, zone)
+    inspect(id, path, bytes, front_matter, zone, taxonomies)
         .map(|(format, item, _, body)| ContentFile {
             format,
             item,
@@ -67,6 +74,7 @@ pub(crate) fn inspect<'b>(
     bytes: &'b [u8],
     front_matter: &impl FrontMatter,
     zone: &TimeZoneName,
+    taxonomies: &Taxonomies,
 ) -> Result<Inspected<'b>, Vec<Problem>> {
     let parts = split(bytes).map_err(|error| vec![split_problem(path, error)])?;
     let shift = parts.first_line - 1;
@@ -85,13 +93,18 @@ pub(crate) fn inspect<'b>(
                 })
                 .collect::<Vec<_>>()
         })?;
-    build(id, path, node, zone)
+    build(id, path, node, zone, taxonomies)
         .map(|(item, places)| {
             let shifted = |place: Option<Position>| place.map(|p| moved(p, shift));
             let places = Places {
                 slug: shifted(places.slug),
                 author: shifted(places.author),
                 parent: shifted(places.parent),
+                terms: places
+                    .terms
+                    .into_iter()
+                    .map(|(taxonomy, term, at)| (taxonomy, term, moved(at, shift)))
+                    .collect(),
             };
             (parts.format, item, places, parts.body)
         })
@@ -138,13 +151,48 @@ fn split_problem(path: &Path, error: SplitError) -> Problem {
     }
 }
 
+/// The terms each of `fields` lists for an item of `kind`, and where each reference is. The
+/// problems of the fields are added to `problems`.
+fn assigned(
+    kind: ContentKind,
+    fields: &[(Key, Node, Taxonomy)],
+    path: &Path,
+    problems: &mut Vec<Problem>,
+) -> (Assignments, Vec<(TaxonomySlug, TermPath, Position)>) {
+    let mut terms = Assignments::default();
+    let mut places = Vec::new();
+    for (key, node, taxonomy) in fields {
+        match term_field(kind, taxonomy, key, node, path) {
+            Ok(listed) => {
+                let (references, positions): (Vec<TermPath>, Vec<Position>) =
+                    listed.into_iter().unzip();
+                places.extend(
+                    references
+                        .iter()
+                        .zip(positions)
+                        .map(|(term, at)| (taxonomy.slug().clone(), term.clone(), at)),
+                );
+                // Every rule of `with` is checked above, so it does not fail.
+                terms = terms
+                    .clone()
+                    .with(taxonomy.slug().clone(), references)
+                    .unwrap_or(terms);
+            }
+            Err(found) => problems.extend(found),
+        }
+    }
+    (terms, places)
+}
+
 /// The item described by the front matter `node`, or every problem in it.
 fn build(
     id: &ContentId,
     path: &Path,
     node: Node,
     zone: &TimeZoneName,
+    taxonomies: &Taxonomies,
 ) -> Result<(ContentItem, Places), Vec<Problem>> {
+    let (node, term_fields) = taxonomy_fields(node, taxonomies);
     let file = SourceFile {
         path: path.to_path_buf(),
         root: node,
@@ -154,12 +202,20 @@ fn build(
         ContentKind::Page => (PAGE_SCHEMA, Layer::Page),
     };
     let walk = Walk::new(&file, schema, layer, &[]);
-    let mut problems: Vec<Problem> = walk.problems.iter().cloned().map(with_help).collect();
+    let mut problems: Vec<Problem> = walk
+        .problems
+        .iter()
+        .cloned()
+        .map(|problem| with_taxonomy_help(problem, taxonomies, id.kind()))
+        .map(with_help)
+        .collect();
+    let (terms, term_places) = assigned(id.kind(), &term_fields, path, &mut problems);
     let leaf = |name| walk.leaf(name);
     let places = Places {
         slug: leaf("slug").map(|l| l.node.position),
         author: leaf("author").map(|l| l.node.position),
         parent: leaf("parent").map(|l| l.node.position),
+        terms: term_places,
     };
     let title = take(text(leaf("title"), ContentTitle::new), &mut problems);
     let slug = match leaf("slug") {
@@ -213,6 +269,7 @@ fn build(
         dates,
         excerpt,
         featured_image,
+        terms,
     };
     let path_in_kind = id.path().clone();
     let item = match id.kind() {
@@ -231,6 +288,156 @@ fn build(
         vec![status.map_or(problem.clone(), |p| problem.at(p))]
     })?;
     Ok((item, places))
+}
+
+/// The fields of `node` named after a taxonomy of `taxonomies`, taken out of it, with their
+/// taxonomy; and `node` without them, for the schema walk.
+fn taxonomy_fields(node: Node, taxonomies: &Taxonomies) -> (Node, Vec<(Key, Node, Taxonomy)>) {
+    let Node {
+        position,
+        value: Value::Table(entries),
+    } = node
+    else {
+        return (node, Vec::new());
+    };
+    let mut fields = Vec::new();
+    let mut rest = Vec::new();
+    for (key, value) in entries {
+        let taxonomy = TaxonomySlug::new(key.name.as_str())
+            .ok()
+            .and_then(|slug| taxonomies.get(&slug).cloned());
+        match taxonomy {
+            Some(taxonomy) => fields.push((key, value, taxonomy)),
+            None => rest.push((key, value)),
+        }
+    }
+    let node = Node {
+        position,
+        value: Value::Table(rest),
+    };
+    (node, fields)
+}
+
+/// The references of the field `key`, of `taxonomy`, holding `node`, each with where it is
+/// written; or every problem of the field (specs/012-taxonomies research R3).
+fn term_field(
+    kind: ContentKind,
+    taxonomy: &Taxonomy,
+    key: &Key,
+    node: &Node,
+    path: &Path,
+) -> Result<Vec<(TermPath, Position)>, Vec<Problem>> {
+    let name = key.name.as_str();
+    let problem = |code, at: Position, message: String, help: String| {
+        Problem::new(code, path, message)
+            .at(at)
+            .setting(name)
+            .help(Some(help))
+    };
+    if !taxonomy.classifies(kind) {
+        let kinds: Vec<&str> = taxonomy.kinds().iter().map(|k| k.folder()).collect();
+        return Err(vec![problem(
+            ProblemCode::WrongKind,
+            key.position,
+            format!("`{name}` does not classify {}", kind.folder()),
+            format!("remove it; `{name}` classifies {}", kinds.join(" and ")),
+        )]);
+    }
+    let Value::Array(elements) = &node.value else {
+        return Err(vec![
+            problem(
+                ProblemCode::WrongType,
+                node.position,
+                format!(
+                    "`{name}` must be an array of strings, but is {}",
+                    node.value.kind()
+                ),
+                format!("list its terms, such as `{name} = [\"news\"]` or `{name}: [news]`"),
+            )
+            .expected(FieldKind::StringArray.article()),
+        ]);
+    };
+    if elements.len() > Assignments::MAX_TERMS {
+        return Err(vec![problem(
+            ProblemCode::InvalidValue,
+            node.position,
+            format!(
+                "`{name}` lists {} terms; at most {} are allowed",
+                elements.len(),
+                Assignments::MAX_TERMS
+            ),
+            "remove some of them".to_owned(),
+        )]);
+    }
+    let mut problems = Vec::new();
+    let mut listed: Vec<(TermPath, Position)> = Vec::new();
+    let mut seen: BTreeSet<TermPath> = BTreeSet::new();
+    for element in elements {
+        let at = element.position;
+        let Value::String(text) = &element.value else {
+            problems.push(
+                problem(
+                    ProblemCode::WrongType,
+                    at,
+                    format!(
+                        "each term of `{name}` must be a string, but one is {}",
+                        element.value.kind()
+                    ),
+                    "put the term in quotes".to_owned(),
+                )
+                .expected("a string"),
+            );
+            continue;
+        };
+        match TermPath::new(text) {
+            Err(error) => problems.push(problem(
+                ProblemCode::InvalidValue,
+                at,
+                format!("a term of `{name}` {error} (found `{}`)", shown(text)),
+                path_help(&error),
+            )),
+            Ok(term) if !taxonomy.hierarchical() && term.depth() > 1 => problems.push(problem(
+                ProblemCode::WrongKind,
+                at,
+                format!(
+                    "`{name}` is flat, so its term `{}` cannot be below another",
+                    shown(text)
+                ),
+                format!("use one slug, such as `{}`", term.last()),
+            )),
+            Ok(term) if seen.contains(&term) => problems.push(problem(
+                ProblemCode::DuplicateTerm,
+                at,
+                format!("`{name}` lists `{term}` twice"),
+                "remove one of them".to_owned(),
+            )),
+            Ok(term) => {
+                seen.insert(term.clone());
+                listed.push((term, at));
+            }
+        }
+    }
+    if problems.is_empty() {
+        Ok(listed)
+    } else {
+        Err(problems)
+    }
+}
+
+/// `problem`, with a "did you mean" for an unknown field close to the name of a taxonomy of
+/// `kind`, which the schema walk does not know of.
+fn with_taxonomy_help(problem: Problem, taxonomies: &Taxonomies, kind: ContentKind) -> Problem {
+    if problem.code != ProblemCode::UnknownSetting || problem.help.is_some() {
+        return problem;
+    }
+    let near = problem.setting.as_deref().and_then(|name| {
+        suggestion(name, taxonomies.for_kind(kind).map(|t| t.slug().as_str()))
+            .map(|slug| format!("did you mean `{slug}`?"))
+    });
+    match near {
+        Some(help) => problem.help(Some(help)),
+        None => problem,
+    }
 }
 
 /// `problem`, with a fix when the schema walk gave none: what to add for a missing field, and

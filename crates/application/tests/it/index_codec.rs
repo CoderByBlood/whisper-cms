@@ -1,12 +1,18 @@
 //! Contract tests for the item and build-record encodings (specs/010-content-index/research.md
-//! R8, R9, SC-005), and of each item's `visible_from` (specs/011-publishing-states research R7).
+//! R8, R9, SC-005), of each item's `visible_from` (specs/011-publishing-states research R7), and of
+//! terms (specs/012-taxonomies research R5).
+
+use std::collections::BTreeSet;
 
 use application::index::{
-    INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexedItem, decode_build, decode_item,
-    encode_build, encode_item,
+    INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexedItem, IndexedTerm, decode_build,
+    decode_item, decode_term, encode_build, encode_item, encode_term,
 };
 use domain::configuration::TimeZoneName;
-use domain::content::{ContentItem, ContentKind, ContentTitle, Details, Page, Post, VisibleFrom};
+use domain::content::{
+    Assignments, ContentItem, ContentKind, ContentTitle, Details, Page, Post, Taxonomies, Taxonomy,
+    TaxonomySlug, Term, TermDescription, TermId, TermName, TermPath, VisibleFrom,
+};
 use domain::repository::CommitId;
 use jiff::{SignedDuration, Timestamp};
 use proptest::prelude::*;
@@ -61,6 +67,7 @@ fn an_unknown_version_kind_or_flag_is_damaged() {
         decode_item(&record, &zone())
     };
     assert!(is_damaged(&changed(0, 1)), "the version before visibility");
+    assert!(is_damaged(&changed(0, 2)), "the version before terms");
     assert!(is_damaged(&changed(0, 9)), "version");
     assert!(is_damaged(&changed(1, 7)), "kind");
     // The visibility is a tag, and for `From` an instant of 16 bytes, before the body's length;
@@ -69,7 +76,7 @@ fn an_unknown_version_kind_or_flag_is_damaged() {
         VisibleFrom::From(_) => 16,
         VisibleFrom::Always | VisibleFrom::Never => 0,
     };
-    let tag = record.len() - post.body.len() - 4 - instant - 1;
+    let tag = record.len() - post.body.len() - 4 - terms_length(post) - instant - 1;
     assert!(is_damaged(&changed(tag, 3)), "visibility");
     let flag = tag - 1;
     assert!(is_damaged(&changed(flag, 2)), "flag");
@@ -169,6 +176,7 @@ fn build() -> IndexBuild {
         zone: zone(),
         posts: u64::MAX,
         pages: 7,
+        taxonomies: domain::content::Taxonomies::default(),
     }
 }
 
@@ -224,9 +232,13 @@ fn a_build_record_with_an_invalid_commit_or_zone_is_damaged() {
         .unwrap();
     let mut bad_commit = record.clone();
     *bad_commit.get_mut(at).unwrap() = b'z';
+    let zone = build().zone.as_str().to_owned();
+    let at = record
+        .windows(zone.len())
+        .position(|window| window == zone.as_bytes())
+        .unwrap();
     let mut bad_zone = record;
-    let last = bad_zone.len() - 1;
-    *bad_zone.get_mut(last).unwrap() = b'!';
+    *bad_zone.get_mut(at).unwrap() = b'!';
     for record in [bad_commit, bad_zone] {
         assert!(matches!(
             decode_build(&record),
@@ -473,4 +485,335 @@ fn an_instant_out_of_range_is_damaged() {
         .unwrap()
         .copy_from_slice(&i128::MAX.to_le_bytes());
     assert!(is_damaged(&decode_item(&record, &zone())));
+}
+
+/// The bytes of `item`'s terms in its record: the lists of terms it lists and of terms it has.
+fn terms_length(item: &IndexedItem) -> usize {
+    let listed: usize = item
+        .item
+        .details()
+        .terms
+        .iter()
+        .map(|(taxonomy, paths)| {
+            8 + taxonomy.as_str().len() + paths.iter().map(|p| 4 + p.as_str().len()).sum::<usize>()
+        })
+        .sum();
+    let held: usize = item
+        .terms
+        .iter()
+        .map(|t| 8 + t.taxonomy().as_str().len() + t.path().as_str().len())
+        .sum();
+    8 + listed + held
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failure fails the test"
+)]
+fn term_id(taxonomy: &str, path: &str) -> TermId {
+    TermId::new(
+        TaxonomySlug::new(taxonomy).unwrap(),
+        TermPath::new(path).unwrap(),
+    )
+}
+
+/// The first sample post, listing `guides` and `rust` and holding `held`.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failure fails the test"
+)]
+fn post_with_terms(held: Vec<TermId>) -> IndexedItem {
+    let post = sample_indexed_items()
+        .into_iter()
+        .find(|item| matches!(item.item, ContentItem::Post(_)))
+        .unwrap();
+    let listed = Assignments::default()
+        .with(
+            TaxonomySlug::categories(),
+            vec![TermPath::new("rust").unwrap()],
+        )
+        .unwrap()
+        .with(
+            TaxonomySlug::tags(),
+            vec![
+                TermPath::new("release").unwrap(),
+                TermPath::new("news").unwrap(),
+            ],
+        )
+        .unwrap();
+    IndexedItem {
+        item: post.item.with_terms(listed),
+        terms: held,
+        ..post
+    }
+}
+
+#[test]
+fn an_item_s_terms_round_trip() {
+    let item = post_with_terms(vec![
+        term_id("categories", "guides/rust"),
+        term_id("tags", "news"),
+        term_id("tags", "release"),
+    ]);
+    assert_eq!(decode_item(&encode_item(&item), &zone()), Ok(item.clone()));
+    let record = encode_item(&item);
+    for end in 0..record.len() {
+        assert!(
+            is_damaged(&decode_item(record.get(..end).unwrap(), &zone())),
+            "cut at {end}"
+        );
+    }
+}
+
+#[test]
+fn with_terms_sorts_and_removes_repeats() {
+    let item = post_with_terms(Vec::new()).with_terms(vec![
+        term_id("tags", "release"),
+        term_id("categories", "guides"),
+        term_id("tags", "release"),
+    ]);
+    assert_eq!(
+        item.terms,
+        [term_id("categories", "guides"), term_id("tags", "release")]
+    );
+}
+
+#[test]
+fn unsorted_repeated_or_invalid_terms_are_damaged() {
+    for held in [
+        vec![term_id("tags", "release"), term_id("categories", "guides")],
+        vec![term_id("tags", "release"), term_id("tags", "release")],
+    ] {
+        assert!(is_damaged(&decode_item(
+            &encode_item(&post_with_terms(held)),
+            &zone()
+        )));
+    }
+    let record = encode_item(&post_with_terms(vec![term_id("tags", "zz")]));
+    // An invalid held path, an invalid taxonomy, and a listed term repeated.
+    for (old, new) in [
+        ("zz", "Zz"),
+        ("categories", "Categories"),
+        ("news", "release"),
+    ] {
+        let changed = with_text(&record, old, new);
+        assert!(is_damaged(&decode_item(&changed, &zone())), "{old} → {new}");
+    }
+    let listed = encode_item(&post_with_terms(Vec::new()));
+    assert!(is_damaged(&decode_item(
+        &with_text(&listed, "rust", "Rust"),
+        &zone()
+    )));
+    // A held term whose taxonomy is not a slug; `audience` is in no other text of the record.
+    let held = encode_item(&post_with_terms(vec![term_id("audience", "zz")]));
+    assert!(is_damaged(&decode_item(
+        &with_text(&held, "audience", "Audience"),
+        &zone()
+    )));
+}
+
+#[test]
+fn an_invalid_title_slug_status_or_author_is_damaged() {
+    let team = sample_at("about/team");
+    let details = team.item.details();
+    let record = encode_item(&team);
+    for (old, new) in [
+        (details.title.as_str(), ""),
+        (details.slug.as_str(), "Not a slug"),
+        (details.status.as_str(), "unknown"),
+        (details.author.as_str(), ""),
+    ] {
+        let changed = with_text(&record, old, new);
+        assert!(is_damaged(&decode_item(&changed, &zone())), "{old} → {new}");
+    }
+}
+
+#[test]
+fn an_optional_value_whose_flag_is_neither_0_nor_1_is_damaged() {
+    let excerpted = sample_indexed_items()
+        .into_iter()
+        .find(|item| item.item.details().excerpt.is_some())
+        .unwrap();
+    let excerpt = excerpted.item.details().excerpt.as_ref().unwrap().as_str();
+    let mut record = encode_item(&excerpted);
+    let mut prefixed = u32::try_from(excerpt.len()).unwrap().to_le_bytes().to_vec();
+    prefixed.extend_from_slice(excerpt.as_bytes());
+    let at = record
+        .windows(prefixed.len())
+        .position(|window| window == prefixed.as_slice())
+        .unwrap();
+    // The byte before the excerpt says it is present.
+    assert_eq!(record[at - 1], 1);
+    record[at - 1] = 2;
+    assert!(is_damaged(&decode_item(&record, &zone())));
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failure fails the test"
+)]
+fn declaring_build() -> IndexBuild {
+    let declared = |slug: &str, hierarchical: bool, kinds: &[ContentKind]| {
+        Taxonomy::new(
+            TaxonomySlug::new(slug).unwrap(),
+            TermName::new(format!("All {slug}")).unwrap(),
+            hierarchical,
+            kinds.iter().copied().collect::<BTreeSet<_>>(),
+        )
+        .unwrap()
+    };
+    IndexBuild {
+        taxonomies: Taxonomies::new(
+            vec![
+                declared("series", true, &[ContentKind::Post]),
+                declared("audience", false, &[ContentKind::Post, ContentKind::Page]),
+                declared("sections", false, &[ContentKind::Page]),
+            ],
+            Some(TermPath::new("news/general").unwrap()),
+        )
+        .unwrap(),
+        ..build()
+    }
+}
+
+#[test]
+fn a_build_record_with_taxonomies_round_trips() {
+    let record = encode_build(&declaring_build());
+    assert_eq!(decode_build(&record), Ok(declaring_build()));
+    for end in 0..record.len() {
+        assert!(
+            matches!(
+                decode_build(record.get(..end).unwrap()),
+                Err(IndexError::Damaged { .. })
+            ),
+            "cut at {end}"
+        );
+    }
+}
+
+#[test]
+fn a_build_record_with_invalid_taxonomies_is_damaged() {
+    let record = encode_build(&declaring_build());
+    let damaged = |record: &[u8]| matches!(decode_build(record), Err(IndexError::Damaged { .. }));
+    // The last taxonomy is `series`: its name, then its hierarchical flag and its kinds.
+    let last = record.len() - 1;
+    let flag = last - 1;
+    for (at, byte) in [(last, 0), (last, 4), (flag, 2)] {
+        let mut changed = record.clone();
+        *changed.get_mut(at).unwrap() = byte;
+        assert!(damaged(&changed), "byte {at} = {byte}");
+    }
+    for (old, new) in [
+        ("series", "Series"),
+        ("All series", " All"),
+        ("news/general", "News"),
+        ("audience", "parent"),
+    ] {
+        assert!(damaged(&with_text(&record, old, new)), "{old} → {new}");
+    }
+}
+
+#[expect(clippy::unwrap_used, reason = "test helper: a failure fails the test")]
+fn indexed_terms() -> Vec<IndexedTerm> {
+    let id = term_id("categories", "guides/rust");
+    vec![
+        IndexedTerm {
+            term: Term::defined(
+                id.clone(),
+                TermName::new("Rust").unwrap(),
+                Some(TermDescription::new("All about\nRust.").unwrap()),
+            ),
+            posts: 3,
+            pages: u64::MAX,
+        },
+        IndexedTerm {
+            term: Term::defined(id.clone(), TermName::new("Rust").unwrap(), None),
+            posts: 0,
+            pages: 0,
+        },
+        IndexedTerm {
+            term: Term::undefined(term_id("tags", "release")),
+            posts: 1,
+            pages: 0,
+        },
+    ]
+}
+
+#[test]
+fn a_term_record_round_trips_and_is_damaged_when_cut() {
+    for term in indexed_terms() {
+        let record = encode_term(&term);
+        assert_eq!(decode_term(&record), Ok(term.clone()));
+        for end in 0..record.len() {
+            assert!(
+                matches!(
+                    decode_term(record.get(..end).unwrap()),
+                    Err(IndexError::Damaged { .. })
+                ),
+                "cut at {end}"
+            );
+        }
+        let mut longer = record.clone();
+        longer.push(0);
+        assert!(matches!(
+            decode_term(&longer),
+            Err(IndexError::Damaged { .. })
+        ));
+    }
+}
+
+#[test]
+fn a_term_record_the_domain_refuses_is_damaged() {
+    let damaged = |record: &[u8]| matches!(decode_term(record), Err(IndexError::Damaged { .. }));
+    let [described, defined, undefined] = indexed_terms().try_into().unwrap();
+    let record = encode_term(&described);
+    let mut version = record.clone();
+    *version.get_mut(0).unwrap() = 2;
+    assert!(damaged(&version));
+    for (old, new) in [
+        ("categories", "Categories"),
+        ("guides/rust", "guides//rust"),
+        ("Rust", " Rust"),
+        ("All about\nRust.", "\u{7}"),
+    ] {
+        assert!(damaged(&with_text(&record, old, new)), "{old} → {new}");
+    }
+    // The defined flag is the byte before the two counts.
+    let flag = record.len() - 17;
+    let mut flag_two = record.clone();
+    *flag_two.get_mut(flag).unwrap() = 2;
+    assert!(damaged(&flag_two));
+    let mut not_defined = encode_term(&defined);
+    let flag = not_defined.len() - 17;
+    *not_defined.get_mut(flag).unwrap() = 0;
+    assert!(
+        damaged(&not_defined),
+        "an undefined term named other than its slug"
+    );
+    let mut described_undefined = record;
+    *described_undefined
+        .get_mut(flag + record_shift(&described, &defined))
+        .unwrap() = 0;
+    assert!(
+        damaged(&described_undefined),
+        "an undefined term with a description"
+    );
+    let renamed = with_text(&encode_term(&undefined), "release", "releases");
+    assert!(
+        damaged(&renamed),
+        "an undefined term whose name is not its last slug"
+    );
+}
+
+/// How much longer `a`'s record is than `b`'s.
+fn record_shift(a: &IndexedTerm, b: &IndexedTerm) -> usize {
+    encode_term(a).len() - encode_term(b).len()
+}
+
+proptest! {
+    #[test]
+    fn any_bytes_decode_to_a_term_or_damage(bytes in proptest::collection::vec(any::<u8>(), 0..120)) {
+        let decoded = decode_term(&bytes);
+        prop_assert!(matches!(decoded, Ok(_) | Err(IndexError::Damaged { .. })), "{decoded:?}");
+    }
 }

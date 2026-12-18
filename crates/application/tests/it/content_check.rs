@@ -11,7 +11,8 @@ use application::content::{
 };
 use domain::configuration::TimeZoneName;
 use domain::content::{
-    ContentItem, ContentPath, ContentStatus, ContentTitle, Dates, Details, Page, Post, Slug,
+    Assignments, ContentItem, ContentPath, ContentStatus, ContentTitle, Dates, Details, Page, Post,
+    Slug,
 };
 use domain::policy::{IdentityName, PolicySet};
 use support::{abs, policy_set};
@@ -35,6 +36,7 @@ fn details(slug: &str, author: &str) -> Details {
         dates: Dates::default(),
         excerpt: None,
         featured_image: None,
+        terms: Assignments::default(),
     }
 }
 
@@ -94,6 +96,7 @@ fn check(
         &FakeMetrics::default(),
         repository(),
         &TimeZoneName::parse("UTC").unwrap(),
+        &testkit::content::sample_taxonomies(),
         policy,
     )
 }
@@ -344,16 +347,20 @@ fn files_that_cannot_be_read_are_named_with_why() {
         ),
         ("e", ReadError::ByteOrderMark, "unreadable"),
     ];
+    // A term file is read the same way.
+    let terms = content("taxonomies/tags.toml");
     let files = errors
         .iter()
         .fold(FakeContentFiles::default(), |files, (name, _, _)| {
             files.with_file(&content(&format!("posts/{name}.md")), "x")
-        });
+        })
+        .with_file(&terms, "x");
     let failing = Failing {
         files,
         reads: errors
             .iter()
             .map(|(name, error, _)| (content(&format!("posts/{name}.md")), error.clone()))
+            .chain([(terms, ReadError::NotFound)])
             .collect(),
         root: None,
     };
@@ -363,13 +370,19 @@ fn files_that_cannot_be_read_are_named_with_why() {
         &FakeMetrics::default(),
         repository(),
         &TimeZoneName::parse("UTC").unwrap(),
+        &testkit::content::sample_taxonomies(),
         None,
     );
     let codes: Vec<&str> = problems(&checked)
         .into_iter()
         .map(|(_, code, _)| code)
         .collect();
-    assert_eq!(codes, errors.map(|(_, _, code)| code));
+    let expected: Vec<&str> = errors
+        .iter()
+        .map(|(_, _, code)| *code)
+        .chain(["not-found"])
+        .collect();
+    assert_eq!(codes, expected);
     let root = Failing {
         files: FakeContentFiles::default(),
         reads: Vec::new(),
@@ -383,6 +396,7 @@ fn files_that_cannot_be_read_are_named_with_why() {
         &FakeMetrics::default(),
         repository(),
         &TimeZoneName::parse("UTC").unwrap(),
+        &testkit::content::sample_taxonomies(),
         None,
     );
     assert_eq!(problems(&checked), [(String::new(), "unreadable", None)]);
@@ -474,4 +488,224 @@ fn every_kind_of_conflict_is_reported_with_its_fix() {
     assert!(deep.message.contains("12 levels deep"), "{}", deep.message);
     let cycle = find("page-cycle", "l00.md");
     assert!(cycle.message.ends_with("l09 → …"), "{}", cycle.message);
+}
+
+/// `item` listing, for each taxonomy, the references given.
+#[expect(clippy::unwrap_used, reason = "test helper: a failure fails the test")]
+fn listing(item: ContentItem, lists: &[(&str, &[&str])]) -> ContentItem {
+    let terms = lists
+        .iter()
+        .fold(Assignments::default(), |terms, (taxonomy, references)| {
+            let references = references
+                .iter()
+                .map(|text| domain::content::TermPath::new(text).unwrap())
+                .collect();
+            terms
+                .with(
+                    domain::content::TaxonomySlug::new(*taxonomy).unwrap(),
+                    references,
+                )
+                .unwrap()
+        });
+    item.with_terms(terms)
+}
+
+/// The categories `guides`, `guides/rust`, `news`, `news/rust`, and `lost/child`, whose parent
+/// is missing, then `guides` again; and the tags `release` and `a/b`.
+fn term_files(front_matter: &FakeFrontMatter, files: FakeContentFiles) -> FakeContentFiles {
+    use crate::term_files::{named, terms, with_term_files};
+    let categories = terms(vec![
+        named(2, "guides", "Guides"),
+        named(5, "guides/rust", "Rust"),
+        named(8, "news", "News"),
+        named(11, "news/rust", "Rust news"),
+        named(14, "lost/child", "Orphan"),
+        named(17, "guides", "Guides again"),
+    ]);
+    let tags = terms(vec![named(2, "release", "Release"), named(5, "a/b", "A")]);
+    with_term_files(
+        files,
+        front_matter,
+        vec![("categories.toml", categories), ("tags.toml", tags)],
+    )
+}
+
+/// A problem as (file under `content/`, code, line, setting, help).
+type Reported = (String, &'static str, Option<u32>, Option<String>, String);
+
+/// Each problem.
+fn term_problems(checked: &CheckedContent) -> Vec<Reported> {
+    let root = content("");
+    checked
+        .invalid
+        .iter()
+        .flat_map(|invalid| &invalid.files)
+        .flat_map(|(_, problems)| problems.iter())
+        .map(|p: &Problem| {
+            let file = p.file.strip_prefix(&root).unwrap_or(&p.file);
+            (
+                file.to_string_lossy().replace('\\', "/"),
+                p.code.as_str(),
+                p.position.map(|p| p.line),
+                p.setting.clone(),
+                p.help.clone().unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn every_term_conflict_is_reported_at_its_place() {
+    let front_matter = FakeFrontMatter::default();
+    let items = [
+        listing(
+            post("a", "a", "ana"),
+            &[("categories", &["gudes", "rust", "zzz-nothing-alike"])],
+        ),
+        listing(
+            post("b", "b", "ana"),
+            &[
+                ("categories", &["guides/rust", "guides"]),
+                ("tags", &["release", "new"]),
+            ],
+        ),
+        listing(
+            post("c", "c", "ana"),
+            &[("categories", &["guides/rust"]), ("series", &["intro"])],
+        ),
+    ];
+    let files = term_files(&front_matter, site(&front_matter, &items, |files| files));
+    let checked = check(&files, &front_matter, None);
+    let found = term_problems(&checked);
+    let summary: Vec<(&str, &str, Option<u32>, Option<&str>)> = found
+        .iter()
+        .map(|(file, code, line, setting, _)| (file.as_str(), *code, *line, setting.as_deref()))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            // The fake writes each field on its own line, after the opening delimiter.
+            ("posts/a.md", "unknown-term", Some(4), Some("categories")),
+            ("posts/a.md", "ambiguous-term", Some(4), Some("categories")),
+            ("posts/a.md", "unknown-term", Some(4), Some("categories")),
+            ("posts/c.md", "unknown-term", Some(5), Some("series")),
+            (
+                "taxonomies/categories.toml",
+                "missing-parent",
+                Some(15),
+                Some("path")
+            ),
+            (
+                "taxonomies/categories.toml",
+                "duplicate-term",
+                Some(18),
+                Some("path")
+            ),
+            ("taxonomies/tags.toml", "wrong-kind", Some(6), Some("path")),
+        ]
+    );
+    let help = |at: usize| found[at].4.as_str();
+    assert_eq!(help(0), "did you mean `guides`?");
+    assert_eq!(help(1), "write the term's whole path");
+    assert_eq!(help(2), "define it in `content/taxonomies/categories.toml`");
+    assert!(found[1].4.contains("whole path"));
+    assert_eq!(help(3), "define it in `content/taxonomies/series.toml`");
+    assert!(help(4).contains("define `lost` too"));
+    assert!(help(5).contains("remove one of them"));
+    assert!(help(6).contains("use one slug, such as `b`"));
+    // The term set holds every term without a conflict, and each item's terms.
+    let id = |taxonomy: &str, path: &str| {
+        domain::content::TermId::new(
+            domain::content::TaxonomySlug::new(taxonomy).unwrap(),
+            domain::content::TermPath::new(path).unwrap(),
+        )
+    };
+    let b = domain::content::ContentId::new(
+        domain::content::ContentKind::Post,
+        ContentPath::new("b").unwrap(),
+    );
+    assert_eq!(
+        checked.terms.item_terms(&b),
+        [
+            id("categories", "guides"),
+            id("categories", "guides/rust"),
+            id("tags", "new"),
+            id("tags", "release")
+        ]
+    );
+    // Conflicted items stay in the set: only their references are left out.
+    assert_eq!(checked.set.posts().count(), 3);
+}
+
+#[test]
+fn two_references_to_one_term_are_a_duplicate() {
+    let front_matter = FakeFrontMatter::default();
+    let items = [listing(
+        post("a", "a", "ana"),
+        &[
+            ("categories", &["guides/rust", "guides"]),
+            ("tags", &["release"]),
+        ],
+    )];
+    let only_rust = |front_matter: &FakeFrontMatter, files| {
+        use crate::term_files::{named, terms, with_term_files};
+        let categories = terms(vec![named(2, "guides", "G"), named(5, "guides/rust", "R")]);
+        with_term_files(files, front_matter, vec![("categories.toml", categories)])
+    };
+    let files = only_rust(&front_matter, site(&front_matter, &items, |files| files));
+    assert_eq!(check(&files, &front_matter, None).invalid, None);
+    let twice = [listing(
+        post("a", "a", "ana"),
+        &[("categories", &["guides/rust", "rust"])],
+    )];
+    let files = only_rust(&front_matter, site(&front_matter, &twice, |files| files));
+    let found = term_problems(&check(&files, &front_matter, None));
+    assert_eq!(found.len(), 1);
+    assert_eq!((found[0].1, found[0].2), ("duplicate-term", Some(4)));
+    assert_eq!(found[0].4, "remove one of them");
+}
+
+#[test]
+fn references_of_a_taxonomy_whose_file_is_invalid_are_not_reported() {
+    let front_matter = FakeFrontMatter::default();
+    let items = [listing(
+        post("a", "a", "ana"),
+        &[("categories", &["guides"])],
+    )];
+    let broken = crate::term_files::terms(vec![crate::term_files::named(2, "Guides", "G")]);
+    let files = crate::term_files::with_term_files(
+        site(&front_matter, &items, |files| files),
+        &front_matter,
+        vec![("categories.toml", broken)],
+    );
+    let found = term_problems(&check(&files, &front_matter, None));
+    let codes: Vec<(&str, &str)> = found.iter().map(|p| (p.0.as_str(), p.1)).collect();
+    assert_eq!(codes, [("taxonomies/categories.toml", "invalid-value")]);
+}
+
+#[test]
+fn an_undefined_default_category_is_reported_in_the_site_configuration() {
+    let front_matter = FakeFrontMatter::default();
+    let files = site(&front_matter, &[post("a", "a", "ana")], |files| files);
+    let taxonomies = domain::content::Taxonomies::new(
+        Vec::new(),
+        Some(domain::content::TermPath::new("news").unwrap()),
+    )
+    .unwrap();
+    let checked = check_content(
+        &files,
+        &front_matter,
+        &FakeMetrics::default(),
+        repository(),
+        &TimeZoneName::parse("UTC").unwrap(),
+        &taxonomies,
+        None,
+    );
+    let invalid = checked.invalid.unwrap();
+    let problem = invalid.files[0].1.iter().next().unwrap();
+    assert_eq!(problem.file, repository().join("site.toml"));
+    assert_eq!(problem.code.as_str(), "unknown-term");
+    assert_eq!(problem.setting.as_deref(), Some("site.default_category"));
+    assert_eq!(problem.position, None);
+    assert!(problem.message.contains("`news`"), "{}", problem.message);
 }

@@ -13,5 +13,7 @@ mod repository_properties;
 mod secrets;
 mod sensitive;
 mod signing_key;
+mod taxonomy;
+mod term_set;
 mod verdict;
 mod visibility;

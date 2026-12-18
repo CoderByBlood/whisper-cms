@@ -79,6 +79,18 @@
   visitors see it at a moment, and when that next changes. It is documented in `docs/usage.md`.
 - The content index has schema version 2, so an index built by an earlier release is reported
   stale: run `whisper rebuild-index`.
+- Taxonomies: posts are filed under hierarchical `categories` and flat `tags`, and a site may
+  declare its own taxonomies in `site.toml`, under `[taxonomies.<slug>]`, for posts, pages, or
+  both, with an optional `site.default_category`. Terms are defined in
+  `content/taxonomies/<taxonomy>.toml` and listed in front matter by path or by an unambiguous last
+  slug. `whisper validate` checks every term field, term file, and reference, with new problem
+  codes (`unknown-term`, `ambiguous-term`, `missing-parent`, `duplicate-term`, `wrong-kind`,
+  `reserved-name`).
+- The content index (schema 3) holds every term and assignment, and answers each term's visible
+  posts and pages, and filters of up to 8 terms, at any moment; `whisper rebuild-index` reports the
+  terms indexed.
+- `whisper taxonomy list [--at MOMENT]` lists every taxonomy and its terms, with how many items
+  hold each and how many visitors see.
 
 ## v0.0.1
 

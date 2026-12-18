@@ -4,16 +4,18 @@
 use std::sync::Arc;
 
 use application::index::{
-    ContentIndex, IndexBuild, IndexError, IndexedItem, decode_build, decode_item,
+    ContentIndex, IndexBuild, IndexError, IndexedItem, IndexedTerm, decode_build, decode_item,
+    decode_term,
 };
-use domain::content::{ContentId, ContentKind, ContentPath, Slug, Sticky};
+use domain::content::{ContentId, ContentKind, ContentPath, Slug, Sticky, TaxonomySlug, TermId};
 use jiff::Timestamp;
 use redb::{Database, ReadOnlyTable, ReadTransaction, ReadableTable, TableDefinition, TableError};
 
 use crate::tables::{
-    BUILD, BUILD_KEY, ITEMS, PAGE_SLUGS, PLAIN_POSTS, POST_SLUGS, POSTS_BY_DATE, SCHEDULE,
-    STICKY_POSTS, children_end, children_start, damaged, item_key, page_slug_key, schedule_after,
-    scheduled_instant, visible_at,
+    ARCHIVE, BUILD, BUILD_KEY, ITEMS, PAGE_SLUGS, PLAIN_POSTS, POST_SLUGS, POSTS_BY_DATE, SCHEDULE,
+    STICKY_POSTS, TERM_NUMBERS, TERMS, archive_path_start, archive_range, archived, children_end,
+    children_start, damaged, item_key, page_slug_key, schedule_after, scheduled_instant,
+    taxonomy_range, term_key, visible_at,
 };
 
 /// A table of posts by the instant they become visible, newest first.
@@ -124,6 +126,64 @@ impl RedbReader {
                                         ContentId::new(ContentKind::Post, path),
                                     )
                                 })
+                            })
+                        })
+                        .collect()
+                })
+        })
+    }
+
+    /// The number of the term `id`, if the index has it.
+    fn term_number(&self, id: &TermId) -> Result<Option<u32>, IndexError> {
+        self.table(TERM_NUMBERS).and_then(|numbers| {
+            numbers
+                .get(term_key(id).as_str())
+                .map(|number| number.map(|number| number.value()))
+                .map_err(damaged)
+        })
+    }
+
+    /// The items of `kind` in the archive of the term numbered `number` visible at `moment` that
+    /// also hold every term numbered in `others`, in archive order, from position `offset`, at
+    /// most `limit`.
+    fn archive(
+        &self,
+        number: u32,
+        kind: ContentKind,
+        moment: Timestamp,
+        others: &[u32],
+        (offset, limit): (u64, u64),
+    ) -> Result<Vec<ContentId>, IndexError> {
+        let skip = usize::try_from(offset).unwrap_or(usize::MAX);
+        let take = usize::try_from(limit).unwrap_or(usize::MAX);
+        let (start, end) = archive_range(number, kind, moment);
+        self.table(ARCHIVE).and_then(|archive| {
+            archive
+                .range(start.as_slice()..end.as_slice())
+                .map_err(damaged)
+                .and_then(|entries| {
+                    entries
+                        .filter(|entry| {
+                            entry.as_ref().map_or(true, |(_, value)| {
+                                let (visible, numbers) = archived(value.value(), moment);
+                                visible
+                                    && (others.is_empty() || {
+                                        let held: Vec<u32> = numbers.collect();
+                                        others
+                                            .iter()
+                                            .all(|number| held.binary_search(number).is_ok())
+                                    })
+                            })
+                        })
+                        .skip(skip)
+                        .take(take)
+                        .map(|entry| {
+                            entry.map_err(damaged).and_then(|(key, _)| {
+                                let path = key.value().get(archive_path_start(kind)..);
+                                std::str::from_utf8(path.unwrap_or_default())
+                                    .map_err(damaged)
+                                    .and_then(|path| ContentPath::new(path).map_err(damaged))
+                                    .map(|path| ContentId::new(kind, path))
                             })
                         })
                         .collect()
@@ -243,6 +303,81 @@ impl ContentIndex for RedbReader {
                     .map(|(_, id)| id)
                     .collect()
             })
+    }
+
+    fn terms(&self, taxonomy: &TaxonomySlug) -> Result<Vec<IndexedTerm>, IndexError> {
+        let (start, end) = taxonomy_range(taxonomy);
+        self.table(TERMS).and_then(|terms| {
+            terms
+                .range(start.as_str()..end.as_str())
+                .map_err(damaged)
+                .and_then(|entries| {
+                    entries
+                        .map(|entry| {
+                            entry
+                                .map_err(damaged)
+                                .and_then(|(_, record)| decode_term(record.value()))
+                        })
+                        .collect()
+                })
+        })
+    }
+
+    fn term(&self, id: &TermId) -> Result<Option<IndexedTerm>, IndexError> {
+        self.table(TERMS).and_then(|terms| {
+            terms
+                .get(term_key(id).as_str())
+                .map_err(damaged)
+                .and_then(|record| record.map(|record| decode_term(record.value())).transpose())
+        })
+    }
+
+    fn term_items(
+        &self,
+        moment: Timestamp,
+        term: &TermId,
+        kind: ContentKind,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        self.term_number(term).and_then(|number| {
+            number.map_or(Ok(Vec::new()), |number| {
+                self.archive(number, kind, moment, &[], (offset, limit))
+            })
+        })
+    }
+
+    fn filtered_posts(
+        &self,
+        moment: Timestamp,
+        terms: &[TermId],
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        // Each term's number and posts; none when one is unknown, and none for no term.
+        let found: Result<Option<Vec<(u64, u32)>>, IndexError> = terms
+            .iter()
+            .map(|term| {
+                self.term(term).and_then(|record| {
+                    self.term_number(term).map(|number| {
+                        record
+                            .zip(number)
+                            .map(|(record, number)| (record.posts, number))
+                    })
+                })
+            })
+            .collect();
+        found.and_then(|found| {
+            let mut found = found.unwrap_or_default();
+            // The archive of the term with the fewest posts is the shortest to scan.
+            found.sort_unstable();
+            let numbers: Vec<u32> = found.iter().map(|(_, number)| *number).collect();
+            numbers
+                .split_first()
+                .map_or(Ok(Vec::new()), |(first, others)| {
+                    self.archive(*first, ContentKind::Post, moment, others, (offset, limit))
+                })
+        })
     }
 
     fn next_change(&self, after: Timestamp) -> Result<Option<Timestamp>, IndexError> {
