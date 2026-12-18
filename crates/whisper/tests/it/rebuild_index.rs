@@ -160,7 +160,7 @@ fn invalid_content_is_reported_as_validate_reports_it_and_refused_with_78() {
     let report = json(&output);
     assert_eq!(report["reason"], "invalid");
     assert_eq!(report["valid"], false);
-    assert_eq!(report["files"][0]["path"], "content/posts/broken.md");
+    assert_eq!(report["files"][0]["path"], broken.display().to_string());
 }
 
 #[test]

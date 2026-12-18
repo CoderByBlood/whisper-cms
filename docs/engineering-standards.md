@@ -87,9 +87,9 @@ stay out of extensions' reach (feature 06, FR-016).
   caches per process whether a call site is wanted, and tests running at the same time without a
   subscriber would race with the capture. Run one module's tests with `cargo test -p <crate> --test it <module>::`.
 - Build settings for speed: the `dev` profile, which tests use, keeps only line tables for debug
-  information (file and line in panics, no full debug info to link); Windows links with
-  `rust-lld` (`.cargo/config.toml`); and the Windows CI job builds on a Dev Drive mounted at
-  `target/`, falling back to the normal disk when the runner cannot make one.
+  information (file and line in panics, no full debug info to link), and Windows links with
+  `rust-lld` (`.cargo/config.toml`). A Dev Drive for the Windows CI job was tried and made every
+  step slower: a disk image on the runner is slower than the runner's own disk.
 
 ## Lints (AD-036)
 
