@@ -76,6 +76,9 @@ pub enum Command {
     /// Works with the site's content types and their custom fields.
     #[command(subcommand)]
     Type(TypeCommand),
+    /// Works with the addresses of the site's content.
+    #[command(subcommand)]
+    Address(AddressCommand),
     /// Exercises diagnostics, metrics, and error reporting; for testing.
     #[command(hide = true)]
     SelfTest(SelfTestArgs),
@@ -99,6 +102,7 @@ impl Command {
             Self::Content(ContentCommand::List(_)) => "content-list",
             Self::Taxonomy(TaxonomyCommand::List(_)) => "taxonomy-list",
             Self::Type(TypeCommand::List(_)) => "type-list",
+            Self::Address(AddressCommand::Resolve(_)) => "address-resolve",
             Self::SelfTest(_) => "self-test",
         }
     }
@@ -140,6 +144,36 @@ pub enum TypeCommand {
     /// Lists posts, pages, and every type `site.toml` declares, each with its custom fields and
     /// how many items of it the content index holds.
     List(TypeListArgs),
+}
+
+/// The `address` commands (specs/014-permalinks-url-resolution/contracts/whisper-cli.md).
+#[derive(Subcommand)]
+pub enum AddressCommand {
+    /// Tells what an address names for visitors at a moment: found, a redirect to its canonical
+    /// address, or not found.
+    Resolve(AddressResolveArgs),
+}
+
+/// Options of `address resolve`.
+#[derive(Args)]
+pub struct AddressResolveArgs {
+    /// Which site's index to resolve the address in.
+    #[command(flatten)]
+    pub instance: InstanceArgs,
+
+    /// The address: a path such as `/2026/12/17/hello-world/`, or a full address under the
+    /// site's base address. A query and fragment are ignored.
+    #[arg(value_name = "ADDRESS")]
+    pub address: String,
+
+    /// The moment to resolve the address at, in a form front matter accepts for dates: a day, a
+    /// local date-time in the site's time zone, or a date-time with an offset [default: now].
+    #[arg(long, value_name = "MOMENT")]
+    pub at: Option<String>,
+
+    /// How to write the answer.
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    pub format: ReportFormat,
 }
 
 /// Options of `type list`.

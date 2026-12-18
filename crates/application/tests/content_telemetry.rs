@@ -50,6 +50,7 @@ fn checking_opens_one_span_and_counts_items_by_kind_and_outcome() {
                 zone: &TimeZoneName::parse("UTC").unwrap(),
                 taxonomies: &testkit::content::sample_taxonomies(),
                 types: &domain::content::ContentTypes::default(),
+                permalinks: &domain::address::Permalinks::default(),
             },
             Some(&policy),
         )
@@ -109,6 +110,7 @@ fn a_valid_site_records_a_valid_outcome_and_an_empty_one_no_counts() {
                 zone: &TimeZoneName::parse("UTC").unwrap(),
                 taxonomies: &testkit::content::sample_taxonomies(),
                 types: &domain::content::ContentTypes::default(),
+                permalinks: &domain::address::Permalinks::default(),
             },
             None,
         )

@@ -120,6 +120,7 @@ fn rebuilt_with(
                 zone: &zone,
                 taxonomies: &testkit::content::sample_taxonomies(),
                 types,
+                permalinks: &domain::address::Permalinks::default(),
             },
             None,
         )
@@ -235,6 +236,7 @@ fn a_listing_runs_in_its_span_with_counts_and_no_content() {
         taxonomies: domain::content::Taxonomies::default(),
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
+        permalinks: domain::address::Permalinks::default(),
     };
     let store = FakeIndexStore::default().with_index(build, &sample_indexed_items());
     let moment = jiff::Timestamp::from_second(1_797_000_000).unwrap();
@@ -290,6 +292,7 @@ fn a_term_listing_runs_in_its_span_with_counts_and_no_names() {
         taxonomies: taxonomies.clone(),
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
+        permalinks: domain::address::Permalinks::default(),
     };
     let store = FakeIndexStore::default().with_terms_index(
         build,
@@ -305,6 +308,7 @@ fn a_term_listing_runs_in_its_span_with_counts_and_no_names() {
                 zone: &zone,
                 taxonomies: &taxonomies,
                 types: &domain::content::ContentTypes::default(),
+                permalinks: &domain::address::Permalinks::default(),
             },
             moment,
         )
@@ -334,6 +338,7 @@ fn a_term_listing_runs_in_its_span_with_counts_and_no_names() {
                 zone: &zone,
                 taxonomies: &domain::content::Taxonomies::default(),
                 types: &domain::content::ContentTypes::default(),
+                permalinks: &domain::address::Permalinks::default(),
             },
             moment,
         )
@@ -357,6 +362,7 @@ fn rules(zone: &TimeZoneName) -> application::content::SiteRules<'_> {
         zone,
         taxonomies: &TAXONOMIES,
         types: &TYPES,
+        permalinks: testkit::content::default_permalinks(),
     }
 }
 
@@ -374,6 +380,7 @@ fn a_type_listing_runs_in_its_span_with_its_outcome_and_no_names() {
         taxonomies: domain::content::Taxonomies::default(),
         types: types.clone(),
         custom: std::collections::BTreeMap::new(),
+        permalinks: domain::address::Permalinks::default(),
     };
     let store = FakeIndexStore::default().with_index(build, &[]);
     let list = |types: &domain::content::ContentTypes| {
@@ -385,6 +392,7 @@ fn a_type_listing_runs_in_its_span_with_its_outcome_and_no_names() {
                     zone: &zone,
                     taxonomies: &domain::content::Taxonomies::default(),
                     types,
+                    permalinks: &domain::address::Permalinks::default(),
                 },
             )
         })
@@ -473,7 +481,10 @@ fn a_build_records_how_many_custom_items_and_queryable_fields_it_holds() {
         field("queryable_fields"),
         Some(queryable.to_string().as_str())
     );
-    // A refused rebuild records neither.
+    // Every item here has a date and so an address, and posts and each dated type a listing.
+    let addresses: u64 = field("addresses").unwrap().parse().unwrap();
+    assert!(addresses > u64::try_from(custom).unwrap(), "{addresses}");
+    // A refused rebuild records none of them.
     let (clone, front_matter) = site(false);
     let (built, captured) = rebuilt(&clone, &front_matter, &FakeIndexStore::default());
     assert!(!built);
@@ -484,5 +495,84 @@ fn a_build_records_how_many_custom_items_and_queryable_fields_it_holds() {
         .unwrap();
     assert_eq!(span.fields.get("custom_items"), None);
     assert_eq!(span.fields.get("queryable_fields"), None);
+    assert_eq!(span.fields.get("addresses"), None);
     assert!(discreet(&captured));
+}
+
+#[test]
+fn a_resolution_records_its_outcome_and_target_and_never_the_address() {
+    let commit = domain::repository::CommitId::from_bytes([0xab; 20]);
+    let zone = TimeZoneName::parse(SAMPLE_ZONE).unwrap();
+    let build = application::index::IndexBuild {
+        schema_version: application::index::INDEX_SCHEMA_VERSION,
+        commit: commit.clone(),
+        zone: zone.clone(),
+        posts: 0,
+        pages: 0,
+        taxonomies: domain::content::Taxonomies::default(),
+        types: domain::content::ContentTypes::default(),
+        custom: std::collections::BTreeMap::new(),
+        permalinks: domain::address::Permalinks::default(),
+    };
+    let items = testkit::resolution::addressed_items(&build, &sample_indexed_items());
+    let store = FakeIndexStore::default().with_index(build, &items);
+    let base = domain::configuration::BaseAddress::parse("https://example.com/").unwrap();
+    // 2027-01-15, after the hello post's date.
+    let moment = jiff::Timestamp::from_second(1_800_000_000).unwrap();
+    let resolved = |store: &FakeIndexStore, request: &str| {
+        let (report, captured) = testkit::telemetry::capture(|_| {
+            application::visibility::resolve_address(
+                store,
+                &commit,
+                rules(&zone),
+                &base,
+                request,
+                moment,
+            )
+        });
+        assert!(report.is_ok(), "{request}: {report:?}");
+        let span = captured
+            .spans
+            .iter()
+            .find(|span| span.name == "whisper.address.resolve")
+            .unwrap()
+            .clone();
+        let texts = format!("{:?}{:?}", captured.spans, captured.events);
+        // No part of the address reaches the telemetry.
+        for part in ["hello", "Hello", "about", "2026", "example"] {
+            assert!(!texts.contains(part), "`{part}` was recorded");
+        }
+        (
+            span.fields.get("outcome").cloned(),
+            span.fields.get("target").cloned(),
+        )
+    };
+    let hello = items
+        .iter()
+        .find_map(|item| {
+            item.address
+                .as_ref()
+                .filter(|address| address.to_string().contains("hello"))
+        })
+        .unwrap()
+        .to_string();
+    let named =
+        |outcome: &str, target: Option<&str>| (Some(outcome.to_owned()), target.map(str::to_owned));
+    assert_eq!(resolved(&store, &hello), named("found", Some("item")));
+    assert_eq!(
+        resolved(&store, &hello.to_uppercase()),
+        named("redirect", Some("item"))
+    );
+    assert_eq!(resolved(&store, "/"), named("found", Some("listing")));
+    assert_eq!(resolved(&store, "/2026/"), named("found", Some("date")));
+    assert_eq!(
+        resolved(&store, "/author/ana/"),
+        named("found", Some("author"))
+    );
+    assert_eq!(resolved(&store, "/nothing/here/"), named("not_found", None));
+    // A malformed request reads nothing: an empty store, whose every read fails, answers it.
+    assert_eq!(
+        resolved(&FakeIndexStore::default(), "/a//b/"),
+        named("malformed", None)
+    );
 }

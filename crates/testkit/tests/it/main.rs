@@ -10,5 +10,6 @@ mod index_conformance;
 mod metrics_conformance;
 mod policy_conformance;
 mod repository_conformance;
+mod resolution;
 mod secrets_conformance;
 mod signatures_conformance;

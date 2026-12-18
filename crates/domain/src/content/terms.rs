@@ -90,6 +90,8 @@ pub struct TermConflict {
 pub struct TermSet {
     terms: BTreeMap<TermId, Term>,
     items: BTreeMap<ContentId, Vec<TermId>>,
+    /// The category each item's addresses take (specs/014-permalinks-url-resolution).
+    categories: BTreeMap<ContentId, TermPath>,
 }
 
 impl TermSet {
@@ -123,11 +125,15 @@ impl TermSet {
             used: BTreeMap::new(),
             conflicts,
         };
+        let mut categories = BTreeMap::new();
         let item_terms: BTreeMap<ContentId, Vec<TermId>> = items
             .items()
             .map(|item| {
                 let id = item.id();
-                let held = resolver.item(&id, &item.details().terms, default.as_ref());
+                let (held, category) = resolver.item(&id, &item.details().terms, default.as_ref());
+                if let Some(category) = category {
+                    categories.insert(id.clone(), category);
+                }
                 (id, held)
             })
             .filter(|(_, held)| !held.is_empty())
@@ -144,6 +150,7 @@ impl TermSet {
             Self {
                 terms,
                 items: item_terms,
+                categories,
             },
             conflicts,
         )
@@ -162,6 +169,13 @@ impl TermSet {
     #[must_use]
     pub fn item_terms(&self, id: &ContentId) -> &[TermId] {
         self.items.get(id).map_or(&[], Vec::as_slice)
+    }
+
+    /// The full path of the category item `id`'s addresses take: the first category it lists
+    /// that is a term, or the default category for a post that lists none.
+    #[must_use]
+    pub fn category(&self, id: &ContentId) -> Option<&TermPath> {
+        self.categories.get(id)
     }
 
     /// How many items of each kind hold each term or a term below it, each item counted once for a
@@ -283,14 +297,15 @@ struct Resolver<'a> {
 
 impl Resolver<'_> {
     /// The terms of item `id`, which lists `assigned`, sorted, with `default` for a post without
-    /// categories.
+    /// categories; and the first category it holds, or that default.
     fn item(
         &mut self,
         id: &ContentId,
         assigned: &Assignments,
         default: Option<&TermId>,
-    ) -> Vec<TermId> {
+    ) -> (Vec<TermId>, Option<TermPath>) {
         let mut held: BTreeSet<TermId> = BTreeSet::new();
+        let mut first: Option<TermPath> = None;
         let classifying = assigned.iter().filter_map(|(slug, references)| {
             self.taxonomies
                 .get(slug)
@@ -313,6 +328,9 @@ impl Resolver<'_> {
                         },
                     }),
                     Ok(term) => {
+                        if first.is_none() && term.taxonomy() == &TaxonomySlug::categories() {
+                            first = Some(term.path().clone());
+                        }
                         held.insert(term);
                     }
                     Err(reason) => self.conflicts.push(TermConflict {
@@ -324,9 +342,10 @@ impl Resolver<'_> {
         }
         let uncategorized = assigned.get(&TaxonomySlug::categories()).is_empty();
         if id.kind() == ContentKind::Post && uncategorized {
+            first = default.map(|term| term.path().clone());
             held.extend(default.cloned());
         }
-        held.into_iter().collect()
+        (held.into_iter().collect(), first)
     }
 
     /// The term `reference` names in `taxonomy`: a defined term at its path, or the one whose

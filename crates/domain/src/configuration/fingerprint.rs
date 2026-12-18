@@ -5,6 +5,7 @@ use std::fmt::{self, Write as _};
 use sha2::{Digest, Sha256};
 
 use super::SiteConfiguration;
+use crate::address::Permalinks;
 
 /// Identifies a site configuration's values, whatever their formatting: comments, whitespace, key
 /// order, and equivalent spellings never change it, and any changed value does. Displayed as
@@ -122,6 +123,7 @@ impl SiteConfiguration {
             .chain(declared)
             .chain(types)
             .chain(fields_of)
+            .chain(self.address_lines())
             .collect();
         let lines = fields
             .into_iter()
@@ -140,6 +142,57 @@ impl SiteConfiguration {
             },
         );
         Fingerprint(digest.finalize().into())
+    }
+    /// The lines of the address settings, only those set (specs/014-permalinks-url-resolution
+    /// research R1): a site with WordPress's defaults keeps its fingerprint.
+    fn address_lines(&self) -> Vec<(String, Option<String>)> {
+        let permalinks = self.permalinks();
+        let settings = (*permalinks != Permalinks::default())
+            .then(|| {
+                [
+                    ("posts", permalinks.posts.to_string()),
+                    ("category_base", permalinks.category_base.to_string()),
+                    ("tag_base", permalinks.tag_base.to_string()),
+                    ("author_base", permalinks.author_base.to_string()),
+                    ("page_base", permalinks.page_base.to_string()),
+                    (
+                        "date_base",
+                        permalinks
+                            .date_base
+                            .as_ref()
+                            .map_or_else(String::new, ToString::to_string),
+                    ),
+                    ("per_page", permalinks.per_page.get().to_string()),
+                ]
+                .map(|(name, value)| (format!("permalinks.{name}"), Some(value)))
+            })
+            .into_iter()
+            .flatten();
+        let type_addresses = self.content_types().declared().flat_map(|declared| {
+            let key = |field: &str| format!("types.{}.{field}", declared.kind().folder());
+            [
+                declared
+                    .base()
+                    .map(|base| (key("base"), Some(base.to_string()))),
+                declared
+                    .permalink()
+                    .map(|structure| (key("permalink"), Some(structure.to_string()))),
+            ]
+            .into_iter()
+            .flatten()
+        });
+        let taxonomy_bases = self.taxonomies().declared().filter_map(|taxonomy| {
+            taxonomy.base().map(|base| {
+                (
+                    format!("taxonomies.{}.base", taxonomy.slug()),
+                    Some(base.to_string()),
+                )
+            })
+        });
+        settings
+            .chain(type_addresses)
+            .chain(taxonomy_bases)
+            .collect()
     }
 }
 

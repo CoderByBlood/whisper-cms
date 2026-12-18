@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use super::{ContentKind, FieldDeclaration, FieldName, FieldProblem, Fields, Slug, TermName};
+use crate::address::{Segment, Structure, Token};
 use crate::configuration::InvalidValue;
 
 /// A declared content type's slug: 1–32 ASCII lowercase letters and digits with single hyphens
@@ -94,6 +95,8 @@ pub struct ContentType {
     name: TermName,
     hierarchical: bool,
     fields: Vec<FieldDeclaration>,
+    base: Option<Segment>,
+    permalink: Option<Structure>,
 }
 
 impl ContentType {
@@ -105,7 +108,57 @@ impl ContentType {
             name,
             hierarchical,
             fields: Vec::new(),
+            base: None,
+            permalink: None,
         }
+    }
+
+    /// The same type with its own listing `base` and, for a dated type, its own `permalink`
+    /// structure (specs/014-permalinks-url-resolution research R1).
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::WrongShape`] for a structure on a hierarchical type, and
+    /// [`InvalidValue::BadStructure`] for a structure with `{category}`, which is for posts only.
+    pub fn with_address(
+        self,
+        base: Option<Segment>,
+        permalink: Option<Structure>,
+    ) -> Result<Self, InvalidValue> {
+        match &permalink {
+            Some(_) if self.hierarchical => Err(InvalidValue::WrongShape { shape: "dated" }),
+            Some(structure) if structure.has(Token::Category) => Err(InvalidValue::BadStructure {
+                reason: format!(
+                    "has `{{category}}`, which is only for posts; categories do not classify {}",
+                    self.kind.folder()
+                ),
+            }),
+            _ => Ok(Self {
+                base,
+                permalink,
+                ..self
+            }),
+        }
+    }
+
+    /// Its own listing base, if it sets one.
+    #[must_use]
+    pub const fn base(&self) -> Option<&Segment> {
+        self.base.as_ref()
+    }
+
+    /// The first segment of its addresses: its own base, or its slug.
+    #[must_use]
+    pub fn base_name(&self) -> &str {
+        self.base
+            .as_ref()
+            .map_or_else(|| self.kind.folder(), Segment::as_str)
+    }
+
+    /// Its own structure, if it sets one.
+    #[must_use]
+    pub const fn permalink(&self) -> Option<&Structure> {
+        self.permalink.as_ref()
     }
 
     /// The most fields a type may declare.

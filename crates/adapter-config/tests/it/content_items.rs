@@ -20,6 +20,7 @@ fn read(kind: ContentKind, text: &str) -> ContentFile {
             zone: &TimeZoneName::parse("Europe/Paris").unwrap(),
             taxonomies: &testkit::content::sample_taxonomies(),
             types: &domain::content::ContentTypes::default(),
+            permalinks: &domain::address::Permalinks::default(),
         },
     )
     .unwrap()

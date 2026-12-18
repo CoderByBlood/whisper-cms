@@ -5,6 +5,7 @@
 use application::content::SiteRules;
 use application::index::{INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexedItem};
 use application::visibility::{ContentListing, ListError, ListedItem, list_content};
+use domain::address::Address;
 use domain::configuration::TimeZoneName;
 use domain::content::{
     ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus, ContentTypes,
@@ -31,6 +32,7 @@ fn build(schema_version: u32) -> IndexBuild {
         taxonomies: domain::content::Taxonomies::default(),
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
+        permalinks: domain::address::Permalinks::default(),
     }
 }
 
@@ -49,6 +51,7 @@ fn rules(zone: &TimeZoneName) -> SiteRules<'_> {
         zone,
         taxonomies: &TAXONOMIES,
         types: &TYPES,
+        permalinks: testkit::content::default_permalinks(),
     }
 }
 
@@ -80,7 +83,18 @@ fn shown(items: &[ListedItem]) -> Vec<(&str, bool)> {
 #[test]
 fn every_item_is_listed_with_its_status_and_visibility_at_the_moment() {
     let moment = at("2026-12-17T12:00:00Z");
-    let listing = list(&store_of(&sample_indexed_items()), moment).unwrap();
+    let hello_address = Address::new(["2026", "hello"]).unwrap();
+    let items: Vec<IndexedItem> = sample_indexed_items()
+        .into_iter()
+        .map(|item| {
+            if item.item.id() == id(ContentKind::Post, "2026/hello") {
+                item.with_address(Some(hello_address.clone()))
+            } else {
+                item
+            }
+        })
+        .collect();
+    let listing = list(&store_of(&items), moment).unwrap();
     assert_eq!(listing.commit, CommitId::from_bytes(COMMIT));
     assert_eq!(listing.moment, moment);
     // Every post, newest first as administration lists them.
@@ -123,6 +137,7 @@ fn every_item_is_listed_with_its_status_and_visibility_at_the_moment() {
             date: Some(WrittenDate::parse("2026-12-17T09:30:00.5+05:45").unwrap()),
             sticky: true,
             visible: true,
+            address: Some(hello_address),
         }
     );
     let notes = listing.posts.get(5).unwrap();
@@ -132,8 +147,8 @@ fn every_item_is_listed_with_its_status_and_visibility_at_the_moment() {
     );
     let about = listing.pages.first().unwrap();
     assert_eq!(
-        (about.status, about.date, about.sticky),
-        (ContentStatus::Published, None, false)
+        (about.status, about.date, about.sticky, &about.address),
+        (ContentStatus::Published, None, false, &None)
     );
 }
 
@@ -273,6 +288,7 @@ fn custom_kinds_follow_pages_by_slug_each_in_its_shape_s_order() {
         zone: &zone(),
         taxonomies: &TAXONOMIES,
         types: &types,
+        permalinks: &domain::address::Permalinks::default(),
     };
     let moment = at("2026-12-17T12:00:00Z");
     let commit = CommitId::from_bytes(COMMIT);
@@ -354,6 +370,30 @@ fn custom_kinds_follow_pages_by_slug_each_in_its_shape_s_order() {
 fn an_index_of_other_types_is_refused() {
     let refused = list(&typed_store(), Timestamp::UNIX_EPOCH).unwrap_err();
     assert_eq!(refused, ListError::OtherConfiguration);
+    // Addresses depend on the permalinks and taxonomies' bases too (FR-011).
+    for (name, permalinks) in testkit::content::sample_permalinks() {
+        let differs = &permalinks != testkit::content::default_permalinks();
+        let build = IndexBuild {
+            permalinks,
+            ..build(INDEX_SCHEMA_VERSION)
+        };
+        let store = FakeIndexStore::default().with_index(build, &sample_indexed_items());
+        let refused = list(&store, Timestamp::UNIX_EPOCH).err();
+        assert_eq!(
+            refused,
+            differs.then_some(ListError::OtherConfiguration),
+            "{name}"
+        );
+    }
+    let build = IndexBuild {
+        taxonomies: testkit::content::sample_taxonomies(),
+        ..build(INDEX_SCHEMA_VERSION)
+    };
+    let store = FakeIndexStore::default().with_index(build, &sample_indexed_items());
+    assert_eq!(
+        list(&store, Timestamp::UNIX_EPOCH).unwrap_err(),
+        ListError::OtherConfiguration
+    );
     assert_eq!(refused.kind(), "other_configuration");
     assert!(
         refused.to_string().contains("whisper rebuild-index"),

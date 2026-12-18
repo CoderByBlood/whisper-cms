@@ -1,5 +1,6 @@
 //! New configuration files, with a comment explaining every setting.
 
+use domain::address::Permalinks;
 use std::fmt::Write as _;
 
 use application::configuration::{Field, SETTINGS_SCHEMA, SITE_SCHEMA};
@@ -7,14 +8,15 @@ use application::policy::Identities;
 use domain::configuration::{
     InstanceSettings, KeySourceSettings, RepositorySource, SiteConfiguration,
 };
-use domain::content::{ContentKind, FieldDeclaration, FieldValue};
+use domain::content::{ContentKind, ContentTypes, FieldDeclaration, FieldValue};
 use domain::policy::{
     ExtensionSelector, Grant, IdentityName, POLICY_SCHEMA, PathPattern, Role, RoleName, SignerRule,
 };
 
 /// The starter site configuration for `site`: every setting with a comment saying what it is,
 /// and commented-out examples of a description, a default category, a second environment, a
-/// taxonomy, a content type, and a custom field, when `site` has none of its own.
+/// taxonomy, a content type, a custom field, and the permalink settings, when `site` has none
+/// of its own.
 #[must_use]
 pub fn render_site_configuration(site: &SiteConfiguration) -> String {
     let mut text = String::from(
@@ -82,9 +84,20 @@ pub fn render_site_configuration(site: &SiteConfiguration) -> String {
             taxonomy.hierarchical(),
             kinds.join(", ")
         );
+        if let Some(base) = taxonomy.base() {
+            let _ = writeln!(text, "base = {}", quote(base.as_str()));
+        }
     }
-    comment(&mut text, SITE_SCHEMA, "types");
-    let mut types = site.content_types().declared().peekable();
+    types_and_fields(&mut text, site.content_types());
+    permalinks_table(&mut text, site.permalinks());
+    text
+}
+
+/// Appends the `[types.<slug>]` table of each declared type, and the `[fields.<kind>.<name>]`
+/// table of each field, or commented-out examples of both when there are none.
+fn types_and_fields(text: &mut String, content_types: &ContentTypes) {
+    comment(text, SITE_SCHEMA, "types");
+    let mut types = content_types.declared().peekable();
     if types.peek().is_none() {
         text.push_str("# [types.recipes]\n# name = \"Recipes\"\n# hierarchical = false\n");
     }
@@ -96,10 +109,15 @@ pub fn render_site_configuration(site: &SiteConfiguration) -> String {
             quote(declared.name().as_str()),
             declared.hierarchical(),
         );
+        if let Some(base) = declared.base() {
+            let _ = writeln!(text, "base = {}", quote(base.as_str()));
+        }
+        if let Some(structure) = declared.permalink() {
+            let _ = writeln!(text, "permalink = {}", quote(&structure.to_string()));
+        }
     }
-    comment(&mut text, SITE_SCHEMA, "fields");
-    let mut kinds = site
-        .content_types()
+    comment(text, SITE_SCHEMA, "fields");
+    let mut kinds = content_types
         .iter()
         .filter(|declared| !declared.fields().is_empty())
         .peekable();
@@ -108,10 +126,39 @@ pub fn render_site_configuration(site: &SiteConfiguration) -> String {
     }
     for declared in kinds {
         for field in declared.fields() {
-            field_table(&mut text, declared.kind().folder(), field);
+            field_table(text, declared.kind().folder(), field);
         }
     }
-    text
+}
+
+/// Appends the `[permalinks]` table with every setting of `permalinks`, each with a comment
+/// saying what it is; commented out when `permalinks` are the defaults.
+fn permalinks_table(text: &mut String, permalinks: &Permalinks) {
+    let prefix = if permalinks == &Permalinks::default() {
+        "# "
+    } else {
+        ""
+    };
+    let date_base = permalinks
+        .date_base
+        .as_ref()
+        .map_or("", |base| base.as_str());
+    let _ = write!(
+        text,
+        "\n# The addresses of posts, archives, and numbered pages.\n{prefix}[permalinks]\n"
+    );
+    for (name, value) in [
+        ("posts", quote(&permalinks.posts.to_string())),
+        ("category_base", quote(permalinks.category_base.as_str())),
+        ("tag_base", quote(permalinks.tag_base.as_str())),
+        ("author_base", quote(permalinks.author_base.as_str())),
+        ("page_base", quote(permalinks.page_base.as_str())),
+        ("date_base", quote(date_base)),
+        ("per_page", permalinks.per_page.get().to_string()),
+    ] {
+        comment(text, SITE_SCHEMA, &format!("permalinks.{name}"));
+        let _ = writeln!(text, "{prefix}{name} = {value}");
+    }
 }
 
 /// Appends the `[fields.<kind>.<name>]` table declaring `field`, with only the settings it

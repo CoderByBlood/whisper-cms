@@ -34,6 +34,7 @@ fn index_of(items: &[IndexedItem]) -> FakeIndex {
         taxonomies: domain::content::Taxonomies::default(),
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
+        permalinks: domain::address::Permalinks::default(),
     };
     FakeIndexStore::default()
         .with_index(build, items)
@@ -157,6 +158,38 @@ fn pages_under_a_hidden_page_are_hidden_from_lookup_and_children() {
             .map(found),
         Ok(Some(page("news/archive")))
     );
+}
+
+#[test]
+fn an_item_s_address_is_answered_only_while_it_is_visible() {
+    let address = |text: &str| domain::address::Address::new(text.split('/')).unwrap();
+    let items: Vec<IndexedItem> = sample_indexed_items()
+        .into_iter()
+        .map(|item| {
+            let path = item.item.id().path().as_str().to_owned();
+            item.with_address(Some(address(&path)))
+        })
+        .collect();
+    let addressed = index_of(&items);
+    let visitors = Visitors::new(&addressed, today());
+    assert_eq!(
+        visitors.address(&post("2026/same-day-a")),
+        Ok(Some(address("2026/same-day-a")))
+    );
+    assert_eq!(visitors.address(&page("about")), Ok(Some(address("about"))));
+    // A draft, a post scheduled for later, a page under a draft page, and an unknown item.
+    for hidden in [
+        post("draft"),
+        post("2027/coming"),
+        page("docs/guide"),
+        post("no-such"),
+    ] {
+        assert_eq!(visitors.address(&hidden), Ok(None), "{hidden:?}");
+    }
+    // A visible item without an address.
+    let unaddressed = index();
+    let visitors = Visitors::new(&unaddressed, today());
+    assert_eq!(visitors.address(&post("2026/same-day-a")), Ok(None));
 }
 
 #[test]
@@ -477,6 +510,7 @@ fn terms_index(terms: &[IndexedTerm]) -> FakeIndex {
         taxonomies: testkit::content::sample_taxonomies(),
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
+        permalinks: domain::address::Permalinks::default(),
     };
     FakeIndexStore::default()
         .with_terms_index(build, &sample_indexed_items(), terms)
@@ -565,6 +599,7 @@ fn a_slug_naming_several_terms_names_none() {
         posts: 0,
         pages: 0,
         custom: std::collections::BTreeMap::new(),
+        address: domain::address::Address::new(["category", "news", "rust"]).unwrap(),
     });
     let index = terms_index(&terms);
     let visitors = Visitors::new(&index, today());
@@ -896,6 +931,7 @@ fn typed_index() -> FakeIndex {
         taxonomies: testkit::content::sample_taxonomies(),
         types: testkit::content::sample_field_types(),
         custom: std::collections::BTreeMap::new(),
+        permalinks: domain::address::Permalinks::default(),
     };
     let items: Vec<IndexedItem> = sample_indexed_items()
         .into_iter()

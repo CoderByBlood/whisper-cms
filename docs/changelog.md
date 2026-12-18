@@ -107,6 +107,21 @@
   `whisper type list` lists every content type and its fields, in JSON as
   `docs/schemas/content-types.schema.json` describes. An index built with other taxonomies, types,
   or fields than `site.toml` declares is refused with the reason `other_configuration`.
+- Permalinks: every post, page, custom item, term archive, date and author archive, and listing
+  has one public address, from WordPress-style settings in a new `[permalinks]` table of
+  `site.toml` (`posts`, `category_base`, `tag_base`, `author_base`, `page_base`, `date_base`, and
+  `per_page`) and a `base` and `permalink` for each type and taxonomy. Pages are at their parents'
+  slugs, and every archive and listing has numbered pages. The defaults are WordPress's, and
+  `docs/configuration.md` gives the structure of each of its common settings. `whisper validate`
+  checks the settings, with the new problem codes `bad-structure` and `same-base`, and every
+  item's address, with `address-collision`, `reserved-address`, and `no-address`.
+- The content index (schema 5) stores every address and resolves any request to what it names at
+  any moment, found, redirected to its canonical address, or not found, with a hidden item answered
+  exactly as a missing one. `whisper rebuild-index` reports the addresses stored, and
+  `whisper content list` shows each item's address; an index built with other permalinks is
+  refused with the reason `other_configuration`.
+- `whisper address resolve <ADDRESS> [--at MOMENT]` tells what an address names, in JSON as
+  `docs/schemas/address-resolution.schema.json` describes.
 
 ## v0.0.1
 

@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use domain::address::Permalinks;
 use domain::configuration::{InvalidValue, SiteConfiguration, TimeZoneName};
 use domain::content::{
     Assignments, ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus,
@@ -52,6 +53,8 @@ pub struct SiteRules<'a> {
     pub taxonomies: &'a Taxonomies,
     /// The content types: their kinds, shapes, and fields.
     pub types: &'a ContentTypes,
+    /// The permalink settings items' addresses follow (specs/014-permalinks-url-resolution).
+    pub permalinks: &'a Permalinks,
 }
 
 impl<'a> SiteRules<'a> {
@@ -62,6 +65,7 @@ impl<'a> SiteRules<'a> {
             zone: site.time_zone(),
             taxonomies: site.taxonomies(),
             types: site.content_types(),
+            permalinks: site.permalinks(),
         }
     }
 }

@@ -56,6 +56,7 @@ fn validate(
             zone: &zone(zone_name),
             taxonomies: &testkit::content::sample_taxonomies(),
             types: &testkit::content::sample_types(),
+            permalinks: &domain::address::Permalinks::default(),
         },
     )
 }
@@ -241,6 +242,7 @@ fn a_written_file_reads_back_equal_in_both_formats() {
                     zone: &zone("Europe/London"),
                     taxonomies: &testkit::content::sample_taxonomies(),
                     types: &testkit::content::sample_types(),
+                    permalinks: &domain::address::Permalinks::default(),
                 },
             )
             .unwrap();
@@ -339,6 +341,7 @@ fn more_than_50_problems_are_counted_and_the_rest_omitted() {
             zone: &zone("UTC"),
             taxonomies: &testkit::content::sample_taxonomies(),
             types: &testkit::content::sample_types(),
+            permalinks: &domain::address::Permalinks::default(),
         },
     )
     .unwrap_err();
@@ -569,6 +572,7 @@ fn a_written_file_with_terms_reads_back_equal() {
                 zone: &zone("Europe/London"),
                 taxonomies: &testkit::content::sample_taxonomies(),
                 types: &testkit::content::sample_types(),
+                permalinks: &domain::address::Permalinks::default(),
             },
         )
         .unwrap();

@@ -7,18 +7,22 @@ use application::index::{
     ContentIndex, FieldQuery, INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild,
     IndexStore, IndexedItem, IndexedTerm,
 };
+use domain::address::{Address, AddressKey, Target};
 use domain::content::{
     ContentDate, ContentId, ContentItem, ContentKind, ContentPath, Slug, Sticky, TaxonomySlug,
     TermId,
 };
+use domain::policy::IdentityName;
 use jiff::Timestamp;
 
-/// A committed index: its build record, its items, and its terms, by identity.
+/// A committed index: its build record, its items, and its terms, by identity, and what each
+/// stored address names, by key.
 #[derive(Clone, Debug)]
 struct Committed {
     build: IndexBuild,
     items: BTreeMap<ContentId, IndexedItem>,
     terms: BTreeMap<TermId, IndexedTerm>,
+    addresses: BTreeMap<AddressKey, Target>,
 }
 
 /// The state every handle on one fake store shares.
@@ -39,6 +43,8 @@ enum Failure {
     PutAfter(usize),
     /// Every `put_term` fails.
     PutTerm,
+    /// Every `put_address` fails.
+    PutAddress,
     /// Every commit fails.
     Commit,
 }
@@ -64,7 +70,8 @@ impl FakeIndexStore {
         self.with_terms_index(build, items, &[])
     }
 
-    /// A store already holding `items` and `terms` built as `build`.
+    /// A store already holding `items` and `terms` built as `build`, with the addresses of the
+    /// items and terms that have one and of the kinds' listings.
     #[must_use]
     pub fn with_terms_index(
         self,
@@ -72,6 +79,7 @@ impl FakeIndexStore {
         items: &[IndexedItem],
         terms: &[IndexedTerm],
     ) -> Self {
+        let addresses = stored_addresses(&build, items, terms);
         let items = items
             .iter()
             .map(|item| (item.item.id(), item.clone()))
@@ -84,6 +92,7 @@ impl FakeIndexStore {
             build,
             items,
             terms,
+            addresses,
         });
         self
     }
@@ -106,6 +115,13 @@ impl FakeIndexStore {
     #[must_use]
     pub fn failing_put_after(self, count: usize) -> Self {
         self.lock().failure = Some(Failure::PutAfter(count));
+        self
+    }
+
+    /// A store whose rebuilds fail with `Unwritable` when putting any address.
+    #[must_use]
+    pub fn failing_put_address(self) -> Self {
+        self.lock().failure = Some(Failure::PutAddress);
         self
     }
 
@@ -173,11 +189,13 @@ impl IndexStore for FakeIndexStore {
             store: self.clone(),
             items: BTreeMap::new(),
             terms: BTreeMap::new(),
+            addresses: BTreeMap::new(),
             fail_after: match shared.failure {
                 Some(Failure::PutAfter(count)) => Some(count),
                 _ => None,
             },
             fail_terms: matches!(shared.failure, Some(Failure::PutTerm)),
+            fail_addresses: matches!(shared.failure, Some(Failure::PutAddress)),
         })
     }
 }
@@ -188,8 +206,10 @@ pub struct FakeRebuild {
     store: FakeIndexStore,
     items: BTreeMap<ContentId, IndexedItem>,
     terms: BTreeMap<TermId, IndexedTerm>,
+    addresses: BTreeMap<AddressKey, Target>,
     fail_after: Option<usize>,
     fail_terms: bool,
+    fail_addresses: bool,
 }
 
 impl IndexRebuild for FakeRebuild {
@@ -218,9 +238,21 @@ impl IndexRebuild for FakeRebuild {
         Ok(())
     }
 
+    fn put_address(&mut self, address: &Address, target: &Target) -> Result<(), IndexError> {
+        if self.fail_addresses {
+            return Err(IndexError::Unwritable {
+                path: "fake".into(),
+                reason: "the fake was told its addresses fail".to_owned(),
+            });
+        }
+        self.addresses.insert(address.key(), target.clone());
+        Ok(())
+    }
+
     fn commit(mut self, build: &IndexBuild) -> Result<(), IndexError> {
         let items = std::mem::take(&mut self.items);
         let terms = std::mem::take(&mut self.terms);
+        let addresses = std::mem::take(&mut self.addresses);
         let mut shared = self.store.lock();
         if matches!(shared.failure, Some(Failure::Commit)) {
             return Err(IndexError::Damaged {
@@ -231,6 +263,7 @@ impl IndexRebuild for FakeRebuild {
             build: build.clone(),
             items,
             terms,
+            addresses,
         });
         shared.damaged = false;
         shared.commits += 1;
@@ -281,6 +314,52 @@ impl FakeIndex {
         found.sort();
         found.into_iter().map(|(_, id)| id).collect()
     }
+}
+
+/// What a rebuild stores for `items` and `terms` built as `build`: the address of each that has
+/// one, and of each kind's listing.
+fn stored_addresses(
+    build: &IndexBuild,
+    items: &[IndexedItem],
+    terms: &[IndexedTerm],
+) -> BTreeMap<AddressKey, Target> {
+    let listings = build.types.kinds().filter_map(|kind| {
+        build
+            .addresses()
+            .listing(kind)
+            .map(|address| (address.key(), Target::Listing(kind)))
+    });
+    let items = items.iter().filter_map(|item| {
+        item.address
+            .as_ref()
+            .map(|address| (address.key(), Target::Item(item.item.id())))
+    });
+    let terms = terms
+        .iter()
+        .map(|term| (term.address.key(), Target::Term(term.term.id().clone())));
+    listings.chain(items).chain(terms).collect()
+}
+
+/// The identities of the items of a dated `kind` visible at `moment` that `keep` keeps, newest
+/// first as `visible` orders them, at most `limit` from position `offset`.
+fn dated_window<'a>(
+    items: impl Iterator<Item = &'a IndexedItem>,
+    moment: Timestamp,
+    kind: ContentKind,
+    keep: impl Fn(&IndexedItem) -> bool,
+    (offset, limit): (u64, u64),
+) -> Vec<ContentId> {
+    let mut dated: Vec<_> = items
+        .filter(|item| {
+            matches!(item.item, ContentItem::Post(_))
+                && item.item.kind() == kind
+                && item.visible_from.at(moment)
+                && keep(item)
+        })
+        .map(|item| (std::cmp::Reverse(item.visible_from), item.item.id()))
+        .collect();
+    dated.sort();
+    window(dated.into_iter().map(|(_, id)| id).collect(), offset, limit)
 }
 
 /// At most `limit` of `ids` from position `offset`.
@@ -471,6 +550,51 @@ impl ContentIndex for FakeIndex {
             found.into_iter().map(|(_, id, _)| id).collect(),
             offset,
             limit,
+        ))
+    }
+
+    fn by_address(&self, key: &AddressKey) -> Result<Option<Target>, IndexError> {
+        Ok(self.0.addresses.get(key).cloned())
+    }
+
+    fn between(
+        &self,
+        moment: Timestamp,
+        kind: ContentKind,
+        from: Timestamp,
+        until: Timestamp,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        let within = |item: &IndexedItem| {
+            item.visible_from
+                .instant()
+                .is_some_and(|instant| from <= instant && instant < until)
+        };
+        Ok(dated_window(
+            self.items(),
+            moment,
+            kind,
+            within,
+            (offset, limit),
+        ))
+    }
+
+    fn by_author(
+        &self,
+        moment: Timestamp,
+        kind: ContentKind,
+        author: &IdentityName,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        let by = |item: &IndexedItem| &item.item.details().author == author;
+        Ok(dated_window(
+            self.items(),
+            moment,
+            kind,
+            by,
+            (offset, limit),
         ))
     }
 }

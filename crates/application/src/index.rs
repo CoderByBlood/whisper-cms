@@ -13,8 +13,8 @@ mod rebuild;
 mod snapshot;
 
 pub use codec::{
-    decode_build, decode_fields, decode_item, decode_term, encode_build, encode_fields,
-    encode_item, encode_term,
+    decode_build, decode_fields, decode_item, decode_target, decode_term, encode_build,
+    encode_fields, encode_item, encode_target, encode_term,
 };
 pub use commit_content::CommitContent;
 pub use ports::{
@@ -26,6 +26,6 @@ pub use query::{
 };
 pub use rebuild::{RebuildError, Rebuilt, rebuild_index};
 pub use snapshot::{
-    Archive, AtMoment, Children, Filtered, IndexSnapshot, Queried, QueriesAtMoment, TermsAtMoment,
-    ancestors, snapshot,
+    Archive, AtMoment, AuthorsAtMoment, Children, Filtered, IndexSnapshot, Queried,
+    QueriesAtMoment, TermsAtMoment, ancestors, snapshot,
 };

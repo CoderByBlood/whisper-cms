@@ -31,6 +31,7 @@ fn build() -> IndexBuild {
         taxonomies: Taxonomies::default(),
         types: sample_field_types(),
         custom: [(recipes(), 4)].into_iter().collect(),
+        permalinks: domain::address::Permalinks::default(),
     }
 }
 
@@ -42,6 +43,7 @@ fn list(store: &FakeIndexStore, types: &ContentTypes) -> Result<TypeListing, Lis
             zone: &zone(),
             taxonomies: &Taxonomies::default(),
             types,
+            permalinks: &domain::address::Permalinks::default(),
         },
     )
 }
@@ -108,6 +110,7 @@ fn an_index_of_another_commit_time_zone_or_configuration_is_refused() {
             zone: &zone(),
             taxonomies: &Taxonomies::default(),
             types: &sample_field_types(),
+            permalinks: &domain::address::Permalinks::default(),
         },
     );
     assert!(matches!(other_commit, Err(ListError::OtherCommit { .. })));
@@ -119,6 +122,7 @@ fn an_index_of_another_commit_time_zone_or_configuration_is_refused() {
             zone: &utc,
             taxonomies: &Taxonomies::default(),
             types: &sample_field_types(),
+            permalinks: &domain::address::Permalinks::default(),
         },
     );
     assert!(matches!(other_zone, Err(ListError::OtherTimeZone { .. })));

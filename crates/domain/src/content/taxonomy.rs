@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use super::{ContentKind, Slug, TermName, TermPath};
+use crate::address::Segment;
 use crate::configuration::InvalidValue;
 
 /// The front-matter fields a taxonomy may not be named after, since its slug becomes a field.
@@ -90,6 +91,7 @@ pub struct Taxonomy {
     name: TermName,
     hierarchical: bool,
     kinds: BTreeSet<ContentKind>,
+    base: Option<Segment>,
 }
 
 impl Taxonomy {
@@ -112,6 +114,7 @@ impl Taxonomy {
                 name,
                 hierarchical,
                 kinds,
+                base: None,
             })
         }
     }
@@ -134,7 +137,30 @@ impl Taxonomy {
             name: TermName::of_slug(name),
             hierarchical,
             kinds: BTreeSet::from([ContentKind::Post]),
+            base: None,
         }
+    }
+
+    /// The same taxonomy with its own archive `base` (specs/014-permalinks-url-resolution research
+    /// R1). The built-ins' bases are `permalinks.category_base` and `permalinks.tag_base`.
+    #[must_use]
+    pub fn with_base(self, base: Option<Segment>) -> Self {
+        Self { base, ..self }
+    }
+
+    /// Its own archive base, if it sets one.
+    #[must_use]
+    pub const fn base(&self) -> Option<&Segment> {
+        self.base.as_ref()
+    }
+
+    /// The first segment of its term archives, for a declared taxonomy: its own base, or its
+    /// slug.
+    #[must_use]
+    pub fn base_name(&self) -> &str {
+        self.base
+            .as_ref()
+            .map_or_else(|| self.slug.as_str(), Segment::as_str)
     }
 
     /// Its slug.

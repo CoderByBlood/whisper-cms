@@ -579,3 +579,34 @@ fn items_of_declared_types_hold_the_terms_of_taxonomies_classifying_their_kind()
     );
     Ok(())
 }
+
+#[test]
+fn an_item_s_category_is_the_first_it_lists_by_full_path_or_the_default() -> TestResult {
+    let items = set(vec![
+        // `async` resolves by its last slug; `news` is listed second.
+        post("listed", &[("categories", &["async", "news"])])?,
+        // An ambiguous first reference is a conflict; the next one is taken.
+        post("second", &[("categories", &["rust", "guides"])])?,
+        post("none", &[("tags", &["release"])])?,
+        page("p", &[("audience", &["all"])])?,
+    ]);
+    let (terms, _) = TermSet::check(
+        &taxonomies(Some("guides/rust"))?,
+        vec![categories()?],
+        &items,
+    );
+    assert_eq!(
+        terms.category(&post_id("listed")?),
+        Some(&path("guides/rust/async")?)
+    );
+    assert_eq!(terms.category(&post_id("second")?), Some(&path("guides")?));
+    assert_eq!(
+        terms.category(&post_id("none")?),
+        Some(&path("guides/rust")?)
+    );
+    let page_id = ContentId::new(ContentKind::Page, ContentPath::new("pages/p")?);
+    assert_eq!(terms.category(&page_id), None);
+    let (without, _) = TermSet::check(&taxonomies(None)?, vec![categories()?], &items);
+    assert_eq!(without.category(&post_id("none")?), None);
+    Ok(())
+}

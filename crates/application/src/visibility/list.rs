@@ -1,6 +1,7 @@
 //! `list_content`: every item of the index with its status and whether visitors see it at a
 //! moment, for administration (specs/011-publishing-states contracts/library-api.md, US5).
 
+use domain::address::Address;
 use std::collections::BTreeSet;
 
 use domain::configuration::TimeZoneName;
@@ -28,6 +29,8 @@ pub struct ListedItem {
     pub sticky: bool,
     /// Whether visitors see it at the moment.
     pub visible: bool,
+    /// Its canonical address, if it has one (specs/014-permalinks-url-resolution).
+    pub address: Option<Address>,
 }
 
 /// Every item of an index, and whether visitors see it at one moment.
@@ -121,7 +124,8 @@ fn short(commit: &CommitId) -> &str {
 
 /// Every item of the index of `store`, or only those of `kind`, with its status and whether
 /// visitors see it at `moment`, after checking that the index was built from `checked_out` with
-/// the time zone and the content types of `rules`. Runs in the span `whisper.content.list`, with
+/// the time zone, the content types, the taxonomies, and the permalinks of `rules`, which its
+/// addresses depend on. Runs in the span `whisper.content.list`, with
 /// the commit, the moment, and the numbers of posts, pages, and custom items listed.
 ///
 /// # Errors
@@ -138,14 +142,29 @@ pub fn list_content<S: IndexStore>(
     let span = list_span(checked_out, moment);
     let listed = span.in_scope(|| {
         let index = store.open()?;
-        same_build(index.build(), checked_out, rules.zone)?;
-        if &index.build().types != rules.types {
-            return Err(ListError::OtherConfiguration);
-        }
+        same_site(index.build(), checked_out, rules)?;
         listing(&index, moment, kind).map_err(ListError::from)
     });
     record(&span, listed.as_ref().ok());
     listed
+}
+
+/// Checks that `build` is of the commit `checked_out` and has the time zone, the content types,
+/// the taxonomies, and the permalinks of `rules`, which the addresses it stores depend on.
+pub(super) fn same_site(
+    build: &IndexBuild,
+    checked_out: &CommitId,
+    rules: SiteRules<'_>,
+) -> Result<(), ListError> {
+    same_build(build, checked_out, rules.zone).and_then(|()| {
+        if (&build.types, &build.permalinks, &build.taxonomies)
+            == (rules.types, rules.permalinks, rules.taxonomies)
+        {
+            Ok(())
+        } else {
+            Err(ListError::OtherConfiguration)
+        }
+    })
 }
 
 /// Checks that `build` is of the commit `checked_out` and the time zone `zone`.
@@ -268,6 +287,7 @@ fn listed(indexed: &IndexedItem, moment: Timestamp) -> ListedItem {
         date: details.dates.date().map(ContentDate::written),
         sticky: matches!(&indexed.item, ContentItem::Post(post) if post.sticky()),
         visible: indexed.visible_from.at(moment),
+        address: indexed.address.clone(),
     }
 }
 

@@ -128,6 +128,12 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - A query sees each item with its kind's defaults applied. Queryable fields are indexed by value, and a field query is checked against the kind's fields before it reaches the index, which answers it at a moment like every other visitor query.
   - The types and their fields are listed by `whisper type list`, in JSON as `docs/schemas/content-types.schema.json` describes, for templates, extensions, and the admin editor.
 
+- **Permalinks and Addresses (AD-056, AD-057):**
+  - Every post, page, custom item, term archive, date and author archive, and listing has one public address, computed from `site.toml`'s `[permalinks]` and each type's and taxonomy's `base` and `permalink`, with WordPress's settings as the defaults. Pages are at their parents' slugs, and every archive and listing has numbered pages.
+  - Addresses are written percent-encoded in Unicode composed form and compared without capitals or how accents are stored. A request written otherwise than its target's canonical address is redirected there.
+  - The content check reports every collision and reserved shape before publishing, and the rebuild stores each fixed address by key; archives of dates and authors are recognized by shape.
+  - Resolution answers from a moment like every other visitor query: a hidden item, an empty archive or listing, a page beyond the last, and a malformed request are not found alike. `whisper address resolve` shows it for administration, and themes (feature 31) build on it.
+
 - **Repository Integrity (AD-048):**
   - Pulls only fast-forward. A branch whose remote history was rewritten is refused and reported, and the other branches still move; all branches that move do so in one reference transaction.
   - `whisper integrity` checks that each environment branch exists, that every object in their histories is present, hashes to its id, and decodes, that each branch is at a verified commit, and that the working copy matches the checked-out commit. It never writes.

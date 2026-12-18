@@ -77,6 +77,7 @@ fn check(files: &FakeContentFiles, front_matter: &FakeFrontMatter) -> CheckedCon
             zone: &TimeZoneName::parse("UTC").unwrap(),
             taxonomies: &sample_taxonomies(),
             types: &domain::content::ContentTypes::default(),
+            permalinks: &domain::address::Permalinks::default(),
         },
         None,
     )

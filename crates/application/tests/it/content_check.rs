@@ -102,6 +102,7 @@ fn check(
             zone: &TimeZoneName::parse("UTC").unwrap(),
             taxonomies: &testkit::content::sample_taxonomies(),
             types: &testkit::content::sample_types(),
+            permalinks: &domain::address::Permalinks::default(),
         },
         policy,
     )
@@ -413,6 +414,7 @@ fn files_that_cannot_be_read_are_named_with_why() {
             zone: &TimeZoneName::parse("UTC").unwrap(),
             taxonomies: &testkit::content::sample_taxonomies(),
             types: &domain::content::ContentTypes::default(),
+            permalinks: &domain::address::Permalinks::default(),
         },
         None,
     );
@@ -442,6 +444,7 @@ fn files_that_cannot_be_read_are_named_with_why() {
             zone: &TimeZoneName::parse("UTC").unwrap(),
             taxonomies: &testkit::content::sample_taxonomies(),
             types: &domain::content::ContentTypes::default(),
+            permalinks: &domain::address::Permalinks::default(),
         },
         None,
     );
@@ -747,6 +750,7 @@ fn an_undefined_default_category_is_reported_in_the_site_configuration() {
             zone: &TimeZoneName::parse("UTC").unwrap(),
             taxonomies: &taxonomies,
             types: &domain::content::ContentTypes::default(),
+            permalinks: &domain::address::Permalinks::default(),
         },
         None,
     );
@@ -871,4 +875,273 @@ fn a_declared_type_without_a_folder_is_valid() {
     let checked = check(&files, &fm, None);
     assert_eq!(checked.invalid, None);
     assert_eq!(checked.set.count(kind("recipes")), 0);
+}
+
+// US3 (specs/014-permalinks-url-resolution research R7): addresses that cannot collide.
+
+/// `check` under the sample taxonomies and types, with posts at `structure`.
+#[expect(clippy::unwrap_used, reason = "test helper: a failure fails the test")]
+fn check_under(
+    files: &FakeContentFiles,
+    front_matter: &FakeFrontMatter,
+    structure: &str,
+) -> CheckedContent {
+    let permalinks = domain::address::Permalinks {
+        posts: domain::address::Structure::parse(structure).unwrap(),
+        ..domain::address::Permalinks::default()
+    };
+    check_content(
+        files,
+        front_matter,
+        &FakeMetrics::default(),
+        repository(),
+        application::content::SiteRules {
+            zone: &TimeZoneName::parse("UTC").unwrap(),
+            taxonomies: &testkit::content::sample_taxonomies(),
+            types: &testkit::content::sample_types(),
+            permalinks: &permalinks,
+        },
+        None,
+    )
+}
+
+/// Each problem as (file under `content/`, code, setting, message).
+fn address_problems(
+    checked: &CheckedContent,
+) -> Vec<(String, &'static str, Option<String>, String)> {
+    let root = content("");
+    checked
+        .invalid
+        .iter()
+        .flat_map(|invalid| &invalid.files)
+        .flat_map(|(_, problems)| problems.iter())
+        .map(|p: &Problem| {
+            let file = p.file.strip_prefix(&root).unwrap_or(&p.file);
+            (
+                file.to_string_lossy().replace('\\', "/"),
+                p.code.as_str(),
+                p.setting.clone(),
+                p.message.clone(),
+            )
+        })
+        .collect()
+}
+
+/// `item` published on `date`.
+#[expect(clippy::unwrap_used, reason = "test helper: a failure fails the test")]
+fn published(item: ContentItem, date: &str) -> ContentItem {
+    let zone = TimeZoneName::parse("UTC").unwrap();
+    let date = domain::content::ContentDate::new(
+        domain::content::WrittenDate::parse(date).unwrap(),
+        &zone,
+    )
+    .unwrap();
+    let details = Details {
+        status: ContentStatus::Published,
+        dates: Dates::new(Some(date), None).unwrap(),
+        ..item.details().clone()
+    };
+    match item {
+        ContentItem::Post(post) => ContentItem::Post(
+            Post::new(post.kind(), post.path().clone(), details, post.sticky()).unwrap(),
+        ),
+        ContentItem::Page(page) => ContentItem::Page(
+            Page::new(
+                page.kind(),
+                page.path().clone(),
+                details,
+                page.parent().cloned(),
+            )
+            .unwrap(),
+        ),
+    }
+}
+
+#[test]
+fn two_items_of_different_kinds_at_one_address_collide_at_both_files() {
+    let fm = FakeFrontMatter::default();
+    // Under `/{slug}/`, a post and a page of one slug share `/about/`.
+    let files = site(
+        &fm,
+        &[post("about", "about", "ana"), page("about", "about", None)],
+        |files| files,
+    );
+    let found = address_problems(&check_under(&files, &fm, "/{slug}/"));
+    assert_eq!(
+        found,
+        [
+            (
+                "pages/about.md".to_owned(),
+                "address-collision",
+                Some("slug".to_owned()),
+                "`/about/` is also the address of `content/posts/about.md`".to_owned(),
+            ),
+            (
+                "posts/about.md".to_owned(),
+                "address-collision",
+                Some("slug".to_owned()),
+                "`/about/` is also the address of `content/pages/about.md`".to_owned(),
+            ),
+        ]
+    );
+}
+
+#[test]
+fn an_item_at_a_term_archive_or_a_type_s_listing_collides_with_it() {
+    let fm = FakeFrontMatter::default();
+    // The page `category/guides` is at the archive of the category `guides`, and the page
+    // `recipes` at the recipes' listing.
+    let files = site(
+        &fm,
+        &[
+            listing(post("p", "p", "ana"), &[("categories", &["guides"])]),
+            page("category", "category", None),
+            page("category/guides", "guides", Some("category")),
+            page("recipes", "recipes", None),
+        ],
+        |files| term_files(&fm, files),
+    );
+    let found: Vec<_> = address_problems(&check_under(&files, &fm, "/{slug}/"))
+        .into_iter()
+        .filter(|(file, ..)| file.starts_with("pages/"))
+        .map(|(file, code, _, message)| (file, code, message))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                "pages/category/guides.md".to_owned(),
+                "address-collision",
+                "`/category/guides/` is also the archive of the category `guides`".to_owned(),
+            ),
+            (
+                "pages/category.md".to_owned(),
+                "reserved-address",
+                "`/category/` is reserved for term archives (`permalinks.category_base`)"
+                    .to_owned(),
+            ),
+            (
+                "pages/recipes.md".to_owned(),
+                "address-collision",
+                "`/recipes/` is also the listing of `recipes`".to_owned(),
+            ),
+        ]
+    );
+}
+
+#[test]
+fn an_address_of_the_shape_of_an_archive_or_a_numbered_page_is_reserved() {
+    let fm = FakeFrontMatter::default();
+    let files = site(
+        &fm,
+        &[
+            page("author", "author", None),
+            page("page", "page", None),
+            page("page/2", "2", Some("page")),
+            page("2026", "2026", None),
+            // Under `/{year}/{slug}/`, the post `12` of 2026 is at `/2026/12/`.
+            published(post("twelve", "12", "ana"), "2026-05-01"),
+        ],
+        |files| files,
+    );
+    let found: Vec<_> = address_problems(&check_under(&files, &fm, "/{year}/{slug}/"))
+        .into_iter()
+        .collect();
+    let reserved = |file: &str, message: &str| {
+        (
+            file.to_owned(),
+            "reserved-address",
+            Some("slug".to_owned()),
+            message.to_owned(),
+        )
+    };
+    assert_eq!(
+        found,
+        [
+            reserved("pages/2026.md", "`/2026/` has the shape of a date archive"),
+            reserved(
+                "pages/author.md",
+                "`/author/` is reserved for author archives (`permalinks.author_base`)"
+            ),
+            reserved(
+                "pages/page/2.md",
+                "`/page/2/` has the shape of a numbered page (`permalinks.page_base`)"
+            ),
+            reserved(
+                "posts/twelve.md",
+                "`/2026/12/` has the shape of a date archive"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_post_without_a_category_under_a_structure_with_one_has_no_address() {
+    let fm = FakeFrontMatter::default();
+    let files = site(
+        &fm,
+        &[
+            published(post("loose", "loose", "ana"), "2026-05-01"),
+            // A draft, and a post with a category, are not reported.
+            post("draft", "draft", "ana"),
+            listing(
+                published(post("filed", "filed", "ana"), "2026-05-02"),
+                &[("categories", &["news"])],
+            ),
+        ],
+        |files| term_files(&fm, files),
+    );
+    let found: Vec<_> = address_problems(&check_under(&files, &fm, "/{category}/{slug}/"))
+        .into_iter()
+        .filter(|(_, code, ..)| *code == "no-address")
+        .collect();
+    assert_eq!(
+        found,
+        [(
+            "posts/loose.md".to_owned(),
+            "no-address",
+            Some("categories".to_owned()),
+            "the post has no category and the site no default category, so `{category}` has no \
+             value"
+                .to_owned(),
+        )]
+    );
+}
+
+#[test]
+fn an_item_at_a_tag_s_or_a_site_taxonomy_s_archive_collides_with_it() {
+    let fm = FakeFrontMatter::default();
+    let files = site(
+        &fm,
+        &[
+            listing(
+                post("p", "p", "ana"),
+                &[("tags", &["release"]), ("audience", &["experts"])],
+            ),
+            page("tag", "tag", None),
+            page("tag/release", "release", Some("tag")),
+            page("audience", "audience", None),
+            page("audience/experts", "experts", Some("audience")),
+        ],
+        |files| files,
+    );
+    let found: Vec<_> = address_problems(&check_under(&files, &fm, "/{slug}/"))
+        .into_iter()
+        .filter(|(_, code, ..)| *code == "address-collision")
+        .map(|(file, _, _, message)| (file, message))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (
+                "pages/audience/experts.md".to_owned(),
+                "`/audience/experts/` is also the archive of the `audience` term `experts`"
+                    .to_owned(),
+            ),
+            (
+                "pages/tag/release.md".to_owned(),
+                "`/tag/release/` is also the archive of the tag `release`".to_owned(),
+            ),
+        ]
+    );
 }

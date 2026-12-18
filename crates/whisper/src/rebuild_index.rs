@@ -121,10 +121,12 @@ fn human(rebuilt: &Rebuilt) -> String {
     )
     .collect();
     format!(
-        "indexed {}, and {} {} from {} (schema {}) in {:.1} s\n",
+        "indexed {}, {} {}, and {} {} from {} (schema {}) in {:.1} s\n",
         kinds.join(", "),
         rebuilt.terms,
         noun(rebuilt.terms, "term", "terms"),
+        rebuilt.addresses,
+        noun(rebuilt.addresses, "address", "addresses"),
         commit.get(..12).unwrap_or(commit),
         build.schema_version,
         rebuilt.elapsed.as_secs_f64(),
@@ -145,6 +147,7 @@ fn built_json(rebuilt: &Rebuilt) -> serde_json::Value {
             .map(|(slug, count)| (slug.to_string(), serde_json::Value::from(*count)))
             .collect::<serde_json::Map<_, _>>(),
         "terms": rebuilt.terms,
+        "addresses": rebuilt.addresses,
         "seconds": rebuilt.elapsed.as_secs_f64(),
     })
 }

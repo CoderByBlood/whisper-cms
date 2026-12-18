@@ -254,6 +254,11 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// The path of the file walked.
+    pub(crate) fn file_path(&self) -> &'a Path {
+        &self.file.path
+    }
+
     /// The setting named `name`, if the file has it.
     pub(crate) fn leaf(&self, name: &str) -> Option<&Leaf<'a>> {
         self.leaves.iter().find(|leaf| leaf.field.name == name)

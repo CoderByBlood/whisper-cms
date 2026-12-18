@@ -3,11 +3,13 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use domain::address::{Address, AddressKey, Addresses, Permalinks, Target};
 use domain::configuration::TimeZoneName;
 use domain::content::{
     ContentId, ContentItem, ContentKind, ContentPath, ContentTypes, Slug, Sticky, Taxonomies,
     TaxonomySlug, Term, TermId, TypeSlug, VisibleFrom,
 };
+use domain::policy::IdentityName;
 use domain::repository::CommitId;
 use jiff::Timestamp;
 
@@ -17,8 +19,9 @@ use super::FieldQuery;
 /// never migrated (research R9). Version 2 adds each item's `visible_from` and the tables of
 /// specs/011-publishing-states research R4; version 3 adds terms (specs/012-taxonomies research
 /// R5); version 4 keys every table by kind name and adds custom kinds and fields
-/// (specs/013-custom-content-types research R8, R11).
-pub const INDEX_SCHEMA_VERSION: u32 = 4;
+/// (specs/013-custom-content-types research R8, R11); version 5 adds addresses
+/// (specs/014-permalinks-url-resolution research R4, R8).
+pub const INDEX_SCHEMA_VERSION: u32 = 5;
 
 /// A post or page as the index holds it: the item, its Markdown body, byte for byte, and from when
 /// visitors see it (specs/011-publishing-states data-model.md `IndexedItem`).
@@ -35,6 +38,9 @@ pub struct IndexedItem {
     /// sorted, without repeats, each of a taxonomy that classifies its kind
     /// (specs/012-taxonomies data-model.md).
     pub terms: Vec<TermId>,
+    /// Its canonical address, if its kind's structure gives it one
+    /// (specs/014-permalinks-url-resolution data-model.md).
+    pub address: Option<Address>,
 }
 
 impl IndexedItem {
@@ -56,7 +62,14 @@ impl IndexedItem {
             body,
             visible_from,
             terms: Vec::new(),
+            address: None,
         }
+    }
+
+    /// The same item with its canonical `address`.
+    #[must_use]
+    pub fn with_address(self, address: Option<Address>) -> Self {
+        Self { address, ..self }
     }
 
     /// The same item with `terms`, sorted and without repeats.
@@ -90,6 +103,8 @@ pub struct IndexedTerm {
     /// The items of each declared kind holding it or a descendant, each counted once; kinds
     /// with none are left out (specs/013-custom-content-types data-model.md).
     pub custom: BTreeMap<TypeSlug, u64>,
+    /// The address of its archive (specs/014-permalinks-url-resolution data-model.md).
+    pub address: Address,
 }
 
 /// What an index was built from: its schema version, the commit, the site's time zone (which the
@@ -114,6 +129,18 @@ pub struct IndexBuild {
     pub types: ContentTypes,
     /// The number of items of each declared kind that has any.
     pub custom: BTreeMap<TypeSlug, u64>,
+    /// The site's permalink settings the addresses were computed with; the bases of types and
+    /// taxonomies are in `types` and `taxonomies` (specs/014-permalinks-url-resolution research
+    /// R8).
+    pub permalinks: Permalinks,
+}
+
+impl IndexBuild {
+    /// The addresses of the indexed site: of its items, archives, listings, and numbered pages.
+    #[must_use]
+    pub const fn addresses(&self) -> Addresses<'_> {
+        Addresses::new(&self.permalinks, &self.types, &self.taxonomies, &self.zone)
+    }
 }
 
 /// Why the index cannot be read or written (data-model.md `index::IndexError`).
@@ -193,6 +220,14 @@ pub trait IndexRebuild {
     ///
     /// [`IndexError::Unwritable`] and [`IndexError::Damaged`].
     fn put_term(&mut self, term: &IndexedTerm) -> Result<(), IndexError>;
+
+    /// Stores that `address` names `target`, by the address's key, replacing what the key named
+    /// (specs/014-permalinks-url-resolution research R4). Order does not matter.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Unwritable`] and [`IndexError::Damaged`].
+    fn put_address(&mut self, address: &Address, target: &Target) -> Result<(), IndexError>;
 
     /// Makes the items put so far, with `build`, the whole index, atomically and durably.
     ///
@@ -345,6 +380,47 @@ pub trait ContentIndex {
         moment: Timestamp,
         kind: ContentKind,
         query: &FieldQuery,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError>;
+
+    /// What the address of key `key` names: an item, a term's archive, or a listing, as
+    /// [`IndexRebuild::put_address`] stored it (specs/014-permalinks-url-resolution research R4).
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    fn by_address(&self, key: &AddressKey) -> Result<Option<Target>, IndexError>;
+
+    /// At most `limit` identities of the items of a dated `kind` visible at `moment` whose
+    /// `visible_from` is in `[from, until)`, from position `offset`, newest first as
+    /// [`ContentIndex::visible`] orders them. Empty for a hierarchical kind (research R6).
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    fn between(
+        &self,
+        moment: Timestamp,
+        kind: ContentKind,
+        from: Timestamp,
+        until: Timestamp,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError>;
+
+    /// At most `limit` identities of the items of a dated `kind` by `author` visible at `moment`,
+    /// from position `offset`, newest first as [`ContentIndex::visible`] orders them. Empty for a
+    /// hierarchical kind (research R6).
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    fn by_author(
+        &self,
+        moment: Timestamp,
+        kind: ContentKind,
+        author: &IdentityName,
         offset: u64,
         limit: u64,
     ) -> Result<Vec<ContentId>, IndexError>;

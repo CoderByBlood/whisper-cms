@@ -1,5 +1,6 @@
 //! Checking every file under `content/` together (FR-014, FR-018 to FR-021).
 
+use super::addresses::{ItemPlace, address_problems};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
@@ -51,6 +52,41 @@ struct Read {
     id: ContentId,
     file: PathBuf,
     places: Places,
+}
+
+/// The path of every page of `items` and `others`.
+fn page_paths(items: &[ContentItem], others: &[ContentId]) -> Vec<String> {
+    items
+        .iter()
+        .map(ContentItem::id)
+        .chain(others.iter().cloned())
+        .filter(|id| id.kind() == ContentKind::Page)
+        .map(|id| id.path().as_str().to_owned())
+        .collect()
+}
+
+/// Where each item of `read` is, its file shown relative to `repository`.
+fn item_places<'a>(read: &'a [Read], repository: &Path) -> BTreeMap<ContentId, ItemPlace<'a>> {
+    read.iter()
+        .map(|read| {
+            // Written with `/` on every platform, as other messages name files.
+            let shown = read
+                .file
+                .strip_prefix(repository)
+                .unwrap_or(&read.file)
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            let place = ItemPlace {
+                entry: read.entry,
+                file: &read.file,
+                shown,
+                slug: read.places.slug,
+            };
+            (read.id.clone(), place)
+        })
+        .collect()
 }
 
 /// One valid term file, and where it came from.
@@ -137,13 +173,7 @@ pub fn check_content(
     }
     let authors: Option<BTreeSet<IdentityName>> =
         policy.map(|set| set.admins().map(|admin| admin.name().clone()).collect());
-    let pages: Vec<String> = items
-        .iter()
-        .map(ContentItem::id)
-        .chain(others.iter().cloned())
-        .filter(|id| id.kind() == ContentKind::Page)
-        .map(|id| id.path().as_str().to_owned())
-        .collect();
+    let pages = page_paths(&items, &others);
     let (set, conflicts) = ContentSet::check(items, &others, authors.as_ref());
     let mut by_item: BTreeMap<usize, Vec<&ContentConflict>> = BTreeMap::new();
     for conflict in &conflicts {
@@ -171,6 +201,8 @@ pub fn check_content(
         &places,
         &terms,
     ));
+    let item_places = item_places(&read, repository);
+    problems.extend(address_problems(&set, &terms, rules, &item_places));
     problems.sort_by_key(|(entry, _)| *entry);
     let problems: Vec<Problem> = problems.into_iter().map(|(_, problem)| problem).collect();
     let valid = problems.is_empty();

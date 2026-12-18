@@ -22,6 +22,7 @@ fn index() -> FakeIndex {
         taxonomies: domain::content::Taxonomies::default(),
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
+        permalinks: domain::address::Permalinks::default(),
     };
     FakeIndexStore::default()
         .with_index(build, &sample_indexed_items())
@@ -311,6 +312,36 @@ impl ContentIndex for PostsForPages {
         limit: u64,
     ) -> Result<Vec<domain::content::ContentId>, application::index::IndexError> {
         self.0.query(moment, kind, query, offset, limit)
+    }
+
+    fn by_address(
+        &self,
+        key: &domain::address::AddressKey,
+    ) -> Result<Option<domain::address::Target>, application::index::IndexError> {
+        self.0.by_address(key)
+    }
+
+    fn between(
+        &self,
+        moment: jiff::Timestamp,
+        kind: ContentKind,
+        from: jiff::Timestamp,
+        until: jiff::Timestamp,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<domain::content::ContentId>, application::index::IndexError> {
+        self.0.between(moment, kind, from, until, offset, limit)
+    }
+
+    fn by_author(
+        &self,
+        moment: jiff::Timestamp,
+        kind: ContentKind,
+        author: &domain::policy::IdentityName,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<domain::content::ContentId>, application::index::IndexError> {
+        self.0.by_author(moment, kind, author, offset, limit)
     }
 }
 

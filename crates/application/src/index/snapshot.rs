@@ -1,6 +1,8 @@
 //! What an index answers, gathered whole: the definition of equivalent indexes (FR-010,
 //! research R10), and the ancestors of a page.
 
+use domain::address::{Address, AddressKey, Target};
+use domain::policy::IdentityName;
 use std::collections::BTreeSet;
 
 use domain::content::{
@@ -65,7 +67,16 @@ pub struct IndexSnapshot {
     /// items equal to each value an item found has, its default included, or for a list
     /// containing it; then those sorted by it both ways, unless it is a list.
     pub queries: Vec<QueriesAtMoment>,
+    /// The address of every item found, every term, and every kind's listing, in key order,
+    /// with what looking it up gives (specs/014-permalinks-url-resolution).
+    pub addresses: Vec<(AddressKey, Option<Target>)>,
+    /// At each moment of `visibility`, for each dated kind in order and each author of an item
+    /// found, by name, that author's items of the kind visible then, newest first.
+    pub authors: Vec<AuthorsAtMoment>,
 }
+
+/// Each dated kind's items by each author, visible at one moment.
+pub type AuthorsAtMoment = (Timestamp, Vec<(ContentKind, IdentityName, Vec<ContentId>)>);
 
 /// The snapshot of `index`.
 ///
@@ -147,21 +158,12 @@ pub fn snapshot(index: &impl ContentIndex) -> Result<IndexSnapshot, IndexError> 
         .iter()
         .map(|moment| terms_at_moment(index, *moment, &ids, &pairs, &kinds))
         .collect::<Result<Vec<_>, _>>()?;
-    let asked = field_queries(types, &items);
-    let queries = moments
-        .into_iter()
-        .map(|moment| {
-            asked
-                .iter()
-                .map(|(kind, query)| {
-                    index
-                        .query(moment, *kind, query, 0, u64::MAX)
-                        .map(|found| (*kind, query.clone(), found))
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .map(|answers| (moment, answers))
-        })
+    let addresses = stored_addresses(index, &items, &terms)?;
+    let authors = moments
+        .iter()
+        .map(|moment| authors_at_moment(index, *moment, &dated_kinds, &items))
         .collect::<Result<Vec<_>, _>>()?;
+    let queries = queries_at(index, &moments, &field_queries(types, &items))?;
     Ok(IndexSnapshot {
         build: index.build().clone(),
         dated,
@@ -172,7 +174,81 @@ pub fn snapshot(index: &impl ContentIndex) -> Result<IndexSnapshot, IndexError> 
         terms,
         archives,
         queries,
+        addresses,
+        authors,
     })
+}
+
+/// The answers of `asked` at each of `moments`.
+fn queries_at(
+    index: &impl ContentIndex,
+    moments: &BTreeSet<Timestamp>,
+    asked: &[(ContentKind, FieldQuery)],
+) -> Result<Vec<QueriesAtMoment>, IndexError> {
+    moments
+        .iter()
+        .map(|moment| {
+            asked
+                .iter()
+                .map(|(kind, query)| {
+                    index
+                        .query(*moment, *kind, query, 0, u64::MAX)
+                        .map(|found| (*kind, query.clone(), found))
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map(|answers| (*moment, answers))
+        })
+        .collect()
+}
+
+/// The address of each item of `items`, each term of `terms`, and each kind's listing, with
+/// what `index` answers for it.
+fn stored_addresses(
+    index: &impl ContentIndex,
+    items: &[(ContentId, Option<IndexedItem>)],
+    terms: &[(IndexedTerm, Option<IndexedTerm>)],
+) -> Result<Vec<(AddressKey, Option<Target>)>, IndexError> {
+    let build = index.build();
+    let addresses = build.addresses();
+    let keys: BTreeSet<AddressKey> = items
+        .iter()
+        .filter_map(|(_, item)| item.as_ref().and_then(|item| item.address.as_ref()))
+        .chain(terms.iter().map(|(term, _)| &term.address))
+        .map(Address::key)
+        .chain(
+            build
+                .types
+                .kinds()
+                .filter_map(|kind| addresses.listing(kind))
+                .map(|listing| listing.key()),
+        )
+        .collect();
+    keys.into_iter()
+        .map(|key| index.by_address(&key).map(|target| (key, target)))
+        .collect()
+}
+
+/// What `index` answers at `moment` of each author of `items`, for each of `kinds`.
+fn authors_at_moment(
+    index: &impl ContentIndex,
+    moment: Timestamp,
+    kinds: &[ContentKind],
+    items: &[(ContentId, Option<IndexedItem>)],
+) -> Result<AuthorsAtMoment, IndexError> {
+    let names: BTreeSet<&IdentityName> = items
+        .iter()
+        .filter_map(|(_, item)| item.as_ref().map(|item| &item.item.details().author))
+        .collect();
+    kinds
+        .iter()
+        .flat_map(|kind| names.iter().map(move |name| (*kind, *name)))
+        .map(|(kind, name)| {
+            index
+                .by_author(moment, kind, name, 0, u64::MAX)
+                .map(|found| (kind, name.clone(), found))
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(|found| (moment, found))
 }
 
 /// The queries of [`IndexSnapshot::queries`], from `items`, of kinds of `types`.

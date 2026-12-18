@@ -159,10 +159,12 @@ interrupted leaves the previous index as it was. It finds the instance as `whisp
 
 ```text
 $ whisper rebuild-index
-indexed 3 posts, 2 pages, 4 recipes, and 5 terms from 5b6c7d8e9f0a (schema 4) in 0.2 s
+indexed 3 posts, 2 pages, 4 recipes, 5 terms, and 15 addresses from 5b6c7d8e9f0a (schema 5) in 0.2 s
 ```
 
 Each content type `site.toml` declares that has items is counted after posts and pages, by slug.
+The addresses are those of every item that has one, every term's archive, and each kind's
+listing (docs/configuration.md, Permalinks).
 
 It refuses, and leaves the index untouched, when:
 
@@ -174,7 +176,7 @@ It refuses, and leaves the index untouched, when:
 - the configuration, the policy, or the content is invalid, which it reports as `whisper validate`
   does.
 
-`--format json` prints `{"outcome":"built","commit":…,"schema_version":4,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"seconds":…}`,
+`--format json` prints `{"outcome":"built","commit":…,"schema_version":5,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"seconds":…}`,
 or `{"outcome":"refused"|"failed","reason":…,"message":…}`, with `changes` for uncommitted changes
 and the `whisper validate` fields `format`, `valid`, and `files` for invalid content.
 
@@ -196,8 +198,10 @@ written, and whether visitors see it at a moment, then the next instant at which
 (docs/content.md, Statuses and what visitors see). Posts come newest first, as administration lists
 them; pages come depth first, each page's children by slug. Each declared type follows pages in a
 section of its own, by slug, its items newest first if it is dated and depth first if it is
-hierarchical. `--type` lists one kind only: `posts`, `pages`, or the slug of a declared type; any
-other is a bad option. It finds the instance as `whisper validate` does.
+hierarchical. Each line ends with the item's address, written under the site's base address, or
+`(no address)` for an item that has none yet, such as a draft without a date. `--type` lists one
+kind only: `posts`, `pages`, or the slug of a declared type; any other is a bad option. It finds
+the instance as `whisper validate` does.
 
 `--at` takes a moment in a form front matter accepts for dates: a day (`2026-12-21`, its first
 instant), a local date-time (`2026-12-21T09:00`) read in the site's time zone, or a date-time with
@@ -208,29 +212,31 @@ $ whisper content list --at 2026-12-21T08:00:00Z
 at 2026-12-21T08:00:00+00:00 [Europe/London], commit 5b6c7d8e9f0a
 
 posts
-  hidden   scheduled  2026-12-21T09:00:00  -       2026/launch
-  visible  published  2026-12-17           sticky  2026/hello
-  hidden   private    2026-12-01           -       2026/internal
-  hidden   draft      -                    -       2026/notes
+  hidden   scheduled  2026-12-21T09:00:00  -       2026/launch    https://example.com/2026/12/21/launch/
+  visible  published  2026-12-17           sticky  2026/hello     https://example.com/2026/12/17/hello/
+  hidden   private    2026-12-01           -       2026/internal  https://example.com/2026/12/01/internal/
+  hidden   draft      -                    -       2026/notes     (no address)
 
 pages
-  visible  published  -                    about
-  hidden   draft      -                    about/team
+  visible  published  -                    about          https://example.com/about/
+  hidden   draft      -                    about/team     https://example.com/about/team/
 
 next change: 2026-12-21T09:00:00+00:00 [Europe/London]
 ```
 
 It reads the index only, and refuses when the index was not built from the checked-out commit
-with the site's time zone: run `whisper rebuild-index`, then try again.
+with the site's time zone, types, taxonomies, and permalinks: run `whisper rebuild-index`, then
+try again.
 
 `--format json` prints `{"outcome":"listed","commit":…,"moment":…,"posts":[…],"pages":[…],"custom":{"recipes":[…]},"next_change":…}`,
-each post `{"kind","path","status","date","sticky","visible"}`, each page the same without
+each post `{"kind","path","status","date","sticky","visible","address"}`, with `address` `null`
+when the item has none, each page the same without
 `sticky`, and each item of a declared type as a post if its type is dated and as a page otherwise;
 `moment` and `next_change` are UTC instants in RFC 3339, and `next_change` is `null` when nothing
 is waiting. A refusal prints `{"outcome":"refused","reason":…,"message":…}`, where `reason` is
 `no_repository`, `nothing_checked_out`, `no_index`, `stale_index`, `damaged_index`,
 `other_commit`, `other_time_zone`, `other_configuration` (an index built with other taxonomies,
-content types, or fields than `site.toml` declares), `unknown_kind`, or `in_use`.
+content types, fields, or permalinks than `site.toml` declares), `unknown_kind`, or `in_use`.
 
 | Status | `whisper content list` |
 | ------ | ---------------------- |
@@ -328,6 +334,61 @@ when it has none and `rules` holding only the rules it declares. A refusal is th
 | 0 | The types were listed. |
 | 1 | A file could not be read. |
 | 2 | Bad options. |
+| 65 | Nothing checked out, a damaged repository, or no index, or one that is stale, damaged, or built from another commit, time zone, or configuration. |
+| 66 | The site directory holds no repository. |
+| 75 | Another WhisperCMS process is using the index. |
+| 78 | Invalid settings or `site.toml`. |
+
+## Addresses
+
+Every post, page, item of a declared type, term archive, date and author archive, and listing has
+one public address, computed from `site.toml` (docs/configuration.md, Permalinks).
+
+### `whisper address resolve <ADDRESS> [--at MOMENT] [--format human|json]`
+
+Tells what `ADDRESS` names for visitors at a moment, as the site will answer it: `found` when it
+is written as its target's canonical address; `redirect` when it names the target but is written
+otherwise, in other capitals, without its last `/`, or with other percent-encoding, so a visitor
+is sent to the canonical address; or `not found`. A hidden item, an archive or listing without a
+visible item, a page beyond the last, and a malformed address are not found alike, so an address
+tells nothing of what visitors cannot see. `ADDRESS` is a path or a full address under the site's
+base address; a query and fragment are ignored. `--at` and the instance are as for
+`whisper content list`.
+
+```text
+$ whisper address resolve /2026/12/17/Hello-World
+redirect  post 2026/hello-world  https://example.com/2026/12/17/hello-world/
+
+$ whisper address resolve /category/guides/page/2/
+found  category guides, page 2  https://example.com/category/guides/page/2/
+
+$ whisper address resolve /2026/12/
+found  posts of December 2026  https://example.com/2026/12/
+
+$ whisper address resolve /2027/01/01/draft/
+not found
+```
+
+The targets are an item (`post 2026/hello`, `page about/team`, or a type's slug and the item's
+path), a term archive (`category guides`, `tag release`, or a taxonomy's slug and the term's
+path), a listing (`listing of posts`), a date archive (`posts of 17 December 2026`), and an author
+archive (`posts by ana`); a numbered page adds `, page 2`. It reads the index only, and refuses as
+`whisper content list` does, except that a malformed address is answered `not found` without the
+index being read.
+
+`--format json` prints `{"outcome","commit","moment","target","page","address"}`, as the JSON
+Schema [`docs/schemas/address-resolution.schema.json`](schemas/address-resolution.schema.json)
+describes, with `outcome` `found`, `redirect`, or `not_found`, and without `target`, `page`, and
+`address` when it is `not_found`. `target` is `{"type":"item","kind","path"}`,
+`{"type":"term","taxonomy","path"}`, `{"type":"listing","kind"}`,
+`{"type":"date","kind","year"}` with `month` and `day` when the archive has them, or
+`{"type":"author","kind","name"}`. A refusal is that of `whisper content list`.
+
+| Status | `whisper address resolve` |
+| ------ | ------------------------- |
+| 0 | The address was resolved: found, redirected, or not found. |
+| 1 | A file could not be read. |
+| 2 | Bad options, including a moment that cannot be read. |
 | 65 | Nothing checked out, a damaged repository, or no index, or one that is stale, damaged, or built from another commit, time zone, or configuration. |
 | 66 | The site directory holds no repository. |
 | 75 | Another WhisperCMS process is using the index. |

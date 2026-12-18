@@ -216,6 +216,7 @@ fn a_name_that_is_not_unicode_is_refused_by_the_content_check() {
             zone: &TimeZoneName::utc(),
             taxonomies: &testkit::content::sample_taxonomies(),
             types: &domain::content::ContentTypes::default(),
+            permalinks: &domain::address::Permalinks::default(),
         },
         None,
     );

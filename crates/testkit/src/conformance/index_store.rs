@@ -11,12 +11,14 @@ use application::index::{
     Condition, ContentIndex, Direction, FieldQuery, INDEX_SCHEMA_VERSION, IndexBuild, IndexError,
     IndexRebuild, IndexStore, IndexedItem, IndexedTerm, MAX_CONDITIONS, Test, snapshot,
 };
+use domain::address::{Address, Target};
 use domain::configuration::TimeZoneName;
 use domain::content::{
     ContentDate, ContentId, ContentItem, ContentKind, ContentType, ContentTypes, Decimal,
     FieldDeclaration, FieldName, FieldOptions, FieldRules, FieldText, FieldType, FieldValue,
     Fields, Slug, Sticky, TaxonomySlug, TermId, TermPath, TypeSlug, WrittenDate,
 };
+use domain::policy::IdentityName;
 use domain::repository::CommitId;
 use jiff::{SignedDuration, Timestamp};
 
@@ -52,6 +54,7 @@ fn build(commit: [u8; 20], zone: &TimeZoneName, items: &[IndexedItem]) -> IndexB
         taxonomies: crate::content::sample_taxonomies(),
         types,
         custom,
+        permalinks: domain::address::Permalinks::default(),
     }
 }
 
@@ -66,7 +69,7 @@ fn kinds(index: &impl ContentIndex) -> Vec<ContentKind> {
 }
 
 /// Replaces the index of `store` with `items` and `terms`, put in the order given, the terms
-/// between the first item and the others, as `build`.
+/// and then the addresses of [`stored`] between the first item and the others, as `build`.
 fn replace<'a>(
     store: &impl IndexStore,
     items: impl IntoIterator<Item = &'a IndexedItem>,
@@ -74,13 +77,179 @@ fn replace<'a>(
     build: &IndexBuild,
 ) -> Result<(), IndexError> {
     let mut rebuild = store.rebuild()?;
-    let mut items = items.into_iter();
-    items
-        .next()
+    let items: Vec<&IndexedItem> = items.into_iter().collect();
+    let addresses = stored(build, items.iter().copied(), terms);
+    let (first, others) = items
+        .split_first()
+        .map_or((None, &[][..]), |(first, others)| (Some(*first), others));
+    first
         .map_or(Ok(()), |item| rebuild.put(item))
         .and_then(|()| terms.iter().try_for_each(|term| rebuild.put_term(term)))
-        .and_then(|()| items.try_for_each(|item| rebuild.put(item)))
+        .and_then(|()| {
+            addresses
+                .iter()
+                .try_for_each(|(address, target)| rebuild.put_address(address, target))
+        })
+        .and_then(|()| others.iter().try_for_each(|item| rebuild.put(item)))
         .and_then(|()| rebuild.commit(build))
+}
+
+/// The addresses the suite stores for `items` and `terms` built as `build`, in the order given:
+/// a listing for each kind of the build, then each item's and each term's.
+fn stored<'a>(
+    build: &IndexBuild,
+    items: impl Iterator<Item = &'a IndexedItem>,
+    terms: &[IndexedTerm],
+) -> Vec<(Address, Target)> {
+    let listings = build.types.kinds().filter_map(|kind| {
+        Address::new(["listing", kind.folder()])
+            .ok()
+            .map(|address| (address, Target::Listing(kind)))
+    });
+    let items = items.filter_map(|item| {
+        item.address
+            .clone()
+            .map(|address| (address, Target::Item(item.item.id())))
+    });
+    let terms = terms
+        .iter()
+        .map(|term| (term.address.clone(), Target::Term(term.term.id().clone())));
+    listings.chain(items).chain(terms).collect()
+}
+
+/// `items`, every other one with an address of its own under `item/`, its kind, and its path.
+fn addressed(items: &[IndexedItem]) -> Vec<IndexedItem> {
+    items
+        .iter()
+        .zip([true, false].into_iter().cycle())
+        .map(|(item, has)| {
+            let id = item.item.id();
+            let kind = id.kind();
+            let segments = ["item", kind.folder()]
+                .into_iter()
+                .chain(id.path().as_str().split('/'));
+            let address = Address::new(segments).ok().filter(|_| has);
+            item.clone().with_address(address)
+        })
+        .collect()
+}
+
+/// Whether `by_address` answers the key of each of `addresses` with its target, and nothing for
+/// the keys of the segments before each, of the home address, and of an address none has.
+fn answers_addresses(index: &impl ContentIndex, addresses: &[(Address, Target)]) -> bool {
+    let found = addresses
+        .iter()
+        .all(|(address, target)| index.by_address(&address.key()) == Ok(Some(target.clone())));
+    let keys: BTreeSet<_> = addresses.iter().map(|(address, _)| address.key()).collect();
+    let above = addresses.iter().flat_map(|(address, _)| {
+        let segments = address.segments();
+        (0..segments.len()).filter_map(|end| Address::new(segments.iter().take(end)).ok())
+    });
+    let absent = above
+        .chain(Address::new(["no-such-address"]).ok())
+        .map(|address| address.key())
+        .filter(|key| !keys.contains(key))
+        .all(|key| index.by_address(&key) == Ok(None));
+    found && absent
+}
+
+/// The items of a dated `kind` of `items` visible at `moment` that `keep` keeps, newest first:
+/// by the instant they became visible descending, then by identity.
+fn dated_where(
+    items: &[IndexedItem],
+    moment: Timestamp,
+    kind: ContentKind,
+    keep: impl Fn(&IndexedItem) -> bool,
+) -> Vec<ContentId> {
+    let mut posts: Vec<_> = items
+        .iter()
+        .filter(|item| {
+            dated(item) && item.item.kind() == kind && item.visible_from.at(moment) && keep(item)
+        })
+        .map(|item| (Reverse(item.visible_from), item.item.id()))
+        .collect();
+    posts.sort();
+    posts.into_iter().map(|(_, id)| id).collect()
+}
+
+/// The ranges around `instant`: the nanosecond it is, the nanosecond before it, and the day
+/// around it.
+fn around(instant: Timestamp) -> impl Iterator<Item = (Timestamp, Timestamp)> {
+    let nanosecond = SignedDuration::from_nanos(1);
+    let half_day = SignedDuration::from_hours(12);
+    let range = move |before: SignedDuration, after: SignedDuration| {
+        instant
+            .checked_sub(before)
+            .ok()
+            .zip(instant.checked_add(after).ok())
+    };
+    [
+        range(SignedDuration::ZERO, nanosecond),
+        range(nanosecond, SignedDuration::ZERO),
+        range(half_day, half_day),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+/// The moments and ranges worth asking `between` about: at the last instant there is, the ranges
+/// around each instant an item becomes visible, and at every moment worth asking about, the
+/// ranges around it, so that ranges ending before, at, and after the moment are all asked; and
+/// every instant at the first and last.
+fn ranges(items: &[IndexedItem]) -> Vec<(Timestamp, (Timestamp, Timestamp))> {
+    let every = (Timestamp::MIN, Timestamp::MAX);
+    let last = items
+        .iter()
+        .filter_map(|item| item.visible_from.instant())
+        .flat_map(around)
+        .map(|range| (Timestamp::MAX, range));
+    let near = moments(items)
+        .into_iter()
+        .flat_map(|moment| around(moment).map(move |range| (moment, range)));
+    last.chain(near)
+        .chain([(Timestamp::MIN, every), (Timestamp::MAX, every)])
+        .collect()
+}
+
+/// Whether `between` lists, for each kind and each moment and range of [`ranges`], the items of
+/// the kind visible at the moment that became visible in the range, newest first, whole and in
+/// windows of 2 and 7.
+fn lists_between(index: &impl ContentIndex, items: &[IndexedItem]) -> bool {
+    ranges(items).into_iter().all(|(moment, (from, until))| {
+        kinds(index).into_iter().all(|kind| {
+            let within = |item: &IndexedItem| {
+                item.visible_from
+                    .instant()
+                    .is_some_and(|instant| from <= instant && instant < until)
+            };
+            let expected = dated_where(items, moment, kind, within);
+            pages(&expected, &[2, 7], |offset, limit| {
+                index.between(moment, kind, from, until, offset, limit)
+            })
+        })
+    })
+}
+
+/// Whether `by_author` lists, at every moment worth asking about, for each kind and for each
+/// author of `items` and one none has, that author's items of the kind visible then, newest
+/// first, whole and in windows of 2 and 7.
+fn lists_by_author(index: &impl ContentIndex, items: &[IndexedItem]) -> bool {
+    let authors: BTreeSet<IdentityName> = items
+        .iter()
+        .map(|item| item.item.details().author.clone())
+        .chain(IdentityName::new("no-such-author").ok())
+        .collect();
+    moments(items).into_iter().all(|moment| {
+        kinds(index).into_iter().all(|kind| {
+            authors.iter().all(|author| {
+                let by = |item: &IndexedItem| &item.item.details().author == author;
+                let expected = dated_where(items, moment, kind, by);
+                pages(&expected, &[2, 7], |offset, limit| {
+                    index.by_author(moment, kind, author, offset, limit)
+                })
+            })
+        })
+    })
 }
 
 /// The items of `kind` of `items` when it is dated, newest first: by date descending, then by
@@ -677,6 +846,46 @@ fn order_free<S: IndexStore>(
             == reversed.open().and_then(|index| snapshot(&index))
 }
 
+/// Whether `index`, built from `items`, `terms`, and the addresses [`stored`] gives for them
+/// as `build`, answers `by_address`, `between`, and `by_author` as the contract says; every rule
+/// fails when there is no index.
+///
+/// # Errors
+///
+/// A message naming each rule that does not hold.
+fn addresses_hold(
+    index: Option<&impl ContentIndex>,
+    items: &[IndexedItem],
+    terms: &[IndexedTerm],
+    build: &IndexBuild,
+) -> Result<(), String> {
+    let addresses = stored(build, items.iter(), terms);
+    let (resolved, between, authored) = index.map_or((false, false, false), |index| {
+        (
+            answers_addresses(index, &addresses),
+            lists_between(index, items),
+            lists_by_author(index, items),
+        )
+    });
+    verdict(
+        "IndexStore",
+        [
+            (
+                resolved,
+                "by_address must answer each stored address's key with its target, and nothing for a key not stored",
+            ),
+            (
+                between,
+                "between must list the items of a dated kind visible at the moment that became visible in the range, its end excluded, newest first, in windows without repeats or gaps",
+            ),
+            (
+                authored,
+                "by_author must list the author's items of a dated kind visible at the moment, newest first, in windows without repeats or gaps",
+            ),
+        ],
+    )
+}
+
 /// Checks through the port only, with stores from `fresh` that each start empty, and `items`, a
 /// valid set of at least three items of posts, pages, and the kinds of
 /// [`crate::content::sample_types`] whose dates mean instants in `zone`: that a new
@@ -700,21 +909,20 @@ pub fn check<S: IndexStore>(
     terms: &[IndexedTerm],
     zone: &TimeZoneName,
 ) -> Result<(), String> {
+    let items = &addressed(items);
     let fewer: Vec<IndexedItem> = items.iter().skip(1).cloned().collect();
     let (first, second) = (build(FIRST, zone, items), build(SECOND, zone, &fewer));
     let store = fresh();
     let missing = matches!(store.open(), Err(IndexError::Missing));
     let built = replace(&store, items, terms, &first).is_ok();
     let opened = store.open();
-    let round_trip = opened
-        .as_ref()
-        .is_ok_and(|index| index.build() == &first && answers(index, items));
-    let visible = opened
-        .as_ref()
-        .is_ok_and(|index| lists_visible(index, items));
-    let next = opened
-        .as_ref()
-        .is_ok_and(|index| finds_next_change(index, items));
+    let (round_trip, visible, next) = opened.as_ref().map_or((false, false, false), |index| {
+        (
+            index.build() == &first && answers(index, items),
+            lists_visible(index, items),
+            finds_next_change(index, items),
+        )
+    });
     let (termed, archived, filtered) = opened.as_ref().map_or((false, false, false), |index| {
         (
             answers_terms(index, terms),
@@ -722,6 +930,7 @@ pub fn check<S: IndexStore>(
             lists_filtered(index, items, terms),
         )
     });
+    let addressed = addresses_hold(opened.as_ref().ok().filter(|_| built), items, terms, &first);
     let kept = opened.as_ref().is_ok_and(|reader| {
         replace(&store, &fewer, terms, &second).is_ok()
             && reader.build() == &first
@@ -742,7 +951,7 @@ pub fn check<S: IndexStore>(
     let replaced = later_put_wins(&fresh, items, terms, &first);
     let same = order_free(&fresh, items, terms, &first);
     let queries = queries_hold(&fresh, items, terms, zone);
-    verdict(
+    let held = verdict(
         "IndexStore",
         [
             (
@@ -798,5 +1007,14 @@ pub fn check<S: IndexStore>(
                 "query must list the items of a kind visible at the moment meeting every condition, each once, in the kind's order or by the sort field with ties in the kind's order and items without a value last, in windows without repeats or gaps, and none of a kind the build does not have",
             ),
         ],
-    )
+    );
+    both(held, addressed)
+}
+
+/// Every failure of `first` and of `second`.
+fn both(first: Result<(), String>, second: Result<(), String>) -> Result<(), String> {
+    match (first, second) {
+        (Ok(()), other) | (other, Ok(())) => other,
+        (Err(first), Err(second)) => Err(format!("{first}\n{second}")),
+    }
 }

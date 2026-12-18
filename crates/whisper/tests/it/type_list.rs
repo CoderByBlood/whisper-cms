@@ -180,6 +180,7 @@ fn an_index_that_does_not_match_the_site_is_refused_with_65() {
                 taxonomies: domain::content::Taxonomies::default(),
                 types: domain::content::ContentTypes::default(),
                 custom: std::collections::BTreeMap::new(),
+                permalinks: domain::address::Permalinks::default(),
             })
             .unwrap();
     }
@@ -249,7 +250,7 @@ fn bad_options_settings_or_repositories_are_refused() {
 /// Checks `value`, at `at`, against the keywords of `schema` that docs/schemas uses: `$ref`,
 /// `type`, `const`, `enum`, `required`, `properties`, `additionalProperties`, `items`, and
 /// `minimum`.
-fn conforms(root: &Value, schema: &Value, value: &Value, at: &str) {
+pub(crate) fn conforms(root: &Value, schema: &Value, value: &Value, at: &str) {
     if let Some(reference) = schema["$ref"].as_str() {
         let name = reference.strip_prefix("#/$defs/").unwrap();
         return conforms(root, root["$defs"].get(name).unwrap(), value, at);

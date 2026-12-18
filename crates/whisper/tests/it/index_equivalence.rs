@@ -64,7 +64,7 @@ const CATEGORIES: &str = "[[terms]]\npath = \"guides\"\nname = \"Guides\"\n\n[[t
 /// The site's types and fields (specs/013-custom-content-types): dated `recipes`, classified by
 /// `cuisines`, and hierarchical `docs`.
 const TYPES: &str = "\n[taxonomies.cuisines]\nname = \"Cuisines\"\nkinds = [\"recipes\"]\n\n\
-    [types.recipes]\nname = \"Recipes\"\n\n[types.docs]\nname = \"Docs\"\nhierarchical = true\n\n\
+    [types.recipes]\nname = \"Recipes\"\n\n[types.docs]\nname = \"Docs\"\nhierarchical = true\nbase = \"handbook\"\n\n\
     [fields.recipes.servings]\ntype = \"integer\"\nmin = 1\nqueryable = true\n\n\
     [fields.recipes.cuisine]\ntype = \"choice\"\nvalues = [\"thai\", \"french\"]\ndefault = \"thai\"\nqueryable = true\n\n\
     [fields.recipes.ingredients]\ntype = \"text\"\nlist = true\nqueryable = true\n\n\
@@ -178,13 +178,15 @@ fn items(site: &Site) -> (IndexBuild, Vec<IndexedItem>, Vec<IndexedTerm>) {
     (index.build().clone(), items, terms)
 }
 
-/// Writes `items` and `terms` as `build` into a new index at `folder`, in the order given.
+/// Writes `items` and `terms` as `build` into a new index at `folder`, in the order given, with
+/// their addresses, then those of the listings.
 fn written(
     folder: PathBuf,
     build: &IndexBuild,
     items: &[IndexedItem],
     terms: &[IndexedTerm],
 ) -> IndexSnapshot {
+    use domain::address::Target;
     let index = RedbIndex::new(folder);
     let mut rebuild = index.rebuild().unwrap();
     for item in items {
@@ -192,6 +194,27 @@ fn written(
     }
     for term in terms {
         rebuild.put_term(term).unwrap();
+    }
+    let addresses = build.addresses();
+    let named = items
+        .iter()
+        .filter_map(|item| {
+            item.address
+                .clone()
+                .map(|address| (address, Target::Item(item.item.id())))
+        })
+        .chain(
+            terms
+                .iter()
+                .map(|term| (term.address.clone(), Target::Term(term.term.id().clone()))),
+        )
+        .chain(build.types.kinds().filter_map(|kind| {
+            addresses
+                .listing(kind)
+                .map(|address| (address, Target::Listing(kind)))
+        }));
+    for (address, target) in named {
+        rebuild.put_address(&address, &target).unwrap();
     }
     rebuild.commit(build).unwrap();
     snapshot(&index.open().unwrap()).unwrap()
@@ -228,6 +251,19 @@ fn every_starting_state_rebuilds_to_the_same_index() {
         archives.iter().any(|(_, kinds)| !kinds[0].is_empty())
             && archives.iter().any(|(_, kinds)| !kinds[3].is_empty())
             && filters.iter().any(|(_, posts)| !posts.is_empty())
+    }));
+    // Addresses that name something, and an author with visible posts and recipes
+    // (specs/014-permalinks-url-resolution).
+    assert!(
+        expected
+            .addresses
+            .iter()
+            .filter(|(_, target)| target.is_some())
+            .count()
+            > 40
+    );
+    assert!(expected.authors.iter().any(|(_, by_kind)| {
+        by_kind.len() >= 2 && by_kind.iter().all(|(_, _, items)| !items.is_empty())
     }));
     // From nothing: the folder deleted.
     fs::remove_dir_all(folder(&site)).unwrap();

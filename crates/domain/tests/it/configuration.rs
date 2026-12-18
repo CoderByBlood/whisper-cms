@@ -530,6 +530,128 @@ fn taxonomies_are_part_of_a_site_and_of_its_fingerprint_only_when_declared() -> 
 }
 
 #[test]
+fn permalinks_are_part_of_a_site_and_of_its_fingerprint_only_when_set() -> TestResult {
+    use std::collections::BTreeSet;
+
+    use domain::address::{Permalinks, Segment, Structure};
+    let base = site("Example", None, "UTC", &[("production", "main")])?;
+    assert_eq!(base.permalinks(), &Permalinks::default());
+    assert_eq!(
+        base.clone()
+            .with_permalinks(Permalinks::default())?
+            .fingerprint(),
+        base.fingerprint(),
+        "a site with the defaults keeps its fingerprint"
+    );
+    let segment = Segment::new;
+    let settings = [
+        Permalinks {
+            posts: Structure::parse("/{slug}/")?,
+            ..Permalinks::default()
+        },
+        Permalinks {
+            category_base: segment("topics")?,
+            ..Permalinks::default()
+        },
+        Permalinks {
+            tag_base: segment("labels")?,
+            ..Permalinks::default()
+        },
+        Permalinks {
+            author_base: segment("by")?,
+            ..Permalinks::default()
+        },
+        Permalinks {
+            page_base: segment("p")?,
+            ..Permalinks::default()
+        },
+        Permalinks {
+            date_base: Some(segment("date")?),
+            ..Permalinks::default()
+        },
+        Permalinks {
+            per_page: domain::address::PerPage::new(20)?,
+            ..Permalinks::default()
+        },
+    ];
+    let mut prints = BTreeSet::from([base.fingerprint().to_string()]);
+    for permalinks in settings {
+        let changed = base.clone().with_permalinks(permalinks.clone())?;
+        assert_eq!(changed.permalinks(), &permalinks);
+        assert!(
+            prints.insert(changed.fingerprint().to_string()),
+            "{permalinks:?}"
+        );
+    }
+    assert_eq!(
+        base.clone().with_permalinks(Permalinks {
+            tag_base: segment("category")?,
+            ..Permalinks::default()
+        }),
+        Err(InvalidValue::SameBase {
+            first: "permalinks.category_base".to_owned(),
+            second: "permalinks.tag_base".to_owned()
+        })
+    );
+    Ok(())
+}
+
+#[test]
+fn bases_of_types_and_taxonomies_are_part_of_a_fingerprint_and_checked() -> TestResult {
+    use std::collections::BTreeSet;
+
+    use domain::address::{Permalinks, Segment, Structure};
+    use domain::content::{
+        ContentKind, ContentType, ContentTypes, Taxonomies, Taxonomy, TaxonomySlug, TermName,
+        TypeSlug,
+    };
+    let base = site("Example", None, "UTC", &[("production", "main")])?;
+    let recipes = ContentKind::Custom(TypeSlug::new("recipes")?);
+    let typed = |base_of: Option<&str>, permalink: Option<&str>| -> Result<_, InvalidValue> {
+        let declared = ContentType::new(recipes, TermName::new("Recipes")?, false).with_address(
+            base_of.map(Segment::new).transpose()?,
+            permalink.map(Structure::parse).transpose()?,
+        )?;
+        base.clone()
+            .with_content_types(ContentTypes::new(vec![declared])?)
+    };
+    let plain = typed(None, None)?;
+    for variant in [
+        typed(Some("food"), None)?,
+        typed(None, Some("/food/{slug}/"))?,
+    ] {
+        assert_ne!(variant.fingerprint(), plain.fingerprint());
+    }
+    assert_eq!(
+        typed(Some("author"), None),
+        Err(InvalidValue::SameBase {
+            first: "permalinks.author_base".to_owned(),
+            second: "types.recipes.base".to_owned()
+        }),
+        "types are checked against the permalinks"
+    );
+    let audience = |base_of: Option<&str>| -> Result<_, InvalidValue> {
+        let taxonomy = Taxonomy::new(
+            TaxonomySlug::new("audience")?,
+            TermName::new("Audience")?,
+            false,
+            BTreeSet::from([ContentKind::Post]),
+        )?
+        .with_base(base_of.map(Segment::new).transpose()?);
+        Ok(base
+            .clone()
+            .with_taxonomies(Taxonomies::new(vec![taxonomy], None)?))
+    };
+    assert_ne!(
+        audience(Some("for"))?.fingerprint(),
+        audience(None)?.fingerprint()
+    );
+    let addresses = base.addresses();
+    assert_eq!(addresses.permalinks(), &Permalinks::default());
+    Ok(())
+}
+
+#[test]
 fn the_fingerprint_of_a_fixed_configuration_never_changes() -> TestResult {
     // The same on every platform and every build of this release (research R6, SC-004).
     let fixed = site(

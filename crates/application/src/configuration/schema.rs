@@ -146,6 +146,55 @@ pub const SITE_SCHEMA: &[Field] = &[
         default: None,
         summary: "The custom fields of each kind, each a `[fields.<kind>.<name>]` table.",
     },
+    Field {
+        name: "permalinks.posts",
+        kind: FieldKind::String,
+        required: false,
+        default: Some("\"/{year}/{month}/{day}/{slug}/\""),
+        summary: "The structure of posts' addresses.",
+    },
+    Field {
+        name: "permalinks.category_base",
+        kind: FieldKind::String,
+        required: false,
+        default: Some("\"category\""),
+        summary: "The first segment of category archives.",
+    },
+    Field {
+        name: "permalinks.tag_base",
+        kind: FieldKind::String,
+        required: false,
+        default: Some("\"tag\""),
+        summary: "The first segment of tag archives.",
+    },
+    Field {
+        name: "permalinks.author_base",
+        kind: FieldKind::String,
+        required: false,
+        default: Some("\"author\""),
+        summary: "The first segment of author archives.",
+    },
+    Field {
+        name: "permalinks.page_base",
+        kind: FieldKind::String,
+        required: false,
+        default: Some("\"page\""),
+        summary: "The segment before the number of a numbered page.",
+    },
+    Field {
+        name: "permalinks.date_base",
+        kind: FieldKind::String,
+        required: false,
+        default: Some("\"\""),
+        summary: "The first segment of date archives; empty for none.",
+    },
+    Field {
+        name: "permalinks.per_page",
+        kind: FieldKind::Integer,
+        required: false,
+        default: Some("10"),
+        summary: "The number of items each page of an archive or listing shows, 1–100.",
+    },
 ];
 
 /// The settings of each custom field a site declares, a `[fields.<kind>.<name>]` table of
@@ -268,6 +317,20 @@ pub const TYPE_SCHEMA: &[Field] = &[
         default: Some("false"),
         summary: "Whether its items have parents, as pages do, rather than dates, as posts do.",
     },
+    Field {
+        name: "base",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The first segment of its addresses; its slug when none.",
+    },
+    Field {
+        name: "permalink",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The structure of a dated type's addresses; `/<base>/{slug}/` when none.",
+    },
 ];
 
 /// The settings of each taxonomy a site declares, a `[taxonomies.<slug>]` table of `site.toml`
@@ -293,6 +356,13 @@ pub const TAXONOMY_SCHEMA: &[Field] = &[
         required: true,
         default: None,
         summary: "The kinds of content it classifies.",
+    },
+    Field {
+        name: "base",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The first segment of its term archives; its slug when none.",
     },
 ];
 
