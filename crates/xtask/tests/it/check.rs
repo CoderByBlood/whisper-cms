@@ -40,19 +40,25 @@ fn healthy(program: &str, args: &[&str]) -> Result<ToolOutput, ToolError> {
     match (program, args) {
         ("rustc", ["--version"]) => output(0, "rustc 1.100.1 (20ddd0171 2026-11-25)\n", ""),
         ("cargo", ["llvm-cov", "--version"]) => output(0, "cargo-llvm-cov 0.9.4\n", ""),
+        ("cargo", ["nextest", "--version"]) => output(
+            0,
+            "cargo-nextest 0.9.111 (342aa1788 2025-11-04)\nrelease: 0.9.111\n",
+            "",
+        ),
         ("cargo", ["deny", "--version"]) => output(0, "cargo-deny 0.22.3\n", ""),
         ("cargo", ["audit", "--version"]) => output(0, "cargo-audit-audit 0.23.0\n", ""),
         _ => output(0, "", ""),
     }
 }
 
-const TOOL_GUARDRAILS: [GuardrailName; 8] = [
+const TOOL_GUARDRAILS: [GuardrailName; 9] = [
     GuardrailName::Toolchain,
     GuardrailName::Fmt,
     GuardrailName::Clippy,
     GuardrailName::Tests,
     GuardrailName::Doctests,
     GuardrailName::Coverage,
+    GuardrailName::Timing,
     GuardrailName::Deny,
     GuardrailName::Audit,
 ];
@@ -344,7 +350,7 @@ fn the_toolchain_guardrail_fails_without_a_usable_pin() -> Result<(), String> {
 fn coverage_below_the_threshold_fails_with_the_uncovered_locations() {
     fn low_coverage(program: &str, args: &[&str]) -> Result<ToolOutput, ToolError> {
         match args {
-            ["llvm-cov", "report" | "--workspace", ..] if args.contains(&"--fail-under-lines") => {
+            ["llvm-cov", "report" | "nextest", ..] if args.contains(&"--fail-under-lines") => {
                 output(
                     1,
                     "crates/xtask/src/lib.rs: 12, 13\n",
@@ -372,7 +378,12 @@ fn coverage_below_the_threshold_fails_with_the_uncovered_locations() {
 fn a_failing_test_run_fails_the_tests_guardrail() {
     fn tests_fail(program: &str, args: &[&str]) -> Result<ToolOutput, ToolError> {
         match args {
-            ["llvm-cov", "--workspace", ..] => output(101, "test result: FAILED. 1 failed\n", ""),
+            ["llvm-cov", "nextest", ..] => output(
+                100,
+                "",
+                "    PASS [   0.004s] (1/2) a::it fine\n    FAIL [   0.004s] (2/2) a::it broken\n\
+                 Summary 2 tests run: 1 failed\n",
+            ),
             _ => healthy(program, args),
         }
     }
@@ -383,6 +394,88 @@ fn a_failing_test_run_fails_the_tests_guardrail() {
     );
     let tests = messages(outcome_of(&report, GuardrailName::Tests));
     assert!(tests.contains("1 failed"), "{tests}");
+    assert!(tests.contains("a::it broken"), "{tests}");
+    assert!(!tests.contains("a::it fine"), "{tests}");
+}
+
+#[test]
+fn the_test_guardrails_need_nextest() {
+    fn no_nextest(program: &str, args: &[&str]) -> Result<ToolOutput, ToolError> {
+        match args {
+            ["nextest", ..] => output(101, "", "error: no such command: `nextest`\n"),
+            _ => healthy(program, args),
+        }
+    }
+    let names = [
+        GuardrailName::Tests,
+        GuardrailName::Coverage,
+        GuardrailName::Timing,
+    ];
+    for name in names {
+        let report = check(&fixture("minimal"), &[name], &FakeRunner(no_nextest));
+        let message = messages(outcome_of(&report, name));
+        assert!(
+            message.contains("cargo install --locked cargo-nextest"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn passing_tests_report_the_slowest_of_them_slowest_first() {
+    fn timed(program: &str, args: &[&str]) -> Result<ToolOutput, ToolError> {
+        match args {
+            ["llvm-cov", "nextest", ..] | ["nextest", "run", ..] => output(
+                0,
+                "",
+                "    Finished `test` profile\n\
+                 \x20       PASS [   0.004s] (1/7) a::it one\n\
+                 \x20       SLOW [> 60.000s] (   ) a::it slow\n\
+                 \x20       PASS [  61.250s] (2/7) a::it slow\n\
+                 \x20       PASS [   9.000s] a::it without_a_count\n\
+                 \x20       PASS [  10.500s] (4/7) a::it three\n\
+                 \x20       PASS [   1.000s] (5/7) a::it four\n\
+                 \x20       PASS [   2.000s] (6/7) a::it five\n\
+                 \x20       PASS [ unknown] (7/7) a::it six\n\
+                 \x20    Summary [  62.000s] 7 tests run: 7 passed\n",
+            ),
+            _ => healthy(program, args),
+        }
+    }
+    for name in [GuardrailName::Tests, GuardrailName::Timing] {
+        let report = check(&fixture("minimal"), &[name], &FakeRunner(timed));
+        assert!(report.passed());
+        let rendered = report.render();
+        let lines: Vec<&str> = rendered.lines().skip(1).collect();
+        assert_eq!(
+            lines,
+            [
+                "      slowest tests:",
+                "          61.2s  a::it slow",
+                "          10.5s  a::it three",
+                "           9.0s  a::it without_a_count",
+                "           2.0s  a::it five",
+                "           1.0s  a::it four",
+                "1 passed, 0 failed, 0 not applicable",
+            ],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_failing_timing_test_fails_the_timing_guardrail() {
+    fn too_slow(program: &str, args: &[&str]) -> Result<ToolOutput, ToolError> {
+        match args {
+            ["nextest", "run", ..] => output(100, "", "lookups took 12ms at p95\n"),
+            _ => healthy(program, args),
+        }
+    }
+    let selected = [GuardrailName::Timing];
+    let report = check(&fixture("minimal"), &selected, &FakeRunner(too_slow));
+    let timing = messages(outcome_of(&report, GuardrailName::Timing));
+    assert!(timing.contains("12ms at p95"), "{timing}");
+    assert!(timing.contains("--release"), "{timing}");
 }
 
 #[test]

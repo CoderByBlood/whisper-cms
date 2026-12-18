@@ -1,6 +1,5 @@
 //! A large policy set loads and decides quickly (SC-003). The bounds are SC-003's in builds
-//! without debug assertions and ten times them otherwise, where Cedar runs several times slower;
-//! feature 10's benchmarks take over measuring.
+//! without debug assertions and ten times them otherwise, where Cedar runs several times slower.
 //!
 //! The set is shaped like the default roles, scaled up: fifty roles in chains of five, each
 //! including the one before it as Author includes Contributor, each granting three actions, some

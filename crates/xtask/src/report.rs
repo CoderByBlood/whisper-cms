@@ -20,6 +20,8 @@ pub enum GuardrailName {
     Doctests,
     /// Lines, regions, and functions are all 100 % covered.
     Coverage,
+    /// The timing tests meet their bounds in a release build.
+    Timing,
     /// The crates used by admin clients build for every mobile target.
     Mobile,
     /// Only allowed dependency edges exist, and the core reaches no banned crate.
@@ -38,13 +40,14 @@ pub enum GuardrailName {
 
 impl GuardrailName {
     /// Every guardrail, in run order.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Toolchain,
         Self::Fmt,
         Self::Clippy,
         Self::Tests,
         Self::Doctests,
         Self::Coverage,
+        Self::Timing,
         Self::Mobile,
         Self::DependencyGraph,
         Self::Allowlist,
@@ -64,6 +67,7 @@ impl GuardrailName {
             Self::Tests => "tests",
             Self::Doctests => "doctests",
             Self::Coverage => "coverage",
+            Self::Timing => "timing",
             Self::Mobile => "mobile",
             Self::DependencyGraph => "dependency-graph",
             Self::Allowlist => "allowlist",
@@ -155,6 +159,8 @@ impl<'a> IntoIterator for &'a Findings {
 pub enum Outcome {
     /// No rule was broken.
     Passed,
+    /// No rule was broken, and these lines are worth knowing.
+    PassedWith(Vec<String>),
     /// At least one rule was broken, or the guardrail could not run.
     Failed(Findings),
     /// The guardrail does not apply yet, for the reason given.
@@ -194,6 +200,10 @@ impl GuardrailResult {
         let name = self.name.as_str();
         match &self.outcome {
             Outcome::Passed => format!("PASS  {name:<16}  {seconds:.1}s\n"),
+            Outcome::PassedWith(notes) => notes.iter().fold(
+                format!("PASS  {name:<16}  {seconds:.1}s\n"),
+                |text, note| text + "      " + note + "\n",
+            ),
             Outcome::NotApplicable(reason) => {
                 format!("N/A   {name:<16}  {seconds:.1}s  {reason}\n")
             }
@@ -242,7 +252,7 @@ impl Report {
     pub fn summary(&self) -> String {
         format!(
             "{} passed, {} failed, {} not applicable\n",
-            self.count(|o| matches!(o, Outcome::Passed)),
+            self.count(|o| matches!(o, Outcome::Passed | Outcome::PassedWith(_))),
             self.count(|o| matches!(o, Outcome::Failed(_))),
             self.count(|o| matches!(o, Outcome::NotApplicable(_))),
         )

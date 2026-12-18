@@ -56,6 +56,7 @@ fn every_guardrail_has_its_command_line_name_in_run_order() {
             "tests",
             "doctests",
             "coverage",
+            "timing",
             "mobile",
             "dependency-graph",
             "allowlist",
@@ -79,6 +80,20 @@ fn a_report_passes_when_nothing_failed() {
     ]);
     assert!(report.passed());
     assert_eq!(report.results().len(), 2);
+}
+
+#[test]
+fn a_pass_with_notes_is_a_pass_that_renders_them() {
+    let passed = Outcome::PassedWith(vec!["note one".into(), "note two".into()]);
+    let report = Report::new(vec![result(GuardrailName::Tests, passed)]);
+    assert!(report.passed());
+    assert_eq!(
+        report.render(),
+        "PASS  tests             1.5s\n\
+         \x20     note one\n\
+         \x20     note two\n\
+         1 passed, 0 failed, 0 not applicable\n"
+    );
 }
 
 #[test]

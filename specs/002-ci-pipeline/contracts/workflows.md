@@ -11,7 +11,8 @@ cancel-in-progress: ${{ github.event_name == 'pull_request' }} }`.
 
 | Job (check name) | Runs on | Steps |
 | ---------------- | ------- | ----- |
-| `check (linux)`, `check (macos)`, `check (windows)` — matrix, `fail-fast: false`, timeout 45 min | `ubuntu-latest`, `macos-latest`, `windows-latest` | checkout (`persist-credentials: false`); rust-cache (saves only on `main`); install-action: `cargo-llvm-cov@0.9.4,cargo-deny@0.22.3,cargo-audit@0.23.0`; install the Miri toolchain only if `allowlist.toml` has `[[unsafe]]`; `cargo xtask check`; `cargo xtask coverage export --output coverage-<platform>.json`; upload artifact `coverage-<platform>` |
+| `check (linux)`, `check (macos)`, `check (windows)` — matrix, `fail-fast: false`, timeout 45 min | `ubuntu-latest`, `macos-latest`, `windows-latest` | checkout (`persist-credentials: false`); rust-cache (saves only on `main`); install-action: `cargo-nextest@0.9.111,cargo-llvm-cov@0.9.4,cargo-deny@0.22.3,cargo-audit@0.23.0`; install the Miri toolchain only if `allowlist.toml` has `[[unsafe]]`; `cargo xtask check --except timing`; `cargo xtask coverage export --output coverage-<platform>.json`; upload artifact `coverage-<platform>` |
+| `timing (linux)`, `timing (macos)`, `timing (windows)` — matrix, `fail-fast: false`, timeout 45 min | the same three | checkout; rust-cache; install-action: `cargo-nextest@0.9.111`; `cargo xtask check --only timing` |
 | `coverage`, `needs: check`, `if: always()` | `ubuntu-latest` | fail unless `needs.check.result == 'success'`; checkout; download every `coverage-*` artifact; `cargo xtask coverage merge coverage-*/coverage-*.json` |
 
 Guarantees: each platform reports its own result (US1 #4); a check failure anywhere makes

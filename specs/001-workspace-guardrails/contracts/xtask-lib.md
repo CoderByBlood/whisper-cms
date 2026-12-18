@@ -8,10 +8,10 @@ a tool.
 ## Reporting
 
 ```rust
-pub enum GuardrailName { Toolchain, Fmt, Clippy, Tests, Doctests, Coverage, DependencyGraph,
-                         Allowlist, SourceRules, Deny, Audit, Miri }
+pub enum GuardrailName { Toolchain, Fmt, Clippy, Tests, Doctests, Coverage, Timing, Mobile,
+                         DependencyGraph, Allowlist, SourceRules, Deny, Audit, Miri }
 impl GuardrailName {
-    pub const ALL: [Self; 12];                 // run order
+    pub const ALL: [Self; 14];                 // run order
     pub const fn as_str(self) -> &'static str; // the command-line name; also `Display`
 }
 pub struct Finding { pub rule: String, pub location: String, pub message: String }
@@ -23,7 +23,7 @@ impl Findings {
     pub fn iter(&self) -> impl Iterator<Item = &Finding>;
     pub fn count(&self) -> usize;
 }
-pub enum Outcome { Passed, Failed(Findings), NotApplicable(String) }
+pub enum Outcome { Passed, PassedWith(Vec<String>), Failed(Findings), NotApplicable(String) }
 impl Outcome {
     pub fn from_findings(findings: Vec<Finding>) -> Self; // Passed if empty
     pub fn failed(finding: Finding) -> Self;

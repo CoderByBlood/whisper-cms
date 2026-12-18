@@ -67,7 +67,7 @@ fn audit_findings(results: &[crate::GuardrailResult]) -> Vec<Finding> {
         .iter()
         .flat_map(|result| match &result.outcome {
             Outcome::Failed(findings) => findings.iter().cloned().collect(),
-            Outcome::Passed | Outcome::NotApplicable(_) => Vec::new(),
+            Outcome::Passed | Outcome::PassedWith(_) | Outcome::NotApplicable(_) => Vec::new(),
         })
         .collect()
 }

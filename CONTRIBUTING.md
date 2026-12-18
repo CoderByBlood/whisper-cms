@@ -146,7 +146,8 @@ cargo xtask check
 It reports each guardrail as `PASS`, `FAIL`, or `N/A`, keeps going after a
 failure so you see every problem at once, and exits with status 1 if anything
 failed. Run a subset with `--only`, for example
-`cargo xtask check --only fmt clippy`. The guardrails and the tools behind them
+`cargo xtask check --only fmt clippy`, or leave some out with `--except`, for
+example `cargo xtask check --except timing`. The guardrails and the tools behind them
 are listed in [`docs/engineering-standards.md`](docs/engineering-standards.md).
 
 Before the first run, install the tools:
@@ -158,7 +159,7 @@ Before the first run, install the tools:
 2. The guardrail tools:
 
    ```sh
-   cargo install --locked cargo-llvm-cov cargo-deny cargo-audit
+   cargo install --locked cargo-nextest cargo-llvm-cov cargo-deny cargo-audit
    ```
 
 The check tells you if a tool is missing or too old, with the command that
@@ -229,11 +230,13 @@ remove every entry they create:
 Every pull request runs four required checks, and `main` accepts a pull request
 only when all of them pass:
 
-- `check (linux)`, `check (macos)`, and `check (windows)` run `cargo xtask check`
-  on a fresh checkout of each platform. A failure shows the same report you get
+- `check (linux)`, `check (macos)`, and `check (windows)` run
+  `cargo xtask check --except timing` on a fresh checkout of each platform. A failure shows the same report you get
   locally, so reproduce it with `cargo xtask check`, or with
   `cargo xtask check --only <guardrail>` for the guardrail that failed. A failure
   on another platform than yours is usually a path or line-ending difference.
+- `timing (linux)`, `timing (macos)`, and `timing (windows)` run the timing tests
+  in a release build. Reproduce a failure with `cargo xtask check --only timing`.
 - `coverage` merges the coverage of the three platforms and requires 100 % of
   lines, regions, and functions. It lists each uncovered `path:line:column`.
   Reproduce it locally with

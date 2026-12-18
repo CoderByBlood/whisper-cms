@@ -24,16 +24,17 @@ same rule is fine, dropping the check is not. Decisions recorded here are explai
   `allowlist.toml` has an `[[unsafe]]` entry, with
   `rustup toolchain install nightly-2026-12-14 --component miri`.
 - Guardrail tools and their minimum versions, which `cargo xtask check` verifies before running
-  them: `cargo-llvm-cov` 0.9, `cargo-deny` 0.22, and `cargo-audit` 0.23. Install them with
-  `cargo install --locked cargo-llvm-cov cargo-deny cargo-audit`. CI installs exact versions:
-  `cargo-llvm-cov` 0.9.4, `cargo-deny` 0.22.3, `cargo-audit` 0.23.0, and, for the weekly
+  them: `cargo-nextest` 0.9.100, `cargo-llvm-cov` 0.9, `cargo-deny` 0.22, and `cargo-audit` 0.23.
+  Install them with
+  `cargo install --locked cargo-nextest cargo-llvm-cov cargo-deny cargo-audit`. CI installs exact
+  versions: `cargo-nextest` 0.9.111, `cargo-llvm-cov` 0.9.4, `cargo-deny` 0.22.3, `cargo-audit` 0.23.0, and, for the weekly
   mutation run, `cargo-mutants` 27.1.0.
 
 ## Local check
 
 `cargo xtask check` runs every guardrail below and reports each as `PASS`, `FAIL`, or `N/A`:
-`toolchain`, `fmt`, `clippy`, `tests`, `doctests`, `coverage`, `mobile`, `dependency-graph`,
-`allowlist`, `source-rules`, `deny`, `audit`, and `miri`. It runs all of them even when one fails,
+`toolchain`, `fmt`, `clippy`, `tests`, `doctests`, `coverage`, `timing`, `mobile`,
+`dependency-graph`, `allowlist`, `source-rules`, `deny`, `audit`, and `miri`. It runs all of them even when one fails,
 and exits with status 1 if any failed. `--only <guardrail>...` runs a subset. CI calls the same
 command, so local and CI results agree. The `xtask` crate implements it
 (`specs/001-workspace-guardrails/contracts/`, `specs/002-ci-pipeline/contracts/`).
@@ -86,6 +87,18 @@ stay out of extensions' reach (feature 06, FR-016).
   `testkit::telemetry::capture`: it stays a binary of its own (`tests/<name>.rs`), because tracing
   caches per process whether a call site is wanted, and tests running at the same time without a
   subscriber would race with the capture. Run one module's tests with `cargo test -p <crate> --test it <module>::`.
+- **Timing tests** check a specification's time bounds. They live in a module named `timing` or
+  `<subject>_timing`, the name that `.config/nextest.toml` selects them by. The `timing` guardrail
+  runs them in a release build, one at a time, so the bounds are the specification's own; the
+  `tests` guardrail leaves them out, because they are slow in an instrumented debug build and
+  measure nothing there. So they give no coverage: code they reach needs an ordinary contract test
+  too. Run them with `cargo xtask check --only timing`.
+- **An ordinary test must stay quick.** `tests` prints the slowest tests of every run, and
+  `.config/nextest.toml` stops and fails one that runs for two minutes on any platform. Make such a
+  test smaller, or move it to a timing module if it measures time; don't raise the limit. Windows
+  runs the suite two to three times slower than Linux, so check its CI log when adding a heavy test.
+- `cargo nextest` runs each test in a process of its own, so tests share nothing in memory; a test
+  that uses something outside the process, such as a key store entry, must use a name of its own.
 - Build settings for speed: the `dev` profile, which tests use, keeps only line tables for debug
   information (file and line in panics, no full debug info to link), and Windows links with
   `rust-lld` (`.cargo/config.toml`). A Dev Drive for the Windows CI job was tried and made every
@@ -220,6 +233,8 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
 | Dependency graph | `cargo xtask check` (`dependency-graph`), reading `cargo metadata` | I |
 | Property-based tests | `proptest` | XVI.6 |
 | No `#[cfg(test)]` in `src/` | `cargo xtask check` (`source-rules`), parsing `crates/*/src/` | XVI.5 |
+| Ordinary tests, and their time limit | `cargo xtask check` (`tests`), running `cargo-nextest` | XVI |
+| Time bounds | `cargo xtask check` (`timing`): the timing tests in a release build | VII, VIII |
 | Coverage | `cargo-llvm-cov`: lines, regions, and functions at 100 %, merged across the platform matrix | XVII |
 | No coverage exclusions | `cargo xtask check` (`source-rules`): exclusion attributes and `ignore-filename-regex` | XVII.3 |
 | Mutation testing | `cargo-mutants`, weekly on `main`; surviving mutants are filed as defects | XVII |
@@ -234,9 +249,10 @@ commands, so a failing check is reproduced locally with the same command.
 
 | Check | Runner | What runs |
 | ----- | ------ | --------- |
-| `check (linux)` | `ubuntu-latest` | `cargo xtask check`: every guardrail, including the mobile builds and Miri |
+| `check (linux)` | `ubuntu-latest` | `cargo xtask check --except timing`: every other guardrail, including the mobile builds and Miri |
 | `check (macos)` | `macos-latest` | the same |
 | `check (windows)` | `windows-latest` | the same |
+| `timing (linux)`, `timing (macos)`, `timing (windows)` | the same three | `cargo xtask check --only timing`, at the same time as `check` |
 | `coverage` | `ubuntu-latest` | `cargo xtask coverage merge` of the three platforms' exports; fails if any `check` failed |
 
 - Each `check` job exports its coverage by source region (`cargo xtask coverage export`); the

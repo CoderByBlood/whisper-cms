@@ -1,0 +1,16 @@
+# How `cargo nextest` runs the tests (docs/engineering-standards.md, Tests and coverage).
+# `cargo xtask check` runs both profiles: `tests` the default one, `timing` the other.
+
+# Every test but the timing tests, which are those in a module named `timing` or `*_timing`.
+[profile.default]
+default-filter = "not test(timing::)"
+fail-fast = false
+# An ordinary test is stopped, and fails, after two minutes. Make it smaller rather than raising
+# this: the limit is what keeps CI's slowest platform within its time.
+slow-timeout = { period = "60s", terminate-after = 2 }
+
+# The timing tests, one at a time so that none measures another's work.
+[profile.timing]
+default-filter = "test(timing::)"
+test-threads = 1
+slow-timeout = { period = "60s", terminate-after = 10 }
