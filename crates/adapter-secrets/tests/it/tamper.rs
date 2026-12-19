@@ -99,7 +99,7 @@ fn a_truncated_extended_or_oversized_file_is_damaged() {
         .open(large.store_file())
         .unwrap();
     file.set_len(MAX_FILE + 4096).unwrap();
-    let damaged = large.store.load(&key(1));
+    let damaged = large.store.load(&key(1)).map(|secrets| secrets.len());
     assert!(
         matches!(&damaged, Err(SecretsError::Damaged { reason, .. }) if reason.contains("authentication tag")),
         "{damaged:?}"

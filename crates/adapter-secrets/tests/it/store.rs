@@ -173,5 +173,8 @@ fn a_store_at_a_path_the_platform_refuses_is_an_io_error() {
             now: jiff::Timestamp::UNIX_EPOCH,
         },
     );
-    assert!(matches!(&set, Err(SecretsError::Io { .. })), "{set:?}");
+    assert!(
+        matches!(set, Err(SecretsError::Io { .. })),
+        "setting a secret there is not an I/O error"
+    );
 }
