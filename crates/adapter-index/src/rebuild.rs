@@ -2,23 +2,21 @@
 //! (research R3). A failure inside the transaction, such as a full disk, is reported as damage:
 //! nothing is committed, and the rebuild can be run again.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use application::index::{
     IndexBuild, IndexError, IndexRebuild, IndexedItem, IndexedTerm, decode_item, encode_build,
     encode_fields, encode_item, encode_target, encode_term,
 };
 use domain::address::{Address, Target};
-use domain::content::{
-    ContentItem, ContentTypes, FieldValue, Fields, TermId, TermPath, VisibleFrom,
-};
+use domain::content::{ContentItem, ContentKind, ContentTypes, FieldValue, Fields, VisibleFrom};
 use redb::{ReadableTable, Table, WriteTransaction};
 
 use crate::tables::{
-    ADDRESSES, ARCHIVE, AUTHOR_ITEMS, BUILD, BUILD_KEY, BY_DATE, FIELD_VALUES, ITEMS, KIND_ORDER,
-    SCHEDULE, SLUGS, STICKY, TERM_NUMBERS, TERMS, all_key, archive_key, archive_value, author_key,
-    damaged, date_key, field_key, field_row, item_key, order_key, order_value, schedule_key,
-    slug_key, term_key,
+    ADDRESSES, ARCHIVE, ARCHIVE_ROW, AUTHOR_ITEMS, BUILD, BUILD_KEY, BY_DATE, FIELD_VALUES, ITEMS,
+    KIND_ORDER, SCHEDULE, SLUGS, STICKY, TERM_NUMBERS, TERMS, all_key, archive_entry, archive_key,
+    author_key, damaged, date_key, field_key, field_row, item_key, order_key, order_value,
+    schedule_key, slug_key, term_key,
 };
 
 /// A rebuild of a [`crate::RedbIndex`]. Dropping it without committing leaves the index as it
@@ -165,6 +163,7 @@ impl RedbRebuild {
                                 authors,
                                 types: build.types.clone(),
                                 numbers: BTreeMap::new(),
+                                filed: Vec::new(),
                             },
                         )
                     })
@@ -175,7 +174,7 @@ impl RedbRebuild {
             tables.map(|(items, lookups)| (items, Lookups { numbers, ..lookups }))
         });
         tables.and_then(|(items, mut lookups)| {
-            items.iter().map_err(damaged).and_then(|mut entries| {
+            let read = items.iter().map_err(damaged).and_then(|mut entries| {
                 entries.try_for_each(|entry| {
                     entry
                         .map_err(damaged)
@@ -184,7 +183,8 @@ impl RedbRebuild {
                         })
                         .and_then(|indexed| lookups.insert(&indexed))
                 })
-            })
+            });
+            read.and_then(|()| lookups.write_archives().map_err(damaged))
         })
     }
 }
@@ -203,6 +203,19 @@ struct Lookups<'a> {
     types: ContentTypes,
     /// Each term's number, by its key.
     numbers: BTreeMap<String, u32>,
+    /// The items to write into the archives once all are known.
+    filed: Vec<Filed>,
+}
+
+/// An item that some archive holds.
+struct Filed {
+    /// Its [`order_key`].
+    order: Vec<u8>,
+    kind: ContentKind,
+    /// The numbers of the terms it holds with their ancestors, ascending.
+    numbers: Vec<u32>,
+    /// Its [`archive_entry`].
+    entry: Vec<u8>,
 }
 
 impl Lookups<'_> {
@@ -228,9 +241,9 @@ impl Lookups<'_> {
             });
         inserted
             .and_then(|()| self.insert_visibility(indexed))
-            .and_then(|()| self.insert_archive(indexed))
             .and_then(|()| self.insert_values(indexed))
             .map_err(damaged)
+            .map(|()| self.file(indexed))
     }
 
     /// Writes the rows of `indexed` into [`FIELD_VALUES`], unless it is never visible: one for
@@ -272,29 +285,60 @@ impl Lookups<'_> {
             .try_for_each(|(key, row)| self.values.insert(key.as_slice(), row.as_slice()).map(drop))
     }
 
-    /// Writes `indexed` into the archive of each term it holds and each ancestor of them that is a
-    /// term, once each, unless it is never visible.
-    fn insert_archive(&mut self, indexed: &IndexedItem) -> Result<(), redb::StorageError> {
-        let numbers: BTreeSet<u32> = indexed
-            .terms
+    /// Keeps `indexed` for the archive of each term it holds and each ancestor of them that is a
+    /// term, unless it holds none or is never visible.
+    fn file(&mut self, indexed: &IndexedItem) {
+        if indexed.terms.is_empty() || indexed.visible_from == VisibleFrom::Never {
+            return;
+        }
+        let mut numbers: Vec<u32> = Vec::new();
+        for term in &indexed.terms {
+            // The key of a term's parent is its own without its last slug.
+            let key = term_key(term);
+            numbers.extend(
+                std::iter::successors(Some(key.as_str()), |key| {
+                    key.rsplit_once('/').map(|(parent, _)| parent)
+                })
+                .filter_map(|key| self.numbers.get(key)),
+            );
+        }
+        numbers.sort_unstable();
+        numbers.dedup();
+        self.filed.push(Filed {
+            order: order_key(indexed),
+            kind: indexed.item.kind(),
+            entry: archive_entry(indexed, &numbers),
+            numbers,
+        });
+    }
+
+    /// Writes the archive of each term: the items kept for it, each once, in their kind's order,
+    /// [`ARCHIVE_ROW`] to a row.
+    fn write_archives(&mut self) -> Result<(), redb::StorageError> {
+        self.filed.sort_unstable_by(|a, b| a.order.cmp(&b.order));
+        let mut archives: BTreeMap<(u32, ContentKind), Vec<&Filed>> = BTreeMap::new();
+        for filed in &self.filed {
+            for number in &filed.numbers {
+                archives
+                    .entry((*number, filed.kind))
+                    .or_default()
+                    .push(filed);
+            }
+        }
+        archives
             .iter()
-            .flat_map(|term| {
-                std::iter::successors(Some(term.path().clone()), TermPath::parent)
-                    .map(|path| TermId::new(term.taxonomy().clone(), path))
+            .flat_map(|((number, _), items)| {
+                items.chunks(ARCHIVE_ROW).filter_map(move |row| {
+                    let key = row.last().map(|last| archive_key(*number, &last.order));
+                    key.map(|key| (key, row))
+                })
             })
-            .filter_map(|term| self.numbers.get(&term_key(&term)).copied())
-            .collect();
-        let numbers: Vec<u32> = if indexed.visible_from == VisibleFrom::Never {
-            Vec::new()
-        } else {
-            numbers.into_iter().collect()
-        };
-        let value = archive_value(indexed, &numbers);
-        numbers.iter().try_for_each(|number| {
-            self.archive
-                .insert(archive_key(*number, indexed).as_slice(), value.as_slice())
-                .map(drop)
-        })
+            .try_for_each(|(key, row)| {
+                let entries: Vec<&[u8]> = row.iter().map(|filed| filed.entry.as_slice()).collect();
+                self.archive
+                    .insert(key.as_slice(), entries.concat().as_slice())
+                    .map(drop)
+            })
     }
 
     /// Writes when `indexed` becomes visible: into its kind's order, or for a sticky dated item

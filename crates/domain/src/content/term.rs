@@ -30,7 +30,12 @@ impl TermPath {
     /// [`InvalidValue::Empty`], [`InvalidValue::TooDeep`], or an error of [`Slug::new`] for the
     /// first slug that is not one ([`InvalidValue::Slug`] for an empty one, as in `a//b`).
     pub fn new(value: &str) -> Result<Self, InvalidValue> {
-        let composed: String = value.nfc().collect();
+        // ASCII is always in composed form, and a rebuild checks every path several times.
+        let composed: String = if value.is_ascii() {
+            value.to_owned()
+        } else {
+            value.nfc().collect()
+        };
         if composed.is_empty() {
             Err(InvalidValue::Empty)
         } else if composed.split('/').count() > Self::MAX_DEPTH {
@@ -42,7 +47,7 @@ impl TermPath {
                 .split('/')
                 // An empty slug between slashes is a badly formed path, not an empty value.
                 .try_for_each(|slug| {
-                    Slug::new(slug).map(drop).map_err(|error| match error {
+                    Slug::check(slug).map_err(|error| match error {
                         InvalidValue::Empty => InvalidValue::Slug { suggestion: None },
                         other => other,
                     })
@@ -75,6 +80,18 @@ impl TermPath {
         self.0
             .rsplit_once('/')
             .map(|(parent, _)| Self(parent.to_owned()))
+    }
+
+    /// Its path and those of the terms above it, itself first.
+    pub(super) fn with_ancestors(&self) -> impl Iterator<Item = &str> {
+        std::iter::successors(Some(self.as_str()), |path| {
+            path.rsplit_once('/').map(|(parent, _)| parent)
+        })
+    }
+
+    /// The path `path`, one [`TermPath::with_ancestors`] gave.
+    pub(super) fn of_ancestor(path: &str) -> Self {
+        Self(path.to_owned())
     }
 
     /// Whether it is `ancestor` or below it.

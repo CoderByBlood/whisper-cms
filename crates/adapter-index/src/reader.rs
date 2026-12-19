@@ -18,10 +18,10 @@ use redb::{Database, ReadOnlyTable, ReadTransaction, ReadableTable, TableDefinit
 
 use crate::tables::{
     ADDRESSES, ARCHIVE, AUTHOR_ITEMS, BUILD, BUILD_KEY, BY_DATE, FIELD_VALUES, ITEMS, KIND_ORDER,
-    SCHEDULE, SLUGS, STICKY, TERM_NUMBERS, TERMS, all_range, archive_path_start, archive_range,
-    archived, author_range, between_range, children_end, children_start, damaged, field_range,
-    field_row_parts, item_key, kind_range, order_path_start, order_start, schedule_after,
-    scheduled_instant, slug_key, taxonomy_range, term_key, value_range,
+    SCHEDULE, SLUGS, STICKY, TERM_NUMBERS, TERMS, all_range, archive_range, archived, author_range,
+    between_range, children_end, children_start, damaged, field_range, field_row_parts, item_key,
+    kind_range, order_path_start, order_start, schedule_after, scheduled_instant, slug_key,
+    taxonomy_range, term_key, value_range,
 };
 
 /// A table of items in their kind's order, with the instant each becomes visible.
@@ -236,11 +236,7 @@ impl RedbReader {
         (start, end): &(Vec<u8>, Vec<u8>),
         (skip, take): (usize, usize),
     ) -> Result<Vec<ContentId>, IndexError> {
-        let keys = (
-            start.as_slice(),
-            end.as_slice(),
-            order_path_start(kind, true),
-        );
+        let keys = (start.as_slice(), end.as_slice(), order_path_start(kind));
         tables
             .iter()
             .map(|table| self.visible_in(*table, kind, keys, skip.saturating_add(take)))
@@ -286,29 +282,32 @@ impl RedbReader {
             archive
                 .range(start.as_slice()..end.as_slice())
                 .map_err(damaged)
-                .and_then(|entries| {
-                    entries
-                        .filter(|entry| {
-                            entry.as_ref().map_or(true, |(_, value)| {
-                                let (visible, numbers) = archived(value.value(), moment);
-                                visible
-                                    && (others.is_empty() || {
-                                        let held: Vec<u32> = numbers.collect();
-                                        others
-                                            .iter()
-                                            .all(|number| held.binary_search(number).is_ok())
+                .and_then(|rows| {
+                    rows.flat_map(|row| {
+                        let row = row.map_err(damaged);
+                        // A failure no test can cause is passed on without a branch of its own.
+                        let failed = row.as_ref().err().cloned().map(Err);
+                        let paths: Vec<Result<Vec<u8>, IndexError>> = row
+                            .iter()
+                            .flat_map(|(_, row)| {
+                                archived(row.value())
+                                    .filter(|item| {
+                                        item.visible(moment)
+                                            && others.iter().all(|number| item.holds(*number))
                                     })
+                                    .map(|item| Ok(item.path.to_vec()))
+                                    .collect::<Vec<_>>()
                             })
-                        })
-                        .skip(skip)
-                        .take(take)
-                        .map(|entry| {
-                            entry.map_err(damaged).and_then(|(key, _)| {
-                                path_of(key.value(), archive_path_start(kind, dated))
-                                    .map(|path| ContentId::new(kind, path))
-                            })
-                        })
-                        .collect()
+                            .collect();
+                        failed.into_iter().chain(paths)
+                    })
+                    .skip(skip)
+                    .take(take)
+                    .map(|path| {
+                        path.and_then(|path| path_of(&path, 0))
+                            .map(|path| ContentId::new(kind, path))
+                    })
+                    .collect()
                 })
         })
     }

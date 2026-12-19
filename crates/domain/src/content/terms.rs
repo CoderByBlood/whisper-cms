@@ -183,13 +183,16 @@ impl TermSet {
     /// one pass over the items. A term no item holds is left out.
     #[must_use]
     pub fn counts(&self) -> BTreeMap<TermId, TermCounts> {
-        let mut counts: BTreeMap<TermId, TermCounts> = BTreeMap::new();
+        // Few terms have many items, so each item counts for the terms it lists, with their
+        // ancestors, by reference, and only the terms found are copied.
+        let mut counts: BTreeMap<(&TaxonomySlug, &str), TermCounts> = BTreeMap::new();
         for (id, held) in &self.items {
-            let expanded: BTreeSet<TermId> = held
+            let expanded: BTreeSet<(&TaxonomySlug, &str)> = held
                 .iter()
                 .flat_map(|term| {
-                    std::iter::successors(Some(term.path().clone()), TermPath::parent)
-                        .map(|path| TermId::new(term.taxonomy().clone(), path))
+                    term.path()
+                        .with_ancestors()
+                        .map(|path| (term.taxonomy(), path))
                 })
                 .collect();
             for term in expanded {
@@ -202,6 +205,12 @@ impl TermSet {
             }
         }
         counts
+            .into_iter()
+            .map(|((taxonomy, path), count)| {
+                let path = TermPath::of_ancestor(path);
+                (TermId::new(taxonomy.clone(), path), count)
+            })
+            .collect()
     }
 
     /// The items holding `term` or a term below it, each once, in identity order.
@@ -310,9 +319,9 @@ impl Resolver<'_> {
             self.taxonomies
                 .get(slug)
                 .filter(|taxonomy| taxonomy.classifies(id.kind()))
-                .map(|taxonomy| (taxonomy.clone(), references))
+                .map(|taxonomy| (taxonomy, references))
         });
-        let classifying: Vec<(Taxonomy, &[TermPath])> = classifying.collect();
+        let classifying: Vec<(&Taxonomy, &[TermPath])> = classifying.collect();
         for (taxonomy, references) in classifying {
             for reference in references {
                 let place = || TermPlace::Reference {
@@ -320,7 +329,7 @@ impl Resolver<'_> {
                     taxonomy: taxonomy.slug().clone(),
                     reference: reference.clone(),
                 };
-                match self.resolve(&taxonomy, reference) {
+                match self.resolve(taxonomy, reference) {
                     Ok(term) if held.contains(&term) => self.conflicts.push(TermConflict {
                         place: place(),
                         reason: TermReason::DuplicateAssignment {

@@ -159,7 +159,7 @@ interrupted leaves the previous index as it was. It finds the instance as `whisp
 
 ```text
 $ whisper rebuild-index
-indexed 3 posts, 2 pages, 4 recipes, 5 terms, and 15 addresses from 5b6c7d8e9f0a (schema 5) in 0.2 s
+indexed 3 posts, 2 pages, 4 recipes, 5 terms, and 15 addresses from 5b6c7d8e9f0a (schema 6) in 0.2 s
 ```
 
 Each content type `site.toml` declares that has items is counted after posts and pages, by slug.
@@ -176,7 +176,7 @@ It refuses, and leaves the index untouched, when:
 - the configuration, the policy, or the content is invalid, which it reports as `whisper validate`
   does.
 
-`--format json` prints `{"outcome":"built","commit":…,"schema_version":5,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"seconds":…}`,
+`--format json` prints `{"outcome":"built","commit":…,"schema_version":6,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"seconds":…}`,
 or `{"outcome":"refused"|"failed","reason":…,"message":…}`, with `changes` for uncommitted changes
 and the `whisper validate` fields `format`, `valid`, and `files` for invalid content.
 
