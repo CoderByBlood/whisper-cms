@@ -1,5 +1,5 @@
-# Runs the local check on every desktop platform, its timing tests in jobs of their own because
-# they need a release build, then merges coverage across the platforms
+# Runs the local check on every desktop platform, its timing tests in a job of their own on Linux
+# because they need a release build, then merges coverage across the platforms
 # (specs/002-ci-pipeline/contracts/workflows.md). Every step that decides anything is a
 # `cargo xtask` command, so CI and local results agree. Actions are pinned to commits (research R3).
 name: CI
@@ -79,19 +79,11 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # On Linux only: macOS and Windows contributors run the timing tests on demand, with
+  # `cargo xtask check --only timing` (docs/engineering-standards.md).
   timing:
-    name: timing (${{ matrix.platform }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: linux
-            runner: ubuntu-latest
-          - platform: macos
-            runner: macos-latest
-          - platform: windows
-            runner: windows-latest
-    runs-on: ${{ matrix.runner }}
+    name: timing (linux)
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -92,7 +92,10 @@ stay out of extensions' reach (feature 06, FR-016).
   runs them in a release build, one at a time, so the bounds are the specification's own; the
   `tests` guardrail leaves them out, because they are slow in an instrumented debug build and
   measure nothing there. So they give no coverage: code they reach needs an ordinary contract test
-  too. Run them with `cargo xtask check --only timing`.
+  too. Run them with `cargo xtask check --only timing`. CI runs them on Linux only; on macOS and
+  Windows, run them on demand, when a change could affect speed there. For them, the merge gate that
+  all tests pass on every supported platform means the CI run on Linux; every other test runs in CI
+  on each platform.
 - **An ordinary test must stay quick.** `tests` prints the slowest tests of every run, and
   `.config/nextest.toml` stops and fails one that runs for two minutes on any platform. Make such a
   test smaller, or move it to a timing module if it measures time; don't raise the limit. Windows
@@ -252,7 +255,7 @@ commands, so a failing check is reproduced locally with the same command.
 | `check (linux)` | `ubuntu-latest` | `cargo xtask check --except timing`: every other guardrail, including the mobile builds and Miri |
 | `check (macos)` | `macos-latest` | the same |
 | `check (windows)` | `windows-latest` | the same |
-| `timing (linux)`, `timing (macos)`, `timing (windows)` | the same three | `cargo xtask check --only timing`, at the same time as `check` |
+| `timing (linux)` | `ubuntu-latest` | `cargo xtask check --only timing`, at the same time as `check` |
 | `coverage` | `ubuntu-latest` | `cargo xtask coverage merge` of the three platforms' exports; fails if any `check` failed |
 
 - Each `check` job exports its coverage by source region (`cargo xtask coverage export`); the
