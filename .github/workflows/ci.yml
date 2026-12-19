@@ -1,5 +1,5 @@
-# Runs the local check on every desktop platform, its timing tests in a job of their own on Linux
-# because they need a release build, then merges coverage across the platforms
+# Runs the local check on every desktop platform, its timing tests and benchmarks in jobs of their own
+# on Linux because they need a release build, then merges coverage across the platforms
 # (specs/002-ci-pipeline/contracts/workflows.md). Every step that decides anything is a
 # `cargo xtask` command, so CI and local results agree. Actions are pinned to commits (research R3).
 name: CI
@@ -64,12 +64,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gnome-keyring dbus-x11
       - name: cargo xtask check
         if: runner.os != 'Linux'
-        run: cargo xtask check --except timing
+        run: cargo xtask check --except timing benchmarks
       - name: cargo xtask check (in a D-Bus session with a Secret Service)
         if: runner.os == 'Linux'
         run: >-
           dbus-run-session -- sh -c
-          'printf whisper | gnome-keyring-daemon --unlock --components=secrets > /dev/null && cargo xtask check --except timing'
+          'printf whisper | gnome-keyring-daemon --unlock --components=secrets > /dev/null && cargo xtask check --except timing benchmarks'
       - name: Export coverage
         run: cargo xtask coverage export --output coverage-${{ matrix.platform }}.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -99,6 +99,27 @@ jobs:
           tool: cargo-nextest@0.9.111
       - name: cargo xtask check --only timing
         run: cargo xtask check --only timing
+
+  # On Linux only, where Valgrind counts instructions (specs/017-performance-benchmarks). It compares
+  # the change with the commit where it left `main`, so it needs the whole history.
+  benchmarks:
+    name: benchmarks (linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install Valgrind
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind
+      - name: cargo xtask check --only benchmarks
+        run: cargo xtask check --only benchmarks
 
   coverage:
     needs: check

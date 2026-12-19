@@ -32,5 +32,12 @@ portable-pty.workspace = true
 tempfile.workspace = true
 testkit = { path = "../testkit" }
 
+# The benchmarks (specs/017-performance-benchmarks): a program of their own, so that the gate can run
+# one of them alone. It answers what test runners ask.
+[[test]]
+name = "benchmarks"
+path = "tests/benchmarks/main.rs"
+harness = false
+
 [lints]
 workspace = true

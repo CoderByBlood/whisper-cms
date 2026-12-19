@@ -234,7 +234,7 @@ formats can be added later as extensions. *(III, VIII)*
 
 ### 17. Performance benchmark suite
 
-**Status:** Planned
+**Status:** Implemented — specs/017-performance-benchmarks/
 
 Add the benchmark harness and benchmarks for ingestion, URL resolution, and rendering, and switch
 on the merge gate that fails on an unexplained performance regression. Later features add

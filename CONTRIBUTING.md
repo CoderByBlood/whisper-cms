@@ -227,17 +227,24 @@ remove every entry they create:
 
 ### Continuous integration
 
-Every pull request runs five required checks, and `main` accepts a pull request
+Every pull request runs six required checks, and `main` accepts a pull request
 only when all of them pass:
 
 - `check (linux)`, `check (macos)`, and `check (windows)` run
-  `cargo xtask check --except timing` on a fresh checkout of each platform. A failure shows the same report you get
+  `cargo xtask check --except timing benchmarks` on a fresh checkout of each platform. A failure shows the same report you get
   locally, so reproduce it with `cargo xtask check`, or with
   `cargo xtask check --only <guardrail>` for the guardrail that failed. A failure
   on another platform than yours is usually a path or line-ending difference.
 - `timing (linux)` runs the timing tests in a release build. Reproduce a failure with
   `cargo xtask check --only timing`. CI does not run them on macOS or Windows: run the
   same command there when a change could affect speed on that platform.
+- `benchmarks (linux)` compares what each benchmark costs with the commit your branch
+  started from, and fails when one takes over 5 % more instructions. Reproduce it on
+  Linux, or in a Linux container, with `cargo xtask check --only benchmarks`; it needs
+  Valgrind (`sudo apt-get install valgrind`) and a local `origin/main`. Make the code
+  cheaper, or, if the rise is worth it, add the entry the report suggests to
+  `benchmark-explanations.toml` with your reason. On any platform,
+  `cargo xtask benchmarks` shows how long each benchmark takes.
 - `coverage` merges the coverage of the three platforms and requires 100 % of
   lines, regions, and functions. It lists each uncovered `path:line:column`.
   Reproduce it locally with

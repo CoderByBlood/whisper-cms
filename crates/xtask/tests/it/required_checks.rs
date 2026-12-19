@@ -77,6 +77,7 @@ fn the_repository_file_is_valid() -> Result<(), String> {
             "check (macos)",
             "check (windows)",
             "timing (linux)",
+            "benchmarks (linux)",
             "coverage"
         ]
     );

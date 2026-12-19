@@ -11,5 +11,6 @@ checks = [
     "check (macos)",
     "check (windows)",
     "timing (linux)",
+    "benchmarks (linux)",
     "coverage",
 ]

@@ -8,6 +8,7 @@ mod fixtures;
 mod temp;
 
 mod allowlist;
+mod benchmarks;
 mod check;
 mod cli;
 mod coverage;
