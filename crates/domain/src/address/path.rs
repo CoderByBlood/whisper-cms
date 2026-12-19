@@ -10,6 +10,13 @@ use crate::configuration::{BaseAddress, InvalidValue};
 /// The most bytes a request address may have; a longer one names nothing.
 pub const MAX_REQUEST: usize = 2048;
 
+/// The path at which a server says whether it is healthy, from the top of its host whatever the
+/// base address is (specs/018-server-runtime research R8).
+pub const HEALTH_ADDRESS: &str = "/_whisper/health";
+
+/// The first segment of the addresses that are the server's own, as keys write it.
+const SERVER: &str = "_whisper";
+
 /// The canonical address of an item, archive, listing, or numbered page: its segments below the
 /// base address, each non-empty, in Unicode composed form, with no `/` and no control character.
 /// The home address has no segment.
@@ -59,6 +66,14 @@ impl Address {
     /// The same address with `more` segments after its own.
     pub(crate) fn join(self, more: impl IntoIterator<Item = String>) -> Self {
         Self(self.0.into_iter().chain(more).collect())
+    }
+
+    /// Whether it is `/_whisper/` or below it, where the server's own addresses are, such as
+    /// [`HEALTH_ADDRESS`], compared as keys are. No item, archive, or listing has such an address, as
+    /// no slug, base, or name starts with `_`; a redirect or base address there is refused.
+    #[must_use]
+    pub fn is_servers(&self) -> bool {
+        self.0.first().is_some_and(|first| fold(first) == SERVER)
     }
 
     /// The key it collides on: its segments lowercased and composed, joined by `/`.

@@ -16,14 +16,19 @@ partition "1. Local instance settings" {
 
 partition "2. Repository initialization (adapter-git)" {
   if (Local Git repository initialized?) then (yes)
-    :Verify integrity and pull latest commits;
+    :Pull the latest commits;
+    note right
+      A remote that cannot be reached is a warning:
+      the site is served as it was last pulled.
+    end note
   else (no)
     :Ask for remote repository details;
     :Clone the remote repository;
   endif
   :Verify each unverified commit's signature and
   that policy authorizes its signer for the paths it changes;
-  :Check out the last verified commit;
+  :Check the integrity of the repository;
+  :Choose the last verified commit of the served environment;
   note right
     Unauthorized commits are refused and reported;
     they are never served.
@@ -31,18 +36,21 @@ partition "2. Repository initialization (adapter-git)" {
 }
 
 partition "3. Configuration validation" {
-  :Parse the site configuration;
-  if (Site configuration exists and is valid?) then (no)
-    :Log the validation error;
+  :Read the site configuration and the policy of the commit;
+  if (Both are valid?) then (no)
+    :Report every problem;
     end
   else (yes)
   endif
 }
 
 partition "4. Content ingestion (adapter-index)" {
-  :Scan content directories;
-  :Split front matter from the content body;
-  :Update the content index with structured data and metadata;
+  if (The index is of this commit and configuration?) then (yes)
+    :Reuse it;
+  else (no)
+    :Check the content of the commit;
+    :Rebuild the index in one transaction;
+  endif
   note right
     The content index is derived:
     a full rebuild from Git yields the
@@ -70,10 +78,12 @@ partition "5. Extension registration (extension host)" {
 partition "6. Web server bootstrapping (adapter-http)" {
   :Mount theme routes in the web server;
   :Start the event bus and tracing layers;
+  :Empty the media cache;
   :Bind network ports and start the ingress controller;
 }
 
 partition "7. Ready" {
+  :Report the state fingerprint;
   :Listen for incoming requests;
   :Agent runtime starts accepting agent tasks;
 }

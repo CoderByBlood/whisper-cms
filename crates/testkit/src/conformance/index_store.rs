@@ -58,6 +58,7 @@ fn build(commit: [u8; 20], zone: &TimeZoneName, items: &[IndexedItem]) -> IndexB
         permalinks: domain::address::Permalinks::default(),
         redirects: crate::content::default_redirects().digest(crate::content::sample_base()),
         former_page_bases: Vec::new(),
+        digest: domain::configuration::Fingerprint::of(&commit),
     }
 }
 

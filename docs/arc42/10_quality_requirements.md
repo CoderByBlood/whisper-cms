@@ -107,6 +107,10 @@ Quality
 | **P-09** | A visitor follows an old link to an item that moved, on a site of 10,000 items with 1,000 commits and 10,000 declared and 10,000 automatic redirects. | The visitor is sent to the present address in one step, found in under 10 ms; a full rebuild, its history included, takes under 60 seconds (AD-058, AD-059; the index timing test). |
 | **P-10** | A 10 KB post with 20 links to other items is rendered on a site of 10,000 items. | Rendered in under 5 ms, and the full rebuild that checks every link stays under 60 seconds (AD-061; the index timing test). |
 
+| **P-11** | A server starts for a site of 1,000 posts and 300 commits whose index is up to date. | It accepts requests within 1 second, not counting a remote; idle, it takes under 50 MB of memory and no processor time (the timing test of `whisper serve`). |
+| **P-12** | 50 visitors at a time ask for pages, archives, and media of a site of 10,000 posts. | 95 % of answers take under 50 ms (the same timing test). |
+| **P-13** | A server is stopped while it answers. | No answer that had begun is cut off within 30 seconds, in 100 stops of 100 (the same timing test). |
+
 ### 10.4.3 User Experience Scenarios
 | ID | Scenario | Response / Mechanism |
 | --- | -------- | -------------------- |
@@ -138,7 +142,7 @@ Quality
 - **Platform Matrix:** every component built and tested on each platform it runs on.  
 - **Benchmarking:** a benchmark suite of the hot paths, whose cost in instructions every pull request compares with the commit it starts from (AD-063); timing tests hold the time bounds.  
 - **Security Auditing:** periodic sandbox penetration tests.  
-- **Invariant Testing:** automated checks that request-path handlers cannot reach the model gateway.  
+- **Invariant Testing:** automated checks that request-path handlers cannot reach the model gateway: the dependency graph and the sources of everything a request uses are checked by `cargo xtask check` (AD-067).  
 - **User Feedback Loops:** admin client telemetry (opt-in) for UX metrics.  
 - **Traceability:** every defect linked to a Git commit and corresponding test.  
 

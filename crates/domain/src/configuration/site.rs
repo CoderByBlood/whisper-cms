@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use super::{InvalidValue, SETTINGS_SCHEMA, SITE_SCHEMA};
-use crate::address::{Addresses, Permalinks};
+use crate::address::{Address, Addresses, Permalinks};
 use crate::content::{ContentKind, ContentTypes, Taxonomies};
 use crate::html::PermittedHtml;
 use crate::redirect::Redirects;
@@ -136,7 +136,8 @@ impl BaseAddress {
     ///
     /// # Errors
     ///
-    /// [`InvalidValue::Malformed`] when it is not an absolute address or has a query or fragment,
+    /// [`InvalidValue::Malformed`] when it is not an absolute address, has a query or fragment, or
+    /// has a path that starts with `/_whisper/`, where the server's own addresses are,
     /// [`InvalidValue::Scheme`] for a scheme other than `http` and `https`, and
     /// [`InvalidValue::Credentials`] when it has a user name or password.
     pub fn parse(value: &str) -> Result<Self, InvalidValue> {
@@ -158,7 +159,15 @@ impl BaseAddress {
                 let path = format!("{}/", address.path());
                 address.set_path(&path);
             }
-            Ok(Self(address))
+            let base = Self(address);
+            if Address::home().on_host(&base).is_servers() {
+                Err(InvalidValue::Malformed {
+                    reason: "must not have a path that starts with `/_whisper/`, where the \
+                             server's own addresses are",
+                })
+            } else {
+                Ok(base)
+            }
         }
     }
 

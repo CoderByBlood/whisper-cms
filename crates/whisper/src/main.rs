@@ -14,6 +14,7 @@ mod report;
 mod repository;
 mod secret;
 mod self_test;
+mod serve;
 mod taxonomy_list;
 mod type_list;
 mod validate;
@@ -128,6 +129,7 @@ fn execute(command: &Command, metrics: &OtelMetrics) -> ExitStatus {
         Command::Type(TypeCommand::List(args)) => type_list::run(args, metrics),
         Command::Address(AddressCommand::Resolve(args)) => address_resolve::run(args, metrics),
         Command::Redirect(RedirectCommand::List(args)) => redirect_list::run(args, metrics),
+        Command::Serve(args) => serve::run(args, metrics),
         Command::SelfTest(args) => match self_test::run(args) {
             Ok(()) => {
                 let _ = writeln!(io::stdout(), "self-test passed");

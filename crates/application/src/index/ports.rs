@@ -23,8 +23,8 @@ use super::FieldQuery;
 /// (specs/013-custom-content-types research R8, R11); version 5 adds addresses
 /// (specs/014-permalinks-url-resolution research R4, R8); version 6 keeps many items of a term's
 /// archive in one row (docs/arc42 AD-053); version 7 adds redirects (specs/015-redirects research
-/// R7).
-pub const INDEX_SCHEMA_VERSION: u32 = 7;
+/// R7); version 8 adds the digest of what the index holds (specs/018-server-runtime research R5).
+pub const INDEX_SCHEMA_VERSION: u32 = 8;
 
 /// A post or page as the index holds it: the item, its Markdown body, byte for byte, and from when
 /// visitors see it (specs/011-publishing-states data-model.md `IndexedItem`).
@@ -142,6 +142,10 @@ pub struct IndexBuild {
     /// The words before the number of a page that earlier commits used, the last one first,
     /// without the present one (specs/015-redirects research R3).
     pub former_page_bases: Vec<Segment>,
+    /// The digest of every item, term, address, and redirect stored, in the order they were put,
+    /// and of `former_page_bases`: equal builds of one commit on any platform have the same
+    /// (specs/018-server-runtime research R5).
+    pub digest: Fingerprint,
 }
 
 impl IndexBuild {
@@ -174,7 +178,9 @@ pub enum IndexError {
         reason: String,
     },
     /// Another process has the index open.
-    #[error("the content index is in use by another WhisperCMS process; wait for it to finish")]
+    #[error(
+        "the content index is in use by another WhisperCMS process; wait for it to finish, or stop it if it is a server"
+    )]
     InUse,
     /// The index's folder or file cannot be created or written.
     #[error("the content index at {} cannot be written: {reason}", path.display())]

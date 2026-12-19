@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use domain::configuration::{
     BaseAddress, BranchName, EnvironmentName, Environments, InstanceSettings, InvalidValue,
-    KeySourceSettings, RepositorySource, SchemaVersion, SiteConfiguration, SiteDescription,
-    SiteDirectory, SiteTitle, TimeZoneName, time_zone_names,
+    KeySourceSettings, RepositorySource, SchemaVersion, ServerSettings, SiteConfiguration,
+    SiteDescription, SiteDirectory, SiteTitle, TimeZoneName, time_zone_names,
 };
 use domain::content::{
     ContentKind, ContentTypes, Taxonomies, Taxonomy, TaxonomySlug, TermName, TermPath,
@@ -414,13 +414,7 @@ pub fn validate_settings(
     file: Option<&SourceFile>,
     overrides: &Overrides,
 ) -> Result<InstanceSettings, Invalid> {
-    let given: Vec<&str> = [
-        overrides.site_directory.as_ref().map(|_| "site_directory"),
-        overrides.repository.as_ref().map(|_| "repository"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+    let given = given(overrides);
     let walk = file.map(|file| Walk::new(file, SETTINGS_SCHEMA, Layer::Settings, &given));
     let unsupported = walk
         .as_ref()
@@ -429,12 +423,9 @@ pub fn validate_settings(
         return Err(Invalid::one(problem));
     }
     let mut problems = walk.as_ref().map_or_default(|w| w.problems.clone());
-    take(
-        walk.as_ref()
-            .and_then(|w| w.leaf("schema"))
-            .map(|l| l.integer().map(drop)),
-        &mut problems,
-    );
+    optional(walk.as_ref(), "schema", &mut problems, |l| {
+        l.integer().map(drop)
+    });
     let directory = file.map_or_else(PathBuf::new, |f| {
         f.path.parent().map_or_default(Path::to_path_buf)
     });
@@ -492,6 +483,7 @@ pub fn validate_settings(
         )),
         &mut problems,
     );
+    let server = server_settings(walk.as_ref(), overrides, &mut problems);
     if walk.is_none() && site_directory.is_none() && problems.is_empty() {
         problems.push(
             Problem::new(
@@ -510,9 +502,70 @@ pub fn validate_settings(
             Ok(InstanceSettings::new(site_directory, repository)
                 .with_repository_certificate(certificate)
                 .with_trusted_commit(trusted)
-                .with_secrets(secrets))
+                .with_secrets(secrets)
+                .with_server(server))
         }
         _ => Err(Invalid::new(problems)),
+    }
+}
+
+/// The settings that `overrides` gives.
+fn given(overrides: &Overrides) -> Vec<&'static str> {
+    [
+        overrides.site_directory.as_ref().map(|_| "site_directory"),
+        overrides.repository.as_ref().map(|_| "repository"),
+        overrides.listen.as_ref().map(|_| "server.listen"),
+        overrides.environment.as_ref().map(|_| "server.environment"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// The `[server]` settings (specs/018-server-runtime contracts/whisper-cli.md), with the default for
+/// each that is missing or has a problem, which is added to `problems`.
+fn server_settings(
+    walk: Option<&Walk<'_>>,
+    overrides: &Overrides,
+    problems: &mut Vec<Problem>,
+) -> ServerSettings {
+    let default = ServerSettings::default();
+    ServerSettings {
+        listen: overridable(
+            walk,
+            ("server.listen", "--listen or WHISPER_LISTEN"),
+            overrides.listen.as_deref(),
+            problems,
+            ServerSettings::listen,
+        )
+        .unwrap_or(default.listen),
+        environment: overridable(
+            walk,
+            ("server.environment", "--environment or WHISPER_ENVIRONMENT"),
+            overrides.environment.as_deref(),
+            problems,
+            |name| EnvironmentName::new(name),
+        ),
+    }
+}
+
+/// The optional setting `name`, parsed from the text `given` by what `given_by` names, or else from
+/// the file's; its problems are added to `problems`.
+fn overridable<T>(
+    walk: Option<&Walk<'_>>,
+    (name, given_by): (&str, &str),
+    given: Option<&str>,
+    problems: &mut Vec<Problem>,
+    parse: fn(&str) -> Result<T, InvalidValue>,
+) -> Option<T> {
+    match given {
+        Some(text) => take(
+            Some(parse(text).map_err(|error| override_problem(name, given_by, &error))),
+            problems,
+        ),
+        None => optional(walk, name, problems, |leaf| {
+            leaf.string().and_then(|text| leaf.check(parse(text)))
+        }),
     }
 }
 

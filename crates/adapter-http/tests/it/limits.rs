@@ -1,0 +1,187 @@
+//! Contract tests of the limits for visitors (specs/018-server-runtime FR-020, research R10).
+
+use std::io::ErrorKind;
+use std::net::{TcpListener, UdpSocket};
+use std::time::{Duration, Instant};
+
+use adapter_http::{Limits, Server};
+use application::serving::Answer;
+use domain::media::MediaType;
+use testkit::fakes::{FakeAnswers, Gate};
+use testkit::http::Connection;
+
+use crate::support::{ANY, Running, limits};
+
+const SHORT: Duration = Duration::from_millis(300);
+
+fn site(limits: Limits) -> Running {
+    Running::within(limits, FakeAnswers::default().with("/", Answer::NoTheme))
+}
+
+#[test]
+fn the_limits_are_those_that_are_documented() {
+    let limits = Limits::default();
+    assert_eq!(limits.head_bytes, 16_384);
+    assert_eq!(limits.head_time, Duration::from_secs(15));
+    assert_eq!(limits.stalled, Duration::from_secs(30));
+    assert_eq!(limits.connections, 1_000);
+    assert_eq!(limits.finishing, Duration::from_secs(30));
+    assert_eq!(limits.pause, Duration::from_millis(100));
+}
+
+#[test]
+fn a_head_that_is_too_large_or_not_http_is_refused() {
+    let site = site(limits());
+    let cookie = format!("Cookie: {}", "a".repeat(12 * 1024));
+    assert_eq!(site.ask("GET", "/", &[&cookie]).status, 503);
+    let cookie = format!("Cookie: {}", "a".repeat(17 * 1024));
+    for (sent, status) in [
+        (format!("GET / HTTP/1.1\r\n{cookie}\r\n\r\n"), 431),
+        (
+            format!("GET /{} HTTP/1.1\r\n\r\n", "a".repeat(17 * 1024)),
+            431,
+        ),
+        ("hello there\r\n\r\n".to_owned(), 400),
+    ] {
+        let mut connection = Connection::open(site.address).unwrap();
+        // The server may close before everything is sent.
+        let _ = connection.send(&sent);
+        let reply = connection.answer().unwrap();
+        assert_eq!((reply.status, reply.body.len()), (status, 0));
+        assert_eq!(reply.header("connection"), Some("close"));
+    }
+    assert_eq!(site.get("/").status, 503);
+    // A server that is told to allow less than is possible still answers.
+    let small = self::site(Limits {
+        head_bytes: 0,
+        ..limits()
+    });
+    assert_eq!(small.get("/").status, 503);
+}
+
+#[test]
+fn a_slow_head_and_an_idle_connection_are_closed() {
+    let site = site(Limits {
+        head_time: SHORT,
+        ..limits()
+    });
+    for begun in ["", "GET / HTT", "GET / HTTP/1.1\r\nHost: a\r\n\r\n"] {
+        let started = Instant::now();
+        let mut connection = Connection::open(site.address).unwrap();
+        connection.send(begun).unwrap();
+        let _ = connection.rest().unwrap();
+        let waited = started.elapsed();
+        assert!(waited >= SHORT, "{begun:?}: {waited:?}");
+        assert!(waited < Duration::from_secs(10), "{begun:?}: {waited:?}");
+    }
+    assert_eq!(site.get("/").status, 503);
+}
+
+#[test]
+fn a_body_is_not_read_and_ends_the_connection() {
+    let site = site(limits());
+    let mut connection = Connection::open(site.address).unwrap();
+    connection
+        .send("GET / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhello")
+        .unwrap();
+    let reply = connection.answer().unwrap();
+    assert_eq!(reply.status, 503);
+    assert_eq!(reply.header("connection"), Some("close"));
+    assert_eq!(connection.rest().unwrap(), b"");
+    // Announced and never sent: the answer does not wait for it.
+    let mut connection = Connection::open(site.address).unwrap();
+    connection
+        .send("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 999999999\r\n\r\n")
+        .unwrap();
+    assert_eq!(connection.answer().unwrap().status, 405);
+    assert_eq!(connection.rest().unwrap(), b"");
+}
+
+#[test]
+fn a_visitor_who_stops_reading_is_cut_off() {
+    let large = vec![7; 32 * 1024 * 1024];
+    let site = Running::within(
+        Limits {
+            stalled: SHORT,
+            ..limits()
+        },
+        FakeAnswers::default().with_file("/large", &large, MediaType::UNKNOWN),
+    );
+    let mut connection = Connection::open(site.address).unwrap();
+    connection
+        .send("GET /large HTTP/1.1\r\nHost: a\r\n\r\n")
+        .unwrap();
+    assert_eq!(connection.head().unwrap().status, 200);
+    std::thread::sleep(SHORT * 5);
+    // What was on its way still arrives, but not the whole file.
+    let got = connection.rest().map_or(0, |rest| rest.len());
+    assert!(got < large.len(), "{got}");
+    // One who reads gets all of it.
+    assert_eq!(site.get("/large").body.len(), large.len());
+}
+
+#[test]
+fn more_connections_than_allowed_wait_for_their_turn() {
+    let gate = Gate::default();
+    let site = Running::within(
+        Limits {
+            connections: 2,
+            ..limits()
+        },
+        FakeAnswers::default()
+            .with("/", Answer::NoTheme)
+            .waiting("/slow", &gate),
+    );
+    let mut waiting: Vec<_> = (0..2)
+        .map(|_| Connection::open(site.address).unwrap())
+        .collect();
+    for connection in &mut waiting {
+        connection.send("GET /slow HTTP/1.0\r\n\r\n").unwrap();
+    }
+    gate.reached(2);
+    let mut third = Connection::open(site.address).unwrap();
+    third.send("GET / HTTP/1.0\r\n\r\n").unwrap();
+    std::thread::sleep(SHORT);
+    assert_eq!(site.answers.asked().len(), 2);
+    gate.open();
+    assert_eq!(third.answer().unwrap().status, 503);
+    for connection in &mut waiting {
+        assert_eq!(connection.answer().unwrap().status, 503);
+    }
+}
+
+/// `socket`, as if it were a listener: accepting from it fails.
+#[cfg(unix)]
+fn pretending(socket: UdpSocket) -> TcpListener {
+    std::os::fd::OwnedFd::from(socket).into()
+}
+
+/// `socket`, as if it were a listener: accepting from it fails.
+#[cfg(windows)]
+fn pretending(socket: UdpSocket) -> TcpListener {
+    std::os::windows::io::OwnedSocket::from(socket).into()
+}
+
+#[test]
+fn a_server_that_cannot_accept_waits_and_still_stops() {
+    let socket = UdpSocket::bind(ANY).unwrap();
+    let address = socket.local_addr().unwrap();
+    let server = Server::on(pretending(socket)).unwrap();
+    let running = Running::of(
+        server,
+        Limits {
+            pause: Duration::from_millis(10),
+            ..limits()
+        },
+        FakeAnswers::default(),
+    );
+    let sender = UdpSocket::bind(ANY).unwrap();
+    let _ = sender.send_to(b"a", address).unwrap();
+    std::thread::sleep(SHORT);
+    running.stopper.stop();
+    assert_eq!(running.stopped().closed, 0);
+    assert_eq!(
+        Connection::open(address).unwrap_err().kind(),
+        ErrorKind::ConnectionRefused
+    );
+}

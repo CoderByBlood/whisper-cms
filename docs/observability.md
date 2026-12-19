@@ -48,8 +48,8 @@ changes meaning once released; a new kind of failure uses an existing status or 
 | 2 | Usage error: invalid options, arguments, or settings values. |
 | 65 | Invalid input data (`EX_DATAERR`), such as a pull that refuses a rewritten branch or an unsound repository. |
 | 66 | An input does not exist (`EX_NOINPUT`): `whisper integrity` or `whisper rebuild-index` finds no site repository. |
-| 69 | An external resource is unavailable (`EX_UNAVAILABLE`). |
-| 73 | A file or directory could not be created (`EX_CANTCREAT`), as when `whisper init` meets a non-empty directory or an existing settings file, or the content index's folder cannot be created. |
+| 69 | An external resource is unavailable (`EX_UNAVAILABLE`), such as a remote to clone from, or the address `whisper serve` should listen on. |
+| 73 | A file or directory could not be created (`EX_CANTCREAT`), as when `whisper serve` cannot write its folder for media, `whisper init` meets a non-empty directory or an existing settings file, or the content index's folder cannot be created. |
 | 75 | Try again later (`EX_TEMPFAIL`): another WhisperCMS process has the content index open. |
 | 77 | Permission denied (`EX_NOPERM`): the protection key does not open the secrets store, or a Git remote refuses the credentials. |
 | 78 | Invalid configuration (`EX_CONFIG`). |
@@ -109,7 +109,10 @@ install a subscriber, built by `adapter-telemetry`; libraries never set up outpu
   and `target`, the kind of what was found: `item`, `term`, `date`, `author`, or `listing`) around
   `whisper address resolve`, and `whisper.content.render` (fields `outcome`, `rendered`, `not_found`,
   `too_complex`, or the reason the index was refused; `kind`, `post`, `page`, or `custom`; and the number of `links` in the body) around `whisper content
-  render`. None records an address, where a redirect leads, path, title, name, slug, field value, or
+  render`. For `whisper serve`: `whisper.server.start` (field `outcome`, `ready` or the reason it does not start),
+  with a `whisper.server.start.step` (field `step`: `repository`, `integrity`, `configuration`, or `content`) for
+  each step, and `whisper.http.request` (fields `method` and `outcome`, as the metric `whisper.http.requests`)
+  around each request. None records an address, where a redirect leads, path, title, name, slug, field value, or
   body.
 - **Events** say what happened in a short lowercase sentence without a trailing full stop, with the
   details as fields: `tracing::warn!(attempt, "retrying the push")`.
@@ -157,6 +160,9 @@ for durations and sizes), or a `Gauge` (a current value).
 | `whisper.content.items` | counter | `1` | `kind`, `outcome` | Content items checked by `whisper validate`; `kind` is `post` or `page`, and `outcome` is `valid` or `invalid`. Recorded inside span `whisper.content.check`, whose `outcome` field is `valid` or `invalid`. Paths, titles, slugs, and authors are never labels. |
 | `whisper.index.items` | counter | `1` | `kind` | Items written to the content index by a rebuild; `kind` is `post` or `page`. Paths, titles, slugs, bodies, and commits are never labels or span fields. |
 | `whisper.index.rebuild.duration` | histogram | `s` | none | Time to rebuild the content index with `whisper rebuild-index`, recorded for each build. Recorded inside span `whisper.index.rebuild`, whose `outcome` field is `built`, `refused`, or `failed`. |
+| `whisper.http.requests` | counter | `1` | `method`, `outcome` | Requests answered by `whisper serve`; `method` is `get`, `head`, or `other`, and `outcome` is `health`, `no_theme`, `redirect`, `media` (a whole file), `partial`, `not_modified`, `bad_range`, `not_found`, `malformed`, `bad_method`, `failed`, or `unreadable`, for what is not HTTP or has too large a head. Each request runs in span `whisper.http.request` with its `method`, `outcome`, and `status`, and emits an `info` event, `request answered`; one that failed also emits an `error` event, `a request could not be answered`, with the `reason` and the `reference` that the visitor was shown. An unreadable request has only the event `request refused`. Addresses, queries, visitors' network addresses, cookies, and headers are never recorded. |
+| `whisper.http.request.duration` | histogram | `s` | `outcome` | Time until the answer to a request was ready to be sent; sending it is not counted, as it depends on the visitor. |
+| `whisper.content.renders` | counter | `1` | `outcome` | Asks for an item's rendered content by `whisper serve`; `outcome` is `made`, or `reused` when what was kept in memory is still right. Which item is never recorded. Themes will be the first to ask (docs/features.md, feature 25). |
 
 ## Instrumenting a use case
 

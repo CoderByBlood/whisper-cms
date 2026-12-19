@@ -13,8 +13,26 @@ else (yes)
 endif
 
 |Web Server|
+if (The server's own address?\n(/_whisper/health)) then (yes)
+  :Say whether it accepts requests;
+  stop
+else (no)
+endif
+if (A media file of the served commit?) then (yes)
+  :Send the file in pieces;
+  stop
+else (no)
+endif
+:Resolve the address against the content index
+at the current moment;
+if (It redirects?) then (yes)
+  :Redirect to the present address;
+  stop
+else (no)
+endif
 if (Path matches a route of the active theme?) then (no)
-  :Return a not-found response;
+  :Return a not-found response, or "no theme installed"
+  where visitors would see something;
   stop
 else (yes)
   :Emit the route's request event;

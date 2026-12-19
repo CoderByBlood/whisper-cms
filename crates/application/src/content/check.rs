@@ -44,6 +44,9 @@ pub struct CheckedContent {
     pub set: ContentSet,
     /// The terms of the site and of each item (specs/012-taxonomies research R4).
     pub terms: TermSet,
+    /// The file of each item that could be read. Its name may write an accent as a character of its
+    /// own, while the item's path is always composed, so the one does not give the other.
+    pub files: BTreeMap<ContentId, PathBuf>,
     /// Every problem, grouped by file in path order, if there is any.
     pub invalid: Option<Invalid>,
 }
@@ -211,6 +214,7 @@ pub fn check_content(
     CheckedContent {
         set,
         terms,
+        files: read.into_iter().map(|read| (read.id, read.file)).collect(),
         invalid: (!valid).then(|| Invalid::new(problems)),
     }
 }

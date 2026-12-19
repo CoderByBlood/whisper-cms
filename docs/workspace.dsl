@@ -77,6 +77,7 @@ workspace {
                 group "Outbound adapters" {
                     GitAdapter = component GitAdapter "Content Repository Adapter (adapter-git; content, configuration, and extension packages from Git; commit signer verification; review branch)" "Git" "Component,Adapter,Outbound"
                     IndexAdapter = component IndexAdapter "Content Index Adapter (adapter-index; derived, rebuildable from Git)" "Embedded store" "Component,Adapter,Outbound"
+                    RenderedCache = component RenderedCache "Rendered Content Cache (adapter-cache; in memory, for as long as a result is valid)" "Rust" "Component,Adapter,Outbound"
                     MarkupAdapter = component MarkupAdapter "Content Markup Adapter (adapter-markup; turns Markdown and permitted HTML into safe HTML; sanitizes last)" "Rust" "Component,Adapter,Outbound,Security"
                     ExtDataAdapter = component ExtDataAdapter "Extension Data Adapter (adapter-extdata; per-extension data, isolated per extension; written only through approved change proposals)" "Embedded store" "Component,Adapter,Outbound"
                     OutboundNetwork = component OutboundNetwork "Outbound Network Service (capability-gated, host-restricted, time-bounded, circuit-broken calls to external services; never a route to a model)" "Rust" "Component,Adapter,Outbound,Security"
@@ -98,6 +99,7 @@ workspace {
                 ExtensionHost -> GitAdapter "Loads extension packages at startup"
                 CoreServices -> EventBus "Emits content and system events"
                 CoreServices -> IndexAdapter "Updates and queries the content index"
+                CoreServices -> RenderedCache "Keeps and reuses rendered content"
                 CoreServices -> MarkupAdapter "Checks bodies and renders them as safe HTML"
                 CoreServices -> OpsAdapter "Records change proposals, decisions, and the audit log; reads visitor personal data for rendering"
                 CoreServices -> GitAdapter "Reads content and configuration; verifies commit signers; exchanges pending change proposals on the review branch"
@@ -242,7 +244,7 @@ workspace {
             include IngressController WebServer
             include EventBus ExtensionHost TemplateEngine CoreServices
             include ThemeHandlers PluginHandlers
-            include IndexAdapter MarkupAdapter OpsAdapter GitAdapter PolicyEngine ExtDataAdapter
+            include IndexAdapter MarkupAdapter RenderedCache OpsAdapter GitAdapter PolicyEngine ExtDataAdapter
             autolayout lr
             title "WhisperCMS - Server - Request Path (no model interaction)"
         }

@@ -85,7 +85,7 @@ fn path(folder: &RepositoryPath, name: &BStr) -> Option<RepositoryPath> {
 }
 
 /// The blob `id` names.
-fn blob_id(id: gix::ObjectId) -> BlobId {
+pub fn blob_id(id: gix::ObjectId) -> BlobId {
     let mut bytes = [0; 20];
     bytes.copy_from_slice(id.as_slice());
     BlobId::from_bytes(bytes)

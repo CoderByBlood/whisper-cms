@@ -478,6 +478,20 @@ pub const SETTINGS_SCHEMA: &[Field] = &[
         default: None,
         summary: "The key file when `secrets.key` is `file`; relative to this file, outside the site directory.",
     },
+    Field {
+        name: "server.listen",
+        kind: FieldKind::String,
+        required: false,
+        default: Some("\"127.0.0.1:8080\""),
+        summary: "The IP address and port `whisper serve` listens on; with port `0` the system chooses a free one.",
+    },
+    Field {
+        name: "server.environment",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The environment `whisper serve` serves; needed when the site has more than one.",
+    },
 ];
 
 /// Names that belong to the site configuration and must not appear in local settings.

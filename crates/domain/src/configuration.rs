@@ -9,17 +9,20 @@ mod fingerprint;
 mod invalid;
 mod settings;
 pub(crate) mod site;
+mod state;
 
 pub use fingerprint::Fingerprint;
 pub use invalid::InvalidValue;
 pub use settings::{
-    InstanceSettings, KeySourceSettings, RemoteAddress, RepositorySource, SiteDirectory,
+    InstanceSettings, KeySourceSettings, RemoteAddress, RepositorySource, ServerSettings,
+    SiteDirectory,
 };
 pub(crate) use site::text;
 pub use site::{
     BaseAddress, BranchName, EnvironmentName, Environments, SchemaVersion, SiteConfiguration,
     SiteDescription, SiteTitle, TimeZoneName, time_zone_names,
 };
+pub use state::StateFingerprint;
 
 /// The newest schema version of the site configuration this release reads and writes.
 pub const SITE_SCHEMA: u32 = 1;
@@ -36,3 +39,7 @@ pub const REPOSITORY_DIRECTORY: &str = "repository";
 /// The folder of the derived content index, in the site directory beside the repository
 /// (specs/010-content-index FR-004).
 pub const INDEX_DIRECTORY: &str = "index";
+
+/// The folder of copies that are made again when they are gone, in the site directory
+/// (specs/018-server-runtime data-model.md).
+pub const CACHE_DIRECTORY: &str = "cache";

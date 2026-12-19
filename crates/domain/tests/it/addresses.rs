@@ -5,8 +5,8 @@
 use std::collections::BTreeSet;
 
 use domain::address::{
-    Address, AddressContext, Addresses, ArchiveDate, PageNumber, Permalinks, Reserved, Segment,
-    Structure, Target,
+    Address, AddressContext, Addresses, ArchiveDate, HEALTH_ADDRESS, PageNumber, Permalinks,
+    Reserved, Segment, Structure, Target,
 };
 use domain::configuration::{BaseAddress, InvalidValue, TimeZoneName};
 use domain::content::{
@@ -571,5 +571,23 @@ fn requests_are_recognized_by_the_shape_of_date_and_author_archives() -> TestRes
     ] {
         assert_eq!(shape(nothing), None, "{nothing:?}");
     }
+    Ok(())
+}
+
+/// What an item's, archive's, or listing's address can start with never starts with `_`, so none of
+/// them can be where the server's own addresses are (specs/018-server-runtime research R8).
+#[test]
+fn nothing_of_a_site_can_have_the_servers_addresses() -> TestResult {
+    let servers = |segments: &[&str]| Address::new(segments).map(|address| address.is_servers());
+    let health = HEALTH_ADDRESS.split('/').skip(1).collect::<Vec<_>>();
+    assert!(servers(&health)?);
+    assert!(servers(&["_whisper"])? && servers(&["_Whisper", "x"])?);
+    assert!(!servers(&[])? && !servers(&["_whispers"])? && !servers(&["about", "_whisper"])?);
+    let name = health[0];
+    assert!(Slug::new(name).is_err());
+    assert!(IdentityName::new(name).is_err());
+    assert!(Segment::new(name).is_err());
+    assert!(TermPath::new(name).is_err());
+    assert!(Structure::parse("/_whisper/{slug}/").is_err());
     Ok(())
 }

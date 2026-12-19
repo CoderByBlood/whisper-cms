@@ -16,6 +16,7 @@ mod dependency_graph;
 mod miri;
 mod mobile;
 mod report;
+mod request_path;
 mod required_checks;
 mod runner;
 mod scheduled;

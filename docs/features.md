@@ -246,7 +246,7 @@ benchmarks for their own hot paths. *(VII, VIII)*
 
 ### 18. Server runtime
 
-**Status:** Planned
+**Status:** Implemented — specs/018-server-runtime/
 
 Build the web server in `adapter-http` and run the deterministic startup sequence: verify the
 repository and its signers, load configuration, ingest content, then bind ports. The server runs

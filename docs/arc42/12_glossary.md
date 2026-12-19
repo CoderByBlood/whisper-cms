@@ -215,6 +215,10 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Test Kit** | The `testkit` crate: port fakes and conformance suites, used by other crates only as a dev-dependency (AD-035). |
 | **Coverage** | The share of lines, regions, and functions executed by tests. Must be 100 %, reached only through contract tests, with no exclusions. |
 | **Benchmark** | A program that does the work of one hot path a fixed number of times and checks its result, so that its cost can be compared between commits. |
+| **State Fingerprint** | What `whisper serve` reports of the state it serves: a hash of the environment, the commit, the configuration, the policy, and the content of the index. Servers with the same one give the same answers at the same moment (AD-064). |
+| **Served Commit** | The verified commit a server started on, which every answer comes from until it stops (AD-064). |
+| **Validity** | The interval in which rendered content stays the same: between two changes of what visitors see of the item or of those it links to (AD-066). |
+| **Health Address** | `/_whisper/health`, which says whether the server accepts requests. |
 | **Cost** | The number of instructions a round of a benchmark takes in a release build, counted by Valgrind (AD-063). |
 | **Regression** | A benchmark that costs more than its tolerance over the commit a change starts from; it needs an explanation in `benchmark-explanations.toml`. |
 | **Mutation Testing** | Deliberately altering code to check that tests fail, revealing tests that cover code without asserting on it. |

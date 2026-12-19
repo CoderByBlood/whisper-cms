@@ -3,7 +3,7 @@
 use std::process::{Command, Output, Stdio};
 
 /// Every environment variable `whisper` reads; tests start with none of them set.
-pub const VARIABLES: [&str; 8] = [
+pub const VARIABLES: [&str; 10] = [
     "WHISPER_LOG",
     "WHISPER_LOG_FORMAT",
     "WHISPER_OTLP_ENDPOINT",
@@ -12,6 +12,8 @@ pub const VARIABLES: [&str; 8] = [
     "WHISPER_SETTINGS",
     "WHISPER_SITE_DIR",
     "WHISPER_REPOSITORY",
+    "WHISPER_LISTEN",
+    "WHISPER_ENVIRONMENT",
 ];
 
 /// The variables the default settings location and Git read, so that no test touches the real

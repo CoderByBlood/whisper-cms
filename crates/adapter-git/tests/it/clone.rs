@@ -99,6 +99,7 @@ fn a_failed_clone_leaves_nothing_behind() {
     );
     assert!(matches!(result, Err(GitError::Unreachable { .. })));
     assert!(!missing.exists());
+    assert!(!fixture.destination("missing.cloning").exists());
     let empty = fixture.destination("empty");
     fs::create_dir(&empty).unwrap();
     let result = fixture.repositories.clone_from(
@@ -212,6 +213,31 @@ fn a_clone_interrupted_while_writing_files_empties_the_directory_it_was_given() 
     ));
     assert!(empty.is_dir());
     assert_eq!(fs::read_dir(&empty).unwrap().count(), 0);
+}
+
+#[test]
+fn what_an_interrupted_clone_left_is_not_a_repository_and_is_replaced() {
+    let fixture = GitFixture::default();
+    let _ = fixture
+        .commit(&branch("main"), &[("a.md", b"a\n")])
+        .unwrap();
+    let path = fixture.destination("repository");
+    // A clone killed part-way leaves its own directory, and nothing at the destination.
+    let left = fixture.destination("repository.cloning");
+    fs::create_dir_all(left.join(".git")).unwrap();
+    fs::write(left.join("old.md"), "old").unwrap();
+    assert!(matches!(fixture.repositories.open(&path), Ok(None)));
+    let clone = fixture.repositories.clone_from(
+        &fixture.source(),
+        &path,
+        &fixture.start(),
+        &FakeCredentials::default(),
+    );
+    assert!(clone.is_ok(), "{clone:?}");
+    assert!(!left.exists());
+    assert!(!path.join("old.md").exists());
+    assert_eq!(fs::read(path.join("a.md")).unwrap(), b"a\n");
+    assert!(matches!(fixture.repositories.open(&path), Ok(Some(_))));
 }
 
 #[test]

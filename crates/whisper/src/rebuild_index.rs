@@ -11,7 +11,7 @@ use adapter_markup::Markdown;
 use adapter_policy::CedarEngine;
 use application::configuration::{Invalid, load};
 use application::content::{Formats, SiteRules};
-use application::index::{RebuildError, Rebuilt, rebuild_index};
+use application::index::{IndexBuild, RebuildError, Rebuilt, rebuild_index};
 use application::policy::load_policy;
 use application::repository::SiteRepositories;
 use application::telemetry::Metrics;
@@ -88,7 +88,7 @@ const STATUSES: [(&str, ExitStatus); 8] = [
 ];
 
 /// The exit status of `error`: a repository's error as `whisper pull` gives it.
-fn status(error: &RebuildError) -> ExitStatus {
+pub fn rebuild_status(error: &RebuildError) -> ExitStatus {
     match error {
         RebuildError::Git(error) => git_status(error),
         other => STATUSES
@@ -110,9 +110,29 @@ fn print(text: &str) {
 /// The human report of a build.
 fn human(rebuilt: &Rebuilt) -> String {
     let build = &rebuilt.build;
-    let noun = |count, one, many| if count == 1 { one } else { many };
     let commit = build.commit.as_str();
-    // Each declared kind with items after posts and pages, by slug, named by its slug.
+    format!(
+        "indexed {}, {} {}, {} {}, {} declared and {} automatic redirects from {} (schema {}) in {:.1} s\n",
+        items(build),
+        rebuilt.terms,
+        noun(rebuilt.terms, "term", "terms"),
+        rebuilt.addresses,
+        noun(rebuilt.addresses, "address", "addresses"),
+        rebuilt.declared,
+        rebuilt.automatic,
+        commit.get(..12).unwrap_or(commit),
+        build.schema_version,
+        rebuilt.elapsed.as_secs_f64(),
+    )
+}
+
+const fn noun(count: u64, one: &'static str, many: &'static str) -> &'static str {
+    if count == 1 { one } else { many }
+}
+
+/// How many items of each kind a build holds: posts and pages, then each declared kind with items,
+/// by slug, named by its slug.
+pub fn items(build: &IndexBuild) -> String {
     let kinds: Vec<String> = [
         format!("{} {}", build.posts, noun(build.posts, "post", "posts")),
         format!("{} {}", build.pages, noun(build.pages, "page", "pages")),
@@ -125,19 +145,7 @@ fn human(rebuilt: &Rebuilt) -> String {
             .map(|(slug, count)| format!("{count} {slug}")),
     )
     .collect();
-    format!(
-        "indexed {}, {} {}, {} {}, {} declared and {} automatic redirects from {} (schema {}) in {:.1} s\n",
-        kinds.join(", "),
-        rebuilt.terms,
-        noun(rebuilt.terms, "term", "terms"),
-        rebuilt.addresses,
-        noun(rebuilt.addresses, "address", "addresses"),
-        rebuilt.declared,
-        rebuilt.automatic,
-        commit.get(..12).unwrap_or(commit),
-        build.schema_version,
-        rebuilt.elapsed.as_secs_f64(),
-    )
+    kinds.join(", ")
 }
 
 fn built_json(rebuilt: &Rebuilt) -> serde_json::Value {
@@ -214,5 +222,5 @@ fn refuse(format: ReportFormat, error: &RebuildError) -> ExitStatus {
             print(&format!("{report}\n"));
         }
     }
-    status(error)
+    rebuild_status(error)
 }

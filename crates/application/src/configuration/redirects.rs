@@ -131,6 +131,20 @@ fn entry(
         leaf_of("from").map(|l| address(&l, base, FROM_HELP, Declared::source)),
         &mut problems,
     );
+    if let Some((leaf, Some(source))) = leaf_of("from").zip(from.as_ref())
+        && source.is_servers()
+    {
+        let message = format!(
+            "`{}` is at `/_whisper/`, where the server's own addresses are",
+            leaf.setting
+        );
+        problems.push(
+            Problem::new(ProblemCode::ReservedAddress, leaf.file, message)
+                .at(leaf.node.position)
+                .setting(leaf.setting)
+                .help(Some("redirect another address".to_owned())),
+        );
+    }
     let to_leaf = leaf_of("to");
     let to = take(
         to_leaf

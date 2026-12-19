@@ -8,6 +8,7 @@ use cargo_metadata::{DependencyKind, Metadata, MetadataCommand, Node, PackageId,
 use serde::Deserialize;
 
 use crate::report::{Finding, Outcome};
+use crate::request_path::{RequestPath, crate_finding, read_request_path};
 use crate::runner::{ToolError, ToolOutput, ToolRunner};
 
 /// The banned core crate list shipped with `xtask` (`crates/xtask/banned-core-crates.toml`).
@@ -35,11 +36,14 @@ pub enum Category {
     PolicyEngine,
     /// A Markdown or HTML library: only `adapter-markup` reads markup (feature 16, AD-060).
     Markup,
+    /// A client or engine for AI models: never reachable from the request path (feature 18,
+    /// AD-067).
+    ModelClient,
 }
 
 impl Category {
     /// Every category.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::AsyncRuntime,
         Self::Io,
         Self::Framework,
@@ -49,6 +53,7 @@ impl Category {
         Self::TelemetryBackend,
         Self::PolicyEngine,
         Self::Markup,
+        Self::ModelClient,
     ];
 
     /// The category as written in `banned-core-crates.toml`.
@@ -64,6 +69,7 @@ impl Category {
             Self::TelemetryBackend => "telemetry-backend",
             Self::PolicyEngine => "policy-engine",
             Self::Markup => "markup",
+            Self::ModelClient => "model-client",
         }
     }
 }
@@ -253,7 +259,18 @@ pub fn dependency_graph_findings(metadata: &Metadata, banned: &BannedList) -> Ve
     let reach = roles
         .iter()
         .filter(|(_, (_, role))| matches!(role, Some(Role::Domain | Role::Application)))
-        .flat_map(|(id, _)| banned_paths(id, &nodes, banned, &name_of));
+        .flat_map(|(id, (name, _))| {
+            ways(id, &nodes, |end| banned.category(name_of(end)).is_some())
+                .into_iter()
+                .filter_map(|way| {
+                    let way: Vec<&str> = way.into_iter().map(name_of).collect();
+                    way.last().and_then(|end| {
+                        let category = banned.category(end);
+                        category.map(|category| banned_finding(name, end, category, &way))
+                    })
+                })
+                .collect::<Vec<_>>()
+        });
 
     let mut findings: Vec<Finding> = unknown.chain(edges).chain(reach).collect();
     findings.sort_by(|a, b| (&a.rule, &a.location).cmp(&(&b.rule, &b.location)));
@@ -292,23 +309,60 @@ fn edge_finding(
     ))
 }
 
-/// Shortest paths from the core crate `start` to each banned crate it reaches through normal and
-/// build dependencies.
-fn banned_paths<'a>(
+/// Every way, through normal and build dependencies, from a crate of the request path to a client
+/// for a model or to the model gateway (Principle VI; specs/018-server-runtime research R13).
+/// Metadata without a resolved graph has none, as [`dependency_graph_findings`] reports it.
+#[must_use]
+pub fn request_path_graph_findings(
+    metadata: &Metadata,
+    path: &RequestPath,
+    banned: &BannedList,
+) -> Vec<Finding> {
+    let names: HashMap<&PackageId, &str> = metadata
+        .packages
+        .iter()
+        .map(|p| (&p.id, p.name.as_str()))
+        .collect();
+    let name_of = |id: &PackageId| names.get(id).copied().unwrap_or("?");
+    let nodes: HashMap<&PackageId, &Node> = metadata
+        .resolve
+        .iter()
+        .flat_map(|resolve| &resolve.nodes)
+        .map(|n| (&n.id, n))
+        .collect();
+    let mut findings: Vec<Finding> = metadata
+        .workspace_packages()
+        .into_iter()
+        .filter(|package| path.crates.contains(package.name.as_str()))
+        .flat_map(|package| {
+            ways(&package.id, &nodes, |end| {
+                banned.category(name_of(end)) == Some(Category::ModelClient)
+                    || path.gateway_crates.contains(name_of(end))
+            })
+        })
+        .map(|way| crate_finding(&way.into_iter().map(name_of).collect::<Vec<_>>()))
+        .collect();
+    findings.sort_by(|a, b| a.location.cmp(&b.location));
+    findings
+}
+
+/// The shortest way from the crate `start` to each crate that `is_end`, through normal and build
+/// dependencies.
+fn ways<'a>(
     start: &'a PackageId,
     nodes: &HashMap<&'a PackageId, &'a Node>,
-    banned: &BannedList,
-    name_of: &impl Fn(&PackageId) -> &'a str,
-) -> Vec<Finding> {
+    is_end: impl Fn(&PackageId) -> bool,
+) -> Vec<Vec<&'a PackageId>> {
     let mut previous: HashMap<&PackageId, &PackageId> = HashMap::new();
     let mut seen: BTreeSet<&PackageId> = BTreeSet::from([start]);
     let mut queue = VecDeque::from([start]);
     let mut found = Vec::new();
     while let Some(id) = queue.pop_front() {
-        if id != start
-            && let Some(category) = banned.category(name_of(id))
-        {
-            found.push(banned_finding(start, id, category, &previous, name_of));
+        if id != start && is_end(id) {
+            let mut way: Vec<&PackageId> =
+                std::iter::successors(Some(id), |id| previous.get(id).copied()).collect();
+            way.reverse();
+            found.push(way);
         }
         let next = nodes.get(id).into_iter().flat_map(|node| {
             node.deps
@@ -330,27 +384,13 @@ fn banned_paths<'a>(
     found
 }
 
-fn banned_finding<'a>(
-    start: &PackageId,
-    end: &'a PackageId,
-    category: Category,
-    previous: &HashMap<&PackageId, &'a PackageId>,
-    name_of: &impl Fn(&PackageId) -> &'a str,
-) -> Finding {
-    let path: Vec<&str> = std::iter::successors(Some(end), |id| previous.get(id).copied())
-        .map(name_of)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
+fn banned_finding(start: &str, end: &str, category: Category, way: &[&str]) -> Finding {
     Finding::new(
         "dependency-graph: banned core crate",
-        path.join(" -> "),
+        way.join(" -> "),
         format!(
-            "{} reaches {} ({}), which the core must not use (Principle I); \
-             move the code that needs it into an adapter",
-            name_of(start),
-            name_of(end),
+            "{start} reaches {end} ({}), which the core must not use (Principle I); move the code \
+             that needs it into an adapter",
             category.as_str(),
         ),
     )
@@ -363,13 +403,19 @@ fn banned_finding<'a>(
 pub(crate) fn guardrail<R: ToolRunner>(root: &Path, runner: &R, banned_text: &str) -> Outcome {
     outcome(
         banned_text,
+        read_request_path(root).map(|(path, _)| path),
         runner.run("cargo", &["metadata", "--format-version", "1"], root),
     )
 }
 
-fn outcome(banned_text: &str, metadata: Result<ToolOutput, ToolError>) -> Outcome {
-    let banned = match parse_banned_list(banned_text) {
-        Ok(banned) => banned,
+fn outcome(
+    banned_text: &str,
+    path: Result<RequestPath, Vec<Finding>>,
+    metadata: Result<ToolOutput, ToolError>,
+) -> Outcome {
+    let lists = parse_banned_list(banned_text).and_then(|banned| Ok((banned, path?)));
+    let (banned, path) = match lists {
+        Ok(lists) => lists,
         Err(findings) => return Outcome::from_findings(findings),
     };
     let metadata = metadata
@@ -382,7 +428,12 @@ fn outcome(banned_text: &str, metadata: Result<ToolOutput, ToolError>) -> Outcom
             }
         });
     match metadata {
-        Ok(metadata) => Outcome::from_findings(dependency_graph_findings(&metadata, &banned)),
+        Ok(metadata) => Outcome::from_findings(
+            dependency_graph_findings(&metadata, &banned)
+                .into_iter()
+                .chain(request_path_graph_findings(&metadata, &path, &banned))
+                .collect(),
+        ),
         Err(message) => Outcome::failed(Finding::new(
             "dependency-graph: metadata",
             "cargo metadata --format-version 1",

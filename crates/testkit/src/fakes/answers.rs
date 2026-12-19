@@ -1,0 +1,168 @@
+//! The fake of `Answers`: a site that answers as a test says.
+
+use std::collections::BTreeMap;
+use std::io::Cursor;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+
+use application::index::IndexError;
+use application::serving::{Answer, AnswerError, Answers, MediaFile};
+use domain::media::MediaType;
+use jiff::Timestamp;
+
+use super::media_files::file;
+
+/// What a request at one path gets.
+#[derive(Clone, Debug)]
+enum Scripted {
+    Answer(Answer),
+    Fail,
+    Panic,
+    Wait(Gate),
+}
+
+/// Holds back the answers that wait for it until it is opened.
+#[derive(Clone, Debug, Default)]
+pub struct Gate(Arc<(Mutex<(usize, bool)>, Condvar)>);
+
+impl Gate {
+    fn state(&self) -> MutexGuard<'_, (usize, bool)> {
+        self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Lets every answer go, those asked for later too.
+    pub fn open(&self) {
+        self.state().1 = true;
+        self.0.1.notify_all();
+    }
+
+    /// Returns once `count` requests have reached the gate.
+    pub fn reached(&self, count: usize) {
+        let waited = self
+            .0
+            .1
+            .wait_while(self.state(), |(reached, _)| *reached < count);
+        drop(waited.unwrap_or_else(PoisonError::into_inner));
+    }
+
+    fn pass(&self) {
+        let mut state = self.state();
+        state.0 += 1;
+        self.0.1.notify_all();
+        let waited = self.0.1.wait_while(state, |(_, open)| !*open);
+        drop(waited.unwrap_or_else(PoisonError::into_inner));
+    }
+}
+
+/// Gives the answer set for each path, [`Answer::NotFound`] for any other, and remembers what it
+/// was asked.
+#[derive(Debug, Default)]
+pub struct FakeAnswers {
+    scripts: BTreeMap<String, Scripted>,
+    /// Each file, and the bytes that reading it gives.
+    files: Vec<(MediaFile, Vec<u8>)>,
+    asked: Mutex<Vec<(String, Option<String>, Timestamp)>>,
+}
+
+impl FakeAnswers {
+    fn script(mut self, path: &str, scripted: Scripted) -> Self {
+        self.scripts.insert(path.to_owned(), scripted);
+        self
+    }
+
+    /// The same answers with `answer` at `path`.
+    #[must_use]
+    pub fn with(self, path: &str, answer: Answer) -> Self {
+        self.script(path, Scripted::Answer(answer))
+    }
+
+    /// The same answers with a file of `bytes` at `path`.
+    #[must_use]
+    pub fn with_file(self, path: &str, bytes: &[u8], media_type: MediaType) -> Self {
+        self.with_cut_file(path, bytes, bytes.len(), media_type)
+    }
+
+    /// The same answers with a file of `bytes` at `path`, of which only the first `left` are there
+    /// when it is read.
+    #[must_use]
+    pub fn with_cut_file(
+        mut self,
+        path: &str,
+        bytes: &[u8],
+        left: usize,
+        media_type: MediaType,
+    ) -> Self {
+        let file = file(bytes);
+        let there = bytes.iter().take(left).copied().collect();
+        self.files.push((file.clone(), there));
+        self.with(path, Answer::Media { file, media_type })
+    }
+
+    /// The same answers with an error at `path`.
+    #[must_use]
+    pub fn failing(self, path: &str) -> Self {
+        self.script(path, Scripted::Fail)
+    }
+
+    /// The same answers with a panic at `path`.
+    #[must_use]
+    pub fn panicking(self, path: &str) -> Self {
+        self.script(path, Scripted::Panic)
+    }
+
+    /// The same answers with [`Answer::NoTheme`] at `path`, once `gate` is open.
+    #[must_use]
+    pub fn waiting(self, path: &str, gate: &Gate) -> Self {
+        self.script(path, Scripted::Wait(gate.clone()))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<(String, Option<String>, Timestamp)>> {
+        self.asked.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The path, query, and moment of each request so far, in order.
+    #[must_use]
+    pub fn asked(&self) -> Vec<(String, Option<String>, Timestamp)> {
+        self.lock().clone()
+    }
+}
+
+impl Answers for FakeAnswers {
+    type File = Cursor<Vec<u8>>;
+
+    fn answer(
+        &self,
+        path: &str,
+        query: Option<&str>,
+        moment: Timestamp,
+    ) -> Result<Answer, AnswerError> {
+        self.lock()
+            .push((path.to_owned(), query.map(str::to_owned), moment));
+        match self.scripts.get(path) {
+            None => Ok(Answer::NotFound),
+            Some(Scripted::Answer(answer)) => Ok(answer.clone()),
+            Some(Scripted::Fail) => Err(AnswerError::Index(IndexError::Damaged {
+                reason: "the fake was told to fail".to_owned(),
+            })),
+            Some(Scripted::Panic) => {
+                std::panic::resume_unwind(Box::new("the fake was told to panic"))
+            }
+            Some(Scripted::Wait(gate)) => {
+                gate.pass();
+                Ok(Answer::NoTheme)
+            }
+        }
+    }
+
+    /// Fails for a file that [`Self::with_file`] did not give.
+    fn open(&self, wanted: &MediaFile) -> Result<Self::File, AnswerError> {
+        self.files
+            .iter()
+            .find(|(file, _)| file == wanted)
+            .map(|(_, bytes)| Cursor::new(bytes.clone()))
+            .ok_or_else(|| {
+                AnswerError::Media(application::serving::MediaError::Damaged {
+                    reason: "the fake has no such file".to_owned(),
+                })
+            })
+    }
+}

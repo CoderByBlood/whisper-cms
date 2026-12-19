@@ -10,8 +10,8 @@ use application::configuration::{
 };
 use domain::configuration::{
     BaseAddress, BranchName, EnvironmentName, Environments, InstanceSettings, InvalidValue,
-    KeySourceSettings, RepositorySource, SiteConfiguration, SiteDescription, SiteDirectory,
-    SiteTitle, TimeZoneName,
+    KeySourceSettings, RepositorySource, ServerSettings, SiteConfiguration, SiteDescription,
+    SiteDirectory, SiteTitle, TimeZoneName,
 };
 use domain::repository::CommitId;
 
@@ -448,13 +448,23 @@ fn the_settings_file_validates_back_to_the_same_values() {
     ];
     let commit = CommitId::from_bytes([0xab; 20]);
     let commits = [None, Some(commit), None];
-    let others = certificates.into_iter().zip(commits);
-    for ((repository, secrets), (certificate, commit)) in sources.into_iter().zip(keys).zip(others)
+    let servers = [
+        ServerSettings::default(),
+        ServerSettings {
+            listen: ServerSettings::listen("[::]:80").unwrap(),
+            environment: Some(EnvironmentName::new("staging").unwrap()),
+        },
+        ServerSettings::default(),
+    ];
+    let others = certificates.into_iter().zip(commits).zip(servers);
+    for ((repository, secrets), ((certificate, commit), server)) in
+        sources.into_iter().zip(keys).zip(others)
     {
         let settings = InstanceSettings::new(directory.clone(), repository)
             .with_repository_certificate(certificate)
             .with_trusted_commit(commit)
-            .with_secrets(secrets);
+            .with_secrets(secrets)
+            .with_server(server);
         let text = render_settings(&settings);
         let path = std::env::temp_dir().join("instance.toml");
         let read = validate_settings(

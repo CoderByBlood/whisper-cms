@@ -168,6 +168,7 @@ fn an_index_built_with_other_taxonomies_is_refused_with_65() {
                 redirects: testkit::content::default_redirects()
                     .digest(testkit::content::sample_base()),
                 former_page_bases: Vec::new(),
+                digest: domain::configuration::Fingerprint::of(b"index"),
             })
             .unwrap();
     }

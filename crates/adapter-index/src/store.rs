@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use application::index::{IndexError, IndexStore};
-use redb::{Database, DatabaseError, TransactionError};
+use redb::{Builder, Database, DatabaseError, TransactionError};
 
 use crate::reader::RedbReader;
 use crate::rebuild::RedbRebuild;
@@ -13,6 +13,17 @@ use crate::tables::damaged;
 
 /// The name of the index file in its folder.
 pub const INDEX_FILE: &str = "content.redb";
+
+/// The most memory the database keeps pages in. Its own default, 1 GiB, lets a server of 10,000 posts
+/// grow to 200 MB without answering faster (specs/018-server-runtime research R12).
+const MEMORY: usize = 8 * 1024 * 1024;
+
+/// What opens and creates databases.
+fn databases() -> Builder {
+    let mut builder = Database::builder();
+    builder.set_cache_size(MEMORY);
+    builder
+}
 
 /// The content index of one site, in `<folder>/content.redb`. The database is opened on first
 /// use and kept open, shared by every reader and the rebuild, and by readers still alive when
@@ -49,12 +60,12 @@ impl RedbIndex {
     fn create(&self) -> Result<Database, IndexError> {
         fs::create_dir_all(&self.folder).map_err(unwritable(&self.folder))?;
         let file = self.file();
-        match Database::create(&file) {
+        match databases().create(&file) {
             Ok(database) => Ok(database),
             Err(DatabaseError::DatabaseAlreadyOpen) => Err(IndexError::InUse),
             Err(_) => fs::remove_file(&file)
                 .map_err(unwritable(&file))
-                .and_then(|()| Database::create(&file).map_err(unwritable(&file))),
+                .and_then(|()| databases().create(&file).map_err(unwritable(&file))),
         }
     }
 }
@@ -98,7 +109,7 @@ impl IndexStore for RedbIndex {
         let database = match held.take() {
             Some(database) => database,
             None if self.file().is_file() => {
-                Arc::new(Database::open(self.file()).map_err(open_error)?)
+                Arc::new(databases().open(self.file()).map_err(open_error)?)
             }
             None => return Err(IndexError::Missing),
         };

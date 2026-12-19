@@ -66,6 +66,18 @@ pub fn capture<R>(f: impl FnOnce(&FakeMetrics) -> R) -> (R, Captured) {
     (result, captured)
 }
 
+/// Captures the spans and events of every thread of this process from now on, for code that works
+/// on threads of its own. For a test binary with one test: what is captured first stays in charge, so
+/// a second call captures nothing.
+pub fn capture_process() -> impl Fn() -> Captured {
+    let state = Arc::new(Mutex::new(Captured::default()));
+    let subscriber = tracing_subscriber::registry().with(Capture {
+        state: Arc::clone(&state),
+    });
+    let _ = tracing::subscriber::set_global_default(subscriber);
+    move || state.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
 /// The capturing layer. Its state is shared with `capture` through a `Mutex` (interior
 /// mutability: layers are called through `&self`).
 struct Capture {

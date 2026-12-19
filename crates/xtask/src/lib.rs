@@ -3,8 +3,9 @@
 //! `xtask` sits outside the architecture's circles: it depends on no workspace crate and nothing
 //! may depend on it. Its public items are the contracts in
 //! `specs/001-workspace-guardrails/contracts/xtask-lib.md`,
-//! `specs/002-ci-pipeline/contracts/xtask-lib.md`, and
-//! `specs/017-performance-benchmarks/contracts/xtask-lib.md`. Pure functions turn inputs (metadata,
+//! `specs/002-ci-pipeline/contracts/xtask-lib.md`,
+//! `specs/017-performance-benchmarks/contracts/xtask-lib.md`, and
+//! `specs/018-server-runtime/contracts/library-api.md`. Pure functions turn inputs (metadata,
 //! sources, allowlist, tool output) into findings; external programs run through [`ToolRunner`].
 
 mod allowlist;
@@ -15,6 +16,7 @@ mod dependency_graph;
 mod miri;
 mod mobile;
 mod report;
+mod request_path;
 mod required_checks;
 mod runner;
 mod scheduled;
@@ -39,8 +41,13 @@ pub use coverage::{
 };
 pub use dependency_graph::{
     BANNED_CORE_CRATES, BannedList, Category, dependency_graph_findings, parse_banned_list,
+    request_path_graph_findings,
 };
 pub use report::{Finding, Findings, GuardrailName, GuardrailResult, Outcome, Report};
+pub use request_path::{
+    REQUEST_PATH, RequestPath, parse_request_path, request_path_source_findings,
+    unmatched_request_path_names,
+};
 pub use required_checks::{
     REQUIRED_CHECKS_FILE, RequiredChecks, RulesetUpdate, apply_required_checks,
     parse_required_checks, required_checks_command, ruleset_checks, ruleset_with_checks,

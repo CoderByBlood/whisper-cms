@@ -436,6 +436,7 @@ fn overrides_take_precedence_and_resolve_against_their_base() {
         base: PathBuf::from(abs("/work")),
         site_directory: Some(PathBuf::from("other")),
         repository: Some("git@example.com:me/site.git".to_owned()),
+        ..Overrides::default()
     };
     let settings = validate_settings(Some(&settings_file()), &overrides).unwrap();
     assert_eq!(
@@ -457,6 +458,7 @@ fn a_site_directory_given_by_override_need_not_be_in_the_file() {
         base: PathBuf::from(abs("/work")),
         site_directory: Some(PathBuf::from(abs("/s"))),
         repository: None,
+        ..Overrides::default()
     };
     let only_schema = file(settings(), vec![entry(1, "schema", Value::Integer(1))]);
     assert!(validate_settings(Some(&only_schema), &overrides).is_ok());
@@ -479,6 +481,7 @@ fn invalid_overrides_are_reported_against_the_command_line() {
         base: PathBuf::from(abs("/work")),
         site_directory: None,
         repository: Some("http://example.com/site.git".to_owned()),
+        ..Overrides::default()
     };
     let problem = one_problem(validate_settings(Some(&settings_file()), &overrides)).unwrap();
     assert_eq!(problem.code, ProblemCode::InsecureAddress);
@@ -489,6 +492,7 @@ fn invalid_overrides_are_reported_against_the_command_line() {
         base: PathBuf::new(),
         site_directory: Some(PathBuf::from("relative")),
         repository: None,
+        ..Overrides::default()
     };
     let problem = one_problem(validate_settings(None, &overrides)).unwrap();
     assert_eq!(problem.code, ProblemCode::InvalidValue);

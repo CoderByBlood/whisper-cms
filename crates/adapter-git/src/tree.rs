@@ -2,6 +2,7 @@
 
 use application::repository::TreeReadError;
 use domain::repository::{BlobId, CommitId, EntryKind, RepositoryPath, TreeEntry};
+use gix::bstr::BStr;
 use gix::objs::tree::EntryKind as GixKind;
 
 use crate::branches::object_id;
@@ -23,12 +24,19 @@ fn git(error: impl ToString) -> TreeReadError {
     TreeReadError::Git(damaged(error))
 }
 
-/// The object at `path` in `commit`'s tree and its kind; the root is the tree itself. Each tree
+/// Whether an entry's name is the one looked for.
+pub fn exactly(name: &BStr, asked: &str) -> bool {
+    name == asked
+}
+
+/// The object at `path` in `commit`'s tree and its kind; the root is the tree itself.
+/// `same` says whether an entry's name is the one looked for. Each tree
 /// on the way is decoded, so a damaged one is a failure to read, not a missing entry.
-fn locate(
+pub fn locate(
     repository: &gix::Repository,
     commit: &CommitId,
     path: &RepositoryPath,
+    same: fn(&BStr, &str) -> bool,
 ) -> Result<(gix::ObjectId, GixKind), TreeReadError> {
     let tree = repository
         .find_commit(object_id(commit))
@@ -44,7 +52,7 @@ fn locate(
             decoded
                 .entries
                 .iter()
-                .find(|entry| entry.filename == name)
+                .find(|entry| same(entry.filename, name))
                 .map(|entry| (entry.oid.to_owned(), entry.mode.kind()))
                 .ok_or(TreeReadError::NotFound)
         })
@@ -56,7 +64,7 @@ pub fn list(
     commit: &CommitId,
     path: &RepositoryPath,
 ) -> Result<Vec<TreeEntry>, TreeReadError> {
-    let (id, kind) = locate(repository, commit, path)?;
+    let (id, kind) = locate(repository, commit, path, exactly)?;
     if kind != GixKind::Tree {
         return Err(TreeReadError::NotADirectory(entry_kind(kind)));
     }
@@ -82,7 +90,7 @@ pub fn read(
     path: &RepositoryPath,
     limit: u64,
 ) -> Result<Vec<u8>, TreeReadError> {
-    let (id, kind) = locate(repository, commit, path)?;
+    let (id, kind) = locate(repository, commit, path, exactly)?;
     if !matches!(kind, GixKind::Blob | GixKind::BlobExecutable) {
         return Err(TreeReadError::NotAFile(entry_kind(kind)));
     }

@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use domain::configuration::{
     BaseAddress, BranchName, EnvironmentName, Environments, Fingerprint, INDEX_DIRECTORY,
     InstanceSettings, InvalidValue, REPOSITORY_DIRECTORY, RemoteAddress, RepositorySource,
-    SETTINGS_SCHEMA, SITE_CONFIGURATION_FILE, SITE_SCHEMA, SchemaVersion, SiteConfiguration,
-    SiteDescription, SiteDirectory, SiteTitle, TimeZoneName, time_zone_names,
+    SETTINGS_SCHEMA, SITE_CONFIGURATION_FILE, SITE_SCHEMA, SchemaVersion, ServerSettings,
+    SiteConfiguration, SiteDescription, SiteDirectory, SiteTitle, TimeZoneName, time_zone_names,
 };
 use domain::repository::CommitId;
 
@@ -947,5 +947,54 @@ fn permitted_html_is_part_of_a_site_and_of_its_fingerprint_only_when_added_to() 
             "{added:?}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_base_address_cannot_lie_where_the_servers_own_addresses_are() -> TestResult {
+    for address in [
+        "https://example.com/_whisper",
+        "https://example.com/_whisper/blog/",
+        "https://example.com/%5FWhisper/",
+    ] {
+        assert!(
+            matches!(
+                BaseAddress::parse(address),
+                Err(InvalidValue::Malformed { .. })
+            ),
+            "{address}"
+        );
+    }
+    BaseAddress::parse("https://example.com/blog/_whisper/").map(|_| ())
+}
+
+#[test]
+fn a_server_listens_on_this_machine_only_unless_told_otherwise() -> TestResult {
+    let settings = InstanceSettings::new(SiteDirectory::new(absolute("site"))?, None);
+    assert_eq!(settings.server(), &ServerSettings::default());
+    assert_eq!(settings.server().listen.to_string(), "127.0.0.1:8080");
+    assert_eq!(settings.server().environment, None);
+    let server = ServerSettings {
+        listen: ServerSettings::listen("[::1]:0")?,
+        environment: Some(EnvironmentName::new("staging")?),
+    };
+    assert_eq!(settings.with_server(server.clone()).server(), &server);
+    for refused in ["localhost:8080", "127.0.0.1", "8080", ":8080", "", "::1:80"] {
+        let error = ServerSettings::listen(refused);
+        assert!(
+            matches!(error, Err(InvalidValue::Malformed { .. })),
+            "{refused}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn delivered_media_is_kept_outside_the_repository() -> TestResult {
+    let directory = SiteDirectory::new(absolute("site"))?;
+    assert_eq!(
+        directory.media_cache(),
+        absolute("site").join("cache").join("media")
+    );
     Ok(())
 }

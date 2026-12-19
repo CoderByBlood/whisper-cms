@@ -84,6 +84,7 @@ impl PastSite {
                 .redirects()
                 .digest(self.settings.base_address()),
             former_page_bases: Vec::new(),
+            digest: domain::configuration::Fingerprint::of(b"index"),
         }
     }
 

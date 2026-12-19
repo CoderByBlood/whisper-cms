@@ -1,5 +1,5 @@
 //! The `source-rules` guardrail: no test modules in `src/`, no target-specific code in the core,
-//! and no coverage exclusions (research R5).
+//! no coverage exclusions (research R5), and no way from the request path to a model.
 
 use std::path::Path;
 
@@ -9,6 +9,9 @@ use syn::visit::{self, Visit};
 
 use crate::allowlist::parse_source;
 use crate::report::{Finding, Outcome};
+use crate::request_path::{
+    read_request_path, request_path_source_findings, unmatched_request_path_names,
+};
 use crate::workspace::{ConfigFile, SourceFile, is_workflow, read_workspace};
 
 const CORE_CRATES: [&str; 2] = ["domain", "application"];
@@ -334,9 +337,21 @@ fn is_pinned(value: &str) -> bool {
 
 /// The `source-rules` guardrail.
 pub(crate) fn guardrail(root: &Path) -> Outcome {
-    match read_workspace(root) {
-        Ok(files) => {
-            Outcome::from_findings(source_rule_findings(&files.sources, &files.config_files))
+    let read = read_request_path(root).and_then(|path| Ok((path, read_workspace(root)?)));
+    match read {
+        Ok(((path, is_own), files)) => {
+            let unmatched = if is_own {
+                unmatched_request_path_names(&files.sources, &path)
+            } else {
+                Vec::new()
+            };
+            Outcome::from_findings(
+                source_rule_findings(&files.sources, &files.config_files)
+                    .into_iter()
+                    .chain(request_path_source_findings(&files.sources, &path))
+                    .chain(unmatched)
+                    .collect(),
+            )
         }
         Err(findings) => Outcome::from_findings(findings),
     }

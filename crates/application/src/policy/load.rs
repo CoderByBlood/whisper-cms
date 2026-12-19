@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use domain::policy::{PolicyFingerprint, PolicySet};
-use domain::repository::{CommitId, EntryKind, RepositoryPath};
+use domain::repository::{CommitId, RepositoryPath};
 
 use super::{CedarSource, POLICY_DIRECTORY, PolicyEngine, validate_policy_files};
-use crate::configuration::load::read_problems;
+use crate::configuration::load::{read_error, read_problems};
 use crate::configuration::{
     ConfigurationFiles, Invalid, Links, Problem, ProblemCode, ReadError, SourceFile,
 };
@@ -158,22 +158,6 @@ fn content(
     match read {
         Ok(bytes) => Ok(Ok(bytes)),
         Err(error) => read_error(error).map(Err),
-    }
-}
-
-/// What a failed read of a commit's tree means for a policy file; a repository that cannot be
-/// read stays an error.
-fn read_error(error: TreeReadError) -> Result<ReadError, GitError> {
-    match error {
-        TreeReadError::NotFound => Ok(ReadError::NotFound),
-        TreeReadError::NotAFile(EntryKind::Link) => Ok(ReadError::IsLink),
-        TreeReadError::NotAFile(kind) | TreeReadError::NotADirectory(kind) => {
-            Ok(ReadError::Unreadable {
-                reason: format!("it is a {kind}"),
-            })
-        }
-        TreeReadError::TooLarge { .. } => Ok(ReadError::TooLarge { limit: READ_LIMIT }),
-        TreeReadError::Git(error) => Err(error),
     }
 }
 
