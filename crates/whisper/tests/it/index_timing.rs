@@ -122,6 +122,11 @@ fn post(index: usize, classified: bool, size: usize) -> Vec<u8> {
     text.into_bytes()
 }
 
+/// Turns automatic redirects off. The sites whose rebuilds are compared have one commit more in the
+/// second, and reading it would count as a cost of the taxonomies or fields it adds; what
+/// the history costs has a bound of its own (specs/015-redirects SC-003).
+const WITHOUT_HISTORY: &str = "\n[permalinks]\nautomatic_redirects = false\n";
+
 /// Commits the posts, classified or not; classified, with the declared `audience` and the term
 /// file of the categories.
 fn commit(site: &Site, classified: bool) {
@@ -136,7 +141,7 @@ fn commit(site: &Site, classified: bool) {
     if classified {
         files.push((
             "site.toml".to_owned(),
-            (site_toml(ONE) + ADDRESSED).into_bytes(),
+            (site_toml(ONE) + ADDRESSED + WITHOUT_HISTORY).into_bytes(),
         ));
         let mut defined = String::new();
         for at in 0..CATEGORIES {
@@ -396,7 +401,7 @@ fn commit_typed(site: &Site, fields: bool) {
         (0..POSTS).map(|index| typed_item(index, fields)).collect();
     files.push((
         "site.toml".to_owned(),
-        (site_toml(ONE) + &types_toml(fields)).into_bytes(),
+        (site_toml(ONE) + &types_toml(fields) + WITHOUT_HISTORY).into_bytes(),
     ));
     let files: Vec<(&str, &[u8])> = files
         .iter()
