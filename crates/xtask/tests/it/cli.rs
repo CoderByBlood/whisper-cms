@@ -2,10 +2,12 @@
 //! built binary so they also cover `main` and the real tool runner.
 
 use crate::fixtures;
+use crate::temp;
 
 use std::process::{Command, Output};
 
 use fixtures::fixture;
+use temp::temp_workspace;
 
 fn xtask(args: &[&str]) -> Result<Output, String> {
     Command::new(env!("CARGO_BIN_EXE_xtask"))
@@ -122,6 +124,7 @@ fn without_only_every_guardrail_runs_and_reports() -> Result<(), String> {
             "doctests",
             "coverage",
             "timing",
+            "benchmarks",
             "mobile",
             "dependency-graph",
             "allowlist",
@@ -268,5 +271,49 @@ fn required_checks_with_a_missing_file_exit_one() -> Result<(), String> {
         xtask(&["required-checks", "remove"])?.status.code(),
         Some(2)
     );
+    Ok(())
+}
+
+/// A benchmark program that does nothing, in a package named as the real one.
+const PROGRAM: &str = r#"fn main() {
+    match std::env::args().nth(1).as_deref() {
+        Some("--describe") => println!("[{{\"name\": \"a/b\", \"rounds\": 1}}]"),
+        Some("--time") => println!("[{{\"name\": \"a/b\", \"nanoseconds\": 2.5}}]"),
+        _ => {}
+    }
+}
+"#;
+
+#[test]
+fn benchmarks_are_built_and_timed() -> Result<(), String> {
+    let manifest = "[package]\nname = \"whisper\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
+                    [lib]\npath = \"lib.rs\"\n\
+                    [[test]]\nname = \"benchmarks\"\npath = \"main.rs\"\nharness = false\n\
+                    [workspace]\n";
+    let lock = "version = 4\n\n[[package]]\nname = \"whisper\"\nversion = \"0.0.0\"\n";
+    let files = [
+        ("Cargo.toml", manifest.as_bytes()),
+        ("Cargo.lock", lock.as_bytes()),
+        ("lib.rs", b"".as_slice()),
+        ("main.rs", PROGRAM.as_bytes()),
+    ];
+    let root = temp_workspace("cli-benchmarks", &files)?;
+    let workspace = root.to_str().ok_or("temporary path is not UTF-8")?;
+    let timed = xtask(&["benchmarks", "--workspace", workspace, "a"])?;
+    assert_eq!(timed.status.code(), Some(0), "{}", text(&timed.stderr));
+    assert_eq!(
+        text(&timed.stdout),
+        "benchmark     time\na/b        2.50 ns\n"
+    );
+    let unknown = xtask(&["benchmarks", "--workspace", workspace, "c"])?;
+    assert_eq!(unknown.status.code(), Some(2));
+    assert!(
+        text(&unknown.stderr).contains("a/b"),
+        "{}",
+        text(&unknown.stderr)
+    );
+    std::fs::remove_file(root.join("main.rs")).map_err(|error| error.to_string())?;
+    let broken = xtask(&["benchmarks", "--workspace", workspace])?;
+    assert_eq!(broken.status.code(), Some(1), "{}", text(&broken.stderr));
     Ok(())
 }

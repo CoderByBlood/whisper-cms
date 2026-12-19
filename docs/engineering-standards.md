@@ -33,11 +33,12 @@ same rule is fine, dropping the check is not. Decisions recorded here are explai
 ## Local check
 
 `cargo xtask check` runs every guardrail below and reports each as `PASS`, `FAIL`, or `N/A`:
-`toolchain`, `fmt`, `clippy`, `tests`, `doctests`, `coverage`, `timing`, `mobile`,
+`toolchain`, `fmt`, `clippy`, `tests`, `doctests`, `coverage`, `timing`, `benchmarks`, `mobile`,
 `dependency-graph`, `allowlist`, `source-rules`, `deny`, `audit`, and `miri`. It runs all of them even when one fails,
 and exits with status 1 if any failed. `--only <guardrail>...` runs a subset. CI calls the same
 command, so local and CI results agree. The `xtask` crate implements it
-(`specs/001-workspace-guardrails/contracts/`, `specs/002-ci-pipeline/contracts/`).
+(`specs/001-workspace-guardrails/contracts/`, `specs/002-ci-pipeline/contracts/`,
+`specs/017-performance-benchmarks/contracts/`).
 
 - `mobile` builds the library of each crate in `admin-client-crates` (`[workspace.metadata.xtask]`
   in the root `Cargo.toml`, currently `domain`, `application`, `adapter-config`, `adapter-secrets`, and `adapter-signing`) for every target pinned in
@@ -46,6 +47,9 @@ command, so local and CI results agree. The `xtask` crate implements it
   builds for every mobile target is checked by feature 41, which adds it (TD-15).
   `adapter-secrets` builds for Android, but has no platform key source there until feature 41
   (TD-16).
+- `benchmarks` compares what the benchmarks cost with the commit the branch started from (below). It
+  runs on Linux with Valgrind 3.22 or later (`sudo apt-get install valgrind`) and is not applicable on
+  macOS and Windows, where a Linux container or CI answers it.
 - `miri` runs the tests of each crate with an `[[unsafe]]` allowlist entry under Miri on the
   pinned nightly; it is not applicable while there are none.
 - `source-rules` also requires every `uses:` in `.github/workflows/*.yml` and
@@ -96,6 +100,24 @@ stay out of extensions' reach (feature 06, FR-016).
   Windows, run them on demand, when a change could affect speed there. For them, the merge gate that
   all tests pass on every supported platform means the CI run on Linux; every other test runs in CI
   on each platform.
+- **Benchmarks** (AD-063) guard the hot paths: building the index, finding what an address names,
+  rendering, and policy decisions. They are the test target `benchmarks` of `whisper`
+  (`crates/whisper/tests/benchmarks/`), so the `tests` guardrail runs each once, in a debug build, and
+  a broken one fails there. The `benchmarks` guardrail builds them in release at the working tree and at
+  the merge base with `main`, and counts the instructions of each with Valgrind, which gives the same
+  number on a busy machine as on an idle one. No numbers are kept in the repository.
+  - A benchmark fails when it takes over 5 % more instructions than at the base. One whose cost varies
+    for a good reason may state another tolerance, with that reason, of at most 10 %.
+  - A rise that is worth it is explained by an entry in `benchmark-explanations.toml`, which the failure
+    prints ready to fill in. Only entries the change itself adds count, so the reviewer sees each; the
+    ones already merged may be deleted. Removing a benchmark needs an entry too.
+  - `cargo xtask benchmarks [NAME...]` prints times on any desktop platform, for a benchmark or a group
+    such as `rendering`; with `--base <commit>`, on Linux, it prints the comparison.
+  - A feature that adds a hot path adds its benchmark: a function in the file of its group and a line in
+    that file's list, following `specs/017-performance-benchmarks/contracts/benchmark-program.md`. It must
+    check its result and do at least 40 million instructions of work in its rounds.
+  - Instructions do not show waiting, cache misses, or the disk (TD-32); the timing tests hold the time
+    bounds of the specifications.
 - **An ordinary test must stay quick.** `tests` prints the slowest tests of every run, and
   `.config/nextest.toml` stops and fails one that runs for two minutes on any platform. Make such a
   test smaller, or move it to a timing module if it measures time; don't raise the limit. Windows
@@ -247,6 +269,7 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
 | No `#[cfg(test)]` in `src/` | `cargo xtask check` (`source-rules`), parsing `crates/*/src/` | XVI.5 |
 | Ordinary tests, and their time limit | `cargo xtask check` (`tests`), running `cargo-nextest` | XVI |
 | Time bounds | `cargo xtask check` (`timing`): the timing tests in a release build | VII, VIII |
+| Performance regressions | `cargo xtask check` (`benchmarks`): instructions counted by Valgrind, against the merge base | VII, VIII |
 | Coverage | `cargo-llvm-cov`: lines, regions, and functions at 100 %, merged across the platform matrix | XVII |
 | No coverage exclusions | `cargo xtask check` (`source-rules`): exclusion attributes and `ignore-filename-regex` | XVII.3 |
 | Mutation testing | `cargo-mutants`, weekly on `main`; surviving mutants are filed as defects | XVII |
@@ -261,10 +284,11 @@ commands, so a failing check is reproduced locally with the same command.
 
 | Check | Runner | What runs |
 | ----- | ------ | --------- |
-| `check (linux)` | `ubuntu-latest` | `cargo xtask check --except timing`: every other guardrail, including the mobile builds and Miri |
+| `check (linux)` | `ubuntu-latest` | `cargo xtask check --except timing benchmarks`: every other guardrail, including the mobile builds and Miri |
 | `check (macos)` | `macos-latest` | the same |
 | `check (windows)` | `windows-latest` | the same |
 | `timing (linux)` | `ubuntu-latest` | `cargo xtask check --only timing`, at the same time as `check` |
+| `benchmarks (linux)` | `ubuntu-latest` | `cargo xtask check --only benchmarks`, at the same time as `check`, with the whole history and `valgrind` from the runner's packages |
 | `coverage` | `ubuntu-latest` | `cargo xtask coverage merge` of the three platforms' exports; fails if any `check` failed |
 
 - Each `check` job exports its coverage by source region (`cargo xtask coverage export`); the
