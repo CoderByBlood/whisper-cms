@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "whisper redirect list --format json",
+  "description": "Every redirect of a site and where it leads at a moment, as `whisper redirect list --format json` writes it (specs/015-redirects contracts/whisper-cli.md). A refusal is written as every listing command writes one: `outcome` `refused`, with `reason` and `message`.",
+  "type": "object",
+  "required": ["outcome", "commit", "moment", "redirects"],
+  "additionalProperties": false,
+  "properties": {
+    "outcome": { "const": "listed" },
+    "commit": {
+      "description": "The commit the content index was built from, which is the one checked out.",
+      "type": "string"
+    },
+    "moment": {
+      "description": "The moment the listing is for, in UTC.",
+      "type": "string"
+    },
+    "redirects": {
+      "description": "The redirects, in the order of their addresses. An address that is both declared and the old address of an archive is listed once for each.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/redirect" }
+    }
+  },
+  "$defs": {
+    "redirect": {
+      "type": "object",
+      "required": ["from", "reason", "permanent", "below", "leads"],
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "description": "The full address it leads from.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "`declared` by the site configuration, or `automatic` when what the address named has another address now.",
+          "enum": ["declared", "automatic"]
+        },
+        "permanent": {
+          "description": "Whether it is for good.",
+          "type": "boolean"
+        },
+        "below": {
+          "description": "Whether it covers everything below its address too.",
+          "type": "boolean"
+        },
+        "to": {
+          "description": "The full address it leads to at the moment, with every other redirect followed; absent when visitors see nothing of what an automatic one led to.",
+          "type": "string"
+        },
+        "leads": {
+          "description": "Whether it leads anywhere: to something visitors see, or to another site.",
+          "type": "boolean"
+        },
+        "since": {
+          "description": "For an automatic one, the commit since which the address does not name what it leads to.",
+          "type": "string"
+        }
+      }
+    }
+  }
+}

@@ -7,7 +7,7 @@
   "additionalProperties": false,
   "properties": {
     "outcome": {
-      "description": "`found` when the request is written as its target's canonical address; `redirect` when it names the target but is written otherwise, so a caller redirects to `address`; `not_found` when it names nothing visitors see, or is malformed.",
+      "description": "`found` when the request is written as its target's canonical address; `redirect` when a caller redirects to `address`, for `reason`; `not_found` when it names nothing visitors see, or is malformed.",
       "enum": ["found", "redirect", "not_found"]
     },
     "commit": {
@@ -19,7 +19,7 @@
       "type": "string"
     },
     "target": {
-      "description": "What the request names; absent for `not_found`.",
+      "description": "What the request names or is redirected to; absent for `not_found`, and for a redirect to an address that names nothing the site knows.",
       "oneOf": [
         { "$ref": "#/$defs/item" },
         { "$ref": "#/$defs/term" },
@@ -29,13 +29,21 @@
       ]
     },
     "page": {
-      "description": "The numbered page of the target, from 1; absent for `not_found`.",
+      "description": "The numbered page of the target, from 1; absent when `target` is.",
       "type": "integer",
       "minimum": 1
     },
     "address": {
-      "description": "The target's canonical address, written under the site's base address; absent for `not_found`.",
+      "description": "The target's canonical address, written under the site's base address, or where the request is redirected; absent for `not_found`.",
       "type": "string"
+    },
+    "reason": {
+      "description": "Why the request is redirected, only for `redirect`: `canonical` when it names the target but is written otherwise; `declared` by the site configuration; `automatic` when the address changed (specs/015-redirects).",
+      "enum": ["canonical", "declared", "automatic"]
+    },
+    "permanent": {
+      "description": "Whether the redirect is for good, only for `redirect`.",
+      "type": "boolean"
     }
   },
   "$defs": {

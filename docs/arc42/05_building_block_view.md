@@ -87,6 +87,7 @@ Request-path use cases take no model-gateway port, and the host interface offere
 Defines core concepts:
 - **Content Entity**: text, metadata, taxonomy, content type, and custom field models.
 - **Address**: permalink settings, the canonical address of each item, archive, and listing, and what a request names.
+- **Redirect**: the redirects a site declares, their rules and loops, and what had an address before.
 - **Revision**: versions of content and their promotion between environment branches. Editorial states such as drafts and pending review are expressed through Git branches and promotion, not core content states.
 - **Media Reference**: a typed reference from content to media held by a media provider extension.
 - **Policy**: authorization rules, approval policies, and capability definitions, including model access.

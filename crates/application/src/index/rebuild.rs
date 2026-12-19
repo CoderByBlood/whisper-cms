@@ -6,11 +6,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use domain::address::{Address, Addresses, Target};
+use domain::address::{Address, AddressKey, Addresses, Target};
 use domain::configuration::SITE_CONFIGURATION_FILE;
 use domain::content::{
-    ContentId, ContentItem, ContentKind, ContentPath, ContentTypes, MAX_PAGE_LEVELS, Page,
-    Taxonomies, TermSet, VisibleFrom,
+    ContentId, ContentItem, ContentKind, ContentPath, ContentSet, ContentTypes, MAX_PAGE_LEVELS,
+    Page, Taxonomies, TermSet, VisibleFrom,
 };
 use domain::policy::PolicySet;
 use domain::repository::{CommitId, RepositoryPath, UncommittedChange};
@@ -21,7 +21,8 @@ use super::ports::{
     INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore, IndexedItem,
     IndexedTerm,
 };
-use crate::configuration::Invalid;
+use super::redirects::{Kept, kept_redirects};
+use crate::configuration::{ConfigurationFiles, Invalid};
 use crate::content::{
     CONTENT_DIRECTORY, ContentFiles, FrontMatter, SiteRules, check_content, split,
 };
@@ -33,7 +34,7 @@ use crate::telemetry::{Label, Metrics};
 /// From when visitors see `page`: no earlier than it and every item of its kind above it
 /// (specs/011-publishing-states research R1). The content check has refused loops and hierarchies
 /// deeper than [`MAX_PAGE_LEVELS`], so the walk ends.
-fn page_visibility(
+pub(super) fn page_visibility(
     pages: &BTreeMap<(ContentKind, &ContentPath), &Page>,
     page: &Page,
 ) -> VisibleFrom {
@@ -46,33 +47,44 @@ fn page_visibility(
     .fold(VisibleFrom::Always, VisibleFrom::later)
 }
 
-/// Stores the addresses of `items` and `terms`, and of the listing of each kind of `types` that
-/// has one, and gives how many it stored.
-fn put_addresses(
-    rebuild: &mut impl IndexRebuild,
+/// The items' addresses, in item order.
+type ItemAddresses = Vec<(ContentId, Option<Address>)>;
+
+/// What has an address that the index stores: each listing of `types` that has one, then `items`
+/// and `terms`, each with its address.
+fn with_addresses(
     addresses: Addresses<'_>,
-    items: &[(ContentId, Option<Address>)],
+    items: ItemAddresses,
     terms: &[IndexedTerm],
     types: &ContentTypes,
-) -> Result<u64, IndexError> {
+) -> Vec<(Target, Option<Address>)> {
     let listings = types.kinds().filter_map(|kind| {
         addresses
             .listing(kind)
-            .map(|address| (address, Target::Listing(kind)))
+            .map(|address| (Target::Listing(kind), Some(address)))
     });
-    let items = items.iter().filter_map(|(id, address)| {
-        address
-            .clone()
-            .map(|address| (address, Target::Item(id.clone())))
+    let items = items
+        .into_iter()
+        .map(|(id, address)| (Target::Item(id), address));
+    let terms = terms.iter().map(|term| {
+        (
+            Target::Term(term.term.id().clone()),
+            Some(term.address.clone()),
+        )
     });
-    let terms = terms
+    listings.chain(items).chain(terms).collect()
+}
+
+/// Stores each address of `targets`, and gives how many there are.
+fn put_addresses(
+    rebuild: &mut impl IndexRebuild,
+    targets: &[(Target, Option<Address>)],
+) -> Result<u64, IndexError> {
+    targets
         .iter()
-        .map(|term| (term.address.clone(), Target::Term(term.term.id().clone())));
-    listings
-        .chain(items)
-        .chain(terms)
+        .filter_map(|(target, address)| address.as_ref().map(|address| (address, target)))
         .try_fold(0_u64, |count, (address, target)| {
-            rebuild.put_address(&address, &target).map(|()| count + 1)
+            rebuild.put_address(address, target).map(|()| count + 1)
         })
 }
 
@@ -86,6 +98,10 @@ pub struct Rebuilt {
     /// The number of addresses stored: of items, term archives, and listings
     /// (specs/014-permalinks-url-resolution research R10).
     pub addresses: u64,
+    /// The number of redirects the site declares (specs/015-redirects).
+    pub declared: u64,
+    /// The number of addresses that redirect because what they named has another one now.
+    pub automatic: u64,
     /// The time from the first check to the commit.
     pub elapsed: Duration,
 }
@@ -164,6 +180,7 @@ fn rebuild_span() -> Span {
         custom_items = tracing::field::Empty,
         queryable_fields = tracing::field::Empty,
         addresses = tracing::field::Empty,
+        redirects = tracing::field::Empty,
     )
 }
 
@@ -205,6 +222,7 @@ fn outcome(result: Result<(), &RebuildError>) -> &'static str {
 /// A [`RebuildError`]; whatever it is, the previous index is unchanged.
 pub fn rebuild_index(
     repository: &impl SiteRepository,
+    configurations: &impl ConfigurationFiles,
     front_matter: &impl FrontMatter,
     store: &impl IndexStore,
     metrics: &impl Metrics,
@@ -220,85 +238,116 @@ pub fn rebuild_index(
         if let Some(invalid) = checked.invalid {
             return Err(RebuildError::Invalid(invalid));
         }
-        let items: Vec<&ContentItem> = checked.set.items().collect();
         let pages = pages_of(&checked.set);
-        let mut rebuild = store.rebuild()?;
         let addresses = Addresses::new(rules.permalinks, rules.types, rules.taxonomies, rules.zone);
-        let mut item_addresses = Vec::with_capacity(items.len());
-        for item in items.iter().copied() {
-            let address = addresses.item(item, &item_context(&pages, &checked.terms, item));
-            item_addresses.push((item.id(), address.clone()));
-            let body = body(&files, item)?;
-            let visible_from = match item {
-                ContentItem::Post(post) => VisibleFrom::of(post.details()),
-                ContentItem::Page(page) => page_visibility(&pages, page),
-            };
-            let terms = checked.terms.item_terms(&item.id()).to_vec();
+        let items: ItemAddresses = checked
+            .set
+            .items()
+            .map(|item| {
+                let context = item_context(&pages, &checked.terms, item);
+                (item.id(), addresses.item(item, &context))
+            })
+            .collect();
+        let terms = indexed_terms(addresses, rules.taxonomies, &checked.terms);
+        let targets = with_addresses(addresses, items, &terms, rules.types);
+        let present: BTreeMap<Target, Option<AddressKey>> = targets
+            .iter()
+            .map(|(target, address)| (target.clone(), address.as_ref().map(Address::key)))
+            .collect();
+        let kept = kept_redirects(
+            repository,
+            configurations,
+            front_matter,
+            &commit,
+            rules,
+            &present,
+        )?;
+        let mut rebuild = store.rebuild()?;
+        let stored_items = targets
+            .iter()
+            .filter(|(target, _)| matches!(target, Target::Item(_)));
+        for (item, (_, address)) in checked.set.items().zip(stored_items) {
             rebuild.put(&IndexedItem {
                 item: item.clone(),
-                body,
-                visible_from,
-                terms,
-                address,
+                body: body(&files, item)?,
+                visible_from: match item {
+                    ContentItem::Post(post) => VisibleFrom::of(post.details()),
+                    ContentItem::Page(page) => page_visibility(&pages, page),
+                },
+                terms: checked.terms.item_terms(&item.id()).to_vec(),
+                address: address.clone(),
             })?;
         }
-        let terms = indexed_terms(addresses, rules.taxonomies, &checked.terms);
         for term in &terms {
             rebuild.put_term(term)?;
         }
-        let stored = put_addresses(
-            &mut rebuild,
-            addresses,
-            &item_addresses,
-            &terms,
-            rules.types,
-        )?;
-        let count = |kind| {
-            let found = items.iter().filter(|item| item.kind() == kind).count();
-            u64::try_from(found).unwrap_or(u64::MAX)
-        };
-        // The items of each custom kind that has any: every item is of a kind `rules` declares.
-        let custom = items
-            .iter()
-            .filter_map(|item| match item.kind() {
-                ContentKind::Custom(slug) => Some(slug),
-                ContentKind::Post | ContentKind::Page => None,
-            })
-            .fold(BTreeMap::new(), |mut counts, slug| {
-                *counts.entry(slug).or_insert(0_u64) += 1;
-                counts
-            });
-        let build = IndexBuild {
-            schema_version: INDEX_SCHEMA_VERSION,
-            commit,
-            zone: rules.zone.clone(),
-            posts: count(ContentKind::Post),
-            pages: count(ContentKind::Page),
-            taxonomies: rules.taxonomies.clone(),
-            types: rules.types.clone(),
-            custom,
-            permalinks: rules.permalinks.clone(),
-        };
+        let stored = put_addresses(&mut rebuild, &targets)?;
+        for redirect in &kept.redirects {
+            rebuild.put_redirect(redirect)?;
+        }
+        let build = build_record(commit, rules, &checked.set, &kept);
         rebuild.commit(&build)?;
-        Ok((
+        Ok(Rebuilt {
             build,
-            u64::try_from(terms.len()).unwrap_or(u64::MAX),
-            stored,
-        ))
+            terms: number(terms.len()),
+            addresses: stored,
+            declared: number(rules.redirects.declared().len()),
+            automatic: number(kept.automatic()),
+            elapsed: started.elapsed(),
+        })
     });
     span.record("outcome", outcome(result.as_ref().map(drop)));
-    result.map(|(build, terms, addresses)| {
-        record_build(&span, &build);
-        span.record("addresses", addresses);
+    result.map(|rebuilt| {
+        record_build(&span, &rebuilt.build);
+        span.record("addresses", rebuilt.addresses);
+        span.record("redirects", kept_count(&rebuilt));
         let elapsed = started.elapsed();
-        record(metrics, &build, elapsed);
-        Rebuilt {
-            build,
-            terms,
-            addresses,
-            elapsed,
-        }
+        record(metrics, &rebuilt.build, elapsed);
+        Rebuilt { elapsed, ..rebuilt }
     })
+}
+
+/// How many redirects `rebuilt` stored: the declared and the automatic ones.
+const fn kept_count(rebuilt: &Rebuilt) -> u64 {
+    rebuilt.declared.saturating_add(rebuilt.automatic)
+}
+
+/// `count`, as reports give it.
+fn number(count: usize) -> u64 {
+    u64::try_from(count).unwrap_or(u64::MAX)
+}
+
+/// The record of an index of `set` and `kept`, at `commit` with `rules`.
+fn build_record(
+    commit: CommitId,
+    rules: SiteRules<'_>,
+    set: &ContentSet,
+    kept: &Kept,
+) -> IndexBuild {
+    // The items of each custom kind that has any: every item is of a kind `rules` declares.
+    let custom = set
+        .items()
+        .filter_map(|item| match item.kind() {
+            ContentKind::Custom(slug) => Some(slug),
+            ContentKind::Post | ContentKind::Page => None,
+        })
+        .fold(BTreeMap::new(), |mut counts, slug| {
+            *counts.entry(slug).or_insert(0_u64) += 1;
+            counts
+        });
+    IndexBuild {
+        schema_version: INDEX_SCHEMA_VERSION,
+        commit,
+        zone: rules.zone.clone(),
+        posts: number(set.count(ContentKind::Post)),
+        pages: number(set.count(ContentKind::Page)),
+        taxonomies: rules.taxonomies.clone(),
+        types: rules.types.clone(),
+        custom,
+        permalinks: rules.permalinks.clone(),
+        redirects: rules.redirects.digest(rules.base),
+        former_page_bases: kept.page_bases.clone(),
+    }
 }
 
 /// Every term of `terms`, taxonomy by taxonomy, with the numbers of items of each kind holding it

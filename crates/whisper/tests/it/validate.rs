@@ -81,7 +81,7 @@ fn defects() -> Vec<(&'static str, Option<&'static str>, Vec<u8>)> {
             None,
             b"\xEF\xBB\xBFschema = 1\n".to_vec(),
         ),
-        ("too-large", None, vec![b'#'; 1024 * 1024 + 1]),
+        ("too-large", None, vec![b'#'; 4 * 1024 * 1024 + 1]),
         (
             "unsupported-schema",
             None,

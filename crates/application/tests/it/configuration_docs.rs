@@ -2,7 +2,8 @@
 //! required flag, and default (research R12).
 
 use application::configuration::{
-    FIELD_SCHEMA, Field, SETTINGS_SCHEMA, SITE_SCHEMA, TAXONOMY_SCHEMA, TYPE_SCHEMA,
+    FIELD_SCHEMA, Field, ProblemCode, REDIRECT_SCHEMA, SETTINGS_SCHEMA, SITE_SCHEMA,
+    TAXONOMY_SCHEMA, TYPE_SCHEMA,
 };
 use domain::content::FieldType;
 
@@ -64,6 +65,23 @@ fn the_custom_taxonomy_table_matches_the_schema() {
 #[test]
 fn the_custom_type_table_matches_the_schema() {
     check("\n## Custom content types\n", TYPE_SCHEMA);
+}
+
+#[test]
+fn the_redirect_table_matches_the_schema() {
+    check("\n## Redirects\n", REDIRECT_SCHEMA);
+}
+
+#[test]
+fn every_redirect_problem_code_is_documented() {
+    for code in [
+        ProblemCode::RedirectLoop,
+        ProblemCode::DuplicateRedirect,
+        ProblemCode::BadRedirect,
+        ProblemCode::RedirectHidesContent,
+    ] {
+        assert!(DOCS.contains(&format!("| `{code}` |")), "{code}");
+    }
 }
 
 #[test]

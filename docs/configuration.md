@@ -42,8 +42,8 @@ The settings file is the first of:
 The default file may be missing when `--site-dir` or `WHISPER_SITE_DIR` gives the site
 directory. A file named by `--settings` or `WHISPER_SETTINGS` must exist.
 
-Each file must be UTF-8 without a byte-order mark and at most 1 MiB. `site.toml` must be a
-regular file in the repository, not a link; the settings file may be a link, as container
+Each file must be UTF-8 without a byte-order mark and at most 1 MiB, or 4 MiB for
+`site.toml`. `site.toml` must be a regular file in the repository, not a link; the settings file may be a link, as container
 platforms mount it so.
 
 ## Site configuration
@@ -87,6 +87,8 @@ kinds = ["posts"]
 | `permalinks.page_base` | string | no | `"page"` | A [base](#permalinks): page 2 of an archive or listing is at `…/<base>/2/`. |
 | `permalinks.date_base` | string | no | `""` | Empty, for date archives at `/2026/12/`, or a [base](#permalinks), for `/<base>/2026/12/`. |
 | `permalinks.per_page` | integer | no | `10` | 1–100. |
+| `permalinks.automatic_redirects` | boolean | no | `true` | `false` stops [redirects](#redirects) from addresses that changed. |
+| `redirects` | array of tables | no | — | At most 10,000 [redirects](#redirects), each a `[[redirects]]` table. |
 
 No other settings are allowed, at any level.
 
@@ -166,6 +168,14 @@ production = "main"
 
 # The number of items each page of an archive or listing shows, 1–100.
 # per_page = 10
+
+# Whether an address that changed redirects to the present one.
+# automatic_redirects = true
+
+# The site's own redirects, each a `[[redirects]]` table.
+# [[redirects]]
+# from = "/old-shop/"
+# to = "/shop/"
 ```
 
 ## Custom taxonomies
@@ -321,6 +331,64 @@ Date archives are at `/2026/`, `/2026/12/`, and `/2026/12/17/`, author archives 
 the bases, are reserved: `whisper validate` reports an item whose address would be one. Each
 page of an archive or listing shows `per_page` items.
 
+## Redirects
+
+A `[[redirects]]` table sends visitors of an old address to another one:
+
+```toml
+[[redirects]]
+from = "/old-shop/"
+to = "/shop/"
+
+[[redirects]]
+from = "/docs/v1/"
+to = "https://docs.example.net/en/"
+permanent = false
+below = true
+```
+
+| Setting | Type | Required | Default | Allowed values |
+| ------- | ---- | -------- | ------- | -------------- |
+| `from` | string | yes | — | A path on the site, starting with `/`, with the path of `site.base_address` if it has one; at most 32 segments, without a query or fragment, and not the home address. |
+| `to` | string | yes | — | A path on the site, without a query or fragment, or an `https://` address without a user name or password. |
+| `permanent` | boolean | no | `true` | `true` tells browsers and search engines that the old address is gone for good; `false` that it may come back. |
+| `below` | boolean | no | `false` | `true` also redirects everything below `from`, to the same path below `to`, which must then end in `/` when it is an `https://` address: `/docs/v1/install/` to `https://docs.example.net/en/install/`. |
+
+Letter case and a trailing `/` in `from` make no difference, and neither do a query and fragment
+in a request. The redirect from exactly an address wins over one of everything below another, and
+of those the nearest above the address wins. What visitors see at an address wins over any
+redirect. Redirects may follow one another, at most 10 times, and a visitor is sent straight to
+the last address.
+
+Most changes need no entry: when a commit changes the address of a post, page, or item of a
+declared type, by a new slug, date, parent, or file name, or the address of a term's archive or
+of a type's listing, the old address redirects to the present one by itself (see
+[Content](content.md#when-an-address-changes)). `permalinks.automatic_redirects = false` turns
+that off. A declared redirect wins over an automatic one.
+
+### Moving from WordPress
+
+A site that keeps its WordPress permalink structure (see [Permalinks](#permalinks)) needs no
+redirects for its posts and pages. Declare those WordPress or a plugin made: `from` is the old
+path and `to` the new one. Some common ones:
+
+```toml
+# Attachments and feeds that moved.
+[[redirects]]
+from = "/wp-content/uploads/"
+to = "/media/"
+below = true
+
+# A site that was in a folder.
+[[redirects]]
+from = "/wordpress/"
+to = "/"
+below = true
+```
+
+Addresses that differ only in their query, such as `/?p=123`, cannot be redirected, and neither
+can patterns: declare each address, or everything below one.
+
 ## Local instance settings
 
 ```toml
@@ -355,15 +423,15 @@ A relative path given this way is relative to the current directory.
 ## Problems
 
 Every problem names its file and, where it has one, its line and column, the setting, what was
-expected, and how to fix it. Problems never include a setting's value, so reports are safe to
-share. At most 50 problems are listed per file, followed by a count of the rest.
+expected, and how to fix it. Problems never include a setting's value, other than the address a
+redirect leads from, so reports are safe to share. At most 50 problems are listed per file, followed by a count of the rest.
 
 | Code | Meaning |
 | ---- | ------- |
 | `syntax` | The file is not valid TOML. |
 | `not-utf8` | The file is not UTF-8 text. |
 | `byte-order-mark` | The file starts with a byte-order mark. |
-| `too-large` | The file is larger than 1 MiB. |
+| `too-large` | `site.toml` is larger than 4 MiB, or another file than 1 MiB. |
 | `is-link` | `site.toml` is a link. |
 | `not-found` | The file does not exist. |
 | `unreadable` | The file cannot be read. |
@@ -376,7 +444,11 @@ share. At most 50 problems are listed per file, followed by a count of the rest.
 | `duplicate-branch` | Two environments name the same branch. |
 | `reserved-name` | A declared taxonomy's slug is `categories`, `tags`, or a front-matter field; or a declared type's slug is `posts`, `pages`, `taxonomies`, or a taxonomy's. |
 | `credential-in-address` | An address contains a user name or password. |
-| `insecure-address` | A repository address uses `http://` or `git://`. |
+| `insecure-address` | A repository address uses `http://` or `git://`, or a redirect leads to an `http://` address. |
+| `redirect-loop` | Redirects lead back to one another, or more than 10 follow one another. |
+| `duplicate-redirect` | Two redirects lead from one address. |
+| `bad-redirect` | A redirect's `from` or `to` is an address it may not have. |
+| `redirect-hides-content` | A redirect leads from the address of an item, a term archive, or a listing, which visitors see instead. |
 
 The policy files in `policy/` are checked with the same rules, and have problem codes of their
 own: see [policy](policy.md#problems).

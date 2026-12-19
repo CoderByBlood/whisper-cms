@@ -78,6 +78,8 @@ fn check(files: &FakeContentFiles, front_matter: &FakeFrontMatter) -> CheckedCon
             taxonomies: &sample_taxonomies(),
             types: &domain::content::ContentTypes::default(),
             permalinks: &domain::address::Permalinks::default(),
+            redirects: testkit::content::default_redirects(),
+            base: testkit::content::sample_base(),
         },
         None,
     )

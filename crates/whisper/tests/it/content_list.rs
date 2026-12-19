@@ -230,6 +230,9 @@ fn an_index_that_does_not_match_the_working_copy_is_refused_with_65() {
                 types: domain::content::ContentTypes::default(),
                 custom: std::collections::BTreeMap::new(),
                 permalinks: domain::address::Permalinks::default(),
+                redirects: testkit::content::default_redirects()
+                    .digest(testkit::content::sample_base()),
+                former_page_bases: Vec::new(),
             })
             .unwrap();
     };
@@ -413,6 +416,9 @@ fn an_index_built_with_other_types_is_refused_with_65() {
                 types: domain::content::ContentTypes::default(),
                 custom: std::collections::BTreeMap::new(),
                 permalinks: domain::address::Permalinks::default(),
+                redirects: testkit::content::default_redirects()
+                    .digest(testkit::content::sample_base()),
+                former_page_bases: Vec::new(),
             })
             .unwrap();
     }

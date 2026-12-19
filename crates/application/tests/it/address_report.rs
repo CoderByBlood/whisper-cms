@@ -7,7 +7,7 @@ use application::content::SiteRules;
 use application::index::{INDEX_SCHEMA_VERSION, IndexBuild, IndexedItem};
 use application::visibility::{AddressReport, ListError, resolve_address};
 use domain::address::{Address, PageNumber, Paged, Permalinks, Resolution, Target};
-use domain::configuration::{BaseAddress, TimeZoneName};
+use domain::configuration::TimeZoneName;
 use domain::content::{
     ContentDate, ContentId, ContentKind, ContentPath, ContentTypes, Taxonomies, WrittenDate,
 };
@@ -29,10 +29,6 @@ fn zone() -> TimeZoneName {
     TimeZoneName::parse(SAMPLE_ZONE).unwrap()
 }
 
-fn base() -> BaseAddress {
-    BaseAddress::parse("https://example.com/").unwrap()
-}
-
 fn build(schema_version: u32) -> IndexBuild {
     IndexBuild {
         schema_version,
@@ -44,6 +40,8 @@ fn build(schema_version: u32) -> IndexBuild {
         types: ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
         permalinks: Permalinks::default(),
+        redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        former_page_bases: Vec::new(),
     }
 }
 
@@ -66,6 +64,8 @@ fn rules<'a>(zone: &'a TimeZoneName, permalinks: &'a Permalinks) -> SiteRules<'a
         taxonomies: &TAXONOMIES,
         types: &TYPES,
         permalinks,
+        redirects: testkit::content::default_redirects(),
+        base: testkit::content::sample_base(),
     }
 }
 
@@ -79,7 +79,6 @@ fn resolve(store: &FakeIndexStore, request: &str) -> Result<AddressReport, ListE
         store,
         &CommitId::from_bytes(COMMIT),
         rules(&zone(), &PERMALINKS),
-        &base(),
         request,
         today(),
     )
@@ -124,7 +123,7 @@ fn each_outcome_is_reported_with_the_commit_the_moment_and_the_request() {
     let full = format!("https://example.com{}", written.to_uppercase());
     assert_eq!(
         resolve(&store, &full).unwrap().resolution,
-        Resolution::Redirect { target, address }
+        Resolution::canonical(target, address)
     );
     assert_eq!(
         resolve(&store, "/no/such/thing/").unwrap().resolution,
@@ -150,7 +149,6 @@ fn an_index_of_another_commit_time_zone_or_configuration_is_refused() {
         &store,
         &CommitId::from_bytes([6; 20]),
         rules(&zone(), &PERMALINKS),
-        &base(),
         "/",
         today(),
     )
@@ -160,7 +158,6 @@ fn an_index_of_another_commit_time_zone_or_configuration_is_refused() {
         &store,
         &CommitId::from_bytes(COMMIT),
         rules(&TimeZoneName::utc(), &PERMALINKS),
-        &base(),
         "/",
         today(),
     )
@@ -174,7 +171,20 @@ fn an_index_of_another_commit_time_zone_or_configuration_is_refused() {
         &store,
         &CommitId::from_bytes(COMMIT),
         rules(&zone(), &other),
-        &base(),
+        "/",
+        today(),
+    )
+    .unwrap_err();
+    assert_eq!(refused, ListError::OtherConfiguration);
+    let redirects = domain::redirect::Redirects::new(false, Vec::new()).unwrap();
+    let zone = zone();
+    let refused = resolve_address(
+        &store,
+        &CommitId::from_bytes(COMMIT),
+        SiteRules {
+            redirects: &redirects,
+            ..rules(&zone, &PERMALINKS)
+        },
         "/",
         today(),
     )

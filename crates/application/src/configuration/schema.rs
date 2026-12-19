@@ -195,6 +195,53 @@ pub const SITE_SCHEMA: &[Field] = &[
         default: Some("10"),
         summary: "The number of items each page of an archive or listing shows, 1–100.",
     },
+    Field {
+        name: "permalinks.automatic_redirects",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("true"),
+        summary: "Whether an address that changed redirects to the present one.",
+    },
+    Field {
+        name: "redirects",
+        kind: FieldKind::TableArray,
+        required: false,
+        default: None,
+        summary: "The site's own redirects, each a `[[redirects]]` table.",
+    },
+];
+
+/// The settings of each redirect a site declares, a `[[redirects]]` table of `site.toml`
+/// (specs/015-redirects research R1).
+pub const REDIRECT_SCHEMA: &[Field] = &[
+    Field {
+        name: "from",
+        kind: FieldKind::String,
+        required: true,
+        default: None,
+        summary: "The address to redirect, a path on the site.",
+    },
+    Field {
+        name: "to",
+        kind: FieldKind::String,
+        required: true,
+        default: None,
+        summary: "Where it leads: a path on the site, or an `https://` address.",
+    },
+    Field {
+        name: "permanent",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("true"),
+        summary: "Whether it is for good.",
+    },
+    Field {
+        name: "below",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("false"),
+        summary: "Whether it also redirects everything below its address.",
+    },
 ];
 
 /// The settings of each custom field a site declares, a `[fields.<kind>.<name>]` table of
@@ -430,4 +477,6 @@ pub(crate) const SITE_SETTING_NAMES: &[&str] = &[
     "taxonomies",
     "types",
     "fields",
+    "permalinks",
+    "redirects",
 ];

@@ -19,6 +19,7 @@ use domain::content::{
     Fields, Slug, Sticky, TaxonomySlug, TermId, TermPath, TypeSlug, WrittenDate,
 };
 use domain::policy::IdentityName;
+use domain::redirect::StoredRedirect;
 use domain::repository::CommitId;
 use jiff::{SignedDuration, Timestamp};
 
@@ -55,6 +56,8 @@ fn build(commit: [u8; 20], zone: &TimeZoneName, items: &[IndexedItem]) -> IndexB
         types,
         custom,
         permalinks: domain::address::Permalinks::default(),
+        redirects: crate::content::default_redirects().digest(crate::content::sample_base()),
+        former_page_bases: Vec::new(),
     }
 }
 
@@ -1008,7 +1011,91 @@ pub fn check<S: IndexStore>(
             ),
         ],
     );
-    both(held, addressed)
+    both(both(held, addressed), redirects_hold(&fresh, &first))
+}
+
+/// Whether a store fresh from `fresh`, given [`crate::content::sample_redirects`], the first of them after another from
+/// the same address, answers `redirect` and `redirects` as the contract says
+/// (specs/015-redirects/contracts/library-api.md).
+///
+/// # Errors
+///
+/// A message naming each rule that does not hold.
+fn redirects_hold<S: IndexStore>(fresh: &impl Fn() -> S, build: &IndexBuild) -> Result<(), String> {
+    let redirects = &crate::content::sample_redirects();
+    let store = fresh();
+    // What the second says, from the address of the first.
+    let both = redirects.first().zip(redirects.get(1));
+    let earlier = both.and_then(|(first, second)| {
+        StoredRedirect::new(first.address().clone(), None, second.holders().to_vec()).ok()
+    });
+    let written = store.rebuild().and_then(|mut rebuild| {
+        earlier
+            .iter()
+            .chain(redirects)
+            .try_for_each(|redirect| rebuild.put_redirect(redirect))
+            .and_then(|()| rebuild.commit(build))
+    });
+    let opened = written.and_then(|()| store.open()).ok();
+    let mut sorted = redirects.clone();
+    sorted.sort_by_key(|redirect| redirect.address().key());
+    let (found, listed, replaced) = opened.map_or((false, false, false), |index| {
+        let replaced = redirects
+            .first()
+            .map(|first| index.redirect(&first.address().key()))
+            == Some(Ok(redirects.first().cloned()));
+        let found = redirects.iter().skip(1).all(|redirect| {
+            index.redirect(&redirect.address().key()) == Ok(Some(redirect.clone()))
+        }) && [&[][..], &["no-such-address"], &["2025", "old", "below"]]
+            .into_iter()
+            .filter_map(|path| Address::new(path).ok())
+            .all(|address| index.redirect(&address.key()) == Ok(None));
+        let listed = [1, 2, 7, u64::MAX].into_iter().all(|limit| {
+            let mut all = Vec::new();
+            let mut whole = true;
+            while let Some(page) = index
+                .redirects(
+                    all.last()
+                        .map(|last: &StoredRedirect| last.address().key())
+                        .as_ref(),
+                    limit,
+                )
+                .ok()
+                .filter(|page| !page.is_empty() && all.len() <= redirects.len())
+            {
+                whole &= u64::try_from(page.len()).is_ok_and(|length| length <= limit);
+                all.extend(page);
+            }
+            // The first address is another rule's.
+            let others = |list: &[StoredRedirect]| {
+                list.iter()
+                    .filter(|redirect| {
+                        Some(redirect.address()) != redirects.first().map(StoredRedirect::address)
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            whole && others(&all) == others(&sorted)
+        });
+        (found, listed, replaced)
+    });
+    verdict(
+        "IndexStore",
+        [
+            (
+                found,
+                "redirect must answer each stored address's key with its redirects, and nothing for a key not stored",
+            ),
+            (
+                listed,
+                "redirects must list the stored redirects after a key in the order of their keys, at most as many as asked",
+            ),
+            (
+                replaced,
+                "a later put_redirect from the same address must replace the earlier one",
+            ),
+        ],
+    )
 }
 
 /// Every failure of `first` and of `second`.

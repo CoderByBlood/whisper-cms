@@ -6,17 +6,18 @@ use std::collections::BTreeMap;
 
 use application::index::{
     IndexBuild, IndexError, IndexRebuild, IndexedItem, IndexedTerm, decode_item, encode_build,
-    encode_fields, encode_item, encode_target, encode_term,
+    encode_fields, encode_item, encode_redirect, encode_target, encode_term,
 };
 use domain::address::{Address, Target};
 use domain::content::{ContentItem, ContentKind, ContentTypes, FieldValue, Fields, VisibleFrom};
+use domain::redirect::StoredRedirect;
 use redb::{ReadableTable, Table, WriteTransaction};
 
 use crate::tables::{
     ADDRESSES, ARCHIVE, ARCHIVE_ROW, AUTHOR_ITEMS, BUILD, BUILD_KEY, BY_DATE, FIELD_VALUES, ITEMS,
-    KIND_ORDER, SCHEDULE, SLUGS, STICKY, TERM_NUMBERS, TERMS, all_key, archive_entry, archive_key,
-    author_key, damaged, date_key, field_key, field_row, item_key, order_key, order_value,
-    schedule_key, slug_key, term_key,
+    KIND_ORDER, REDIRECTS, SCHEDULE, SLUGS, STICKY, TERM_NUMBERS, TERMS, all_key, archive_entry,
+    archive_key, author_key, damaged, date_key, field_key, field_row, item_key, order_key,
+    order_value, schedule_key, slug_key, term_key,
 };
 
 /// A rebuild of a [`crate::RedbIndex`]. Dropping it without committing leaves the index as it
@@ -63,6 +64,7 @@ impl RedbRebuild {
                 .and_then(|()| transaction.open_table(ARCHIVE).map(drop))
                 .and_then(|()| transaction.open_table(FIELD_VALUES).map(drop))
                 .and_then(|()| transaction.open_table(ADDRESSES).map(drop))
+                .and_then(|()| transaction.open_table(REDIRECTS).map(drop))
                 .and_then(|()| transaction.open_table(AUTHOR_ITEMS).map(drop))
                 .map_err(damaged)
         });
@@ -416,6 +418,21 @@ impl IndexRebuild for RedbRebuild {
             .and_then(|mut addresses| {
                 addresses
                     .insert(address.key().as_str(), encode_target(target).as_slice())
+                    .map(drop)
+                    .map_err(damaged)
+            })
+    }
+
+    fn put_redirect(&mut self, redirect: &StoredRedirect) -> Result<(), IndexError> {
+        self.transaction
+            .open_table(REDIRECTS)
+            .map_err(damaged)
+            .and_then(|mut redirects| {
+                redirects
+                    .insert(
+                        redirect.address().key().as_str(),
+                        encode_redirect(redirect).as_slice(),
+                    )
                     .map(drop)
                     .map_err(damaged)
             })

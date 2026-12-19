@@ -2,6 +2,10 @@
 //! and linked once (each `tests/*.rs` file would otherwise be its own binary).
 
 // Shared by the test modules below.
+#[path = "support/history.rs"]
+mod history;
+#[path = "support/nth.rs"]
+mod nth;
 #[path = "support/signed.rs"]
 mod signed;
 mod support;
@@ -17,6 +21,7 @@ mod content_split;
 mod content_validate;
 mod field_check;
 mod field_query;
+mod former_addresses;
 mod index_codec;
 mod index_commit_content;
 mod index_queries;
@@ -29,6 +34,10 @@ mod policy_docs;
 mod policy_load;
 mod policy_signers;
 mod policy_validate;
+mod redirect_check;
+mod redirect_config;
+mod redirect_report;
+mod redirect_resolve;
 mod repository;
 mod repository_decide;
 mod repository_judge;

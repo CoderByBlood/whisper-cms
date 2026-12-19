@@ -12,6 +12,7 @@ pub(crate) mod load;
 mod permalinks;
 mod ports;
 mod problem;
+pub(crate) mod redirects;
 mod schema;
 mod types;
 pub(crate) mod validate;
@@ -28,6 +29,7 @@ pub use ports::{
 };
 pub use problem::{COMMAND_LINE, Invalid, MAX_PROBLEMS_PER_FILE, Problem, ProblemCode, Problems};
 pub use schema::{
-    FIELD_SCHEMA, Field, FieldKind, SETTINGS_SCHEMA, SITE_SCHEMA, TAXONOMY_SCHEMA, TYPE_SCHEMA,
+    FIELD_SCHEMA, Field, FieldKind, REDIRECT_SCHEMA, SETTINGS_SCHEMA, SITE_SCHEMA, TAXONOMY_SCHEMA,
+    TYPE_SCHEMA,
 };
 pub use validate::{validate_settings, validate_site};

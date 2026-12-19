@@ -103,6 +103,7 @@ Quality
 | **P-06** | No agentic extension is installed. | Agent runtime and model gateway stay idle; overhead stays within the target for zero-cost optional features. |
 | **P-07** | A commit changes site configuration while the site serves traffic. | A new instance starts on the commit; traffic switches only once it is ready; p95 latency stays within target and the running instance's configuration never changes. |
 | **P-08** | A visitor requests any address of a site of 10,000 items with 500 terms: an item, an archive or listing page, a non-canonical form, or nothing. | One point read and at most one range scan answer it in under 10 ms; computing addresses adds at most 10 % to a rebuild (AD-056; the index timing test). |
+| **P-09** | A visitor follows an old link to an item that moved, on a site of 10,000 items with 1,000 commits and 10,000 declared and 10,000 automatic redirects. | The visitor is sent to the present address in one step, found in under 10 ms; a full rebuild, its history included, takes under 60 seconds (AD-058, AD-059; the index timing test). |
 
 ### 10.4.3 User Experience Scenarios
 | ID | Scenario | Response / Mechanism |

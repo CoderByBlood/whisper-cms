@@ -1,6 +1,6 @@
 //! `Visitors::resolve` over the redb index answers every request as the reference model computed
 //! from the items does, for generated sites and every WordPress structure
-//! (specs/014-permalinks-url-resolution SC-002).
+//! (specs/014-permalinks-url-resolution SC-002, specs/015-redirects SC-004).
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
@@ -8,7 +8,9 @@ use adapter_index::RedbIndex;
 use application::index::IndexStore;
 use domain::configuration::BaseAddress;
 use testkit::content::sample_permalinks;
-use testkit::resolution::{Site, generated_site, moments, resolves_as_model, store_site};
+use testkit::resolution::{
+    Site, generated_redirects, generated_site, moments, resolves_as_model, store_site,
+};
 
 fn base() -> BaseAddress {
     BaseAddress::parse("https://example.com/").unwrap()
@@ -28,7 +30,9 @@ proptest::proptest! {
         let all = sample_permalinks();
         let (_, permalinks) = all.get(structure % all.len()).unwrap().clone();
         let (build, items, terms) = generated_site(permalinks, &posts);
-        let site = Site { build: &build, items: &items, terms: &terms };
+        let site = Site { build: &build, items: &items, terms: &terms, redirects: &[] };
+        let redirects = generated_redirects(&site.stored());
+        let site = Site { redirects: &redirects, ..site };
         let scratch = tempfile::tempdir().unwrap();
         let store = RedbIndex::new(scratch.path().join("index"));
         store_site(&store, &site).unwrap();

@@ -2,7 +2,6 @@
 //! content, and report every problem (contracts/whisper-cli.md;
 //! specs/009-posts-and-pages/contracts/whisper-cli.md).
 
-use domain::address::Permalinks;
 use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -13,8 +12,8 @@ use application::configuration::{Invalid, Problem, load, load_site};
 use application::content::{CheckedContent, SiteRules, check_content};
 use application::policy::load_policy;
 use application::telemetry::Metrics;
-use domain::configuration::{Fingerprint, SITE_CONFIGURATION_FILE, TimeZoneName};
-use domain::content::{ContentKind, ContentTypes, Taxonomies};
+use domain::configuration::{Fingerprint, SITE_CONFIGURATION_FILE, SiteConfiguration};
+use domain::content::ContentKind;
 use domain::policy::PolicyFingerprint;
 
 use crate::cli::{ReportFormat, ValidateArgs};
@@ -68,16 +67,12 @@ fn counts(checked: &CheckedContent) -> Counts {
 /// `content`, or `policy and content`.
 type Outcome = Result<Checked, (Invalid, &'static str)>;
 
-/// What the configuration gave: the files read, its fingerprint when checked, the repository,
-/// the site's time zone, its taxonomies, its content types, and its permalink settings.
+/// What the configuration gave: the files read, the repository, and the site with its
+/// fingerprint when the configuration and the content are checked too.
 type Site = (
     Vec<PathBuf>,
-    Option<Fingerprint>,
     PathBuf,
-    TimeZoneName,
-    Taxonomies,
-    ContentTypes,
-    Permalinks,
+    Option<(SiteConfiguration, Fingerprint)>,
 );
 
 /// Runs `validate` or `policy validate` and writes its report.
@@ -87,32 +82,11 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
         Some(repository) => {
             let repository = base.join(repository);
             match check {
-                Check::All => {
-                    load_site(&TomlFiles, metrics, &repository).map(|(site, fingerprint)| {
-                        let files = vec![repository.join(SITE_CONFIGURATION_FILE)];
-                        let zone = site.time_zone().clone();
-                        let taxonomies = site.taxonomies().clone();
-                        let types = site.content_types().clone();
-                        (
-                            files,
-                            Some(fingerprint),
-                            repository,
-                            zone,
-                            taxonomies,
-                            types,
-                            site.permalinks().clone(),
-                        )
-                    })
-                }
-                Check::Policy => Ok((
-                    Vec::new(),
-                    None,
-                    repository,
-                    TimeZoneName::utc(),
-                    Taxonomies::default(),
-                    ContentTypes::default(),
-                    Permalinks::default(),
-                )),
+                Check::All => load_site(&TomlFiles, metrics, &repository).map(|site| {
+                    let files = vec![repository.join(SITE_CONFIGURATION_FILE)];
+                    (files, repository, Some(site))
+                }),
+                Check::Policy => Ok((Vec::new(), repository, None)),
             }
         }
         None => match settings_location(args.instance.settings.as_deref(), &base) {
@@ -124,49 +98,33 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
             )
             .map(|loaded| {
                 let repository = loaded.settings.site_directory().repository();
-                let fingerprint = (check == Check::All).then_some(loaded.fingerprint);
-                let files = if check == Check::All {
-                    loaded.files
+                if check == Check::All {
+                    (
+                        loaded.files,
+                        repository,
+                        Some((loaded.site, loaded.fingerprint)),
+                    )
                 } else {
-                    Vec::new()
-                };
-                (
-                    files,
-                    fingerprint,
-                    repository,
-                    loaded.site.time_zone().clone(),
-                    loaded.site.taxonomies().clone(),
-                    loaded.site.content_types().clone(),
-                    loaded.site.permalinks().clone(),
-                )
+                    (Vec::new(), repository, None)
+                }
             }),
             Err(error) => return crate::fail(&error, ExitStatus::Usage),
         },
     };
-    let outcome: Outcome = site.map_err(|invalid| (invalid, "configuration")).and_then(
-        |(files, configuration, repository, zone, taxonomies, types, permalinks)| {
-            let policy = load_policy(&TomlFiles, &CedarEngine, metrics, &repository);
-            let content = (check == Check::All).then(|| {
-                let set = policy.as_ref().ok().map(|policy| &policy.set);
-                let (files, front_matter) = (&ContentDirectory, &DocumentFrontMatter);
-                check_content(
-                    files,
-                    front_matter,
-                    metrics,
-                    &repository,
-                    SiteRules {
-                        zone: &zone,
-                        taxonomies: &taxonomies,
-                        types: &types,
-                        permalinks: &permalinks,
-                    },
-                    set,
-                )
+    let outcome: Outcome =
+        site.map_err(|invalid| (invalid, "configuration"))
+            .and_then(|(files, repository, site)| {
+                let policy = load_policy(&TomlFiles, &CedarEngine, metrics, &repository);
+                let content = site.as_ref().map(|(site, _)| {
+                    let set = policy.as_ref().ok().map(|policy| &policy.set);
+                    let (files, front_matter) = (&ContentDirectory, &DocumentFrontMatter);
+                    let rules = SiteRules::of(site);
+                    check_content(files, front_matter, metrics, &repository, rules, set)
+                });
+                let policy = policy.map(|policy| (policy.fingerprint, policy.files));
+                let configuration = site.map(|(_, fingerprint)| fingerprint);
+                combine(files, configuration, policy, content)
             });
-            let policy = policy.map(|policy| (policy.fingerprint, policy.files));
-            combine(files, configuration, policy, content)
-        },
-    );
     let status = if outcome.is_ok() {
         ExitStatus::Success
     } else {

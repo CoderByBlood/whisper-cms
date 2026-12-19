@@ -153,6 +153,8 @@ proptest! {
                     taxonomies: &testkit::content::sample_taxonomies(),
                     types: &domain::content::ContentTypes::default(),
                     permalinks: &domain::address::Permalinks::default(),
+                    redirects: testkit::content::default_redirects(),
+                    base: testkit::content::sample_base(),
                 },
             );
             prop_assert_eq!(read.as_ref().ok(), Some(&file), "{}", text);

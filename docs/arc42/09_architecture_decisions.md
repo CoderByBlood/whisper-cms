@@ -1045,3 +1045,42 @@ The content check computes every item's address with the same `Addresses` view t
 **Consequences:**  
 - Renaming a base or changing the structure can make a valid site invalid; `whisper validate` says which items to change.  
 - Live updates (feature 39) run the same check on the items a change touches before writing them.
+
+## 9.59 AD-058 — Automatic Redirects Are Derived from Git History at Each Rebuild
+**Context:**  
+An address changes with an item's slug, date, category, or parent, with a file's name, and with the site's permalink settings, and a visitor of the old one must reach the item in one step (specs/015-redirects FR-001, SC-001). The index is derived: deleted and rebuilt, it must hold the same redirects (FR-005), and ingestion writes nothing into the repository. A rebuild of 10,000 items with 1,000 commits must stay under 60 seconds (SC-003).
+
+**Decision:**  
+Each rebuild walks the first-parent line of the checked-out commit, oldest first, through three reads of the `SiteRepository` port: `line` (the commits, with their times), `changed_files` (the files one commit changed from its first parent, with their blobs), and `read_blob`. Where a commit changes a file, or a setting that shapes addresses, only the items that may leave their address are read, as the earlier commit has them, with that commit's settings and terms and the same `Addresses` view the rebuild uses; an address counts if visitors could see it just before the next commit's time. An item keeps its identity by its path, or across a rename when its body is not empty, byte for byte the same, and unique among the files the commit removed and added. Each address that no longer names its target is stored in the index under its key as a `StoredRedirect`, with every `Holder` that had it, the last to leave first, and the commit since which it does not; page bases that were in use are kept in the build record. The home address is left out, and so are archives of dates and authors, which have no stored address. `permalinks.automatic_redirects = false` reads no history; a clone without its whole history is refused with that way out. Specification: `specs/015-redirects/`.
+
+**Rationale:**  
+- Git already holds every address a site ever had: the same commit always gives the same redirects, on every instance, and the rebuild equivalence gate covers them.  
+- Reading only what may have changed makes the cost follow the changes, not commits times items.  
+- A byte-equal body is a rule an author can predict, and never sends a visitor to a similar but different item.  
+- Rejected: writing redirects into `site.toml` or a file at ingestion (commits made by the system, signed by whom, and conflicts between branches); comparing only the previous index with the new one (lost when the index is deleted, and different on each instance); rename detection by similarity (guesses, and changes with its threshold).
+
+**Consequences:**  
+- The index schema becomes 7; an index built with other redirect settings is refused as built with another configuration until rebuilt.  
+- A file renamed and edited in one commit leaves no redirect; its author declares one or uses two commits.  
+- History rewritten before the trusted commit changes the redirects with it.  
+- The reference model in `testkit::resolution` derives former addresses from whole commits, and a property test compares it with the rebuild on generated histories.  
+- Live updates (feature 39) must add a new commit's former addresses without walking the whole line (TD-29).
+
+## 9.60 AD-059 — Content Wins over Declared Redirects, Which Win over Automatic Ones
+**Context:**  
+One address may be that of visible content, be declared as a redirect, lie below one that redirects everything, and have named another item in an earlier commit. What it answers must not depend on the order of files or reads, must reveal nothing of hidden content, and must take under 10 ms with 10,000 redirects of each kind (specs/015-redirects FR-007, FR-009, SC-002).
+
+**Decision:**  
+`Visitors::resolve` answers with the first of: what visitors see at the address; the redirect declared from exactly it, or else the nearest one above it that covers everything below; the last to leave the address of those that had it and that visitors see, also for a numbered page of an archive's old address or with an earlier page base; and not found. A declared redirect to an address of the site is followed by the same rules, at most 10 times, and the visitor is sent to the last address, for good only if every declared redirect on the way is. Each step is a point read by key, at most one for each of 32 segments. The settings' check refuses loops, longer chains, duplicates, and bad addresses, and the content check a redirect from an address that content, hidden or not, or an archive or listing has (`redirect-hides-content`). An automatic redirect that a declared one always answers first is not stored.
+
+**Rationale:**  
+- Publishing at an address always works: no old redirect can hide new content.  
+- What an owner writes wins over what the system derives, so every automatic redirect can be overruled.  
+- Deciding each step at the moment, as for all visitor queries (AD-052), answers an old address of a hidden item as not found, like any other.  
+- One step for the visitor avoids chains, which search engines and browsers limit.  
+- Rejected: redirects before content, as a web server's rules are (a forgotten rule hides a new page); patterns and regular expressions (cannot be checked for loops and conflicts, nor found by key).
+
+**Consequences:**  
+- A redirect of everything below an address may stand above real content, which is still seen.  
+- A destination that names nothing the site knows is still answered as declared, since a file, a theme's, or a plugin's route may be there; `whisper redirect list` marks it.  
+- The server (feature 18) chooses the HTTP status and what becomes of the query.

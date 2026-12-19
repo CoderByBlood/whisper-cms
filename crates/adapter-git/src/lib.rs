@@ -5,6 +5,7 @@
 //! into a repository.
 
 mod branches;
+mod changes;
 mod history;
 mod remote;
 mod tree;
@@ -22,8 +23,8 @@ use application::repository::{
 };
 use domain::configuration::{BranchName, Environments, RepositorySource};
 use domain::repository::{
-    CheckedOut, CommitId, IntegrityReport, RepositoryPath, TreeEntry, UncommittedChange,
-    VerifiedRecord, WorkingCopyUpdate,
+    BlobId, CheckedOut, CommitId, FileChange, IntegrityReport, LineCommit, RepositoryPath,
+    TreeEntry, UncommittedChange, VerifiedRecord, WorkingCopyUpdate,
 };
 
 /// Creates, opens, and clones site repositories with `gix`.
@@ -287,5 +288,22 @@ impl SiteRepository for GixRepository {
         limit: u64,
     ) -> Result<Vec<u8>, TreeReadError> {
         tree::read(&self.repository, commit, path, limit)
+    }
+
+    fn line(&self, tip: &CommitId) -> Result<Vec<LineCommit>, GitError> {
+        history::line(&self.repository, tip)
+    }
+
+    fn changed_files(
+        &self,
+        commit: &CommitId,
+        before: Option<&CommitId>,
+        under: &[RepositoryPath],
+    ) -> Result<Vec<FileChange>, GitError> {
+        changes::changed_files(&self.repository, commit, before, under)
+    }
+
+    fn read_blob(&self, blob: &BlobId, limit: u64) -> Result<Vec<u8>, TreeReadError> {
+        tree::read_blob(&self.repository, blob, limit)
     }
 }

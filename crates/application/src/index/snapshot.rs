@@ -3,6 +3,7 @@
 
 use domain::address::{Address, AddressKey, Target};
 use domain::policy::IdentityName;
+use domain::redirect::StoredRedirect;
 use std::collections::BTreeSet;
 
 use domain::content::{
@@ -73,6 +74,9 @@ pub struct IndexSnapshot {
     /// At each moment of `visibility`, for each dated kind in order and each author of an item
     /// found, by name, that author's items of the kind visible then, newest first.
     pub authors: Vec<AuthorsAtMoment>,
+    /// The redirects from every address, in key order, with what looking each up gives
+    /// (specs/015-redirects).
+    pub redirects: Vec<(StoredRedirect, Option<StoredRedirect>)>,
 }
 
 /// Each dated kind's items by each author, visible at one moment.
@@ -176,6 +180,7 @@ pub fn snapshot(index: &impl ContentIndex) -> Result<IndexSnapshot, IndexError> 
         queries,
         addresses,
         authors,
+        redirects: redirects(index)?,
     })
 }
 
@@ -449,4 +454,19 @@ pub fn ancestors(
         current = parent;
     }
     Ok(found)
+}
+
+/// Every redirect of `index`, in key order, with what looking each up gives.
+fn redirects(
+    index: &impl ContentIndex,
+) -> Result<Vec<(StoredRedirect, Option<StoredRedirect>)>, IndexError> {
+    index
+        .redirects(None, u64::MAX)?
+        .into_iter()
+        .map(|redirect| {
+            index
+                .redirect(&redirect.address().key())
+                .map(|found| (redirect, found))
+        })
+        .collect()
 }

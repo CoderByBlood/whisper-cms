@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    Assignments, ContentId, ContentKind, ContentSet, Taxonomies, Taxonomy, TaxonomySlug, Term,
-    TermId, TermPath, TypeSlug,
+    Assignments, ContentId, ContentItem, ContentKind, ContentSet, Taxonomies, Taxonomy,
+    TaxonomySlug, Term, TermId, TermPath, TypeSlug,
 };
 
 /// How many items of each kind hold a term or a term below it.
@@ -110,6 +110,27 @@ impl TermSet {
         definitions: Vec<(TaxonomySlug, Vec<Term>)>,
         items: &ContentSet,
     ) -> (Self, Vec<TermConflict>) {
+        Self::resolved(taxonomies, definitions, &items.items().collect::<Vec<_>>())
+    }
+
+    /// The terms `definitions` define and those of `items`, as [`TermSet::check`] finds them,
+    /// leaving out whatever conflicts. The items need not be the whole site nor fit together: an
+    /// item's terms depend on the definitions alone (specs/015-redirects research R3).
+    #[must_use]
+    pub fn of(
+        taxonomies: &Taxonomies,
+        definitions: Vec<(TaxonomySlug, Vec<Term>)>,
+        items: &[&ContentItem],
+    ) -> Self {
+        Self::resolved(taxonomies, definitions, items).0
+    }
+
+    /// The terms of `definitions` and `items`, and every conflict.
+    fn resolved(
+        taxonomies: &Taxonomies,
+        definitions: Vec<(TaxonomySlug, Vec<Term>)>,
+        items: &[&ContentItem],
+    ) -> (Self, Vec<TermConflict>) {
         let mut conflicts = Vec::new();
         let mut terms = BTreeMap::new();
         for (taxonomy, file) in definitions {
@@ -127,7 +148,7 @@ impl TermSet {
         };
         let mut categories = BTreeMap::new();
         let item_terms: BTreeMap<ContentId, Vec<TermId>> = items
-            .items()
+            .iter()
             .map(|item| {
                 let id = item.id();
                 let (held, category) = resolver.item(&id, &item.details().terms, default.as_ref());

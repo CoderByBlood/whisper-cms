@@ -134,6 +134,12 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - The content check reports every collision and reserved shape before publishing, and the rebuild stores each fixed address by key; archives of dates and authors are recognized by shape.
   - Resolution answers from a moment like every other visitor query: a hidden item, an empty archive or listing, a page beyond the last, and a malformed request are not found alike. `whisper address resolve` shows it for administration, and themes (feature 31) build on it.
 
+- **Redirects (AD-058, AD-059):**
+  - An address that changed redirects to the present one by itself. The old addresses come from the site's Git history at each rebuild, never from a file the system keeps, so any index of one commit answers alike.
+  - A site declares its other redirects in `site.toml`, from one address or everything below it, to a path on the site or an `https://` address. Loops, duplicates, and a redirect that content hides are problems found before publishing.
+  - Content wins over a declared redirect, and that over an automatic one. A redirect to something hidden is not found, exactly as if the item had never been, so an old address reveals nothing.
+  - The answer says where to send the visitor, why, and whether for good; the server (feature 18) turns it into an HTTP status. `whisper redirect list` shows every redirect and where it leads.
+
 - **Repository Integrity (AD-048):**
   - Pulls only fast-forward. A branch whose remote history was rewritten is refused and reported, and the other branches still move; all branches that move do so in one reference transaction.
   - `whisper integrity` checks that each environment branch exists, that every object in their histories is present, hashes to its id, and decodes, that each branch is at a verified commit, and that the working copy matches the checked-out commit. It never writes.

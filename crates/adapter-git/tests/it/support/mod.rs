@@ -12,7 +12,7 @@ use adapter_git::GixRepositories;
 use domain::configuration::{BranchName, RepositorySource};
 use domain::repository::CommitId;
 use tempfile::TempDir;
-use testkit::conformance::repository::RepositoryFixture;
+use testkit::conformance::repository::{RepositoryFixture, TreeChange};
 use testkit::git::Git;
 
 /// A source repository at `<scratch>/source`, whose first branch is `main`, and the adapter.
@@ -69,6 +69,16 @@ impl RepositoryFixture for GitFixture {
     fn commit(&self, branch: &BranchName, files: &[(&str, &[u8])]) -> Result<CommitId, String> {
         self.git
             .commit(&self.source_path(), branch.as_str(), files, "change")
+    }
+
+    fn change(
+        &self,
+        branch: &BranchName,
+        seconds: i64,
+        changes: &[(&str, TreeChange<'_>)],
+    ) -> Result<CommitId, String> {
+        self.git
+            .change(&self.source_path(), branch.as_str(), seconds, changes)
     }
 
     fn rewrite(&self, branch: &BranchName) -> Result<CommitId, String> {

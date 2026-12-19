@@ -9,9 +9,11 @@ use std::collections::BTreeSet;
 use std::fs;
 
 use adapter_git::GixRepository;
-use application::repository::{ChangedPath, GitError, SiteRepositories as _, SiteRepository as _};
+use application::repository::{
+    ChangedPath, GitError, SiteRepositories as _, SiteRepository as _, TreeReadError,
+};
 use domain::configuration::BranchName;
-use domain::repository::{CommitId, VerifiedRecord};
+use domain::repository::{BlobId, CommitId, FileChange, RepositoryPath, VerifiedRecord};
 use support::GitFixture;
 use testkit::conformance::repository::RepositoryFixture as _;
 use testkit::git::Signer;
@@ -253,9 +255,12 @@ fn only_commits_are_held_and_missing_history_is_damage() {
             .map(drop),
     );
     damaged(clone.first_parents(&orphan, &first).map(drop));
+    damaged(clone.line(&orphan).map(drop));
     damaged(clone.changed_paths(&gone).map(drop));
     damaged(clone.changed_paths(&orphan).map(drop));
     damaged(clone.changed_paths(&treeless).map(drop));
+    damaged(clone.changed_files(&treeless, Some(&first), &[]).map(drop));
+    damaged(clone.changed_files(&first, Some(&treeless), &[]).map(drop));
 }
 
 #[test]
@@ -283,6 +288,9 @@ fn objects_that_cannot_be_read_are_damage() {
     damaged(clone.changed_paths(&bad).map(drop));
     damaged(clone.changed_paths(&next).map(drop));
     damaged(clone.changed_paths(&broken).map(drop));
+    damaged(clone.changed_files(&bad, Some(&first), &[]).map(drop));
+    damaged(clone.changed_files(&first, Some(&bad), &[]).map(drop));
+    damaged(clone.line(&broken).map(drop));
     damaged(clone.commits(&[], &broken).map(drop));
     damaged(clone.holds(&unreadable).map(drop));
 }
@@ -337,4 +345,92 @@ fn a_record_that_cannot_be_read_or_written_is_reported() {
         clone.record_verified(&record),
         Err(GitError::Io { .. })
     ));
+}
+
+/// The changes from `before` to `after` anywhere, as `<path>:<was there><is there>`.
+fn files(fixture: &GitFixture, before: &CommitId, after: &CommitId) -> Vec<String> {
+    opened(fixture)
+        .changed_files(after, Some(before), &[RepositoryPath::root()])
+        .unwrap()
+        .into_iter()
+        .map(|FileChange { path, was, is }| {
+            format!(
+                "{path}:{}{}",
+                u8::from(was.is_some()),
+                u8::from(is.is_some())
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn changed_files_are_those_a_site_may_have() {
+    let (fixture, first) = fixture();
+    let blob = fixture
+        .git
+        .run(&fixture.source_path(), &["rev-parse", "main:a.md"])
+        .unwrap();
+    let file = |name: &[u8]| entry("100644", name, &blob);
+    let docs = tree(&fixture, &[file(b"c.md"), file(b"\xff"), file(b".git")]);
+    let entries = [
+        // A file in place of a folder, and a folder in place of a file.
+        entry("40000", b"a.md", &docs),
+        file(b"docs"),
+        entry("160000", b"other", first.as_str()),
+    ];
+    let next = commit(&fixture, &tree(&fixture, &entries), Some(&first));
+    assert_eq!(
+        files(&fixture, &first, &next),
+        ["a.md:10", "a.md/c.md:01", "docs:01", "docs/b.md:10"]
+    );
+    assert_eq!(
+        files(&fixture, &next, &first),
+        ["a.md:01", "a.md/c.md:10", "docs:10", "docs/b.md:01"]
+    );
+}
+
+#[test]
+fn a_file_s_bytes_are_read_by_id() {
+    let (fixture, first) = fixture();
+    let clone = opened(&fixture);
+    let changes = clone
+        .changed_files(&first, None, &[RepositoryPath::new("a.md").unwrap()])
+        .unwrap();
+    let [change] = changes.as_slice() else {
+        panic!("{changes:?}");
+    };
+    let blob = change.is.as_ref().unwrap();
+    assert_eq!(clone.read_blob(blob, 1), Ok(b"a".to_vec()));
+    assert_eq!(
+        clone.read_blob(blob, 0),
+        Err(TreeReadError::TooLarge { size: 1 })
+    );
+    assert!(matches!(
+        clone.read_blob(&BlobId::from_bytes([7; 20]), 1),
+        Err(TreeReadError::Git(GitError::Damaged { .. }))
+    ));
+}
+
+#[test]
+fn a_shallow_clone_has_no_line() {
+    let (fixture, _) = fixture();
+    let _ = fixture
+        .commit(&branch("main"), &[("a.md", b"again")])
+        .unwrap();
+    let scratch = fixture.scratch.path();
+    let address = format!("file://{}", fixture.source_path().display()).replace('\\', "/");
+    fixture
+        .git
+        .run(
+            scratch,
+            &["clone", "--quiet", "--depth", "1", &address, "shallow"],
+        )
+        .unwrap();
+    let clone = fixture
+        .repositories
+        .open(&scratch.join("shallow"))
+        .unwrap()
+        .unwrap();
+    let tip = clone.head(&branch("main")).unwrap().unwrap();
+    assert!(matches!(clone.line(&tip), Err(GitError::Damaged { .. })));
 }

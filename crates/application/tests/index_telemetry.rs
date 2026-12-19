@@ -2,6 +2,10 @@
 //! tracing caches whether a call site is wanted, and tests running at the same time without a
 //! subscriber would otherwise race with the capture (docs/observability.md).
 
+#[path = "it/support/history.rs"]
+#[expect(dead_code, reason = "the tests of `it` use the rest of it")]
+mod history;
+
 use std::path::{Path, PathBuf};
 
 use application::content::{ContentFile, FrontMatterFormat, write_content_file};
@@ -113,6 +117,7 @@ fn rebuilt_with(
     let (result, captured) = testkit::telemetry::capture(|metrics| {
         rebuild_index(
             clone,
+            &testkit::fakes::FakeConfigurationFiles::default(),
             front_matter,
             store,
             metrics,
@@ -121,6 +126,8 @@ fn rebuilt_with(
                 taxonomies: &testkit::content::sample_taxonomies(),
                 types,
                 permalinks: &domain::address::Permalinks::default(),
+                redirects: testkit::content::default_redirects(),
+                base: testkit::content::sample_base(),
             },
             None,
         )
@@ -237,6 +244,8 @@ fn a_listing_runs_in_its_span_with_counts_and_no_content() {
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
+        redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        former_page_bases: Vec::new(),
     };
     let store = FakeIndexStore::default().with_index(build, &sample_indexed_items());
     let moment = jiff::Timestamp::from_second(1_797_000_000).unwrap();
@@ -293,6 +302,8 @@ fn a_term_listing_runs_in_its_span_with_counts_and_no_names() {
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
+        redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        former_page_bases: Vec::new(),
     };
     let store = FakeIndexStore::default().with_terms_index(
         build,
@@ -309,6 +320,8 @@ fn a_term_listing_runs_in_its_span_with_counts_and_no_names() {
                 taxonomies: &taxonomies,
                 types: &domain::content::ContentTypes::default(),
                 permalinks: &domain::address::Permalinks::default(),
+                redirects: testkit::content::default_redirects(),
+                base: testkit::content::sample_base(),
             },
             moment,
         )
@@ -339,6 +352,8 @@ fn a_term_listing_runs_in_its_span_with_counts_and_no_names() {
                 taxonomies: &domain::content::Taxonomies::default(),
                 types: &domain::content::ContentTypes::default(),
                 permalinks: &domain::address::Permalinks::default(),
+                redirects: testkit::content::default_redirects(),
+                base: testkit::content::sample_base(),
             },
             moment,
         )
@@ -363,6 +378,8 @@ fn rules(zone: &TimeZoneName) -> application::content::SiteRules<'_> {
         taxonomies: &TAXONOMIES,
         types: &TYPES,
         permalinks: testkit::content::default_permalinks(),
+        redirects: testkit::content::default_redirects(),
+        base: testkit::content::sample_base(),
     }
 }
 
@@ -381,6 +398,8 @@ fn a_type_listing_runs_in_its_span_with_its_outcome_and_no_names() {
         types: types.clone(),
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
+        redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        former_page_bases: Vec::new(),
     };
     let store = FakeIndexStore::default().with_index(build, &[]);
     let list = |types: &domain::content::ContentTypes| {
@@ -393,6 +412,8 @@ fn a_type_listing_runs_in_its_span_with_its_outcome_and_no_names() {
                     taxonomies: &domain::content::Taxonomies::default(),
                     types,
                     permalinks: &domain::address::Permalinks::default(),
+                    redirects: testkit::content::default_redirects(),
+                    base: testkit::content::sample_base(),
                 },
             )
         })
@@ -513,22 +534,16 @@ fn a_resolution_records_its_outcome_and_target_and_never_the_address() {
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
+        redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        former_page_bases: Vec::new(),
     };
     let items = testkit::resolution::addressed_items(&build, &sample_indexed_items());
     let store = FakeIndexStore::default().with_index(build, &items);
-    let base = domain::configuration::BaseAddress::parse("https://example.com/").unwrap();
     // 2027-01-15, after the hello post's date.
     let moment = jiff::Timestamp::from_second(1_800_000_000).unwrap();
     let resolved = |store: &FakeIndexStore, request: &str| {
         let (report, captured) = testkit::telemetry::capture(|_| {
-            application::visibility::resolve_address(
-                store,
-                &commit,
-                rules(&zone),
-                &base,
-                request,
-                moment,
-            )
+            application::visibility::resolve_address(store, &commit, rules(&zone), request, moment)
         });
         assert!(report.is_ok(), "{request}: {report:?}");
         let span = captured
@@ -574,5 +589,125 @@ fn a_resolution_records_its_outcome_and_target_and_never_the_address() {
     assert_eq!(
         resolved(&FakeIndexStore::default(), "/a//b/"),
         named("malformed", None)
+    );
+}
+
+/// The fields of the span `name` of `captured`, and that nothing recorded holds an address, a
+/// slug, or a commit of `history`.
+fn recorded(
+    captured: &Captured,
+    name: &str,
+    history: &history::History,
+) -> Option<std::collections::BTreeMap<String, String>> {
+    assert!(redirects_stay_out(captured, history), "{captured:?}");
+    let span = captured.spans.iter().find(|span| span.name == name)?;
+    Some(
+        span.fields
+            .iter()
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect(),
+    )
+}
+
+fn redirects_stay_out(captured: &Captured, history: &history::History) -> bool {
+    let texts = format!("{:?}{:?}", captured.spans, captured.events);
+    let commits = history.commits();
+    [
+        "first-slug",
+        "second-slug",
+        "2025",
+        "old-address",
+        "example",
+    ]
+    .into_iter()
+    .chain(commits.iter().map(domain::repository::CommitId::as_str))
+    .all(|secret| !texts.contains(secret))
+}
+
+#[test]
+fn redirects_are_derived_and_answered_in_spans_without_addresses() {
+    let declared = format!(
+        "{}[[redirects]]\nfrom = \"/old-address/\"\nto = \"https://example.net/\"\n",
+        history::SITE
+    );
+    let hello = "content/posts/hello.md";
+    let history = history::History::of(&[
+        &[
+            ("site.toml", history::SITE),
+            (hello, &history::post("first-slug", "Hi\n")),
+        ],
+        &[
+            ("site.toml", &declared),
+            (hello, &history::post("second-slug", "Hi\n")),
+        ],
+    ]);
+    let field = |fields: &std::collections::BTreeMap<String, String>, name: &str| {
+        fields.get(name).cloned().unwrap_or_default()
+    };
+    let ((store, _), captured) = testkit::telemetry::capture(|_| history.index(&declared));
+    let derived = recorded(&captured, "whisper.redirects.derive", &history).unwrap();
+    assert_eq!(
+        ["commits", "automatic", "outcome"].map(|name| field(&derived, name)),
+        ["2", "1", "derived"]
+    );
+    let rebuilt = recorded(&captured, "whisper.index.rebuild", &history).unwrap();
+    assert_eq!(field(&rebuilt, "redirects"), "2");
+    // What each kind of redirect answers.
+    let settings = history::settings(&declared);
+    let commit = history.commits().last().unwrap().clone();
+    let moment = jiff::Timestamp::from_second(history::START).unwrap();
+    for (request, outcome) in [
+        ("/2025/01/02/first-slug/", "automatic"),
+        ("/old-address/", "declared"),
+    ] {
+        let (report, captured) = testkit::telemetry::capture(|_| {
+            let rules = application::content::SiteRules::of(&settings);
+            application::visibility::resolve_address(&store, &commit, rules, request, moment)
+        });
+        assert!(report.is_ok());
+        let resolved = recorded(&captured, "whisper.address.resolve", &history).unwrap();
+        assert_eq!(field(&resolved, "outcome"), outcome);
+    }
+    // The listing counts them, or says why not.
+    for (toml, outcome, count) in [
+        (declared.as_str(), "listed", "2"),
+        (history::SITE, "other_configuration", ""),
+    ] {
+        let settings = history::settings(toml);
+        let (_, captured) = testkit::telemetry::capture(|_| {
+            let rules = application::content::SiteRules::of(&settings);
+            application::visibility::list_redirects(&store, &commit, rules, moment)
+        });
+        let listed = recorded(&captured, "whisper.redirect.list", &history).unwrap();
+        assert_eq!(
+            ["outcome", "redirects"].map(|name| field(&listed, name)),
+            [outcome, count]
+        );
+    }
+    // A history that cannot be read.
+    history.repositories().fail(
+        "line",
+        application::repository::GitError::Damaged {
+            reason: "told to fail".to_owned(),
+        },
+    );
+    let (failed, captured) =
+        testkit::telemetry::capture(|_| history.rebuild(&declared, &FakeIndexStore::default()));
+    assert!(failed.is_err());
+    let derived = recorded(&captured, "whisper.redirects.derive", &history).unwrap();
+    assert_eq!(
+        ["commits", "automatic", "outcome"].map(|name| field(&derived, name)),
+        ["", "", "failed"]
+    );
+    // Without automatic redirects nothing is derived.
+    let off = format!(
+        "{}[permalinks]\nautomatic_redirects = false\n",
+        history::SITE
+    );
+    let without = history::History::of(&[&[("site.toml", &off)]]);
+    let (_, captured) = testkit::telemetry::capture(|_| without.index(&off));
+    assert_eq!(
+        recorded(&captured, "whisper.redirects.derive", &without),
+        None
     );
 }

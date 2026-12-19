@@ -15,6 +15,7 @@ use domain::repository::CommitId;
 
 use super::fields::site_fields;
 use super::permalinks::{base_of, same_base, site_permalinks};
+use super::redirects::site_redirects;
 use super::types::{keys_of, site_types, type_names};
 use super::walk::{Layer, Leaf, Walk, shown, suggestion, take};
 use super::{
@@ -69,6 +70,7 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
         &mut problems,
     );
     let permalinks = site_permalinks(&walk, &mut problems);
+    let redirects = site_redirects(&walk, base_address.as_ref(), &mut problems);
     let types = site_types(&walk, &taxonomy_names(&walk), &mut problems);
     let taxonomies = site_taxonomies(&walk, types.as_ref(), &mut problems);
     // A site whose time zone is invalid is refused; its dates are read in UTC meanwhile.
@@ -85,7 +87,7 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
         base_address,
         time_zone,
         environments,
-        (taxonomies, types, permalinks),
+        (taxonomies, types, permalinks, redirects),
     ) {
         (
             true,
@@ -93,8 +95,9 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
             Some(base_address),
             Some(time_zone),
             Some(environments),
-            (Some(taxonomies), Some(types), Some(permalinks)),
+            (Some(taxonomies), Some(types), Some(permalinks), Some(redirects)),
         ) => SiteConfiguration::new(title, description, base_address, time_zone, environments)
+            .with_redirects(redirects)
             .with_permalinks(permalinks)
             .and_then(|site| site.with_taxonomies(taxonomies).with_content_types(types))
             .ok(),
@@ -267,20 +270,8 @@ fn declared_taxonomy(
         }),
         &mut problems,
     );
-    let hierarchical_leaf = leaf_of("hierarchical");
     let hierarchical = take(
-        Some(
-            hierarchical_leaf
-                .as_ref()
-                .map_or(Ok(false), |l| match l.node.value {
-                    Value::Boolean(value) => Ok(value),
-                    ref other => {
-                        Err(vec![l.wrong_type(other).help(Some(
-                            "write `true` or `false`, without quotes".to_owned(),
-                        ))])
-                    }
-                }),
-        ),
+        Some(leaf_of("hierarchical").map_or(Ok(false), |l| l.boolean())),
         &mut problems,
     );
     let base = take(
@@ -597,13 +588,14 @@ fn override_problem(setting: &str, given_by: &str, error: &InvalidValue) -> Vec<
 pub(crate) const fn code_of(error: &InvalidValue) -> ProblemCode {
     match error {
         InvalidValue::Credentials => ProblemCode::CredentialInAddress,
-        InvalidValue::Insecure => ProblemCode::InsecureAddress,
+        InvalidValue::Insecure | InvalidValue::InsecureRedirect => ProblemCode::InsecureAddress,
         InvalidValue::DuplicateBranch { .. } => ProblemCode::DuplicateBranch,
         InvalidValue::ReservedTaxonomy { .. } | InvalidValue::ReservedType { .. } => {
             ProblemCode::ReservedName
         }
         InvalidValue::Unsupported { .. } => ProblemCode::UnsupportedSchema,
         InvalidValue::BadStructure { .. } => ProblemCode::BadStructure,
+        InvalidValue::BadRedirect { .. } => ProblemCode::BadRedirect,
         _ => ProblemCode::InvalidValue,
     }
 }

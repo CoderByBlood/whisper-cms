@@ -15,8 +15,8 @@ use domain::policy::{
 
 /// The starter site configuration for `site`: every setting with a comment saying what it is,
 /// and commented-out examples of a description, a default category, a second environment, a
-/// taxonomy, a content type, a custom field, and the permalink settings, when `site` has none
-/// of its own.
+/// taxonomy, a content type, a custom field, the permalink settings, and a redirect, when `site`
+/// has none of its own.
 #[must_use]
 pub fn render_site_configuration(site: &SiteConfiguration) -> String {
     let mut text = String::from(
@@ -89,7 +89,8 @@ pub fn render_site_configuration(site: &SiteConfiguration) -> String {
         }
     }
     types_and_fields(&mut text, site.content_types());
-    permalinks_table(&mut text, site.permalinks());
+    permalinks_table(&mut text, site);
+    redirect_tables(&mut text, site);
     text
 }
 
@@ -131,10 +132,12 @@ fn types_and_fields(text: &mut String, content_types: &ContentTypes) {
     }
 }
 
-/// Appends the `[permalinks]` table with every setting of `permalinks`, each with a comment
-/// saying what it is; commented out when `permalinks` are the defaults.
-fn permalinks_table(text: &mut String, permalinks: &Permalinks) {
-    let prefix = if permalinks == &Permalinks::default() {
+/// Appends the `[permalinks]` table with every setting of `site`, each with a comment saying what
+/// it is; commented out when all are the defaults.
+fn permalinks_table(text: &mut String, site: &SiteConfiguration) {
+    let permalinks = site.permalinks();
+    let automatic = site.redirects().automatic();
+    let prefix = if permalinks == &Permalinks::default() && automatic {
         "# "
     } else {
         ""
@@ -155,9 +158,30 @@ fn permalinks_table(text: &mut String, permalinks: &Permalinks) {
         ("page_base", quote(permalinks.page_base.as_str())),
         ("date_base", quote(date_base)),
         ("per_page", permalinks.per_page.get().to_string()),
+        ("automatic_redirects", automatic.to_string()),
     ] {
         comment(text, SITE_SCHEMA, &format!("permalinks.{name}"));
         let _ = writeln!(text, "{prefix}{name} = {value}");
+    }
+}
+
+/// Appends the `[[redirects]]` table of each redirect `site` declares, or a commented-out example
+/// when there are none.
+fn redirect_tables(text: &mut String, site: &SiteConfiguration) {
+    let base = site.base_address();
+    comment(text, SITE_SCHEMA, "redirects");
+    if site.redirects().declared().is_empty() {
+        text.push_str("# [[redirects]]\n# from = \"/old-shop/\"\n# to = \"/shop/\"\n");
+    }
+    for redirect in site.redirects().declared() {
+        let _ = writeln!(
+            text,
+            "[[redirects]]\nfrom = {}\nto = {}\npermanent = {}\nbelow = {}",
+            quote(&redirect.from().written(base)),
+            quote(&redirect.to().written(base)),
+            redirect.permanent(),
+            redirect.below(),
+        );
     }
 }
 

@@ -69,7 +69,44 @@ fn the_starter_site_configuration_explains_every_setting_and_shows_examples() {
     assert!(text.contains("# [types.recipes]"));
     assert!(text.contains("# [permalinks]\n"));
     assert!(text.contains("# per_page = 10\n"));
+    assert!(text.contains("# automatic_redirects = true\n"));
+    assert!(text.contains("# [[redirects]]\n"));
     assert!(text.contains("docs/configuration.md"));
+}
+
+#[test]
+fn a_site_s_own_redirects_read_back_equal() {
+    use domain::redirect::{Declared, Destination, Redirects};
+    let plain = site(None).unwrap();
+    let base = plain.base_address();
+    let redirect = |from: &str, to: &str, permanent, below| {
+        Declared::new(
+            Declared::source(from, base).unwrap(),
+            Destination::parse(to, base).unwrap(),
+            permanent,
+            below,
+        )
+        .unwrap()
+    };
+    let declared = vec![
+        redirect("/z/", "/café.pdf", true, false),
+        redirect("/Alte-Seite/", "https://other.example/x/", false, true),
+    ];
+    for redirects in [
+        Redirects::new(false, Vec::new()).unwrap(),
+        Redirects::new(true, declared).unwrap(),
+    ] {
+        let with = plain.clone().with_redirects(redirects);
+        let text = render_site_configuration(&with);
+        let read = validate_site(&file("/s/site.toml", &text).unwrap()).unwrap();
+        assert_eq!(read, with, "{text}");
+    }
+    // The starter file's example is valid once its marks are removed.
+    let example = render_site_configuration(&plain)
+        .replace("# [[redirects]]\n# from", "[[redirects]]\nfrom")
+        .replace("# to = ", "to = ");
+    let read = validate_site(&file("/s/site.toml", &example).unwrap()).unwrap();
+    assert_eq!(read.redirects().declared().len(), 1);
 }
 
 #[test]
@@ -215,6 +252,8 @@ fn items_with_custom_fields_of_every_type_read_back_equal_in_both_formats() {
         taxonomies: &sample_taxonomies(),
         types: &sample_field_types(),
         permalinks: &domain::address::Permalinks::default(),
+        redirects: testkit::content::default_redirects(),
+        base: testkit::content::sample_base(),
     };
     for item in items {
         for format in FrontMatterFormat::ALL {

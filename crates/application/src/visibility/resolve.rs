@@ -1,9 +1,11 @@
-//! What a request address names for visitors (specs/014-permalinks-url-resolution research R5).
+//! What a request address names for visitors (specs/014-permalinks-url-resolution research R5,
+//! specs/015-redirects research R5).
 
 use domain::address::{Address, Addresses, PageNumber, Paged, RequestPath, Resolution, Target};
 use domain::content::{ContentKind, TermId};
-
-use domain::configuration::BaseAddress;
+use domain::redirect::{
+    Destination, MAX_CHAIN, MAX_SOURCE_SEGMENTS, RedirectReason, StoredRedirect,
+};
 use domain::repository::CommitId;
 use jiff::Timestamp;
 use tracing::Span;
@@ -26,7 +28,7 @@ pub struct AddressReport {
     pub resolution: Resolution,
 }
 
-/// What `request`, a path or a full address under `base`, names for visitors at `moment` in the
+/// What `request`, a path or a full address under the base address of `rules`, names for visitors at `moment` in the
 /// index of `store`, after checking that the index was built from `checked_out` with the time
 /// zone, the content types, the taxonomies, and the permalinks of `rules`. A malformed request is
 /// [`Resolution::NotFound`] without the index being read (FR-010). Runs in the span
@@ -40,7 +42,6 @@ pub fn resolve_address<S: IndexStore>(
     store: &S,
     checked_out: &CommitId,
     rules: SiteRules<'_>,
-    base: &BaseAddress,
     request: &str,
     moment: Timestamp,
 ) -> Result<AddressReport, ListError> {
@@ -51,7 +52,7 @@ pub fn resolve_address<S: IndexStore>(
         request: request.to_owned(),
         resolution,
     };
-    span.in_scope(|| match RequestPath::parse(request, base) {
+    span.in_scope(|| match RequestPath::parse(request, rules.base) {
         Err(_) => {
             span.record("outcome", "malformed");
             Ok(report(Resolution::NotFound))
@@ -84,7 +85,14 @@ fn resolve_span() -> Span {
 fn record(span: &Span, resolution: &Resolution) {
     let (outcome, target) = match resolution {
         Resolution::Found { target, .. } => ("found", Some(&target.target)),
-        Resolution::Redirect { target, .. } => ("redirect", Some(&target.target)),
+        Resolution::Redirect { target, reason, .. } => (
+            match reason {
+                RedirectReason::Canonical => "redirect",
+                RedirectReason::Declared => "declared",
+                RedirectReason::Automatic => "automatic",
+            },
+            target.as_ref().map(|t| &t.target),
+        ),
         Resolution::NotFound => ("not_found", None),
     };
     span.record("outcome", outcome);
@@ -102,48 +110,216 @@ fn record(span: &Span, resolution: &Resolution) {
     }
 }
 
+/// Something visitors see, its canonical address, and why a request for another address leads
+/// there.
+struct Seen {
+    target: Paged,
+    address: Address,
+    reason: RedirectReason,
+}
+
+impl Seen {
+    /// The answer to `request`, which names it.
+    fn answer(self, request: &RequestPath) -> Resolution {
+        let Self {
+            target,
+            address,
+            reason,
+        } = self;
+        match reason {
+            RedirectReason::Canonical if request.is_written_as(&address) => {
+                Resolution::Found { target, address }
+            }
+            reason => Resolution::Redirect {
+                to: Destination::site(address),
+                target: Some(target),
+                permanent: true,
+                reason,
+            },
+        }
+    }
+}
+
+/// The answer that a declared redirect leads to `to`, where `target` is.
+const fn leads(to: Destination, target: Option<Paged>, permanent: bool) -> Resolution {
+    Resolution::Redirect {
+        to,
+        target,
+        permanent,
+        reason: RedirectReason::Declared,
+    }
+}
+
 impl<I: ContentIndex> Visitors<'_, I> {
     /// What `request`, already parsed with the site's base address, names for visitors at the
-    /// moment: a trailing numbered page is split off, then the rest is looked up as an address
-    /// the index stores, or else read as the shape of a date or author archive (research R5
-    /// steps 2–6). An item is found while visitors see it, and has only its first page; a term's
-    /// archive while the term is defined or holds a visible item; a listing, a date or author
-    /// archive, and each numbered page while it holds a visible item. A request written
-    /// otherwise than the canonical address of what it names is a [`Resolution::Redirect`] there.
-    /// Anything else, a hidden item included, is [`Resolution::NotFound`] (FR-008). The same
-    /// index, moment, and request always give the same resolution (FR-007).
+    /// moment, the first of (specs/015-redirects research R5):
+    ///
+    /// 1. what visitors see at the address, [`Resolution::canonical`] when it is written
+    ///    otherwise than canonically;
+    /// 2. the redirect declared from exactly the address, or the nearest one above it of
+    ///    everything below;
+    /// 3. what had the address, or the one a numbered page is of, in an earlier commit: the last
+    ///    to leave it of those visitors see;
+    /// 4. a numbered page of an archive or listing written with a page base of an earlier commit.
+    ///
+    /// Anything else, a hidden item and an address that only led to one included, is
+    /// [`Resolution::NotFound`]. A declared redirect to an address of the site is followed, so the
+    /// answer is the last address, or where the last redirect leads when nothing is there; after
+    /// [`MAX_CHAIN`] declared redirects the answer is [`Resolution::NotFound`]. The same index,
+    /// moment, and request always give the same resolution.
     ///
     /// # Errors
     ///
     /// [`IndexError::Damaged`].
     pub fn resolve(&self, request: &RequestPath) -> Result<Resolution, IndexError> {
-        let build = self.index.build();
-        let addresses = build.addresses();
-        let (rest, page) = request.clone().split_page(&build.permalinks.page_base);
+        self.follow(request.clone(), None)
+    }
+
+    /// The answer of [`Self::resolve`] for `request`, which a declared redirect led to when
+    /// `declared` says where it leads and whether for good.
+    pub(super) fn follow(
+        &self,
+        mut request: RequestPath,
+        mut declared: Option<(Destination, bool)>,
+    ) -> Result<Resolution, IndexError> {
+        for _ in 0..=MAX_CHAIN {
+            let permanent = declared.as_ref().is_none_or(|(_, permanent)| *permanent);
+            let seen = self.present(&request)?;
+            let next = if seen.is_none() {
+                self.declared(&request)?
+            } else {
+                None
+            };
+            if let Some((to, for_good)) = next {
+                let permanent = permanent && for_good;
+                match &to {
+                    Destination::Site { address, slash } => {
+                        request = RequestPath::of(address, *slash);
+                        declared = Some((to, permanent));
+                    }
+                    Destination::Elsewhere(_) => return Ok(leads(to, None, permanent)),
+                }
+            } else {
+                let found = match seen {
+                    Some(seen) => Some(seen),
+                    None => self.former(&request)?,
+                };
+                return Ok(match (found, declared) {
+                    (Some(found), None) => found.answer(&request),
+                    (Some(found), Some(_)) => leads(
+                        Destination::site(found.address),
+                        Some(found.target),
+                        permanent,
+                    ),
+                    (None, Some((to, _))) => leads(to, None, permanent),
+                    (None, None) => Resolution::NotFound,
+                });
+            }
+        }
+        Ok(Resolution::NotFound)
+    }
+
+    /// What visitors see at `request`: a trailing numbered page is split off, then the rest is
+    /// looked up as an address the index stores, or else read as the shape of a date or author
+    /// archive. An item is found while visitors see it, and has only its first page; a term's
+    /// archive while the term is defined or holds a visible item; a listing, a date or author
+    /// archive, and each numbered page while it holds a visible item.
+    fn present(&self, request: &RequestPath) -> Result<Option<Seen>, IndexError> {
+        let (rest, page) = request
+            .clone()
+            .split_page(&self.index.build().permalinks.page_base);
         let page = page.unwrap_or(PageNumber::FIRST);
+        self.named(&rest)
+            .and_then(|target| self.seen(target, page, RedirectReason::Canonical))
+    }
+
+    /// What has the address of `request`, seen or not.
+    fn named(&self, request: &RequestPath) -> Result<Option<Target>, IndexError> {
+        let addresses = self.index.build().addresses();
         self.index
-            .by_address(&rest.key())
-            .map(|stored| stored.or_else(|| addresses.shape(rest.segments())))
-            .and_then(|target| {
-                target
-                    .map(|target| {
-                        self.shown(addresses, &target, page)
-                            .map(|address| address.map(|address| (target, address)))
-                    })
-                    .transpose()
+            .by_address(&request.key())
+            .map(|stored| stored.or_else(|| addresses.shape(request.segments())))
+    }
+
+    /// Page `page` of `target`, if visitors see it.
+    fn seen(
+        &self,
+        target: Option<Target>,
+        page: PageNumber,
+        reason: RedirectReason,
+    ) -> Result<Option<Seen>, IndexError> {
+        let Some(target) = target else {
+            return Ok(None);
+        };
+        self.shown(self.index.build().addresses(), &target, page)
+            .map(|address| {
+                address.map(|address| Seen {
+                    target: Paged { target, page },
+                    address,
+                    reason,
+                })
             })
-            .map(|shown| {
-                shown
-                    .flatten()
-                    .map_or(Resolution::NotFound, |(target, address)| {
-                        let target = Paged { target, page };
-                        if request.is_written_as(&address) {
-                            Resolution::Found { target, address }
-                        } else {
-                            Resolution::Redirect { target, address }
-                        }
-                    })
-            })
+    }
+
+    /// Where the declared redirect that applies to `request` leads, and whether for good: one
+    /// lookup for the address and each one above it.
+    fn declared(&self, request: &RequestPath) -> Result<Option<(Destination, bool)>, IndexError> {
+        let key = request.key();
+        for above in key.up(MAX_SOURCE_SEGMENTS) {
+            let stored = self.index.redirect(&above)?;
+            let applies = stored
+                .as_ref()
+                .and_then(StoredRedirect::declared)
+                .filter(|redirect| redirect.covers(&key));
+            if let Some(redirect) = applies {
+                let to = redirect.destination(&request.address(), request.ends_in_slash());
+                return Ok(Some((to, redirect.permanent())));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The address of `target`, if visitors see it.
+    pub(super) fn address_of(&self, target: &Target) -> Result<Option<Address>, IndexError> {
+        self.shown(self.index.build().addresses(), target, PageNumber::FIRST)
+    }
+
+    /// What `request` named in an earlier commit: as a whole; or as a numbered page, with the
+    /// present page base or an earlier one, of what its address before that names or named.
+    fn former(&self, request: &RequestPath) -> Result<Option<Seen>, IndexError> {
+        let permalinks = &self.index.build().permalinks;
+        if let Some(seen) = self.holder(request, PageNumber::FIRST)? {
+            return Ok(Some(seen));
+        }
+        if let (rest, Some(page)) = request.clone().split_page(&permalinks.page_base) {
+            return self.holder(&rest, page);
+        }
+        for page_base in &self.index.build().former_page_bases {
+            if let (rest, Some(page)) = request.clone().split_page(page_base) {
+                // Only an archive or a listing has numbered pages.
+                let paged = self
+                    .named(&rest)?
+                    .filter(|target| !matches!(target, Target::Item(_)));
+                return match self.seen(paged, page, RedirectReason::Automatic)? {
+                    Some(seen) => Ok(Some(seen)),
+                    None => self.holder(&rest, page),
+                };
+            }
+        }
+        Ok(None)
+    }
+
+    /// Page `page` of the first of those that had the address of `request` of which visitors see
+    /// it.
+    fn holder(&self, request: &RequestPath, page: PageNumber) -> Result<Option<Seen>, IndexError> {
+        let stored = self.index.redirect(&request.key())?;
+        for holder in stored.iter().flat_map(StoredRedirect::holders) {
+            let target = Some(holder.target.clone());
+            if let Some(seen) = self.seen(target, page, RedirectReason::Automatic)? {
+                return Ok(Some(seen));
+            }
+        }
+        Ok(None)
     }
 
     /// The canonical address of `target`'s page `page`, if visitors see it. The index is read

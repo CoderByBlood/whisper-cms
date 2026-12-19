@@ -97,7 +97,7 @@ fn every_kind_of_target_is_reported_in_words_with_its_full_address() {
     for (request, expected) in [
         (
             "/2026/12/17/Hello",
-            "redirect  post 2026/hello  http://localhost:8080/2026/12/17/hello/\n",
+            "redirect  canonical, permanent  post 2026/hello  http://localhost:8080/2026/12/17/hello/\n",
         ),
         (
             "/category/guides/page/2/",
@@ -180,6 +180,8 @@ fn the_json_answer_follows_its_schema_for_every_target_and_outcome() {
     let redirect = json(&site, "/ABOUT", AT);
     assert_eq!(redirect["outcome"], "redirect");
     assert_eq!(redirect["address"], format!("{BASE}/about/"));
+    assert_eq!(redirect["reason"], "canonical");
+    assert_eq!(redirect["permanent"], true);
     let missing = json(&site, "/nothing/", AT);
     assert_eq!(
         missing,
@@ -355,5 +357,58 @@ fn the_site_s_settings_shape_every_address_and_an_index_built_with_others_is_ref
     assert_eq!(
         human(&site, "/blog/2026/hello/"),
         format!("found  post hello  {base}/2026/hello/\n")
+    );
+}
+
+#[test]
+fn a_redirect_is_reported_with_its_kind_and_its_last_address() {
+    let site = Site::new(ONE);
+    // Visible when it was committed: the fixture's commits are of the start of 2026.
+    let seen = text(HELLO)
+        .replace("2026-12-17", "2025-12-17")
+        .replace("categories = [\"guides\"]\n", "");
+    site.commit("main", &[("content/posts/2026/hello.md", seen.as_bytes())]);
+    let toml = format!(
+        "{}\n[[redirects]]\nfrom = \"/sale/\"\nto = \"https://shop.example.net/winter/\"\npermanent = false\n",
+        site_toml(ONE)
+    );
+    let moved = seen.replace("title", "slug = \"hello-world\"\ntitle");
+    site.commit(
+        "main",
+        &[
+            ("site.toml", toml.as_bytes()),
+            ("content/posts/2026/hello.md", moved.as_bytes()),
+        ],
+    );
+    assert_status(&site.pull(&[]), 0);
+    assert_status(&site.whisper(&["rebuild-index"], &[], None), 0);
+    let there = format!("{BASE}/2025/12/17/hello-world/");
+    assert_eq!(
+        human(&site, "/2025/12/17/hello/"),
+        format!("redirect  automatic, permanent  post 2026/hello  {there}\n")
+    );
+    assert_eq!(
+        human(&site, "/sale/"),
+        "redirect  declared, temporary  https://shop.example.net/winter/\n"
+    );
+    let report = json(&site, "/2025/12/17/hello/", AT);
+    assert_eq!(report["outcome"], "redirect");
+    assert_eq!(report["reason"], "automatic");
+    assert_eq!(report["permanent"], true);
+    assert_eq!(report["address"], there);
+    assert_eq!(
+        report["target"],
+        serde_json::json!({"type": "item", "kind": "posts", "path": "2026/hello"})
+    );
+    assert_eq!(
+        json(&site, "/sale/", AT),
+        serde_json::json!({
+            "outcome": "redirect",
+            "commit": site.head("main"),
+            "moment": "2026-12-20T00:00:00Z",
+            "reason": "declared",
+            "permanent": false,
+            "address": "https://shop.example.net/winter/",
+        })
     );
 }

@@ -3,7 +3,8 @@
 //! a filter, while taxonomies add at most a fifth to a rebuild (specs/012-taxonomies SC-002,
 //! SC-003, research R9); so are the items of custom types, their fields, and queries by field,
 //! while custom fields add at most a quarter to a rebuild (specs/013-custom-content-types SC-002,
-//! SC-003), through `whisper rebuild-index` and the index it builds. The bounds are the spec's in
+//! SC-003); so is a rebuild of a site with a history, and what its redirects answer
+//! (specs/015-redirects SC-002, SC-003), through `whisper rebuild-index` and the index it builds. The bounds are the spec's in
 //! builds without debug assertions and ten times them otherwise.
 
 #![expect(
@@ -121,6 +122,11 @@ fn post(index: usize, classified: bool, size: usize) -> Vec<u8> {
     text.into_bytes()
 }
 
+/// Turns automatic redirects off. The sites whose rebuilds are compared have one commit more in the
+/// second, and reading it would count as a cost of the taxonomies or fields it adds; what
+/// the history costs has a bound of its own (specs/015-redirects SC-003).
+const WITHOUT_HISTORY: &str = "\n[permalinks]\nautomatic_redirects = false\n";
+
 /// Commits the posts, classified or not; classified, with the declared `audience` and the term
 /// file of the categories.
 fn commit(site: &Site, classified: bool) {
@@ -133,10 +139,9 @@ fn commit(site: &Site, classified: bool) {
         })
         .collect();
     if classified {
-        let declared = "\n[taxonomies.audience]\nname = \"Audience\"\nkinds = [\"posts\"]\n";
         files.push((
             "site.toml".to_owned(),
-            (site_toml(ONE) + declared).into_bytes(),
+            (site_toml(ONE) + ADDRESSED + WITHOUT_HISTORY).into_bytes(),
         ));
         let mut defined = String::new();
         for at in 0..CATEGORIES {
@@ -396,7 +401,7 @@ fn commit_typed(site: &Site, fields: bool) {
         (0..POSTS).map(|index| typed_item(index, fields)).collect();
     files.push((
         "site.toml".to_owned(),
-        (site_toml(ONE) + &types_toml(fields)).into_bytes(),
+        (site_toml(ONE) + &types_toml(fields) + WITHOUT_HISTORY).into_bytes(),
     ));
     let files: Vec<(&str, &[u8])> = files
         .iter()
@@ -557,6 +562,10 @@ fn addressed_item(index: usize) -> (String, Vec<u8>) {
         _ => dated("events", 'e'),
     }
 }
+
+/// The types and the taxonomy the addressed site declares.
+const ADDRESSED: &str = "\n[taxonomies.audience]\nname = \"Audience\"\nkinds = [\"posts\"]\n\n\
+    [types.recipes]\nname = \"Recipes\"\n\n[types.events]\nname = \"Events\"\n";
 
 /// Commits the addressed site: [`addressed_item`] for each of 10,000 items, the declared
 /// `audience`, `recipes`, and `events`, and the term file of the categories.
@@ -754,4 +763,109 @@ fn ten_thousand_items_resolve_within_the_bound_and_their_addresses_add_little_to
         added <= full * ADDRESSES_SHARE,
         "the addresses added {added} s to a rebuild of {full} s"
     );
+}
+
+/// The commits of the site with a history, after the one that holds every item.
+const COMMITS: usize = 1_000;
+
+/// The redirects that site declares, and at least as many are automatic.
+const REDIRECTS: usize = 10_000;
+
+/// `text` as a file of a `git fast-import` stream.
+fn inline(path: &str, text: &str) -> String {
+    format!("M 100644 inline {path}\ndata {}\n{text}\n", text.len())
+}
+
+/// Commits the addressed site, then [`COMMITS`] commits that give every item another slug, ten a
+/// commit, pages above others among them. Three also change the structure of the posts' addresses,
+/// a base, and back; and the last declares [`REDIRECTS`] redirects.
+fn commit_history(site: &Site) {
+    commit_addressed(site);
+    let settings =
+        |more: &str| inline("site.toml", &format!("{}{ADDRESSED}{more}", site_toml(ONE)));
+    let mut stream = format!("reset refs/heads/plain\nfrom {}\n\n", site.head("main"));
+    for commit in 0..COMMITS {
+        // After every item's date.
+        let time = 1_798_700_000 + commit;
+        let _ = write!(
+            stream,
+            "commit refs/heads/plain\ncommitter F <f@example.com> {time} +0000\ndata 1\nc\n"
+        );
+        for at in 0..POSTS / COMMITS {
+            let index = commit * (POSTS / COMMITS) + at;
+            let (path, text) = addressed_item(index);
+            let text = String::from_utf8(text).unwrap();
+            let slug = format!("slug = \"new-{index}\"\ntitle");
+            stream.push_str(&inline(&path, &text.replacen("title", &slug, 1)));
+        }
+        stream.push_str(&match commit {
+            250 => settings("\n[permalinks]\nposts = \"/{year}/{slug}/\"\n"),
+            500 => settings("\n[permalinks]\ntag_base = \"label\"\n"),
+            750 => settings(""),
+            _ if commit + 1 == COMMITS => {
+                let declared = (0..REDIRECTS).map(|at| {
+                    format!("\n[[redirects]]\nfrom = \"/old/{at}/\"\nto = \"/recipes/\"\n")
+                });
+                settings(&declared.collect::<Vec<_>>().concat())
+            }
+            _ => String::new(),
+        });
+    }
+    site.import(&stream);
+}
+
+#[test]
+fn a_site_with_a_thousand_commits_is_rebuilt_and_its_redirects_answer_within_the_bounds() {
+    use domain::address::{RequestPath, Resolution};
+    use domain::redirect::RedirectReason;
+    let _measuring = measuring();
+    let site = Site::new(ONE);
+    commit_history(&site);
+    assert_status(&site.pull(&[]), 0);
+    let report = rebuilt(&site);
+    let count = |name: &str| usize::try_from(report[name].as_u64().unwrap()).unwrap();
+    assert_eq!(count("declared_redirects"), REDIRECTS);
+    assert!(count("automatic_redirects") >= REDIRECTS, "{report}");
+    let seconds = report["seconds"].as_f64().unwrap();
+    assert!(
+        seconds < 60.0 * f64::from(SLACK),
+        "the rebuild took {seconds} s"
+    );
+    let index = RedbIndex::new(site.work.join("site").join("index"));
+    let index = index.open().unwrap();
+    let base = domain::configuration::BaseAddress::parse("http://localhost:8080/").unwrap();
+    let visitors = Visitors::new(&index, "2026-12-31T12:00:00Z".parse().unwrap());
+    for (request, reason) in [
+        // A post's addresses: the first, and the one of another structure.
+        ("/2026/03/03/p8/", Some(RedirectReason::Automatic)),
+        ("/2026/new-8/", Some(RedirectReason::Automatic)),
+        // A page's, whose parent's slug changed as well.
+        ("/g9/g13/", Some(RedirectReason::Automatic)),
+        ("/recipes/r2/", Some(RedirectReason::Automatic)),
+        ("/label/t7/", Some(RedirectReason::Automatic)),
+        ("/label/t7/page/2/", Some(RedirectReason::Automatic)),
+        ("/old/0/", Some(RedirectReason::Declared)),
+        ("/OLD/9999", Some(RedirectReason::Declared)),
+        ("/old/10000/", None),
+        ("/a/b/c/d/e/f/g/h/page/2/", None),
+    ] {
+        let path = RequestPath::parse(request, &base).unwrap();
+        let started = Instant::now();
+        let resolved = visitors.resolve(&path).unwrap();
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_millis(10) * SLACK,
+            "{request} took {elapsed:?}"
+        );
+        match (&resolved, reason) {
+            (Resolution::Redirect { reason, .. }, Some(expected)) => {
+                assert_eq!(*reason, expected, "{request}");
+            }
+            _ => assert_eq!(
+                (resolved, reason),
+                (Resolution::NotFound, None),
+                "{request}"
+            ),
+        }
+    }
 }

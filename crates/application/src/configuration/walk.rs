@@ -292,6 +292,18 @@ impl Leaf<'_> {
         }
     }
 
+    /// The value as `true` or `false`.
+    pub(crate) fn boolean(&self) -> Result<bool, Vec<Problem>> {
+        match &self.node.value {
+            Value::Boolean(value) => Ok(*value),
+            other => {
+                Err(vec![self.wrong_type(other).help(Some(
+                    "write `true` or `false`, without quotes".to_owned(),
+                ))])
+            }
+        }
+    }
+
     /// The value as a table.
     pub(crate) fn table(&self) -> Result<&[(Key, Node)], Vec<Problem>> {
         match &self.node.value {

@@ -186,6 +186,42 @@ impl Site {
             .to_owned()
     }
 
+    /// Adds the commits of `stream`, a `git fast-import` stream that makes the branch `plain` from
+    /// a commit of `main`, to the origin's `main`, each made again signed by `ana`, with its time,
+    /// on the one before it; gives the last.
+    pub fn import(&self, stream: &str) -> String {
+        let first = self.head("main");
+        let mut child = self
+            .git
+            .command(&self.origin)
+            .args(["fast-import", "--quiet"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(stream.as_bytes()).unwrap();
+        drop(input);
+        assert!(child.wait().unwrap().success());
+        let range = format!("{first}..plain");
+        let list = ["log", "--reverse", "--format=%T %ct", &range];
+        let commits = self.git.run(&self.origin, &list).unwrap();
+        let ana = signer("ana");
+        let tip = commits.lines().fold(first, |parent, commit| {
+            let (tree, time) = commit.split_once(' ').unwrap();
+            let who = format!("F <f@example.com> {time} +0000");
+            let headers = format!("tree {tree}\nparent {parent}\nauthor {who}\ncommitter {who}");
+            let signature = ana.sign("git", format!("{headers}\n\nc").as_bytes());
+            let folded = signature.unwrap().trim_end().replace('\n', "\n ");
+            let signed = format!("{headers}\ngpgsig {folded}\n\nc");
+            self.git
+                .store(&self.origin, "commit", signed.as_bytes())
+                .unwrap()
+        });
+        let update = ["update-ref", "refs/heads/main", &tip];
+        let _ = self.git.run(&self.origin, &update).unwrap();
+        tip
+    }
+
     /// The origin's commit `revision`.
     pub fn head(&self, revision: &str) -> String {
         self.git

@@ -11,6 +11,7 @@ use domain::address::{Address, AddressKey, Target};
 use domain::configuration::TimeZoneName;
 use domain::content::{ContentId, ContentKind, ContentPath, Slug, TaxonomySlug, TermId};
 use domain::policy::IdentityName;
+use domain::redirect::StoredRedirect;
 use proptest::prelude::{ProptestConfig, Strategy};
 use proptest::test_runner::TestCaseError;
 use testkit::conformance::index_store;
@@ -156,6 +157,14 @@ enum Fault {
     HiddenByAuthor,
     /// `by_address` answers a key it did not store with the posts' listing.
     AddressGuessed,
+    /// `redirect` answers a key it did not store with the first redirect.
+    RedirectGuessed,
+    /// `redirects` lists the last address first.
+    RedirectsReversed,
+    /// `redirects` lists the redirect from the address it was asked to start after.
+    RedirectRepeated,
+    /// A later redirect from the same address is ignored.
+    FirstRedirectWins,
 }
 
 /// A fake store with one fault.
@@ -199,6 +208,33 @@ impl BrokenIndex<'_> {
 impl ContentIndex for BrokenIndex<'_> {
     fn build(&self) -> &IndexBuild {
         self.index.build()
+    }
+
+    fn redirect(&self, key: &AddressKey) -> Result<Option<StoredRedirect>, IndexError> {
+        let index = self.current();
+        let found = index.redirect(key)?;
+        if self.store.fault == Fault::RedirectGuessed && found.is_none() {
+            return Ok(index.redirects(None, 1)?.into_iter().next());
+        }
+        Ok(found)
+    }
+
+    fn redirects(
+        &self,
+        after: Option<&AddressKey>,
+        limit: u64,
+    ) -> Result<Vec<StoredRedirect>, IndexError> {
+        let index = self.current();
+        let mut found = index.redirects(after, limit)?;
+        match self.store.fault {
+            Fault::RedirectsReversed => found.reverse(),
+            Fault::RedirectRepeated => {
+                let again = after.map(|after| index.redirect(after)).transpose()?;
+                found = again.flatten().into_iter().chain(found).collect();
+            }
+            _ => {}
+        }
+        Ok(found)
     }
 
     fn by_address(&self, key: &AddressKey) -> Result<Option<Target>, IndexError> {
@@ -478,6 +514,7 @@ struct BrokenRebuild<'a> {
     store: &'a Broken,
     inner: Option<FakeRebuild>,
     put: Vec<ContentId>,
+    redirected: Vec<AddressKey>,
     held: Option<IndexedItem>,
     committed: Cell<bool>,
 }
@@ -513,6 +550,17 @@ impl IndexRebuild for BrokenRebuild<'_> {
         self.inner
             .as_mut()
             .map_or(Ok(()), |inner| inner.put_address(address, target))
+    }
+
+    fn put_redirect(&mut self, redirect: &StoredRedirect) -> Result<(), IndexError> {
+        let key = redirect.address().key();
+        if self.store.fault == Fault::FirstRedirectWins && self.redirected.contains(&key) {
+            return Ok(());
+        }
+        self.redirected.push(key);
+        self.inner
+            .as_mut()
+            .map_or(Ok(()), |inner| inner.put_redirect(redirect))
     }
 
     fn commit(mut self, build: &IndexBuild) -> Result<(), IndexError> {
@@ -566,6 +614,7 @@ impl<'a> IndexStore for &'a Broken {
             store: self,
             inner: Some(inner),
             put: Vec::new(),
+            redirected: Vec::new(),
             held: None,
             committed: Cell::new(false),
         })
@@ -588,6 +637,8 @@ fn sample_build() -> IndexBuild {
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
+        redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        former_page_bases: Vec::new(),
     }
 }
 
@@ -688,6 +739,10 @@ fn the_suite_catches_every_broken_rule() {
         (Fault::OtherKindBetween, "between must list"),
         (Fault::HiddenByAuthor, "by_author must list"),
         (Fault::AddressGuessed, "by_address must answer"),
+        (Fault::RedirectGuessed, "redirect must answer"),
+        (Fault::RedirectsReversed, "redirects must list"),
+        (Fault::RedirectRepeated, "redirects must list"),
+        (Fault::FirstRedirectWins, "a later put_redirect"),
     ] {
         // Each store lives for the rest of the test, as the suite holds them by reference.
         let leaked = || -> &'static Broken { Box::leak(Box::new(Broken::new(fault))) };

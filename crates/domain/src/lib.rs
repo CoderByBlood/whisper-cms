@@ -8,6 +8,7 @@ pub mod address;
 pub mod configuration;
 pub mod content;
 pub mod policy;
+pub mod redirect;
 pub mod repository;
 pub mod secrets;
 mod sensitive;

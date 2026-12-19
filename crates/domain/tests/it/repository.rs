@@ -3,9 +3,9 @@
 
 use domain::configuration::{BranchName, EnvironmentName, InvalidValue};
 use domain::repository::{
-    BranchUpdate, CheckedOut, CommitId, EntryKind, EnvironmentHead, IntegrityProblem,
-    IntegrityReport, ObjectId, ObjectKind, PullOutcome, Refusal, RefusalReason, RepositoryPath,
-    TreeEntry, UncommittedChange, UpdateStatus, WorkingCopyUpdate,
+    BlobId, BranchUpdate, CheckedOut, CommitId, EntryKind, EnvironmentHead, IntegrityProblem,
+    IntegrityReport, LineCommit, ObjectId, ObjectKind, PullOutcome, Refusal, RefusalReason,
+    RepositoryPath, TreeEntry, UncommittedChange, UpdateStatus, WorkingCopyUpdate,
 };
 
 type TestResult = Result<(), InvalidValue>;
@@ -483,4 +483,23 @@ fn uncommitted_changes_sort_by_path_and_name_their_kind() {
             .collect::<Vec<_>>(),
         ["changed", "missing", "added", "changed"]
     );
+}
+
+#[test]
+fn blob_ids_are_object_ids_and_line_commits_have_a_date() -> TestResult {
+    let bytes = *ObjectId::parse(A)?.as_bytes();
+    assert_eq!(BlobId::from_bytes(bytes).as_bytes(), &bytes);
+    assert_eq!(BlobId::from_bytes(bytes).to_string(), A);
+    assert_ne!(BlobId::from_bytes(bytes), BlobId::from_bytes([0; 20]));
+    for (seconds, expected) in [
+        (0, "1970-01-01T00:00:00Z"),
+        (-1, "1969-12-31T23:59:59Z"),
+        (i64::MIN, "-009999-01-02T01:59:59Z"),
+        (i64::MAX, "9999-12-30T22:00:00.999999999Z"),
+    ] {
+        let found = LineCommit::new(commit(A)?, seconds);
+        assert_eq!(found.id, commit(A)?);
+        assert_eq!(found.time.to_string(), expected);
+    }
+    Ok(())
 }

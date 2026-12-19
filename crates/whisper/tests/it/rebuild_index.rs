@@ -58,7 +58,7 @@ fn a_verified_site_is_indexed_and_reported() {
     let expected = format!(
         // The dated post, the page, the 4 term archives, and the posts' listing at home; the
         // undated post has no `{year}` for the default structure.
-        "indexed 2 posts, 1 page, 4 terms, and 7 addresses from {} (schema {}) in ",
+        "indexed 2 posts, 1 page, 4 terms, 7 addresses, 0 declared and 0 automatic redirects from {} (schema {}) in ",
         short(&commit),
         application::index::INDEX_SCHEMA_VERSION
     );
@@ -84,6 +84,54 @@ fn a_verified_site_is_indexed_and_reported() {
 }
 
 #[test]
+fn the_redirects_stored_are_counted() {
+    let site = pulled();
+    let toml = format!(
+        "{}\n[[redirects]]\nfrom = \"/old/\"\nto = \"/about/\"\n",
+        site_toml(ONE)
+    );
+    // Visible when it was committed: the fixture's commits are of the start of 2026.
+    let seen = text(POST).replace("2026-12-17", "2025-12-17");
+    let moved = seen.replace("title", "slug = \"moved\"\ntitle");
+    let hello = "content/posts/2026/hello.md";
+    site.commit("main", &[(hello, seen.as_bytes())]);
+    site.commit(
+        "main",
+        &[("site.toml", toml.as_bytes()), (hello, moved.as_bytes())],
+    );
+    assert_status(&site.pull(&[]), 0);
+    let output = rebuild(&site, &[]);
+    assert_status(&output, 0);
+    let report = text(&output.stdout);
+    assert!(
+        report.contains(", 7 addresses, 1 declared and 1 automatic redirects from "),
+        "{report}"
+    );
+    let report = json(&rebuild(&site, &["--format", "json"]));
+    assert_eq!(report["declared_redirects"], 1);
+    assert_eq!(report["automatic_redirects"], 1);
+}
+
+#[test]
+fn a_declared_redirect_with_a_mistake_is_refused() {
+    let site = pulled();
+    let toml = format!(
+        "{}\n[[redirects]]\nfrom = \"/about/\"\nto = \"/\"\n",
+        site_toml(ONE)
+    );
+    site.commit("main", &[("site.toml", toml.as_bytes())]);
+    assert_status(&site.pull(&[]), 0);
+    let output = rebuild(&site, &["--format", "json"]);
+    assert_status(&output, 78);
+    let report = json(&output);
+    assert_eq!(report["outcome"], "refused");
+    assert_eq!(
+        report["files"][0]["problems"][0]["code"],
+        "redirect-hides-content"
+    );
+}
+
+#[test]
 fn one_post_and_one_page_are_counted_in_the_singular() {
     let site = Site::new(ONE);
     site.commit(
@@ -98,7 +146,7 @@ fn one_post_and_one_page_are_counted_in_the_singular() {
     assert_status(&output, 0);
     let report = text(&output.stdout);
     assert!(
-        report.starts_with("indexed 1 post, 1 page, 0 terms, and 2 addresses from "),
+        report.starts_with("indexed 1 post, 1 page, 0 terms, 2 addresses, 0 declared and 0 automatic redirects from "),
         "{report}"
     );
 }
@@ -138,13 +186,13 @@ fn custom_items_are_indexed_counted_and_reported_by_kind() {
         // The post, both recipes (a type's structure needs no date), both docs, the 4 term
         // archives, and the listings of posts, recipes, and docs.
         report.starts_with(
-            "indexed 1 post, 0 pages, 2 docs, 2 recipes, 4 terms, and 12 addresses from "
+            "indexed 1 post, 0 pages, 2 docs, 2 recipes, 4 terms, 12 addresses, 0 declared and 0 automatic redirects from "
         ),
         "{report}"
     );
-    assert!(report.contains("(schema 6)"), "{report}");
+    assert!(report.contains("(schema 7)"), "{report}");
     let report = json(&rebuild(&site, &["--format", "json"]));
-    assert_eq!(report["schema_version"], 6);
+    assert_eq!(report["schema_version"], 7);
     assert_eq!(
         report["custom"],
         serde_json::json!({ "docs": 2, "recipes": 2 })

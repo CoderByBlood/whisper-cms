@@ -3,13 +3,14 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use domain::address::{Address, AddressKey, Addresses, Permalinks, Target};
-use domain::configuration::TimeZoneName;
+use domain::address::{Address, AddressKey, Addresses, Permalinks, Segment, Target};
+use domain::configuration::{Fingerprint, TimeZoneName};
 use domain::content::{
     ContentId, ContentItem, ContentKind, ContentPath, ContentTypes, Slug, Sticky, Taxonomies,
     TaxonomySlug, Term, TermId, TypeSlug, VisibleFrom,
 };
 use domain::policy::IdentityName;
+use domain::redirect::StoredRedirect;
 use domain::repository::CommitId;
 use jiff::Timestamp;
 
@@ -21,8 +22,9 @@ use super::FieldQuery;
 /// R5); version 4 keys every table by kind name and adds custom kinds and fields
 /// (specs/013-custom-content-types research R8, R11); version 5 adds addresses
 /// (specs/014-permalinks-url-resolution research R4, R8); version 6 keeps many items of a term's
-/// archive in one row (docs/arc42 AD-053).
-pub const INDEX_SCHEMA_VERSION: u32 = 6;
+/// archive in one row (docs/arc42 AD-053); version 7 adds redirects (specs/015-redirects research
+/// R7).
+pub const INDEX_SCHEMA_VERSION: u32 = 7;
 
 /// A post or page as the index holds it: the item, its Markdown body, byte for byte, and from when
 /// visitors see it (specs/011-publishing-states data-model.md `IndexedItem`).
@@ -134,6 +136,12 @@ pub struct IndexBuild {
     /// taxonomies are in `types` and `taxonomies` (specs/014-permalinks-url-resolution research
     /// R8).
     pub permalinks: Permalinks,
+    /// The digest of the site's redirect settings and the path of its base address
+    /// (`Redirects::digest`; specs/015-redirects research R7).
+    pub redirects: Fingerprint,
+    /// The words before the number of a page that earlier commits used, the last one first,
+    /// without the present one (specs/015-redirects research R3).
+    pub former_page_bases: Vec<Segment>,
 }
 
 impl IndexBuild {
@@ -229,6 +237,14 @@ pub trait IndexRebuild {
     ///
     /// [`IndexError::Unwritable`] and [`IndexError::Damaged`].
     fn put_address(&mut self, address: &Address, target: &Target) -> Result<(), IndexError>;
+
+    /// Adds `redirect`, replacing the redirects from the same address, by its key
+    /// (specs/015-redirects research R7). Order does not matter.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Unwritable`] and [`IndexError::Damaged`].
+    fn put_redirect(&mut self, redirect: &StoredRedirect) -> Result<(), IndexError>;
 
     /// Makes the items put so far, with `build`, the whole index, atomically and durably.
     ///
@@ -425,4 +441,24 @@ pub trait ContentIndex {
         offset: u64,
         limit: u64,
     ) -> Result<Vec<ContentId>, IndexError>;
+
+    /// The redirects from the address of key `key`, as [`IndexRebuild::put_redirect`] stored them
+    /// (specs/015-redirects research R7).
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    fn redirect(&self, key: &AddressKey) -> Result<Option<StoredRedirect>, IndexError>;
+
+    /// At most `limit` of the stored redirects whose address's key comes after `after` (`None`:
+    /// all), in the order of their keys.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    fn redirects(
+        &self,
+        after: Option<&AddressKey>,
+        limit: u64,
+    ) -> Result<Vec<StoredRedirect>, IndexError>;
 }

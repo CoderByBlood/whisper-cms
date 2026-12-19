@@ -13,6 +13,7 @@ use domain::content::{
     TermId,
 };
 use domain::policy::IdentityName;
+use domain::redirect::StoredRedirect;
 use jiff::Timestamp;
 
 /// A committed index: its build record, its items, and its terms, by identity, and what each
@@ -23,6 +24,7 @@ struct Committed {
     items: BTreeMap<ContentId, IndexedItem>,
     terms: BTreeMap<TermId, IndexedTerm>,
     addresses: BTreeMap<AddressKey, Target>,
+    redirects: BTreeMap<AddressKey, StoredRedirect>,
 }
 
 /// The state every handle on one fake store shares.
@@ -45,6 +47,8 @@ enum Failure {
     PutTerm,
     /// Every `put_address` fails.
     PutAddress,
+    /// Every `put_redirect` fails.
+    PutRedirect,
     /// Every commit fails.
     Commit,
 }
@@ -93,7 +97,21 @@ impl FakeIndexStore {
             items,
             terms,
             addresses,
+            redirects: BTreeMap::new(),
         });
+        self
+    }
+
+    /// The same store, its index also holding `redirects`.
+    #[must_use]
+    pub fn with_redirects(self, redirects: &[StoredRedirect]) -> Self {
+        if let Some(committed) = &mut self.lock().committed {
+            committed.redirects.extend(
+                redirects
+                    .iter()
+                    .map(|redirect| (redirect.address().key(), redirect.clone())),
+            );
+        }
         self
     }
 
@@ -122,6 +140,13 @@ impl FakeIndexStore {
     #[must_use]
     pub fn failing_put_address(self) -> Self {
         self.lock().failure = Some(Failure::PutAddress);
+        self
+    }
+
+    /// A store whose rebuilds fail with `Unwritable` when putting any redirect.
+    #[must_use]
+    pub fn failing_put_redirect(self) -> Self {
+        self.lock().failure = Some(Failure::PutRedirect);
         self
     }
 
@@ -190,12 +215,14 @@ impl IndexStore for FakeIndexStore {
             items: BTreeMap::new(),
             terms: BTreeMap::new(),
             addresses: BTreeMap::new(),
+            redirects: BTreeMap::new(),
             fail_after: match shared.failure {
                 Some(Failure::PutAfter(count)) => Some(count),
                 _ => None,
             },
             fail_terms: matches!(shared.failure, Some(Failure::PutTerm)),
             fail_addresses: matches!(shared.failure, Some(Failure::PutAddress)),
+            fail_redirects: matches!(shared.failure, Some(Failure::PutRedirect)),
         })
     }
 }
@@ -207,9 +234,11 @@ pub struct FakeRebuild {
     items: BTreeMap<ContentId, IndexedItem>,
     terms: BTreeMap<TermId, IndexedTerm>,
     addresses: BTreeMap<AddressKey, Target>,
+    redirects: BTreeMap<AddressKey, StoredRedirect>,
     fail_after: Option<usize>,
     fail_terms: bool,
     fail_addresses: bool,
+    fail_redirects: bool,
 }
 
 impl IndexRebuild for FakeRebuild {
@@ -249,10 +278,23 @@ impl IndexRebuild for FakeRebuild {
         Ok(())
     }
 
+    fn put_redirect(&mut self, redirect: &StoredRedirect) -> Result<(), IndexError> {
+        if self.fail_redirects {
+            return Err(IndexError::Unwritable {
+                path: "fake".into(),
+                reason: "the fake was told its redirects fail".to_owned(),
+            });
+        }
+        self.redirects
+            .insert(redirect.address().key(), redirect.clone());
+        Ok(())
+    }
+
     fn commit(mut self, build: &IndexBuild) -> Result<(), IndexError> {
         let items = std::mem::take(&mut self.items);
         let terms = std::mem::take(&mut self.terms);
         let addresses = std::mem::take(&mut self.addresses);
+        let redirects = std::mem::take(&mut self.redirects);
         let mut shared = self.store.lock();
         if matches!(shared.failure, Some(Failure::Commit)) {
             return Err(IndexError::Damaged {
@@ -264,6 +306,7 @@ impl IndexRebuild for FakeRebuild {
             items,
             terms,
             addresses,
+            redirects,
         });
         shared.damaged = false;
         shared.commits += 1;
@@ -596,5 +639,24 @@ impl ContentIndex for FakeIndex {
             by,
             (offset, limit),
         ))
+    }
+    fn redirect(&self, key: &AddressKey) -> Result<Option<StoredRedirect>, IndexError> {
+        Ok(self.0.redirects.get(key).cloned())
+    }
+
+    fn redirects(
+        &self,
+        after: Option<&AddressKey>,
+        limit: u64,
+    ) -> Result<Vec<StoredRedirect>, IndexError> {
+        let take = usize::try_from(limit).unwrap_or(usize::MAX);
+        Ok(self
+            .0
+            .redirects
+            .iter()
+            .filter(|(key, _)| after.is_none_or(|after| *key > after))
+            .take(take)
+            .map(|(_, redirect)| redirect.clone())
+            .collect())
     }
 }

@@ -1,31 +1,50 @@
 //! `Visitors::resolve` over the fake index answers every request as the reference model computed
 //! from the items does, for generated sites, every WordPress structure, and every moment worth
-//! asking at (specs/014-permalinks-url-resolution SC-002).
+//! asking at (specs/014-permalinks-url-resolution SC-002, specs/015-redirects SC-004).
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
-use application::index::IndexStore;
+use application::index::{IndexBuild, IndexStore, IndexedItem, IndexedTerm};
 use domain::configuration::BaseAddress;
+use domain::redirect::{RedirectReason, StoredRedirect};
 use testkit::content::sample_permalinks;
 use testkit::fakes::FakeIndexStore;
-use testkit::resolution::{Site, generated_site, moments, resolves_as_model};
+use testkit::resolution::{Site, generated_redirects, generated_site, moments, resolves_as_model};
 
 fn base() -> BaseAddress {
     BaseAddress::parse("https://example.com/blog/").unwrap()
+}
+
+/// Redirects for the generated site of `build`, `items`, and `terms`.
+fn redirects(
+    build: &IndexBuild,
+    items: &[IndexedItem],
+    terms: &[IndexedTerm],
+) -> Vec<StoredRedirect> {
+    let site = Site {
+        build,
+        items,
+        terms,
+        redirects: &[],
+    };
+    generated_redirects(&site.stored())
 }
 
 #[test]
 fn the_sample_site_resolves_as_the_model_under_every_structure() {
     for (name, permalinks) in sample_permalinks() {
         let (build, items, terms) = generated_site(permalinks, &[]);
+        let redirects = redirects(&build, &items, &terms);
         let index = FakeIndexStore::default()
             .with_terms_index(build.clone(), &items, &terms)
+            .with_redirects(&redirects)
             .open()
             .unwrap();
         let site = Site {
             build: &build,
             items: &items,
             terms: &terms,
+            redirects: &redirects,
         };
         assert_eq!(
             resolves_as_model(&index, &site, &base(), &moments(&items, 6)),
@@ -49,11 +68,13 @@ proptest::proptest! {
         let all = sample_permalinks();
         let (_, permalinks) = all.get(structure % all.len()).unwrap().clone();
         let (build, items, terms) = generated_site(permalinks, &posts);
+        let redirects = redirects(&build, &items, &terms);
         let index = FakeIndexStore::default()
             .with_terms_index(build.clone(), &items, &terms)
+            .with_redirects(&redirects)
             .open()
             .unwrap();
-        let site = Site { build: &build, items: &items, terms: &terms };
+        let site = Site { build: &build, items: &items, terms: &terms, redirects: &redirects };
         proptest::prop_assert_eq!(
             resolves_as_model(&index, &site, &base(), &moments(&items, 6)),
             Ok(())
@@ -72,6 +93,7 @@ fn no_two_addresses_of_a_generated_site_are_the_same() {
             build: &build,
             items: &items,
             terms: &terms,
+            redirects: &[],
         };
         let stored = site.stored();
         let keys: std::collections::BTreeSet<_> =
@@ -96,10 +118,12 @@ fn the_model_finds_every_kind_of_target_redirects_and_finds_nothing() {
         domain::address::Permalinks::default(),
         &[(1, 1, false, 3), (1, 30, true, 5)],
     );
+    let redirects = redirects(&build, &items, &terms);
     let site = Site {
         build: &build,
         items: &items,
         terms: &terms,
+        redirects: &redirects,
     };
     let answers: Vec<Resolution> = testkit::resolution::requests(&site, &base())
         .iter()
@@ -116,11 +140,18 @@ fn the_model_finds_every_kind_of_target_redirects_and_finds_nothing() {
     assert!(found(|target| matches!(target, Target::Listing(_))));
     assert!(found(|target| matches!(target, Target::Date { .. })));
     assert!(found(|target| matches!(target, Target::Author { .. })));
-    assert!(
-        answers
-            .iter()
-            .any(|answer| matches!(answer, Resolution::Redirect { .. }))
-    );
+    for wanted in [
+        RedirectReason::Canonical,
+        RedirectReason::Declared,
+        RedirectReason::Automatic,
+    ] {
+        assert!(
+            answers.iter().any(
+                |answer| matches!(answer, Resolution::Redirect { reason, .. } if *reason == wanted)
+            ),
+            "{wanted:?}"
+        );
+    }
     assert!(answers.contains(&Resolution::NotFound));
     // Some request is refused before it reaches any resolver.
     let refused = testkit::resolution::requests(&site, &base())

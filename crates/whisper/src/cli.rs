@@ -79,6 +79,9 @@ pub enum Command {
     /// Works with the addresses of the site's content.
     #[command(subcommand)]
     Address(AddressCommand),
+    /// Works with the site's redirects.
+    #[command(subcommand)]
+    Redirect(RedirectCommand),
     /// Exercises diagnostics, metrics, and error reporting; for testing.
     #[command(hide = true)]
     SelfTest(SelfTestArgs),
@@ -103,6 +106,7 @@ impl Command {
             Self::Taxonomy(TaxonomyCommand::List(_)) => "taxonomy-list",
             Self::Type(TypeCommand::List(_)) => "type-list",
             Self::Address(AddressCommand::Resolve(_)) => "address-resolve",
+            Self::Redirect(RedirectCommand::List(_)) => "redirect-list",
             Self::SelfTest(_) => "self-test",
         }
     }
@@ -127,6 +131,14 @@ pub struct ContentKindArgs {
     /// declares.
     #[arg(long = "type", value_name = "KIND")]
     pub kind: Option<String>,
+}
+
+/// The `redirect` commands (specs/015-redirects/contracts/whisper-cli.md).
+#[derive(Subcommand)]
+pub enum RedirectCommand {
+    /// Lists every redirect, declared in `site.toml` or made because an address changed, and where
+    /// it leads at a moment.
+    List(ContentListArgs),
 }
 
 /// The `taxonomy` commands (specs/012-taxonomies/contracts/whisper-cli.md).

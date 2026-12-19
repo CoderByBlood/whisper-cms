@@ -6,6 +6,7 @@ use std::fmt;
 use super::{InvalidValue, SETTINGS_SCHEMA, SITE_SCHEMA};
 use crate::address::{Addresses, Permalinks};
 use crate::content::{ContentKind, ContentTypes, Taxonomies};
+use crate::redirect::Redirects;
 
 /// A schema version this release reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -404,6 +405,7 @@ pub struct SiteConfiguration {
     taxonomies: Taxonomies,
     content_types: ContentTypes,
     permalinks: Permalinks,
+    redirects: Redirects,
 }
 
 impl SiteConfiguration {
@@ -426,6 +428,7 @@ impl SiteConfiguration {
             taxonomies: Taxonomies::default(),
             content_types: ContentTypes::default(),
             permalinks: Permalinks::default(),
+            redirects: Redirects::default(),
         }
     }
 
@@ -439,6 +442,19 @@ impl SiteConfiguration {
         permalinks
             .check(&self.content_types, &self.taxonomies)
             .map(|()| Self { permalinks, ..self })
+    }
+
+    /// The same configuration with `redirects` (specs/015-redirects research R1), whose addresses
+    /// were parsed with its base address.
+    #[must_use]
+    pub fn with_redirects(self, redirects: Redirects) -> Self {
+        Self { redirects, ..self }
+    }
+
+    /// The site's redirects: those it declares, and whether changed addresses redirect.
+    #[must_use]
+    pub const fn redirects(&self) -> &Redirects {
+        &self.redirects
     }
 
     /// The site's permalink settings.

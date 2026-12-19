@@ -6,6 +6,7 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -16,19 +17,28 @@ use application::repository::{
 use domain::configuration::{BranchName, Environments, RepositorySource};
 use domain::policy::SigningKey;
 use domain::repository::{
-    CheckedOut, CommitId, EntryKind, EnvironmentHead, IntegrityProblem, IntegrityReport,
-    ObjectKind, RepositoryPath, TreeEntry, UncommittedChange, VerifiedRecord, WorkingCopyUpdate,
+    BlobId, CheckedOut, CommitId, EntryKind, EnvironmentHead, FileChange, IntegrityProblem,
+    IntegrityReport, LineCommit, ObjectKind, RepositoryPath, TreeEntry, UncommittedChange,
+    VerifiedRecord, WorkingCopyUpdate,
 };
 use domain::secrets::SecretValue;
 
 use super::FakeSignatures;
 
 /// The files of a commit: path to kind and bytes.
-type Files = BTreeMap<String, (EntryKind, Vec<u8>)>;
+type Files = BTreeMap<String, Entry>;
+
+/// A file's kind and bytes.
+type Entry = (EntryKind, Vec<u8>);
+
+/// When a commit is made, unless told otherwise: the start of 2026, in seconds.
+const COMMITTED: i64 = 1_767_225_600;
 
 /// A commit in memory.
 #[derive(Clone, Debug, Default)]
 struct Commit {
+    /// When it was committed, in seconds since the start of 1970.
+    seconds: i64,
     parents: Vec<CommitId>,
     files: Files,
     /// Changed paths that cannot be part of a site.
@@ -49,7 +59,8 @@ enum Signing {
 /// A commit to make on a [`FakeRemote`]: unsigned and changing nothing, until told otherwise.
 #[derive(Clone, Debug, Default)]
 pub struct FakeCommit {
-    files: Vec<(String, Option<Vec<u8>>)>,
+    files: Vec<(String, Option<Entry>)>,
+    seconds: Option<i64>,
     refused: Vec<String>,
     signing: Signing,
     from: Option<Vec<CommitId>>,
@@ -59,9 +70,22 @@ pub struct FakeCommit {
 impl FakeCommit {
     /// Adds or replaces the file `path`.
     #[must_use]
-    pub fn file(mut self, path: &str, content: &str) -> Self {
+    pub fn file(self, path: &str, content: &str) -> Self {
+        self.entry(path, EntryKind::File, content.as_bytes())
+    }
+
+    /// Adds or replaces `path` with an entry of `kind` holding `content`.
+    #[must_use]
+    pub fn entry(mut self, path: &str, kind: EntryKind, content: &[u8]) -> Self {
         self.files
-            .push((path.to_owned(), Some(content.as_bytes().to_vec())));
+            .push((path.to_owned(), Some((kind, content.to_vec()))));
+        self
+    }
+
+    /// Commits `seconds` after the start of 1970 instead of at the start of 2026.
+    #[must_use]
+    pub const fn at(mut self, seconds: i64) -> Self {
+        self.seconds = Some(seconds);
         self
     }
 
@@ -200,6 +224,20 @@ impl World {
         self.commits.get(commit).map_or_default(|c| c.files.clone())
     }
 
+    /// The commit `id`, which the clone at `path` must hold.
+    fn held(&self, path: &Path, id: &CommitId) -> Result<&Commit, GitError> {
+        let lost = self
+            .locals
+            .get(path)
+            .is_some_and(|local| local.missing.contains(id));
+        self.commits
+            .get(id)
+            .filter(|_| !lost)
+            .ok_or_else(|| GitError::Damaged {
+                reason: format!("commit {} is missing", id.short()),
+            })
+    }
+
     /// The files of `commit` as the working copy holds them.
     fn working(&self, commit: &CommitId) -> BTreeMap<String, Vec<u8>> {
         self.files(commit)
@@ -308,7 +346,7 @@ impl FakeRepositories {
     /// Makes the next call of `operation` fail with `error`. Operations are `open`, `clone`,
     /// `head`, `checked_out`, `fetch`, `contains`, `holds`, `first_parents`, `commits`,
     /// `changed_paths`, `verified`, `record_verified`, `move_branches`, `update_working_copy`,
-    /// `verify`, `list`, and `read`.
+    /// `verify`, `list`, `read`, `line`, `changed_files`, and `read_blob`.
     pub fn fail(&self, operation: &'static str, error: GitError) {
         self.shared.lock().failures.insert(operation, error);
     }
@@ -373,6 +411,7 @@ impl FakeRemote {
         world.commits.insert(
             id.clone(),
             Commit {
+                seconds: COMMITTED,
                 parents: parent.into_iter().collect(),
                 files: tree,
                 payload: format!("commit {id}").into_bytes(),
@@ -400,7 +439,7 @@ impl FakeRemote {
         let mut files = parents.first().map_or_default(|p| world.files(p));
         for (path, content) in commit.files {
             match content {
-                Some(bytes) => files.insert(path, (EntryKind::File, bytes)),
+                Some(entry) => files.insert(path, entry),
                 None => files.remove(&path),
             };
         }
@@ -414,6 +453,7 @@ impl FakeRemote {
         world.commits.insert(
             id.clone(),
             Commit {
+                seconds: commit.seconds.unwrap_or(COMMITTED),
                 parents,
                 files,
                 refused: commit.refused,
@@ -571,6 +611,37 @@ impl FakeRepository {
     }
 }
 
+/// The id the fake gives a file holding `bytes`.
+fn blob_id(bytes: &[u8]) -> BlobId {
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    let mut id = [0xb1; 20];
+    for (byte, value) in id.iter_mut().skip(12).zip(hasher.finish().to_be_bytes()) {
+        *byte = value;
+    }
+    BlobId::from_bytes(id)
+}
+
+/// Whether `name` is under one of `under`.
+fn under_one(name: &str, under: &[RepositoryPath]) -> bool {
+    under.iter().any(|path| {
+        let path = path.as_str();
+        path.is_empty()
+            || name == path
+            || name
+                .strip_prefix(path)
+                .is_some_and(|rest| rest.starts_with('/'))
+    })
+}
+
+/// The bytes of the file `name` in `files`; `None` for a link, a submodule, and no file.
+fn bytes_of<'a>(files: &'a Files, name: &str) -> Option<&'a Vec<u8>> {
+    files
+        .get(name)
+        .filter(|(kind, _)| matches!(kind, EntryKind::File | EntryKind::ExecutableFile))
+        .map(|(_, bytes)| bytes)
+}
+
 /// What `path` is in `files`.
 fn entry(files: &Files, path: &RepositoryPath) -> Option<EntryKind> {
     let prefix = format!("{}/", path.as_str());
@@ -630,15 +701,7 @@ fn working_copy_problems(world: &World, local: &Local) -> Vec<IntegrityProblem> 
 /// Whether the working-copy file `name` is under one of `under` and no part of its path starts
 /// with `.`.
 fn watched(name: &str, under: &[RepositoryPath]) -> bool {
-    let under_one = under.iter().any(|path| {
-        let path = path.as_str();
-        path.is_empty()
-            || name == path
-            || name
-                .strip_prefix(path)
-                .is_some_and(|rest| rest.starts_with('/'))
-    });
-    under_one && !name.split('/').any(|part| part.starts_with('.'))
+    under_one(name, under) && !name.split('/').any(|part| part.starts_with('.'))
 }
 
 /// The uncommitted changes of `local` under `under`.
@@ -990,6 +1053,73 @@ impl SiteRepository for FakeRepository {
                 }
             }
             (Some(kind), _) => Err(TreeReadError::NotAFile(kind)),
+        }
+    }
+
+    fn line(&self, tip: &CommitId) -> Result<Vec<LineCommit>, GitError> {
+        self.shared.enter("line").and_then(|world| {
+            let mut line = Vec::new();
+            let mut next = Some(tip.clone());
+            while let Some(id) = next {
+                let commit = world.held(&self.path, &id)?;
+                next = commit.parents.first().cloned();
+                line.push(LineCommit::new(id, commit.seconds));
+            }
+            line.reverse();
+            Ok(line)
+        })
+    }
+
+    fn changed_files(
+        &self,
+        commit: &CommitId,
+        before: Option<&CommitId>,
+        under: &[RepositoryPath],
+    ) -> Result<Vec<FileChange>, GitError> {
+        self.shared.enter("changed_files").and_then(|world| {
+            let none = Files::new();
+            let was = before
+                .map(|before| world.held(&self.path, before))
+                .transpose()?
+                .map_or(&none, |commit| &commit.files);
+            let is = &world.held(&self.path, commit)?.files;
+            let names: BTreeSet<&String> = was.keys().chain(is.keys()).collect();
+            let mut changes: Vec<FileChange> = names
+                .into_iter()
+                .filter(|name| under_one(name, under))
+                .map(|name| (name, bytes_of(was, name), bytes_of(is, name)))
+                .filter(|(_, was, is)| was != is)
+                .filter_map(|(name, was, is)| {
+                    RepositoryPath::new(name.as_str())
+                        .ok()
+                        .map(|path| FileChange {
+                            path,
+                            was: was.map(|bytes| blob_id(bytes)),
+                            is: is.map(|bytes| blob_id(bytes)),
+                        })
+                })
+                .collect();
+            changes.sort_by(|a, b| a.path.cmp(&b.path));
+            Ok(changes)
+        })
+    }
+
+    fn read_blob(&self, blob: &BlobId, limit: u64) -> Result<Vec<u8>, TreeReadError> {
+        let world = self.shared.enter("read_blob")?;
+        let bytes = world
+            .commits
+            .values()
+            .flat_map(|commit| commit.files.values())
+            .map(|(_, bytes)| bytes)
+            .find(|bytes| blob_id(bytes) == *blob)
+            .ok_or_else(|| GitError::Damaged {
+                reason: format!("blob {blob} is missing"),
+            })?;
+        let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        if size > limit {
+            Err(TreeReadError::TooLarge { size })
+        } else {
+            Ok(bytes.clone())
         }
     }
 }

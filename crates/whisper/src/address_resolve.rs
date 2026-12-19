@@ -36,30 +36,13 @@ pub fn run(args: &AddressResolveArgs, metrics: &impl Metrics) -> ExitStatus {
         args.format,
         metrics,
         |store, commit, site, moment| {
-            let base = site.base_address();
-            resolve_address(
-                store,
-                commit,
-                SiteRules::of(site),
-                base,
-                &args.address,
-                moment,
-            )
-            .map(|report| (report, base.clone()))
-            .map_err(Refusal::from)
+            resolve_address(store, commit, SiteRules::of(site), &args.address, moment)
+                .map(|report| (report, site.base_address().clone()))
+                .map_err(Refusal::from)
         },
         |(report, base), _| human(report, base),
         |(report, base)| json(report, base),
     )
-}
-
-/// The outcome of `resolution`, what it names, and its canonical address, if it names anything.
-fn parts(resolution: &Resolution) -> (&'static str, Option<(&Paged, &domain::address::Address)>) {
-    match resolution {
-        Resolution::Found { target, address } => ("found", Some((target, address))),
-        Resolution::Redirect { target, address } => ("redirect", Some((target, address))),
-        Resolution::NotFound => ("not_found", None),
-    }
 }
 
 /// An item of `kind`, in words: `post`, `page`, or its type's slug.
@@ -107,13 +90,27 @@ fn described(target: &Paged) -> String {
 
 /// The human report.
 fn human(report: &AddressReport, base: &BaseAddress) -> String {
-    match parts(&report.resolution) {
-        (outcome, Some((target, address))) => format!(
-            "{outcome}  {}  {}\n",
-            described(target),
-            address.written(base)
-        ),
-        (_, None) => "not found\n".to_owned(),
+    match &report.resolution {
+        Resolution::Found { target, address } => {
+            format!("found  {}  {}\n", described(target), address.written(base))
+        }
+        Resolution::Redirect {
+            to,
+            target,
+            permanent,
+            reason,
+        } => {
+            let named = target
+                .as_ref()
+                .map_or_else(String::new, |target| format!("{}  ", described(target)));
+            format!(
+                "redirect  {}, {}  {named}{}\n",
+                reason.as_str(),
+                if *permanent { "permanent" } else { "temporary" },
+                to.written(base)
+            )
+        }
+        Resolution::NotFound => "not found\n".to_owned(),
     }
 }
 
@@ -147,16 +144,32 @@ fn target_json(target: &Target) -> serde_json::Value {
 
 /// The JSON report, as docs/schemas/address-resolution.schema.json describes it.
 fn json(report: &AddressReport, base: &BaseAddress) -> serde_json::Value {
-    let (outcome, named) = parts(&report.resolution);
-    let mut value = serde_json::json!({
-        "outcome": outcome,
-        "commit": report.commit.as_str(),
-        "moment": report.moment.to_string(),
-    });
-    if let (Some((target, address)), Some(fields)) = (named, value.as_object_mut()) {
+    let mut fields = serde_json::Map::new();
+    fields.insert("commit".to_owned(), report.commit.as_str().into());
+    fields.insert("moment".to_owned(), report.moment.to_string().into());
+    let (outcome, named, address) = match &report.resolution {
+        Resolution::Found { target, address } => {
+            ("found", Some(target), Some(address.written(base)))
+        }
+        Resolution::Redirect {
+            to,
+            target,
+            permanent,
+            reason,
+        } => {
+            fields.insert("reason".to_owned(), reason.as_str().into());
+            fields.insert("permanent".to_owned(), (*permanent).into());
+            ("redirect", target.as_ref(), Some(to.written(base)))
+        }
+        Resolution::NotFound => ("not_found", None, None),
+    };
+    fields.insert("outcome".to_owned(), outcome.into());
+    if let Some(target) = named {
         fields.insert("target".to_owned(), target_json(&target.target));
         fields.insert("page".to_owned(), target.page.get().into());
-        fields.insert("address".to_owned(), address.written(base).into());
     }
-    value
+    if let Some(address) = address {
+        fields.insert("address".to_owned(), address.into());
+    }
+    serde_json::Value::Object(fields)
 }

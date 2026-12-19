@@ -91,10 +91,10 @@ pub enum ListError {
         /// The site's time zone.
         site: TimeZoneName,
     },
-    /// The index was built with other content types, taxonomy declarations, or another default
-    /// category than the site's.
+    /// The index was built with other content types, taxonomy declarations, permalinks, or redirects,
+    /// or another default category, than the site's.
     #[error(
-        "the content index was built with another configuration of the site's types or taxonomies; run `whisper rebuild-index`, then try again"
+        "the content index was built with another configuration of the site's types, taxonomies, permalinks, or redirects; run `whisper rebuild-index`, then try again"
     )]
     OtherConfiguration,
 }
@@ -159,6 +159,7 @@ pub(super) fn same_site(
     same_build(build, checked_out, rules.zone).and_then(|()| {
         if (&build.types, &build.permalinks, &build.taxonomies)
             == (rules.types, rules.permalinks, rules.taxonomies)
+            && build.redirects == rules.redirects.digest(rules.base)
         {
             Ok(())
         } else {

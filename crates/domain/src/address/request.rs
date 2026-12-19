@@ -37,6 +37,7 @@ pub enum Malformed {
 pub struct RequestPath {
     segments: Vec<String>,
     canonical: bool,
+    slash: bool,
 }
 
 impl RequestPath {
@@ -71,15 +72,7 @@ impl RequestPath {
             .iter()
             .map(|segment| decode(segment))
             .collect::<Result<Vec<_>, _>>()?;
-        let base_segments = base_path(base);
-        let below = decoded
-            .get(base_segments.len()..)
-            .filter(|_| {
-                decoded
-                    .iter()
-                    .zip(&base_segments)
-                    .all(|(given, base)| fold(given) == fold(base))
-            })
+        let below = below(&decoded, &base_path(base))
             .ok_or(Malformed::OutsideBase)?
             .to_vec();
         let written = Address::of(below.clone()).to_string();
@@ -87,7 +80,19 @@ impl RequestPath {
         Ok(Self {
             segments: below,
             canonical,
+            slash: path.ends_with('/'),
         })
+    }
+
+    /// The request for `address`, written as [`Address::written`] writes it, but for the trailing
+    /// `/` when not `slash`.
+    #[must_use]
+    pub fn of(address: &Address, slash: bool) -> Self {
+        Self {
+            segments: address.segments().to_vec(),
+            canonical: slash,
+            slash,
+        }
     }
 
     /// Its segments below the base address, decoded and composed.
@@ -100,6 +105,18 @@ impl RequestPath {
     #[must_use]
     pub const fn is_canonical(&self) -> bool {
         self.canonical
+    }
+
+    /// The address it names, its segments as the request has them, decoded and composed.
+    #[must_use]
+    pub fn address(&self) -> Address {
+        Address::of(self.segments.clone())
+    }
+
+    /// Whether it was written with a trailing `/`.
+    #[must_use]
+    pub const fn ends_in_slash(&self) -> bool {
+        self.slash
     }
 
     /// The key it is looked up by.
@@ -124,6 +141,7 @@ impl RequestPath {
                 Self {
                     segments: rest,
                     canonical: self.canonical,
+                    slash: self.slash,
                 },
                 Some(page),
             ),
@@ -136,6 +154,42 @@ impl RequestPath {
     pub fn is_written_as(&self, address: &Address) -> bool {
         self.canonical && self.segments == address.segments()
     }
+}
+
+impl Address {
+    /// The same address from the top of its host: the path of `base`, then its own segments.
+    ///
+    /// ```
+    /// # use domain::address::Address;
+    /// # use domain::configuration::BaseAddress;
+    /// let blog = BaseAddress::parse("https://example.com/blog/")?;
+    /// let hello = Address::new(["hello"])?;
+    /// assert_eq!(hello.on_host(&blog), Address::new(["blog", "hello"])?);
+    /// assert_eq!(hello.on_host(&blog).below(&blog), Some(hello));
+    /// # Ok::<(), domain::configuration::InvalidValue>(())
+    /// ```
+    #[must_use]
+    pub fn on_host(&self, base: &BaseAddress) -> Self {
+        Self::of(base_path(base)).join(self.segments().iter().cloned())
+    }
+
+    /// What this address, from the top of its host, is below `base`, whose path is compared as keys
+    /// are; `None` when it is outside it.
+    #[must_use]
+    pub fn below(&self, base: &BaseAddress) -> Option<Self> {
+        below(self.segments(), &base_path(base)).map(|rest| Self::of(rest.to_vec()))
+    }
+}
+
+/// What `segments` have after those of `base`, compared as keys are; `None` when they do not start
+/// with them.
+fn below<'a>(segments: &'a [String], base: &[String]) -> Option<&'a [String]> {
+    segments.get(base.len()..).filter(|_| {
+        segments
+            .iter()
+            .zip(base)
+            .all(|(given, base)| fold(given) == fold(base))
+    })
 }
 
 /// The path of a request: `request` itself when it starts with `/`, or what follows the base

@@ -95,14 +95,19 @@ install a subscriber, built by `adapter-telemetry`; libraries never set up outpu
   `tracing::field::Empty` and `span.record(...)`.
 - **Use-case spans so far.** `whisper.index.rebuild` (field `outcome`, and once built the numbers
   of `custom_items`, the items of declared types, of `queryable_fields` the types declare, and of
-  `addresses` stored) around a rebuild of the content index, `whisper.content.list` (fields `commit`, `moment`, and
+  `addresses` and `redirects` stored) around a rebuild of the content index, within it
+  `whisper.redirects.derive` (field `outcome`, `derived` or `failed`, and the numbers of `commits`
+  read and of `automatic` redirects found) around finding the addresses that changed, `whisper.content.list` (fields `commit`, `moment`, and
   the numbers of `posts`, `pages`, and `custom` items listed) around `whisper content list`,
   `whisper.taxonomy.list` (fields `commit`, `moment`, and the numbers of `taxonomies` and `terms`
   listed) around `whisper taxonomy list`, and `whisper.type.list` (field `outcome`, `listed` or the
-  refusal's reason, and the number of `types` listed) around `whisper type list`, and
-  `whisper.address.resolve` (fields `outcome`, `found`, `redirect`, `not_found`, or `malformed`,
+  refusal's reason, and the number of `types` listed) around `whisper type list`,
+  `whisper.redirect.list` (field `outcome`, as that of `whisper.type.list`, and the number of
+  `redirects` listed) around `whisper redirect list`, and
+  `whisper.address.resolve` (fields `outcome`, `found`, `redirect` to a canonical address, `declared`,
+  `automatic`, `not_found`, or `malformed`,
   and `target`, the kind of what was found: `item`, `term`, `date`, `author`, or `listing`) around
-  `whisper address resolve`. None records an address, path, title, name, slug, field value, or
+  `whisper address resolve`. None records an address, where a redirect leads, path, title, name, slug, field value, or
   body.
 - **Events** say what happened in a short lowercase sentence without a trailing full stop, with the
   details as fields: `tracing::warn!(attempt, "retrying the push")`.

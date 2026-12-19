@@ -50,6 +50,9 @@ pub const FIELD_VALUES: TableDefinition<&[u8], &[u8]> = TableDefinition::new("fi
 /// What each stored address names (`application::index::encode_target`), by its
 /// `AddressKey` (specs/014-permalinks-url-resolution research R4).
 pub const ADDRESSES: TableDefinition<&str, &[u8]> = TableDefinition::new("addresses");
+/// The redirects from each address that has any (`application::index::encode_redirect`), by its
+/// `AddressKey` (specs/015-redirects research R7).
+pub const REDIRECTS: TableDefinition<&str, &[u8]> = TableDefinition::new("redirects");
 /// Each dated item visible at some moment, by [`author_key`]: each author's items of each kind,
 /// newest first (specs/014-permalinks-url-resolution data-model.md).
 pub const AUTHOR_ITEMS: TableDefinition<&[u8], ()> = TableDefinition::new("author_items");

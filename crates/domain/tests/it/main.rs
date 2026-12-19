@@ -12,6 +12,8 @@ mod field_values;
 mod fields;
 mod path_pattern;
 mod policy;
+mod redirect_chains;
+mod redirects;
 mod repository;
 mod repository_properties;
 mod request_path;
