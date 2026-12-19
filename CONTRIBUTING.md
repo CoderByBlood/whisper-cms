@@ -227,7 +227,7 @@ remove every entry they create:
 
 ### Continuous integration
 
-Every pull request runs four required checks, and `main` accepts a pull request
+Every pull request runs five required checks, and `main` accepts a pull request
 only when all of them pass:
 
 - `check (linux)`, `check (macos)`, and `check (windows)` run
@@ -235,8 +235,9 @@ only when all of them pass:
   locally, so reproduce it with `cargo xtask check`, or with
   `cargo xtask check --only <guardrail>` for the guardrail that failed. A failure
   on another platform than yours is usually a path or line-ending difference.
-- `timing (linux)`, `timing (macos)`, and `timing (windows)` run the timing tests
-  in a release build. Reproduce a failure with `cargo xtask check --only timing`.
+- `timing (linux)` runs the timing tests in a release build. Reproduce a failure with
+  `cargo xtask check --only timing`. CI does not run them on macOS or Windows: run the
+  same command there when a change could affect speed on that platform.
 - `coverage` merges the coverage of the three platforms and requires 100 % of
   lines, regions, and functions. It lists each uncovered `path:line:column`.
   Reproduce it locally with

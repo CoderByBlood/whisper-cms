@@ -212,12 +212,12 @@ This follows from hosting agents and is not yet decided:
 
 | Node | Runner | Role |
 | ---- | ------ | ---- |
-| Linux CI | `ubuntu-latest` | `cargo xtask check` on a fresh checkout; merges the platforms' coverage; scheduled audit and mutation testing against `main` |
-| macOS CI | `macos-latest` | `cargo xtask check` on a fresh checkout |
-| Windows CI | `windows-latest` | `cargo xtask check` on a fresh checkout |
+| Linux CI | `ubuntu-latest` | `cargo xtask check` on a fresh checkout, timing tests included; merges the platforms' coverage; scheduled audit and mutation testing against `main` |
+| macOS CI | `macos-latest` | `cargo xtask check` on a fresh checkout, without the timing tests |
+| Windows CI | `windows-latest` | `cargo xtask check` on a fresh checkout, without the timing tests |
 
-- On each runner, the timing tests run in a second job, in a release build, at the same time as the other guardrails.
-- Together the two jobs run every guardrail, including builds of the admin-client crates for the Android and iOS/iPadOS targets. Tests on mobile emulators and simulators join from feature 41.
+- On Linux, the timing tests run in a second job, in a release build, at the same time as the other guardrails. On macOS and Windows they are run on demand, outside CI.
+- Together the jobs run every guardrail, including builds of the admin-client crates for the Android and iOS/iPadOS targets. Tests on mobile emulators and simulators join from feature 41.
 - The secrets adapter's tests use each runner's real credential store: the Keychain on macOS, Credential Manager on Windows, and on Linux a GNOME Keyring Secret Service, unlocked inside a private D-Bus session (`dbus-run-session`) that the check runs in.
 - CI holds no deployment credentials and uses no stored secrets; only the scheduled jobs may write, and only issues.
 - Nothing is deployed from CI: the server and admin client are built by their operators from a verified commit.

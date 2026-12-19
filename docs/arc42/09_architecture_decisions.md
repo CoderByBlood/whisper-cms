@@ -718,7 +718,7 @@ CI runs on GitHub Actions, and every merge gate is a required status check on `m
 **Consequences:**  
 - The CI feature (02) is achievable without mobile test infrastructure.  
 - Until feature 41, a mobile-only defect in shared crates can be caught only by building, not by tests (R-24).  
-- It is implemented as seven required checks (`check` and `timing` on each desktop platform, and merged `coverage`) that only call `cargo xtask`; the timing tests have jobs of their own because their bounds hold in a release build, while `check` builds for coverage; the mobile builds are the `mobile` guardrail of the local check, which compiles libraries without linking and so runs on every runner.  
+- It is implemented as five required checks (`check` on each desktop platform, `timing` on Linux, and merged `coverage`) that only call `cargo xtask`; the timing tests have a job of their own because their bounds hold in a release build, while `check` builds for coverage, and are run on macOS and Windows on demand, because shared Windows runners take over 15 minutes for them, so a regression in speed on those platforms alone is found only by running them there; the mobile builds are the `mobile` guardrail of the local check, which compiles libraries without linking and so runs on every runner.  
 
 ## 9.41 AD-040 — Name Tools in Engineering Standards, Not the Constitution
 **Context:**  
