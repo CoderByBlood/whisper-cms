@@ -176,6 +176,20 @@ fn an_index_of_another_commit_time_zone_or_configuration_is_refused() {
     )
     .unwrap_err();
     assert_eq!(refused, ListError::OtherConfiguration);
+    let redirects = domain::redirect::Redirects::new(false, Vec::new()).unwrap();
+    let zone = zone();
+    let refused = resolve_address(
+        &store,
+        &CommitId::from_bytes(COMMIT),
+        SiteRules {
+            redirects: &redirects,
+            ..rules(&zone, &PERMALINKS)
+        },
+        "/",
+        today(),
+    )
+    .unwrap_err();
+    assert_eq!(refused, ListError::OtherConfiguration);
 }
 
 #[test]
