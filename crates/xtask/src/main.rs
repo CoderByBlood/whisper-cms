@@ -27,6 +27,9 @@ enum Command {
         /// Run only these guardrails (repeatable).
         #[arg(long, value_enum, num_args = 1..)]
         only: Vec<GuardrailName>,
+        /// Run every guardrail but these (repeatable).
+        #[arg(long, value_enum, num_args = 1.., conflicts_with = "only")]
+        except: Vec<GuardrailName>,
         /// The workspace to check; defaults to this repository.
         #[arg(long)]
         workspace: Option<PathBuf>,
@@ -98,7 +101,11 @@ const USAGE_ERROR: u8 = 2;
 
 fn main() -> ExitCode {
     match Cli::parse().command {
-        Command::Check { only, workspace } => check(only, workspace),
+        Command::Check {
+            only,
+            except,
+            workspace,
+        } => check(only, &except, workspace),
         Command::Coverage(Coverage::Export { output, workspace }) => {
             finish(coverage_export_command(
                 &workspace.unwrap_or_else(repository_root),
@@ -154,7 +161,11 @@ fn finish(result: Result<String, String>) -> ExitCode {
     }
 }
 
-fn check(only: Vec<GuardrailName>, workspace: Option<PathBuf>) -> ExitCode {
+fn check(
+    only: Vec<GuardrailName>,
+    except: &[GuardrailName],
+    workspace: Option<PathBuf>,
+) -> ExitCode {
     let root = workspace.unwrap_or_else(repository_root);
     if !root.is_dir() {
         eprintln!(
@@ -164,7 +175,10 @@ fn check(only: Vec<GuardrailName>, workspace: Option<PathBuf>) -> ExitCode {
         return ExitCode::from(USAGE_ERROR);
     }
     let selected: Vec<GuardrailName> = if only.is_empty() {
-        GuardrailName::ALL.to_vec()
+        GuardrailName::ALL
+            .into_iter()
+            .filter(|name| !except.contains(name))
+            .collect()
     } else {
         only
     };

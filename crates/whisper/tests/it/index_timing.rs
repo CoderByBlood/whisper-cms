@@ -165,6 +165,21 @@ fn rebuilt(site: &Site) -> serde_json::Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
+/// Rebuilds the index of `site` once untimed, so that the system has read every file before, then
+/// three times, giving the last report and the seconds of the three, the quickest first. One
+/// rebuild varies by a tenth or more with what else the machine does, too much to compare two
+/// sites by.
+fn timed_rebuilds(site: &Site) -> (serde_json::Value, [f64; 3]) {
+    rebuilt(site);
+    let reports = [rebuilt(site), rebuilt(site), rebuilt(site)];
+    let mut seconds = reports
+        .each_ref()
+        .map(|report| report["seconds"].as_f64().unwrap());
+    seconds.sort_by(f64::total_cmp);
+    let [_, _, last] = reports;
+    (last, seconds)
+}
+
 fn term(taxonomy: &str, path: &str) -> TermId {
     TermId::new(
         TaxonomySlug::new(taxonomy).unwrap(),
@@ -175,16 +190,14 @@ fn term(taxonomy: &str, path: &str) -> TermId {
 /// Classifying the posts adds at most a fifth to the rebuild, and the first page of an archive or
 /// of a filter is as quick as a lookup.
 fn taxonomies_are_quick(site: &Site, bound: Duration) {
-    // Without taxonomies, rebuilt again so both rebuilds replace an index.
-    let without = rebuilt(site)["seconds"].as_f64().unwrap();
+    let (_, without) = timed_rebuilds(site);
     commit(site, true);
     assert_status(&site.pull(&[]), 0);
-    let report = rebuilt(site);
+    let (report, with) = timed_rebuilds(site);
     assert_eq!(report["terms"].as_u64(), Some(500));
-    let with = report["seconds"].as_f64().unwrap();
     assert!(
-        with <= without * LONGER,
-        "rebuilding with taxonomies took {with} s, against {without} s without"
+        with[0] <= without[0] * LONGER,
+        "rebuilding with taxonomies took {with:?} s, against {without:?} s without"
     );
     let index = RedbIndex::new(site.work.join("site").join("index"))
         .open()
@@ -483,17 +496,14 @@ fn ten_thousand_items_of_custom_types_are_rebuilt_and_queried_within_the_bounds(
     let site = Site::new(ONE);
     commit_typed(&site, false);
     assert_status(&site.pull(&[]), 0);
-    // Without fields, rebuilt twice so both timed rebuilds replace an index.
-    rebuilt(&site);
-    let without = rebuilt(&site)["seconds"].as_f64().unwrap();
+    let (_, without) = timed_rebuilds(&site);
     commit_typed(&site, true);
     assert_status(&site.pull(&[]), 0);
-    let report = rebuilt(&site);
+    let (report, with) = timed_rebuilds(&site);
     assert_eq!(report["posts"].as_u64(), Some(2_500));
-    let with = report["seconds"].as_f64().unwrap();
     assert!(
-        with <= without * LONGER_WITH_FIELDS,
-        "rebuilding with custom fields took {with} s, against {without} s without"
+        with[0] <= without[0] * LONGER_WITH_FIELDS,
+        "rebuilding with custom fields took {with:?} s, against {without:?} s without"
     );
     custom_types_are_quick(&site, Duration::from_millis(10) * SLACK);
 }

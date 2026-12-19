@@ -11,6 +11,8 @@ use domain::address::{Address, AddressKey, Target};
 use domain::configuration::TimeZoneName;
 use domain::content::{ContentId, ContentKind, ContentPath, Slug, TaxonomySlug, TermId};
 use domain::policy::IdentityName;
+use proptest::prelude::{ProptestConfig, Strategy};
+use proptest::test_runner::TestCaseError;
 use testkit::conformance::index_store;
 use testkit::content::{
     SAMPLE_INDEXED_ITEMS, SAMPLE_INDEXED_TERMS, SAMPLE_ZONE, generated_indexed_items,
@@ -39,15 +41,50 @@ fn the_fake_index_store_conforms() {
     index_store::check(FakeIndexStore::default, &items, &terms, &zone()).unwrap();
 }
 
+/// Up to 23 generated posts, as `generated_indexed_items` reads them.
+fn posts() -> impl Strategy<Value = Vec<(u8, i16, bool, u8)>> {
+    proptest::collection::vec(
+        (
+            0_u8..4,
+            -48_i16..48,
+            proptest::bool::ANY,
+            proptest::num::u8::ANY,
+        ),
+        0..24,
+    )
+}
+
+fn conforms(posts: &[(u8, i16, bool, u8)]) -> Result<(), TestCaseError> {
+    let items = [generated_indexed_items(posts), sample_custom_items()].concat();
+    proptest::prop_assert_eq!(items.len(), posts.len() + PAGES + SAMPLE_INDEXED_ITEMS);
+    let terms = indexed_terms(&items);
+    let checked = index_store::check(FakeIndexStore::default, &items, &terms, &zone());
+    proptest::prop_assert_eq!(checked, Ok(()));
+    Ok(())
+}
+
+// The 256 cases are in 4 parts, which run at the same time, to keep each test quick.
 proptest::proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
     #[test]
-    fn the_fake_conforms_for_generated_posts(
-        posts in proptest::collection::vec((0_u8..4, -48_i16..48, proptest::bool::ANY, proptest::num::u8::ANY), 0..24),
-    ) {
-        let items = [generated_indexed_items(&posts), sample_custom_items()].concat();
-        proptest::prop_assert_eq!(items.len(), posts.len() + PAGES + SAMPLE_INDEXED_ITEMS);
-        let terms = indexed_terms(&items);
-        proptest::prop_assert_eq!(index_store::check(FakeIndexStore::default, &items, &terms, &zone()), Ok(()));
+    fn the_fake_conforms_for_generated_posts_1(posts in posts()) {
+        conforms(&posts)?;
+    }
+
+    #[test]
+    fn the_fake_conforms_for_generated_posts_2(posts in posts()) {
+        conforms(&posts)?;
+    }
+
+    #[test]
+    fn the_fake_conforms_for_generated_posts_3(posts in posts()) {
+        conforms(&posts)?;
+    }
+
+    #[test]
+    fn the_fake_conforms_for_generated_posts_4(posts in posts()) {
+        conforms(&posts)?;
     }
 }
 

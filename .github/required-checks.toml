@@ -6,4 +6,12 @@
 repository = "CoderByBlood/whisper-cms"
 ruleset = "protect main"
 integration-id = 15368 # GitHub Actions
-checks = ["check (linux)", "check (macos)", "check (windows)", "coverage"]
+checks = [
+    "check (linux)",
+    "check (macos)",
+    "check (windows)",
+    "timing (linux)",
+    "timing (macos)",
+    "timing (windows)",
+    "coverage",
+]

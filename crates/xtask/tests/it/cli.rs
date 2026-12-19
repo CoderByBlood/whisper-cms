@@ -27,7 +27,9 @@ fn help_and_version_exit_zero() -> Result<(), String> {
     }
     let help = text(&xtask(&["check", "--help"])?.stdout);
     assert!(
-        help.contains("--only") && help.contains("--workspace"),
+        ["--only", "--except", "--workspace"]
+            .iter()
+            .all(|option| help.contains(option)),
         "{help}"
     );
     Ok(())
@@ -39,6 +41,8 @@ fn usage_errors_exit_two() -> Result<(), String> {
         &["--no-such-option"][..],
         &["no-such-command"][..],
         &["check", "--only", "no-such-guardrail"][..],
+        &["check", "--except", "no-such-guardrail"][..],
+        &["check", "--only", "fmt", "--except", "timing"][..],
         &[][..],
     ] {
         let output = xtask(args)?;
@@ -117,6 +121,7 @@ fn without_only_every_guardrail_runs_and_reports() -> Result<(), String> {
             "tests",
             "doctests",
             "coverage",
+            "timing",
             "mobile",
             "dependency-graph",
             "allowlist",
@@ -128,6 +133,31 @@ fn without_only_every_guardrail_runs_and_reports() -> Result<(), String> {
         ],
         "{stdout}"
     );
+    Ok(())
+}
+
+#[test]
+fn except_runs_every_other_guardrail() -> Result<(), String> {
+    let dir = scratch("except")?;
+    let workspace = dir.to_str().ok_or("temporary path is not UTF-8")?;
+    let output = xtask(&[
+        "check",
+        "--workspace",
+        workspace,
+        "--except",
+        "timing",
+        "--except",
+        "fmt",
+    ])?;
+    let stdout = text(&output.stdout);
+    let ran = |name: &str| {
+        stdout
+            .lines()
+            .any(|line| line.split_whitespace().nth(1) == Some(name))
+    };
+    assert_eq!(output.status.code(), Some(1), "{stdout}");
+    assert!(ran("tests") && ran("miri"), "{stdout}");
+    assert!(!ran("timing") && !ran("fmt"), "{stdout}");
     Ok(())
 }
 

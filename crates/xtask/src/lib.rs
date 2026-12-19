@@ -101,6 +101,7 @@ fn run<R: ToolRunner>(
         GuardrailName::Tests => tools::tests(root, runner),
         GuardrailName::Doctests => tools::doctests(root, runner),
         GuardrailName::Coverage => tools::coverage(root, runner, tests_ran),
+        GuardrailName::Timing => tools::timing(root, runner),
         GuardrailName::Mobile => mobile::guardrail(root, runner),
         GuardrailName::DependencyGraph => dependency_graph::guardrail(root, runner, banned_list),
         GuardrailName::Allowlist => allowlist::guardrail(root),

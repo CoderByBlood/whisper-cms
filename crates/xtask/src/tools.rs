@@ -18,6 +18,11 @@ const LLVM_COV: CargoTool = CargoTool {
     install: "cargo install --locked cargo-llvm-cov",
     minimum: Version(0, 9, 0),
 };
+const NEXTEST: CargoTool = CargoTool {
+    subcommand: "nextest",
+    install: "cargo install --locked cargo-nextest",
+    minimum: Version(0, 9, 100),
+};
 const DENY: CargoTool = CargoTool {
     subcommand: "deny",
     install: "cargo install --locked cargo-deny",
@@ -47,13 +52,32 @@ const FAIL_UNDER: [&str; 6] = [
     "--fail-under-functions",
     "100",
 ];
-const TEST_ARGS: [&str; 5] = [
+/// The default profile of `.config/nextest.toml` leaves out the timing tests.
+const TEST_ARGS: [&str; 8] = [
     "llvm-cov",
+    "nextest",
     "--workspace",
     "--all-targets",
     "--locked",
+    "--color",
+    "never",
     "--no-report",
 ];
+/// The `timing` profile of `.config/nextest.toml` selects the timing tests.
+const TIMING_ARGS: [&str; 10] = [
+    "nextest",
+    "run",
+    "--profile",
+    "timing",
+    "--release",
+    "--workspace",
+    "--tests",
+    "--locked",
+    "--color",
+    "never",
+];
+/// How many of the slowest tests a passing run reports.
+const SLOWEST: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Version(u64, u64, u64);
@@ -141,9 +165,83 @@ pub(crate) fn clippy<R: ToolRunner>(root: &Path, runner: &R) -> Outcome {
     )
 }
 
-/// `tests`: every test, instrumented for the `coverage` guardrail.
+/// `tests`: every test but the timing tests, instrumented for the `coverage` guardrail.
 pub(crate) fn tests<R: ToolRunner>(root: &Path, runner: &R) -> Outcome {
-    run_with(root, runner, GuardrailName::Tests, &LLVM_COV, &TEST_ARGS)
+    let tools = [&LLVM_COV, &NEXTEST];
+    run_tests(root, runner, GuardrailName::Tests, &tools, &TEST_ARGS)
+}
+
+/// `timing`: the timing tests, one at a time in a release build, where their bounds are the
+/// specifications' own.
+pub(crate) fn timing<R: ToolRunner>(root: &Path, runner: &R) -> Outcome {
+    run_tests(
+        root,
+        runner,
+        GuardrailName::Timing,
+        &[&NEXTEST],
+        &TIMING_ARGS,
+    )
+}
+
+/// How `cargo nextest` starts the line of a test that passed.
+const PASSED_TEST: &str = "PASS [";
+
+/// Runs tests through `cargo nextest`: a pass reports the slowest of them, and a failure leaves
+/// out the tests that passed.
+fn run_tests<R: ToolRunner>(
+    root: &Path,
+    runner: &R,
+    name: GuardrailName,
+    tools: &[&CargoTool],
+    args: &[&str],
+) -> Outcome {
+    require_all(root, runner, name, tools)
+        .map_or_else(|| attempt(root, runner, name, args), Err)
+        .map_or_else(
+            |finding| {
+                let failures: Vec<&str> = finding
+                    .message
+                    .lines()
+                    .filter(|line| !line.trim_start().starts_with(PASSED_TEST))
+                    .collect();
+                Outcome::failed(Finding::new(
+                    finding.rule.clone(),
+                    finding.location.clone(),
+                    failures.join("\n"),
+                ))
+            },
+            |output| slowest_tests(&output.combined()),
+        )
+}
+
+/// A pass naming the slowest tests in `cargo nextest` output, whose lines read
+/// `PASS [   1.234s] (1/2) package::binary test`, the count being absent in some versions.
+fn slowest_tests(output: &str) -> Outcome {
+    let mut times: Vec<(f64, &str)> = output
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix(PASSED_TEST))
+        .filter_map(|line| line.split_once("s] "))
+        .filter_map(|(seconds, test)| seconds.trim().parse().ok().map(|s| (s, test)))
+        .map(|(seconds, test)| {
+            (
+                seconds,
+                test.split_once(") ").map_or(test, |(_, name)| name),
+            )
+        })
+        .collect();
+    if times.is_empty() {
+        return Outcome::Passed;
+    }
+    times.sort_by(|(a, _), (b, _)| b.total_cmp(a));
+    let slowest = times
+        .iter()
+        .take(SLOWEST)
+        .map(|(seconds, test)| format!("{seconds:>8.1}s  {}", test.trim()));
+    Outcome::PassedWith(
+        std::iter::once("slowest tests:".to_owned())
+            .chain(slowest)
+            .collect(),
+    )
 }
 
 /// `doctests`: every documentation example.
@@ -171,7 +269,11 @@ pub(crate) fn coverage<R: ToolRunner>(root: &Path, runner: &R, tests_ran: bool) 
         .chain(FAIL_UNDER)
         .collect();
     let args = if tests_ran { report } else { full };
-    run_with(root, runner, GuardrailName::Coverage, &LLVM_COV, &args)
+    let tools = [&LLVM_COV, &NEXTEST];
+    require_all(root, runner, GuardrailName::Coverage, &tools).map_or_else(
+        || run_tool(root, runner, GuardrailName::Coverage, &args),
+        Outcome::failed,
+    )
 }
 
 /// `deny`: advisories, licences, bans, and duplicates.
@@ -244,6 +346,18 @@ fn run_with<R: ToolRunner>(
     }
 }
 
+/// The first finding of [`require`] among `tools`.
+fn require_all<R: ToolRunner>(
+    root: &Path,
+    runner: &R,
+    name: GuardrailName,
+    tools: &[&CargoTool],
+) -> Option<Finding> {
+    tools
+        .iter()
+        .find_map(|tool| require(root, runner, name, tool))
+}
+
 /// A finding if `tool` is missing, too old, or reports a version that cannot be read.
 fn require<R: ToolRunner>(
     root: &Path,
@@ -270,7 +384,7 @@ fn require<R: ToolRunner>(
     if tool.minimum == Version(0, 0, 0) {
         return None;
     }
-    match last_token(&output.stdout).and_then(Version::parse) {
+    match first_version(&output.stdout) {
         Some(version) if version >= tool.minimum => None,
         Some(version) => Some(Finding::new(
             rule,
@@ -290,12 +404,22 @@ fn require<R: ToolRunner>(
 
 /// Runs `cargo <args>`: passed on status 0, otherwise failed with the tool's output.
 fn run_tool<R: ToolRunner>(root: &Path, runner: &R, name: GuardrailName, args: &[&str]) -> Outcome {
+    attempt(root, runner, name, args).map_or_else(Outcome::failed, |_| Outcome::Passed)
+}
+
+/// Runs `cargo <args>`: its output on status 0, otherwise a finding with it.
+fn attempt<R: ToolRunner>(
+    root: &Path,
+    runner: &R,
+    name: GuardrailName,
+    args: &[&str],
+) -> Result<ToolOutput, Finding> {
     let command = format!("cargo {}", args.join(" "));
     let rule = name.as_str();
     match runner.run("cargo", args, root) {
-        Err(error) => Outcome::failed(Finding::new(rule, command, error.to_string())),
-        Ok(output) if output.success() => Outcome::Passed,
-        Ok(output) => Outcome::failed(Finding::new(rule, command, failure_message(&output))),
+        Err(error) => Err(Finding::new(rule, command, error.to_string())),
+        Ok(output) if output.success() => Ok(output),
+        Ok(output) => Err(Finding::new(rule, command, failure_message(&output))),
     }
 }
 
@@ -316,10 +440,11 @@ fn first_line_token(text: &str, index: usize) -> Option<&str> {
         .nth(index)
 }
 
-fn last_token(text: &str) -> Option<&str> {
+/// The first word of the first line that is a version.
+fn first_version(text: &str) -> Option<Version> {
     text.lines()
         .next()
         .unwrap_or_default()
         .split_whitespace()
-        .last()
+        .find_map(Version::parse)
 }

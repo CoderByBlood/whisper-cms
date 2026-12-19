@@ -1,6 +1,6 @@
 //! Opening a store of 1,000 secrets and reading one meet SC-003: under 100 ms to open and under
 //! 1 ms to read from the open set. The bounds are SC-003's in builds without debug assertions and
-//! ten times them otherwise; feature 10's benchmarks take over measuring.
+//! ten times them otherwise.
 
 use crate::support;
 

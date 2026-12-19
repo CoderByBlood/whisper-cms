@@ -216,7 +216,8 @@ This follows from hosting agents and is not yet decided:
 | macOS CI | `macos-latest` | `cargo xtask check` on a fresh checkout |
 | Windows CI | `windows-latest` | `cargo xtask check` on a fresh checkout |
 
-- Each check runs every guardrail, including builds of the admin-client crates for the Android and iOS/iPadOS targets. Tests on mobile emulators and simulators join from feature 41.
+- On each runner, the timing tests run in a second job, in a release build, at the same time as the other guardrails.
+- Together the two jobs run every guardrail, including builds of the admin-client crates for the Android and iOS/iPadOS targets. Tests on mobile emulators and simulators join from feature 41.
 - The secrets adapter's tests use each runner's real credential store: the Keychain on macOS, Credential Manager on Windows, and on Linux a GNOME Keyring Secret Service, unlocked inside a private D-Bus session (`dbus-run-session`) that the check runs in.
 - CI holds no deployment credentials and uses no stored secrets; only the scheduled jobs may write, and only issues.
 - Nothing is deployed from CI: the server and admin client are built by their operators from a verified commit.
