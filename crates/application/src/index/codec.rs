@@ -307,6 +307,7 @@ fn agrees(item: &ContentItem, visible_from: VisibleFrom) -> Result<(), IndexErro
 ///     redirects: domain::redirect::Redirects::default()
 ///         .digest(&domain::configuration::BaseAddress::parse("https://example.com/").unwrap()),
 ///     former_page_bases: Vec::new(),
+///     digest: domain::configuration::Fingerprint::of(b"items"),
 /// };
 /// assert_eq!(decode_build(&encode_build(&build)), Ok(build));
 /// ```
@@ -371,6 +372,7 @@ pub fn encode_build(build: &IndexBuild) -> Vec<u8> {
     for base in &build.former_page_bases {
         record.text(base.as_str());
     }
+    record.0.extend_from_slice(build.digest.as_bytes());
     record.0
 }
 
@@ -464,6 +466,7 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
     permalinks.check(&types, &taxonomies).map_err(invalid)?;
     let redirects = Fingerprint::from_bytes(reader.array()?);
     let former_page_bases = reader.former_page_bases(&permalinks.page_base)?;
+    let digest = Fingerprint::from_bytes(reader.array()?);
     reader.end()?;
     Ok(IndexBuild {
         schema_version,
@@ -477,6 +480,7 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
         permalinks,
         redirects,
         former_page_bases,
+        digest,
     })
 }
 

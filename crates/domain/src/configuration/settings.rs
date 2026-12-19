@@ -1,8 +1,12 @@
 //! Local instance settings and their values (data-model.md "Local instance settings").
 
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 
-use super::{INDEX_DIRECTORY, InvalidValue, REPOSITORY_DIRECTORY, SITE_CONFIGURATION_FILE};
+use super::{
+    CACHE_DIRECTORY, EnvironmentName, INDEX_DIRECTORY, InvalidValue, REPOSITORY_DIRECTORY,
+    SITE_CONFIGURATION_FILE,
+};
 use crate::repository::CommitId;
 
 /// The local directory that holds an instance's working copy of the site repository and, in later
@@ -44,6 +48,13 @@ impl SiteDirectory {
     #[must_use]
     pub fn index(&self) -> PathBuf {
         self.0.join(INDEX_DIRECTORY)
+    }
+
+    /// The folder of the media files a server has delivered: `<site directory>/cache/media`. It
+    /// holds copies only, and a server empties it when it starts.
+    #[must_use]
+    pub fn media_cache(&self) -> PathBuf {
+        self.0.join(CACHE_DIRECTORY).join("media")
     }
 
     /// The site configuration file: `<site directory>/repository/site.toml`.
@@ -210,9 +221,45 @@ impl KeySourceSettings {
     }
 }
 
+/// What `whisper serve` serves and where (the `[server]` settings; specs/018-server-runtime
+/// data-model.md).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ServerSettings {
+    /// The address and port it listens on; with port 0 the system chooses a free one.
+    pub listen: SocketAddr,
+    /// The environment it serves; `None` for the only one a site has.
+    pub environment: Option<EnvironmentName>,
+}
+
+impl Default for ServerSettings {
+    /// `127.0.0.1:8080`, which only this machine can reach, and the site's only environment.
+    fn default() -> Self {
+        Self {
+            listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 8080)),
+            environment: None,
+        }
+    }
+}
+
+impl ServerSettings {
+    /// Reads an address to listen on: an IP address and a port, such as `0.0.0.0:80` or
+    /// `[::1]:8080`.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::Malformed`] for anything else, such as a host name, which could stand for
+    /// another address tomorrow.
+    pub fn listen(value: &str) -> Result<SocketAddr, InvalidValue> {
+        value.parse().map_err(|_| InvalidValue::Malformed {
+            reason: "must be an IP address and a port, such as `127.0.0.1:8080`, `0.0.0.0:80`, or \
+                     `[::1]:8080`",
+        })
+    }
+}
+
 /// One instance's machine-specific settings: its site directory, optionally where its site
-/// repository comes from and the commit trust in it starts at, and where its secrets' protection key comes from. Never committed to the
-/// site repository.
+/// repository comes from and the commit trust in it starts at, where its secrets' protection key
+/// comes from, and what its server serves and where. Never committed to the site repository.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct InstanceSettings {
     site_directory: SiteDirectory,
@@ -220,19 +267,21 @@ pub struct InstanceSettings {
     repository_certificate: Option<PathBuf>,
     trusted_commit: Option<CommitId>,
     secrets: KeySourceSettings,
+    server: ServerSettings,
 }
 
 impl InstanceSettings {
     /// Settings for the site in `site_directory`, whose repository comes from `repository` or,
     /// when `None`, is the working copy itself. Its protection key is in the platform's store.
     #[must_use]
-    pub const fn new(site_directory: SiteDirectory, repository: Option<RepositorySource>) -> Self {
+    pub fn new(site_directory: SiteDirectory, repository: Option<RepositorySource>) -> Self {
         Self {
             site_directory,
             repository,
             repository_certificate: None,
             trusted_commit: None,
             secrets: KeySourceSettings::Platform,
+            server: ServerSettings::default(),
         }
     }
 
@@ -240,6 +289,18 @@ impl InstanceSettings {
     #[must_use]
     pub fn with_secrets(self, secrets: KeySourceSettings) -> Self {
         Self { secrets, ..self }
+    }
+
+    /// These settings with a server that serves as `server` says.
+    #[must_use]
+    pub fn with_server(self, server: ServerSettings) -> Self {
+        Self { server, ..self }
+    }
+
+    /// What its server serves, and where.
+    #[must_use]
+    pub const fn server(&self) -> &ServerSettings {
+        &self.server
     }
 
     /// These settings with HTTPS remotes also trusting the certificate authority in the PEM file

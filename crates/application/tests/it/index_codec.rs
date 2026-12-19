@@ -211,6 +211,7 @@ fn build() -> IndexBuild {
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         former_page_bases: Vec::new(),
+        digest: domain::configuration::Fingerprint::of(b"index"),
     }
 }
 
@@ -1384,9 +1385,9 @@ fn a_build_record_keeps_its_permalinks_and_bases() {
         assert!(damaged(&with_text(&record, old, new)), "{old} → {new}");
     }
     // The number of items a page lists, before the redirects' digest and the empty list of
-    // former page bases, out of range.
+    // former page bases and the digest, out of range.
     let mut none = record.clone();
-    let at = none.len() - 4 - 32 - 1;
+    let at = none.len() - 32 - 4 - 32 - 1;
     *none.get_mut(at).unwrap() = 0;
     assert!(damaged(&none));
 }
@@ -1465,6 +1466,7 @@ fn a_build_record_keeps_its_redirects_and_former_page_bases() {
     let build = IndexBuild {
         redirects: declared.digest(testkit::content::sample_base()),
         former_page_bases: vec![segment("seite"), segment("blatt")],
+        digest: domain::configuration::Fingerprint::of(b"another"),
         ..addressed_build()
     };
     let record = encode_build(&build);

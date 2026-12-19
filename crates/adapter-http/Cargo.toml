@@ -1,0 +1,26 @@
+[package]
+name = "adapter-http"
+description = "WhisperCMS HTTP adapter: the web server in front of the request path"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+application = { path = "../application" }
+domain = { path = "../domain" }
+hyper.workspace = true
+hyper-util.workspace = true
+jiff.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+testkit = { path = "../testkit" }
+
+[lints]
+workspace = true

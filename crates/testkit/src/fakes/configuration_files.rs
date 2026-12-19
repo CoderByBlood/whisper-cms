@@ -459,6 +459,12 @@ pub fn settings_document(settings: &InstanceSettings) -> Node {
             .trusted_commit()
             .map(|commit| ("trusted_commit", Value::String(commit.to_string()))),
     );
+    let server = settings.server();
+    let listen = text(&server.listen.to_string());
+    let environment = server.environment.as_ref();
+    let environment = environment.map(|name| ("environment", text(name.as_str())));
+    let server = [("listen", listen)].into_iter().chain(environment);
+    fields.push(("server", table(server.collect())));
     node(table(fields))
 }
 

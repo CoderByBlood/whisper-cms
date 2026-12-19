@@ -1,0 +1,22 @@
+# What answers visitors' requests, and what it must never reach: a model (Principle VI, FR-025 of
+# feature 18). The `dependency-graph` and `source-rules` guardrails read this file.
+
+# The crates that a request runs through. None may reach a crate of the category `model-client` in
+# banned-core-crates.toml, or one of `gateway_crates`, through normal or build dependencies.
+crates = [
+    "domain",
+    "application",
+    "adapter-http",
+    "adapter-cache",
+    "adapter-index",
+    "adapter-git",
+    "adapter-markup",
+]
+
+# Where a request's code starts. A root is a module or a whole crate, with everything below it.
+# Nothing a root uses, directly or through other modules, may name one of `gateway_modules`.
+roots = ["application::serving", "adapter_http", "adapter_cache"]
+
+# The reserved places of the model gateway. They need not exist before feature 68.
+gateway_modules = ["application::models"]
+gateway_crates = ["adapter-models"]

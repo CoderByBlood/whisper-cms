@@ -6,6 +6,8 @@
 mod history;
 #[path = "support/nth.rs"]
 mod nth;
+#[path = "support/served.rs"]
+mod served;
 #[path = "support/signed.rs"]
 mod signed;
 mod support;
@@ -52,6 +54,10 @@ mod resolve_reference;
 mod secrets;
 mod secrets_properties;
 mod secrets_settings;
+mod server_settings;
+mod serving_answer;
+mod serving_rendered;
+mod serving_start;
 mod taxonomy_config;
 mod taxonomy_list;
 mod telemetry;

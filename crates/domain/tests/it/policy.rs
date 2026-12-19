@@ -988,3 +988,35 @@ fn keys_and_signer_rules_change_the_fingerprint_but_their_order_does_not() -> Te
     );
     Ok(())
 }
+
+#[test]
+fn the_fingerprint_of_a_state_changes_with_each_of_its_parts() -> TestResult {
+    use domain::configuration::{EnvironmentName, Fingerprint, StateFingerprint};
+    use domain::repository::CommitId;
+
+    let environment = EnvironmentName::new("production")?;
+    let other_environment = EnvironmentName::new("staging")?;
+    let commit = CommitId::parse(&"a".repeat(40))?;
+    let other_commit = CommitId::parse(&"b".repeat(40))?;
+    let (one, other) = (Fingerprint::of(b"1"), Fingerprint::of(b"2"));
+    let set = valid_set()?;
+    let no_policy = set.fingerprint(&[]);
+    let policy = set.fingerprint(&["permit(principal, action, resource);".into()]);
+    let states = [
+        StateFingerprint::of(&environment, &commit, &one, &no_policy, &one),
+        StateFingerprint::of(&other_environment, &commit, &one, &no_policy, &one),
+        StateFingerprint::of(&environment, &other_commit, &one, &no_policy, &one),
+        StateFingerprint::of(&environment, &commit, &other, &no_policy, &one),
+        StateFingerprint::of(&environment, &commit, &one, &policy, &one),
+        StateFingerprint::of(&environment, &commit, &one, &no_policy, &other),
+    ];
+    let different: std::collections::HashSet<_> = states.iter().collect();
+    assert_eq!(different.len(), states.len());
+    assert_eq!(
+        states[0],
+        StateFingerprint::of(&environment, &commit, &one, &no_policy, &one)
+    );
+    let shown = states[0].to_string();
+    assert!(shown.starts_with("sha256:") && shown.len() == 71, "{shown}");
+    Ok(())
+}

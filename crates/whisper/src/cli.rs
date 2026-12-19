@@ -1,9 +1,11 @@
 //! The command line (contracts/whisper-cli.md).
 
+use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use adapter_telemetry::{LogFilter, LogFormat};
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use domain::configuration::EnvironmentName;
 
 /// The command line: global diagnostic options and one command.
 #[derive(Parser)]
@@ -82,6 +84,10 @@ pub enum Command {
     /// Works with the site's redirects.
     #[command(subcommand)]
     Redirect(RedirectCommand),
+    /// Serves the site to its visitors over HTTP. First brings the repository up to date and
+    /// verifies it, checks the site, and indexes its content; then listens until it is stopped with
+    /// Ctrl+C or by the system.
+    Serve(ServeArgs),
     /// Exercises diagnostics, metrics, and error reporting; for testing.
     #[command(hide = true)]
     SelfTest(SelfTestArgs),
@@ -108,6 +114,7 @@ impl Command {
             Self::Type(TypeCommand::List(_)) => "type-list",
             Self::Address(AddressCommand::Resolve(_)) => "address-resolve",
             Self::Redirect(RedirectCommand::List(_)) => "redirect-list",
+            Self::Serve(_) => "serve",
             Self::SelfTest(_) => "self-test",
         }
     }
@@ -383,6 +390,33 @@ pub struct InstanceArgs {
     /// or a remote address [env: `WHISPER_REPOSITORY`].
     #[arg(long, value_name = "SOURCE")]
     pub repository: Option<String>,
+}
+
+/// An environment's name given as an option.
+fn environment(text: &str) -> Result<EnvironmentName, String> {
+    EnvironmentName::new(text).map_err(|error| error.to_string())
+}
+
+/// Options of `serve` (specs/018-server-runtime/contracts/whisper-cli.md).
+#[derive(Args)]
+pub struct ServeArgs {
+    /// Which site to serve.
+    #[command(flatten)]
+    pub instance: InstanceArgs,
+
+    /// The IP address and port to listen on, such as `0.0.0.0:80` or `[::1]:8080`; port 0 lets the
+    /// system choose one [env: `WHISPER_LISTEN`] [default: 127.0.0.1:8080].
+    #[arg(long, value_name = "ADDRESS")]
+    pub listen: Option<SocketAddr>,
+
+    /// The environment to serve, as `site.toml` names it [env: `WHISPER_ENVIRONMENT`] [default: the
+    /// only one, when there is one].
+    #[arg(long, value_name = "ENV", value_parser = environment)]
+    pub environment: Option<EnvironmentName>,
+
+    /// How to write the report.
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    pub format: ReportFormat,
 }
 
 /// Options of `rebuild-index`.

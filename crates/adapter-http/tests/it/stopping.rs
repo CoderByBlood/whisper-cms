@@ -1,0 +1,91 @@
+//! Contract tests of stopping (specs/018-server-runtime FR-023, research R11).
+
+use std::time::{Duration, Instant};
+
+use adapter_http::Limits;
+use application::serving::Answer;
+use domain::media::MediaType;
+use testkit::fakes::{FakeAnswers, Gate};
+use testkit::http::Connection;
+
+use crate::support::{Running, limits};
+
+/// Stops `site` and waits until it no longer accepts connections.
+fn stop(site: &Running) {
+    site.stopper.stop();
+    while Connection::open(site.address).is_ok() {}
+}
+
+#[test]
+fn requests_in_progress_finish_and_new_connections_are_refused() {
+    let gate = Gate::default();
+    let large = vec![7; 16 * 1024 * 1024];
+    let site = Running::new(FakeAnswers::default().waiting("/slow", &gate).with_file(
+        "/large",
+        &large,
+        MediaType::UNKNOWN,
+    ));
+    let mut slow = site.asking("/slow");
+    gate.reached(1);
+    let mut download = site.asking("/large");
+    assert_eq!(download.head().unwrap().status, 200);
+    stop(&site);
+    gate.open();
+    let reply = slow.answer().unwrap();
+    assert_eq!(reply.status, 503);
+    assert_eq!(reply.header("connection"), Some("close"));
+    assert_eq!(download.rest().unwrap().len(), large.len());
+    assert_eq!(site.stopped().closed, 0);
+}
+
+#[test]
+fn connections_that_wait_for_a_request_do_not_hold_up_a_stop() {
+    let site = Running::new(FakeAnswers::default().with("/", Answer::NoTheme));
+    let mut unused = Connection::open(site.address).unwrap();
+    let mut used = site.asking("/");
+    assert_eq!(used.answer().unwrap().status, 503);
+    let started = Instant::now();
+    site.stopper.stop();
+    assert_eq!(site.stopped().closed, 0);
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(used.rest().unwrap(), b"");
+    // It may never have been accepted, and is then reset.
+    assert!(unused.rest().map_or(true, |rest| rest.is_empty()));
+}
+
+#[test]
+fn after_the_time_to_finish_the_rest_is_closed_and_counted() {
+    let gate = Gate::default();
+    let site = Running::within(
+        Limits {
+            finishing: Duration::from_millis(300),
+            ..limits()
+        },
+        FakeAnswers::default().waiting("/slow", &gate),
+    );
+    let mut slow = [site.asking("/slow"), site.asking("/slow")];
+    gate.reached(2);
+    let started = Instant::now();
+    site.stopper.stop();
+    let stopped = site.stopped();
+    assert!(started.elapsed() >= Duration::from_millis(300));
+    assert_eq!(stopped.closed, 2);
+    for connection in &mut slow {
+        assert!(connection.answer().is_err());
+    }
+    gate.open();
+}
+
+#[test]
+fn a_second_stop_does_not_wait() {
+    let gate = Gate::default();
+    let site = Running::new(FakeAnswers::default().waiting("/slow", &gate));
+    let _slow = site.asking("/slow");
+    gate.reached(1);
+    let started = Instant::now();
+    stop(&site);
+    site.stopper.stop();
+    assert_eq!(site.stopped().closed, 1);
+    assert!(started.elapsed() < Duration::from_secs(10));
+    gate.open();
+}

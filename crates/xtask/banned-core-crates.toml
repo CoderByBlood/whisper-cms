@@ -1,6 +1,6 @@
 # Crates that must never be reachable from `domain` or `application` through normal or build
 # dependencies (Principle I, FR-006). Categories: async-runtime, io, framework, storage-engine, git,
-# wasm-runtime, telemetry-backend, policy-engine, markup. Add a crate with a pull request; the
+# wasm-runtime, telemetry-backend, policy-engine, markup, model-client. Add a crate with a pull request; the
 # dependency-graph guardrail reads this file.
 
 [[crate]]
@@ -133,3 +133,41 @@ category = "markup"
 [[crate]]
 name = "html5ever"
 category = "markup"
+
+# Models are called only by `adapter-models`, never while answering a request: no crate of
+# request-path.toml may reach these either (Principle VI, AD-067).
+[[crate]]
+name = "anthropic-sdk"
+category = "model-client"
+
+[[crate]]
+name = "async-openai"
+category = "model-client"
+
+[[crate]]
+name = "candle-core"
+category = "model-client"
+
+[[crate]]
+name = "genai"
+category = "model-client"
+
+[[crate]]
+name = "langchain-rust"
+category = "model-client"
+
+[[crate]]
+name = "llama-cpp-2"
+category = "model-client"
+
+[[crate]]
+name = "ollama-rs"
+category = "model-client"
+
+[[crate]]
+name = "ort"
+category = "model-client"
+
+[[crate]]
+name = "rig-core"
+category = "model-client"

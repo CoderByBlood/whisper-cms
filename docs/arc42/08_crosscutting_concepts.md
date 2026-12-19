@@ -63,7 +63,9 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - The cost of crossing the boundary is measured against the latency targets in section 10.
 - **Model-Free Request Path:** Model interaction is the slowest and least predictable work in the system, so it is kept out of the request/response cycle entirely.
 - **Local Reasoning:** Functions and abstractions are small, explicit, and testable in isolation.
-- **Benchmark Verification:** Benchmarks of the hot paths (building the index, resolving addresses, rendering, and policy decisions) run for every pull request, which fails when one takes over 5 % more instructions than at the commit the change started from, unless the change explains it (AD-063).
+- **Benchmark Verification:** Benchmarks of the hot paths (building the index, resolving addresses, rendering, answering, and policy decisions) run for every pull request, which fails when one takes over 5 % more instructions than at the commit the change started from, unless the change explains it (AD-063).
+- **Reuse of Rendered Content:** A server renders an item once for as long as the result is the same, and keeps at most 32 MiB of results, dropping what was not used for longest (AD-066). The index may take 8 MiB of memory.
+- **Limits for Each Visitor:** A request's head may take 16 KiB and 15 seconds, an unread answer 30 seconds, and all visitors together 1,000 connections and 64 answers at the same moment; more wait (AD-065, TD-35).
 - **Policy Evaluation:** Policy is compiled once when it is loaded, and the policies that could apply are prepared per role set and per action, so a decision evaluates only those. A decision takes a few microseconds; its time is held to SC-003 of feature 05 by a timing test, and its cost to that of earlier commits by the benchmarks.
 
 ## 8.4 Configuration and Environment
@@ -262,6 +264,7 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 - **Export:** Binaries push metrics, and optionally spans, to an OpenTelemetry collector over OTLP/HTTP. Export is bounded in memory and time, and never changes a command's result or exit status.
 - **Redaction:** Secrets and personal data are wrapped in `domain::Sensitive`, whose every text form is `[redacted]`.
 
+- **Requests:** Each request runs in the span `whisper.http.request` and is logged, counted, and timed with its method and kind of answer, never with its address, its headers, or who sent it. An internal error shows the visitor a reference, and the log has the same reference with the cause.
 - **Tracing Layers:** Correlate spans across ingress, event, extension, and persistence layers.
 - **Structured Logs:** Every operation emits structured logs for analysis.
 - **Metrics:** Built-in counters for request latency, event processing time, sandbox invocations, agent tasks, and model usage.
@@ -277,7 +280,8 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 - **Retry Policies:** deterministic retry with exponential backoff for transient Git or I/O errors.
 - **Containment:** Extension failures logged and quarantined; core continues unaffected. A sandbox fault or exhausted budget ends only that invocation.
 - **Agent Failures:** A failed or slow agent task, or an unavailable model, has no effect on content delivery.
-- **Graceful Shutdown:** Interrupt signals cause controlled teardown and sync before exit.
+- **Graceful Shutdown:** Ctrl+C and the platform's other requests to end let requests in progress finish within 30 seconds, then flush telemetry and exit with status 0 (6.2).
+- **Request Failures:** A failure, a panic included, ends only its request, with a 500 that says nothing of the cause.
 
 ## 8.12 Versioning and Evolution
 **Summary:** All change is explicit and traceable through Git.

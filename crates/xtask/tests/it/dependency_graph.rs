@@ -219,7 +219,7 @@ fn the_shipped_banned_list_bans_every_telemetry_backend() -> Result<(), String> 
             "{name}"
         );
     }
-    assert_eq!(Category::ALL.len(), 9);
+    assert_eq!(Category::ALL.len(), 10);
     Ok(())
 }
 
@@ -268,6 +268,7 @@ fn every_category_parses_and_keeps_its_name() -> Result<(), String> {
         "telemetry-backend",
         "policy-engine",
         "markup",
+        "model-client",
     ];
     let text = names.iter().fold(String::new(), |text, c| {
         text + &format!("[[crate]]\nname = \"crate-{c}\"\ncategory = \"{c}\"\n")

@@ -76,6 +76,10 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-061 | Links between items are written as files and resolved when rendered | Links follow an item's address, work in editors, and never reveal hidden items |
 | AD-062 | Sites may permit more HTML above a fixed floor | A site can embed what it needs, and none can permit script |
 | AD-063 | Performance is gated on instructions, compared with the commit a change starts from | A slower hot path fails the pull request that causes it, on any machine |
+| AD-064 | The server answers from one verified commit | Nothing changes under a visitor, and two servers can prove they serve the same; changes need a restart until feature 39 |
+| AD-065 | HTTP/1.1 on `hyper`, without a framework | Few dependencies and exact limits; a proxy adds encryption and HTTP/2 |
+| AD-066 | Rendered content is kept in memory for an interval | An item is rendered once for as long as the result is right; kept content is lost at a restart |
+| AD-067 | The build refuses a way from a request to a model | The invariant is checked before code runs, for code not written yet |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -1160,3 +1164,70 @@ The cost of a benchmark is the number of instructions it takes, counted by Valgr
 - Each run builds two commits in release.  
 - Slow growth over many changes, each within 5 %, passes; the timing tests hold the absolute bounds.  
 - What instructions do not show is accepted (TD-32).
+
+## 9.65 AD-064 — The Server Answers from One Verified Commit
+**Context:**  
+A server must serve only verified commits, always start in the same order, and never change its configuration while it runs (Principles XI and XIII). The working copy can change at any time, by a pull or by hand (specs/018-server-runtime).
+
+**Decision:**  
+`application::serving::start` prepares everything before the server listens: the repository, its commits' signers, its integrity, then the configuration, policy, and index of the environment's commit, all read from Git objects. `ServedSite` holds that commit's index, media, and settings, which do not change until the server stops. Media are read from the commit too: the first request for a file writes it to a cache named by its blob, and all are sent from there. Startup reports a fingerprint of the whole state.
+
+**Rationale:**  
+- Every answer agrees with every other, whatever is pulled or edited meanwhile.  
+- The index is reused when it is of the commit, so a start is quick, and rebuilt by itself when it is not.  
+- A fingerprint over what was indexed, and not only over the inputs, shows when two platforms index differently.  
+- Rejected: serving media from the working copy (it changes); reading them from Git for each request (a file cannot be read in pieces, so each visitor would cost its size in memory); following new commits now (feature 39).
+
+**Consequences:**  
+- A new commit is served after a restart.  
+- The index has schema version 8, which holds the digest of its content.  
+- A media file is read whole once (TD-33), and integrity checks grow with the history (TD-34).  
+- `clone_from` clones beside the destination and renames, so a start that is interrupted leaves nothing half-made.
+
+## 9.66 AD-065 — HTTP/1.1 on `hyper`, Without a Framework
+**Context:**  
+The server needs routing of its own, since every address is resolved by the index, and limits on what a visitor may take.
+
+**Decision:**  
+`adapter-http` uses `hyper` and `tokio`, HTTP/1.1 only, without encryption. Requests are answered on up to 64 blocking threads, as the index and the files are read without `async`; only the adapter knows of `async`. `/_whisper/` holds the server's own addresses. Limits hold for each connection and for all together.
+
+**Rationale:**  
+- A framework's router would have one route.  
+- `hyper` gives the limits on time and size that slow and hostile visitors call for, and leaves the rest to us.  
+- A proxy in front already terminates TLS for most sites, and speaks HTTP/2 and 3 to visitors.  
+- Rejected: `axum` (its router and extractors unused); an `async` core (`domain` and `application` stay free of a runtime, Principle XV).
+
+**Consequences:**  
+- To be reached from other machines, a site needs a proxy that encrypts; the server warns of it.  
+- Limits for each visitor's address come with the ingress controller (TD-35).
+
+## 9.67 AD-066 — Rendered Content Is Kept in Memory for an Interval
+**Context:**  
+An item's HTML is the same for every visitor until the commit changes or an item it depends on appears. Rendering it for each request would waste most of the latency budget.
+
+**Decision:**  
+Rendering also gives the *validity* of its result: the interval between the latest change of visibility, of the item or of one it links to, at or before the moment, and the earliest after it. The port `RenderedItems` keeps results with their validity; `adapter-cache` implements it in memory, at most 32 MiB, dropping what was not used for longest. Those who ask for the same item at once wait for the one that makes it.
+
+**Rationale:**  
+- A scheduled post appears in the links of others at its very moment, with no timer and no clearing.  
+- The interval is compared with the request's moment and not with a clock, so a test or a preview at another moment is right as well.  
+- Rejected: keeping results in the index (a write for each change, though the index is only read while serving); a caching library (they expire by their own clock).
+
+**Consequences:**  
+- The content of a restarted server is rendered again as it is asked for.  
+- Mutable state stays in an adapter: the core has none (Principle XV).
+
+## 9.68 AD-067 — The Build Refuses a Way from a Request to a Model
+**Context:**  
+No request may reach a model (Principle VI), which review alone cannot hold as the code grows.
+
+**Decision:**  
+`crates/xtask/request-path.toml` names the crates a request runs through and the modules that answer it. The `dependency-graph` guardrail fails when one of those crates reaches a crate that speaks to models, or `adapter-models`; `source-rules` fails when `application::serving`, or a module it uses, uses `application::models`.
+
+**Rationale:**  
+- The rule holds before the code of the model gateway exists, so it is written against the names the constitution gives.  
+- It costs nothing at run time, and its fixtures show that each breach fails.
+
+**Consequences:**  
+- A new crate or module on the request path is added to the file with the change that adds it.  
+- The gateway (feature 68) must keep to the reserved names, `adapter-models` and `application::models`.

@@ -554,6 +554,7 @@ pub fn generated_site(
         permalinks,
         redirects: crate::content::default_redirects().digest(crate::content::sample_base()),
         former_page_bases: Segment::new("seite").into_iter().collect(),
+        digest: domain::configuration::Fingerprint::of(b"index"),
     };
     // The generated items include the sample items.
     let items = [generated_indexed_items(posts), sample_custom_items()].concat();

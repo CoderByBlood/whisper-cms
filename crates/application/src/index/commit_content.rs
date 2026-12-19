@@ -13,8 +13,8 @@ use crate::repository::{SiteRepository, TreeReadError};
 /// links are links and are never followed; submodules are other entries.
 #[derive(Debug)]
 pub struct CommitContent<'a, R> {
-    repository: &'a R,
-    commit: CommitId,
+    pub(super) repository: &'a R,
+    pub(super) commit: CommitId,
 }
 
 impl<'a, R: SiteRepository> CommitContent<'a, R> {

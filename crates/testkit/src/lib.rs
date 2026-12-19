@@ -9,5 +9,6 @@ pub mod conformance;
 pub mod content;
 pub mod fakes;
 pub mod git;
+pub mod http;
 pub mod resolution;
 pub mod telemetry;

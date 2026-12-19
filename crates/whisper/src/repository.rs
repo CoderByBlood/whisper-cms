@@ -78,7 +78,7 @@ fn defined(environments: Option<&Environments>) -> Vec<EnvironmentName> {
 }
 
 /// The environment whose token is used: `--environment`, else the site's only one.
-fn token_environment(
+pub fn token_environment(
     option: Option<&EnvironmentName>,
     environments: Option<&Environments>,
 ) -> Result<EnvironmentName, GitError> {
@@ -172,7 +172,7 @@ fn instance(args: &PullArgs, metrics: &impl Metrics) -> Result<Instance, ExitSta
 
 /// The repositories adapter, also trusting the certificate authority in the settings'
 /// `repository_certificate`, if any.
-fn repositories(settings: &InstanceSettings) -> Result<GixRepositories, GitError> {
+pub fn repositories(settings: &InstanceSettings) -> Result<GixRepositories, GitError> {
     settings
         .repository_certificate()
         .map_or(Ok(GixRepositories::default()), |path| {
@@ -553,15 +553,24 @@ fn integrity_lines(report: &IntegrityReport) -> String {
             checked.commit.short()
         );
     }
-    for problem in &report.problems {
-        let _ = writeln!(text, "{problem}");
-    }
+    text.push_str(&problem_lines(report));
     let _ = match report.problems.len() {
         0 => writeln!(text, "the repository is sound"),
         1 => writeln!(text, "1 problem: the repository is not sound"),
         count => writeln!(text, "{count} problems: the repository is not sound"),
     };
     text
+}
+
+/// The problems of `report`, one per line.
+pub fn problem_lines(report: &IntegrityReport) -> String {
+    report
+        .problems
+        .iter()
+        .fold(String::new(), |mut text, problem| {
+            let _ = writeln!(text, "{problem}");
+            text
+        })
 }
 
 /// The report as the JSON document, format 1.

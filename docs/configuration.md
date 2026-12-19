@@ -73,7 +73,7 @@ kinds = ["posts"]
 | `schema` | integer | yes | — | `1`. |
 | `site.title` | string | yes | — | 1–200 characters, no control characters, no leading or trailing whitespace. |
 | `site.description` | string | no | — | 1–1,000 characters, no control characters except line feeds, no leading or trailing whitespace. |
-| `site.base_address` | string | yes | — | An absolute `http` or `https` address with a host and no user name, password, query, or fragment. A trailing `/` is added. |
+| `site.base_address` | string | yes | — | An absolute `http` or `https` address with a host and no user name, password, query, or fragment, whose path does not start with `/_whisper/`, where the server's own addresses are. A trailing `/` is added. |
 | `site.time_zone` | string | no | `"UTC"` | An IANA time zone name, such as `Europe/London`. |
 | `environments` | table of strings | yes | — | 1–16 entries. Each name is 1–32 characters: a lowercase letter, then lowercase letters, digits, or `-`. Each value is a Git branch name of 1–100 ASCII letters, digits, `-`, `_`, `.`, and `/`, not starting with `-`, `.`, or `/`, not ending with `/`, `.`, or `.lock`, without `..`, `//`, or `/.`, and not `HEAD`. No two environments may name the same branch. |
 | `site.default_category` | string | no | — | The path of a category, such as `uncategorized` or `news/general`: 1–10 slugs separated by `/`. Posts that list no category are filed under it, and `content/taxonomies/categories.toml` must define it. |
@@ -463,6 +463,13 @@ repository = "https://git.example.com/example.git"
 | `trusted_commit` | string | no | — | The full id of a commit, 40 lowercase hexadecimal digits: the first commit this instance trusts. `whisper pull` needs it (exit 78) and takes only later commits signed by someone the [policy](policy.md#signers-file) allows. Copy it from a source you trust, such as `git log` in the repository you committed it in. |
 | `secrets.key` | string | no | `"platform"` | Where the secrets store's protection key comes from: `"platform"` (the platform's credential store), `"file"` (`secrets.key_file`), or `"environment"` (the `WHISPER_SECRETS_KEY` variable). See [Secrets](secrets.md). |
 | `secrets.key_file` | string | no | — | Required when `secrets.key` is `"file"`, and refused otherwise. A path outside the site directory, relative to the settings file's directory; on Unix the file must not be readable or writable by its group or others. |
+| `server.listen` | string | no | `"127.0.0.1:8080"` | Where [`whisper serve`](usage.md#run-a-server) listens: an IP address and a port, such as `0.0.0.0:80` or `[::1]:8080`, not a host name. Port `0` lets the system choose a free one, which is then reported. |
+| `server.environment` | string | no | — | The environment `whisper serve` serves, one of those in `site.toml`. Needed when the site has more than one. |
+
+With the default `server.listen`, only this machine can reach the server. Before you open it to other
+machines: the server does not encrypt, so put a reverse proxy with a certificate in front of it and let
+only the proxy reach it; it has no limit for each visitor; and whatever is in `media/` and whatever is
+published can then be read by anyone who can reach the address.
 
 Site settings (`site`, `title`, `description`, `base_address`, `time_zone`, `environments`) are
 refused here: change them in `site.toml`, where they are versioned.
@@ -473,6 +480,8 @@ These settings can also be given for one command, and then win over the file:
 | ------- | ------ | -------- |
 | `site_directory` | `--site-dir <DIR>` | `WHISPER_SITE_DIR` |
 | `repository` | `--repository <SOURCE>` | `WHISPER_REPOSITORY` |
+| `server.listen` | `--listen <ADDRESS>` (`whisper serve`) | `WHISPER_LISTEN` (`whisper serve`) |
+| `server.environment` | `--environment <NAME>` (`whisper serve`) | `WHISPER_ENVIRONMENT` (`whisper serve`) |
 
 An option wins over its variable, which wins over the file. An empty variable counts as unset.
 A relative path given this way is relative to the current directory.

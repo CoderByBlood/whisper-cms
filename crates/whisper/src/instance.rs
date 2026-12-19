@@ -65,5 +65,6 @@ pub fn overrides(args: &InstanceArgs, base: PathBuf) -> Overrides {
         repository: args.repository.clone().or_else(|| {
             variable("WHISPER_REPOSITORY").map(|value| value.to_string_lossy().into_owned())
         }),
+        ..Overrides::default()
     }
 }

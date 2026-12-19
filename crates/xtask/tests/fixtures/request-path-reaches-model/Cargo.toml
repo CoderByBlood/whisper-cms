@@ -1,0 +1,3 @@
+[workspace]
+members = ["domain", "application", "testkit", "adapter-http", "adapter-cache", "adapter-models", "whisper", "xtask"]
+resolver = "3"

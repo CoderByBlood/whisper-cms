@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use application::configuration::{Field, SETTINGS_SCHEMA, SITE_SCHEMA};
 use application::policy::Identities;
 use domain::configuration::{
-    InstanceSettings, KeySourceSettings, RepositorySource, SiteConfiguration,
+    InstanceSettings, KeySourceSettings, RepositorySource, ServerSettings, SiteConfiguration,
 };
 use domain::content::{ContentKind, ContentTypes, FieldDeclaration, FieldValue};
 use domain::html::PermittedHtml;
@@ -345,7 +345,23 @@ pub fn render_settings(settings: &InstanceSettings) -> String {
         comment(&mut text, SETTINGS_SCHEMA, "secrets.key_file");
         text.push_str("# key_file = \"/run/secrets/whisper.key\"\n");
     }
+    server_table(&mut text, settings.server());
     text
+}
+
+/// Appends the `[server]` table with each setting and a comment saying what it is; the environment
+/// commented out when none is named.
+fn server_table(text: &mut String, server: &ServerSettings) {
+    text.push_str("\n[server]\n");
+    let listen = quote(&server.listen.to_string());
+    setting(text, SETTINGS_SCHEMA, "server.listen", &listen);
+    if let Some(environment) = &server.environment {
+        let environment = quote(environment.as_str());
+        setting(text, SETTINGS_SCHEMA, "server.environment", &environment);
+    } else {
+        comment(text, SETTINGS_SCHEMA, "server.environment");
+        text.push_str("# environment = \"production\"\n");
+    }
 }
 
 /// Appends a blank line, the comment for `name`, and `key = value`.

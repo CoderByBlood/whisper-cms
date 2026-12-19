@@ -17,6 +17,7 @@ mod resolve;
 mod terms;
 mod types;
 
+pub(crate) use list::same_site;
 pub use list::{ContentListing, ListError, ListedItem, ListedKind, list_content};
 pub use redirects::{ListedRedirect, RedirectReport, list_redirects};
 pub use render::{ContentReport, RenderError, render_content};

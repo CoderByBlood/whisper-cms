@@ -1,0 +1,469 @@
+//! Starting a server: everything that must hold before it listens, in one fixed order
+//! (specs/018-server-runtime research R4).
+
+use domain::configuration::{
+    BranchName, EnvironmentName, Environments, Fingerprint, InstanceSettings, SiteConfiguration,
+    StateFingerprint,
+};
+use domain::repository::{
+    BranchUpdate, CommitId, EnvironmentHead, IntegrityReport, PullOutcome, UpdateStatus,
+};
+use tracing::Span;
+
+use crate::configuration::{ConfigurationFiles, Invalid, load_site, load_site_at};
+use crate::content::{Formats, FrontMatter, SiteRules};
+use crate::index::{
+    CommitContent, ContentIndex, IndexBuild, IndexError, IndexStore, RebuildError, index_commit,
+};
+use crate::markup::ContentMarkup;
+use crate::policy::{LoadedPolicy, PolicyEngine, load_policy_at};
+use crate::repository::{
+    GitError, RemoteCredentials, SignatureVerifier, SiteRepositories, SiteRepository, Verification,
+    check_integrity, environment_head, open_or_clone, pull, verify_environments,
+};
+use crate::telemetry::Metrics;
+use crate::visibility::same_site;
+
+/// What starting needs.
+#[derive(Debug)]
+pub struct StartPorts<'a, R, S, F, E, P, K, I, M> {
+    /// Opens and clones the site's repository.
+    pub repositories: &'a R,
+    /// Verifies the signatures of commits.
+    pub verifier: &'a S,
+    /// Reads the configuration and the policy files.
+    pub files: &'a F,
+    /// Decides who may change which paths.
+    pub engine: &'a E,
+    /// Reads the content's front matter and bodies.
+    pub formats: Formats<'a, P, K>,
+    /// Holds the index.
+    pub store: &'a I,
+    /// Where operations are counted.
+    pub metrics: &'a M,
+}
+
+/// What a server serves, for as long as it runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServedState {
+    /// The environment.
+    pub environment: EnvironmentName,
+    /// Its verified commit, which every answer comes from.
+    pub commit: CommitId,
+    /// Identifies everything the answers come from.
+    pub fingerprint: StateFingerprint,
+}
+
+/// Whether the index there was is used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum IndexUse {
+    /// It is of the served commit.
+    Reused,
+    /// There was none, or it could not be used.
+    Built,
+}
+
+/// Something that went wrong but does not stop the server from starting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartWarning {
+    /// The configured remote cannot be used, so the site is served as it was last pulled.
+    RemoteUnavailable(GitError),
+    /// A branch was not moved, or was moved back, as a commit of it was refused.
+    Refused(Box<BranchUpdate>),
+}
+
+/// What an observer is told, as it happens.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StartStep<'a> {
+    /// The repository is there, up to date, and its commits are verified.
+    Repository {
+        /// The environment to be served.
+        environment: &'a EnvironmentName,
+        /// Its branch.
+        branch: &'a BranchName,
+        /// The commit to be served.
+        commit: &'a CommitId,
+    },
+    /// The repository has no problem.
+    Integrity,
+    /// The configuration and the policy of the commit are valid.
+    Configuration,
+    /// The content is valid and indexed.
+    Content {
+        /// What the index holds.
+        build: &'a IndexBuild,
+        /// Whether it was there already.
+        index: IndexUse,
+    },
+    /// Something went wrong that does not stop the start.
+    Warning(&'a StartWarning),
+}
+
+/// Why a server does not start. Nothing has listened.
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+pub enum StartError {
+    /// The repository cannot be used, or the environment is not one of the site's.
+    #[error(transparent)]
+    Git(#[from] GitError),
+    /// The site has several environments, and none was named.
+    #[error(
+        "the site has several environments ({}); name the one to serve with --environment, \
+         WHISPER_ENVIRONMENT, or `environment` under `[server]` in the instance settings",
+        defined.iter().map(EnvironmentName::as_str).collect::<Vec<_>>().join(", ")
+    )]
+    EnvironmentRequired {
+        /// The site's environments, in name order.
+        defined: Vec<EnvironmentName>,
+    },
+    /// The repository has problems.
+    #[error("the repository is not sound")]
+    Damaged(IntegrityReport),
+    /// The site configuration is not valid.
+    #[error("the site configuration is not valid")]
+    Configuration(Invalid),
+    /// The policy is not valid.
+    #[error("the policy is not valid")]
+    Policy(Invalid),
+    /// The index cannot be used or built; [`RebuildError::Invalid`] for content that is not valid.
+    #[error(transparent)]
+    Index(#[from] RebuildError),
+}
+
+impl StartError {
+    /// A short, stable name for the error: the JSON `reason` of `whisper serve`.
+    #[must_use]
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::Git(error) => error.kind(),
+            Self::EnvironmentRequired { .. } => "environment_required",
+            Self::Damaged(_) => "not_sound",
+            Self::Configuration(_) | Self::Policy(_) => "invalid",
+            Self::Index(error) => error.kind(),
+        }
+    }
+}
+
+/// A site ready to be served: `I` is its open index, and `C` its policy as the engine compiled it.
+#[derive(Debug)]
+pub struct Started<I, C> {
+    /// The index of the served commit.
+    pub index: I,
+    /// The configuration of the served commit.
+    pub site: SiteConfiguration,
+    /// The policy of the served commit.
+    pub policy: LoadedPolicy<C>,
+    /// What is served.
+    pub state: ServedState,
+}
+
+/// Prepares the site of `settings` to be served, in this order, telling `observer` of each step once
+/// it is done: gets the repository, cloned or brought up to date with the configured remote, and
+/// verifies every environment's commits; checks its integrity; loads the configuration and the
+/// policy of the served commit; and opens the index, building it when it is not of that commit. Once
+/// the site's environments are read, the working copy is not read again but by the integrity check.
+/// A remote that cannot be used is a warning when the repository is there. `credentials` gives those
+/// for the remote, from the site's environments once they are known. Runs in the span
+/// `whisper.server.start`, with a span for each step.
+///
+/// # Errors
+///
+/// [`StartError`], of the first step that fails.
+pub fn start<R, S, F, E, P, K, I, M, C>(
+    ports: &StartPorts<'_, R, S, F, E, P, K, I, M>,
+    settings: &InstanceSettings,
+    credentials: impl Fn(Option<&Environments>) -> C,
+    mut observer: impl FnMut(StartStep<'_>),
+) -> Result<Started<I::Index, E::Compiled>, StartError>
+where
+    R: SiteRepositories,
+    S: SignatureVerifier,
+    F: ConfigurationFiles,
+    E: PolicyEngine,
+    P: FrontMatter,
+    K: ContentMarkup,
+    I: IndexStore,
+    M: Metrics,
+    C: RemoteCredentials,
+{
+    let span = start_span();
+    let result = span.in_scope(|| {
+        let (repository, environments, served) = step_span("repository")
+            .in_scope(|| get_repository(ports, settings, credentials, &mut observer))?;
+        observer(StartStep::Repository {
+            environment: &served.environment,
+            branch: &served.branch,
+            commit: &served.commit,
+        });
+        let trusted = settings.trusted_commit();
+        step_span("integrity").in_scope(|| {
+            check_integrity(&repository, &environments, trusted, ports.metrics)
+                .map_err(StartError::from)
+                .and_then(sound)
+        })?;
+        observer(StartStep::Integrity);
+        let (site, configuration, policy) = step_span("configuration")
+            .in_scope(|| load_settled(ports, &repository, &served.commit))?;
+        observer(StartStep::Configuration);
+        let (index, index_use) = step_span("content").in_scope(|| {
+            open_index(ports, &repository, &served.commit, &site, &policy)
+                .map_err(StartError::Index)
+        })?;
+        observer(StartStep::Content {
+            build: index.build(),
+            index: index_use,
+        });
+        let fingerprint = StateFingerprint::of(
+            &served.environment,
+            &served.commit,
+            &configuration,
+            &policy.fingerprint,
+            &index.build().digest,
+        );
+        Ok(Started {
+            index,
+            site,
+            policy,
+            state: ServedState {
+                environment: served.environment,
+                commit: served.commit,
+                fingerprint,
+            },
+        })
+    });
+    record(&span, result.as_ref().err());
+    result
+}
+
+/// The span of a start.
+fn start_span() -> Span {
+    tracing::info_span!("whisper.server.start", outcome = tracing::field::Empty)
+}
+
+/// The span of one step of a start.
+fn step_span(step: &'static str) -> Span {
+    tracing::info_span!("whisper.server.start.step", step)
+}
+
+/// Records in the `span` of a start that the site is ready, or the kind of `error`.
+fn record(span: &Span, error: Option<&StartError>) {
+    span.record("outcome", error.map_or("ready", StartError::kind));
+}
+
+/// The environment to be served, its branch, and that branch's commit.
+struct Served {
+    environment: EnvironmentName,
+    branch: BranchName,
+    commit: CommitId,
+}
+
+/// The repository, cloned or brought up to date, with every environment's commits verified; the
+/// site's environments; and what is to be served.
+fn get_repository<R, S, F, E, P, K, I, M, C>(
+    ports: &StartPorts<'_, R, S, F, E, P, K, I, M>,
+    settings: &InstanceSettings,
+    credentials: impl Fn(Option<&Environments>) -> C,
+    observer: &mut impl FnMut(StartStep<'_>),
+) -> Result<(R::Repository, Environments, Served), StartError>
+where
+    R: SiteRepositories,
+    S: SignatureVerifier,
+    F: ConfigurationFiles,
+    E: PolicyEngine,
+    M: Metrics,
+    C: RemoteCredentials,
+{
+    let trusted = settings.trusted_commit().ok_or(GitError::NoTrustedCommit)?;
+    let (repository, _) = open_or_clone(
+        ports.repositories,
+        settings,
+        &credentials(None),
+        ports.metrics,
+    )?;
+    let top = settings.site_directory().repository();
+    let (site, _) =
+        load_site(ports.files, ports.metrics, &top).map_err(StartError::Configuration)?;
+    let environments = site.environments().clone();
+    let environment = chosen(settings.server().environment.as_ref(), &environments)?;
+    let verification = Verification {
+        verifier: ports.verifier,
+        files: ports.files,
+        engine: ports.engine,
+        trusted,
+        metrics: ports.metrics,
+    };
+    let source = settings.repository();
+    let pulled = source.map(|_| {
+        let credentials = credentials(Some(&environments));
+        pull(
+            &repository,
+            source,
+            &environments,
+            &credentials,
+            &verification,
+        )
+    });
+    let outcome = match usable(pulled)? {
+        Ok(outcome) => outcome,
+        Err(unusable) => {
+            if let Some(warning) = &unusable {
+                observer(StartStep::Warning(warning));
+            }
+            verify_environments(&repository, &environments, &verification)?
+        }
+    };
+    for warning in &refused(outcome) {
+        observer(StartStep::Warning(warning));
+    }
+    let head = environment_head(&repository, &environments, environment.as_str())?;
+    Ok((repository, environments, head_commit(head)?))
+}
+
+/// The environment to serve: the one `named`, or else the site's only one.
+fn chosen(
+    named: Option<&EnvironmentName>,
+    environments: &Environments,
+) -> Result<EnvironmentName, StartError> {
+    let defined: Vec<EnvironmentName> = environments.iter().map(|(name, _)| name.clone()).collect();
+    match (named, defined.as_slice()) {
+        (Some(name), _) if defined.contains(name) => Ok(name.clone()),
+        (Some(name), _) => Err(StartError::Git(GitError::UnknownEnvironment {
+            environment: name.to_string(),
+            defined,
+        })),
+        (None, [only]) => Ok(only.clone()),
+        (None, _) => Err(StartError::EnvironmentRequired { defined }),
+    }
+}
+
+/// What a pull did. When there is no remote to pull from, or it cannot be used, what to warn of
+/// instead: the site is then served as it is.
+fn usable(
+    pulled: Option<Result<PullOutcome, GitError>>,
+) -> Result<Result<PullOutcome, Option<StartWarning>>, GitError> {
+    match pulled {
+        None => Ok(Err(None)),
+        Some(Ok(outcome)) => Ok(Ok(outcome)),
+        Some(Err(
+            error @ (GitError::Unreachable { .. }
+            | GitError::CredentialsRefused { .. }
+            | GitError::Credentials(_)),
+        )) => Ok(Err(Some(StartWarning::RemoteUnavailable(error)))),
+        Some(Err(error)) => Err(error),
+    }
+}
+
+/// A warning for each branch of `outcome` that stopped at a commit before one that was refused.
+fn refused(outcome: PullOutcome) -> Vec<StartWarning> {
+    outcome
+        .updates
+        .into_iter()
+        .filter(|update| {
+            update.refusal.is_some() || matches!(update.status, UpdateStatus::Refused { .. })
+        })
+        .map(|update| StartWarning::Refused(Box::new(update)))
+        .collect()
+}
+
+/// What `head` serves, if its branch exists.
+fn head_commit(head: EnvironmentHead) -> Result<Served, GitError> {
+    let EnvironmentHead {
+        environment,
+        branch,
+        commit,
+    } = head;
+    match commit {
+        Some(commit) => Ok(Served {
+            environment,
+            branch,
+            commit,
+        }),
+        None => Err(GitError::MissingBranch {
+            environment,
+            branch,
+        }),
+    }
+}
+
+/// Refuses a repository with problems.
+fn sound(report: IntegrityReport) -> Result<(), StartError> {
+    if report.is_sound() {
+        Ok(())
+    } else {
+        Err(StartError::Damaged(report))
+    }
+}
+
+/// The configuration of `commit`, its fingerprint, and the policy.
+type Settled<C> = (SiteConfiguration, Fingerprint, LoadedPolicy<C>);
+
+/// The configuration and the policy of `commit`, whatever the working copy holds.
+fn load_settled<R, S, F, E, P, K, I, M>(
+    ports: &StartPorts<'_, R, S, F, E, P, K, I, M>,
+    repository: &impl SiteRepository,
+    commit: &CommitId,
+) -> Result<Settled<E::Compiled>, StartError>
+where
+    F: ConfigurationFiles,
+    E: PolicyEngine,
+    M: Metrics,
+{
+    let (site, configuration) = load_site_at(repository, ports.files, ports.metrics, commit)?
+        .map_err(StartError::Configuration)?;
+    let policy = load_policy_at(repository, ports.files, ports.engine, commit)?
+        .map_err(StartError::Policy)?;
+    Ok((site, configuration, policy))
+}
+
+/// The index of `commit` with the settings of `site`: the one there is, or a new one.
+fn open_index<R, S, F, E, P, K, I, M>(
+    ports: &StartPorts<'_, R, S, F, E, P, K, I, M>,
+    repository: &impl SiteRepository,
+    commit: &CommitId,
+    site: &SiteConfiguration,
+    policy: &LoadedPolicy<E::Compiled>,
+) -> Result<(I::Index, IndexUse), RebuildError>
+where
+    F: ConfigurationFiles,
+    E: PolicyEngine,
+    P: FrontMatter,
+    K: ContentMarkup,
+    I: IndexStore,
+    M: Metrics,
+{
+    let rules = SiteRules::of(site);
+    let opened = ports.store.open();
+    if let Some(index) = current(opened, commit, rules)? {
+        return Ok((index, IndexUse::Reused));
+    }
+    index_commit(
+        &CommitContent::new(repository, commit.clone()),
+        ports.files,
+        ports.formats,
+        ports.store,
+        ports.metrics,
+        rules,
+        Some(&policy.set),
+    )?;
+    ports
+        .store
+        .open()
+        .map(|index| (index, IndexUse::Built))
+        .map_err(RebuildError::from)
+}
+
+/// The index that was `opened`, if it is of `commit` and `rules`; `None` for one to be replaced.
+fn current<I: ContentIndex>(
+    opened: Result<I, IndexError>,
+    commit: &CommitId,
+    rules: SiteRules<'_>,
+) -> Result<Option<I>, IndexError> {
+    match opened {
+        Ok(index) => {
+            Ok(Some(index).filter(|index| same_site(index.build(), commit, rules).is_ok()))
+        }
+        Err(IndexError::Missing | IndexError::Stale { .. } | IndexError::Damaged { .. }) => {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}

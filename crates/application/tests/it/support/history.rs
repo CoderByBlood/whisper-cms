@@ -8,7 +8,10 @@ use std::path::{Path, PathBuf};
 
 use application::configuration::{Key, Node, Position, SourceFile, Value, validate_site};
 use application::content::{FrontMatterFormat, SiteRules, split};
-use application::index::{FormerAddresses, RebuildError, Rebuilt, former_addresses, rebuild_index};
+use application::index::{
+    CommitContent, FormerAddresses, RebuildError, Rebuilt, former_addresses, index_commit,
+    rebuild_index,
+};
 use application::repository::{GitError, SiteRepositories, SiteRepository};
 use domain::address::Target;
 use domain::configuration::{BranchName, RepositorySource, SiteConfiguration};
@@ -300,6 +303,24 @@ impl History {
         let store = FakeIndexStore::default();
         let rebuilt = self.rebuild(site, &store).unwrap();
         (store, rebuilt)
+    }
+
+    /// The index of `clone`'s commit `commit`, whose `site.toml` is `site`, whatever is checked out.
+    pub fn index_commit(&self, clone: &FakeRepository, commit: &CommitId, site: &str) -> Rebuilt {
+        let settings = settings(site);
+        index_commit(
+            &CommitContent::new(clone, commit.clone()),
+            &self.configurations,
+            application::content::Formats {
+                front_matter: &self.front_matter,
+                markup: &testkit::fakes::FakeMarkup,
+            },
+            &FakeIndexStore::default(),
+            &FakeMetrics::default(),
+            SiteRules::of(&settings),
+            None,
+        )
+        .unwrap()
     }
 
     /// Rebuilds `store` from the last commit, whose `site.toml` is `site`.

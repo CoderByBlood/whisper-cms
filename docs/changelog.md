@@ -135,7 +135,7 @@
 - `whisper redirect list [--at MOMENT]` lists every redirect and where it leads, in JSON as
   `docs/schemas/redirect-list.schema.json` describes. `whisper address resolve` tells why an address
   redirects and whether for good, and `whisper rebuild-index` reports the redirects stored.
-- The content index has schema 7: rebuild it with `whisper rebuild-index`.
+- The content index has schema 8: rebuild it with `whisper rebuild-index`.
 - A large `site.toml` is read much more quickly, and may be 4 MiB long instead of 1 MiB.
 - Content becomes safe HTML: CommonMark with GitHub's tables, strikethrough, task lists, footnotes,
   and bare links, and the HTML that text needs. Nothing in a body can run script, reach out of its
@@ -153,6 +153,16 @@
 - A pull request that makes a hot path (building the index, resolving an address, rendering, or a policy
   decision) more than 5 % slower fails the new check `benchmarks (linux)`, unless
   `benchmark-explanations.toml` says why. `cargo xtask benchmarks` shows the times.
+- `whisper serve` serves a site: it pulls and verifies the repository, checks the configuration, policy, and
+  content, brings the index up to date, and then listens, on `127.0.0.1:8080` unless `--listen`,
+  `WHISPER_LISTEN`, or `server.listen` says otherwise. It answers redirects, files in `media/`, and its health
+  address `/_whisper/health`; until there are themes, pages say that none is installed. Ctrl+C or `SIGTERM`
+  lets requests in progress finish.
+- The new `[server]` instance settings are `listen` and `environment`.
+- Addresses that start with `/_whisper/` are the server's: `whisper validate` refuses a redirect from below it
+  (`reserved-address`) and such a base address.
+- A clone that is interrupted no longer leaves a half-made repository.
+- A content file whose name writes an accent as a character of its own, as some systems do, can be indexed.
 
 ## v0.0.1
 

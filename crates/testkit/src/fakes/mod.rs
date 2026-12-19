@@ -3,19 +3,23 @@
 //! Each fake implements its port trait and honors the port's documented contract; the matching
 //! conformance suite proves it.
 
+mod answers;
 mod configuration_files;
 mod content_files;
 mod front_matter;
 mod index_store;
 mod key_source;
 mod markup;
+mod media_files;
 mod metrics;
 mod policy_engine;
+mod rendered_items;
 mod repository;
 mod repository_initializer;
 mod secrets_store;
 mod signatures;
 
+pub use answers::{FakeAnswers, Gate};
 pub use configuration_files::{
     FakeConfigurationFiles, Step, identities_document, roles_document, settings_document,
     signers_document, site_document,
@@ -25,8 +29,10 @@ pub use front_matter::FakeFrontMatter;
 pub use index_store::{FakeIndex, FakeIndexStore, FakeRebuild};
 pub use key_source::FakeKeySource;
 pub use markup::FakeMarkup;
+pub use media_files::FakeMediaFiles;
 pub use metrics::{FakeMetrics, Recorded};
 pub use policy_engine::FakePolicyEngine;
+pub use rendered_items::FakeRenderedItems;
 pub use repository::{FakeCommit, FakeCredentials, FakeRemote, FakeRepositories, FakeRepository};
 pub use repository_initializer::FakeRepositoryInitializer;
 pub use secrets_store::FakeSecretsStore;

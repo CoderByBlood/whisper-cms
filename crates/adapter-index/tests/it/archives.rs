@@ -77,6 +77,7 @@ fn built<S: IndexStore>(
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         former_page_bases: Vec::new(),
+        digest: domain::configuration::Fingerprint::of(b"index"),
     };
     let mut rebuild = store.rebuild()?;
     items.iter().try_for_each(|item| rebuild.put(item))?;

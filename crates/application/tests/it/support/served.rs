@@ -1,0 +1,111 @@
+//! A served site of the generated items, with fakes for the rest.
+
+#![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+
+use application::index::{IndexBuild, IndexStore, IndexedItem, IndexedTerm};
+use application::serving::{Answer, AnswerError, Answers as _, ServedSite};
+use domain::address::Permalinks;
+use domain::configuration::BaseAddress;
+use domain::content::{ContentId, ContentItem, ContentKind, ContentPath};
+use domain::redirect::StoredRedirect;
+use jiff::Timestamp;
+use testkit::content::{GeneratedPost, sample_indexed_items};
+use testkit::fakes::{
+    FakeIndex, FakeIndexStore, FakeMarkup, FakeMediaFiles, FakeMetrics, FakeRenderedItems,
+};
+use testkit::resolution::{Site, addressed_items, generated_redirects, generated_site};
+
+use crate::history::{SITE, settings};
+
+/// The base address with a path.
+pub const BLOG: &str = "https://example.com/blog/";
+
+pub type Served =
+    ServedSite<FakeIndex, FakeMediaFiles, FakeRenderedItems, FakeMarkup, &'static FakeMetrics>;
+
+/// What a site is served from.
+pub struct Sample {
+    base: BaseAddress,
+    pub build: IndexBuild,
+    pub items: Vec<IndexedItem>,
+    pub terms: Vec<IndexedTerm>,
+    pub redirects: Vec<StoredRedirect>,
+}
+
+impl Sample {
+    /// The generated site at `base` with the sample posts and `posts`, and redirects to everything it
+    /// stores.
+    pub fn new(base: &str, posts: &[GeneratedPost]) -> Self {
+        let base = BaseAddress::parse(base).unwrap();
+        let (mut build, mut items, terms) = generated_site(Permalinks::default(), posts);
+        build.redirects = testkit::content::default_redirects().digest(&base);
+        let samples = sample_indexed_items().into_iter();
+        items.extend(samples.filter(|item| matches!(item.item, ContentItem::Post(_))));
+        let items = addressed_items(&build, &items);
+        let site = Site {
+            build: &build,
+            items: &items,
+            terms: &terms,
+            redirects: &[],
+        };
+        let redirects = generated_redirects(&site.stored());
+        Self {
+            base,
+            build,
+            items,
+            terms,
+            redirects,
+        }
+    }
+
+    /// The same site, with `body` in the item `id`.
+    pub fn with_body(mut self, id: &ContentId, body: &str) -> Self {
+        for item in &mut self.items {
+            if item.item.id() == *id {
+                body.clone_into(&mut item.body);
+            }
+        }
+        self
+    }
+
+    pub fn store(&self) -> FakeIndexStore {
+        FakeIndexStore::default()
+            .with_terms_index(self.build.clone(), &self.items, &self.terms)
+            .with_redirects(&self.redirects)
+    }
+
+    /// The site, from the index of `store`.
+    pub fn served_from(&self, store: &FakeIndexStore) -> Served {
+        let text = SITE
+            .replace("https://example.com/", self.base.as_str())
+            .replace("UTC", self.build.zone.as_str());
+        let site = settings(&text)
+            .with_taxonomies(self.build.taxonomies.clone())
+            .with_content_types(self.build.types.clone())
+            .unwrap();
+        ServedSite {
+            index: store.open().unwrap(),
+            site,
+            media: FakeMediaFiles::default(),
+            rendered: FakeRenderedItems::new(1 << 20),
+            markup: FakeMarkup,
+            metrics: Box::leak(Box::default()),
+        }
+    }
+
+    pub fn served(&self) -> Served {
+        self.served_from(&self.store())
+    }
+}
+
+pub fn id(kind: ContentKind, path: &str) -> ContentId {
+    ContentId::new(kind, ContentPath::new(path).unwrap())
+}
+
+/// What `served` answers to `request`, a path and perhaps `?` and a query.
+pub fn ask(served: &Served, request: &str, moment: Timestamp) -> Result<Answer, AnswerError> {
+    let (path, query) = request
+        .split_once('?')
+        .map_or((request, None), |(path, query)| (path, Some(query)));
+    served.answer(path, query, moment)
+}

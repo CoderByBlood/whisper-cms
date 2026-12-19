@@ -184,6 +184,18 @@ fn each_mistake_is_reported_at_its_entry_with_help() {
         (pair("/", "/a/"), "bad-redirect", "from", "home address"),
         (pair("old/", "/a/"), "bad-redirect", "from", "base address"),
         (
+            pair("/_whisper/health", "/a/"),
+            "reserved-address",
+            "from",
+            "server's own",
+        ),
+        (
+            below("/_WHISPER/", "/a/"),
+            "reserved-address",
+            "from",
+            "/_whisper/",
+        ),
+        (
             pair("https://other.example/", "/a/"),
             "bad-redirect",
             "from",

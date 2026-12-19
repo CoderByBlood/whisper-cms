@@ -3,11 +3,11 @@
 
 use crate::content::{item_context, pages_of};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use domain::address::{Address, AddressKey, Addresses, Target};
-use domain::configuration::SITE_CONFIGURATION_FILE;
+use domain::configuration::{Fingerprint, SITE_CONFIGURATION_FILE};
 use domain::content::{
     ContentId, ContentItem, ContentKind, ContentPath, ContentSet, ContentTypes, MAX_PAGE_LEVELS,
     Page, Taxonomies, TermSet, VisibleFrom,
@@ -17,6 +17,7 @@ use domain::repository::{CommitId, RepositoryPath, UncommittedChange};
 use tracing::Span;
 
 use super::commit_content::CommitContent;
+use super::digest::Digested;
 use super::ports::{
     INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore, IndexedItem,
     IndexedTerm,
@@ -78,7 +79,7 @@ fn with_addresses(
 
 /// Stores each address of `targets`, and gives how many there are.
 fn put_addresses(
-    rebuild: &mut impl IndexRebuild,
+    rebuild: &mut Digested<impl IndexRebuild>,
     targets: &[(Target, Option<Address>)],
 ) -> Result<u64, IndexError> {
     targets
@@ -230,73 +231,132 @@ pub fn rebuild_index(
     rules: SiteRules<'_>,
     policy: Option<&PolicySet>,
 ) -> Result<Rebuilt, RebuildError> {
+    observed(metrics, || {
+        let content = CommitContent::new(repository, ready(repository)?);
+        build(
+            &content,
+            configurations,
+            formats,
+            store,
+            metrics,
+            rules,
+            policy,
+        )
+    })
+}
+
+/// Builds the index of `store` from `content`, the content of a commit that the caller has found to
+/// be verified, as [`rebuild_index`] builds it from the checked-out commit: without its conditions on
+/// what is checked out and on the working copy, which is not read (specs/018-server-runtime
+/// research R4).
+///
+/// # Errors
+///
+/// [`RebuildError::Invalid`], [`RebuildError::Git`], or [`RebuildError::Index`]; whatever it is, the
+/// previous index is unchanged.
+pub fn index_commit(
+    content: &CommitContent<'_, impl SiteRepository>,
+    configurations: &impl ConfigurationFiles,
+    formats: Formats<'_, impl FrontMatter, impl ContentMarkup>,
+    store: &impl IndexStore,
+    metrics: &impl Metrics,
+    rules: SiteRules<'_>,
+    policy: Option<&PolicySet>,
+) -> Result<Rebuilt, RebuildError> {
+    observed(metrics, || {
+        build(
+            content,
+            configurations,
+            formats,
+            store,
+            metrics,
+            rules,
+            policy,
+        )
+    })
+}
+
+/// Checks and writes the index of `content`.
+fn build(
+    files: &CommitContent<'_, impl SiteRepository>,
+    configurations: &impl ConfigurationFiles,
+    formats: Formats<'_, impl FrontMatter, impl ContentMarkup>,
+    store: &impl IndexStore,
+    metrics: &impl Metrics,
+    rules: SiteRules<'_>,
+    policy: Option<&PolicySet>,
+) -> Result<Rebuilt, RebuildError> {
+    let checked = check_content(files, formats, metrics, Path::new(""), rules, policy);
+    if let Some(invalid) = checked.invalid {
+        return Err(RebuildError::Invalid(invalid));
+    }
+    let pages = pages_of(&checked.set);
+    let addresses = Addresses::new(rules.permalinks, rules.types, rules.taxonomies, rules.zone);
+    let items: ItemAddresses = checked
+        .set
+        .items()
+        .map(|item| {
+            let context = item_context(&pages, &checked.terms, item);
+            (item.id(), addresses.item(item, &context))
+        })
+        .collect();
+    let terms = indexed_terms(addresses, rules.taxonomies, &checked.terms);
+    let targets = with_addresses(addresses, items, &terms, rules.types);
+    let present: BTreeMap<Target, Option<AddressKey>> = targets
+        .iter()
+        .map(|(target, address)| (target.clone(), address.as_ref().map(Address::key)))
+        .collect();
+    let kept = kept_redirects(
+        files.repository,
+        configurations,
+        formats.front_matter,
+        &files.commit,
+        rules,
+        &present,
+    )?;
+    let mut rebuild = Digested::new(store.rebuild()?);
+    let stored_items = targets
+        .iter()
+        .filter(|(target, _)| matches!(target, Target::Item(_)));
+    for (item, (_, address)) in checked.set.items().zip(stored_items) {
+        rebuild.put(&IndexedItem {
+            item: item.clone(),
+            body: body(files, &checked.files, item)?,
+            visible_from: match item {
+                ContentItem::Post(post) => VisibleFrom::of(post.details()),
+                ContentItem::Page(page) => page_visibility(&pages, page),
+            },
+            terms: checked.terms.item_terms(&item.id()).to_vec(),
+            address: address.clone(),
+        })?;
+    }
+    for term in &terms {
+        rebuild.put_term(term)?;
+    }
+    let stored = put_addresses(&mut rebuild, &targets)?;
+    for redirect in &kept.redirects {
+        rebuild.put_redirect(redirect)?;
+    }
+    let build = build_record(files.commit.clone(), rules, &checked.set, &kept);
+    Ok(Rebuilt {
+        build: rebuild.commit(build)?,
+        terms: number(terms.len()),
+        addresses: stored,
+        declared: number(rules.redirects.declared().len()),
+        automatic: number(kept.automatic()),
+        elapsed: Duration::ZERO,
+    })
+}
+
+/// Runs `rebuild` in a span of its own with its outcome, and adds how long it took and, when it built
+/// an index, its metrics.
+fn observed(
+    metrics: &impl Metrics,
+    rebuild: impl FnOnce() -> Result<Rebuilt, RebuildError>,
+) -> Result<Rebuilt, RebuildError> {
     let started = Instant::now();
     let span = rebuild_span();
-    let result = span.in_scope(|| {
-        let commit = ready(repository)?;
-        let files = CommitContent::new(repository, commit.clone());
-        let checked = check_content(&files, formats, metrics, Path::new(""), rules, policy);
-        if let Some(invalid) = checked.invalid {
-            return Err(RebuildError::Invalid(invalid));
-        }
-        let pages = pages_of(&checked.set);
-        let addresses = Addresses::new(rules.permalinks, rules.types, rules.taxonomies, rules.zone);
-        let items: ItemAddresses = checked
-            .set
-            .items()
-            .map(|item| {
-                let context = item_context(&pages, &checked.terms, item);
-                (item.id(), addresses.item(item, &context))
-            })
-            .collect();
-        let terms = indexed_terms(addresses, rules.taxonomies, &checked.terms);
-        let targets = with_addresses(addresses, items, &terms, rules.types);
-        let present: BTreeMap<Target, Option<AddressKey>> = targets
-            .iter()
-            .map(|(target, address)| (target.clone(), address.as_ref().map(Address::key)))
-            .collect();
-        let kept = kept_redirects(
-            repository,
-            configurations,
-            formats.front_matter,
-            &commit,
-            rules,
-            &present,
-        )?;
-        let mut rebuild = store.rebuild()?;
-        let stored_items = targets
-            .iter()
-            .filter(|(target, _)| matches!(target, Target::Item(_)));
-        for (item, (_, address)) in checked.set.items().zip(stored_items) {
-            rebuild.put(&IndexedItem {
-                item: item.clone(),
-                body: body(&files, item)?,
-                visible_from: match item {
-                    ContentItem::Post(post) => VisibleFrom::of(post.details()),
-                    ContentItem::Page(page) => page_visibility(&pages, page),
-                },
-                terms: checked.terms.item_terms(&item.id()).to_vec(),
-                address: address.clone(),
-            })?;
-        }
-        for term in &terms {
-            rebuild.put_term(term)?;
-        }
-        let stored = put_addresses(&mut rebuild, &targets)?;
-        for redirect in &kept.redirects {
-            rebuild.put_redirect(redirect)?;
-        }
-        let build = build_record(commit, rules, &checked.set, &kept);
-        rebuild.commit(&build)?;
-        Ok(Rebuilt {
-            build,
-            terms: number(terms.len()),
-            addresses: stored,
-            declared: number(rules.redirects.declared().len()),
-            automatic: number(kept.automatic()),
-            elapsed: started.elapsed(),
-        })
-    });
+    let result = span.in_scope(rebuild);
     span.record("outcome", outcome(result.as_ref().map(drop)));
     result.map(|rebuilt| {
         record_build(&span, &rebuilt.build);
@@ -348,6 +408,8 @@ fn build_record(
         permalinks: rules.permalinks.clone(),
         redirects: rules.redirects.digest(rules.base),
         former_page_bases: kept.page_bases.clone(),
+        // The digest of nothing: the commit replaces it by that of what was put.
+        digest: Fingerprint::of(b""),
     }
 }
 
@@ -407,11 +469,12 @@ fn ready(repository: &impl SiteRepository) -> Result<CommitId, RebuildError> {
 }
 
 /// The body of `item`, read again from the commit (research R6).
-fn body(files: &impl ContentFiles, item: &ContentItem) -> Result<String, RebuildError> {
-    let id = item.id();
-    let file = Path::new(CONTENT_DIRECTORY)
-        .join(id.kind().folder())
-        .join(format!("{}.md", id.path().as_str()));
+fn body(
+    files: &impl ContentFiles,
+    places: &BTreeMap<ContentId, PathBuf>,
+    item: &ContentItem,
+) -> Result<String, RebuildError> {
+    let file = places.get(&item.id()).cloned().unwrap_or_default();
     let bytes = files
         .read(&file, READ_LIMIT)
         .map_err(|error| GitError::Damaged {

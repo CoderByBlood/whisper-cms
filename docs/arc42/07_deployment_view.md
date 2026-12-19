@@ -46,7 +46,7 @@ Git acts as the **delivery and control channel** between admin and server, repla
 | **Content Index** | Derived embedded store for indexing, queries, and search; rebuildable from Git. |
 | **Operational Store** | Authoritative embedded store, held by each server, for change proposals, decisions, the audit log, visitor personal data, and operational settings. |
 | **Extension Data Store** | Authoritative embedded store for host-provided per-extension data. |
-| **Local Storage** | For the Git clone, content, and templates. Media is stored and delivered by media provider extensions. |
+| **Local Storage** | For the Git clone, content, and templates. Files of `media/` in the repository are delivered by the server itself from a cache (`cache/media/`), which each start empties; other media are stored and delivered by media provider extensions. |
 | **Extension Sandboxes** | WebAssembly sandboxes, hosted by the server process, that run plugin and theme modules. |
 | **Agent Runtime and Model Gateway** | Host agent tasks and mediate model access; idle when no agentic extension is installed. |
 | **Policy Engine** | Enforces runtime authorization rules. |
@@ -56,7 +56,7 @@ Git acts as the **delivery and control channel** between admin and server, repla
 - **Host:** bare metal, virtual machine, or container.
 - **Operating system:** macOS, Windows, or Linux.
 - **Networking:**
-  - Inbound HTTP/HTTPS on configurable ports.
+  - Inbound HTTP on one configurable address (`server.listen`), by default only for the same machine. The server does not encrypt: to open a site to others, put a reverse proxy with a certificate in front of it (AD-065).
   - Outbound access to remote Git repositories, including pushes to the review branch.
   - Outbound access to a model endpoint, only where agent tasks with a granted model capability run.
   - Outbound access for extensions only through the capability-gated outbound network service.
@@ -70,6 +70,8 @@ Git acts as the **delivery and control channel** between admin and server, repla
 - **Configuration:** local instance settings identify the repository and the site directory.
 
 ### Lifecycle
+`whisper serve` runs a server in the foreground, for a service manager to start, stop with `SIGTERM`, and check at `/_whisper/health`. It serves one environment of one instance.
+
 1. Clone or update Git repository on start, and verify commit signers.
 2. Update the content index from repository content.
 3. Verify signatures, then validate, load, and sandbox plugins/themes.

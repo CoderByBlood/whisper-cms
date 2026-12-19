@@ -9,7 +9,7 @@ mod structure;
 mod target;
 
 pub(crate) use path::encode;
-pub use path::{Address, AddressKey, MAX_REQUEST};
+pub use path::{Address, AddressKey, HEALTH_ADDRESS, MAX_REQUEST};
 pub(crate) use request::unescape;
 pub use request::{Malformed, RequestPath};
 pub use site::{AddressContext, Addresses};

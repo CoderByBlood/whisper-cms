@@ -13,6 +13,7 @@ mod field_values;
 mod fields;
 mod html;
 mod links;
+mod media;
 mod path_pattern;
 mod policy;
 mod redirect_chains;

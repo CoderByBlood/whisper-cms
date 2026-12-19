@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "whisper serve --format json",
+  "description": "What `whisper serve --format json` writes, one line for each document: one when the server accepts requests, or one when it does not start (specs/018-server-runtime contracts/whisper-cli.md).",
+  "oneOf": [{ "$ref": "#/$defs/serving" }, { "$ref": "#/$defs/refused" }],
+  "$defs": {
+    "serving": {
+      "type": "object",
+      "required": ["outcome", "address", "environment", "commit", "fingerprint", "index"],
+      "additionalProperties": false,
+      "properties": {
+        "outcome": { "const": "serving" },
+        "address": {
+          "description": "The IP address and port it listens on, with the port the system chose for port 0.",
+          "type": "string"
+        },
+        "environment": {
+          "description": "The environment of the site it serves.",
+          "type": "string"
+        },
+        "commit": {
+          "description": "The verified commit that every answer comes from.",
+          "type": "string"
+        },
+        "fingerprint": {
+          "description": "`sha256:` and 64 hexadecimal digits. Servers with the same fingerprint give the same answers at the same moment.",
+          "type": "string"
+        },
+        "index": {
+          "description": "Whether the content index was already that of the commit, or had to be built.",
+          "enum": ["reused", "built"]
+        }
+      }
+    },
+    "refused": {
+      "type": "object",
+      "required": ["outcome", "reason", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "outcome": { "const": "refused" },
+        "reason": {
+          "description": "A short name that does not change, such as `address_unavailable`, `not_sound`, or `invalid`.",
+          "type": "string"
+        },
+        "message": {
+          "description": "What is wrong, for people.",
+          "type": "string"
+        },
+        "format": { "const": 1 },
+        "valid": { "const": false },
+        "files": {
+          "description": "For `invalid`: the files with problems, as `whisper validate --format json` writes them.",
+          "type": "array"
+        }
+      }
+    }
+  }
+}

@@ -11,6 +11,7 @@ mod ingestion;
 mod policy;
 mod rendering;
 mod resolution;
+mod serving;
 mod sites;
 
 use std::path::Path;
@@ -44,6 +45,7 @@ fn benchmarks() -> Vec<Benchmark> {
         ingestion::BENCHMARKS,
         resolution::BENCHMARKS,
         rendering::BENCHMARKS,
+        serving::BENCHMARKS,
         policy::BENCHMARKS,
     ]
     .concat()

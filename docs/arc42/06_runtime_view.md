@@ -70,7 +70,9 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 6. **Web Server Bootstrapping**
    - Mount Theme page routes and Plugin endpoint routes in the web server.
    - Start the event bus and tracing layers.
-   - Bind network ports and start the ingress controller.
+   - Bind network ports and start the ingress controller. This comes last: until then nothing listens, so a server that cannot start never answers.
+
+`whisper serve` runs this sequence today, but for extensions (steps 5 and the routes of 6): it gets the repository, cloned or pulled; verifies every environment's commits; checks integrity; loads the configuration and the policy of the served commit; opens the index, or rebuilds it when it is not of that commit; empties the folder media are delivered from; and listens (AD-064). Each step runs in a span and is reported, and the first that fails ends the start with the exit status of the command that checks the same thing. A remote that cannot be used is a warning when the repository is there: the site is served as it was last pulled. The report ends with the *state fingerprint*, over the environment, the commit, the configuration, the policy, and the content of the index, so two servers can show that they give the same answers.
 
 7. **Ready State**
    - WhisperCMS listens for incoming requests.
@@ -84,8 +86,11 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 - Git provides a verifiable system baseline at runtime start: only signer-verified commits are served.
 - The secrets store is not opened during startup. It is opened when a trusted component first needs a secret, such as the Git remote's token, so an instance with no secrets needs no protection key. The commands that manage secrets are described in 6.8.
 
+### **Stopping**
+Ctrl+C, or the system's request to end, closes the listener, so new visitors are refused, and gives requests in progress up to 30 seconds. A second one ends the wait. A signal before the server listens ends the process at once: every store is replaced in one transaction, and a clone is made beside its place and renamed, so the next start finds nothing half-made.
+
 ### **Updates While Running**
-A running server pulls new commits and verifies their signers as in step 2 before applying them:
+Today a server serves the commit it started on until it is restarted (AD-064). With live updates (features 39 and 40), a running server pulls new commits and verifies their signers as in step 2 before applying them:
 - **Content-only commit:** re-ingested into the running instance's content index; configuration and extensions are untouched.
 - **Commit that changes configuration, extensions, or policies:** a new instance starts on that commit and runs this startup flow; traffic switches to it only once it is ready, and the old instance then stops (blue-green). A running instance never changes its configuration.
 - **Unauthorized commit:** refused and reported; the server keeps serving the last verified commit.
@@ -104,6 +109,7 @@ A running server pulls new commits and verifies their signers as in step 2 befor
 - **Persistence Layer (content index + Git)**
 
 ### **Sequence**
+Until themes (feature 25), step 2 ends the flow: `whisper serve` answers the health address, media, and redirects, refuses what is malformed, and answers *no theme installed* (503) at every address where visitors see something. [The contract](../../specs/018-server-runtime/contracts/http.md) lists every answer.
 
 ![WhisperCMS Server Delivery](../diagrams/WhisperCMS-Flow-Server-Delivery.svg)
 
@@ -124,12 +130,14 @@ A running server pulls new commits and verifies their signers as in step 2 befor
 
 4. **Content Resolution**
    - The request's path is parsed and resolved against the content index at the current moment (AD-056): a malformed path is refused before any lookup; a trailing numbered page is split off; the rest is looked up by its folded key, or read as the shape of a date or author archive; the target is found only while visitors see it. A request written otherwise than the canonical address is redirected there. When visitors see nothing at the address, the redirect `site.toml` declares from it, or from the nearest address above it, applies; then what had the address in an earlier commit, if visitors see it; a chain is followed and answered with its last address (AD-059). Anything else is not found, a hidden item included. `whisper address resolve` runs this step today.
+   - A file of `media/` at the served commit comes before anything else at its address (AD-064). Its first visitor has it written out of Git to `cache/media/` in the site directory, named by its blob; from there it is sent in pieces of 64 KiB, whole or in part.
+   - `/_whisper/` below the server's root, whatever the base address, is the server's own: `/_whisper/health` says whether it accepts requests, and no content, redirect, or base address may use it.
    - Server queries the content index for relevant content, metadata, and taxonomies.
    - Content events are dispatched; Plugin response proposals may enrich or transform metadata before rendering.
    - Where content refers to visitor data by pseudonymous identifier (for example an approved comment), display data is joined from the operational store.
 
 5. **Rendering**
-   - The item's body becomes safe HTML at the current moment (AD-060, AD-061): the body is read from the index; its Markdown becomes HTML; limits are checked, each link to a content file is replaced by the item's address or, when visitors do not see the item, by its text alone, and headings get their anchors; the sanitizer comes last. The result is the same for the same commit, item, and moment. `whisper content render` runs this step today.
+   - The item's body becomes safe HTML at the current moment (AD-060, AD-061): the body is read from the index; its Markdown becomes HTML; limits are checked, each link to a content file is replaced by the item's address or, when visitors do not see the item, by its text alone, and headings get their anchors; the sanitizer comes last. The result is the same for the same commit, item, and moment. `whisper content render` runs this step today. A server keeps the result in memory with the interval in which it is valid, and reuses it for every moment inside (AD-066).
    - The Theme supplies the rendering context (content + metadata).
    - The host renders the associated precompiled template.
    - The host applies accepted transforms to the HTML stream.

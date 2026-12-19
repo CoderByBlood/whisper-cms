@@ -639,3 +639,17 @@ fn a_settings_document_holds_the_trusted_commit() {
     assert_ne!(without, with);
     assert!(format!("{with:?}").contains(&"07".repeat(20)));
 }
+
+#[test]
+fn a_settings_document_holds_the_environment_to_serve() {
+    let settings = InstanceSettings::new(SiteDirectory::new(root()).unwrap(), None);
+    let without = testkit::fakes::settings_document(&settings);
+    let server = domain::configuration::ServerSettings {
+        environment: Some(EnvironmentName::new("staging").unwrap()),
+        ..settings.server().clone()
+    };
+    let with = testkit::fakes::settings_document(&settings.with_server(server));
+    assert_ne!(without, with);
+    assert!(format!("{with:?}").contains("staging"));
+    assert!(!format!("{without:?}").contains("environment"));
+}

@@ -9,8 +9,10 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+adapter-cache = { path = "../adapter-cache" }
 adapter-config = { path = "../adapter-config" }
 adapter-git = { path = "../adapter-git" }
+adapter-http = { path = "../adapter-http" }
 adapter-index = { path = "../adapter-index" }
 adapter-markup = { path = "../adapter-markup" }
 adapter-policy = { path = "../adapter-policy" }

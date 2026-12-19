@@ -1,17 +1,25 @@
 //! Contract tests of `load`, `load_settings`, and `load_site` with the fakes (data-model.md "Load states";
 //! FR-011 to FR-016).
 
+#![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+
 use crate::support;
 
 use std::path::{Path, PathBuf};
 
+use application::configuration::Value;
 use application::configuration::{
     Invalid, Origin, Overrides, Position, ProblemCode, ReadError, SettingsLocation, load,
-    load_settings, load_site,
+    load_settings, load_site, load_site_at,
 };
+use application::repository::{GitError, SiteRepositories};
 use application::telemetry::MetricKind;
-use support::{abs, settings, settings_file, site, site_file};
-use testkit::fakes::{FakeConfigurationFiles, FakeMetrics};
+use domain::configuration::{BranchName, RepositorySource};
+use domain::repository::{CommitId, EntryKind};
+use support::{abs, entry, file, settings, settings_file, site, site_file};
+use testkit::fakes::{
+    FakeConfigurationFiles, FakeCredentials, FakeMetrics, FakeRepositories, FakeRepository,
+};
 
 fn location(origin: Origin) -> SettingsLocation {
     SettingsLocation {
@@ -200,6 +208,7 @@ fn the_default_settings_file_may_be_missing_when_the_site_directory_is_given() {
         base: PathBuf::from(abs("/work")),
         site_directory: Some(PathBuf::from(abs("/site"))),
         repository: None,
+        ..Overrides::default()
     };
     let loaded = load(
         &files,
@@ -314,8 +323,73 @@ fn load_settings_reports_what_load_reports_for_the_settings() {
             base: PathBuf::from(abs("/work")),
             site_directory: Some(PathBuf::from(abs("/site"))),
             repository: None,
+            ..Overrides::default()
         },
     )
     .unwrap();
     assert_eq!(missing.site_directory().path(), Path::new(abs("/site")));
+}
+
+/// A repository whose commit has `files`, and the commit.
+fn committed(files: &[(&str, EntryKind, &[u8])]) -> (FakeRepositories, FakeRepository, CommitId) {
+    let repositories = FakeRepositories::default();
+    let source = RepositorySource::Local(PathBuf::from("/remote"));
+    let main = BranchName::new("main").unwrap();
+    let commit = repositories.remote(&source).commit_kinds(&main, files);
+    let credentials = FakeCredentials::default();
+    let clone = repositories.clone_from(&source, Path::new("/c"), &commit, &credentials);
+    (repositories, clone.unwrap(), commit)
+}
+
+#[test]
+fn the_configuration_of_a_commit_loads_whatever_the_working_copy_holds() {
+    let files = FakeConfigurationFiles::default().with_document("site", site_file().root);
+    let (_, clone, commit) = committed(&[("site.toml", EntryKind::File, b"site")]);
+    clone.edit("site.toml", Some(b"changed"));
+    let metrics = FakeMetrics::default();
+    let (loaded, fingerprint) = load_site_at(&clone, &files, &metrics, &commit)
+        .unwrap()
+        .unwrap();
+    assert_eq!(loaded.title().as_str(), "Example");
+    assert_eq!(fingerprint, loaded.fingerprint());
+    assert_eq!(outcomes(&metrics)[0].1, vec![("outcome", "valid")]);
+}
+
+#[test]
+fn the_problems_of_a_commit_s_configuration_are_those_of_the_file() {
+    let invalid = file("site.toml", vec![entry(3, "schema", Value::Integer(1))]);
+    let files = FakeConfigurationFiles::default().with_document("empty", invalid.root);
+    for (tree, code) in [
+        (
+            ("other.toml", EntryKind::File, &b""[..]),
+            ProblemCode::NotFound,
+        ),
+        (("site.toml", EntryKind::Link, b"x"), ProblemCode::IsLink),
+        (
+            ("site.toml/x", EntryKind::File, b""),
+            ProblemCode::Unreadable,
+        ),
+        (
+            ("site.toml", EntryKind::File, b"empty"),
+            ProblemCode::MissingSetting,
+        ),
+    ] {
+        let (_, clone, commit) = committed(&[tree]);
+        let metrics = FakeMetrics::default();
+        let invalid = load_site_at(&clone, &files, &metrics, &commit)
+            .unwrap()
+            .unwrap_err();
+        let first = codes(&invalid).first().cloned();
+        assert_eq!(first, Some((PathBuf::from("site.toml"), code)), "{tree:?}");
+        assert_eq!(outcomes(&metrics)[0].1, vec![("outcome", "invalid")]);
+    }
+}
+
+#[test]
+fn a_repository_that_cannot_be_read_is_not_a_problem_of_the_configuration() {
+    let (repositories, clone, commit) = committed(&[("site.toml", EntryKind::File, b"site")]);
+    repositories.fail("read", GitError::NoRepository { path: "/c".into() });
+    let files = FakeConfigurationFiles::default();
+    let metrics = FakeMetrics::default();
+    assert!(load_site_at(&clone, &files, &metrics, &commit).is_err());
 }

@@ -10,7 +10,7 @@ use opentelemetry_sdk::metrics::SdkMeterProvider;
 /// Records metrics through OpenTelemetry instruments, one per catalogue entry, created once at
 /// construction. Values for metrics outside the catalogue, and values the port contract says to
 /// drop, are dropped.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct OtelMetrics {
     counters: BTreeMap<&'static str, opentelemetry::metrics::Counter<u64>>,
     histograms: BTreeMap<&'static str, opentelemetry::metrics::Histogram<f64>>,

@@ -35,6 +35,7 @@ fn build(schema_version: u32) -> IndexBuild {
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         former_page_bases: Vec::new(),
+        digest: domain::configuration::Fingerprint::of(b"index"),
     }
 }
 

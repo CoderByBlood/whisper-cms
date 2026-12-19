@@ -13,7 +13,7 @@ use application::index::{
 };
 use application::repository::{BranchMove, GitError, SiteRepositories, SiteRepository};
 use domain::configuration::{BranchName, RepositorySource, TimeZoneName};
-use domain::content::{ContentId, ContentKind};
+use domain::content::{ContentId, ContentItem, ContentKind, Post};
 use domain::repository::{CommitId, UncommittedChange, VerifiedRecord};
 use testkit::content::{
     SAMPLE_INDEXED_TERMS, SAMPLE_ZONE, sample_indexed_items, sample_indexed_terms,
@@ -53,7 +53,8 @@ fn files(front_matter: &FakeFrontMatter, items: &[IndexedItem]) -> Vec<(String, 
             };
             let id = indexed.item.id();
             (
-                format!("content/{}/{}.md", id.kind().folder(), id.path().as_str()),
+                // As some systems write it, while an item's path is always composed.
+                id.to_string().replace('\u{fc}', "u\u{308}"),
                 write_content_file(front_matter, &file).into_bytes(),
             )
         })
@@ -147,6 +148,7 @@ fn earlier() -> (FakeIndexStore, Vec<IndexedItem>) {
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         former_page_bases: Vec::new(),
+        digest: domain::configuration::Fingerprint::of(b"index"),
     };
     (FakeIndexStore::default().with_index(build, &items), items)
 }
@@ -181,6 +183,7 @@ fn a_rebuild_writes_every_item_with_its_body_and_the_build_record() {
             redirects: testkit::content::default_redirects()
                 .digest(testkit::content::sample_base()),
             former_page_bases: Vec::new(),
+            digest: rebuilt.build.digest,
         }
     );
     let unaddressed: Option<Vec<IndexedItem>> = store.committed_items().map(|items| {
@@ -380,6 +383,23 @@ fn items_are_put_in_identity_order() {
     sorted.sort();
     assert_eq!(put, sorted);
     assert_eq!(put.len(), sample_indexed_items().len());
+}
+
+#[test]
+fn a_file_is_read_by_its_own_name_though_the_item_s_is_composed() {
+    let path = domain::content::ContentPath::new("z\u{fc}ge").unwrap();
+    let mut item = sample_indexed_items()
+        .into_iter()
+        .find(|item| item.item.id().kind() == ContentKind::Post)
+        .unwrap();
+    let mut details = item.item.details().clone();
+    details.slug = domain::content::Slug::new("trains").unwrap();
+    item.item = ContentItem::Post(Post::new(ContentKind::Post, path, details, false).unwrap());
+    let site = Site::with(&[item.clone()], &[]);
+    let store = FakeIndexStore::default();
+    site.rebuild(&store).unwrap();
+    let found = store.open().unwrap().get(&item.item.id()).unwrap();
+    assert_eq!(found.unwrap().body, item.body);
 }
 
 #[test]
@@ -1085,6 +1105,59 @@ mod redirects {
             .map(domain::address::Segment::as_str)
             .collect();
         assert_eq!(bases, ["seite"]);
+    }
+
+    #[test]
+    fn any_commit_can_be_indexed_whatever_is_checked_out() {
+        let history = History::of(&[
+            &[("site.toml", SITE), (HELLO, &post("one", "Hi\n"))],
+            &[(HELLO, &post("two", "Hi\n"))],
+        ]);
+        let commits = history.commits();
+        let clone = history.cloned();
+        let checked_out = history.index(SITE).1.build;
+        // What stops `rebuild_index`: an altered working copy, and nothing checked out.
+        clone.edit(HELLO, Some(b"changed"));
+        clone.detach();
+        let earlier = history.index_commit(&clone, &commits[0], SITE).build;
+        assert_eq!((&earlier.commit, earlier.posts), (&commits[0], 1));
+        let later = history.index_commit(&clone, &commits[1], SITE).build;
+        assert_eq!(later, checked_out);
+        assert_ne!(later.digest, earlier.digest);
+    }
+
+    #[test]
+    fn the_digest_is_of_everything_the_index_holds() {
+        let digest = |site: &str, hello: &str| {
+            let history = History::of(&[&[("site.toml", site), (HELLO, hello)]]);
+            history.index(site).1.build.digest
+        };
+        let first = digest(SITE, &post("one", "Hi\n"));
+        assert_eq!(digest(SITE, &post("one", "Hi\n")), first);
+        let with = |settings: &str| digest(&format!("{SITE}{settings}"), &post("one", "Hi\n"));
+        let digests = [
+            first,
+            digest(SITE, &post("one", "Ho\n")),
+            digest(SITE, &post("two", "Hi\n")),
+            with("[permalinks]\nposts = \"/{slug}/\"\n"),
+            with(
+                "[taxonomies.moods]\nname = \"Moods\"\nkinds = [\"posts\"]\nbase = \"m\"\n[[redirects]]\nfrom = \"/a/\"\nto = \"/b/\"\n",
+            ),
+            with("[[redirects]]\nfrom = \"/a/\"\nto = \"/c/\"\n"),
+            History::of(&[
+                &[(
+                    "site.toml",
+                    &format!("{SITE}[permalinks]\npage_base = \"seite\"\n"),
+                )],
+                &[("site.toml", SITE), (HELLO, &post("one", "Hi\n"))],
+            ])
+            .index(SITE)
+            .1
+            .build
+            .digest,
+        ];
+        let distinct: std::collections::BTreeSet<_> = digests.iter().collect();
+        assert_eq!(distinct.len(), digests.len());
     }
 
     #[test]

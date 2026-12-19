@@ -2,6 +2,7 @@
 //! FR-009, FR-014, FR-020, SC-001, SC-004).
 
 use crate::process;
+use crate::terminal::Terminal;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -916,123 +917,23 @@ fn no_value_reaches_any_output_or_exported_telemetry() {
 /// (`ConPTY`) on Windows.
 #[test]
 fn set_prompts_without_echo_on_a_terminal() {
-    use portable_pty::{CommandBuilder, PtySize, native_pty_system};
-    use std::io::Read as _;
-    use std::time::Duration;
     let instance = Instance::with_environment_key().unwrap();
-    let size = PtySize {
-        rows: 24,
-        cols: 200,
-        pixel_width: 0,
-        pixel_height: 0,
-    };
-    let pair = native_pty_system().openpty(size).unwrap();
-    let mut whisper = CommandBuilder::new(env!("CARGO_BIN_EXE_whisper"));
-    whisper.args(["secret", "set", "token", "--settings", "settings.toml"]);
-    whisper.cwd(&instance.work);
-    for variable in process::VARIABLES.iter().chain(&process::LOCATIONS) {
-        whisper.env_remove(variable);
-    }
-    whisper.env("WHISPER_SECRETS_KEY", KEY);
-    whisper.env("NO_COLOR", "1");
-    let mut child = pair.slave.spawn_command(whisper).unwrap();
-    drop(pair.slave);
-    // The terminal's output is read on another thread: it ends only when the terminal closes.
-    let mut reader = pair.master.try_clone_reader().unwrap();
-    let (sender, received) = std::sync::mpsc::channel();
-    let reading = std::thread::spawn(move || {
-        let mut buffer = [0; 256];
-        while let Ok(read @ 1..) = reader.read(&mut buffer) {
-            if sender.send(buffer[..read].to_vec()).is_err() {
-                break;
-            }
-        }
-    });
-    // A Windows pseudo-console may ask the terminal who it is and where its cursor is, and wait
-    // for the answers before it runs the command; answer as a terminal would.
-    let mut keyboard = pair.master.take_writer().unwrap();
-    let mut seen = Vec::new();
-    while !plain(&seen).contains("value for token (production): ") {
-        match received.recv_timeout(Duration::from_secs(30)) {
-            Ok(bytes) => {
-                for answer in answers(&text(&bytes)) {
-                    keyboard.write_all(answer.as_bytes()).unwrap();
-                }
-                keyboard.flush().unwrap();
-                seen.extend(bytes);
-            }
-            Err(error) => panic!("no prompt ({error}); the terminal showed {:?}", text(&seen)),
-        }
-    }
+    let mut terminal = Terminal::run(
+        &instance.work,
+        &["secret", "set", "token", "--settings", "settings.toml"],
+        &[("WHISPER_SECRETS_KEY", KEY)],
+    );
+    terminal.wait_for("value for token (production): ");
     // Type once the prompt is shown and echo is off: the prompt comes just before echo is turned
     // off, so wait a moment after it too, as a person typing would.
-    std::thread::sleep(Duration::from_millis(500));
-    keyboard.write_all(format!("{VALUE}\r").as_bytes()).unwrap();
-    keyboard.flush().unwrap();
-    let status = child.wait().unwrap();
-    // Collect what is left before closing the terminal, which ends the reader.
-    std::thread::sleep(Duration::from_millis(500));
-    drop(keyboard);
-    drop(pair.master);
-    reading.join().unwrap();
-    seen.extend(received.try_iter().flatten());
-    let shown = plain(&seen);
-    assert!(status.success(), "{shown:?}");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    terminal.type_keys(&format!("{VALUE}\r"));
+    let (succeeded, shown) = terminal.finish();
+    assert!(succeeded, "{shown:?}");
     assert!(shown.contains("stored token for production"), "{shown:?}");
     assert!(!shown.contains(VALUE), "the value was echoed: {shown:?}");
     assert_eq!(
         instance.read("production", "token"),
         Ok(VALUE.as_bytes().to_vec())
     );
-}
-
-/// A terminal's answers to the queries in `output`: device attributes (`ESC [ c`) and the cursor
-/// position (`ESC [ 6 n`).
-fn answers(output: &str) -> Vec<&'static str> {
-    let attributes = output.matches("\u{1b}[c").count() + output.matches("\u{1b}[0c").count();
-    let position = output.matches("\u{1b}[6n").count();
-    std::iter::repeat_n("\u{1b}[?61;4c", attributes)
-        .chain(std::iter::repeat_n("\u{1b}[1;1R", position))
-        .collect()
-}
-
-/// The text a terminal shows for `output`: control sequences are removed, and a cursor move to the
-/// right (which a Windows pseudo-console writes for spaces) becomes that many spaces.
-fn plain(output: &[u8]) -> String {
-    let output = text(output);
-    let mut plain = String::new();
-    let mut characters = output.chars();
-    while let Some(character) = characters.next() {
-        if character != '\u{1b}' {
-            plain.push(character);
-            continue;
-        }
-        match characters.next() {
-            Some('[') => {
-                let mut parameters = String::new();
-                let mut last = None;
-                for character in characters.by_ref() {
-                    if ('@'..='~').contains(&character) {
-                        last = Some(character);
-                        break;
-                    }
-                    parameters.push(character);
-                }
-                if last == Some('C') {
-                    let spaces = parameters.parse().unwrap_or(1);
-                    plain.extend(std::iter::repeat_n(' ', spaces));
-                }
-            }
-            Some(']') => {
-                let ended = characters
-                    .by_ref()
-                    .find(|c| matches!(c, '\u{7}' | '\u{1b}'));
-                if ended == Some('\u{1b}') {
-                    characters.next();
-                }
-            }
-            _ => {}
-        }
-    }
-    plain
 }

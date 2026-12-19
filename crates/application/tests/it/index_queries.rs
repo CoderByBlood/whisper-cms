@@ -25,6 +25,7 @@ fn index() -> FakeIndex {
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         former_page_bases: Vec::new(),
+        digest: domain::configuration::Fingerprint::of(b"index"),
     };
     FakeIndexStore::default()
         .with_index(build, &sample_indexed_items())

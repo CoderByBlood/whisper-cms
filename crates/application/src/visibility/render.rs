@@ -15,6 +15,7 @@ use crate::configuration::redirects::site_path;
 use crate::content::{SiteFile, SiteRules, kind_label, site_file};
 use crate::index::{ContentIndex, IndexError, IndexStore, IndexedItem};
 use crate::markup::{ContentMarkup, Excess, LinkAnswer};
+use crate::serving::Validity;
 
 /// What `render_content` gives for one item.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +56,16 @@ impl RenderError {
     }
 }
 
+/// What rendering an item gives.
+pub(crate) struct Rendering {
+    /// Its HTML and outline, or the limit its body is over.
+    pub(crate) content: Result<RenderedContent, Excess>,
+    /// How many links and other addresses its body holds.
+    links: u64,
+    /// When the content is the same, and visitors see the item or not as now.
+    pub(crate) validity: Validity,
+}
+
 impl<I: ContentIndex> Visitors<'_, I> {
     /// The safe HTML of `item` and its outline, as `markup` reads its body, on a site with
     /// `rules`. A link to a content file leads to the present address of its item, below the base
@@ -72,38 +83,49 @@ impl<I: ContentIndex> Visitors<'_, I> {
         rules: SiteRules<'_>,
         item: &IndexedItem,
     ) -> Result<Result<RenderedContent, Excess>, IndexError> {
-        self.render_counting(markup, rules, item)
-            .map(|(rendered, _)| rendered)
+        self.render_noting(markup, rules, item)
+            .map(|rendering| rendering.content)
     }
 
-    /// [`Self::render`], and how many links and other addresses the body holds.
-    fn render_counting(
+    /// [`Self::render`], with how many links and other addresses the body holds, and the moments
+    /// at which the result, and whether visitors see `item`, are the same.
+    pub(crate) fn render_noting(
         &self,
         markup: &impl ContentMarkup,
         rules: SiteRules<'_>,
         item: &IndexedItem,
-    ) -> Result<(Result<RenderedContent, Excess>, u64), IndexError> {
+    ) -> Result<Rendering, IndexError> {
         let id = item.item.id();
         let mut links = 0;
+        let mut validity = Validity::of(item.visible_from, self.moment());
         let mut failed = None;
-        let rendered = markup.render(&item.body, rules.html, |written, used| {
+        let content = markup.render(&item.body, rules.html, |written, used| {
             links += 1;
-            self.answer(&id, written, used, rules)
+            self.answer(&id, written, used, rules, &mut validity)
                 .unwrap_or_else(|error| {
                     failed = Some(error);
                     LinkAnswer::Nowhere
                 })
         });
-        failed.map_or(Ok((rendered, links)), Err)
+        failed.map_or(
+            Ok(Rendering {
+                content,
+                links,
+                validity,
+            }),
+            Err,
+        )
     }
 
-    /// Where `written`, in the item `from`, leads.
+    /// Where `written`, in the item `from`, leads. `validity` is narrowed to the moments at which it
+    /// leads there.
     fn answer(
         &self,
         from: &ContentId,
         written: &str,
         used: AddressUse,
         rules: SiteRules<'_>,
+        validity: &mut Validity,
     ) -> Result<LinkAnswer, IndexError> {
         let address = match LinkTarget::of(from, written, used) {
             Err(_) => None,
@@ -118,9 +140,15 @@ impl<I: ContentIndex> Visitors<'_, I> {
             Ok(LinkTarget::ContentFile { path, suffix }) => match item_at(&path, rules) {
                 // Its own anchor needs no address, which a draft may not have.
                 Some(id) if id == *from && suffix.starts_with('#') => Some(suffix),
-                Some(id) => self
-                    .address(&id)?
-                    .map(|address| site_path(&address, rules.base) + &suffix),
+                Some(id) => {
+                    let linked = self.index.get(&id)?;
+                    if let Some(linked) = &linked {
+                        *validity = validity.and(Validity::of(linked.visible_from, self.moment()));
+                    }
+                    self.visible(linked)
+                        .and_then(|linked| linked.address)
+                        .map(|address| site_path(&address, rules.base) + &suffix)
+                }
                 None => None,
             },
         };
@@ -159,16 +187,16 @@ pub fn render_content<S: IndexStore>(
         let index = store.open().map_err(ListError::from)?;
         same_site(index.build(), checked_out, rules)?;
         // A failing read comes only from a damaged index.
-        let (rendered, links) = index
+        let rendering = index
             .get(id)
             .and_then(|item| {
-                item.map(|item| Visitors::new(&index, moment).render_counting(markup, rules, &item))
+                item.map(|item| Visitors::new(&index, moment).render_noting(markup, rules, &item))
                     .transpose()
             })
             .map_err(ListError::from)?
             .ok_or(RenderError::NotFound)?;
-        span.record("links", links);
-        rendered.map_err(RenderError::TooComplex)
+        span.record("links", rendering.links);
+        rendering.content.map_err(RenderError::TooComplex)
     });
     record(&span, result.as_ref().err());
     result.map(|rendered| ContentReport {

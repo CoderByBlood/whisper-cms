@@ -250,6 +250,7 @@ fn a_listing_runs_in_its_span_with_counts_and_no_content() {
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         former_page_bases: Vec::new(),
+        digest: domain::configuration::Fingerprint::of(b"index"),
     };
     let store = FakeIndexStore::default().with_index(build, &sample_indexed_items());
     let moment = jiff::Timestamp::from_second(1_797_000_000).unwrap();
@@ -308,6 +309,7 @@ fn a_term_listing_runs_in_its_span_with_counts_and_no_names() {
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         former_page_bases: Vec::new(),
+        digest: domain::configuration::Fingerprint::of(b"index"),
     };
     let store = FakeIndexStore::default().with_terms_index(
         build,
@@ -407,6 +409,7 @@ fn a_type_listing_runs_in_its_span_with_its_outcome_and_no_names() {
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         former_page_bases: Vec::new(),
+        digest: domain::configuration::Fingerprint::of(b"index"),
     };
     let store = FakeIndexStore::default().with_index(build, &[]);
     let list = |types: &domain::content::ContentTypes| {
@@ -544,6 +547,7 @@ fn a_resolution_records_its_outcome_and_target_and_never_the_address() {
         permalinks: domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
         former_page_bases: Vec::new(),
+        digest: domain::configuration::Fingerprint::of(b"index"),
     };
     let items = testkit::resolution::addressed_items(&build, &sample_indexed_items());
     let store = FakeIndexStore::default().with_index(build, &items);

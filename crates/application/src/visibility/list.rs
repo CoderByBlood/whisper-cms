@@ -151,7 +151,7 @@ pub fn list_content<S: IndexStore>(
 
 /// Checks that `build` is of the commit `checked_out` and has the time zone, the content types,
 /// the taxonomies, and the permalinks of `rules`, which the addresses it stores depend on.
-pub(super) fn same_site(
+pub(crate) fn same_site(
     build: &IndexBuild,
     checked_out: &CommitId,
     rules: SiteRules<'_>,

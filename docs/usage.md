@@ -1,18 +1,85 @@
 # Using WhisperCMS
 
-- [ ] TODO: Complete this section
+`whisper` is one program: it creates a site, checks it, and serves it to visitors. Everything about a
+site is in its Git repository; each machine that works with the site has a *site directory*, with a
+clone of the repository, and a settings file ([Configuration](configuration.md)).
 
 ## Installation
 
-- [ ] TODO: Complete this section
+There are no packages yet. Build the program with the Rust toolchain that `rust-toolchain.toml` names:
+`cargo build --release` writes `target/release/whisper`. It runs on macOS, Windows, and Linux, and needs
+the `git` program only for a repository at a local path.
 
-## Running the App
+## Run a server
 
-- [ ] TODO: Complete this section
+`whisper serve` serves a site to its visitors, until it is stopped:
 
-## Example Usage
+```text
+$ whisper serve
+repository  production  main  d0025bc40615
+integrity   no problems
+index       reused, 1000 posts, 0 pages
+serving     http://127.0.0.1:8080/  fingerprint sha256:4be1…
+```
 
-- [ ] TODO: Complete this section
+### `whisper serve [--listen ADDRESS] [--environment NAME] [--format human|json]`
+
+It does everything `whisper pull`, `whisper integrity`, `whisper validate`, and `whisper rebuild-index` do,
+in this order, and listens only when all of it has succeeded:
+
+1. It clones the repository, or pulls its branches, and accepts only commits whose signers the policy
+   allows. A remote that cannot be used, and a refused commit, are warnings: the site is served at its last
+   verified commit.
+2. It checks the repository's integrity.
+3. It checks the configuration, policy, and content of the commit, and indexes it, unless the index is
+   already that of the commit.
+
+What to serve and where are settings ([Configuration](configuration.md#local-instance-settings)):
+
+- `--listen` (`WHISPER_LISTEN`, `server.listen`) is an IP address and a port. By default it is
+  `127.0.0.1:8080`, which only the same machine can reach.
+- `--environment` (`WHISPER_ENVIRONMENT`, `server.environment`) is needed when the site has several.
+
+The server answers from the commit it started on. To serve newer commits, and after a change of the
+settings, restart it. An environment that a new commit adds to `site.toml` can be served once
+`whisper pull` has fetched its branch. While the server runs, commands that read the index, such as
+`whisper content list`, exit 75; `whisper pull` works.
+
+The *fingerprint* identifies everything the answers come from: servers that report the same one, on any
+platform, give the same answers at the same moment.
+
+With `--format json` it writes one line when it serves, or one when it does not start
+(`docs/schemas/serve.schema.json`). Problems are reported as the commands above report them, with their
+[exit statuses](#exit-statuses); besides those, 69 says that the address cannot be listened on, and 73 that
+the index or the folder for media cannot be written.
+
+### What visitors get
+
+- Themes come with a later version. Until then every address of something visitors may see answers *This
+  site has no theme installed yet* (503), and any other is not found (404), a draft or scheduled post
+  included. A scheduled post appears at its moment without a restart.
+- [Redirects](#addresses), declared and automatic, keep the query of the request, unless the target has one.
+- Files in the repository's `media/` folder are delivered at `/media/…`, below the site's base address:
+  whole, in part, or not at all when the browser has them already. Names that start with `.` are not found.
+  A file that could run script, such as an SVG, runs none. The files are first written to `cache/media/`
+  in the site directory, which each start empties; never back it up.
+- `/_whisper/health` answers `healthy` (200) while the server accepts requests, for monitoring. Addresses
+  that start with `/_whisper/` belong to the server, whatever the site's base address.
+
+### Open a server to others
+
+The server does not encrypt. Put a reverse proxy with a certificate in front of it, on the same machine,
+and leave `server.listen` as it is. The proxy must pass on the path as the visitor sent it. The server
+ignores `Host` and the `Forwarded` headers: `site.base_address` says where the site is. One visitor may not
+hold it up (a slow or large request is cut off, and at most 1,000 connections are open), but there are no
+limits for each visitor's address yet; set those in the proxy.
+
+### Stop a server
+
+Press Ctrl+C, or send `SIGTERM` as service managers do. The server accepts no new visitors, finishes the
+answers in progress for up to 30 seconds, writes `stopped`, and exits 0. A second signal ends the wait, and the
+last line then says how many connections were closed early. Stopped before it serves, or killed, it leaves
+nothing that the next start cannot use.
 
 ## Creating a site
 
@@ -159,7 +226,7 @@ interrupted leaves the previous index as it was. It finds the instance as `whisp
 
 ```text
 $ whisper rebuild-index
-indexed 3 posts, 2 pages, 4 recipes, 5 terms, 15 addresses, 2 declared and 4 automatic redirects from 5b6c7d8e9f0a (schema 7) in 0.2 s
+indexed 3 posts, 2 pages, 4 recipes, 5 terms, 15 addresses, 2 declared and 4 automatic redirects from 5b6c7d8e9f0a (schema 8) in 0.2 s
 ```
 
 Each content type `site.toml` declares that has items is counted after posts and pages, by slug.
@@ -179,7 +246,7 @@ It refuses, and leaves the index untouched, when:
 - the configuration, the policy, or the content is invalid, which it reports as `whisper validate`
   does.
 
-`--format json` prints `{"outcome":"built","commit":…,"schema_version":7,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"declared_redirects":…,"automatic_redirects":…,"seconds":…}`,
+`--format json` prints `{"outcome":"built","commit":…,"schema_version":8,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"declared_redirects":…,"automatic_redirects":…,"seconds":…}`,
 or `{"outcome":"refused"|"failed","reason":…,"message":…}`, with `changes` for uncommitted changes
 and the `whisper validate` fields `format`, `valid`, and `files` for invalid content.
 
@@ -191,7 +258,7 @@ and the `whisper validate` fields `format`, `valid`, and `files` for invalid con
 | 65 | Nothing checked out, an unfinished update, an unverified commit, uncommitted changes, or a damaged repository. |
 | 66 | The site directory holds no repository. |
 | 73 | The index folder cannot be created. |
-| 75 | Another WhisperCMS process is using the index; wait for it to finish and run the command again. |
+| 75 | Another WhisperCMS process is using the index; wait for it to finish, or stop it if it is a server, and run the command again. |
 | 78 | Invalid settings, `site.toml`, policy, or content. |
 
 ### `whisper content list [--at MOMENT] [--type KIND] [--format human|json]`

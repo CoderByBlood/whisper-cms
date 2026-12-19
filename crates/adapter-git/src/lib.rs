@@ -7,12 +7,14 @@
 mod branches;
 mod changes;
 mod history;
+mod media;
 mod remote;
 mod tree;
 mod verify;
 mod working_copy;
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -27,6 +29,8 @@ use domain::repository::{
     TreeEntry, UncommittedChange, VerifiedRecord, WorkingCopyUpdate,
 };
 
+pub use media::CommitMedia;
+
 /// Creates, opens, and clones site repositories with `gix`.
 #[derive(Clone, Debug, Default)]
 pub struct GixRepositories {
@@ -37,6 +41,17 @@ pub struct GixRepositories {
 }
 
 impl GixRepositories {
+    /// The repository at `path`.
+    fn opened(&self, path: &Path) -> Result<GixRepository, GitError> {
+        gix::open_opts(path, open_options())
+            .map(|repository| GixRepository {
+                repository,
+                path: path.to_path_buf(),
+                options: self.clone(),
+            })
+            .map_err(damaged)
+    }
+
     /// These repositories, trusting the PEM certificate `pem` as a root for HTTPS remotes, in
     /// addition to those the platform trusts (research R3).
     ///
@@ -148,15 +163,7 @@ impl SiteRepositories for GixRepositories {
         if !path.join(".git").exists() {
             return Ok(None);
         }
-        gix::open_opts(path, open_options())
-            .map(|repository| {
-                Some(GixRepository {
-                    repository,
-                    path: path.to_path_buf(),
-                    options: self.clone(),
-                })
-            })
-            .map_err(damaged)
+        self.opened(path).map(Some)
     }
 
     fn clone_from(
@@ -173,34 +180,44 @@ impl SiteRepositories for GixRepositories {
                 path: path.to_path_buf(),
             });
         }
-        let cloned = create(path)
-            .map_err(io_error(path))
+        // Cloned beside its place and then moved there whole, so that being interrupted, even by a
+        // power failure, never leaves what looks like a repository (specs/018-server-runtime
+        // research R4). What an interrupted clone left is removed first.
+        let unfinished = unfinished(path);
+        let _ = fs::remove_dir_all(&unfinished);
+        let cloned = create(&unfinished)
+            .map_err(io_error(&unfinished))
             .map(|repository| GixRepository {
                 repository,
-                path: path.to_path_buf(),
+                path: unfinished.clone(),
                 options: self.clone(),
             })
-            .and_then(|clone| {
-                remote::clone_into(&clone, source, start, credentials).map(|()| clone)
-            });
+            // Closes the clone: Windows does not move a directory with open files.
+            .and_then(|clone| remote::clone_into(&clone, source, start, credentials))
+            .and_then(|()| put_in_place(&unfinished, path).map_err(io_error(path)))
+            .and_then(|()| self.opened(path));
         if cloned.is_err() {
-            remove_clone(path, existed);
+            let _ = fs::remove_dir_all(&unfinished);
+            if existed {
+                let _ = fs::create_dir_all(path);
+            }
         }
         cloned
     }
 }
 
-/// Removes what a failed clone left at `path`: everything, or only its contents when the
-/// directory `existed` before.
-fn remove_clone(path: &Path, existed: bool) {
-    if existed {
-        let entries = fs::read_dir(path).into_iter().flatten().flatten();
-        for entry in entries {
-            let _ = fs::remove_dir_all(entry.path()).or_else(|_| fs::remove_file(entry.path()));
-        }
-    } else {
-        let _ = fs::remove_dir_all(path);
-    }
+/// Where the repository for `path` is cloned until it is whole: `repository.cloning` beside
+/// `repository`.
+fn unfinished(path: &Path) -> PathBuf {
+    let mut name = path.components().collect::<PathBuf>().into_os_string();
+    name.push(".cloning");
+    PathBuf::from(name)
+}
+
+/// Moves the directory `from` to `to`, which is missing or an empty directory.
+fn put_in_place(from: &Path, to: &Path) -> io::Result<()> {
+    let _ = fs::remove_dir(to);
+    fs::rename(from, to)
 }
 
 impl SiteRepository for GixRepository {

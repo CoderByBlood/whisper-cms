@@ -100,6 +100,30 @@ pub const INDEX_REBUILD_DURATION: Histogram = Histogram::new(
     &[],
 );
 
+/// Requests answered by the web server, by method and how they were answered.
+pub const HTTP_REQUESTS: Counter = Counter::new(
+    "whisper.http.requests",
+    Unit::Count,
+    "Requests answered by the web server.",
+    &["method", "outcome"],
+);
+
+/// Time until the answer to a request was ready to be sent.
+pub const HTTP_REQUEST_DURATION: Histogram = Histogram::new(
+    "whisper.http.request.duration",
+    Unit::Seconds,
+    "Time until the answer to a request was ready to be sent.",
+    &["outcome"],
+);
+
+/// Asks for an item's rendered content while serving, by whether it had to be made.
+pub const CONTENT_RENDERS: Counter = Counter::new(
+    "whisper.content.renders",
+    Unit::Count,
+    "Asks for rendered content while serving.",
+    &["outcome"],
+);
+
 /// Every metric. A metric not listed here is not exported.
 pub const CATALOGUE: &[Metric] = &[
     COMMAND_DURATION.metric(),
@@ -113,6 +137,9 @@ pub const CATALOGUE: &[Metric] = &[
     CONTENT_ITEMS.metric(),
     INDEX_ITEMS.metric(),
     INDEX_REBUILD_DURATION.metric(),
+    HTTP_REQUESTS.metric(),
+    HTTP_REQUEST_DURATION.metric(),
+    CONTENT_RENDERS.metric(),
 ];
 
 /// Name endings that repeat the unit, which the unit field already gives.

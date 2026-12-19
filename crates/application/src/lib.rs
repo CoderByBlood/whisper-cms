@@ -11,5 +11,6 @@ pub mod markup;
 pub mod policy;
 pub mod repository;
 pub mod secrets;
+pub mod serving;
 pub mod telemetry;
 pub mod visibility;

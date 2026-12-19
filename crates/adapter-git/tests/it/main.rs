@@ -11,6 +11,7 @@ mod conformance;
 mod history;
 mod https;
 mod initialize;
+mod media;
 mod pull;
 mod read;
 mod timing;

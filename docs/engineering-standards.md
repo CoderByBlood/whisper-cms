@@ -208,7 +208,15 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   `telemetry-backend` category holds `tracing-subscriber`, `opentelemetry_sdk`,
   `opentelemetry-otlp`, and `tracing-opentelemetry`, which only `adapter-telemetry` uses; its
   `policy-engine` category holds `cedar-policy`, which only `adapter-policy` uses; its `markup`
-  category holds the Markdown and HTML libraries, which only `adapter-markup` uses.
+  category holds the Markdown and HTML libraries, which only `adapter-markup` uses; its
+  `model-client` category holds clients and engines for AI models.
+- **No model on the request path (Principle VI, AD-067):** `crates/xtask/request-path.toml` names the
+  crates a request runs through, the modules where its code starts, and the reserved places of the
+  model gateway, `application::models` and `adapter-models`. The `dependency-graph` guardrail fails
+  if such a crate reaches a `model-client` crate or the gateway's; the `source-rules` guardrail
+  follows imports and paths from `application::serving`, `adapter-http`, and `adapter-cache` through
+  the workspace's modules, and fails if they lead to the gateway's module. Each finding names the
+  way there. A crate or module the file names and the workspace lacks is a finding too.
 - **Telemetry and errors:** `tracing` (the instrumentation facade) and `thiserror` (typed errors)
   may be used by any crate except that `domain` stays free of `tracing`. The OpenTelemetry crates
   are pinned to one minor release together, with OTLP over HTTP through a blocking `reqwest`
@@ -250,6 +258,9 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   already on the `storage-engine` list of `banned-core-crates.toml`. Its single principal
   maintainer is an approved exception to the maintenance rule (TD-23). The index is derived: a
   rebuild replaces it in one transaction.
+- **Web server:** only `adapter-http` uses `hyper` (features `http1` and `server`), `hyper-util` (`tokio`), and
+  `tokio`, which stay banned from the core (AD-065). `gix` is built with its `parallel` feature, so that
+  requests on several threads can read one repository.
 - **Content rendering:** only `adapter-markup` reads Markdown (`comrak`, default features off) and
   HTML (`ammonia`, the sanitizer, and `html5ever`, the browser-grade parser it is built on), so both
   stay replaceable behind the `ContentMarkup` port. `ammonia` always runs last, and no other code
@@ -265,6 +276,7 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
 | Check | Tool | Rule |
 | ----- | ---- | ---- |
 | Dependency graph | `cargo xtask check` (`dependency-graph`), reading `cargo metadata` | I |
+| No model on the request path | `cargo xtask check` (`dependency-graph` and `source-rules`), reading `crates/xtask/request-path.toml` | VI |
 | Property-based tests | `proptest` | XVI.6 |
 | No `#[cfg(test)]` in `src/` | `cargo xtask check` (`source-rules`), parsing `crates/*/src/` | XVI.5 |
 | Ordinary tests, and their time limit | `cargo xtask check` (`tests`), running `cargo-nextest` | XVI |

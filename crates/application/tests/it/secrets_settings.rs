@@ -51,6 +51,7 @@ fn the_platform_store_is_the_default_key_source() {
             base: PathBuf::from(abs("/work")),
             site_directory: Some(PathBuf::from("site")),
             repository: None,
+            ..Overrides::default()
         },
     )
     .unwrap();

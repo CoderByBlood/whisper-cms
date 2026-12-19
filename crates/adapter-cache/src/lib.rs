@@ -1,0 +1,153 @@
+//! Keeping rendered content in memory for reuse, within a limit
+//! (specs/018-server-runtime research R6).
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use application::serving::{Kept, RenderedItems};
+use domain::content::ContentId;
+use domain::html::RenderedContent;
+use jiff::Timestamp;
+
+/// One result may take this part of the limit. A larger one is given but not kept, as it would push
+/// out many others.
+const LARGEST_PART: usize = 8;
+
+/// Keeps rendered content in memory, at most a fixed number of bytes of it. What was not used for the
+/// longest time goes first. It is lost when the program ends.
+#[derive(Debug)]
+pub struct MemoryItems {
+    limit: usize,
+    /// Interior mutability: requests on every thread share what is kept. Held only to look up and to
+    /// put in, never while content is made.
+    shelf: Mutex<Shelf>,
+}
+
+/// What is kept, and the items whose content is being made.
+#[derive(Debug, Default)]
+struct Shelf {
+    entries: HashMap<ContentId, Entry>,
+    /// The items kept, by their last use, the oldest first.
+    order: BTreeMap<u64, ContentId>,
+    /// The bytes that the entries take.
+    size: usize,
+    /// Counts the uses.
+    uses: u64,
+    /// A turn for each item whose content is being made. Whoever has it makes the content, and others
+    /// who ask for the same item wait for it. Interior mutability, for the same reason.
+    turns: HashMap<ContentId, Arc<Mutex<()>>>,
+}
+
+/// One item's content.
+#[derive(Debug)]
+struct Entry {
+    kept: Kept,
+    size: usize,
+    /// Its last use: its place in the order.
+    used: u64,
+}
+
+impl Shelf {
+    /// The content of `id`, if it is kept and valid at `moment`, as used now.
+    fn find(&mut self, id: &ContentId, moment: Timestamp) -> Option<Arc<RenderedContent>> {
+        self.entries
+            .get_mut(id)
+            .filter(|entry| entry.kept.validity.holds(moment))
+            .map(|entry| {
+                self.uses += 1;
+                self.order.remove(&entry.used);
+                self.order.insert(self.uses, id.clone());
+                entry.used = self.uses;
+                Arc::clone(&entry.kept.content)
+            })
+    }
+
+    /// Keeps `kept` as the content of `id` instead of what was kept, and removes what was not used for
+    /// longest until all of it fits in `limit`.
+    fn put(&mut self, id: &ContentId, kept: Kept, limit: usize) {
+        self.remove(id);
+        // Its identity is kept twice.
+        let names = 2 * (size_of_val(id) + id.path().to_string().len());
+        let size = kept.size() + size_of::<Entry>() + names;
+        if size > limit / LARGEST_PART {
+            return;
+        }
+        while self.size + size > limit
+            && let Some((_, oldest)) = self.order.pop_first()
+        {
+            self.remove(&oldest);
+        }
+        self.uses += 1;
+        self.size += size;
+        self.order.insert(self.uses, id.clone());
+        let used = self.uses;
+        self.entries.insert(id.clone(), Entry { kept, size, used });
+    }
+
+    fn remove(&mut self, id: &ContentId) {
+        if let Some(removed) = self.entries.remove(id) {
+            self.order.remove(&removed.used);
+            self.size -= removed.size;
+        }
+    }
+
+    /// The turn to make the content of `id`.
+    fn turn(&mut self, id: &ContentId) -> Arc<Mutex<()>> {
+        Arc::clone(self.turns.entry(id.clone()).or_default())
+    }
+
+    /// Forgets the `turn` of `id` when nobody else waits for it.
+    fn finish(&mut self, id: &ContentId, turn: Arc<Mutex<()>>) {
+        drop(turn);
+        // Others take theirs while they hold the shelf, so none can be added now.
+        self.turns
+            .retain(|waited, turn| waited != id || Arc::strong_count(turn) > 1);
+    }
+}
+
+impl MemoryItems {
+    /// Keeps nothing yet, and then never more than about `limit` bytes.
+    #[must_use]
+    pub fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            shelf: Mutex::default(),
+        }
+    }
+
+    fn shelf(&self) -> MutexGuard<'_, Shelf> {
+        self.shelf.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl RenderedItems for MemoryItems {
+    fn get_or_make<E>(
+        &self,
+        id: &ContentId,
+        moment: Timestamp,
+        make: impl FnOnce() -> Result<Kept, E>,
+    ) -> Result<(Arc<RenderedContent>, bool), E> {
+        let found = self.shelf().find(id, moment);
+        if let Some(content) = found {
+            return Ok((content, false));
+        }
+        let turn = self.shelf().turn(id);
+        // When `make` panics, the next one to ask makes the content.
+        let mine = turn.lock().unwrap_or_else(PoisonError::into_inner);
+        // Someone else may have made it while this call waited.
+        let found = self.shelf().find(id, moment);
+        let given = found.map_or_else(
+            || {
+                make().map(|kept| {
+                    let content = Arc::clone(&kept.content);
+                    self.shelf().put(id, kept, self.limit);
+                    (content, true)
+                })
+            },
+            |content| Ok((content, false)),
+        );
+        drop(mine);
+        self.shelf().finish(id, turn);
+        given
+    }
+}
