@@ -48,11 +48,11 @@ fn serve(site: &Site, args: &[&str], env: &[(&str, &str)]) -> Output {
 }
 
 /// Asserts that `whisper serve` does not start, for people and as JSON, with `status`, `reason`, and
-/// `said` on standard error, and never says that it serves.
+/// `said` on standard error, and never says that it serves. Paths in `said` are written with `/`.
 fn refused(site: &Site, args: &[&str], status: i32, reason: &str, said: &str) {
     let output = serve(site, args, &[]);
     assert_status(&output, status);
-    let errors = text(&output.stderr);
+    let errors = text(&output.stderr).replace('\\', "/");
     assert!(errors.contains(said), "{errors}");
     assert!(!text(&output.stdout).contains("serving"), "{errors}");
     let mut json = args.to_vec();

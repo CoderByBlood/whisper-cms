@@ -16,8 +16,8 @@ use crate::process::{LOCATIONS, VARIABLES, text};
 pub struct Terminal {
     /// Gives whether the program succeeded, once it has ended.
     ended: JoinHandle<bool>,
-    /// What is typed. The terminal closes when this does.
-    keyboard: Sender<String>,
+    /// What is typed. The terminal closes at the first `None`.
+    keyboard: Sender<Option<String>>,
     typing: JoinHandle<()>,
     received: Receiver<Vec<u8>>,
     reading: JoinHandle<()>,
@@ -47,22 +47,30 @@ impl Terminal {
         let mut child = pair.slave.spawn_command(whisper).unwrap();
         drop(pair.slave);
         // The terminal's output is read on another thread: it ends only when the terminal closes.
+        // A Windows pseudo-console may ask the terminal who it is and where its cursor is, and wait
+        // for the answers before it runs the command, so that thread answers as a terminal would,
+        // whether or not the test is waiting for output.
         let mut reader = pair.master.try_clone_reader().unwrap();
         let (sender, received) = channel();
+        let (keyboard, typed) = channel::<Option<String>>();
+        let answering = keyboard.clone();
         let reading = thread::spawn(move || {
             let mut buffer = [0; 256];
             while let Ok(read @ 1..) = reader.read(&mut buffer) {
                 let part = buffer.get(..read).unwrap_or_default();
+                for answer in answers(&text(part)) {
+                    // Nobody asks once the terminal has closed.
+                    let _ = answering.send(Some(answer.to_owned()));
+                }
                 if sender.send(part.to_vec()).is_err() {
                     break;
                 }
             }
         });
-        let (keyboard, typed) = channel::<String>();
         let master = pair.master;
         let mut writer = master.take_writer().unwrap();
         let typing = thread::spawn(move || {
-            for keys in typed {
+            for keys in typed.into_iter().map_while(|keys| keys) {
                 writer.write_all(keys.as_bytes()).unwrap();
                 writer.flush().unwrap();
             }
@@ -81,8 +89,6 @@ impl Terminal {
 
     /// Waits until the terminal shows `wanted`, and gives everything it has shown.
     pub fn wait_for(&mut self, wanted: &str) -> String {
-        // A Windows pseudo-console may ask the terminal who it is and where its cursor is, and wait
-        // for the answers before it runs the command; answer as a terminal would.
         while !plain(&self.seen).contains(wanted) {
             let bytes = self.received.recv_timeout(Duration::from_secs(60));
             assert!(
@@ -90,18 +96,14 @@ impl Terminal {
                 "no {wanted:?}; the terminal showed {:?}",
                 text(&self.seen)
             );
-            let bytes = bytes.unwrap();
-            for answer in answers(&text(&bytes)) {
-                self.type_keys(answer);
-            }
-            self.seen.extend(bytes);
+            self.seen.extend(bytes.unwrap());
         }
         plain(&self.seen)
     }
 
     /// Types `keys`.
     pub fn type_keys(&self, keys: &str) {
-        self.keyboard.send(keys.to_owned()).unwrap();
+        self.keyboard.send(Some(keys.to_owned())).unwrap();
     }
 
     /// Waits until the program ends, and gives whether it succeeded and everything it showed.
@@ -109,7 +111,7 @@ impl Terminal {
         let succeeded = self.ended.join().unwrap();
         // Collect what is left before closing the terminal, which ends the reader.
         thread::sleep(Duration::from_millis(500));
-        drop(self.keyboard);
+        self.keyboard.send(None).unwrap();
         self.typing.join().unwrap();
         self.reading.join().unwrap();
         self.seen.extend(self.received.try_iter().flatten());
