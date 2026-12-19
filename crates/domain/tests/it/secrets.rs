@@ -120,16 +120,16 @@ fn protection_keys_parse_from_64_hexadecimal_characters() -> TestResult {
 #[test]
 fn malformed_key_text_is_refused_without_echo() {
     let secretish = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef012345678";
-    for bad in [
-        String::new(),
-        secretish.to_owned(),
-        format!("{secretish}90"),
-        format!("{}g", &HEX[..63]),
-        format!("{} ", &HEX[..62]).repeat(1),
-        "é".repeat(32),
+    for (case, bad) in [
+        ("empty", String::new()),
+        ("63 characters", secretish.to_owned()),
+        ("65 characters", format!("{secretish}90")),
+        ("not hexadecimal", format!("{}g", &HEX[..63])),
+        ("62 characters and a space", format!("{} ", &HEX[..62])),
+        ("not ASCII", "é".repeat(32)),
     ] {
         let error = ProtectionKey::parse_hex(&bad).err();
-        assert_eq!(error, Some(InvalidValue::ProtectionKeyText), "{bad:?}");
+        assert_eq!(error, Some(InvalidValue::ProtectionKeyText), "{case}");
         if let Some(error) = error {
             assert_not_echoed(&error, "abcdef");
         }
@@ -339,7 +339,7 @@ fn a_set_prints_no_value() -> TestResult {
         at(1),
     )?;
     let text = format!("{secrets:?}");
-    assert!(!text.contains("hunter2"), "{text}");
+    assert!(!text.contains("hunter2"), "the set prints a value");
     Ok(())
 }
 

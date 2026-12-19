@@ -222,7 +222,7 @@ fn an_authentic_body_that_is_not_a_valid_set_is_damaged() {
     for (case, bytes) in cases {
         let site = site().unwrap();
         write_store(&site, &sealed(&bytes, &key, 1)).unwrap();
-        let opened = site.store.load(&key);
+        let opened = site.store.load(&key).map(|secrets| secrets.len());
         assert!(
             matches!(&opened, Err(SecretsError::Damaged { reason, .. }) if reason.contains("authentic but")),
             "{case}: {opened:?}"
