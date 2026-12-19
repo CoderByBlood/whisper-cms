@@ -22,6 +22,8 @@ pub enum GuardrailName {
     Coverage,
     /// The timing tests meet their bounds in a release build.
     Timing,
+    /// No benchmark costs more than at the commit the change started from, without an explanation.
+    Benchmarks,
     /// The crates used by admin clients build for every mobile target.
     Mobile,
     /// Only allowed dependency edges exist, and the core reaches no banned crate.
@@ -40,7 +42,7 @@ pub enum GuardrailName {
 
 impl GuardrailName {
     /// Every guardrail, in run order.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Toolchain,
         Self::Fmt,
         Self::Clippy,
@@ -48,6 +50,7 @@ impl GuardrailName {
         Self::Doctests,
         Self::Coverage,
         Self::Timing,
+        Self::Benchmarks,
         Self::Mobile,
         Self::DependencyGraph,
         Self::Allowlist,
@@ -68,6 +71,7 @@ impl GuardrailName {
             Self::Doctests => "doctests",
             Self::Coverage => "coverage",
             Self::Timing => "timing",
+            Self::Benchmarks => "benchmarks",
             Self::Mobile => "mobile",
             Self::DependencyGraph => "dependency-graph",
             Self::Allowlist => "allowlist",

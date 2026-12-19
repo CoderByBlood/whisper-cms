@@ -63,8 +63,8 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - The cost of crossing the boundary is measured against the latency targets in section 10.
 - **Model-Free Request Path:** Model interaction is the slowest and least predictable work in the system, so it is kept out of the request/response cycle entirely.
 - **Local Reasoning:** Functions and abstractions are small, explicit, and testable in isolation.
-- **Benchmark Verification:** Profiling and load tests confirm near-zero abstraction tax before merges.
-- **Policy Evaluation:** Policy is compiled once when it is loaded, and the policies that could apply are prepared per role set and per action, so a decision evaluates only those. A decision takes a few microseconds; it is measured against SC-003 of feature 05 and, from feature 10, by the benchmarks.
+- **Benchmark Verification:** Benchmarks of the hot paths (building the index, resolving addresses, rendering, and policy decisions) run for every pull request, which fails when one takes over 5 % more instructions than at the commit the change started from, unless the change explains it (AD-063).
+- **Policy Evaluation:** Policy is compiled once when it is loaded, and the policies that could apply are prepared per role set and per action, so a decision evaluates only those. A decision takes a few microseconds; its time is held to SC-003 of feature 05 by a timing test, and its cost to that of earlier commits by the benchmarks.
 
 ## 8.4 Configuration and Environment
 **Summary:** Configuration is explicit, versioned, and human-readable.
@@ -305,15 +305,15 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 - **Test Placement:** Tests live in each crate's `tests/` directory or in doctests; no test modules inside `src/`. Tests never reference private items or assert on internal call sequences.
 - **Fakes and Conformance Suites:** Test doubles are fakes implementing port traits. Each port should have a conformance suite, and every implementation, including fakes, must pass it. Shared fakes and suites live in the `testkit` crate, which other crates use only as a dev-dependency (AD-035).
 - **Tooling:** The tools, lints, and CI configuration that enforce these rules are named in [`docs/engineering-standards.md`](../engineering-standards.md) (AD-040).
-- **Local Check:** `cargo xtask check` runs every guardrail (toolchain pin, formatting, lints, tests, doctests, coverage, timing tests in a release build, mobile builds, dependency graph, `dyn` and `unsafe` allowlist, source rules, dependency policy, audit, and Miri) and reports each as passed, failed, or not applicable, without stopping at the first failure. CI runs the same command, so a contributor sees CI's result before pushing (AD-041).
-- **Continuous Integration:** every pull request runs the local check on fresh macOS, Windows, and Linux checkouts, with the timing tests in a job of their own on Linux only, then merges the three platforms' coverage by source region and requires 100 % (AD-042). These five checks are required on `main`. Scheduled jobs audit dependencies daily and run mutation testing weekly against `main`, each keeping one tracking issue (AD-039).
+- **Local Check:** `cargo xtask check` runs every guardrail (toolchain pin, formatting, lints, tests, doctests, coverage, timing tests in a release build, benchmarks, mobile builds, dependency graph, `dyn` and `unsafe` allowlist, source rules, dependency policy, audit, and Miri) and reports each as passed, failed, or not applicable, without stopping at the first failure. CI runs the same command, so a contributor sees CI's result before pushing (AD-041).
+- **Continuous Integration:** every pull request runs the local check on fresh macOS, Windows, and Linux checkouts, with the timing tests and the benchmarks in jobs of their own on Linux only, then merges the three platforms' coverage by source region and requires 100 % (AD-042). These six checks are required on `main`. Scheduled jobs audit dependencies daily and run mutation testing weekly against `main`, each keeping one tracking issue (AD-039).
 - **Coverage:** 100 % of lines, regions, and functions, reached only through contract tests, merged across the platform matrix, with no exclusions. Code no contract can reach is removed. Scheduled mutation testing detects tests that cover code without asserting on it.
 - **Contract Tests:** Validate domain logic and event semantics through public APIs.
 - **Integration Tests:** Simulate full startup + delivery flows in isolated environments.
 - **Property-Based Tests:** Verify determinism of content serialization and Git commits.
 - **Security Tests:** Sandboxing boundaries fuzz-tested for isolation regressions.
 - **Invariant Tests:** Verify that request-path handlers cannot reach the model gateway, that every write path other than change-proposal submission rejects extension identities, that a change proposal no policy covers is held for human approval, that a configuration change is never applied to a running instance, and that committed content contains no visitor personal data.
-- **Benchmark Suites:** Ensure zero-cost abstraction claims hold under load, including the cost of the sandbox boundary.
+- **Benchmark Suite:** Compares the cost of each hot path with the commit a change starts from (section 8.3, AD-063). Each feature adds the benchmarks of its own hot paths, such as the cost of the sandbox boundary.
 - **Unsafe Verification:** The few allowlisted `unsafe` crates run under Miri.
 - **Platform Matrix:** Every component is built and tested on each platform it runs on.
 

@@ -7,9 +7,9 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use xtask::{
-    BANNED_CORE_CRATES, GuardrailName, ProcessRunner, REQUIRED_CHECKS_FILE, ScheduledJob,
-    check_with, coverage_export_command, coverage_merge_command, required_checks_command,
-    scheduled_command,
+    BANNED_CORE_CRATES, BenchmarksError, GuardrailName, ProcessRunner, REQUIRED_CHECKS_FILE,
+    ScheduledJob, benchmarks_command, check_with, coverage_export_command, coverage_merge_command,
+    required_checks_command, scheduled_command,
 };
 
 /// WhisperCMS development tasks.
@@ -31,6 +31,17 @@ enum Command {
         #[arg(long, value_enum, num_args = 1.., conflicts_with = "only")]
         except: Vec<GuardrailName>,
         /// The workspace to check; defaults to this repository.
+        #[arg(long)]
+        workspace: Option<PathBuf>,
+    },
+    /// Time the benchmarks, or compare what they cost with another commit (on Linux).
+    Benchmarks {
+        /// The commit to compare with, such as `main`; without it, only times are given.
+        #[arg(long)]
+        base: Option<String>,
+        /// Benchmarks or groups, such as `rendering`; all without one.
+        names: Vec<String>,
+        /// The workspace; defaults to this repository.
         #[arg(long)]
         workspace: Option<PathBuf>,
     },
@@ -106,6 +117,11 @@ fn main() -> ExitCode {
             except,
             workspace,
         } => check(only, &except, workspace),
+        Command::Benchmarks {
+            base,
+            names,
+            workspace,
+        } => benchmarks(base.as_deref(), &names, workspace),
         Command::Coverage(Coverage::Export { output, workspace }) => {
             finish(coverage_export_command(
                 &workspace.unwrap_or_else(repository_root),
@@ -158,6 +174,19 @@ fn finish(result: Result<String, String>) -> ExitCode {
             eprintln!("error: {message}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Prints the benchmarks' times or comparison; wrong arguments exit with status 2.
+fn benchmarks(base: Option<&str>, names: &[String], workspace: Option<PathBuf>) -> ExitCode {
+    let root = workspace.unwrap_or_else(repository_root);
+    match benchmarks_command(&root, base, names, std::env::consts::OS, &ProcessRunner) {
+        Err(BenchmarksError::Usage(message)) => {
+            eprintln!("error: {message}\n\nFor more information, try '--help'.");
+            ExitCode::from(USAGE_ERROR)
+        }
+        Err(BenchmarksError::Failed(message)) => finish(Err(message)),
+        Ok(text) => finish(Ok(text)),
     }
 }
 

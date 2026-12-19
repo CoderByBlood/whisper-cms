@@ -1,0 +1,9 @@
+# Why a benchmark costs more than it did, or is gone
+# (specs/017-performance-benchmarks/contracts/xtask-cli.md). The `benchmarks` guardrail of
+# `cargo xtask check` fails on a rise over a benchmark's tolerance until an entry added by the same
+# change explains it. An entry of an earlier change explains nothing new, and may be deleted.
+#
+# [[explanation]]
+# benchmark = "rendering/many-links"
+# allow = 12            # percent; or `removed = true` for a benchmark that is gone
+# reason = "Links are now checked against the address of every translation"

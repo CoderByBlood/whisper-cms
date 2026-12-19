@@ -150,6 +150,9 @@
   `/media/`.
 - `whisper content render <ITEM> [--at MOMENT]` prints an item's HTML, or with its outline in JSON as
   `docs/schemas/content-render.schema.json` describes.
+- A pull request that makes a hot path (building the index, resolving an address, rendering, or a policy
+  decision) more than 5 % slower fails the new check `benchmarks (linux)`, unless
+  `benchmark-explanations.toml` says why. `cargo xtask benchmarks` shows the times.
 
 ## v0.0.1
 

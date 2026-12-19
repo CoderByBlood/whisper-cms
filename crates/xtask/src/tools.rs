@@ -80,7 +80,7 @@ const TIMING_ARGS: [&str; 10] = [
 const SLOWEST: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Version(u64, u64, u64);
+pub(crate) struct Version(pub u64, pub u64, pub u64);
 
 impl Version {
     /// Parses `x.y.z`, ignoring a leading `v` and any pre-release or build suffix.
@@ -441,7 +441,7 @@ fn first_line_token(text: &str, index: usize) -> Option<&str> {
 }
 
 /// The first word of the first line that is a version.
-fn first_version(text: &str) -> Option<Version> {
+pub(crate) fn first_version(text: &str) -> Option<Version> {
     text.lines()
         .next()
         .unwrap_or_default()

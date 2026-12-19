@@ -75,6 +75,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-060 | Content is sanitized last, whatever its format | One authority decides what is safe, for Markdown and every later format |
 | AD-061 | Links between items are written as files and resolved when rendered | Links follow an item's address, work in editors, and never reveal hidden items |
 | AD-062 | Sites may permit more HTML above a fixed floor | A site can embed what it needs, and none can permit script |
+| AD-063 | Performance is gated on instructions, compared with the commit a change starts from | A slower hot path fails the pull request that causes it, on any machine |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -1140,3 +1141,22 @@ Some sites embed videos, forms, or styled elements, and one list cannot suit all
 **Consequences:**  
 - An `<iframe>` a site permits shows another site's page; its owner answers for that.  
 - Taking an addition away makes the content that used it a problem at the next check.
+
+## 9.64 AD-063 — Performance Is Gated on Instructions, Compared with the Commit a Change Starts From
+**Context:**  
+Performance is second only to safety, and a merge gate must fail on an unexplained regression (Principles VII and VIII). Times on shared CI runners differ by tens of percent from run to run, so a gate on time either fails at random or misses what matters (specs/017-performance-benchmarks).
+
+**Decision:**  
+The cost of a benchmark is the number of instructions it takes, counted by Valgrind's Cachegrind in a release build: the count of the process with the benchmark's rounds, less the count without. `cargo xtask check` measures the working tree and its merge base with `main` in one run, and fails when a benchmark takes over 5 % more, or is gone, unless an entry the change adds to `benchmark-explanations.toml` allows it with a reason.
+
+**Rationale:**  
+- The count differs by well under 1 % between runs, whatever else the machine does, so a 5 % limit does not fail at random.  
+- Measuring both commits on the same machine with the same tools needs no stored numbers, which would go stale with each runner image or compiler.  
+- An explanation lives in the pull request, where its reviewer judges it, and cannot excuse a later change.  
+- Rejected: gating on time (noise); numbers in the repository (they conflict, and belong to one machine); an external service (a dependency for a merge gate); Criterion and similar libraries (none needed for a count, and their statistics are for times).
+
+**Consequences:**  
+- The gate runs on Linux only; on macOS and Windows `cargo xtask benchmarks` shows times.  
+- Each run builds two commits in release.  
+- Slow growth over many changes, each within 5 %, passes; the timing tests hold the absolute bounds.  
+- What instructions do not show is accepted (TD-32).

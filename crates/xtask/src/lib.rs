@@ -2,11 +2,13 @@
 //!
 //! `xtask` sits outside the architecture's circles: it depends on no workspace crate and nothing
 //! may depend on it. Its public items are the contracts in
-//! `specs/001-workspace-guardrails/contracts/xtask-lib.md` and
-//! `specs/002-ci-pipeline/contracts/xtask-lib.md`. Pure functions turn inputs (metadata,
+//! `specs/001-workspace-guardrails/contracts/xtask-lib.md`,
+//! `specs/002-ci-pipeline/contracts/xtask-lib.md`, and
+//! `specs/017-performance-benchmarks/contracts/xtask-lib.md`. Pure functions turn inputs (metadata,
 //! sources, allowlist, tool output) into findings; external programs run through [`ToolRunner`].
 
 mod allowlist;
+mod benchmarks;
 mod commands;
 mod coverage;
 mod dependency_graph;
@@ -25,6 +27,11 @@ use std::path::Path;
 use std::time::Instant;
 
 pub use allowlist::{Allowlist, DynEntry, UnsafeEntry, allowlist_findings, parse_allowlist};
+pub use benchmarks::{
+    Allowance, BenchmarkDescription, BenchmarksError, Comparison, Explanation, Measurement,
+    Tolerance, Verdict, benchmarks_command, benchmarks_guardrail, compare, instructions,
+    new_explanations, parse_descriptions, parse_explanations,
+};
 pub use coverage::{
     CoverageExport, CoverageRegion, MergedCoverage, Metric, coverage_export_command,
     coverage_merge_command, export_from_json, export_from_llvm_json, export_to_json,
@@ -102,6 +109,7 @@ fn run<R: ToolRunner>(
         GuardrailName::Doctests => tools::doctests(root, runner),
         GuardrailName::Coverage => tools::coverage(root, runner, tests_ran),
         GuardrailName::Timing => tools::timing(root, runner),
+        GuardrailName::Benchmarks => benchmarks_guardrail(root, std::env::consts::OS, runner),
         GuardrailName::Mobile => mobile::guardrail(root, runner),
         GuardrailName::DependencyGraph => dependency_graph::guardrail(root, runner, banned_list),
         GuardrailName::Allowlist => allowlist::guardrail(root),

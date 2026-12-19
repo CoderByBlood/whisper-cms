@@ -136,7 +136,7 @@ Quality
 - **Automated Testing:** contract, integration, and property-based tests in CI through public APIs only, with 100 % merged coverage and scheduled mutation testing.  
 - **Static Analysis:** Clippy (`all` + `pedantic`), `cargo-audit`, `cargo-deny`, the dependency-graph test, and `dyn`/`unsafe` allowlist checks; Miri for allowlisted `unsafe` crates.
 - **Platform Matrix:** every component built and tested on each platform it runs on.  
-- **Benchmarking:** automated per-commit performance suite.  
+- **Benchmarking:** a benchmark suite of the hot paths, whose cost in instructions every pull request compares with the commit it starts from (AD-063); timing tests hold the time bounds.  
 - **Security Auditing:** periodic sandbox penetration tests.  
 - **Invariant Testing:** automated checks that request-path handlers cannot reach the model gateway.  
 - **User Feedback Loops:** admin client telemetry (opt-in) for UX metrics.  
