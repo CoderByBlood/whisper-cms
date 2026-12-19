@@ -957,18 +957,19 @@ Posts and pages are `draft`, `published`, `scheduled`, or `private`, and a publi
 Posts are filed under hierarchical categories and flat tags, and sites declare taxonomies of their own (Principle IV, X). A category's archive must list the posts of the categories below it, each once, and archives and filters must be as quick as one lookup on a site of 10,000 posts and 500 terms (specs/012-taxonomies SC-002). WordPress identifies a term by a number and a slug unique in its taxonomy, which a Git repository cannot keep stable across branches.
 
 **Decision:**  
-A term is identified by its taxonomy and its path, its slugs from the top, such as `guides/rust`; front matter names it by its path or, when unambiguous, by its last slug. Terms are defined in one TOML file a taxonomy under `content/taxonomies/`, and `domain::content::TermSet` checks every definition and reference and resolves each reference to a path. `rebuild_index` stores every term with how many posts and pages hold it, and each item's terms expanded to their ancestors in tables keyed by term and then by descending instant for posts or by path for pages (schema version 3). An archive is a range scan of one term's entries, and a filter scans the smallest of its terms by stored count and checks the others for each item. Visible counts are found at the moment, as every other visitor answer is (AD-052). Specification: `specs/012-taxonomies/`.
+A term is identified by its taxonomy and its path, its slugs from the top, such as `guides/rust`; front matter names it by its path or, when unambiguous, by its last slug. Terms are defined in one TOML file a taxonomy under `content/taxonomies/`, and `domain::content::TermSet` checks every definition and reference and resolves each reference to a path. `rebuild_index` stores every term with how many posts and pages hold it, and each item's terms expanded to their ancestors in tables keyed by term and then by descending instant for posts or by path for pages (schema version 3). Since schema version 6, a term's entries are stored up to 64 to a row, keyed by the row's last item. An archive is a range scan of one term's entries, and a filter scans the smallest of its terms by stored count and checks the others for each item. Visible counts are found at the moment, as every other visitor answer is (AD-052). Specification: `specs/012-taxonomies/`.
 
 **Rationale:**  
 - A path is readable, stable across branches and merges, and needs no counter; two terms with one slug under different parents stay distinct.  
 - Expanding to ancestors once, at rebuild, keeps archives a single range scan with no walk of the hierarchy per request, at the cost of a few entries more per item.  
+- With one row an entry, the timing test's 10,000 posts took some 84,000 archive rows, about a quarter of what taxonomies added to a rebuild (SC-003); up to 64 entries to a row make them some 1,600, and the first page of an archive still reads few rows.  
 - Scanning the smallest term first bounds a filter by the rarest term's posts.  
 - Rejected: numeric term identifiers (not stable in Git, unreadable in front matter); slugs unique in a taxonomy, as WordPress has (forbids `news/rust` beside `guides/rust`); walking the hierarchy at query time (cost grows with depth on every request); an index entry for every pair of terms (grows with the square of an item's terms).
 
 **Consequences:**  
 - An index of schema version 2 is reported stale and rebuilt.  
 - Moving or removing a term changes the identity of the terms below it, so every reference to them must change in the same commit; `whisper validate` reports each one left behind.  
-- Live updates (feature 39) must rewrite the expanded entries of the items under a moved or removed term (TD-25).  
+- Live updates (feature 39) must rewrite the expanded entries of the items under a moved or removed term, each in a row it shares with other items (TD-25).  
 - Routing, themes, feeds, menus, and widgets build archives on `Visitors::archive` and `Visitors::filtered`.
 
 ## 9.55 AD-054 — Content Kinds Are Named by Slug, and Custom Items Share the Post and Page Shapes
@@ -1024,7 +1025,7 @@ Sites move from WordPress and must keep their addresses: posts under a structure
 - Rejected: matching every request against every structure at request time (grows with the settings and is ambiguous); storing every archive page (unbounded); routes declared by themes for content (feature 31 builds themes on resolution instead).
 
 **Consequences:**  
-- The index schema is 5; an index built with other permalinks is refused as built with another configuration until rebuilt.  
+- The index schema becomes 5; an index built with other permalinks is refused as built with another configuration until rebuilt.  
 - The reference model in `testkit::resolution` and the index conformance suite check every resolution and the new range queries on the fake and on `redb`; the equivalence gate's snapshot covers addresses and authors.  
 - Live updates (feature 39) must rewrite the addresses of an item, and of the pages below it, when its slug, date, category, or parent changes.  
 - An empty kind's listing, the home address included, is not found until site settings can name a front page (TD-28).

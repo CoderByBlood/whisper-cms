@@ -220,22 +220,22 @@ pub fn rebuild_index(
         if let Some(invalid) = checked.invalid {
             return Err(RebuildError::Invalid(invalid));
         }
-        let items: Vec<ContentItem> = checked.set.items().cloned().collect();
+        let items: Vec<&ContentItem> = checked.set.items().collect();
         let pages = pages_of(&checked.set);
         let mut rebuild = store.rebuild()?;
         let addresses = Addresses::new(rules.permalinks, rules.types, rules.taxonomies, rules.zone);
         let mut item_addresses = Vec::with_capacity(items.len());
-        for item in items.iter().cloned() {
-            let address = addresses.item(&item, &item_context(&pages, &checked.terms, &item));
+        for item in items.iter().copied() {
+            let address = addresses.item(item, &item_context(&pages, &checked.terms, item));
             item_addresses.push((item.id(), address.clone()));
-            let body = body(&files, &item)?;
-            let visible_from = match &item {
+            let body = body(&files, item)?;
+            let visible_from = match item {
                 ContentItem::Post(post) => VisibleFrom::of(post.details()),
                 ContentItem::Page(page) => page_visibility(&pages, page),
             };
             let terms = checked.terms.item_terms(&item.id()).to_vec();
             rebuild.put(&IndexedItem {
-                item,
+                item: item.clone(),
                 body,
                 visible_from,
                 terms,

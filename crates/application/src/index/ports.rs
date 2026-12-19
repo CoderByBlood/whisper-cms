@@ -20,8 +20,9 @@ use super::FieldQuery;
 /// specs/011-publishing-states research R4; version 3 adds terms (specs/012-taxonomies research
 /// R5); version 4 keys every table by kind name and adds custom kinds and fields
 /// (specs/013-custom-content-types research R8, R11); version 5 adds addresses
-/// (specs/014-permalinks-url-resolution research R4, R8).
-pub const INDEX_SCHEMA_VERSION: u32 = 5;
+/// (specs/014-permalinks-url-resolution research R4, R8); version 6 keeps many items of a term's
+/// archive in one row (docs/arc42 AD-053).
+pub const INDEX_SCHEMA_VERSION: u32 = 6;
 
 /// A post or page as the index holds it: the item, its Markdown body, byte for byte, and from when
 /// visitors see it (specs/011-publishing-states data-model.md `IndexedItem`).

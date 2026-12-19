@@ -142,9 +142,9 @@ fn custom_items_are_indexed_counted_and_reported_by_kind() {
         ),
         "{report}"
     );
-    assert!(report.contains("(schema 5)"), "{report}");
+    assert!(report.contains("(schema 6)"), "{report}");
     let report = json(&rebuild(&site, &["--format", "json"]));
-    assert_eq!(report["schema_version"], 5);
+    assert_eq!(report["schema_version"], 6);
     assert_eq!(
         report["custom"],
         serde_json::json!({ "docs": 2, "recipes": 2 })

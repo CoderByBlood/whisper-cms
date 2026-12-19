@@ -115,11 +115,12 @@
   `docs/configuration.md` gives the structure of each of its common settings. `whisper validate`
   checks the settings, with the new problem codes `bad-structure` and `same-base`, and every
   item's address, with `address-collision`, `reserved-address`, and `no-address`.
-- The content index (schema 5) stores every address and resolves any request to what it names at
+- The content index (schema 6) stores every address and resolves any request to what it names at
   any moment, found, redirected to its canonical address, or not found, with a hidden item answered
   exactly as a missing one. `whisper rebuild-index` reports the addresses stored, and
   `whisper content list` shows each item's address; an index built with other permalinks is
   refused with the reason `other_configuration`.
+- Taxonomies add less to a rebuild of the index, whose archives take fewer, longer rows.
 - `whisper address resolve <ADDRESS> [--at MOMENT]` tells what an address names, in JSON as
   `docs/schemas/address-resolution.schema.json` describes.
 

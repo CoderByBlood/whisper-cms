@@ -35,8 +35,10 @@ pub const SCHEDULE: TableDefinition<&[u8], ()> = TableDefinition::new("schedule"
 pub const TERMS: TableDefinition<&str, &[u8]> = TableDefinition::new("terms");
 /// Each term's number, by [`term_key`]: its position among all terms, given at the commit.
 pub const TERM_NUMBERS: TableDefinition<&str, u32> = TableDefinition::new("term_numbers");
-/// Each item visible at some moment under each term it holds and each ancestor of them, by
-/// [`archive_key`], with [`archive_value`].
+/// The items visible at some moment under each term they hold and each ancestor of them, up to
+/// [`ARCHIVE_ROW`] to a row in their kind's order, by [`archive_key`], each with its
+/// [`archive_entry`]. A row for each entry would add several for every item to a rebuild
+/// (specs/012-taxonomies SC-003).
 pub const ARCHIVE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("archive");
 
 /// The rows of every item visible at some moment for queries by field
@@ -51,6 +53,10 @@ pub const ADDRESSES: TableDefinition<&str, &[u8]> = TableDefinition::new("addres
 /// Each dated item visible at some moment, by [`author_key`]: each author's items of each kind,
 /// newest first (specs/014-permalinks-url-resolution data-model.md).
 pub const AUTHOR_ITEMS: TableDefinition<&[u8], ()> = TableDefinition::new("author_items");
+
+/// The most items in one row of [`ARCHIVE`]: enough that a term's rows are few, and few enough
+/// that the first page of an archive reads little more than it shows.
+pub const ARCHIVE_ROW: usize = 64;
 
 /// The number of the rows of every item in [`FIELD_VALUES`], above every field's, 0–7.
 const ALL: u8 = 0xFF;
@@ -180,9 +186,9 @@ pub fn order_start(kind: ContentKind, dated: bool, moment: Timestamp) -> Vec<u8>
     key
 }
 
-/// The bytes of a [`STICKY`] or [`KIND_ORDER`] key of `kind` before the item's path.
-pub fn order_path_start(kind: ContentKind, dated: bool) -> usize {
-    kind.folder().len() + 1 + if dated { 16 } else { 0 }
+/// The bytes of a [`STICKY`] or [`KIND_ORDER`] key of the dated `kind` before the item's path.
+pub fn order_path_start(kind: ContentKind) -> usize {
+    kind.folder().len() + 1 + 16
 }
 
 /// The key of `indexed` among the rows of its kind's queryable field numbered `number` in
@@ -378,40 +384,76 @@ pub fn archive_range(
     (start, end)
 }
 
-/// The bytes of an [`ARCHIVE`] key of `kind` before an item's path.
-pub fn archive_path_start(kind: ContentKind, dated: bool) -> usize {
-    4 + order_path_start(kind, dated)
-}
-
-/// The key of `indexed` under the term numbered `number` in [`ARCHIVE`]: the number, then its
-/// [`order_key`]. Hierarchical items come by path (spec Assumptions).
-pub fn archive_key(number: u32, indexed: &IndexedItem) -> Vec<u8> {
+/// The key of a row of [`ARCHIVE`] of the term numbered `number`: the number, then the
+/// [`order_key`] of the row's last item. The rows from a key on are thus those with an item at or
+/// after it, the first of them perhaps with items before it too. Hierarchical items come by path
+/// (spec Assumptions).
+pub fn archive_key(number: u32, last: &[u8]) -> Vec<u8> {
     let mut key = number.to_be_bytes().to_vec();
-    key.extend_from_slice(&order_key(indexed));
+    key.extend_from_slice(last);
     key
 }
 
-/// The value of `indexed` in [`ARCHIVE`]: the instant it becomes visible, oldest first, then the
-/// numbers of the terms it holds with their ancestors, ascending, four bytes each.
-pub fn archive_value(indexed: &IndexedItem, numbers: &[u32]) -> Vec<u8> {
-    let mut value = ascending(visible_instant(indexed.visible_from))
+/// The entry of `indexed` in the rows of [`ARCHIVE`]: the instant it becomes visible, oldest
+/// first; how many terms it holds with their ancestors, and the length of its path, four bytes
+/// each; the terms' `numbers`, ascending, four bytes each; then its path.
+pub fn archive_entry(indexed: &IndexedItem, numbers: &[u32]) -> Vec<u8> {
+    let path = indexed.item.path().as_str().as_bytes();
+    // A path and an item's terms are far fewer than 2^32: its file is at most 16 MiB.
+    let length = |length: usize| u32::try_from(length).unwrap_or(u32::MAX).to_be_bytes();
+    let mut entry = ascending(visible_instant(indexed.visible_from))
         .to_be_bytes()
         .to_vec();
+    entry.extend_from_slice(&length(numbers.len()));
+    entry.extend_from_slice(&length(path.len()));
     for number in numbers {
-        value.extend_from_slice(&number.to_be_bytes());
+        entry.extend_from_slice(&number.to_be_bytes());
     }
-    value
+    entry.extend_from_slice(path);
+    entry
 }
 
-/// Whether an [`ARCHIVE`] value's item is visible at `moment`, and the term numbers it holds.
-pub fn archived(value: &[u8], moment: Timestamp) -> (bool, impl Iterator<Item = u32> + '_) {
-    let (instant, numbers) = value.split_at(value.len().min(16));
-    let from = instant.try_into().map_or(u128::MAX, u128::from_be_bytes);
-    let numbers = numbers
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .copied()
-        .map(u32::from_be_bytes);
-    (from <= ascending(moment), numbers)
+/// One item of a row of [`ARCHIVE`].
+pub struct Archived<'a> {
+    /// The instant it becomes visible, as [`ascending`] writes it.
+    from: u128,
+    numbers: &'a [[u8; 4]],
+    /// Its path.
+    pub path: &'a [u8],
+}
+
+impl Archived<'_> {
+    /// Whether it is visible at `moment`.
+    pub fn visible(&self, moment: Timestamp) -> bool {
+        self.from <= ascending(moment)
+    }
+
+    /// Whether it holds the term numbered `number` or a term below it.
+    pub fn holds(&self, number: u32) -> bool {
+        // Big-endian bytes sort as their numbers do.
+        self.numbers.binary_search(&number.to_be_bytes()).is_ok()
+    }
+}
+
+/// The items of a row of [`ARCHIVE`], in their kind's order.
+pub fn archived(mut row: &[u8]) -> impl Iterator<Item = Archived<'_>> {
+    std::iter::from_fn(move || {
+        let (instant, rest) = row.split_first_chunk::<16>()?;
+        let length = |bytes: &[u8]| {
+            bytes
+                .first_chunk::<4>()
+                .and_then(|bytes| usize::try_from(u32::from_be_bytes(*bytes)).ok())
+                .unwrap_or(0)
+        };
+        let (held, rest) = rest.split_at(rest.len().min(4));
+        let (path, rest) = rest.split_at(rest.len().min(4));
+        let (numbers, rest) = rest.split_at(rest.len().min(length(held).saturating_mul(4)));
+        let (path, rest) = rest.split_at(rest.len().min(length(path)));
+        row = rest;
+        Some(Archived {
+            from: u128::from_be_bytes(*instant),
+            numbers: numbers.as_chunks().0,
+            path,
+        })
+    })
 }

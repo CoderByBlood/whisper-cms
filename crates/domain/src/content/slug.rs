@@ -29,6 +29,11 @@ impl Slug {
     /// closest valid slug, when there is one.
     pub fn new(value: impl Into<String>) -> Result<Self, InvalidValue> {
         let value = value.into();
+        Self::check(&value).map(|()| Self(value))
+    }
+
+    /// Whether `value` is a slug: as [`Slug::new`], without keeping it.
+    pub(super) fn check(value: &str) -> Result<(), InvalidValue> {
         let length = value.chars().count();
         if length == 0 {
             Err(InvalidValue::Empty)
@@ -37,11 +42,11 @@ impl Slug {
                 max: Self::MAX,
                 found: length,
             })
-        } else if follows_rule(&value) {
-            Ok(Self(value))
+        } else if follows_rule(value) {
+            Ok(())
         } else {
             Err(InvalidValue::Slug {
-                suggestion: Self::suggest(&value),
+                suggestion: Self::suggest(value),
             })
         }
     }
@@ -87,14 +92,18 @@ impl Slug {
 
 /// A letter or digit that is its own lowercase form.
 fn is_base(c: char) -> bool {
-    c.is_alphanumeric() && !c.is_uppercase() && c.to_lowercase().eq([c])
+    if c.is_ascii() {
+        c.is_ascii_lowercase() || c.is_ascii_digit()
+    } else {
+        c.is_alphanumeric() && !c.is_uppercase() && c.to_lowercase().eq([c])
+    }
 }
 
 /// Whether `text` is in composed form and made of bases, the marks that follow them, and single
 /// hyphens between them.
 fn follows_rule(text: &str) -> bool {
     let mut previous: Option<char> = None;
-    let mut valid = is_nfc(text) && !text.is_empty();
+    let mut valid = (text.is_ascii() || is_nfc(text)) && !text.is_empty();
     for c in text.chars() {
         let after_base = previous.is_some_and(|p| p != '-');
         valid &= is_base(c) || (after_base && (c == '-' || is_combining_mark(c)));
