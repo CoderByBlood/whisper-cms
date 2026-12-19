@@ -191,23 +191,31 @@ fn measurable(first: &str, repeated: &str) -> (usize, Duration) {
     }
 }
 
+/// The size of a body and how long it, twice, and four times as much take, if each takes over
+/// three times as long as the one before.
+fn out_of_step(first: &str, repeated: &str) -> Option<(usize, [Duration; 3])> {
+    let over = |time: Duration, before: Duration| time > before.max(MEASURABLE) * 3;
+    let (size, time) = measurable(first, repeated);
+    let twice = taken(&body(first, repeated, size * 2));
+    // Where a body outgrows the processor's cache, the time takes one step of about three times.
+    // Work out of step with the size shows at the next doubling too.
+    let again = over(twice, time).then(|| taken(&body(first, repeated, size * 4)))?;
+    over(again, twice).then_some((size, [time, twice, again]))
+}
+
 #[test]
 fn twice_the_size_takes_at_most_three_times_as_long() {
-    let slow: Vec<&str> = patterns()
+    let slow: Vec<String> = patterns()
         .into_iter()
-        .filter(|(_, first, repeated)| {
+        .filter_map(|(name, first, repeated)| {
             // Other work on the machine can slow one measurement, but not each of them.
-            (0..3).all(|_| {
-                let (size, time) = measurable(first, repeated);
-                let twice = taken(&body(first, repeated, size * 2));
-                // Where a body outgrows the processor's cache, the time takes one step of about
-                // three times. Work out of step with the size shows at the next doubling too.
-                twice > time * 3 && taken(&body(first, repeated, size * 4)) > twice * 3
-            })
+            let tries: Vec<_> = (0..3)
+                .map_while(|_| out_of_step(&first, &repeated))
+                .collect();
+            (tries.len() == 3).then(|| format!("{name}: {tries:?}"))
         })
-        .map(|(name, _, _)| name)
         .collect();
-    assert_eq!(slow, Vec::<&str>::new());
+    assert_eq!(slow, Vec::<String>::new());
 }
 
 /// One pattern for each part that reads a body: the Markdown parser's blocks, brackets, and

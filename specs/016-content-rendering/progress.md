@@ -36,7 +36,8 @@ Branch: `016-content-rendering`
 - A page at exactly `/media/` is allowed; only addresses below it are reserved.
 - The example messages of contracts/whisper-cli.md are those the code gives.
 - The timing test of SC-005 checks a second doubling before it calls a pattern slow: one step of about
-  three times is the body outgrowing the processor's cache. The bound is unchanged.
+  three times is the body outgrowing the processor's cache. The bound is unchanged. Times under
+  100 ms count as 100 ms, since a shared machine's noise is as large.
 - Coverage no longer rests on chance: with one case for each property, nine regions were not reached
   (some in feature 15's code), and one test of `TestCollector` could end before the collector had read
   what it sent. Each has a fixed test now, and `adapter-markup`'s property of attributes counts names
