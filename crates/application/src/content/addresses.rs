@@ -228,6 +228,7 @@ fn reserved_address(address: &Address, reserved: &Reserved, place: &ItemPlace<'_
         Reserved::TaxonomyBase { setting } => {
             format!("is reserved for term archives (`{setting}`)")
         }
+        Reserved::Media => "is below the address of the site's media".to_owned(),
     };
     at_slug(
         Problem::new(

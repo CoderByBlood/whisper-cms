@@ -8,6 +8,7 @@
 mod addresses;
 mod check;
 pub(crate) mod fields;
+mod links;
 mod ports;
 mod schema;
 mod split;
@@ -18,7 +19,7 @@ mod write;
 pub(crate) use addresses::{item_context, pages_of};
 pub use check::{CONTENT_DIRECTORY, CheckedContent, check_content};
 pub(crate) use check::{SiteFile, site_file};
-pub use ports::{ContentEntry, ContentFiles, EntryKind, FrontMatter, FrontMatterFormat};
+pub use ports::{ContentEntry, ContentFiles, EntryKind, Formats, FrontMatter, FrontMatterFormat};
 pub use schema::{CONTENT_SCHEMA_VERSION, PAGE_SCHEMA, POST_SCHEMA};
 pub use split::{MAX_FRONT_MATTER, Split, SplitError, split};
 pub(crate) use terms::term_file;

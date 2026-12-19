@@ -37,6 +37,9 @@ exceptions = [
     # Mozilla's root certificate data, used by rustls-platform-verifier where the platform has no
     # usable trust store (specs/007-git-repository-access/research.md R2).
     { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
+    # Unicode's character data, used by comrak to tell letters from punctuation
+    # (specs/016-content-rendering/research.md R1).
+    { crate = "finl_unicode", allow = ["Unicode-DFS-2016"] },
 ]
 
 [licenses.private]

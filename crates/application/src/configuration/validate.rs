@@ -14,6 +14,7 @@ use domain::content::{
 use domain::repository::CommitId;
 
 use super::fields::site_fields;
+use super::html::site_html;
 use super::permalinks::{base_of, same_base, site_permalinks};
 use super::redirects::site_redirects;
 use super::types::{keys_of, site_types, type_names};
@@ -71,6 +72,7 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
     );
     let permalinks = site_permalinks(&walk, &mut problems);
     let redirects = site_redirects(&walk, base_address.as_ref(), &mut problems);
+    let html = site_html(&walk, &mut problems);
     let types = site_types(&walk, &taxonomy_names(&walk), &mut problems);
     let taxonomies = site_taxonomies(&walk, types.as_ref(), &mut problems);
     // A site whose time zone is invalid is refused; its dates are read in UTC meanwhile.
@@ -87,7 +89,7 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
         base_address,
         time_zone,
         environments,
-        (taxonomies, types, permalinks, redirects),
+        (taxonomies, types, permalinks, redirects, html),
     ) {
         (
             true,
@@ -95,9 +97,10 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
             Some(base_address),
             Some(time_zone),
             Some(environments),
-            (Some(taxonomies), Some(types), Some(permalinks), Some(redirects)),
+            (Some(taxonomies), Some(types), Some(permalinks), Some(redirects), Some(html)),
         ) => SiteConfiguration::new(title, description, base_address, time_zone, environments)
             .with_redirects(redirects)
+            .with_html(html)
             .with_permalinks(permalinks)
             .and_then(|site| site.with_taxonomies(taxonomies).with_content_types(types))
             .ok(),

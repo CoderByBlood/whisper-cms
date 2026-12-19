@@ -321,6 +321,16 @@ fn a_rename_that_is_not_certain_is_none() {
 }
 
 #[test]
+fn a_renamed_draft_leaves_nothing() {
+    let draft = post("hello", "Hi\n").replace("published", "draft");
+    let history = History::of(&[
+        &[("site.toml", SITE), (HELLO, &draft)],
+        &[(HELLO, ""), ("content/posts/other.md", &draft)],
+    ]);
+    assert_eq!(history.found(), Vec::<String>::new());
+}
+
+#[test]
 fn a_rename_joins_what_both_paths_had() {
     let at = |slug: &str, body: &str| post(slug, body);
     let history = History::of(&[
@@ -989,6 +999,31 @@ mod reference {
                 words(moved(&history, &line), &line),
                 words(former_reference(&line), &line)
             );
+        }
+    }
+
+    #[test]
+    fn chosen_histories_have_the_former_addresses_of_the_model() {
+        // In order of path: two docs, then pages `a`, `b`, and `c`, three posts, and a recipe.
+        for (edits, expected) in [
+            // `a` leaves `four`, then `b` takes and leaves it.
+            (
+                vec![vec![(0, 2, 0)], vec![(6, 3, 0), (0, 3, 3)], vec![(0, 3, 1)]],
+                Some("four: page b until 3, page a until 1"),
+            ),
+            // The pages are below one another in a circle, then one is below none there is.
+            (
+                vec![vec![(6, 2, 3)], vec![(6, 3, 4)], vec![(0, 3, 1)]],
+                None,
+            ),
+            // An address is left, then the site moves to another base address.
+            (vec![vec![(0, 2, 0)], vec![(10, 0, 4)]], None),
+        ] {
+            let (history, line) = generated(&edits);
+            let found = words(former_reference(&line), &line);
+            assert_eq!(words(moved(&history, &line), &line), found);
+            let has = |expected: &str| found.iter().any(|line| line == expected);
+            assert!(expected.is_none_or(has), "{found:?}");
         }
     }
 

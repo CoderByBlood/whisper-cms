@@ -70,7 +70,10 @@ pub(crate) fn with_term_files(
 fn check(files: &FakeContentFiles, front_matter: &FakeFrontMatter) -> CheckedContent {
     check_content(
         files,
-        front_matter,
+        application::content::Formats {
+            front_matter,
+            markup: &testkit::fakes::FakeMarkup,
+        },
         &FakeMetrics::default(),
         repository(),
         application::content::SiteRules {
@@ -80,6 +83,7 @@ fn check(files: &FakeContentFiles, front_matter: &FakeFrontMatter) -> CheckedCon
             permalinks: &domain::address::Permalinks::default(),
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
+            html: testkit::content::default_html(),
         },
         None,
     )

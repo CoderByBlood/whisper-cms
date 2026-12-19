@@ -770,3 +770,99 @@ fn mistakes_in_redirects_are_reported_at_their_entry_in_both_formats() {
         assert!(problems[0]["help"].is_string(), "{stdout}");
     }
 }
+
+/// The TOML front matter of a post by `ana`: four lines.
+const POST: &str = "+++\ntitle = \"Links\"\nauthor = \"ana\"\n+++\n";
+
+#[test]
+fn every_problem_of_a_body_is_reported_where_it_is_without_its_text() {
+    let (sandbox, repository) = initialized().unwrap();
+    let about = ABOUT.replace("title", "slug: about\ntitle");
+    write(&repository, "pages/About.md", &about);
+    let body = "Words [a](secret-gone.md) and [b](../pages/about.md).\n\
+        \n\
+        ![c](http://secret.example/x.png) [d](https://ana:secret@example.com/)\n\
+        - [e](secret:x)\n\
+        \n\
+        Text <iframe src=\"https://secret.example/\"></iframe> <p onclick=\"secret()\">\n";
+    let file = write(&repository, "posts/links.md", &format!("{POST}{body}"));
+    let (status, _, stderr) = run(&sandbox, &["validate"]);
+    assert_eq!(status, Some(78), "{stderr}");
+    for (code, message, line, column) in [
+        ("unknown-link", "the link names no item of the site", 5, 7),
+        (
+            "unknown-link",
+            "the link differs from `content/pages/About.md` in capitals",
+            5,
+            31,
+        ),
+        (
+            "insecure-address",
+            "the address must not use `http://` for what the page loads by itself",
+            7,
+            1,
+        ),
+        (
+            "credential-in-address",
+            "the address must not contain a user name or password",
+            7,
+            35,
+        ),
+        (
+            "bad-link",
+            "the address does not start with `https:`, `http:`, `mailto:`, or `tel:`",
+            8,
+            3,
+        ),
+        ("html-not-permitted", "`<iframe>` is not permitted", 10, 6),
+    ] {
+        let expected = format!(
+            "error[{code}]: {message}\n  --> {}:{line}:{column}\n",
+            file.display()
+        );
+        assert!(stderr.contains(&expected), "{expected}\nin\n{stderr}");
+    }
+    assert!(stderr.contains("the attribute `onclick` is never permitted"));
+    assert!(!stderr.contains("secret"), "{stderr}");
+    let (status, stdout, _) = run(&sandbox, &["validate", "--format", "json"]);
+    assert_eq!(status, Some(78));
+    assert!(!stdout.contains("secret"), "{stdout}");
+    let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let problems = report["files"][0]["problems"].as_array().unwrap();
+    assert_eq!(problems.len(), 7, "{problems:?}");
+    assert!(problems.iter().all(|problem| problem["help"].is_string()));
+}
+
+#[test]
+fn a_site_permits_more_html_and_a_body_over_a_limit_is_refused() {
+    let (sandbox, repository) = initialized().unwrap();
+    let body = "<nav class=\"x\">Here</nav>\n";
+    write(&repository, "posts/nav.md", &format!("{POST}{body}"));
+    let (status, _, stderr) = run(&sandbox, &["validate"]);
+    assert_eq!(status, Some(78));
+    assert!(stderr.contains("`<nav>` is not permitted"), "{stderr}");
+    let file = repository.join("site.toml");
+    let toml = fs::read_to_string(&file).unwrap();
+    let html = "\n[html]\nattributes = [\"class\"]\n[html.elements]\nnav = []\n";
+    fs::write(&file, format!("{toml}{html}")).unwrap();
+    let (status, _, stderr) = run(&sandbox, &["validate"]);
+    assert_eq!(status, Some(0), "{stderr}");
+    let never = html.replace("nav =", "script =");
+    fs::write(&file, format!("{toml}{never}")).unwrap();
+    let (status, _, stderr) = run(&sandbox, &["validate"]);
+    assert_eq!(status, Some(78));
+    assert!(
+        stderr.contains("`html.elements.script` can never be permitted"),
+        "{stderr}"
+    );
+    fs::write(&file, toml).unwrap();
+    let deep = format!("{POST}{} deep\n", ">".repeat(101));
+    write(&repository, "posts/nav.md", &deep);
+    let (status, _, stderr) = run(&sandbox, &["validate"]);
+    assert_eq!(status, Some(78));
+    assert!(
+        stderr
+            .contains("error[too-complex]: the body has more than 100 elements inside each other"),
+        "{stderr}"
+    );
+}

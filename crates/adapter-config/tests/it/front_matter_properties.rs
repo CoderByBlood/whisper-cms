@@ -155,6 +155,7 @@ proptest! {
                     permalinks: &domain::address::Permalinks::default(),
                     redirects: testkit::content::default_redirects(),
                     base: testkit::content::sample_base(),
+                    html: testkit::content::default_html(),
                 },
             );
             prop_assert_eq!(read.as_ref().ok(), Some(&file), "{}", text);

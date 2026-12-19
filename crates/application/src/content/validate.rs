@@ -10,6 +10,7 @@ use domain::content::{
     ContentTitle, ContentType, ContentTypes, Dates, Details, Excerpt, FeaturedImage, FieldName,
     Page, Post, Slug, Taxonomies, Taxonomy, TaxonomySlug, TermPath, WrittenDate,
 };
+use domain::html::PermittedHtml;
 use domain::policy::IdentityName;
 use domain::redirect::Redirects;
 
@@ -61,6 +62,8 @@ pub struct SiteRules<'a> {
     pub redirects: &'a Redirects,
     /// The site's base address, which its redirects were read with.
     pub base: &'a BaseAddress,
+    /// The HTML its content may hold (specs/016-content-rendering).
+    pub html: &'a PermittedHtml,
 }
 
 impl<'a> SiteRules<'a> {
@@ -74,12 +77,20 @@ impl<'a> SiteRules<'a> {
             permalinks: site.permalinks(),
             redirects: site.redirects(),
             base: site.base_address(),
+            html: site.html(),
         }
     }
 }
 
+/// An item's body, and how many lines of its file are before it.
+#[derive(Clone, Copy)]
+pub(crate) struct Body<'a> {
+    pub(crate) text: &'a str,
+    pub(crate) before: u32,
+}
+
 /// An item read from a file, where its fields are, and its body.
-pub(crate) type Inspected<'a> = (FrontMatterFormat, ContentItem, Places, &'a str);
+pub(crate) type Inspected<'a> = (FrontMatterFormat, ContentItem, Places, Body<'a>);
 
 /// Checks the content file at `path`, holding `bytes`, as the item `id`, against `rules`: dates
 /// without an offset are in its zone, a field named after one of its taxonomies lists terms
@@ -101,7 +112,7 @@ pub fn validate_content_file(
         .map(|(format, item, _, body)| ContentFile {
             format,
             item,
-            body: body.to_owned(),
+            body: body.text.to_owned(),
         })
         .map_err(Invalid::new)
 }
@@ -149,7 +160,11 @@ pub(crate) fn inspect<'b>(
                     .map(|(name, at)| (name, moved(at, shift)))
                     .collect(),
             };
-            (parts.format, item, places, parts.body)
+            let body = Body {
+                text: parts.body,
+                before: lines_before(bytes, parts.body),
+            };
+            (parts.format, item, places, body)
         })
         .map_err(|problems| {
             problems
@@ -162,8 +177,18 @@ pub(crate) fn inspect<'b>(
         })
 }
 
+/// How many lines of the file `bytes` are before its last part, `body`.
+fn lines_before(bytes: &[u8], body: &str) -> u32 {
+    let lines = bytes
+        .iter()
+        .take(bytes.len().saturating_sub(body.len()))
+        .filter(|byte| **byte == b'\n')
+        .count();
+    u32::try_from(lines).unwrap_or(u32::MAX)
+}
+
 /// `position`, `lines` lines further down.
-const fn moved(position: Position, lines: u32) -> Position {
+pub(super) const fn moved(position: Position, lines: u32) -> Position {
     Position::new(position.line.saturating_add(lines), position.column)
 }
 

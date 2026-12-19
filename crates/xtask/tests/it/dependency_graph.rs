@@ -219,7 +219,7 @@ fn the_shipped_banned_list_bans_every_telemetry_backend() -> Result<(), String> 
             "{name}"
         );
     }
-    assert_eq!(Category::ALL.len(), 8);
+    assert_eq!(Category::ALL.len(), 9);
     Ok(())
 }
 
@@ -230,6 +230,21 @@ fn the_shipped_banned_list_bans_the_policy_evaluator() -> Result<(), String> {
         banned.category("cedar-policy"),
         Some(Category::PolicyEngine)
     );
+    Ok(())
+}
+
+#[test]
+fn the_shipped_banned_list_bans_the_markup_libraries() -> Result<(), String> {
+    let banned = parse_banned_list(BANNED_CORE_CRATES).map_err(|f| format!("{f:?}"))?;
+    for name in [
+        "comrak",
+        "pulldown-cmark",
+        "markdown",
+        "ammonia",
+        "html5ever",
+    ] {
+        assert_eq!(banned.category(name), Some(Category::Markup), "{name}");
+    }
     Ok(())
 }
 
@@ -252,6 +267,7 @@ fn every_category_parses_and_keeps_its_name() -> Result<(), String> {
         "wasm-runtime",
         "telemetry-backend",
         "policy-engine",
+        "markup",
     ];
     let text = names.iter().fold(String::new(), |text, c| {
         text + &format!("[[crate]]\nname = \"crate-{c}\"\ncategory = \"{c}\"\n")

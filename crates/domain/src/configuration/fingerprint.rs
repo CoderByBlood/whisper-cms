@@ -152,6 +152,8 @@ impl SiteConfiguration {
                 self.redirects()
                     .lines(self.base_address())
                     .into_iter()
+                    // Only what a site adds, so one that adds nothing keeps its fingerprint.
+                    .chain(self.html().additions())
                     .map(|(key, value)| (key, Some(value))),
             )
             .collect();

@@ -226,7 +226,7 @@ automatically when ingestion finds that a slug or permalink changed between comm
 
 ### 16. Content rendering pipeline
 
-**Status:** Planned
+**Status:** Implemented — specs/016-content-rendering/
 
 Convert Markdown (CommonMark/GFM) and permitted raw HTML into safe HTML. This step sanitizes
 output, resolves internal links and asset references, and generates heading anchors. Other source
@@ -251,7 +251,8 @@ benchmarks for their own hot paths. *(VII, VIII)*
 Build the web server in `adapter-http` and run the deterministic startup sequence: verify the
 repository and its signers, load configuration, ingest content, then bind ports. The server runs
 on macOS, Windows, and Linux and provides a health endpoint, static asset serving, a clear "no
-theme installed" response, and graceful shutdown. Adds `whisper serve`, and switches on the
+theme installed" response, and graceful shutdown. Rendered content is kept and reused until the
+served commit changes or an item's visibility does. Adds `whisper serve`, and switches on the
 invariant tests that keep the request path free of model calls. *(VI, XI, XIII, XVIII)*
 
 ### 19. Ingress controller

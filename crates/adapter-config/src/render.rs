@@ -9,14 +9,15 @@ use domain::configuration::{
     InstanceSettings, KeySourceSettings, RepositorySource, SiteConfiguration,
 };
 use domain::content::{ContentKind, ContentTypes, FieldDeclaration, FieldValue};
+use domain::html::PermittedHtml;
 use domain::policy::{
     ExtensionSelector, Grant, IdentityName, POLICY_SCHEMA, PathPattern, Role, RoleName, SignerRule,
 };
 
 /// The starter site configuration for `site`: every setting with a comment saying what it is,
 /// and commented-out examples of a description, a default category, a second environment, a
-/// taxonomy, a content type, a custom field, the permalink settings, and a redirect, when `site`
-/// has none of its own.
+/// taxonomy, a content type, a custom field, the permalink settings, a redirect, and more HTML for
+/// content, when `site` has none of its own.
 #[must_use]
 pub fn render_site_configuration(site: &SiteConfiguration) -> String {
     let mut text = String::from(
@@ -91,6 +92,7 @@ pub fn render_site_configuration(site: &SiteConfiguration) -> String {
     types_and_fields(&mut text, site.content_types());
     permalinks_table(&mut text, site);
     redirect_tables(&mut text, site);
+    html_table(&mut text, site.html());
     text
 }
 
@@ -182,6 +184,42 @@ fn redirect_tables(text: &mut String, site: &SiteConfiguration) {
             redirect.permanent(),
             redirect.below(),
         );
+    }
+}
+
+/// Appends the `[html]` table and its `[html.elements]` with what `html` adds to the built-in
+/// list, or a commented-out example of each when it adds nothing.
+fn html_table(text: &mut String, html: &PermittedHtml) {
+    let added = html.additions();
+    let value = |setting: &str| {
+        let names = added.iter().find(|(name, _)| name == setting);
+        names.map(|(_, names)| list(names.split_whitespace()))
+    };
+    text.push_str(
+        "\n# More HTML for content. What each addition lets it do: docs/configuration.md\n",
+    );
+    if let Some(names) = value("html.attributes") {
+        text.push_str("[html]");
+        setting(text, SITE_SCHEMA, "html.attributes", &names);
+    } else {
+        text.push_str("# [html]");
+        comment(text, SITE_SCHEMA, "html.attributes");
+        text.push_str("# attributes = [\"class\"]\n");
+    }
+    comment(text, SITE_SCHEMA, "html.elements");
+    let elements: Vec<String> = added
+        .iter()
+        .filter_map(|(setting, names)| {
+            let name = setting.strip_prefix("html.elements.")?;
+            Some(format!("{name} = {}\n", list(names.split_whitespace())))
+        })
+        .collect();
+    if elements.is_empty() {
+        text.push_str(
+            "# [html.elements]\n# iframe = [\"src\", \"title\", \"width\", \"height\"]\n",
+        );
+    } else {
+        let _ = write!(text, "[html.elements]\n{}", elements.concat());
     }
 }
 

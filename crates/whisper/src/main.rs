@@ -5,6 +5,7 @@
 mod address_resolve;
 mod cli;
 mod content_list;
+mod content_render;
 mod init;
 mod instance;
 mod rebuild_index;
@@ -122,6 +123,7 @@ fn execute(command: &Command, metrics: &OtelMetrics) -> ExitStatus {
         Command::Init(args) => init::run(args),
         Command::RebuildIndex(args) => rebuild_index::run(args, metrics),
         Command::Content(ContentCommand::List(args)) => content_list::run(args, metrics),
+        Command::Content(ContentCommand::Render(args)) => content_render::run(args, metrics),
         Command::Taxonomy(TaxonomyCommand::List(args)) => taxonomy_list::run(args, metrics),
         Command::Type(TypeCommand::List(args)) => type_list::run(args, metrics),
         Command::Address(AddressCommand::Resolve(args)) => address_resolve::run(args, metrics),

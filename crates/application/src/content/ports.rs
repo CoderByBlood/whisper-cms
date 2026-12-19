@@ -103,3 +103,21 @@ pub trait ContentFiles {
     /// than `limit` bytes, or [`ReadError::Unreadable`].
     fn read(&self, path: &Path, limit: u64) -> Result<Vec<u8>, ReadError>;
 }
+
+/// The formats a site's content files are written in: their front matter, and their bodies
+/// (specs/016-content-rendering).
+#[derive(Debug)]
+pub struct Formats<'a, F, M> {
+    /// Reads front matter.
+    pub front_matter: &'a F,
+    /// Reads bodies.
+    pub markup: &'a M,
+}
+
+impl<F, M> Clone for Formats<'_, F, M> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<F, M> Copy for Formats<'_, F, M> {}

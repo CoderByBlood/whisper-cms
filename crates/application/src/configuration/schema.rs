@@ -209,6 +209,20 @@ pub const SITE_SCHEMA: &[Field] = &[
         default: None,
         summary: "The site's own redirects, each a `[[redirects]]` table.",
     },
+    Field {
+        name: "html.attributes",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: None,
+        summary: "More HTML attributes that content may give any element it may hold.",
+    },
+    Field {
+        name: "html.elements",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "More HTML that content may hold: elements, each with a list of its attributes.",
+    },
 ];
 
 /// The settings of each redirect a site declares, a `[[redirects]]` table of `site.toml`

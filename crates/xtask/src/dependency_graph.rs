@@ -33,11 +33,13 @@ pub enum Category {
     TelemetryBackend,
     /// A policy evaluator: only `adapter-policy` evaluates policies (feature 05, AD-046).
     PolicyEngine,
+    /// A Markdown or HTML library: only `adapter-markup` reads markup (feature 16, AD-060).
+    Markup,
 }
 
 impl Category {
     /// Every category.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::AsyncRuntime,
         Self::Io,
         Self::Framework,
@@ -46,6 +48,7 @@ impl Category {
         Self::WasmRuntime,
         Self::TelemetryBackend,
         Self::PolicyEngine,
+        Self::Markup,
     ];
 
     /// The category as written in `banned-core-crates.toml`.
@@ -60,6 +63,7 @@ impl Category {
             Self::WasmRuntime => "wasm-runtime",
             Self::TelemetryBackend => "telemetry-backend",
             Self::PolicyEngine => "policy-engine",
+            Self::Markup => "markup",
         }
     }
 }

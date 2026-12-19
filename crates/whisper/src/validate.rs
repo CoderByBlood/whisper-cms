@@ -7,9 +7,10 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 
 use adapter_config::{ContentDirectory, DocumentFrontMatter, TomlFiles};
+use adapter_markup::Markdown;
 use adapter_policy::CedarEngine;
 use application::configuration::{Invalid, Problem, load, load_site};
-use application::content::{CheckedContent, SiteRules, check_content};
+use application::content::{CheckedContent, Formats, SiteRules, check_content};
 use application::policy::load_policy;
 use application::telemetry::Metrics;
 use domain::configuration::{Fingerprint, SITE_CONFIGURATION_FILE, SiteConfiguration};
@@ -117,9 +118,12 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
                 let policy = load_policy(&TomlFiles, &CedarEngine, metrics, &repository);
                 let content = site.as_ref().map(|(site, _)| {
                     let set = policy.as_ref().ok().map(|policy| &policy.set);
-                    let (files, front_matter) = (&ContentDirectory, &DocumentFrontMatter);
-                    let rules = SiteRules::of(site);
-                    check_content(files, front_matter, metrics, &repository, rules, set)
+                    let formats = Formats {
+                        front_matter: &DocumentFrontMatter,
+                        markup: &Markdown,
+                    };
+                    let (files, rules) = (&ContentDirectory, SiteRules::of(site));
+                    check_content(files, formats, metrics, &repository, rules, set)
                 });
                 let policy = policy.map(|policy| (policy.fingerprint, policy.files));
                 let configuration = site.map(|(_, fingerprint)| fingerprint);

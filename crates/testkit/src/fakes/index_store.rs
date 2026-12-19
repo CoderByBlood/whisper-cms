@@ -25,6 +25,8 @@ struct Committed {
     terms: BTreeMap<TermId, IndexedTerm>,
     addresses: BTreeMap<AddressKey, Target>,
     redirects: BTreeMap<AddressKey, StoredRedirect>,
+    /// The item that cannot be read, if any.
+    unreadable: Option<ContentId>,
 }
 
 /// The state every handle on one fake store shares.
@@ -98,6 +100,7 @@ impl FakeIndexStore {
             terms,
             addresses,
             redirects: BTreeMap::new(),
+            unreadable: None,
         });
         self
     }
@@ -111,6 +114,15 @@ impl FakeIndexStore {
                     .iter()
                     .map(|redirect| (redirect.address().key(), redirect.clone())),
             );
+        }
+        self
+    }
+
+    /// The same store, its index opening but failing with `Damaged` when the item `id` is read.
+    #[must_use]
+    pub fn failing_get(self, id: ContentId) -> Self {
+        if let Some(committed) = &mut self.lock().committed {
+            committed.unreadable = Some(id);
         }
         self
     }
@@ -307,6 +319,7 @@ impl IndexRebuild for FakeRebuild {
             terms,
             addresses,
             redirects,
+            unreadable: None,
         });
         shared.damaged = false;
         shared.commits += 1;
@@ -418,6 +431,11 @@ impl ContentIndex for FakeIndex {
     }
 
     fn get(&self, id: &ContentId) -> Result<Option<IndexedItem>, IndexError> {
+        if self.0.unreadable.as_ref() == Some(id) {
+            return Err(IndexError::Damaged {
+                reason: "the fake was told this item cannot be read".to_owned(),
+            });
+        }
         Ok(self.0.items.get(id).cloned())
     }
 

@@ -1,0 +1,392 @@
+<script>ALERT</script>
+%%
+<SCRIPT SRC=//evil.example/x.js></SCRIPT>
+%%
+<script
+>ALERT</script
+>
+%%
+<scr<script>ipt>ALERT</scr</script>ipt>
+%%
+<script/xss src="//evil.example/x.js"></script>
+%%
+<script>ALERT
+%%
+text <script>ALERT</script> text
+%%
+*<script>ALERT</script>*
+%%
+<<script>ALERT//<</script>
+%%
+<script>/*</script>*/ALERT</script>
+%%
+<img src=x onerror=ALERT>
+%%
+<img src=x:x onerror=ALERT>
+%%
+<img """><script>ALERT</script>">
+%%
+<img src="x" onerror="&#65;LERT">
+%%
+<img/src=x/onerror=ALERT>
+%%
+<img src=x oNeRrOr=ALERT>
+%%
+<img src=`x`onerror=ALERT>
+%%
+<img src='x'onerror='ALERT'>
+%%
+<b onmouseover=ALERT>x</b>
+%%
+<details open ontoggle=ALERT>x</details>
+%%
+<a onclick="ALERT" href="/">x</a>
+%%
+<p onfocus=ALERT tabindex=1 autofocus>x</p>
+%%
+<div onpointerenter=ALERT>x</div>
+%%
+<input onfocus=ALERT autofocus>
+%%
+<input type=image src=x onerror=ALERT>
+%%
+<body onload=ALERT>
+%%
+<video><source onerror=ALERT></video>
+%%
+<audio src=x onerror=ALERT>
+%%
+<marquee onstart=ALERT>x</marquee>
+%%
+<button popovertarget=x onclick=ALERT>x</button>
+%%
+[x](javascript:ALERT)
+%%
+[x](JaVaScRiPt:ALERT)
+%%
+[x](&#106;avascript:ALERT)
+%%
+[x](&#x6A;&#x61;vascript&colon;ALERT)
+%%
+[x](java&Tab;script:ALERT)
+%%
+[x](java&NewLine;script:ALERT)
+%%
+[x](<  javascript:ALERT>)
+%%
+[x](&#1;javascript:ALERT)
+%%
+[x](javascript&#58;ALERT)
+%%
+[x](vbscript:ALERT)
+%%
+[x](data:text/html;base64,PHNjcmlwdD4=)
+%%
+[x](data:text/html,<script>ALERT</script>)
+%%
+[x]: javascript:ALERT
+
+[x]
+%%
+<javascript:ALERT>
+%%
+![x](javascript:ALERT)
+%%
+![x](data:image/svg+xml,<svg onload=ALERT>)
+%%
+![x"onerror="ALERT](/y)
+%%
+![x](/y "a\" onerror=\"ALERT")
+%%
+[x](/y "a&quot; onclick=&quot;ALERT")
+%%
+<a href="javascript:ALERT">x</a>
+%%
+<a href=" javascript:ALERT">x</a>
+%%
+<a href="jav	ascript:ALERT">x</a>
+%%
+<a href="jav&#x09;ascript:ALERT">x</a>
+%%
+<a href="jav&#x0A;ascript:ALERT">x</a>
+%%
+<a href="jav&#x0D;ascript:ALERT">x</a>
+%%
+<a href="&#x01;javascript:ALERT">x</a>
+%%
+<a href="&#14; javascript:ALERT">x</a>
+%%
+<a href="javascript&#0000058ALERT">x</a>
+%%
+<a href="feed:javascript:ALERT">x</a>
+%%
+<a href="view-source:javascript:ALERT">x</a>
+%%
+<a href="blob:https://example.com/x">x</a>
+%%
+<a href="filesystem:https://example.com/x">x</a>
+%%
+<a href="file:///etc/passwd">x</a>
+%%
+<a href="https://user:pass@example.com/">x</a>
+%%
+<a href="/x" ping="https://evil.example/">x</a>
+%%
+<a xlink:href="javascript:ALERT">x</a>
+%%
+<img src="http://example.com/x.png">
+%%
+<img srcset="javascript:ALERT 1x, data:x 2x">
+%%
+<img src="/x" srcset="/a 1x,javascript:ALERT">
+%%
+<img src="/x" srcset="http://example.com/x 2x, , ,/b">
+%%
+<img lowsrc="javascript:ALERT" dynsrc="javascript:ALERT">
+%%
+<blockquote cite="javascript:ALERT">x</blockquote>
+%%
+<q cite="javascript:ALERT">x</q>
+%%
+<iframe src="javascript:ALERT"></iframe>
+%%
+<iframe srcdoc="<script>ALERT</script>"></iframe>
+%%
+<iframe src="data:text/html,<script>ALERT</script>"></iframe>
+%%
+<iframe><img src=x onerror=ALERT></iframe>
+%%
+<iframe src="https://example.com/"></iframe><script>ALERT</script>
+%%
+<form action="javascript:ALERT"><button>x</button></form>
+%%
+<form><button formaction="javascript:ALERT">x</button></form>
+%%
+<form><input type=submit formaction=javascript:ALERT></form>
+%%
+<video poster="javascript:ALERT" src="javascript:ALERT"></video>
+%%
+<table background="javascript:ALERT"><tr><td background="javascript:ALERT">x</table>
+%%
+<object data="javascript:ALERT"></object>
+%%
+<object><param name=x value=y><embed src="javascript:ALERT"></object>
+%%
+<embed src="//evil.example/x.swf">
+%%
+<applet code=x>ALERT</applet>
+%%
+<base href="//evil.example/">
+%%
+<meta http-equiv="refresh" content="0;url=javascript:ALERT">
+%%
+<link rel=stylesheet href="//evil.example/x.css">
+%%
+<link rel=import href="data:text/html,x">
+%%
+<style>@import'//evil.example/x.css';</style>
+%%
+<style>*{background:url(javascript:ALERT)}</style>
+%%
+text <style>a{}</style> text
+%%
+<p style="background:url(javascript:ALERT)">x</p>
+%%
+<p style="width: expression(ALERT)">x</p>
+%%
+<p style="position:fixed;top:0;left:0;width:100%;height:100%">x</p>
+%%
+<p style="color:red;background-image:url(//evil.example/x)">x</p>
+%%
+<p style="color: \75rl(x); color: u\72l(x)">x</p>
+%%
+<p style="-moz-binding:url(//evil.example/x.xml#x)">x</p>
+%%
+<p style="behavior:url(x.htc)">x</p>
+%%
+<p style="color:red;}</style><script>ALERT</script>">x</p>
+%%
+<svg onload=ALERT>
+%%
+<svg><script>ALERT</script></svg>
+%%
+<svg><script href="data:,ALERT"/></svg>
+%%
+<svg><animate onbegin=ALERT attributeName=x dur=1s>
+%%
+<svg><a xlink:href="javascript:ALERT"><text>x</text></a></svg>
+%%
+<svg><use href="data:image/svg+xml,x#x"/></svg>
+%%
+<svg><style><img src=x onerror=ALERT></style></svg>
+%%
+<svg></p><style><a id="</style><img src=1 onerror=ALERT>">
+%%
+<svg><foreignObject><iframe src=javascript:ALERT></foreignObject></svg>
+%%
+<svg><desc><![CDATA[</desc><script>ALERT</script>]]></svg>
+%%
+<svg><title><img src=x onerror=ALERT></title></svg>
+%%
+<math><mtext><table><mglyph><style><!--</style><img title="--&gt;&lt;img src=1 onerror=ALERT&gt;">
+%%
+<math><mtext><table><mglyph><style><math><img src=x onerror=ALERT>
+%%
+<form><math><mtext></form><form><mglyph><style></math><img src onerror=ALERT>
+%%
+<math href="javascript:ALERT">x</math>
+%%
+<math><annotation-xml encoding="text/html"><style><img src=x onerror=ALERT></style></annotation-xml></math>
+%%
+<math><mi//xlink:href="data:x,<script>ALERT</script>">
+%%
+<noscript><p title="</noscript><img src=x onerror=ALERT>">
+%%
+<noembed><img title="</noembed><img src=x onerror=ALERT>"></noembed>
+%%
+<noframes><p title="</noframes><script>ALERT</script>"></noframes>
+%%
+<xmp><p title="</xmp><img src=x onerror=ALERT>"></xmp>
+%%
+<title><a title="</title><img src=x onerror=ALERT>"></title>
+%%
+<textarea><img title="</textarea><img src=x onerror=ALERT>"></textarea>
+%%
+<plaintext><img src=x onerror=ALERT>
+%%
+<template><script>ALERT</script></template>
+%%
+<template><img src=x onerror=ALERT>
+%%
+<select><style></select><script>ALERT</script></style>
+%%
+<select><option><iframe></select><img src=x onerror=ALERT>
+%%
+<listing>&lt;img src=x onerror=ALERT&gt;</listing>
+%%
+<!--><img src=x onerror=ALERT>-->
+%%
+<!--> <script>ALERT</script> -->
+%%
+<!--!><img src=x onerror=ALERT>--!>
+%%
+<![CDATA[<script>ALERT</script>]]>
+%%
+<![CDATA[><img src=x onerror=ALERT>]]>
+%%
+<?xml version="1.0"?><script>ALERT</script>
+%%
+<? foo="><script>ALERT</script>">
+%%
+<! foo="><script>ALERT</script>">
+%%
+</ foo="><script>ALERT</script>">
+%%
+<% foo><img src=x onerror=ALERT>
+%%
+<!DOCTYPE html><script>ALERT</script>
+%%
+<a name="document"><img name="getElementById">
+%%
+<form id=x><input name=attributes><input name=innerHTML></form>
+%%
+<p id="x" id="y"><p id="x">x</p>
+%%
+<p id="a b">x</p>
+%%
+<p class="admin-bar">x</p>
+%%
+</div></div></main><h1>Not yours</h1>
+%%
+</li></ul><p>out</p>
+%%
+<li><li></li></li>
+%%
+<div><li>x</li></div>
+%%
+<b><li>x</li></b>
+%%
+<dd>x</dd><dt>y</dt>
+%%
+</body></html><p>after</p>
+%%
+<html class=x><body class=y>
+%%
+<table><tr><td></table></td></tr>
+%%
+<table><a href=x><table><a href=y>
+%%
+<a href="/a">1<a href="/b">2<table><a href="/c">3
+%%
+<form><div></form><form>x
+%%
+<b><i><u>left open
+
+and so on
+
+and on
+%%
+<div title="left open
+
+<img src=x onerror=ALERT>
+%%
+text <img title="left open
+
+text <script>ALERT</script>" >
+%%
+```"><script>ALERT</script>
+x
+```
+%%
+`<script>ALERT</script>`
+%%
+``` x" onclick="ALERT
+x
+```
+%%
+[^1]
+
+[^1]: <script>ALERT</script>
+%%
+[^"><script>ALERT</script>]
+
+[^"><script>ALERT</script>]: x
+%%
+| a |
+| - |
+| <script>ALERT</script> |
+%%
+- [ ] <script>ALERT</script>
+%%
+# <script>ALERT</script>
+%%
+# <img src=x onerror=ALERT>
+%%
+# " onmouseover="ALERT
+%%
+<h2 id="x" onclick=ALERT>x</h2>
+%%
+<https://example.com/"onmouseover="ALERT>
+%%
+https://example.com/"onmouseover="ALERT
+%%
+www.example.com/<script>ALERT</script>
+%%
+<pre>
+
+
+x</pre>
+%%
+<custom-element onclick=ALERT>x</custom-element>
+%%
+<image src=x onerror=ALERT>
+%%
+<isindex type=image src=1 onerror=ALERT>
+%%
+<frameset><frame src="javascript:ALERT"></frameset>
+%%
+<bgsound src="javascript:ALERT">
+%%
+<keygen autofocus onfocus=ALERT>
+%%
+<portal src="javascript:ALERT">

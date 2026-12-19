@@ -169,7 +169,8 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   to an MPL-2.0 file must be published under MPL-2.0. Adding a licence needs a pull request that
   changes this list. A licence accepted for one crate only is a `deny.toml` exception, listed here:
   `webpki-root-certs` (CDLA-Permissive-2.0), Mozilla's root certificate data, used by
-  `rustls-platform-verifier` where a platform has no usable trust store.
+  `rustls-platform-verifier` where a platform has no usable trust store; and `finl_unicode`
+  (Unicode-DFS-2016), Unicode's character data, used by `comrak`.
 - **Bans:** wildcard versions and git dependencies from unreviewed sources are denied. Duplicate
   versions are denied except for reviewed `skip` entries with a reason. The current skips are
   `syn` 2, used by `prost-derive` next to the workspace's `syn` 3; the `windows-sys` and
@@ -184,7 +185,8 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   and names the path. The list is `crates/xtask/banned-core-crates.toml`; its
   `telemetry-backend` category holds `tracing-subscriber`, `opentelemetry_sdk`,
   `opentelemetry-otlp`, and `tracing-opentelemetry`, which only `adapter-telemetry` uses; its
-  `policy-engine` category holds `cedar-policy`, which only `adapter-policy` uses.
+  `policy-engine` category holds `cedar-policy`, which only `adapter-policy` uses; its `markup`
+  category holds the Markdown and HTML libraries, which only `adapter-markup` uses.
 - **Telemetry and errors:** `tracing` (the instrumentation facade) and `thiserror` (typed errors)
   may be used by any crate except that `domain` stays free of `tracing`. The OpenTelemetry crates
   are pinned to one minor release together, with OTLP over HTTP through a blocking `reqwest`
@@ -226,6 +228,13 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   already on the `storage-engine` list of `banned-core-crates.toml`. Its single principal
   maintainer is an approved exception to the maintenance rule (TD-23). The index is derived: a
   rebuild replaces it in one transaction.
+- **Content rendering:** only `adapter-markup` reads Markdown (`comrak`, default features off) and
+  HTML (`ammonia`, the sanitizer, and `html5ever`, the browser-grade parser it is built on), so both
+  stay replaceable behind the `ContentMarkup` port. `ammonia` always runs last, and no other code
+  decides what is safe. Approved exceptions to the maintenance rule (TD-30): `comrak` and `ammonia`
+  have one principal maintainer each, and `entities` (build time only), `caseless`, and `maplit`
+  below them are finished crates that no longer see releases. Permitted HTML is in
+  [content.md](content.md).
 - **Advisory ignores:** each `ignore` entry in `deny.toml` gives a reason that ends with its expiry
   date; reviewers reject an entry without one.
 

@@ -6,6 +6,7 @@ use std::fmt;
 use super::{InvalidValue, SETTINGS_SCHEMA, SITE_SCHEMA};
 use crate::address::{Addresses, Permalinks};
 use crate::content::{ContentKind, ContentTypes, Taxonomies};
+use crate::html::PermittedHtml;
 use crate::redirect::Redirects;
 
 /// A schema version this release reads.
@@ -406,6 +407,7 @@ pub struct SiteConfiguration {
     content_types: ContentTypes,
     permalinks: Permalinks,
     redirects: Redirects,
+    html: PermittedHtml,
 }
 
 impl SiteConfiguration {
@@ -429,6 +431,7 @@ impl SiteConfiguration {
             content_types: ContentTypes::default(),
             permalinks: Permalinks::default(),
             redirects: Redirects::default(),
+            html: PermittedHtml::built_in(),
         }
     }
 
@@ -455,6 +458,19 @@ impl SiteConfiguration {
     #[must_use]
     pub const fn redirects(&self) -> &Redirects {
         &self.redirects
+    }
+
+    /// The same configuration with `html`, what content may hold (specs/016-content-rendering
+    /// research R8).
+    #[must_use]
+    pub fn with_html(self, html: PermittedHtml) -> Self {
+        Self { html, ..self }
+    }
+
+    /// The HTML that content may hold: the built-in list and what the site adds to it.
+    #[must_use]
+    pub const fn html(&self) -> &PermittedHtml {
+        &self.html
     }
 
     /// The site's permalink settings.

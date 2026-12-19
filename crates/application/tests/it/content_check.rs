@@ -95,7 +95,10 @@ fn check(
 ) -> CheckedContent {
     check_content(
         files,
-        front_matter,
+        application::content::Formats {
+            front_matter,
+            markup: &testkit::fakes::FakeMarkup,
+        },
         &FakeMetrics::default(),
         repository(),
         application::content::SiteRules {
@@ -105,6 +108,7 @@ fn check(
             permalinks: &domain::address::Permalinks::default(),
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
+            html: testkit::content::default_html(),
         },
         policy,
     )
@@ -409,7 +413,10 @@ fn files_that_cannot_be_read_are_named_with_why() {
     };
     let checked = check_content(
         &failing,
-        &fm,
+        application::content::Formats {
+            front_matter: &fm,
+            markup: &testkit::fakes::FakeMarkup,
+        },
         &FakeMetrics::default(),
         repository(),
         application::content::SiteRules {
@@ -419,6 +426,7 @@ fn files_that_cannot_be_read_are_named_with_why() {
             permalinks: &domain::address::Permalinks::default(),
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
+            html: testkit::content::default_html(),
         },
         None,
     );
@@ -441,7 +449,10 @@ fn files_that_cannot_be_read_are_named_with_why() {
     };
     let checked = check_content(
         &root,
-        &fm,
+        application::content::Formats {
+            front_matter: &fm,
+            markup: &testkit::fakes::FakeMarkup,
+        },
         &FakeMetrics::default(),
         repository(),
         application::content::SiteRules {
@@ -451,6 +462,7 @@ fn files_that_cannot_be_read_are_named_with_why() {
             permalinks: &domain::address::Permalinks::default(),
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
+            html: testkit::content::default_html(),
         },
         None,
     );
@@ -749,7 +761,10 @@ fn an_undefined_default_category_is_reported_in_the_site_configuration() {
     .unwrap();
     let checked = check_content(
         &files,
-        &front_matter,
+        application::content::Formats {
+            front_matter: &front_matter,
+            markup: &testkit::fakes::FakeMarkup,
+        },
         &FakeMetrics::default(),
         repository(),
         application::content::SiteRules {
@@ -759,6 +774,7 @@ fn an_undefined_default_category_is_reported_in_the_site_configuration() {
             permalinks: &domain::address::Permalinks::default(),
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
+            html: testkit::content::default_html(),
         },
         None,
     );
@@ -900,7 +916,10 @@ fn check_under(
     };
     check_content(
         files,
-        front_matter,
+        application::content::Formats {
+            front_matter,
+            markup: &testkit::fakes::FakeMarkup,
+        },
         &FakeMetrics::default(),
         repository(),
         application::content::SiteRules {
@@ -910,6 +929,7 @@ fn check_under(
             permalinks: &permalinks,
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
+            html: testkit::content::default_html(),
         },
         None,
     )
@@ -1154,4 +1174,22 @@ fn an_item_at_a_tag_s_or_a_site_taxonomy_s_archive_collides_with_it() {
             ),
         ]
     );
+}
+
+/// A clone of `value`, also of one that a caller would copy.
+fn again<T: Clone>(value: &T) -> T {
+    value.clone()
+}
+
+#[test]
+fn a_copy_of_the_formats_reads_with_the_same_readers() {
+    let front_matter = FakeFrontMatter::default();
+    let formats = application::content::Formats {
+        front_matter: &front_matter,
+        markup: &testkit::fakes::FakeMarkup,
+    };
+    assert!(std::ptr::eq(
+        again(&formats).front_matter,
+        formats.front_matter
+    ));
 }

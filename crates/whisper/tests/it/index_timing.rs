@@ -4,7 +4,8 @@
 //! SC-003, research R9); so are the items of custom types, their fields, and queries by field,
 //! while custom fields add at most a quarter to a rebuild (specs/013-custom-content-types SC-002,
 //! SC-003); so is a rebuild of a site with a history, and what its redirects answer
-//! (specs/015-redirects SC-002, SC-003), through `whisper rebuild-index` and the index it builds. The bounds are the spec's in
+//! (specs/015-redirects SC-002, SC-003); so is a rebuild that checks the links of every body, and
+//! rendering one (specs/016-content-rendering SC-004, SC-006), through `whisper rebuild-index` and the index it builds. The bounds are the spec's in
 //! builds without debug assertions and ten times them otherwise.
 
 #![expect(
@@ -868,4 +869,91 @@ fn a_site_with_a_thousand_commits_is_rebuilt_and_its_redirects_answer_within_the
             ),
         }
     }
+}
+
+/// A post of 10 KB in Markdown with twenty links to other items, all of which exist, and some of
+/// everything a post may hold.
+fn linked_post(index: usize) -> Vec<u8> {
+    let mut text = String::from_utf8(post(index, false, 400)).unwrap();
+    text.truncate(text.rfind("+++\n").unwrap() + 4);
+    for part in 0..20 {
+        let to = (index * 7 + part * 499) % POSTS;
+        let _ = write!(
+            text,
+            "## Part {part}\n\nSome *words* of **this** part, with `code` & a \
+             [link](../{}/p{to}.md#part-{part}) to another post.\n\n\
+             - one ![A picture](../../../media/{part}.jpg)\n- two <abbr title=\"Three\">3</abbr>\n\n",
+            to % 100,
+        );
+    }
+    while text.len() < SIZE {
+        text.push_str("A paragraph with some more text, as a post of ten kilobytes has.\n\n");
+    }
+    text.truncate(SIZE);
+    text.into_bytes()
+}
+
+#[test]
+fn ten_thousand_posts_with_links_are_rebuilt_and_rendered_within_the_bounds() {
+    let _measuring = measuring();
+    let site = Site::new(ONE);
+    let files: Vec<(String, Vec<u8>)> = (0..POSTS)
+        .map(|index| {
+            let path = format!("content/posts/{}/p{index}.md", index % 100);
+            (path, linked_post(index))
+        })
+        .collect();
+    let files: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
+        .collect();
+    site.commit("main", &files);
+    assert_status(&site.pull(&[]), 0);
+    let seconds = rebuilt(&site)["seconds"].as_f64().unwrap();
+    assert!(
+        seconds < f64::from(60 * SLACK),
+        "rebuilding {POSTS} posts with links took {seconds} s"
+    );
+    let index = RedbIndex::new(site.work.join("site").join("index"))
+        .open()
+        .unwrap();
+    let visitors = Visitors::new(&index, "2026-12-31T00:00:00Z".parse().unwrap());
+    let build = index.build();
+    let base = testkit::content::sample_base();
+    let rules = application::content::SiteRules {
+        zone: &build.zone,
+        taxonomies: &build.taxonomies,
+        types: &build.types,
+        permalinks: &build.permalinks,
+        redirects: testkit::content::default_redirects(),
+        base,
+        html: testkit::content::default_html(),
+    };
+    let mut times: Vec<Duration> = (0..200)
+        .map(|at| {
+            let path = ContentPath::new(&format!("{}/p{at}", at % 100)).unwrap();
+            let id = ContentId::new(ContentKind::Post, path);
+            let started = Instant::now();
+            let item = index.get(&id).unwrap().unwrap();
+            let rendered = visitors
+                .render(&adapter_markup::Markdown, rules, &item)
+                .unwrap()
+                .unwrap();
+            let elapsed = started.elapsed();
+            assert_eq!(rendered.outline.len(), 20);
+            assert!(rendered.html.contains("<a href=\"/2026/"), "{id}");
+            elapsed
+        })
+        .collect();
+    times.sort();
+    // The 95th percentile, so one pause of the machine does not count.
+    let slow = times[189];
+    println!(
+        "rebuilt in {seconds} s; rendered in {:?}, p95 {slow:?}",
+        times[100]
+    );
+    assert!(
+        slow < Duration::from_millis(5) * SLACK,
+        "rendering a post with 20 links took {slow:?}"
+    );
 }

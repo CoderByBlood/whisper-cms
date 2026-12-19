@@ -8,7 +8,9 @@ mod site;
 mod structure;
 mod target;
 
+pub(crate) use path::encode;
 pub use path::{Address, AddressKey, MAX_REQUEST};
+pub(crate) use request::unescape;
 pub use request::{Malformed, RequestPath};
 pub use site::{AddressContext, Addresses};
 pub use structure::{Part, PerPage, Permalinks, Segment, Structure, Token};

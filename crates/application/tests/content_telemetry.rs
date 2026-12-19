@@ -43,7 +43,10 @@ fn checking_opens_one_span_and_counts_items_by_kind_and_outcome() {
     let (checked, captured) = testkit::telemetry::capture(|metrics| {
         check_content(
             &files,
-            &fm,
+            application::content::Formats {
+                front_matter: &fm,
+                markup: &testkit::fakes::FakeMarkup,
+            },
             metrics,
             repository,
             application::content::SiteRules {
@@ -53,6 +56,7 @@ fn checking_opens_one_span_and_counts_items_by_kind_and_outcome() {
                 permalinks: &domain::address::Permalinks::default(),
                 redirects: testkit::content::default_redirects(),
                 base: testkit::content::sample_base(),
+                html: testkit::content::default_html(),
             },
             Some(&policy),
         )
@@ -105,7 +109,10 @@ fn a_valid_site_records_a_valid_outcome_and_an_empty_one_no_counts() {
     let (_, captured) = testkit::telemetry::capture(|metrics| {
         check_content(
             &FakeContentFiles::default(),
-            &FakeFrontMatter::default(),
+            application::content::Formats {
+                front_matter: &FakeFrontMatter::default(),
+                markup: &testkit::fakes::FakeMarkup,
+            },
             metrics,
             repository,
             application::content::SiteRules {
@@ -115,6 +122,7 @@ fn a_valid_site_records_a_valid_outcome_and_an_empty_one_no_counts() {
                 permalinks: &domain::address::Permalinks::default(),
                 redirects: testkit::content::default_redirects(),
                 base: testkit::content::sample_base(),
+                html: testkit::content::default_html(),
             },
             None,
         )

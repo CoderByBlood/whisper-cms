@@ -137,6 +137,19 @@
   redirects and whether for good, and `whisper rebuild-index` reports the redirects stored.
 - The content index has schema 7: rebuild it with `whisper rebuild-index`.
 - A large `site.toml` is read much more quickly, and may be 4 MiB long instead of 1 MiB.
+- Content becomes safe HTML: CommonMark with GitHub's tables, strikethrough, task lists, footnotes,
+  and bare links, and the HTML that text needs. Nothing in a body can run script, reach out of its
+  place in the page, or make rendering slow. `[html]` in `site.toml` permits more elements and
+  attributes; what would run script can never be permitted.
+- A link written as the path of a content file leads to the item's present address, and is shown
+  without a link while visitors do not see the item. Images come from `media/` or `https://`.
+- Every heading has an anchor made from its text, and each item an outline.
+- `whisper validate` and `whisper rebuild-index` check every body, with the new problem codes
+  `unknown-link`, `bad-link`, `html-not-permitted`, and `too-complex`; content with broken links or
+  other HTML that earlier builds accepted is now refused. No item may have an address below
+  `/media/`.
+- `whisper content render <ITEM> [--at MOMENT]` prints an item's HTML, or with its outline in JSON as
+  `docs/schemas/content-render.schema.json` describes.
 
 ## v0.0.1
 

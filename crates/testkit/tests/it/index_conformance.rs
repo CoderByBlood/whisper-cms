@@ -774,3 +774,18 @@ fn the_fake_reports_a_damaged_stale_or_held_index() {
         .held_by_another_process();
     assert_eq!(held.open().unwrap_err(), IndexError::InUse);
 }
+
+#[test]
+fn the_fake_fails_reading_one_item_of_an_index_it_has() {
+    let items = sample_indexed_items();
+    let id = items[0].item.id();
+    let other = items[1].item.id();
+    let store = FakeIndexStore::default()
+        .with_index(sample_build(), &items)
+        .failing_get(id.clone());
+    let index = store.open().unwrap();
+    assert!(matches!(index.get(&id), Err(IndexError::Damaged { .. })));
+    assert!(index.get(&other).unwrap().is_some());
+    let empty = FakeIndexStore::default().failing_get(id);
+    assert!(matches!(empty.open(), Err(IndexError::Missing)));
+}

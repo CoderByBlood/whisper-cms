@@ -335,6 +335,85 @@ scheduled item before its date, leaves no redirect.
 `whisper redirect list` shows every redirect and where it leads (docs/usage.md), and
 `permalinks.automatic_redirects = false` turns automatic ones off.
 
+## The body
+
+The body is [CommonMark](https://spec.commonmark.org/0.31.2/) with GitHub's additions: tables,
+strikethrough, task lists, footnotes, and bare web addresses as links. `whisper content render`
+prints what visitors get (docs/usage.md). Where a body holds HTML, GitHub's and CommonMark's rules
+say what is HTML and what is text.
+
+### Links and images
+
+Write a link to another item as the path of its file, from the folder of the file it is in. It also
+works in an editor and on GitHub:
+
+```md
+See [about us](../../pages/about.md), or [the team](../../pages/about.md#team).
+
+![A bowl of soup](../../../media/2026/soup.jpg)
+```
+
+Visitors get a link to the item's present address, whatever its slug, date, or the permalink
+settings become. When they do not see the item at the moment, or it has no address, they get the
+link's text without a link, so nothing tells that the item exists.
+
+| Written | Leads to |
+| ------- | -------- |
+| `../pages/about.md#team` | The item of that file, and the section in it. The file must exist, and be named exactly so, capitals included. |
+| `../../media/2026/soup.jpg` | The file in `media/`, at `/media/2026/soup.jpg` below the base address. Whether it exists is not checked yet. |
+| `/shop/` | That address on the site, the base address's path included. It is kept as written, and not checked, since something other than content may answer it. |
+| `https://…`, `http://…`, `mailto:…`, `tel:…` | There. |
+| `#team` | A section of the item itself. |
+
+- Write a space in a path as `%20`, and `%` as `%25`.
+- Images, and anything else the page loads by itself, must be a file in `media/` or an `https://`
+  address.
+- Anything else is refused: other schemes, such as `javascript:`, a user name or password in the
+  address, and a path that leaves `content/` and `media/`.
+
+### Sections
+
+Each heading has an anchor made from its text: in lowercase, with a hyphen for every run of
+characters other than letters and digits. `## Getting started` is at `#getting-started`, and
+`## Überblick & Ziele` at `#überblick-ziele`. A second one with the same text gets `-1`, the next
+`-2`, and one without any letter or digit is `section`. An `id` written in HTML is kept, and no
+heading takes it.
+
+### HTML
+
+A body may hold HTML, of these elements:
+
+`a`, `abbr`, `b`, `bdi`, `bdo`, `blockquote`, `br`, `caption`, `cite`, `code`, `col`, `colgroup`,
+`dd`, `del`, `details`, `dfn`, `div`, `dl`, `dt`, `em`, `figcaption`, `figure`, `h1`, `h2`, `h3`,
+`h4`, `h5`, `h6`, `hr`, `i`, `img`, `input`, `ins`, `kbd`, `li`, `mark`, `ol`, `p`, `pre`, `q`,
+`rp`, `rt`, `ruby`, `s`, `samp`, `section`, `small`, `span`, `strong`, `sub`, `summary`, `sup`,
+`table`, `tbody`, `td`, `tfoot`, `th`, `thead`, `time`, `tr`, `u`, `ul`, `var`, `wbr`.
+
+Each may have `dir`, `id`, `lang`, and `title`; `a` may have `href` and `aria-label`; `code` a
+`class` that starts with `language-`; `input` is only the disabled checkbox of a task list; and:
+
+| Element | Attributes |
+| ------- | ---------- |
+| `blockquote` | `cite` |
+| `col` | `span` |
+| `colgroup` | `span` |
+| `del` | `cite`, `datetime` |
+| `details` | `open` |
+| `img` | `alt`, `height`, `sizes`, `src`, `srcset`, `width` |
+| `ins` | `cite`, `datetime` |
+| `li` | `value` |
+| `ol` | `reversed`, `start`, `type` |
+| `q` | `cite` |
+| `td` | `align`, `colspan`, `rowspan` |
+| `th` | `align`, `colspan`, `rowspan`, `scope` |
+| `time` | `datetime` |
+
+Anything else is a problem, and never reaches visitors. A site can permit more in
+`site.toml` (docs/configuration.md, HTML in content), except what would run script or change the
+page as a whole. Text that looks like HTML, such as `Vec<String>`, is read as an element: write it
+between backticks, or write `&lt;` for `<`. Comments are dropped, and an element left open is
+closed where its part of the body ends.
+
 ## Limits
 
 | Limit | Value |
@@ -347,6 +426,10 @@ scheduled item before its date, leaves no redirect.
 | Slug | 100 characters |
 | Excerpt | 1,000 characters |
 | Image address | 2,048 characters |
+| Elements inside each other in a body | 100 |
+| Attributes on one HTML tag | 100 |
+| Unclosed formatting, such as `<b>` | What a browser would repeat in each later paragraph may make the HTML 4 times as long, plus 1 MiB. |
+| `&` and the like in one run of text | A browser's work on them is bounded; only text of several hundred thousand comes near. |
 | Problems listed per file | 50; the rest are counted |
 
 ## Problems
@@ -370,7 +453,7 @@ characters escaped, and the body is never quoted.
 | `missing-setting` | A required field or required custom field is missing, or a published post, or item of a dated type, has no `date`. |
 | `wrong-type` | A value of the wrong type, such as a quoted date, `sticky = "yes"`, or a string for an `integer` field. |
 | `invalid-value` | A value its rules refuse, such as a custom field's value outside its `min` and `max` or a list naming a value twice. |
-| `credential-in-address` | The featured image's address holds a user name or password. |
+| `credential-in-address` | The featured image's address, or that of a link or image in the body, holds a user name or password. |
 | `duplicate-slug` | Two posts, two items of one dated type, or two pages or items of one hierarchical type with the same parent, share a slug. |
 | `duplicate-path` | Two paths differ only in capitals or composed form. |
 | `unknown-author` | The author is not an admin in the policy. |
@@ -384,5 +467,10 @@ characters escaped, and the body is never quoted.
 | `wrong-kind` | A taxonomy's field on a kind it does not classify, a path of more than one slug in a flat taxonomy, or a reference to an item of a kind its field does not take. |
 | `unknown-reference` | A reference field names no item of the site. |
 | `address-collision` | Two items, or an item and a term's archive or a type's listing, have one address, compared without capitals or how accents are stored; reported at each item. |
-| `reserved-address` | An item's address has the shape of a date archive or a numbered page, or lies under the author base or a taxonomy's base, whether or not such an archive exists. |
+| `reserved-address` | An item's address has the shape of a date archive or a numbered page, or lies under the author base or a taxonomy's base, whether or not such an archive exists; or is below `/media/`, where the site's media is. |
 | `no-address` | A post that is not a draft has no category while the site has no default category, so a structure with `{category}` gives it no address. |
+| `unknown-link` | A link in the body to a content file that does not exist, or whose name has other capitals. |
+| `bad-link` | A link or image in the body whose address is not one of [those that may be written](#links-and-images). |
+| `insecure-address` | An image, or something else the page loads by itself, from an `http://` address. |
+| `html-not-permitted` | An element, an attribute, or a style that [content may not hold](#html), or a tag that is not finished. |
+| `too-complex` | A body over one of the last four [limits](#limits), which would take too long to render. |

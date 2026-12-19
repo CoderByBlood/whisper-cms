@@ -110,6 +110,55 @@ fn a_site_s_own_redirects_read_back_equal() {
 }
 
 #[test]
+fn a_site_s_own_html_reads_back_equal() {
+    use domain::html::{AttributeName, ElementName, PermittedHtml};
+    let plain = site(None).unwrap();
+    let names = |names: &[&str]| -> std::collections::BTreeSet<AttributeName> {
+        names
+            .iter()
+            .map(|name| AttributeName::parse(name).unwrap())
+            .collect()
+    };
+    let element = |name: &str, own: &[&str]| (ElementName::parse(name).unwrap(), names(own));
+    for (everywhere, elements) in [
+        (names(&["class", "role"]), [].into()),
+        (
+            names(&[]),
+            [element("nav", &[]), element("p", &["style"])].into(),
+        ),
+        (
+            names(&["class"]),
+            [element("iframe", &["src", "width"])].into(),
+        ),
+    ] {
+        let html = PermittedHtml::built_in()
+            .with(everywhere, elements)
+            .unwrap();
+        let with = plain.clone().with_html(html);
+        let text = render_site_configuration(&with);
+        let read = validate_site(&file("/s/site.toml", &text).unwrap()).unwrap();
+        assert_eq!(read, with, "{text}");
+    }
+    // The starter file's example is valid once its marks are removed.
+    let starter = render_site_configuration(&plain);
+    let example = [
+        "[html]",
+        "attributes = [\"class\"]",
+        "[html.elements]",
+        "iframe = [",
+    ]
+    .iter()
+    .fold(starter, |text, line| {
+        let marked = format!("\n# {line}");
+        assert!(text.contains(&marked), "{text}");
+        text.replace(&marked, &format!("\n{line}"))
+    });
+    let read = validate_site(&file("/s/site.toml", &example).unwrap()).unwrap();
+    assert!(read.html().permits("iframe"));
+    assert!(read.html().permits_attribute("p", "class", "x"));
+}
+
+#[test]
 fn a_site_s_own_permalinks_and_bases_read_back_equal() {
     use domain::address::{PerPage, Permalinks, Segment, Structure};
     use domain::content::{
@@ -254,6 +303,7 @@ fn items_with_custom_fields_of_every_type_read_back_equal_in_both_formats() {
         permalinks: &domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects(),
         base: testkit::content::sample_base(),
+        html: testkit::content::default_html(),
     };
     for item in items {
         for format in FrontMatterFormat::ALL {

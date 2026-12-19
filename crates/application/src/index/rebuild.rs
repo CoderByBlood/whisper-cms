@@ -24,8 +24,9 @@ use super::ports::{
 use super::redirects::{Kept, kept_redirects};
 use crate::configuration::{ConfigurationFiles, Invalid};
 use crate::content::{
-    CONTENT_DIRECTORY, ContentFiles, FrontMatter, SiteRules, check_content, split,
+    CONTENT_DIRECTORY, ContentFiles, Formats, FrontMatter, SiteRules, check_content, split,
 };
+use crate::markup::ContentMarkup;
 use crate::policy::POLICY_DIRECTORY;
 use crate::repository::{GitError, READ_LIMIT, SiteRepository};
 use crate::telemetry::catalogue::{INDEX_ITEMS, INDEX_REBUILD_DURATION};
@@ -223,7 +224,7 @@ fn outcome(result: Result<(), &RebuildError>) -> &'static str {
 pub fn rebuild_index(
     repository: &impl SiteRepository,
     configurations: &impl ConfigurationFiles,
-    front_matter: &impl FrontMatter,
+    formats: Formats<'_, impl FrontMatter, impl ContentMarkup>,
     store: &impl IndexStore,
     metrics: &impl Metrics,
     rules: SiteRules<'_>,
@@ -234,7 +235,7 @@ pub fn rebuild_index(
     let result = span.in_scope(|| {
         let commit = ready(repository)?;
         let files = CommitContent::new(repository, commit.clone());
-        let checked = check_content(&files, front_matter, metrics, Path::new(""), rules, policy);
+        let checked = check_content(&files, formats, metrics, Path::new(""), rules, policy);
         if let Some(invalid) = checked.invalid {
             return Err(RebuildError::Invalid(invalid));
         }
@@ -257,7 +258,7 @@ pub fn rebuild_index(
         let kept = kept_redirects(
             repository,
             configurations,
-            front_matter,
+            formats.front_matter,
             &commit,
             rules,
             &present,

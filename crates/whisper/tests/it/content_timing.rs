@@ -93,7 +93,10 @@ fn ten_thousand_files_of_ten_kilobytes_are_checked_within_the_bound() {
     let started = Instant::now();
     let checked = check_content(
         &ContentDirectory,
-        &DocumentFrontMatter,
+        application::content::Formats {
+            front_matter: &DocumentFrontMatter,
+            markup: &adapter_markup::Markdown,
+        },
         &FakeMetrics::default(),
         site.path(),
         application::content::SiteRules {
@@ -103,6 +106,7 @@ fn ten_thousand_files_of_ten_kilobytes_are_checked_within_the_bound() {
             permalinks: &domain::address::Permalinks::default(),
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
+            html: testkit::content::default_html(),
         },
         None,
     );

@@ -225,6 +225,15 @@ fn split(path: &str) -> Result<Vec<&str>, Malformed> {
 
 /// One written segment, percent-decoded, checked, and composed.
 fn decode(written: &str) -> Result<String, Malformed> {
+    let text = unescape(written)?;
+    checked(&text).map_err(|error| match error {
+        InvalidValue::ControlCharacter => Malformed::ControlCharacter,
+        _ => Malformed::DotSegment,
+    })
+}
+
+/// One written segment with its percent-encoding undone, which may not hide a `/`.
+pub(crate) fn unescape(written: &str) -> Result<String, Malformed> {
     let mut bytes = Vec::with_capacity(written.len());
     let mut rest = written.as_bytes();
     while let Some((&byte, after)) = rest.split_first() {
@@ -245,11 +254,7 @@ fn decode(written: &str) -> Result<String, Malformed> {
             rest = after;
         }
     }
-    let text = String::from_utf8(bytes).map_err(|_| Malformed::BadEncoding)?;
-    checked(&text).map_err(|error| match error {
-        InvalidValue::ControlCharacter => Malformed::ControlCharacter,
-        _ => Malformed::DotSegment,
-    })
+    String::from_utf8(bytes).map_err(|_| Malformed::BadEncoding)
 }
 
 /// The base address's path segments, decoded.

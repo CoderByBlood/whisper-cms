@@ -66,6 +66,7 @@ fn rules<'a>(zone: &'a TimeZoneName, permalinks: &'a Permalinks) -> SiteRules<'a
         permalinks,
         redirects: testkit::content::default_redirects(),
         base: testkit::content::sample_base(),
+        html: testkit::content::default_html(),
     }
 }
 

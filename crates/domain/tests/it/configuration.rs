@@ -900,3 +900,52 @@ fn redirects_are_part_of_a_site_and_of_its_fingerprint_only_when_set() -> TestRe
     }
     Ok(())
 }
+
+#[test]
+fn permitted_html_is_part_of_a_site_and_of_its_fingerprint_only_when_added_to() -> TestResult {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use domain::html::{AttributeName, ElementName, PermittedHtml};
+    let base = site("Example", None, "UTC", &[("production", "main")])?;
+    assert_eq!(base.html(), &PermittedHtml::built_in());
+    let html = |everywhere: &[&str], elements: &[(&str, &[&str])]| {
+        let names = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| AttributeName::parse(name))
+                .collect::<Result<BTreeSet<_>, _>>()
+        };
+        let elements = elements
+            .iter()
+            .map(|(name, own)| Ok((ElementName::parse(name)?, names(own)?)))
+            .collect::<Result<BTreeMap<_, _>, InvalidValue>>()?;
+        PermittedHtml::built_in().with(names(everywhere)?, elements)
+    };
+    let mut prints = BTreeSet::from([base.fingerprint().to_string()]);
+    assert!(
+        prints.contains(
+            &base
+                .clone()
+                .with_html(html(&[], &[])?)
+                .fingerprint()
+                .to_string()
+        ),
+        "a site that adds nothing keeps its fingerprint"
+    );
+    for added in [
+        html(&["class"], &[])?,
+        html(&["class", "role"], &[])?,
+        html(&[], &[("p", &["class"])])?,
+        html(&[], &[("p", &["class"]), ("nav", &[])])?,
+        html(&[], &[("nav", &[])])?,
+        html(&["class"], &[("nav", &[])])?,
+    ] {
+        let changed = base.clone().with_html(added.clone());
+        assert_eq!(changed.html(), &added);
+        assert!(
+            prints.insert(changed.fingerprint().to_string()),
+            "{added:?}"
+        );
+    }
+    Ok(())
+}

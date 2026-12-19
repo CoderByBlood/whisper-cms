@@ -9,6 +9,7 @@ pub mod content_files;
 pub mod front_matter;
 pub mod index_store;
 pub mod key_source;
+pub mod markup;
 pub mod metrics;
 pub mod policy_engine;
 pub mod repository;

@@ -315,6 +315,19 @@ fn a_site_with_an_address_problem_is_refused_with_78() {
 }
 
 #[test]
+fn a_site_with_a_broken_link_is_refused_with_78() {
+    let site = pulled();
+    let body = format!("{}[gone](../pages/gone.md)\n", text(ABOUT));
+    site.commit("main", &[("content/pages/links.md", body.as_bytes())]);
+    assert_status(&site.pull(&[]), 0);
+    let output = rebuild(&site, &["--format", "json"]);
+    assert_status(&output, 78);
+    let report = json(&output);
+    assert_eq!(report["reason"], "invalid");
+    assert_eq!(report["files"][0]["problems"][0]["code"], "unknown-link");
+}
+
+#[test]
 fn an_invalid_policy_is_refused_with_78() {
     let site = pulled();
     fs::write(site.repository().join("policy/roles.toml"), "not = [toml").unwrap();

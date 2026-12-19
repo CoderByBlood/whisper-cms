@@ -7,6 +7,7 @@
 pub mod address;
 pub mod configuration;
 pub mod content;
+pub mod html;
 pub mod policy;
 pub mod redirect;
 pub mod repository;

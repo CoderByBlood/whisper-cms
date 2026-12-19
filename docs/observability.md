@@ -107,7 +107,9 @@ install a subscriber, built by `adapter-telemetry`; libraries never set up outpu
   `whisper.address.resolve` (fields `outcome`, `found`, `redirect` to a canonical address, `declared`,
   `automatic`, `not_found`, or `malformed`,
   and `target`, the kind of what was found: `item`, `term`, `date`, `author`, or `listing`) around
-  `whisper address resolve`. None records an address, where a redirect leads, path, title, name, slug, field value, or
+  `whisper address resolve`, and `whisper.content.render` (fields `outcome`, `rendered`, `not_found`,
+  `too_complex`, or the reason the index was refused; `kind`, `post`, `page`, or `custom`; and the number of `links` in the body) around `whisper content
+  render`. None records an address, where a redirect leads, path, title, name, slug, field value, or
   body.
 - **Events** say what happened in a short lowercase sentence without a trailing full stop, with the
   details as fields: `tracing::warn!(attempt, "retrying the push")`.
