@@ -6,7 +6,7 @@ use crate::support;
 use adapter_git::GixRepositories;
 use support::GitFixture;
 use testkit::conformance::repository::{
-    Names, check_history, check_repositories, check_repository,
+    Names, check_history, check_line, check_repositories, check_repository,
 };
 use testkit::conformance::repository_initializer;
 
@@ -39,6 +39,14 @@ fn a_gix_repository_behaves_as_the_port_says() {
 fn a_gix_repository_s_history_is_as_the_port_says() {
     assert_eq!(
         check_history(&GitFixture::default(), &Names::new().unwrap()),
+        Ok(())
+    );
+}
+
+#[test]
+fn a_gix_repository_s_own_line_is_as_the_port_says() {
+    assert_eq!(
+        check_line(&GitFixture::default(), &Names::new().unwrap()),
         Ok(())
     );
 }

@@ -35,6 +35,8 @@ fn index_of(items: &[IndexedItem]) -> FakeIndex {
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
+        redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        former_page_bases: Vec::new(),
     };
     FakeIndexStore::default()
         .with_index(build, items)
@@ -511,6 +513,8 @@ fn terms_index(terms: &[IndexedTerm]) -> FakeIndex {
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
+        redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        former_page_bases: Vec::new(),
     };
     FakeIndexStore::default()
         .with_terms_index(build, &sample_indexed_items(), terms)
@@ -932,6 +936,8 @@ fn typed_index() -> FakeIndex {
         types: testkit::content::sample_field_types(),
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
+        redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        former_page_bases: Vec::new(),
     };
     let items: Vec<IndexedItem> = sample_indexed_items()
         .into_iter()

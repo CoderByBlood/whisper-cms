@@ -8,8 +8,6 @@ use crate::site_repository;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::io::Write as _;
-use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use adapter_config::TomlFiles;
@@ -19,7 +17,7 @@ use adapter_signing::SshSignatures;
 use application::repository::{SiteRepositories as _, SiteRepository as _, Verification, pull};
 use domain::configuration::{BranchName, EnvironmentName, Environments, RepositorySource};
 use domain::repository::CommitId;
-use site_repository::{ONE, Site, signer};
+use site_repository::{ONE, Site};
 use testkit::fakes::{FakeCredentials, FakeMetrics};
 
 /// How much slower a build with debug assertions may be.
@@ -32,8 +30,7 @@ const COMMITS: usize = 1_000;
 const FILES: usize = 10;
 
 /// Adds [`COMMITS`] commits signed by `ana` to the origin's `main`, each changing [`FILES`]
-/// files, and returns the last. `git fast-import` makes the trees; each commit is then made
-/// again, signed, on the one before it.
+/// files, and returns the last.
 fn grow(site: &Site) -> CommitId {
     let mut text = format!("reset refs/heads/plain\nfrom {}\n\n", site.trusted);
     for commit in 0..COMMITS {
@@ -48,36 +45,7 @@ fn grow(site: &Site) -> CommitId {
             );
         }
     }
-    let mut child = site
-        .git
-        .command(&site.origin)
-        .args(["fast-import", "--quiet"])
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut input = child.stdin.take().unwrap();
-    input.write_all(text.as_bytes()).unwrap();
-    drop(input);
-    assert!(child.wait().unwrap().success());
-    let range = format!("{}..plain", site.trusted);
-    let list = ["log", "--reverse", "--format=%T", &range];
-    let trees = site.git.run(&site.origin, &list).unwrap();
-    let ana = signer("ana");
-    let who = "F <f@example.com> 0 +0000";
-    let mut tip = site.trusted.clone();
-    for tree in trees.lines() {
-        let headers = format!("tree {tree}\nparent {tip}\nauthor {who}\ncommitter {who}");
-        let signature = ana.sign("git", format!("{headers}\n\nc").as_bytes());
-        let folded = signature.unwrap().trim_end().replace('\n', "\n ");
-        let commit = format!("{headers}\ngpgsig {folded}\n\nc");
-        tip = site
-            .git
-            .store(&site.origin, "commit", commit.as_bytes())
-            .unwrap();
-    }
-    let update = ["update-ref", "refs/heads/main", &tip];
-    let _ = site.git.run(&site.origin, &update).unwrap();
-    CommitId::parse(&tip).unwrap()
+    CommitId::parse(&site.import(&text)).unwrap()
 }
 
 #[test]

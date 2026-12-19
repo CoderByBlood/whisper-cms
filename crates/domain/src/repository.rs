@@ -1,9 +1,11 @@
 //! A site's Git repository as the rest of the system sees it (Principle X;
 //! specs/007-git-repository-access/data-model.md "Domain"): object ids, paths inside commits, tree
 //! entries, what a pull did to each environment branch, what an integrity check found, and the verdicts on
-//! commits (specs/008-commit-signer-verification/data-model.md "Repository").
+//! commits (specs/008-commit-signer-verification/data-model.md "Repository"), and a branch's own history
+//! (specs/015-redirects/data-model.md).
 
 mod id;
+mod line;
 mod path;
 mod pull;
 mod report;
@@ -11,6 +13,7 @@ mod uncommitted;
 mod verdict;
 
 pub use id::{CommitId, ObjectId, ObjectKind};
+pub use line::{BlobId, FileChange, LineCommit};
 pub use path::RepositoryPath;
 pub use pull::{BranchUpdate, PullOutcome, UpdateStatus, WorkingCopyUpdate};
 pub use report::{CheckedOut, EnvironmentHead, IntegrityProblem, IntegrityReport};

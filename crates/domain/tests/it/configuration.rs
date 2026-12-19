@@ -856,3 +856,47 @@ fn the_index_lives_beside_the_repository_never_inside_it() -> TestResult {
     assert_eq!(directory.index().parent(), Some(directory.path()));
     Ok(())
 }
+
+#[test]
+fn redirects_are_part_of_a_site_and_of_its_fingerprint_only_when_set() -> TestResult {
+    use std::collections::BTreeSet;
+
+    use domain::redirect::{Declared, Destination, Redirects};
+    let base = site("Example", None, "UTC", &[("production", "main")])?;
+    assert_eq!(base.redirects(), &Redirects::default());
+    assert_eq!(
+        base.clone()
+            .with_redirects(Redirects::default())
+            .fingerprint(),
+        base.fingerprint(),
+        "a site without redirects keeps its fingerprint"
+    );
+    let redirects = |from: &str, to: &str, permanent, below| {
+        let at = base.base_address();
+        let declared = Declared::new(
+            Declared::source(from, at)?,
+            Destination::parse(to, at)?,
+            permanent,
+            below,
+        )?;
+        Redirects::new(true, vec![declared]).map_err(|_| InvalidValue::Duplicate)
+    };
+    let off = Redirects::new(false, Vec::new()).map_err(|_| InvalidValue::Duplicate)?;
+    let mut prints = BTreeSet::from([base.fingerprint().to_string()]);
+    for settings in [
+        off,
+        redirects("/a/", "/b/", true, false)?,
+        redirects("/c/", "/b/", true, false)?,
+        redirects("/a/", "/c/", true, false)?,
+        redirects("/a/", "/b/", false, false)?,
+        redirects("/a/", "/b/", true, true)?,
+    ] {
+        let changed = base.clone().with_redirects(settings.clone());
+        assert_eq!(changed.redirects(), &settings);
+        assert!(
+            prints.insert(changed.fingerprint().to_string()),
+            "{settings:?}"
+        );
+    }
+    Ok(())
+}

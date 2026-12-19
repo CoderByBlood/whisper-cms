@@ -749,6 +749,92 @@ pub fn default_permalinks() -> &'static domain::address::Permalinks {
     &DEFAULT
 }
 
+/// The settings of a site without redirects of its own, for rules that must outlive a call.
+#[must_use]
+pub fn default_redirects() -> &'static domain::redirect::Redirects {
+    static DEFAULT: std::sync::LazyLock<domain::redirect::Redirects> =
+        std::sync::LazyLock::new(domain::redirect::Redirects::default);
+    &DEFAULT
+}
+
+/// The base address `https://example.com/`, for rules that must outlive a call.
+///
+/// # Panics
+///
+/// Never: the address is valid.
+#[must_use]
+pub fn sample_base() -> &'static domain::configuration::BaseAddress {
+    static BASE: std::sync::LazyLock<domain::configuration::BaseAddress> =
+        std::sync::LazyLock::new(|| {
+            #[expect(clippy::unwrap_used, reason = "the address is valid")]
+            domain::configuration::BaseAddress::parse("https://example.com/").unwrap()
+        });
+    &BASE
+}
+
+/// Redirects as an index of [`sample_types`] keeps them, not in the order of their addresses:
+/// declared ones, to an address of the site and elsewhere, exact and with everything below,
+/// for good and for now; former addresses of items, a term, and a listing; and an address with
+/// both.
+///
+/// # Panics
+///
+/// Never: the redirects are valid.
+#[expect(clippy::unwrap_used, reason = "the redirects are valid")]
+#[must_use]
+pub fn sample_redirects() -> Vec<domain::redirect::StoredRedirect> {
+    use domain::address::{Address, Target};
+    use domain::redirect::{Declared, Destination, Holder, StoredRedirect};
+    use domain::repository::CommitId;
+    let address = |path: &[&str]| Address::new(path).unwrap();
+    let item =
+        |kind, path: &str| Target::Item(ContentId::new(kind, ContentPath::new(path).unwrap()));
+    let tag = Target::Term(TermId::new(
+        TaxonomySlug::tags(),
+        TermPath::new("rust").unwrap(),
+    ));
+    let holders = |targets: Vec<Target>| {
+        (1..)
+            .zip(targets)
+            .map(|(commit, target)| Holder {
+                target,
+                since: CommitId::from_bytes([commit; 20]),
+            })
+            .collect::<Vec<_>>()
+    };
+    let declared = |from: &[&str], to: &str, permanent, below| {
+        let to = Destination::parse(to, sample_base()).unwrap();
+        Declared::new(address(from), to, permanent, below).unwrap()
+    };
+    let only = |redirect: Declared| {
+        StoredRedirect::new(redirect.from().clone(), Some(redirect), Vec::new()).unwrap()
+    };
+    let former = |path: &[&str], targets| {
+        StoredRedirect::new(address(path), None, holders(targets)).unwrap()
+    };
+    vec![
+        only(declared(&["shop"], "https://shop.example.net/", true, true)),
+        former(&["Über", "uns"], vec![item(ContentKind::Page, "about")]),
+        former(
+            &["2025", "old"],
+            vec![
+                item(ContentKind::Post, "new"),
+                item(ContentKind::Page, "about/team"),
+                tag.clone(),
+            ],
+        ),
+        only(declared(&["2025"], "/archive/", false, false)),
+        only(declared(&["files"], "/media", true, true)),
+        former(&["2025-news"], vec![Target::Listing(ContentKind::Post)]),
+        StoredRedirect::new(
+            address(&["label", "rust"]),
+            Some(declared(&["Label", "Rust"], "/rust/", true, false)),
+            holders(vec![tag]),
+        )
+        .unwrap(),
+    ]
+}
+
 /// The number of terms [`sample_indexed_terms`] gives.
 pub const SAMPLE_INDEXED_TERMS: usize = 12;
 

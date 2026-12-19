@@ -50,7 +50,11 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Archive Base** | The first segment of a term, author, or date archive's address, such as `category`; an item may not take it (AD-057). |
 | **Listing** | The items of one kind, newest first or depth first; the posts' listing is the home address. |
 | **Numbered Page** | One page of `per_page` items of an archive or listing, at `…/page/<n>/`. |
-| **Resolution** | What a request names at a moment: found, a redirect to its canonical address, or not found. |
+| **Resolution** | What a request names at a moment: found, a redirect to its canonical or present address or to a declared one, or not found. |
+| **Declared Redirect** | A redirect in `site.toml`, from one address or everything below it, to a path on the site or an `https://` address (AD-059). |
+| **Automatic Redirect** | A redirect from a former address to the present one of the item, term archive, or listing that had it (AD-058). |
+| **Former Address** | An address visitors could see in an earlier commit that no longer names the same item, archive, or listing. |
+| **Holder** | What had a former address, with the commit since which it has another (AD-058). |
 | **Field Query** | Up to 8 conditions on a kind's queryable fields, each equal to a value, a list containing a value, or a range, with an optional sort by one of them (AD-055). |
 | **Content Identity** | An item's kind and its path in its kind's folder without `.md`, such as the post `2026/hello`. Paths are compared in Unicode composed form. |
 | **Front Matter** | The fields at the start of a content file, in TOML between `+++` lines or YAML between `---` lines. The rest of the file is the body. |

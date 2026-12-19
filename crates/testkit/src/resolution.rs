@@ -1,7 +1,11 @@
 //! A reference model of address resolution (specs/014-permalinks-url-resolution SC-002): every
 //! address a site's items, terms, and settings give, and the resolution of any request at any
 //! moment, computed from the items themselves without the index, so a resolver over an index can
-//! be compared with it.
+//! be compared with it. Its redirects follow FR-007 of specs/015-redirects.
+
+mod former;
+
+pub use former::{PastSite, former_reference};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,14 +15,15 @@ use application::index::{
 };
 use application::visibility::Visitors;
 use domain::address::{
-    Address, AddressContext, ArchiveDate, PageNumber, Paged, Permalinks, RequestPath, Resolution,
-    Segment, Target,
+    Address, AddressContext, AddressKey, ArchiveDate, PageNumber, Paged, Permalinks, RequestPath,
+    Resolution, Segment, Target,
 };
 use domain::configuration::{BaseAddress, TimeZoneName};
 use domain::content::{
-    ContentItem, ContentKind, ContentPath, ContentType, ContentTypes, TaxonomySlug, TermId,
-    TermPath,
+    ContentItem, ContentKind, ContentPath, ContentType, ContentTypes, MAX_PAGE_LEVELS,
+    TaxonomySlug, TermId, TermPath,
 };
+use domain::redirect::{Declared, Destination, Holder, MAX_CHAIN, RedirectReason, StoredRedirect};
 use domain::repository::CommitId;
 use jiff::Timestamp;
 
@@ -51,7 +56,8 @@ pub fn addressed_items(build: &IndexBuild, items: &[IndexedItem]) -> Vec<Indexed
         .collect()
 }
 
-/// The slugs of `item`'s parent pages, top first.
+/// The slugs of `item`'s parent pages, top first: no more than a site may have above a page, as
+/// the parents of a past commit may loop.
 fn ancestors(
     pages: &BTreeMap<(ContentKind, &ContentPath), &ContentItem>,
     item: &ContentItem,
@@ -63,6 +69,7 @@ fn ancestors(
         ContentItem::Post(_) => None,
     };
     let mut slugs: Vec<_> = std::iter::successors(parent(item), |page| parent(page))
+        .take(MAX_PAGE_LEVELS)
         .map(|page| page.details().slug.clone())
         .collect();
     slugs.reverse();
@@ -89,8 +96,8 @@ fn category(indexed: &IndexedItem) -> Option<TermPath> {
     .cloned()
 }
 
-/// A site as the reference model reads it: its build record, its items with their addresses, and
-/// its terms.
+/// A site as the reference model reads it: its build record, its items with their addresses, its
+/// terms, and its redirects.
 #[derive(Clone, Copy, Debug)]
 pub struct Site<'a> {
     /// What the index is built from: the settings, types, taxonomies, and time zone.
@@ -99,6 +106,8 @@ pub struct Site<'a> {
     pub items: &'a [IndexedItem],
     /// Every term, with its address.
     pub terms: &'a [IndexedTerm],
+    /// The redirects from each address.
+    pub redirects: &'a [StoredRedirect],
 }
 
 impl Site<'_> {
@@ -125,42 +134,173 @@ impl Site<'_> {
         items.chain(terms).chain(listings).collect()
     }
 
-    /// What `request` names for visitors at `moment`, computed from the items: a trailing
-    /// numbered page split off, the rest looked up among [`Self::stored`] or read as the shape of
-    /// an archive, and found while it holds what visitors see (research R5).
+    /// What `request` names for visitors at `moment`, as [`Model::resolve`] says.
     #[must_use]
     pub fn resolve(&self, request: &RequestPath, moment: Timestamp) -> Resolution {
-        let addresses = self.build.addresses();
-        let (rest, page) = request.clone().split_page(&self.build.permalinks.page_base);
-        let page = page.unwrap_or(PageNumber::FIRST);
-        let key = rest.key();
-        self.stored()
-            .into_iter()
-            .find(|(address, _)| address.key() == key)
-            .map(|(_, target)| target)
-            .or_else(|| addresses.shape(rest.segments()))
-            .and_then(|target| {
-                self.canonical(&target, page, moment)
-                    .map(|address| (Paged { target, page }, address))
-            })
-            .map_or(Resolution::NotFound, |(target, address)| {
-                if request.is_written_as(&address) {
-                    Resolution::Found { target, address }
-                } else {
-                    Resolution::Redirect { target, address }
+        Model::of(self).resolve(request, moment)
+    }
+}
+
+/// A site and what has each address it stores, found once for all requests.
+struct Model<'a> {
+    site: &'a Site<'a>,
+    stored: BTreeMap<AddressKey, Target>,
+    redirects: BTreeMap<AddressKey, &'a StoredRedirect>,
+}
+
+impl<'a> Model<'a> {
+    /// The model of `site`; what is stored first keeps an address.
+    fn of(site: &'a Site<'a>) -> Self {
+        let mut stored = BTreeMap::new();
+        for (address, target) in site.stored() {
+            stored.entry(address.key()).or_insert(target);
+        }
+        let redirects = site.redirects.iter();
+        Self {
+            site,
+            stored,
+            redirects: redirects
+                .map(|redirect| (redirect.address().key(), redirect))
+                .collect(),
+        }
+    }
+
+    /// What `request` names for visitors at `moment`, computed from the items, as FR-007 of
+    /// specs/015-redirects orders it: what visitors see there; the redirect declared from it, or
+    /// from the longest address above it with everything below; what had the address; or nothing.
+    /// Declared redirects are followed to the last address, at most [`MAX_CHAIN`] of them.
+    fn resolve(&self, request: &RequestPath, moment: Timestamp) -> Resolution {
+        let mut request = request.clone();
+        let mut followed: Vec<(Destination, bool)> = Vec::new();
+        while followed.len() <= MAX_CHAIN {
+            let seen = self.seen(&request, moment);
+            let declared = self.declared(&request).filter(|_| seen.is_none());
+            if let Some(redirect) = declared {
+                let to = redirect.destination(&request.address(), request.ends_in_slash());
+                followed.push((to.clone(), redirect.permanent()));
+                if let Destination::Site { address, slash } = to {
+                    request = RequestPath::of(&address, slash);
+                    continue;
                 }
-            })
+            }
+            let automatic = seen.is_none();
+            let found = match seen {
+                Some(seen) => Some(seen),
+                None if declared.is_some() => None,
+                None => self.former(&request, moment),
+            };
+            let for_good = followed.iter().all(|(_, permanent)| *permanent);
+            let last = followed.pop().map(|(to, _)| to);
+            return match (found, last) {
+                (Some((target, address)), Some(_)) => Resolution::Redirect {
+                    to: Destination::site(address),
+                    target: Some(target),
+                    permanent: for_good,
+                    reason: RedirectReason::Declared,
+                },
+                (None, Some(to)) => Resolution::Redirect {
+                    to,
+                    target: None,
+                    permanent: for_good,
+                    reason: RedirectReason::Declared,
+                },
+                (Some((target, address)), None) if automatic => Resolution::Redirect {
+                    to: Destination::site(address),
+                    target: Some(target),
+                    permanent: true,
+                    reason: RedirectReason::Automatic,
+                },
+                (Some((target, address)), None) if request.is_written_as(&address) => {
+                    Resolution::Found { target, address }
+                }
+                (Some((target, address)), None) => Resolution::canonical(target, address),
+                (None, None) => Resolution::NotFound,
+            };
+        }
+        Resolution::NotFound
+    }
+
+    /// What visitors see at `request` at `moment`, and its canonical address: a trailing numbered
+    /// page split off, the rest looked up among the stored addresses or read as the shape of an
+    /// archive, and found while it holds what visitors see.
+    fn seen(&self, request: &RequestPath, moment: Timestamp) -> Option<(Paged, Address)> {
+        let (rest, page) = request
+            .clone()
+            .split_page(&self.site.build.permalinks.page_base);
+        self.page(
+            self.named(&rest)?,
+            page.unwrap_or(PageNumber::FIRST),
+            moment,
+        )
+    }
+
+    /// What has the address of `request`.
+    fn named(&self, request: &RequestPath) -> Option<Target> {
+        self.stored
+            .get(&request.key())
+            .cloned()
+            .or_else(|| self.site.build.addresses().shape(request.segments()))
+    }
+
+    /// Page `page` of `target` and its address, if visitors see it at `moment`.
+    fn page(
+        &self,
+        target: Target,
+        page: PageNumber,
+        moment: Timestamp,
+    ) -> Option<(Paged, Address)> {
+        self.canonical(&target, page, moment)
+            .map(|address| (Paged { target, page }, address))
+    }
+
+    /// The declared redirect that applies to `request`: of those that cover it, the one from the
+    /// longest address.
+    fn declared(&self, request: &RequestPath) -> Option<&Declared> {
+        let key = request.key();
+        self.site
+            .redirects
+            .iter()
+            .filter_map(StoredRedirect::declared)
+            .filter(|redirect| redirect.covers(&key))
+            .max_by_key(|redirect| redirect.from().segments().len())
+    }
+
+    /// What visitors see at `moment` of what `request`, or the address it is a numbered page of,
+    /// used to name; or of the archive it is a numbered page of with a former page base.
+    fn former(&self, request: &RequestPath, moment: Timestamp) -> Option<(Paged, Address)> {
+        let held = |request: &RequestPath, page| {
+            self.redirects
+                .get(&request.key())
+                .into_iter()
+                .flat_map(|redirect| redirect.holders())
+                .find_map(|holder| self.page(holder.target.clone(), page, moment))
+        };
+        let present = [self.site.build.permalinks.page_base.clone()];
+        let bases = present.iter().chain(&self.site.build.former_page_bases);
+        held(request, PageNumber::FIRST).or_else(|| {
+            bases
+                .filter_map(|base| match request.clone().split_page(base) {
+                    (rest, Some(page)) => Some((rest, page)),
+                    _ => None,
+                })
+                .find_map(|(rest, page)| {
+                    self.named(&rest)
+                        .filter(|target| !matches!(target, Target::Item(_)))
+                        .and_then(|target| self.page(target, page, moment))
+                        .or_else(|| held(&rest, page))
+                })
+        })
     }
 
     /// The canonical address of `target`'s page `page` if visitors see it at `moment`: an item
     /// visible then, on its first page only; any other target while it holds a visible item at
     /// the page's first position, or a defined term's archive on its first page.
     fn canonical(&self, target: &Target, page: PageNumber, moment: Timestamp) -> Option<Address> {
-        let addresses = self.build.addresses();
-        let offset = page.offset(self.build.permalinks.per_page.get());
+        let addresses = self.site.build.addresses();
+        let offset = page.offset(self.site.build.permalinks.per_page.get());
         let first = page == PageNumber::FIRST;
         let visible = |kind: ContentKind| {
-            self.items.iter().filter(move |indexed| {
+            self.site.items.iter().filter(move |indexed| {
                 indexed.item.kind() == kind && indexed.visible_from.at(moment)
             })
         };
@@ -171,6 +311,7 @@ impl Site<'_> {
         let holds = match target {
             Target::Item(id) => {
                 return self
+                    .site
                     .items
                     .iter()
                     .find(|indexed| indexed.item.id() == *id)
@@ -179,10 +320,12 @@ impl Site<'_> {
             }
             Target::Term(id) => {
                 let defined = self
+                    .site
                     .terms
                     .iter()
                     .any(|term| term.term.id() == id && term.term.is_defined());
                 let kinds = self
+                    .site
                     .build
                     .taxonomies
                     .get(id.taxonomy())
@@ -198,7 +341,7 @@ impl Site<'_> {
             }
             Target::Listing(kind) => beyond(visible(*kind).count()),
             Target::Date { kind, date } => {
-                let (from, until) = date.range(&self.build.zone);
+                let (from, until) = date.range(&self.site.build.zone);
                 beyond(
                     dated(*kind)
                         .filter(|indexed| {
@@ -233,7 +376,8 @@ fn holds_term(indexed: &IndexedItem, term: &TermId) -> bool {
 }
 
 /// Requests worth asking `site` about, written under `base`: each stored address, written
-/// canonically, in capitals, without its trailing `/`, and with `page/1/` to `page/3/`; each date
+/// canonically, in capitals, without its trailing `/`, with `page/1/` to `page/3/`, also with
+/// each former page base, and with `below`; each address with a redirect, likewise; each date
 /// archive of an item's date and each author archive, likewise; and malformed requests.
 #[must_use]
 pub fn requests(site: &Site<'_>, base: &BaseAddress) -> Vec<String> {
@@ -268,15 +412,24 @@ pub fn requests(site: &Site<'_>, base: &BaseAddress) -> Vec<String> {
         .stored()
         .into_iter()
         .map(|(address, _)| address)
+        .chain(
+            site.redirects
+                .iter()
+                .map(|redirect| redirect.address().clone()),
+        )
         .chain(archives.filter_map(|target| addresses.target(&target)))
         .collect();
-    let page_base = site.build.permalinks.page_base.as_str();
+    let page_bases: Vec<&Segment> = std::iter::once(&site.build.permalinks.page_base)
+        .chain(&site.build.former_page_bases)
+        .collect();
     named
         .iter()
         .flat_map(|address| {
             let written = address.written(base);
-            let pages: Vec<String> = (1..=3)
-                .map(|page| format!("{written}{page_base}/{page}/"))
+            let pages: Vec<String> = page_bases
+                .iter()
+                .flat_map(|base| (1..=3).map(|page| format!("{written}{}/{page}/", base.as_str())))
+                .chain([format!("{written}below")])
                 .collect();
             [
                 written.clone(),
@@ -339,10 +492,11 @@ pub fn resolves_as_model(
                 .map(|request| (text, request))
         })
         .collect();
+    let model = Model::of(site);
     moments.iter().try_for_each(|moment| {
         let visitors = Visitors::new(index, *moment);
         parsed.iter().try_for_each(|(text, request)| {
-            let expected = Ok(site.resolve(request, *moment));
+            let expected = Ok(model.resolve(request, *moment));
             let found = visitors.resolve(request);
             if found == expected {
                 Ok(())
@@ -375,6 +529,8 @@ pub fn generated_site(
         types: addressable_types(),
         custom: BTreeMap::new(),
         permalinks,
+        redirects: crate::content::default_redirects().digest(crate::content::sample_base()),
+        former_page_bases: Segment::new("seite").into_iter().collect(),
     };
     // The generated items include the sample items.
     let items = [generated_indexed_items(posts), sample_custom_items()].concat();
@@ -388,6 +544,56 @@ pub fn generated_site(
         })
         .collect();
     (build, items, terms)
+}
+
+/// Redirects for a site that stores the addresses `stored`, hidden items' included: each address
+/// below `/was/` used to name what has it now; `/shared/` named the first twenty in turn; and of
+/// the declared ones, `/all/` covers everything below it, `/chain/` leads to another,
+/// `/chain/elsewhere/` to another site for now, and `/lost/` nowhere, and the first term's former
+/// address is also declared.
+///
+/// # Panics
+///
+/// Never: the redirects are valid.
+#[must_use]
+#[expect(clippy::unwrap_used, reason = "the redirects are valid")]
+pub fn generated_redirects(stored: &[(Address, Target)]) -> Vec<StoredRedirect> {
+    let since = CommitId::from_bytes([4; 20]);
+    let holder = |target: &Target| Holder {
+        target: target.clone(),
+        since: since.clone(),
+    };
+    let base = crate::content::sample_base();
+    let declared = |from: Address, to: &str, permanent, below| {
+        let to = Destination::parse(to, base).unwrap();
+        Declared::new(from, to, permanent, below).unwrap()
+    };
+    let at = |from: &str| Declared::source(from, base).unwrap();
+    let mut both = true;
+    let former = stored.iter().map(|(address, target)| {
+        let was = Address::new(
+            std::iter::once("was").chain(address.segments().iter().map(String::as_str)),
+        )
+        .unwrap();
+        let beside = matches!(target, Target::Term(_)) && std::mem::take(&mut both);
+        let beside = beside.then(|| declared(was.clone(), "/", false, false));
+        StoredRedirect::new(was, beside, vec![holder(target)]).unwrap()
+    });
+    let first = stored.iter().take(20).map(|(_, target)| holder(target));
+    let shared = StoredRedirect::new(at("/shared/"), None, first.collect()).unwrap();
+    let declared = [
+        ("/all/", "/", true, true),
+        ("/all/was/", "/lost/", false, true),
+        ("/chain/", "/all/shared/", true, false),
+        ("/chain/elsewhere/", "https://example.net/", false, false),
+        ("/lost/", "/nothing/there", true, false),
+        ("/first/", "/chain/", true, false),
+    ]
+    .map(|(from, to, permanent, below)| {
+        let redirect = declared(at(from), to, permanent, below);
+        StoredRedirect::new(at(from), Some(redirect), Vec::new()).unwrap()
+    });
+    former.chain([shared]).chain(declared).collect()
 }
 
 /// The sample types, the hierarchical `docs` given the base `handbook`, so its listing is not
@@ -407,8 +613,8 @@ pub fn addressable_types() -> ContentTypes {
         .unwrap_or_default()
 }
 
-/// Writes `site` into `store` through its rebuild port: every item, term, and stored address,
-/// then the build record.
+/// Writes `site` into `store` through its rebuild port: every item, term, stored address, and
+/// redirect, then the build record.
 ///
 /// # Errors
 ///
@@ -427,6 +633,11 @@ pub fn store_site(store: &impl IndexStore, site: &Site<'_>) -> Result<(), IndexE
                 site.stored()
                     .iter()
                     .try_for_each(|(address, target)| rebuild.put_address(address, target))
+            })
+            .and_then(|()| {
+                site.redirects
+                    .iter()
+                    .try_for_each(|redirect| rebuild.put_redirect(redirect))
             })
             .and_then(|()| rebuild.commit(site.build))
     })

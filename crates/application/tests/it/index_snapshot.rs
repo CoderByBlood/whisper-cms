@@ -33,6 +33,8 @@ fn build() -> IndexBuild {
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
+        redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        former_page_bases: Vec::new(),
     }
 }
 
@@ -613,6 +615,10 @@ pub(crate) enum Fails {
     Address,
     /// `by_author` fails.
     Author,
+    /// `redirect` fails.
+    Redirect,
+    /// `redirects` fails.
+    Redirects,
 }
 
 /// An index whose lookups fail as `fails` says.
@@ -772,6 +778,27 @@ impl ContentIndex for Failing {
         self.index.query(moment, kind, query, offset, limit)
     }
 
+    fn redirect(
+        &self,
+        key: &domain::address::AddressKey,
+    ) -> Result<Option<domain::redirect::StoredRedirect>, application::index::IndexError> {
+        if self.fails == Fails::Redirect {
+            return Err(failure());
+        }
+        self.index.redirect(key)
+    }
+
+    fn redirects(
+        &self,
+        after: Option<&domain::address::AddressKey>,
+        limit: u64,
+    ) -> Result<Vec<domain::redirect::StoredRedirect>, application::index::IndexError> {
+        if self.fails == Fails::Redirects {
+            return Err(failure());
+        }
+        self.index.redirects(after, limit)
+    }
+
     fn by_address(
         &self,
         key: &domain::address::AddressKey,
@@ -809,18 +836,39 @@ impl ContentIndex for Failing {
     }
 }
 
+/// A redirect from an address the post `2026/hello` had.
+fn old_hello() -> domain::redirect::StoredRedirect {
+    let hello = ContentPath::new("2026/hello").unwrap();
+    domain::redirect::StoredRedirect::new(
+        domain::address::Address::new(["old-hello"]).unwrap(),
+        None,
+        vec![domain::redirect::Holder {
+            target: domain::address::Target::Item(domain::content::ContentId::new(
+                ContentKind::Post,
+                hello,
+            )),
+            since: build().commit,
+        }],
+    )
+    .unwrap()
+}
+
 #[test]
 fn a_failed_lookup_fails_the_snapshot() {
     let failing = |fails| Failing {
         index: FakeIndexStore::default()
             .with_terms_index(build(), &sample_indexed_items(), &sample_indexed_terms())
+            .with_redirects(&[old_hello()])
             .open()
             .unwrap(),
         fails,
     };
     assert_eq!(
         snapshot(&failing(Fails::Nothing)).unwrap(),
-        of(&sample_indexed_items())
+        application::index::IndexSnapshot {
+            redirects: vec![(old_hello(), Some(old_hello()))],
+            ..of(&sample_indexed_items())
+        }
     );
     for fails in [
         Fails::Get,
@@ -839,6 +887,8 @@ fn a_failed_lookup_fails_the_snapshot() {
         Fails::Filtered,
         Fails::Address,
         Fails::Author,
+        Fails::Redirect,
+        Fails::Redirects,
     ] {
         assert_eq!(snapshot(&failing(fails)), Err(failure()));
     }

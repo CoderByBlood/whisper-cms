@@ -335,6 +335,15 @@ pub enum InvalidValue {
         /// The setting that repeats it.
         second: String,
     },
+    /// A redirect that breaks a rule (specs/015-redirects research R1).
+    #[error("{reason}")]
+    BadRedirect {
+        /// What is wrong.
+        reason: String,
+    },
+    /// A redirect to an unencrypted address.
+    #[error("must not use `http://`, which is unencrypted; use `https://`")]
+    InsecureRedirect,
     /// No enabled admin may change policy.
     #[error(
         "leaves no enabled admin identity whose roles grant `policy.change`, so no one could \

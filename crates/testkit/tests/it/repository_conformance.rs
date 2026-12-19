@@ -8,23 +8,23 @@ use application::repository::{
 };
 use domain::configuration::{BranchName, RemoteAddress, RepositorySource};
 use domain::repository::{
-    CommitId, IntegrityProblem, ObjectKind, RepositoryPath, UncommittedChange, VerifiedRecord,
-    WorkingCopyUpdate,
+    CommitId, EntryKind, IntegrityProblem, ObjectKind, RepositoryPath, UncommittedChange,
+    VerifiedRecord, WorkingCopyUpdate,
 };
 use testkit::conformance::repository::{
-    Names, RepositoryFixture, check_history, check_repositories, check_repository,
-    check_uncommitted,
+    Names, RepositoryFixture, TreeChange, check_history, check_line, check_repositories,
+    check_repository, check_uncommitted,
 };
 use testkit::fakes::{FakeCommit, FakeCredentials, FakeRepositories};
 
 /// The suites' fixture over the fakes.
-struct Fake {
-    repositories: FakeRepositories,
+pub struct Fake {
+    pub repositories: FakeRepositories,
     source: RepositorySource,
 }
 
 impl Fake {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             repositories: FakeRepositories::default(),
             source: RepositorySource::Local(PathBuf::from("/source")),
@@ -45,6 +45,26 @@ impl RepositoryFixture for Fake {
 
     fn commit(&self, branch: &BranchName, files: &[(&str, &[u8])]) -> Result<CommitId, String> {
         Ok(self.repositories.remote(&self.source).commit(branch, files))
+    }
+
+    fn change(
+        &self,
+        branch: &BranchName,
+        seconds: i64,
+        changes: &[(&str, TreeChange<'_>)],
+    ) -> Result<CommitId, String> {
+        let commit = FakeCommit::default().at(seconds);
+        let commit = changes
+            .iter()
+            .fold(commit, |commit, (path, change)| match change {
+                TreeChange::File(content) => commit.entry(path, EntryKind::File, content),
+                TreeChange::Executable(content) => {
+                    commit.entry(path, EntryKind::ExecutableFile, content)
+                }
+                TreeChange::Link(target) => commit.entry(path, EntryKind::Link, target.as_bytes()),
+                TreeChange::Removed => commit.without(path),
+            });
+        Ok(self.repositories.remote(&self.source).push(branch, commit))
     }
 
     fn rewrite(&self, branch: &BranchName) -> Result<CommitId, String> {
@@ -86,6 +106,7 @@ fn the_fakes_pass_the_conformance_suites() {
     assert_eq!(check_repository(&Fake::new(), &names), Ok(()));
     assert_eq!(check_history(&Fake::new(), &names), Ok(()));
     assert_eq!(check_uncommitted(&Fake::new(), &names), Ok(()));
+    assert_eq!(check_line(&Fake::new(), &names), Ok(()));
 }
 
 /// A fixture whose source never existed and whose edits fail, so the suites report failures.
@@ -104,6 +125,15 @@ impl RepositoryFixture for Broken {
 
     fn commit(&self, _: &BranchName, _: &[(&str, &[u8])]) -> Result<CommitId, String> {
         Err("cannot commit".to_owned())
+    }
+
+    fn change(
+        &self,
+        _: &BranchName,
+        _: i64,
+        _: &[(&str, TreeChange<'_>)],
+    ) -> Result<CommitId, String> {
+        Err("cannot change".to_owned())
     }
 
     fn rewrite(&self, _: &BranchName) -> Result<CommitId, String> {
@@ -141,6 +171,9 @@ fn the_suites_name_every_rule_that_fails() {
     assert!(history.contains("the verified record must be empty at first"));
     let uncommitted = check_uncommitted(&Broken(Fake::new()), &names).unwrap_err();
     assert!(uncommitted.contains("must report nothing for a fresh clone"));
+    let line = check_line(&Broken(Fake::new()), &names).unwrap_err();
+    assert!(line.contains("line must give"));
+    assert!(line.contains("read_blob must"));
     assert!(uncommitted.contains("only what is under the folders or files given"));
 }
 

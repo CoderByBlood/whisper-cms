@@ -13,6 +13,8 @@ use domain::content::{
 };
 
 use super::SiteRules;
+use crate::configuration::redirects::site_path;
+use crate::configuration::walk::shown;
 use crate::configuration::{Position, Problem, ProblemCode};
 
 /// The pages of `set` by kind and path, for finding a page's parents.
@@ -63,12 +65,35 @@ enum Other<'a> {
     Listing(ContentKind),
 }
 
-/// The address problems of the items of `set`, each at its item's file.
+impl Other<'_> {
+    /// What the address is, in words.
+    fn described(&self) -> String {
+        match self {
+            Self::Item(other) => format!("the address of `{}`", other.shown),
+            Self::Term(taxonomy, path) => {
+                let noun = if **taxonomy == TaxonomySlug::categories() {
+                    "the category".to_owned()
+                } else if **taxonomy == TaxonomySlug::tags() {
+                    "the tag".to_owned()
+                } else {
+                    format!("the `{taxonomy}` term")
+                };
+                format!("the archive of {noun} `{path}`")
+            }
+            Self::Listing(kind) => format!("the listing of `{}`", kind.folder()),
+        }
+    }
+}
+
+/// The address problems of the items of `set`, each at its item's file, and of the declared
+/// redirects that hide what an address names, at `site`: the place of their problems, and the
+/// site configuration's file.
 pub(super) fn address_problems(
     set: &ContentSet,
     terms: &TermSet,
     rules: SiteRules<'_>,
     places: &BTreeMap<ContentId, ItemPlace<'_>>,
+    site: (usize, &Path),
 ) -> Vec<(usize, Problem)> {
     let addresses = Addresses::new(rules.permalinks, rules.types, rules.taxonomies, rules.zone);
     let pages = pages_of(set);
@@ -110,6 +135,7 @@ pub(super) fn address_problems(
                 .push(Other::Listing(kind));
         }
     }
+    let hiding = hiding_redirects(&taken, rules, site);
     with_addresses
         .iter()
         .filter_map(|(place, item, address)| {
@@ -135,6 +161,34 @@ pub(super) fn address_problems(
             };
             problem.map(|problem| (place.entry, problem))
         })
+        .chain(hiding)
+        .collect()
+}
+
+/// The problems of the declared redirects from an address in `taken`: visitors would still see
+/// what is there, so the redirect would never be followed.
+fn hiding_redirects(
+    taken: &BTreeMap<AddressKey, Vec<Other<'_>>>,
+    rules: SiteRules<'_>,
+    (entry, file): (usize, &Path),
+) -> Vec<(usize, Problem)> {
+    rules
+        .redirects
+        .declared()
+        .iter()
+        .enumerate()
+        .filter_map(|(place, redirect)| {
+            let key = redirect.from().key();
+            let other = taken.get(&key).and_then(|others| others.first())?;
+            let from = shown(&site_path(redirect.from(), rules.base));
+            let message = format!("`{from}` is {}", other.described());
+            let problem = Problem::new(ProblemCode::RedirectHidesContent, file, message)
+                .setting(format!("redirects[{place}].from"))
+                .help(Some(
+                    "remove the redirect, or give what is there another address".to_owned(),
+                ));
+            Some((entry, problem))
+        })
         .collect()
 }
 
@@ -151,25 +205,11 @@ fn at_slug(problem: Problem, place: &ItemPlace<'_>) -> Problem {
 
 /// The problem of an item at `address`, which `other` has too.
 fn collision(address: &Address, other: &Other<'_>, place: &ItemPlace<'_>) -> Problem {
-    let what = match other {
-        Other::Item(other) => format!("the address of `{}`", other.shown),
-        Other::Term(taxonomy, path) => {
-            let noun = if **taxonomy == TaxonomySlug::categories() {
-                "the category".to_owned()
-            } else if **taxonomy == TaxonomySlug::tags() {
-                "the tag".to_owned()
-            } else {
-                format!("the `{taxonomy}` term")
-            };
-            format!("the archive of {noun} `{path}`")
-        }
-        Other::Listing(kind) => format!("the listing of `{}`", kind.folder()),
-    };
     at_slug(
         Problem::new(
             ProblemCode::AddressCollision,
             place.file,
-            format!("`{address}` is also {what}"),
+            format!("`{address}` is also {}", other.described()),
         ),
         place,
     )

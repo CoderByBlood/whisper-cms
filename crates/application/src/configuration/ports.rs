@@ -88,7 +88,7 @@ pub enum WriteErrorKind {
 /// Reads, writes, and removes configuration files and site directories.
 pub trait ConfigurationFiles {
     /// Reads and parses the file at `path`, refusing it if it is a link and `links` is
-    /// [`Links::Refused`].
+    /// [`Links::Refused`]. A file may have at most 1 MiB, and `site.toml` 4 MiB.
     ///
     /// # Errors
     ///

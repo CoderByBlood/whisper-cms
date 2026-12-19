@@ -33,6 +33,8 @@ fn build(schema_version: u32) -> IndexBuild {
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
+        redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        former_page_bases: Vec::new(),
     }
 }
 
@@ -52,6 +54,8 @@ fn rules(zone: &TimeZoneName) -> SiteRules<'_> {
         taxonomies: &TAXONOMIES,
         types: &TYPES,
         permalinks: testkit::content::default_permalinks(),
+        redirects: testkit::content::default_redirects(),
+        base: testkit::content::sample_base(),
     }
 }
 
@@ -289,6 +293,8 @@ fn custom_kinds_follow_pages_by_slug_each_in_its_shape_s_order() {
         taxonomies: &TAXONOMIES,
         types: &types,
         permalinks: &domain::address::Permalinks::default(),
+        redirects: testkit::content::default_redirects(),
+        base: testkit::content::sample_base(),
     };
     let moment = at("2026-12-17T12:00:00Z");
     let commit = CommitId::from_bytes(COMMIT);

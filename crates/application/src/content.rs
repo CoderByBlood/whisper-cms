@@ -17,10 +17,13 @@ mod write;
 
 pub(crate) use addresses::{item_context, pages_of};
 pub use check::{CONTENT_DIRECTORY, CheckedContent, check_content};
+pub(crate) use check::{SiteFile, site_file};
 pub use ports::{ContentEntry, ContentFiles, EntryKind, FrontMatter, FrontMatterFormat};
 pub use schema::{CONTENT_SCHEMA_VERSION, PAGE_SCHEMA, POST_SCHEMA};
 pub use split::{MAX_FRONT_MATTER, Split, SplitError, split};
+pub(crate) use terms::term_file;
 pub use terms::{MAX_TERMS_A_FILE, TAXONOMIES_DIRECTORY, TERM_SCHEMA, TERMS_SCHEMA};
+pub(crate) use validate::inspect;
 pub use validate::{ContentFile, SiteRules, validate_content_file};
 pub use write::{FieldValue, custom_fields, document, fields, write_content_file};
 

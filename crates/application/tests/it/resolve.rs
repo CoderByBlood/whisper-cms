@@ -33,6 +33,8 @@ fn build() -> IndexBuild {
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
+        redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        former_page_bases: Vec::new(),
     }
 }
 
@@ -182,10 +184,10 @@ fn a_hidden_item_resolves_exactly_as_an_address_that_names_nothing() {
 #[test]
 fn an_address_written_otherwise_redirects_to_the_canonical_one() {
     let index = index();
-    let hello = Resolution::Redirect {
-        target: item(post_id("2026/hello")),
-        address: address(&["2026", "12", "17", "hello-world"]),
-    };
+    let hello = Resolution::canonical(
+        item(post_id("2026/hello")),
+        address(&["2026", "12", "17", "hello-world"]),
+    );
     // Letter case, a missing trailing `/`, and an encoding of a plain character.
     for request in [
         "/blog/2026/12/17/Hello-World/",
@@ -195,20 +197,14 @@ fn an_address_written_otherwise_redirects_to_the_canonical_one() {
         assert_eq!(resolve(&index, today(), request), hello, "{request}");
     }
     // A character written unencoded, and in decomposed form.
-    let cafe = Resolution::Redirect {
-        target: item(page_id("cafe")),
-        address: address(&["café"]),
-    };
+    let cafe = Resolution::canonical(item(page_id("cafe")), address(&["café"]));
     for request in ["/blog/café/", "/blog/cafe%CC%81/", "/blog/CAF%C3%89"] {
         assert_eq!(resolve(&index, today(), request), cafe, "{request}");
     }
     // An item has only its first page: `page/1/` redirects to it, and other pages name nothing.
     assert_eq!(
         resolve(&index, today(), "/blog/about/page/1/"),
-        Resolution::Redirect {
-            target: item(page_id("about")),
-            address: address(&["about"]),
-        }
+        Resolution::canonical(item(page_id("about")), address(&["about"]))
     );
     assert_eq!(
         resolve(&index, today(), "/blog/about/page/2/"),
@@ -355,13 +351,13 @@ fn numbered_pages_are_found_up_to_the_last_page_of_visible_items() {
     );
     assert_eq!(
         resolve(&index, today(), "/blog/page/1/"),
-        Resolution::Redirect {
-            target: Paged {
+        Resolution::canonical(
+            Paged {
                 target: home,
                 page: PageNumber::FIRST,
             },
-            address: Address::home(),
-        }
+            Address::home()
+        )
     );
     // A term archive, a date archive, and an author archive, each with three visible posts.
     for archive in ["/blog/category/guides/", "/blog/2026/", "/blog/author/ana/"] {

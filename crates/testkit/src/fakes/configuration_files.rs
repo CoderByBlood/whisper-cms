@@ -86,8 +86,13 @@ impl FakeConfigurationFiles {
     /// A fake in which parsing `text` gives `root`. Any other text is a syntax error.
     #[must_use]
     pub fn with_document(self, text: &str, root: Node) -> Self {
-        self.lock().documents.insert(text.to_owned(), root);
+        self.register(text, root);
         self
+    }
+
+    /// Makes parsing `text` give `root` from now on.
+    pub fn register(&self, text: &str, root: Node) {
+        self.lock().documents.insert(text.to_owned(), root);
     }
 
     /// A fake in which `path` is a file of `text`, as `read_text` gives it. Its parent

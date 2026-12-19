@@ -91,27 +91,31 @@ fn node(
     Node { position, value }
 }
 
-/// Converts byte offsets into line and character-column positions.
+/// Converts byte offsets into line and character-column positions, each without reading the text
+/// before its line again: a file may hold thousands of keys.
 pub(crate) struct Lines<'a> {
     text: &'a str,
+    /// Where each line after the first starts, in order.
+    starts: Vec<usize>,
 }
 
 impl<'a> Lines<'a> {
-    pub(crate) const fn new(text: &'a str) -> Self {
-        Self { text }
+    pub(crate) fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            starts: text.match_indices('\n').map(|(at, _)| at + 1).collect(),
+        }
     }
 
     /// The position of byte `offset`; offsets past the end, or inside a character, count from the
     /// last character boundary before them.
     pub(crate) fn position(&self, offset: usize) -> Position {
-        let before = (0..=offset.min(self.text.len()))
-            .rev()
-            .find_map(|end| self.text.get(..end))
-            .unwrap_or_default();
-        let line_start = before.rfind('\n').map_or(0, |index| index + 1);
-        let line = before.matches('\n').count() + 1;
-        let column = before.get(line_start..).unwrap_or_default().chars().count() + 1;
-        Position::new(saturate(line), saturate(column))
+        let offset = self.text.floor_char_boundary(offset);
+        let after_first = self.starts.partition_point(|start| *start <= offset);
+        let start = self.starts.iter().take(after_first).next_back();
+        let before = self.text.get(start.copied().unwrap_or_default()..offset);
+        let column = before.unwrap_or_default().chars().count() + 1;
+        Position::new(saturate(after_first + 1), saturate(column))
     }
 }
 

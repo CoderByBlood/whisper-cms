@@ -19,6 +19,30 @@ impl Fingerprint {
     pub const fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
+
+    /// The fingerprint with this digest, as a store kept it.
+    #[must_use]
+    pub const fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
+    /// The digest of `bytes`, by which equal texts are found without keeping them.
+    #[must_use]
+    pub fn of(bytes: &[u8]) -> Self {
+        Self(Sha256::digest(bytes).into())
+    }
+
+    /// The digest of `prefix` and a line for each setting and value of `lines`.
+    pub(crate) fn of_lines(prefix: &[u8], lines: impl Iterator<Item = (String, String)>) -> Self {
+        let digest = lines.fold(
+            Sha256::new_with_prefix(prefix),
+            |mut hasher, (key, value)| {
+                hasher.update(line(&key, Some(&value)));
+                hasher
+            },
+        );
+        Self(digest.finalize().into())
+    }
 }
 
 impl fmt::Display for Fingerprint {
@@ -124,6 +148,12 @@ impl SiteConfiguration {
             .chain(types)
             .chain(fields_of)
             .chain(self.address_lines())
+            .chain(
+                self.redirects()
+                    .lines(self.base_address())
+                    .into_iter()
+                    .map(|(key, value)| (key, Some(value))),
+            )
             .collect();
         let lines = fields
             .into_iter()

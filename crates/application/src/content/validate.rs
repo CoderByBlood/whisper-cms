@@ -4,13 +4,14 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use domain::address::Permalinks;
-use domain::configuration::{InvalidValue, SiteConfiguration, TimeZoneName};
+use domain::configuration::{BaseAddress, InvalidValue, SiteConfiguration, TimeZoneName};
 use domain::content::{
     Assignments, ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus,
     ContentTitle, ContentType, ContentTypes, Dates, Details, Excerpt, FeaturedImage, FieldName,
     Page, Post, Slug, Taxonomies, Taxonomy, TaxonomySlug, TermPath, WrittenDate,
 };
 use domain::policy::IdentityName;
+use domain::redirect::Redirects;
 
 use super::fields::{ValueRules, item_fields, moved_field_help};
 use super::terms::path_help;
@@ -55,10 +56,15 @@ pub struct SiteRules<'a> {
     pub types: &'a ContentTypes,
     /// The permalink settings items' addresses follow (specs/014-permalinks-url-resolution).
     pub permalinks: &'a Permalinks,
+    /// The redirects the site declares, and whether changed addresses redirect
+    /// (specs/015-redirects).
+    pub redirects: &'a Redirects,
+    /// The site's base address, which its redirects were read with.
+    pub base: &'a BaseAddress,
 }
 
 impl<'a> SiteRules<'a> {
-    /// The rules of `site`: its time zone, taxonomies, and content types.
+    /// The rules of `site`.
     #[must_use]
     pub const fn of(site: &'a SiteConfiguration) -> Self {
         Self {
@@ -66,6 +72,8 @@ impl<'a> SiteRules<'a> {
             taxonomies: site.taxonomies(),
             types: site.content_types(),
             permalinks: site.permalinks(),
+            redirects: site.redirects(),
+            base: site.base_address(),
         }
     }
 }

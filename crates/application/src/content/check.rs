@@ -119,15 +119,8 @@ pub fn check_content(
     let span = check_span(&root);
     let _entered = span.enter();
     // Each problem with the place of its entry, so that sorting keeps them in path order.
-    let mut problems: Vec<(usize, Problem)> = Vec::new();
-    let entries = match files.entries(&root) {
-        Ok(entries) => entries,
-        Err(ReadError::NotFound) => Vec::new(),
-        Err(error) => {
-            problems.push((0, read_problem(&root, error)));
-            Vec::new()
-        }
-    };
+    let (entries, unreadable) = entries_of(files, &root);
+    let mut problems: Vec<(usize, Problem)> = unreadable.into_iter().collect();
     let mut items = Vec::new();
     let mut read = Vec::new();
     let mut others = Vec::new();
@@ -202,7 +195,13 @@ pub fn check_content(
         &terms,
     ));
     let item_places = item_places(&read, repository);
-    problems.extend(address_problems(&set, &terms, rules, &item_places));
+    problems.extend(address_problems(
+        &set,
+        &terms,
+        rules,
+        &item_places,
+        (places.last, &places.site),
+    ));
     problems.sort_by_key(|(entry, _)| *entry);
     let problems: Vec<Problem> = problems.into_iter().map(|(_, problem)| problem).collect();
     let valid = problems.is_empty();
@@ -211,6 +210,19 @@ pub fn check_content(
         set,
         terms,
         invalid: (!valid).then(|| Invalid::new(problems)),
+    }
+}
+
+/// The entries of the content folder `root`, none when it is missing, and the problem of one that
+/// cannot be listed.
+fn entries_of(
+    files: &impl ContentFiles,
+    root: &Path,
+) -> (Vec<ContentEntry>, Option<(usize, Problem)>) {
+    match files.entries(root) {
+        Ok(entries) => (entries, None),
+        Err(ReadError::NotFound) => (Vec::new(), None),
+        Err(error) => (Vec::new(), Some((0, read_problem(root, error)))),
     }
 }
 
@@ -232,6 +244,28 @@ enum Identified {
     Item(ContentId),
     /// The term file of this declared taxonomy.
     Terms(Taxonomy),
+}
+
+/// What a file of the content folder is to its site.
+pub(crate) enum SiteFile {
+    /// The content file of this item.
+    Item(ContentId),
+    /// The term file of this declared taxonomy.
+    Terms(Taxonomy),
+}
+
+/// What the file at `path`, relative to the content folder, is to a site with `rules`; `None` for
+/// one the content check ignores or refuses.
+pub(crate) fn site_file(path: &Path, rules: SiteRules<'_>) -> Option<SiteFile> {
+    let entry = ContentEntry {
+        path: path.to_path_buf(),
+        kind: EntryKind::File,
+    };
+    match identify(&entry, rules) {
+        Identified::Hidden | Identified::Problem(_) => None,
+        Identified::Item(id) => Some(SiteFile::Item(id)),
+        Identified::Terms(taxonomy) => Some(SiteFile::Terms(taxonomy)),
+    }
 }
 
 /// A problem whose file is not known yet.

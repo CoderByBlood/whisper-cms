@@ -5,8 +5,8 @@ use std::path::Path;
 use domain::configuration::{BranchName, Environments, RepositorySource};
 use domain::policy::SigningKey;
 use domain::repository::{
-    CheckedOut, CommitId, IntegrityReport, RepositoryPath, TreeEntry, UncommittedChange,
-    VerifiedRecord, WorkingCopyUpdate,
+    BlobId, CheckedOut, CommitId, FileChange, IntegrityReport, LineCommit, RepositoryPath,
+    TreeEntry, UncommittedChange, VerifiedRecord, WorkingCopyUpdate,
 };
 use domain::secrets::SecretValue;
 
@@ -240,6 +240,38 @@ pub trait SiteRepository {
         path: &RepositoryPath,
         limit: u64,
     ) -> Result<Vec<u8>, TreeReadError>;
+
+    /// The commits of `tip`'s own line, oldest first: the commit its first parents lead back to,
+    /// and so on to `tip`. A merged branch is not part of it (specs/015-redirects research R3).
+    ///
+    /// # Errors
+    ///
+    /// [`GitError::Damaged`] when a commit of it is missing, as in a shallow clone, or cannot be
+    /// read.
+    fn line(&self, tip: &CommitId) -> Result<Vec<LineCommit>, GitError>;
+
+    /// The files under `under`, which names files or folders, whose bytes differ between `before`
+    /// and `commit`, sorted by path; every file under `under` when `before` is `None`. Links and
+    /// submodules count as absent, and so do files whose path cannot be part of a site. A change
+    /// of mode alone is none.
+    ///
+    /// # Errors
+    ///
+    /// [`GitError::Damaged`] when a tree cannot be read.
+    fn changed_files(
+        &self,
+        commit: &CommitId,
+        before: Option<&CommitId>,
+        under: &[RepositoryPath],
+    ) -> Result<Vec<FileChange>, GitError>;
+
+    /// The bytes of a file that [`SiteRepository::changed_files`] named. One larger than `limit`
+    /// is refused before it is read.
+    ///
+    /// # Errors
+    ///
+    /// [`TreeReadError::TooLarge`] and [`TreeReadError::Git`].
+    fn read_blob(&self, blob: &BlobId, limit: u64) -> Result<Vec<u8>, TreeReadError>;
 }
 
 /// Supplies the token for a remote, only when the remote asks for one (research R4).

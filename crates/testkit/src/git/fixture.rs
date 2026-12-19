@@ -8,6 +8,7 @@ use std::process::{Command, Output, Stdio};
 use domain::repository::CommitId;
 
 use super::Signer;
+use crate::conformance::repository::TreeChange;
 
 /// Runs the `git` program isolated from the user's and the system's configuration: no system
 /// file, an empty global file, no terminal prompts, and a fixed author, committer, and date.
@@ -53,11 +54,7 @@ impl Git {
     ///
     /// A message naming the command and, when it ran, its standard error.
     pub fn run(&self, directory: &Path, args: &[&str]) -> Result<String, String> {
-        self.command(directory)
-            .args(args)
-            .output()
-            .map_err(|error| error.to_string())
-            .and_then(|output| succeeded(&output))
+        finished(self.command(directory).args(args))
             .map_err(|error| format!("`git {}` failed: {error}", args.join(" ")))
     }
 
@@ -93,6 +90,55 @@ impl Git {
                 .try_for_each(|(path, content)| write(&directory.join(path), content))
                 .and_then(|()| git.run(directory, &["add", "--all"]))
                 .and_then(|_| git.run(directory, &["commit", "--quiet", "-m", message]))
+        })
+    }
+
+    /// Makes the changes `changes` on `branch` of the repository at `directory` and commits them
+    /// `seconds` after the start of 1970, as [`Git::commit`] otherwise. Links and executable
+    /// files are made in Git alone, so every platform can.
+    ///
+    /// # Errors
+    ///
+    /// As [`Git::run`].
+    pub fn change(
+        &self,
+        directory: &Path,
+        branch: &str,
+        seconds: i64,
+        changes: &[(&str, TreeChange<'_>)],
+    ) -> Result<CommitId, String> {
+        self.on_branch(directory, branch, |git| {
+            changes
+                .iter()
+                .try_for_each(|(path, change)| {
+                    let (mode, content): (_, &[u8]) = match change {
+                        TreeChange::File(content) => ("100644", content),
+                        TreeChange::Executable(content) => ("100755", content),
+                        TreeChange::Link(target) => ("120000", target.as_bytes()),
+                        TreeChange::Removed => {
+                            return git
+                                .run(directory, &["update-index", "--force-remove", path])
+                                .map(drop);
+                        }
+                    };
+                    git.store(directory, "blob", content)
+                        .map(|id| format!("{mode},{id},{path}"))
+                        .and_then(|entry| {
+                            git.run(
+                                directory,
+                                &["update-index", "--add", "--replace", "--cacheinfo", &entry],
+                            )
+                        })
+                        .map(drop)
+                })
+                .and_then(|()| {
+                    finished(
+                        git.command(directory)
+                            .env("GIT_COMMITTER_DATE", format!("@{seconds} +0000"))
+                            .args(["commit", "--quiet", "-m", "change"]),
+                    )
+                })
+                .and_then(|_| git.run(directory, &["reset", "--quiet", "--hard"]))
         })
     }
 
@@ -263,6 +309,14 @@ impl Git {
         self.run(directory, &["rev-parse", revision])
             .and_then(|id| CommitId::parse(&id).map_err(|error| format!("`{id}` {error}")))
     }
+}
+
+/// Runs `command` to its end, giving its standard output, trimmed.
+fn finished(command: &mut Command) -> Result<String, String> {
+    command
+        .output()
+        .map_err(|error| error.to_string())
+        .and_then(|output| succeeded(&output))
 }
 
 /// The standard output of `output`, trimmed, when it succeeded; its standard error otherwise.

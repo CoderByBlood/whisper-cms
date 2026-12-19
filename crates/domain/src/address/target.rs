@@ -8,6 +8,7 @@ use super::Address;
 use crate::configuration::{InvalidValue, TimeZoneName};
 use crate::content::{ContentId, ContentKind, TermId};
 use crate::policy::IdentityName;
+use crate::redirect::{Destination, RedirectReason};
 
 /// The period of a date archive: a year, a month of it, or a day of that.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -170,16 +171,33 @@ pub enum Resolution {
         /// Its canonical address.
         address: Address,
     },
-    /// The request names `target`, but is written otherwise than its canonical `address`, to
-    /// which a caller redirects.
+    /// A caller redirects to another address.
     Redirect {
-        /// What it names.
-        target: Paged,
-        /// Its canonical address.
-        address: Address,
+        /// Where to.
+        to: Destination,
+        /// What is there; `None` when `to` names nothing the site knows.
+        target: Option<Paged>,
+        /// Whether it is for good.
+        permanent: bool,
+        /// Why.
+        reason: RedirectReason,
     },
     /// The request names nothing visitors see.
     NotFound,
+}
+
+impl Resolution {
+    /// The answer for a request that names `target`, but is written otherwise than its canonical
+    /// `address`.
+    #[must_use]
+    pub const fn canonical(target: Paged, address: Address) -> Self {
+        Self::Redirect {
+            to: Destination::site(address),
+            target: Some(target),
+            permanent: true,
+            reason: RedirectReason::Canonical,
+        }
+    }
 }
 
 /// Why an item's address is reserved: it has the shape of an archive or a numbered page, or lies

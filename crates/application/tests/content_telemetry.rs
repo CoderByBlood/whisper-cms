@@ -51,6 +51,8 @@ fn checking_opens_one_span_and_counts_items_by_kind_and_outcome() {
                 taxonomies: &testkit::content::sample_taxonomies(),
                 types: &domain::content::ContentTypes::default(),
                 permalinks: &domain::address::Permalinks::default(),
+                redirects: testkit::content::default_redirects(),
+                base: testkit::content::sample_base(),
             },
             Some(&policy),
         )
@@ -111,6 +113,8 @@ fn a_valid_site_records_a_valid_outcome_and_an_empty_one_no_counts() {
                 taxonomies: &testkit::content::sample_taxonomies(),
                 types: &domain::content::ContentTypes::default(),
                 permalinks: &domain::address::Permalinks::default(),
+                redirects: testkit::content::default_redirects(),
+                base: testkit::content::sample_base(),
             },
             None,
         )

@@ -32,6 +32,8 @@ fn build() -> IndexBuild {
         types: sample_field_types(),
         custom: [(recipes(), 4)].into_iter().collect(),
         permalinks: domain::address::Permalinks::default(),
+        redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        former_page_bases: Vec::new(),
     }
 }
 
@@ -44,6 +46,8 @@ fn list(store: &FakeIndexStore, types: &ContentTypes) -> Result<TypeListing, Lis
             taxonomies: &Taxonomies::default(),
             types,
             permalinks: &domain::address::Permalinks::default(),
+            redirects: testkit::content::default_redirects(),
+            base: testkit::content::sample_base(),
         },
     )
 }
@@ -111,6 +115,8 @@ fn an_index_of_another_commit_time_zone_or_configuration_is_refused() {
             taxonomies: &Taxonomies::default(),
             types: &sample_field_types(),
             permalinks: &domain::address::Permalinks::default(),
+            redirects: testkit::content::default_redirects(),
+            base: testkit::content::sample_base(),
         },
     );
     assert!(matches!(other_commit, Err(ListError::OtherCommit { .. })));
@@ -123,6 +129,8 @@ fn an_index_of_another_commit_time_zone_or_configuration_is_refused() {
             taxonomies: &Taxonomies::default(),
             types: &sample_field_types(),
             permalinks: &domain::address::Permalinks::default(),
+            redirects: testkit::content::default_redirects(),
+            base: testkit::content::sample_base(),
         },
     );
     assert!(matches!(other_zone, Err(ListError::OtherTimeZone { .. })));

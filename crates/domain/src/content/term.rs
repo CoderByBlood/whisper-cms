@@ -83,14 +83,15 @@ impl TermPath {
     }
 
     /// Its path and those of the terms above it, itself first.
-    pub(super) fn with_ancestors(&self) -> impl Iterator<Item = &str> {
+    pub fn with_ancestors(&self) -> impl Iterator<Item = &str> {
         std::iter::successors(Some(self.as_str()), |path| {
             path.rsplit_once('/').map(|(parent, _)| parent)
         })
     }
 
     /// The path `path`, one [`TermPath::with_ancestors`] gave.
-    pub(super) fn of_ancestor(path: &str) -> Self {
+    #[must_use]
+    pub fn of_ancestor(path: &str) -> Self {
         Self(path.to_owned())
     }
 

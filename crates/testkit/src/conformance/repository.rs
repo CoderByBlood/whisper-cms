@@ -17,12 +17,25 @@ use domain::configuration::{
     BranchName, EnvironmentName, Environments, InvalidValue, RepositorySource,
 };
 use domain::repository::{
-    CheckedOut, CommitId, EntryKind, IntegrityProblem, RepositoryPath, TreeEntry,
+    CheckedOut, CommitId, EntryKind, FileChange, IntegrityProblem, RepositoryPath, TreeEntry,
     UncommittedChange, VerifiedRecord, WorkingCopyUpdate,
 };
 
 use super::verdict;
 use crate::fakes::FakeCredentials;
+
+/// One change of a commit's files.
+#[derive(Clone, Copy, Debug)]
+pub enum TreeChange<'a> {
+    /// The path is added or replaced by a file with these bytes.
+    File(&'a [u8]),
+    /// The same, with the executable bit.
+    Executable(&'a [u8]),
+    /// The path is added or replaced by a symbolic link.
+    Link(&'a str),
+    /// The path is removed.
+    Removed,
+}
 
 /// What a suite needs from the implementation under test.
 pub trait RepositoryFixture {
@@ -43,6 +56,19 @@ pub trait RepositoryFixture {
     ///
     /// A message when the commit cannot be made.
     fn commit(&self, branch: &BranchName, files: &[(&str, &[u8])]) -> Result<CommitId, String>;
+
+    /// Commits `changes` on the source's `branch`, as [`RepositoryFixture::commit`] does,
+    /// `seconds` after the start of 1970, and returns the commit.
+    ///
+    /// # Errors
+    ///
+    /// A message when the commit cannot be made.
+    fn change(
+        &self,
+        branch: &BranchName,
+        seconds: i64,
+        changes: &[(&str, TreeChange<'_>)],
+    ) -> Result<CommitId, String>;
 
     /// Replaces the last commit of the source's `branch` with a new one, rewriting its history,
     /// and returns the new commit.
@@ -726,6 +752,186 @@ fn record_checks<F: RepositoryFixture>(
         .flatten()
         .and_then(|clone| clone.verified().ok());
     empty && kept && replaced && reopened == one
+}
+
+/// Checks `line`, `changed_files`, and `read_blob` on a clone of the fixture's source whose
+/// history has a merge, files added, changed, removed, made executable, and replaced by a link,
+/// and folders that did not change (specs/015-redirects/contracts/library-api.md).
+///
+/// # Errors
+///
+/// A message naming each part of the contract that does not hold.
+pub fn check_line(fixture: &impl RepositoryFixture, names: &Names) -> Result<(), String> {
+    let (main, staging) = (&names.main, &names.staging);
+    let change = |branch: &BranchName, seconds: i64, changes: &[(&str, TreeChange<'_>)]| {
+        fixture.change(branch, seconds, changes).ok()
+    };
+    let c1 = change(
+        main,
+        1_000,
+        &[
+            ("site.toml", TreeChange::File(b"title = 1\n")),
+            ("content/a.md", TreeChange::File(b"a\n")),
+            ("content/b.md", TreeChange::File(b"b\n")),
+            ("content/deep/er/c.md", TreeChange::File(b"c\n")),
+            ("content/link.md", TreeChange::Link("a.md")),
+            ("contents.md", TreeChange::File(b"beside\n")),
+            ("taxonomies/t.toml", TreeChange::File(b"t\n")),
+        ],
+    );
+    let mut session = Session {
+        fixture,
+        names,
+        source: fixture.source(),
+        destination: fixture.destination("line"),
+        credentials: FakeCredentials::default(),
+        clone: None,
+    };
+    session.start(c1.as_ref());
+    // Committed at an earlier time than its parent, which only its committer chose.
+    let c2 = change(
+        main,
+        500,
+        &[
+            ("site.toml", TreeChange::File(b"title = 2\n")),
+            ("content/a.md", TreeChange::File(b"a changed\n")),
+            ("content/b.md", TreeChange::Executable(b"b\n")),
+            ("content/deep/er/c.md", TreeChange::Removed),
+            ("content/deep/er/d.md", TreeChange::File(b"c\n")),
+            ("contents.md", TreeChange::File(b"still beside\n")),
+        ],
+    );
+    let s1 = change(
+        staging,
+        2_000,
+        &[("content/s.md", TreeChange::File(b"s\n"))],
+    );
+    let c3 = change(main, 3_000, &[("content/b.md", TreeChange::Link("a.md"))]);
+    let merge = fixture.merge(main, staging).ok();
+    let _ = session.fetch(&[main.clone(), staging.clone()]);
+    let all = [c1, c2, s1, c3, merge]
+        .into_iter()
+        .collect::<Option<Vec<_>>>();
+    let checks = session
+        .clone
+        .as_ref()
+        .zip(all.as_deref().and_then(|all| all.as_array()))
+        .map_or([false; 6], line_checks);
+    verdict(
+        "SiteRepository",
+        [
+            (
+                checks[0],
+                "line must give the first parents of a commit, oldest first, with their \
+                 committer times",
+            ),
+            (
+                checks[1],
+                "changed_files must give each file whose bytes differ, sorted by path, and no \
+                 other",
+            ),
+            (
+                checks[2],
+                "changed_files must give every file when there is no earlier commit",
+            ),
+            (
+                checks[3],
+                "changed_files must count links as absent and ignore a change of mode alone",
+            ),
+            (
+                checks[4],
+                "read_blob must give a file's bytes, and refuse one larger than the limit",
+            ),
+            (
+                checks[5],
+                "line, changed_files, and read_blob must report a missing object as damage",
+            ),
+        ],
+    )
+}
+
+/// The checks of [`check_line`] on the history `c1`, `c2`, then `s1` beside `c3`, then their
+/// merge.
+fn line_checks<R: SiteRepository>(
+    (clone, [c1, c2, s1, c3, merge]): (&R, &[CommitId; 5]),
+) -> [bool; 6] {
+    let times = |tip: &CommitId| {
+        clone.line(tip).map_or_default(|line| {
+            line.into_iter()
+                .map(|commit| (commit.id, commit.time.as_second()))
+                .collect::<Vec<_>>()
+        })
+    };
+    let mut merged = times(merge);
+    let last = merged.pop().map(|(id, _)| id);
+    let line = merged == [(c1.clone(), 1_000), (c2.clone(), 500), (c3.clone(), 3_000)]
+        && last.as_ref() == Some(merge)
+        && times(s1) == [(c1.clone(), 1_000), (c2.clone(), 500), (s1.clone(), 2_000)]
+        && times(c1) == [(c1.clone(), 1_000)];
+    // Each change as its path, whether the file was there, and whether it is.
+    let changed = |commit: &CommitId, before: Option<&CommitId>, under: &[&str]| {
+        let under: Vec<RepositoryPath> = under.iter().filter_map(|text| path(text)).collect();
+        clone.changed_files(commit, before, &under).ok()
+    };
+    let shape = |changes: Option<Vec<FileChange>>| {
+        changes.unwrap_or_default().into_iter().fold(
+            String::new(),
+            |text, FileChange { path, was, is }| {
+                format!(
+                    "{text}{path}:{}{} ",
+                    u8::from(was.is_some()),
+                    u8::from(is.is_some())
+                )
+            },
+        )
+    };
+    let folders = ["content", "site.toml", "taxonomies"];
+    let differing = shape(changed(c2, Some(c1), &folders))
+        == "content/a.md:11 content/deep/er/c.md:10 content/deep/er/d.md:01 site.toml:11 "
+        && shape(changed(c2, Some(c1), &["content/deep"]))
+            == "content/deep/er/c.md:10 content/deep/er/d.md:01 "
+        && shape(changed(merge, Some(c3), &folders)) == "content/s.md:01 "
+        && shape(changed(c2, Some(c2), &folders)).is_empty()
+        && shape(changed(c2, Some(c1), &["taxonomies", "absent"])).is_empty()
+        && shape(changed(c2, Some(c1), &[""])).ends_with("contents.md:11 site.toml:11 ");
+    let every = shape(changed(c1, None, &folders))
+        == "content/a.md:01 content/b.md:01 content/deep/er/c.md:01 site.toml:01 \
+            taxonomies/t.toml:01 ";
+    let links = shape(changed(c3, Some(c2), &folders)) == "content/b.md:10 "
+        && shape(changed(c2, Some(c3), &folders)) == "content/b.md:01 ";
+    let blobs = changed(c2, Some(c1), &["content"]).map_or_default(|changes| {
+        changes
+            .into_iter()
+            .flat_map(|change| [change.was, change.is])
+            .collect::<Vec<_>>()
+    });
+    let read = |at: usize, limit: u64| {
+        blobs
+            .get(at)
+            .and_then(Option::as_ref)
+            .map(|blob| clone.read_blob(blob, limit))
+    };
+    let bytes = read(0, 2) == Some(Ok(b"a\n".to_vec()))
+        && read(1, 100) == Some(Ok(b"a changed\n".to_vec()))
+        && read(1, 9) == Some(Err(TreeReadError::TooLarge { size: 10 }))
+        // Equal bytes have equal ids, whatever their path.
+        && blobs.get(2).is_some_and(Option::is_some)
+        && blobs.get(2) == blobs.get(5);
+    let gone = CommitId::from_bytes([7; 20]);
+    let damage = matches!(clone.line(&gone), Err(GitError::Damaged { .. }))
+        && matches!(
+            clone.read_blob(&domain::repository::BlobId::from_bytes([7; 20]), 100),
+            Err(TreeReadError::Git(GitError::Damaged { .. }))
+        )
+        && [(&gone, None), (&gone, Some(c1)), (c1, Some(&gone))]
+            .into_iter()
+            .all(|(commit, before)| {
+                matches!(
+                    clone.changed_files(commit, before, &[]),
+                    Err(GitError::Damaged { .. })
+                )
+            });
+    [line, differing, every, links, bytes, damage]
 }
 
 /// Checks `uncommitted` on a clone of the fixture's source: a fresh clone has no changes; edited

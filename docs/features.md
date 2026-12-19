@@ -219,7 +219,7 @@ deterministic and needs no repository scan per request.
 
 ### 15. Redirects
 
-**Status:** Planned
+**Status:** Implemented — specs/015-redirects/
 
 Support redirects declared in site configuration, and create a redirect from the old URL
 automatically when ingestion finds that a slug or permalink changed between commits.

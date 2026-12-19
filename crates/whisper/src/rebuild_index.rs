@@ -51,6 +51,7 @@ pub fn run(args: &RebuildIndexArgs, metrics: &impl Metrics) -> ExitStatus {
     let store = RedbIndex::new(directory.index());
     let rebuilt = rebuild_index(
         &repository,
+        &TomlFiles,
         &DocumentFrontMatter,
         &store,
         metrics,
@@ -121,12 +122,14 @@ fn human(rebuilt: &Rebuilt) -> String {
     )
     .collect();
     format!(
-        "indexed {}, {} {}, and {} {} from {} (schema {}) in {:.1} s\n",
+        "indexed {}, {} {}, {} {}, {} declared and {} automatic redirects from {} (schema {}) in {:.1} s\n",
         kinds.join(", "),
         rebuilt.terms,
         noun(rebuilt.terms, "term", "terms"),
         rebuilt.addresses,
         noun(rebuilt.addresses, "address", "addresses"),
+        rebuilt.declared,
+        rebuilt.automatic,
         commit.get(..12).unwrap_or(commit),
         build.schema_version,
         rebuilt.elapsed.as_secs_f64(),
@@ -148,6 +151,8 @@ fn built_json(rebuilt: &Rebuilt) -> serde_json::Value {
             .collect::<serde_json::Map<_, _>>(),
         "terms": rebuilt.terms,
         "addresses": rebuilt.addresses,
+        "declared_redirects": rebuilt.declared,
+        "automatic_redirects": rebuilt.automatic,
         "seconds": rebuilt.elapsed.as_secs_f64(),
     })
 }

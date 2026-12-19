@@ -20,7 +20,8 @@ use testkit::content::{
     sample_taxonomies, sample_term_files,
 };
 use testkit::fakes::{
-    FakeCredentials, FakeFrontMatter, FakeIndexStore, FakeMetrics, FakeRepositories, FakeRepository,
+    FakeConfigurationFiles, FakeCredentials, FakeFrontMatter, FakeIndexStore, FakeMetrics,
+    FakeRepositories, FakeRepository,
 };
 
 /// A site: a fake source and a clone of it whose `main` is checked out and verified.
@@ -110,6 +111,7 @@ impl Site {
     ) -> Result<application::index::Rebuilt, RebuildError> {
         rebuild_index(
             &self.clone,
+            &FakeConfigurationFiles::default(),
             &self.front_matter,
             store,
             &FakeMetrics::default(),
@@ -118,6 +120,8 @@ impl Site {
                 taxonomies: &testkit::content::sample_taxonomies(),
                 types: &domain::content::ContentTypes::default(),
                 permalinks: &domain::address::Permalinks::default(),
+                redirects: testkit::content::default_redirects(),
+                base: testkit::content::sample_base(),
             },
             None,
         )
@@ -137,6 +141,8 @@ fn earlier() -> (FakeIndexStore, Vec<IndexedItem>) {
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
+        redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        former_page_bases: Vec::new(),
     };
     (FakeIndexStore::default().with_index(build, &items), items)
 }
@@ -168,6 +174,9 @@ fn a_rebuild_writes_every_item_with_its_body_and_the_build_record() {
             types: domain::content::ContentTypes::default(),
             custom: std::collections::BTreeMap::new(),
             permalinks: domain::address::Permalinks::default(),
+            redirects: testkit::content::default_redirects()
+                .digest(testkit::content::sample_base()),
+            former_page_bases: Vec::new(),
         }
     );
     let unaddressed: Option<Vec<IndexedItem>> = store.committed_items().map(|items| {
@@ -259,6 +268,7 @@ fn a_post_s_address_takes_its_first_category_or_the_default() {
     };
     rebuild_index(
         &site.clone,
+        &FakeConfigurationFiles::default(),
         &site.front_matter,
         &store,
         &FakeMetrics::default(),
@@ -267,6 +277,8 @@ fn a_post_s_address_takes_its_first_category_or_the_default() {
             taxonomies: &sample_taxonomies(),
             types: &domain::content::ContentTypes::default(),
             permalinks: &permalinks,
+            redirects: testkit::content::default_redirects(),
+            base: testkit::content::sample_base(),
         },
         None,
     )
@@ -320,6 +332,13 @@ impl IndexRebuild for RecordingRebuild {
         target: &domain::address::Target,
     ) -> Result<(), IndexError> {
         self.inner.put_address(address, target)
+    }
+
+    fn put_redirect(
+        &mut self,
+        redirect: &domain::redirect::StoredRedirect,
+    ) -> Result<(), IndexError> {
+        self.inner.put_redirect(redirect)
     }
 
     fn commit(self, build: &IndexBuild) -> Result<(), IndexError> {
@@ -376,6 +395,7 @@ fn a_site_without_content_builds_an_empty_index() {
     let store = FakeIndexStore::default();
     let rebuilt = rebuild_index(
         &clone,
+        &FakeConfigurationFiles::default(),
         &FakeFrontMatter::default(),
         &store,
         &FakeMetrics::default(),
@@ -384,6 +404,8 @@ fn a_site_without_content_builds_an_empty_index() {
             taxonomies: &testkit::content::sample_taxonomies(),
             types: &domain::content::ContentTypes::default(),
             permalinks: &domain::address::Permalinks::default(),
+            redirects: testkit::content::default_redirects(),
+            base: testkit::content::sample_base(),
         },
         None,
     )
@@ -399,6 +421,7 @@ fn a_missing_repository_is_refused_first() {
     let missing = site.repositories.repository(Path::new("/sites/none"));
     let refused = rebuild_index(
         &missing,
+        &FakeConfigurationFiles::default(),
         &site.front_matter,
         &store,
         &FakeMetrics::default(),
@@ -407,6 +430,8 @@ fn a_missing_repository_is_refused_first() {
             taxonomies: &testkit::content::sample_taxonomies(),
             types: &domain::content::ContentTypes::default(),
             permalinks: &domain::address::Permalinks::default(),
+            redirects: testkit::content::default_redirects(),
+            base: testkit::content::sample_base(),
         },
         None,
     );
@@ -843,6 +868,7 @@ fn custom_items_are_written_and_counted_by_kind_and_the_build_records_the_types(
     let types = testkit::resolution::addressable_types();
     let rebuilt = rebuild_index(
         &site.clone,
+        &FakeConfigurationFiles::default(),
         &site.front_matter,
         &store,
         &FakeMetrics::default(),
@@ -851,6 +877,8 @@ fn custom_items_are_written_and_counted_by_kind_and_the_build_records_the_types(
             taxonomies: &sample_taxonomies(),
             types: &types,
             permalinks: &domain::address::Permalinks::default(),
+            redirects: testkit::content::default_redirects(),
+            base: testkit::content::sample_base(),
         },
         None,
     )
@@ -906,4 +934,189 @@ fn custom_items_are_written_and_counted_by_kind_and_the_build_records_the_types(
         address_of("docs", "about/team"),
         Some(address(&["handbook", "about", "équipe"]))
     );
+}
+
+mod redirects {
+    //! The redirects a rebuild stores (specs/015-redirects research R4).
+
+    use application::index::{ContentIndex, IndexStore, RebuildError, Rebuilt};
+    use application::repository::GitError;
+    use testkit::content::sample_base;
+    use testkit::fakes::FakeIndexStore;
+
+    use crate::history::{History, SITE, post, published, target};
+
+    const HELLO: &str = "content/posts/hello.md";
+    const OTHER: &str = "content/posts/other.md";
+
+    /// The redirects `store` holds, in words.
+    fn stored(store: &FakeIndexStore) -> Vec<String> {
+        let found = store.open().unwrap().redirects(None, u64::MAX).unwrap();
+        found
+            .iter()
+            .map(|redirect| {
+                let declared = redirect
+                    .declared()
+                    .map(|declared| format!("declared {}", declared.to().written(sample_base())));
+                let holders = redirect.holders().iter().map(|h| target(&h.target));
+                let all: Vec<String> = declared.into_iter().chain(holders).collect();
+                format!("{}: {}", redirect.address(), all.join(", "))
+            })
+            .collect()
+    }
+
+    fn counts(rebuilt: &Rebuilt) -> (u64, u64) {
+        (rebuilt.declared, rebuilt.automatic)
+    }
+
+    #[test]
+    fn addresses_that_changed_are_stored_and_counted() {
+        let history = History::of(&[
+            &[
+                ("site.toml", SITE),
+                (HELLO, &post("one", "Hi\n")),
+                (OTHER, &post("gone", "Other\n")),
+                ("content/posts/stays.md", &post("stays", "Stays\n")),
+            ],
+            &[
+                (HELLO, &post("two", "Hi\n")),
+                (OTHER, ""),
+                ("content/posts/stays.md", &post("stays", "Edited\n")),
+            ],
+            // It has its first address again: that is its own, and the one between is not.
+            &[(HELLO, &post("one", "Hi\n"))],
+        ]);
+        let (store, rebuilt) = history.index(SITE);
+        assert_eq!(stored(&store), ["/2025/01/02/two/: post hello"]);
+        assert_eq!(counts(&rebuilt), (0, 1));
+    }
+
+    #[test]
+    fn a_holder_without_an_address_is_kept() {
+        // Still an item, though with no date for its address: no visitor sees it.
+        let undated = published("slug = \"one\"", "Hi\n").replace("published", "draft");
+        let history = History::of(&[
+            &[("site.toml", SITE), (HELLO, &post("one", "Hi\n"))],
+            &[(HELLO, &undated)],
+        ]);
+        let (store, _) = history.index(SITE);
+        assert_eq!(stored(&store), ["/2025/01/02/one/: post hello"]);
+    }
+
+    #[test]
+    fn declared_redirects_are_stored_and_decide_which_automatic_ones_are() {
+        let tagged = |slug: &str| {
+            published(
+                &format!("slug = \"{slug}\"\ndate = 2025-01-02\ntags = [\"fast\", \"small\"]"),
+                "Hi\n",
+            )
+        };
+        let after = format!(
+            "{SITE}[permalinks]\ntag_base = \"label\"\n\
+             [[redirects]]\nfrom = \"/old/\"\nto = \"/2025/\"\nbelow = true\n\
+             [[redirects]]\nfrom = \"/Tag/Fast/\"\nto = \"/2025/\"\n\
+             [[redirects]]\nfrom = \"/2025/01/02/one/\"\nto = \"/2025/\"\n"
+        );
+        let history = History::of(&[
+            &[
+                ("site.toml", SITE),
+                (HELLO, &tagged("one")),
+                ("content/pages/old.md", &published("", "Old\n")),
+            ],
+            &[
+                ("site.toml", &after),
+                (HELLO, &tagged("two")),
+                (
+                    "content/pages/old.md",
+                    &published("slug = \"new\"", "Old\n"),
+                ),
+            ],
+        ]);
+        let (store, rebuilt) = history.index(&after);
+        assert_eq!(
+            stored(&store),
+            [
+                // An item's at exactly a declared one, and below one of everything, is left out.
+                "/2025/01/02/one/: declared https://example.com/2025/",
+                "/old/: declared https://example.com/2025/",
+                // An archive's stays: its numbered pages are still answered.
+                "/Tag/Fast/: declared https://example.com/2025/, term tags fast",
+                "/tag/small/: term tags small",
+            ]
+        );
+        assert_eq!(counts(&rebuilt), (3, 2));
+        assert_eq!(
+            rebuilt.build.redirects,
+            crate::history::settings(&after)
+                .redirects()
+                .digest(sample_base())
+        );
+    }
+
+    #[test]
+    fn former_page_bases_are_in_the_build_record() {
+        let before = format!("{SITE}[permalinks]\npage_base = \"seite\"\n");
+        let history = History::of(&[&[("site.toml", &before)], &[("site.toml", SITE)]]);
+        let (_, rebuilt) = history.index(SITE);
+        let bases: Vec<&str> = rebuilt
+            .build
+            .former_page_bases
+            .iter()
+            .map(domain::address::Segment::as_str)
+            .collect();
+        assert_eq!(bases, ["seite"]);
+    }
+
+    #[test]
+    fn a_site_without_automatic_redirects_reads_no_history() {
+        let off = format!(
+            "{SITE}[permalinks]\nautomatic_redirects = false\n\
+             [[redirects]]\nfrom = \"/a/\"\nto = \"/b/\"\n"
+        );
+        let history = History::of(&[
+            &[("site.toml", &off), (HELLO, &post("one", "Hi\n"))],
+            &[(HELLO, &post("two", "Hi\n"))],
+        ]);
+        let (store, rebuilt) = history.index(&off);
+        assert_eq!(stored(&store), ["/a/: declared https://example.com/b/"]);
+        assert_eq!(counts(&rebuilt), (1, 0));
+        let calls = history.repositories().calls();
+        assert!(!calls.contains(&"line"), "{calls:?}");
+    }
+
+    #[test]
+    fn a_missing_history_leaves_the_index_as_it_was() {
+        let history = History::of(&[
+            &[("site.toml", SITE), (HELLO, &post("one", "Hi\n"))],
+            &[(HELLO, &post("two", "Hi\n"))],
+        ]);
+        history.repositories().fail(
+            "line",
+            GitError::Damaged {
+                reason: "commit abc is missing".to_owned(),
+            },
+        );
+        let store = FakeIndexStore::default();
+        let refused = history.rebuild(SITE, &store).unwrap_err();
+        assert!(matches!(refused, RebuildError::Git(_)));
+        assert!(
+            refused
+                .to_string()
+                .contains("permalinks.automatic_redirects"),
+            "{refused}"
+        );
+        assert_eq!(store.commits(), 0);
+    }
+
+    #[test]
+    fn a_redirect_that_cannot_be_written_fails_the_rebuild() {
+        let history = History::of(&[
+            &[("site.toml", SITE), (HELLO, &post("one", "Hi\n"))],
+            &[(HELLO, &post("two", "Hi\n"))],
+        ]);
+        let store = FakeIndexStore::default().failing_put_redirect();
+        let failed = history.rebuild(SITE, &store).unwrap_err();
+        assert!(matches!(failed, RebuildError::Index(_)), "{failed}");
+        assert_eq!(store.commits(), 0);
+    }
 }

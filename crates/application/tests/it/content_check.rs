@@ -103,6 +103,8 @@ fn check(
             taxonomies: &testkit::content::sample_taxonomies(),
             types: &testkit::content::sample_types(),
             permalinks: &domain::address::Permalinks::default(),
+            redirects: testkit::content::default_redirects(),
+            base: testkit::content::sample_base(),
         },
         policy,
     )
@@ -415,6 +417,8 @@ fn files_that_cannot_be_read_are_named_with_why() {
             taxonomies: &testkit::content::sample_taxonomies(),
             types: &domain::content::ContentTypes::default(),
             permalinks: &domain::address::Permalinks::default(),
+            redirects: testkit::content::default_redirects(),
+            base: testkit::content::sample_base(),
         },
         None,
     );
@@ -445,6 +449,8 @@ fn files_that_cannot_be_read_are_named_with_why() {
             taxonomies: &testkit::content::sample_taxonomies(),
             types: &domain::content::ContentTypes::default(),
             permalinks: &domain::address::Permalinks::default(),
+            redirects: testkit::content::default_redirects(),
+            base: testkit::content::sample_base(),
         },
         None,
     );
@@ -751,6 +757,8 @@ fn an_undefined_default_category_is_reported_in_the_site_configuration() {
             taxonomies: &taxonomies,
             types: &domain::content::ContentTypes::default(),
             permalinks: &domain::address::Permalinks::default(),
+            redirects: testkit::content::default_redirects(),
+            base: testkit::content::sample_base(),
         },
         None,
     );
@@ -900,6 +908,8 @@ fn check_under(
             taxonomies: &testkit::content::sample_taxonomies(),
             types: &testkit::content::sample_types(),
             permalinks: &permalinks,
+            redirects: testkit::content::default_redirects(),
+            base: testkit::content::sample_base(),
         },
         None,
     )

@@ -14,6 +14,7 @@ use application::index::{
     ContentIndex, IndexBuild, IndexError, IndexRebuild, IndexSnapshot, IndexStore, IndexedItem,
     IndexedTerm, snapshot,
 };
+use domain::redirect::StoredRedirect;
 use site_repository::{ONE, Site, assert_status, site_toml};
 
 /// The status lines of the dated item `index`, every status in turn: a draft without a date,
@@ -93,15 +94,20 @@ fn recipe(index: usize) -> Vec<u8> {
     .into_bytes()
 }
 
+/// Settings that change every category's address and redirect one, for a later commit
+/// (specs/015-redirects).
+const MOVED: &str = "\n[permalinks]\ncategory_base = \"topics\"\n\n\
+    [[redirects]]\nfrom = \"/news/\"\nto = \"/topics/news/\"\nbelow = true\n";
+
 /// The content of a site: posts in two folders, pages under one another, the categories, and
-/// recipes and docs with fields, with the site configuration declaring them.
-fn content(posts: usize) -> Vec<(String, Vec<u8>)> {
+/// recipes and docs with fields, with the site configuration declaring them, and `settings`.
+fn content(posts: usize, settings: &str) -> Vec<(String, Vec<u8>)> {
     let mut files: Vec<(String, Vec<u8>)> = (0..posts / 2)
         .map(|index| (format!("content/recipes/r{index}.md"), recipe(index)))
         .collect();
     files.push((
         "site.toml".to_owned(),
-        format!("{}{TYPES}", site_toml(ONE)).into_bytes(),
+        format!("{}{TYPES}{settings}", site_toml(ONE)).into_bytes(),
     ));
     files.push((
         "content/docs/start.md".to_owned(),
@@ -178,13 +184,30 @@ fn items(site: &Site) -> (IndexBuild, Vec<IndexedItem>, Vec<IndexedTerm>) {
     (index.build().clone(), items, terms)
 }
 
-/// Writes `items` and `terms` as `build` into a new index at `folder`, in the order given, with
-/// their addresses, then those of the listings.
+/// The redirects of `taken`, each found by its address too: the one declared, and from the old
+/// address of each of the 3 categories.
+fn redirects(taken: &IndexSnapshot) -> Vec<StoredRedirect> {
+    let redirects: Vec<StoredRedirect> = taken
+        .redirects
+        .iter()
+        .map(|(redirect, found)| {
+            assert_eq!(found.as_ref(), Some(redirect));
+            redirect.clone()
+        })
+        .collect();
+    let declared = redirects.iter().filter(|r| r.declared().is_some());
+    assert_eq!((declared.count(), redirects.len()), (1, 4));
+    redirects
+}
+
+/// Writes `items`, `terms`, and `redirects` as `build` into a new index at `folder`, in the order
+/// given, with the addresses of the items and terms, then those of the listings.
 fn written(
     folder: PathBuf,
     build: &IndexBuild,
     items: &[IndexedItem],
     terms: &[IndexedTerm],
+    redirects: &[StoredRedirect],
 ) -> IndexSnapshot {
     use domain::address::Target;
     let index = RedbIndex::new(folder);
@@ -216,6 +239,9 @@ fn written(
     for (address, target) in named {
         rebuild.put_address(&address, &target).unwrap();
     }
+    for redirect in redirects {
+        rebuild.put_redirect(redirect).unwrap();
+    }
     rebuild.commit(build).unwrap();
     snapshot(&index.open().unwrap()).unwrap()
 }
@@ -223,10 +249,10 @@ fn written(
 #[test]
 fn every_starting_state_rebuilds_to_the_same_index() {
     let site = Site::new(ONE);
-    commit(&site, &content(20));
+    commit(&site, &content(20, ""));
     rebuild(&site);
     let older = snapshot_of(&site);
-    commit(&site, &content(40));
+    commit(&site, &content(40, MOVED));
     // Over the index of an older commit.
     rebuild(&site);
     let expected = snapshot_of(&site);
@@ -265,6 +291,8 @@ fn every_starting_state_rebuilds_to_the_same_index() {
     assert!(expected.authors.iter().any(|(_, by_kind)| {
         by_kind.len() >= 2 && by_kind.iter().all(|(_, _, items)| !items.is_empty())
     }));
+    assert_eq!(older.redirects, []);
+    let mut redirects = redirects(&expected);
     // From nothing: the folder deleted.
     fs::remove_dir_all(folder(&site)).unwrap();
     rebuild(&site);
@@ -301,8 +329,15 @@ fn every_starting_state_rebuilds_to_the_same_index() {
     reversed.reverse();
     let mut backwards = terms.clone();
     backwards.reverse();
+    redirects.reverse();
     assert_eq!(
-        written(site.work.join("reversed"), &build, &reversed, &backwards),
+        written(
+            site.work.join("reversed"),
+            &build,
+            &reversed,
+            &backwards,
+            &redirects
+        ),
         expected
     );
     let mut shuffled = items;
@@ -311,7 +346,13 @@ fn every_starting_state_rebuilds_to_the_same_index() {
         shuffled.swap(at, (at * 7 + 3) % count);
     }
     assert_eq!(
-        written(site.work.join("shuffled"), &build, &shuffled, &terms),
+        written(
+            site.work.join("shuffled"),
+            &build,
+            &shuffled,
+            &terms,
+            &redirects
+        ),
         expected
     );
 }

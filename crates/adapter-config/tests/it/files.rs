@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use adapter_config::{MAX_FILE_SIZE, TomlFiles};
+use adapter_config::{MAX_FILE_SIZE, MAX_SITE_FILE_SIZE, TomlFiles};
 use application::configuration::{ConfigurationFiles, Links, Position, ReadError, Value};
 
 fn write(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<std::path::PathBuf> {
@@ -47,6 +47,51 @@ fn files_up_to_one_mebibyte_are_read_and_larger_ones_refused() {
             limit: MAX_FILE_SIZE
         })
     );
+}
+
+#[test]
+fn the_site_configuration_may_have_four_mebibytes() {
+    assert_eq!(MAX_SITE_FILE_SIZE, 4 * MAX_FILE_SIZE);
+    let dir = tempfile::tempdir().unwrap();
+    let limit = MAX_SITE_FILE_SIZE;
+    let mut bytes = b"a = 1\n".to_vec();
+    bytes.resize(usize::try_from(limit).unwrap(), b'#');
+    let path = write(dir.path(), "site.toml", &bytes).unwrap();
+    assert!(TomlFiles.read(&path, Links::Refused).is_ok());
+    assert!(TomlFiles.read_text(&path, Links::Refused).is_ok());
+    assert!(TomlFiles.parse(Path::new("site.toml"), &bytes).is_ok());
+    bytes.push(b'#');
+    write(dir.path(), "site.toml", &bytes).unwrap();
+    let refused = Some(ReadError::TooLarge { limit });
+    assert_eq!(TomlFiles.read(&path, Links::Refused).err(), refused);
+    assert_eq!(TomlFiles.read_text(&path, Links::Refused).err(), refused);
+    assert_eq!(
+        TomlFiles.parse(Path::new("site.toml"), &bytes).err(),
+        refused
+    );
+}
+
+#[test]
+fn ten_thousand_redirects_are_read() {
+    use std::fmt::Write as _;
+    let mut entries = String::new();
+    for at in 0..10_000 {
+        let from = format!("/2019/07/an-old-address-{at}/");
+        writeln!(
+            entries,
+            "[[redirects]]\nfrom = {from:?}\nto = \"/new/{at}/\""
+        )
+        .unwrap();
+    }
+    let text = format!(
+        "schema = 1\n[site]\ntitle = \"a\"\nbase_address = \"https://example.com/\"\n\
+         [environments]\nproduction = \"main\"\n{entries}"
+    );
+    let file = TomlFiles
+        .parse(Path::new("site.toml"), text.as_bytes())
+        .unwrap();
+    let site = application::configuration::validate_site(&file).unwrap();
+    assert_eq!(site.redirects().declared().len(), 10_000);
 }
 
 #[test]

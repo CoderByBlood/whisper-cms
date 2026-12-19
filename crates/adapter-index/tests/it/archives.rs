@@ -75,6 +75,8 @@ fn built<S: IndexStore>(
         types: sample_types(),
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
+        redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        former_page_bases: Vec::new(),
     };
     let mut rebuild = store.rebuild()?;
     items.iter().try_for_each(|item| rebuild.put(item))?;

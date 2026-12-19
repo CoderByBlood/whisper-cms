@@ -23,6 +23,8 @@ fn index() -> FakeIndex {
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
+        redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        former_page_bases: Vec::new(),
     };
     FakeIndexStore::default()
         .with_index(build, &sample_indexed_items())
@@ -312,6 +314,21 @@ impl ContentIndex for PostsForPages {
         limit: u64,
     ) -> Result<Vec<domain::content::ContentId>, application::index::IndexError> {
         self.0.query(moment, kind, query, offset, limit)
+    }
+
+    fn redirect(
+        &self,
+        key: &domain::address::AddressKey,
+    ) -> Result<Option<domain::redirect::StoredRedirect>, application::index::IndexError> {
+        self.0.redirect(key)
+    }
+
+    fn redirects(
+        &self,
+        after: Option<&domain::address::AddressKey>,
+        limit: u64,
+    ) -> Result<Vec<domain::redirect::StoredRedirect>, application::index::IndexError> {
+        self.0.redirects(after, limit)
     }
 
     fn by_address(

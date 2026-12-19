@@ -123,6 +123,20 @@
 - Taxonomies add less to a rebuild of the index, whose archives take fewer, longer rows.
 - `whisper address resolve <ADDRESS> [--at MOMENT]` tells what an address names, in JSON as
   `docs/schemas/address-resolution.schema.json` describes.
+- Redirects: `site.toml` declares them as `[[redirects]]` tables, each `from` a path `to` a path or
+  an `https://` address, permanent or not, and of one address or of everything below it.
+  `whisper validate` finds loops, duplicates, bad addresses, and redirects that content hides, with
+  the new problem codes `redirect-loop`, `duplicate-redirect`, `bad-redirect`, and
+  `redirect-hides-content`.
+- An address that changed redirects to the present one by itself: after a new slug, date, category,
+  parent, or file name with the same body, or a change of the permalink settings, for items, term
+  archives, and listings with their numbered pages. The old addresses are found in the repository's
+  history at each rebuild; `permalinks.automatic_redirects = false` turns this off.
+- `whisper redirect list [--at MOMENT]` lists every redirect and where it leads, in JSON as
+  `docs/schemas/redirect-list.schema.json` describes. `whisper address resolve` tells why an address
+  redirects and whether for good, and `whisper rebuild-index` reports the redirects stored.
+- The content index has schema 7: rebuild it with `whisper rebuild-index`.
+- A large `site.toml` is read much more quickly, and may be 4 MiB long instead of 1 MiB.
 
 ## v0.0.1
 

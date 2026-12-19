@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use application::repository::{ChangedPath, CommitRecord, GitError};
 use domain::configuration::BranchName;
-use domain::repository::{CommitId, RepositoryPath, VerifiedRecord};
+use domain::repository::{CommitId, LineCommit, RepositoryPath, VerifiedRecord};
 use gix::bstr::{BString, ByteSlice};
 use gix::objs::tree::EntryKind;
 
@@ -36,6 +36,20 @@ pub fn first_parents(
         next = commit.parent_ids().next().map(gix::Id::detach);
         line.extend(next.as_ref().map(|id| commit_id(id)));
     }
+    Ok(line)
+}
+
+/// The commits of `tip`'s own line with their committer times, oldest first.
+pub fn line(repository: &gix::Repository, tip: &CommitId) -> Result<Vec<LineCommit>, GitError> {
+    let mut line = Vec::new();
+    let mut next = Some(object_id(tip));
+    while let Some(id) = next {
+        let commit = repository.find_commit(id).map_err(damaged)?;
+        let time = commit.time().map_err(damaged)?;
+        line.push(LineCommit::new(commit_id(&id), time.seconds));
+        next = commit.parent_ids().next().map(gix::Id::detach);
+    }
+    line.reverse();
     Ok(line)
 }
 

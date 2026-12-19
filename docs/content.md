@@ -300,11 +300,40 @@ category, and its parents' slugs, as `site.toml` sets them (docs/configuration.m
 `/2026/12/17/hello-world/` by default for a post, and `/about/team/` for a page below `about`. A
 draft without a date has none until it is given one. Addresses are compared without capitals and
 however accents are stored, so `/About/` names the page `about`, and is redirected to its
-canonical address `/about/`. Changing a slug, a date, a category, or a parent changes the address.
+canonical address `/about/`. Changing a slug, a date, a category, or a parent changes the address,
+and the old one [redirects to it](#when-an-address-changes).
 No two items, and no item and an archive or listing, may share an address, and no item may take
 the shape of an archive or of a numbered page: `whisper validate` reports each with its fix.
 `whisper content list` shows each item's address, and `whisper address resolve` tells what any
 address names at a moment (docs/usage.md).
+
+### When an address changes
+
+When a commit changes an address visitors could see, the old one redirects to the present one by
+itself, permanently and in one step, however often it changed. This covers:
+
+- an item whose slug, date, category, author, or parent changes, and every page below a page whose
+  slug changes;
+- an item whose file is renamed or moved while its body stays the same, byte for byte, and no other
+  file of those commits has that body. To rename a file and edit its body, use two commits: the
+  rename first;
+- every item, term archive, and listing that a change of `[permalinks]`, or of a type's or
+  taxonomy's settings, moves, with the numbered pages of archives and listings.
+
+The old addresses are found in the repository's history at each `whisper rebuild-index`, so nothing
+is written into content files, and a deleted index loses none. An address counts only if visitors
+could see it while its commit was the last one, by the time of the next commit: renaming a draft, or a
+scheduled item before its date, leaves no redirect.
+
+- Content wins: when another item takes an old address, visitors see that item.
+- A redirect in `site.toml` from an address wins over an automatic one.
+- When several items had one address, the last to leave it that visitors see is the one it leads to.
+- An old address of an item that is deleted, or hidden from visitors, is not found, as if it had
+  never been.
+- The home address and the archives of dates and authors never redirect by themselves.
+
+`whisper redirect list` shows every redirect and where it leads (docs/usage.md), and
+`permalinks.automatic_redirects = false` turns automatic ones off.
 
 ## Limits
 

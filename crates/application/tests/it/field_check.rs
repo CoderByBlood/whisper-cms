@@ -92,6 +92,8 @@ fn validate_with(
             taxonomies: &sample_taxonomies(),
             types,
             permalinks: &domain::address::Permalinks::default(),
+            redirects: testkit::content::default_redirects(),
+            base: testkit::content::sample_base(),
         },
     )
 }
@@ -498,6 +500,8 @@ fn check_site(recipes: Vec<(&str, Vec<(Key, Node)>)>) -> CheckedContent {
             taxonomies: &sample_taxonomies(),
             types: &sample_field_types(),
             permalinks: &domain::address::Permalinks::default(),
+            redirects: testkit::content::default_redirects(),
+            base: testkit::content::sample_base(),
         },
         None,
     )

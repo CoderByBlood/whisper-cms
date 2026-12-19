@@ -8,7 +8,7 @@ use application::configuration::{
     ConfigurationFiles, Links, Prepared, ReadError, SourceFile, WriteError, WriteErrorKind,
 };
 use application::policy::Identities;
-use domain::configuration::{InstanceSettings, SiteConfiguration};
+use domain::configuration::{InstanceSettings, SITE_CONFIGURATION_FILE, SiteConfiguration};
 use domain::policy::{Role, SignerRule};
 
 use crate::parse::{Lines, parse};
@@ -16,8 +16,21 @@ use crate::render::{
     render_identities, render_roles, render_settings, render_signers, render_site_configuration,
 };
 
-/// The largest configuration file read, in bytes: 1 MiB.
+/// The largest configuration file read, other than `site.toml`, in bytes: 1 MiB.
 pub const MAX_FILE_SIZE: u64 = 1024 * 1024;
+
+/// The largest `site.toml` read, in bytes: 4 MiB, enough for 10,000 redirects
+/// (specs/015-redirects research R1).
+pub const MAX_SITE_FILE_SIZE: u64 = 4 * 1024 * 1024;
+
+/// The most bytes the file at `path` may have.
+fn limit(path: &Path) -> u64 {
+    if path.file_name() == Some(SITE_CONFIGURATION_FILE.as_ref()) {
+        MAX_SITE_FILE_SIZE
+    } else {
+        MAX_FILE_SIZE
+    }
+}
 
 /// The UTF-8 byte-order mark, which configuration files must not start with.
 const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
@@ -36,11 +49,11 @@ impl ConfigurationFiles for TomlFiles {
     }
 
     fn read_text(&self, path: &Path, links: Links) -> Result<String, ReadError> {
-        read_bytes(path, links).and_then(|bytes| self.parse_text(&bytes))
+        read_bytes(path, links).and_then(|bytes| text(&bytes, limit(path)).map(str::to_owned))
     }
 
     fn parse(&self, path: &Path, bytes: &[u8]) -> Result<SourceFile, ReadError> {
-        text(bytes).and_then(|text| {
+        text(bytes, limit(path)).and_then(|text| {
             parse(text)
                 .map_err(ReadError::Syntax)
                 .map(|root| SourceFile {
@@ -51,7 +64,7 @@ impl ConfigurationFiles for TomlFiles {
     }
 
     fn parse_text(&self, bytes: &[u8]) -> Result<String, ReadError> {
-        text(bytes).map(str::to_owned)
+        text(bytes, MAX_FILE_SIZE).map(str::to_owned)
     }
 
     fn list(&self, directory: &Path) -> Result<Vec<PathBuf>, ReadError> {
@@ -139,24 +152,21 @@ fn read_bytes(path: &Path, links: Links) -> Result<Vec<u8>, ReadError> {
         return Err(ReadError::IsLink);
     }
     fs::File::open(path)
-        .and_then(read_limited)
+        .and_then(|file| read_limited(file, limit(path)))
         .map_err(|e| read_error(&e))
 }
 
-/// Reads at most one byte more than [`MAX_FILE_SIZE`], enough to tell that a file is too large.
-fn read_limited(file: fs::File) -> io::Result<Vec<u8>> {
+/// Reads at most one byte more than `limit`, enough to tell that a file is too large.
+fn read_limited(file: fs::File, limit: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    file.take(MAX_FILE_SIZE + 1)
-        .read_to_end(&mut bytes)
-        .map(|_| bytes)
+    file.take(limit + 1).read_to_end(&mut bytes).map(|_| bytes)
 }
 
-/// Checks the size, byte-order mark, and encoding of `bytes`, and gives them as text.
-fn text(bytes: &[u8]) -> Result<&str, ReadError> {
-    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_FILE_SIZE {
-        return Err(ReadError::TooLarge {
-            limit: MAX_FILE_SIZE,
-        });
+/// Checks the size, at most `limit`, byte-order mark, and encoding of `bytes`, and gives them as
+/// text.
+fn text(bytes: &[u8], limit: u64) -> Result<&str, ReadError> {
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limit {
+        return Err(ReadError::TooLarge { limit });
     }
     if bytes.starts_with(BYTE_ORDER_MARK) {
         return Err(ReadError::ByteOrderMark);

@@ -11,7 +11,7 @@ mod render;
 mod yaml;
 
 pub use content::ContentDirectory;
-pub use files::{MAX_FILE_SIZE, TomlFiles};
+pub use files::{MAX_FILE_SIZE, MAX_SITE_FILE_SIZE, TomlFiles};
 pub use front_matter::DocumentFrontMatter;
 pub use location::{Platform, default_settings_path};
 pub use parse::parse;

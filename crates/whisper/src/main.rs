@@ -8,6 +8,7 @@ mod content_list;
 mod init;
 mod instance;
 mod rebuild_index;
+mod redirect_list;
 mod report;
 mod repository;
 mod secret;
@@ -29,7 +30,8 @@ use application::telemetry::{Label, Metrics};
 use clap::Parser;
 
 use crate::cli::{
-    AddressCommand, Cli, Command, ContentCommand, PolicyCommand, TaxonomyCommand, TypeCommand,
+    AddressCommand, Cli, Command, ContentCommand, PolicyCommand, RedirectCommand, TaxonomyCommand,
+    TypeCommand,
 };
 use crate::report::ExitStatus;
 
@@ -123,6 +125,7 @@ fn execute(command: &Command, metrics: &OtelMetrics) -> ExitStatus {
         Command::Taxonomy(TaxonomyCommand::List(args)) => taxonomy_list::run(args, metrics),
         Command::Type(TypeCommand::List(args)) => type_list::run(args, metrics),
         Command::Address(AddressCommand::Resolve(args)) => address_resolve::run(args, metrics),
+        Command::Redirect(RedirectCommand::List(args)) => redirect_list::run(args, metrics),
         Command::SelfTest(args) => match self_test::run(args) {
             Ok(()) => {
                 let _ = writeln!(io::stdout(), "self-test passed");

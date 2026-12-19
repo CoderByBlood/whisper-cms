@@ -1,22 +1,25 @@
 //! The derived content index (specs/010-content-index): its ports, the encoding of an item that
 //! every engine stores, the snapshot that defines when two indexes are equivalent, and the rebuild
-//! from the checked-out commit.
+//! from the checked-out commit, with the redirects from the addresses its history had.
 //!
 //! The index holds nothing that cannot be rebuilt from Git (Principle IV); its engine stays in
 //! its adapter, behind [`IndexStore`].
 
 mod codec;
 mod commit_content;
+mod history;
 mod ports;
 mod query;
 mod rebuild;
+mod redirects;
 mod snapshot;
 
 pub use codec::{
-    decode_build, decode_fields, decode_item, decode_target, decode_term, encode_build,
-    encode_fields, encode_item, encode_target, encode_term,
+    decode_build, decode_fields, decode_item, decode_redirect, decode_target, decode_term,
+    encode_build, encode_fields, encode_item, encode_redirect, encode_target, encode_term,
 };
 pub use commit_content::CommitContent;
+pub use history::{FormerAddresses, former_addresses};
 pub use ports::{
     ContentIndex, INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore,
     IndexedItem, IndexedTerm,

@@ -24,6 +24,7 @@ mod policy;
 mod pull;
 mod pull_signers;
 mod rebuild_index;
+mod redirect_list;
 mod secret;
 mod signers_timing;
 mod taxonomy_list;

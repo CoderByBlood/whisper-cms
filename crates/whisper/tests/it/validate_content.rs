@@ -712,3 +712,61 @@ fn address_problems_are_reported_where_they_are_in_both_formats() {
         ]
     );
 }
+
+#[test]
+fn mistakes_in_redirects_are_reported_at_their_entry_in_both_formats() {
+    let (sandbox, repository) = initialized().unwrap();
+    write(&repository, "pages/about.md", ABOUT);
+    let file = repository.join("site.toml");
+    let valid = fs::read_to_string(&file).unwrap();
+    let redirect =
+        |from: &str, to: &str| format!("\n[[redirects]]\nfrom = \"{from}\"\nto = \"{to}\"\n");
+    for (redirects, code, setting) in [
+        (
+            redirect("/a/", "/b/") + &redirect("/b/", "/a/"),
+            "redirect-loop",
+            "redirects[0]",
+        ),
+        (
+            redirect("/a/", "/b/") + &redirect("/A", "/c/"),
+            "duplicate-redirect",
+            "redirects[1].from",
+        ),
+        (redirect("/", "/b/"), "bad-redirect", "redirects[0].from"),
+        (
+            redirect("/a/", "http://example.net/"),
+            "insecure-address",
+            "redirects[0].to",
+        ),
+        (
+            redirect("/a/", "https://me:word@example.net/"),
+            "credential-in-address",
+            "redirects[0].to",
+        ),
+        (
+            redirect("/a/", "/b/") + &redirect("/About/", "/b/"),
+            "redirect-hides-content",
+            "redirects[1].from",
+        ),
+    ] {
+        fs::write(&file, format!("{valid}{redirects}")).unwrap();
+        let (status, _, stderr) = run(&sandbox, &["validate"]);
+        assert_eq!(status, Some(78), "{code}: {stderr}");
+        assert!(stderr.contains(&format!("error[{code}]: ")), "{stderr}");
+        assert!(stderr.contains("site.toml"), "{stderr}");
+        assert!(!stderr.contains("me:word"), "{stderr}");
+        let (status, stdout, _) = run(&sandbox, &["validate", "--format", "json"]);
+        assert_eq!(status, Some(78));
+        let report: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        let problems: Vec<&serde_json::Value> = report["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|file| file["problems"].as_array().unwrap())
+            .collect();
+        assert_eq!(problems.len(), 1, "{stdout}");
+        assert_eq!(problems[0]["code"], code);
+        assert_eq!(problems[0]["setting"], setting);
+        assert!(problems[0]["help"].is_string(), "{stdout}");
+    }
+}

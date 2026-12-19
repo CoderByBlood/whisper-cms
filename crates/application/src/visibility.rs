@@ -11,11 +11,13 @@ use jiff::Timestamp;
 use crate::index::{ContentIndex, FieldQuery, IndexError, IndexedItem, IndexedTerm, QueryError};
 
 mod list;
+mod redirects;
 mod resolve;
 mod terms;
 mod types;
 
 pub use list::{ContentListing, ListError, ListedItem, ListedKind, list_content};
+pub use redirects::{ListedRedirect, RedirectReport, list_redirects};
 pub use resolve::{AddressReport, resolve_address};
 pub use terms::{Counted, ListedTaxonomy, ListedTerm, TermListing, list_terms};
 pub use types::{ListedType, TypeListing, list_types};

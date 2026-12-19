@@ -32,6 +32,8 @@ fn build() -> IndexBuild {
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
+        redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        former_page_bases: Vec::new(),
     }
 }
 
@@ -52,6 +54,8 @@ fn list(store: &FakeIndexStore, moment: Timestamp) -> Result<TermListing, ListEr
             taxonomies: &sample_taxonomies(),
             types: &ContentTypes::default(),
             permalinks: &domain::address::Permalinks::default(),
+            redirects: testkit::content::default_redirects(),
+            base: testkit::content::sample_base(),
         },
         moment,
     )
@@ -153,6 +157,8 @@ fn an_index_of_other_taxonomies_is_refused() {
                 taxonomies: &taxonomies,
                 types: &ContentTypes::default(),
                 permalinks: &domain::address::Permalinks::default(),
+                redirects: testkit::content::default_redirects(),
+                base: testkit::content::sample_base(),
             },
             today(),
         )
@@ -178,6 +184,8 @@ fn an_index_of_other_taxonomies_is_refused() {
             taxonomies: &sample_taxonomies(),
             types: &testkit::content::sample_types(),
             permalinks: &domain::address::Permalinks::default(),
+            redirects: testkit::content::default_redirects(),
+            base: testkit::content::sample_base(),
         },
         today(),
     );
@@ -194,6 +202,8 @@ fn an_index_of_another_commit_or_time_zone_or_none_is_refused() {
             taxonomies: &sample_taxonomies(),
             types: &ContentTypes::default(),
             permalinks: &domain::address::Permalinks::default(),
+            redirects: testkit::content::default_redirects(),
+            base: testkit::content::sample_base(),
         },
         today(),
     );
@@ -206,6 +216,8 @@ fn an_index_of_another_commit_or_time_zone_or_none_is_refused() {
             taxonomies: &sample_taxonomies(),
             types: &ContentTypes::default(),
             permalinks: &domain::address::Permalinks::default(),
+            redirects: testkit::content::default_redirects(),
+            base: testkit::content::sample_base(),
         },
         today(),
     );
@@ -239,6 +251,8 @@ fn each_term_counts_the_items_of_each_custom_kind_holding_it() {
             taxonomies: &sample_taxonomies(),
             types: &types,
             permalinks: &domain::address::Permalinks::default(),
+            redirects: testkit::content::default_redirects(),
+            base: testkit::content::sample_base(),
         },
         today(),
     )

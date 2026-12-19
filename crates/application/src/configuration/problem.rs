@@ -19,7 +19,7 @@ pub enum ProblemCode {
     NotUtf8,
     /// The file starts with a byte-order mark.
     ByteOrderMark,
-    /// The file is larger than 1 MiB.
+    /// The file is larger than allowed: 4 MiB for `site.toml`, 1 MiB for others.
     TooLarge,
     /// The file is a link where links are refused.
     IsLink,
@@ -41,9 +41,9 @@ pub enum ProblemCode {
     InvalidValue,
     /// Two environments name the same branch.
     DuplicateBranch,
-    /// A repository address contains credentials.
+    /// An address contains credentials.
     CredentialInAddress,
-    /// A repository address uses an unencrypted protocol.
+    /// An address uses an unencrypted protocol.
     InsecureAddress,
     /// A policy names an action that is not in the catalogue.
     UnknownAction,
@@ -111,6 +111,15 @@ pub enum ProblemCode {
     ReservedAddress,
     /// A post that needs a category for its address and has none.
     NoAddress,
+    /// Declared redirects that lead to one another, or too many in a row
+    /// (specs/015-redirects).
+    RedirectLoop,
+    /// Two declared redirects from one address.
+    DuplicateRedirect,
+    /// A declared redirect from or to an address it may not have.
+    BadRedirect,
+    /// A declared redirect from the address of an item, a term's archive, or a listing.
+    RedirectHidesContent,
 }
 
 impl ProblemCode {
@@ -166,6 +175,10 @@ impl ProblemCode {
             Self::AddressCollision => "address-collision",
             Self::ReservedAddress => "reserved-address",
             Self::NoAddress => "no-address",
+            Self::RedirectLoop => "redirect-loop",
+            Self::DuplicateRedirect => "duplicate-redirect",
+            Self::BadRedirect => "bad-redirect",
+            Self::RedirectHidesContent => "redirect-hides-content",
         }
     }
 }

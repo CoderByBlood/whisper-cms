@@ -209,6 +209,8 @@ fn build() -> IndexBuild {
         types: domain::content::ContentTypes::default(),
         custom: std::collections::BTreeMap::new(),
         permalinks: domain::address::Permalinks::default(),
+        redirects: testkit::content::default_redirects().digest(testkit::content::sample_base()),
+        former_page_bases: Vec::new(),
     }
 }
 
@@ -746,8 +748,8 @@ fn a_build_record_with_taxonomies_round_trips() {
     }
 }
 
-/// The bytes of `permalinks` at the end of a build record: five texts, an optional text, and a
-/// byte.
+/// The bytes from `permalinks` to the end of a build record without former page bases: five
+/// texts, an optional text, a byte, the digest of the redirects, and an empty list.
 fn permalinks_length(permalinks: &domain::address::Permalinks) -> usize {
     let texts = [
         permalinks.posts.to_string(),
@@ -760,7 +762,7 @@ fn permalinks_length(permalinks: &domain::address::Permalinks) -> usize {
         .date_base
         .as_ref()
         .map_or(0, |base| 4 + base.to_string().len());
-    texts.iter().map(|text| 4 + text.len()).sum::<usize>() + 1 + date + 1
+    texts.iter().map(|text| 4 + text.len()).sum::<usize>() + 1 + date + 1 + 32 + 4
 }
 
 #[test]
@@ -1381,9 +1383,11 @@ fn a_build_record_keeps_its_permalinks_and_bases() {
     ] {
         assert!(damaged(&with_text(&record, old, new)), "{old} → {new}");
     }
-    // The number of items a page lists, the last byte, out of range.
+    // The number of items a page lists, before the redirects' digest and the empty list of
+    // former page bases, out of range.
     let mut none = record.clone();
-    *none.last_mut().unwrap() = 0;
+    let at = none.len() - 4 - 32 - 1;
+    *none.get_mut(at).unwrap() = 0;
     assert!(damaged(&none));
 }
 
@@ -1452,4 +1456,116 @@ fn every_stored_target_round_trips_and_others_are_damaged() {
     let record = encode_target(&Target::Term(term_id("tags", "rust")));
     assert!(damaged(&with_text(&record, "tags", "Tags")));
     assert!(damaged(&with_text(&record, "rust", "")));
+}
+
+#[test]
+fn a_build_record_keeps_its_redirects_and_former_page_bases() {
+    let segment = |text: &str| domain::address::Segment::new(text).unwrap();
+    let declared = domain::redirect::Redirects::new(false, Vec::new()).unwrap();
+    let build = IndexBuild {
+        redirects: declared.digest(testkit::content::sample_base()),
+        former_page_bases: vec![segment("seite"), segment("blatt")],
+        ..addressed_build()
+    };
+    let record = encode_build(&build);
+    assert_eq!(decode_build(&record), Ok(build));
+    for (old, new) in [("seite", "blatt"), ("blatt", "p"), ("seite", "Seite")] {
+        assert!(
+            matches!(
+                decode_build(&with_text(&record, old, new)),
+                Err(IndexError::Damaged { .. })
+            ),
+            "{old} → {new}"
+        );
+    }
+}
+
+/// The bytes of `bytes` in the first place where they read `old`, replaced by `new`.
+#[expect(clippy::unwrap_used, reason = "test helper: a failure fails the test")]
+fn with_bytes(record: &[u8], old: &[u8], new: &[u8]) -> Vec<u8> {
+    let at = record
+        .windows(old.len())
+        .position(|window| window == old)
+        .unwrap();
+    let (before, after) = record.split_at(at);
+    [before, new, after.get(old.len()..).unwrap()].concat()
+}
+
+#[test]
+fn every_redirect_round_trips_and_is_damaged_when_cut() {
+    use application::index::{decode_redirect, encode_redirect};
+    let types = types();
+    let damaged = |record: &[u8]| {
+        matches!(
+            decode_redirect(record, &types),
+            Err(IndexError::Damaged { .. })
+        )
+    };
+    for redirect in testkit::content::sample_redirects() {
+        let record = encode_redirect(&redirect);
+        assert_eq!(decode_redirect(&record, &types), Ok(redirect.clone()));
+        for end in 0..record.len() {
+            assert!(
+                damaged(record.get(..end).unwrap()),
+                "{redirect:?} cut at {end}"
+            );
+        }
+        let mut longer = record.clone();
+        longer.push(0);
+        assert!(damaged(&longer));
+        let mut version = record;
+        *version.first_mut().unwrap() = 4;
+        assert!(damaged(&version));
+    }
+}
+
+#[test]
+fn a_redirect_the_domain_refuses_is_damaged() {
+    use application::index::{decode_redirect, encode_redirect};
+    let types = types();
+    let damaged = |record: &[u8]| {
+        matches!(
+            decode_redirect(record, &types),
+            Err(IndexError::Damaged { .. })
+        )
+    };
+    let samples = testkit::content::sample_redirects();
+    let record = |at: usize| encode_redirect(samples.get(at).unwrap());
+    let (shop, former, both) = (record(0), record(2), record(6));
+    // Without an address; with a declared redirect without a source, and without a destination.
+    assert!(damaged(&[5, 0, 0, 0, 0, 0, 0]));
+    assert!(damaged(&with_bytes(
+        &shop,
+        b"shop\x01\x01",
+        b"shop\x01\x00"
+    )));
+    let media = record(4);
+    assert!(damaged(&with_bytes(
+        &media,
+        b"files\x00\x01",
+        b"files\x00\x00"
+    )));
+    // A destination that is neither on the site nor elsewhere, and one that is not `https://`.
+    let at = shop.windows(5).position(|bytes| bytes == b"https").unwrap() - 5;
+    let mut nowhere = shop.clone();
+    *nowhere.get_mut(at).unwrap() = 2;
+    assert!(damaged(&nowhere));
+    assert!(damaged(&with_bytes(&shop, b"https", b"ftp:/")));
+    // A source other than its address, a kind the site does not have, an invalid commit, and one
+    // former holder twice.
+    assert!(damaged(&with_bytes(&both, b"Label", b"Other")));
+    assert!(damaged(&with_text(&former, "posts", "nothing")));
+    assert!(damaged(&with_text(&former, &"01".repeat(20), "01")));
+    let twice = with_text(&former, "posts", "pages");
+    assert!(damaged(&with_text(&twice, "about/team", "new")));
+}
+
+proptest! {
+    #[test]
+    fn any_bytes_decode_to_a_redirect_or_damage(bytes in proptest::collection::vec(any::<u8>(), 0..120)) {
+        let decoded = application::index::decode_redirect(&bytes, &types());
+        if let Ok(redirect) = decoded {
+            prop_assert_eq!(application::index::encode_redirect(&redirect), bytes);
+        }
+    }
 }

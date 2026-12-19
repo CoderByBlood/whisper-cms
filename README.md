@@ -22,8 +22,8 @@ every feature starts as a specification, becomes a plan, then tasks, then code.
 | `docs/policy.md` | Identities, roles, the action catalogue, Cedar policies, and the policy files' problem codes. |
 | `docs/content.md` | Posts, pages, and custom content types: folders, both front matter formats, fields and custom fields, dates, the page hierarchy, taxonomies and their terms, limits, and problem codes. |
 | `docs/secrets.md` | The secrets store, where its protection key comes from, the `whisper secret` commands, backup, and exit statuses. |
-| `docs/usage.md` | Using the `whisper` commands, including `whisper pull` and `whisper integrity` for the site repository and `whisper rebuild-index`, `whisper content list`, `whisper taxonomy list`, `whisper type list`, and `whisper address resolve` for the content index. |
-| `docs/schemas/` | JSON Schemas of command output, such as `whisper type list --format json` and `whisper address resolve --format json`. |
+| `docs/usage.md` | Using the `whisper` commands, including `whisper pull` and `whisper integrity` for the site repository and `whisper rebuild-index`, `whisper content list`, `whisper taxonomy list`, `whisper type list`, `whisper address resolve`, and `whisper redirect list` for the content index. |
+| `docs/schemas/` | JSON Schemas of command output, such as `whisper type list --format json`, `whisper address resolve --format json`, and `whisper redirect list --format json`. |
 | `docs/observability.md` | Errors, logs, metrics, and exit statuses. |
 | `docs/arc42/` | Architecture documentation (arc42) — the rationale behind the constitution. |
 | `docs/workspace.dsl` | Structurizr C4 model (context, container, component, and deployment views). |

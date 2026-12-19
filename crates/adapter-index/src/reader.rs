@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use application::index::{
     ContentIndex, Direction, FieldQuery, IndexBuild, IndexError, IndexedItem, IndexedTerm, Test,
-    decode_build, decode_fields, decode_item, decode_target, decode_term, order,
+    decode_build, decode_fields, decode_item, decode_redirect, decode_target, decode_term, order,
 };
 use domain::address::{AddressKey, Target};
 use domain::content::{
@@ -13,15 +13,16 @@ use domain::content::{
     TaxonomySlug, TermId,
 };
 use domain::policy::IdentityName;
+use domain::redirect::StoredRedirect;
 use jiff::Timestamp;
 use redb::{Database, ReadOnlyTable, ReadTransaction, ReadableTable, TableDefinition, TableError};
 
 use crate::tables::{
     ADDRESSES, ARCHIVE, AUTHOR_ITEMS, BUILD, BUILD_KEY, BY_DATE, FIELD_VALUES, ITEMS, KIND_ORDER,
-    SCHEDULE, SLUGS, STICKY, TERM_NUMBERS, TERMS, all_range, archive_range, archived, author_range,
-    between_range, children_end, children_start, damaged, field_range, field_row_parts, item_key,
-    kind_range, order_path_start, order_start, schedule_after, scheduled_instant, slug_key,
-    taxonomy_range, term_key, value_range,
+    REDIRECTS, SCHEDULE, SLUGS, STICKY, TERM_NUMBERS, TERMS, all_range, archive_range, archived,
+    author_range, between_range, children_end, children_start, damaged, field_range,
+    field_row_parts, item_key, kind_range, order_path_start, order_start, schedule_after,
+    scheduled_instant, slug_key, taxonomy_range, term_key, value_range,
 };
 
 /// A table of items in their kind's order, with the instant each becomes visible.
@@ -590,6 +591,44 @@ impl ContentIndex for RedbReader {
                     record
                         .map(|record| decode_target(record.value(), &self.build.types))
                         .transpose()
+                })
+        })
+    }
+
+    fn redirect(&self, key: &AddressKey) -> Result<Option<StoredRedirect>, IndexError> {
+        self.table(REDIRECTS).and_then(|redirects| {
+            redirects
+                .get(key.as_str())
+                .map_err(damaged)
+                .and_then(|record| {
+                    record
+                        .map(|record| decode_redirect(record.value(), &self.build.types))
+                        .transpose()
+                })
+        })
+    }
+
+    fn redirects(
+        &self,
+        after: Option<&AddressKey>,
+        limit: u64,
+    ) -> Result<Vec<StoredRedirect>, IndexError> {
+        let take = usize::try_from(limit).unwrap_or(usize::MAX);
+        // No key holds a NUL, so this is the first key after `after`.
+        let start = after.map_or_default(|after| format!("{}\0", after.as_str()));
+        self.table(REDIRECTS).and_then(|redirects| {
+            redirects
+                .range(&(start.as_str()..))
+                .map_err(damaged)
+                .and_then(|entries| {
+                    entries
+                        .take(take)
+                        .map(|entry| {
+                            entry.map_err(damaged).and_then(|(_, record)| {
+                                decode_redirect(record.value(), &self.build.types)
+                            })
+                        })
+                        .collect()
                 })
         })
     }

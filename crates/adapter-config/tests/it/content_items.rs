@@ -21,6 +21,8 @@ fn read(kind: ContentKind, text: &str) -> ContentFile {
             taxonomies: &testkit::content::sample_taxonomies(),
             types: &domain::content::ContentTypes::default(),
             permalinks: &domain::address::Permalinks::default(),
+            redirects: testkit::content::default_redirects(),
+            base: testkit::content::sample_base(),
         },
     )
     .unwrap()

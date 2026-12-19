@@ -1,7 +1,7 @@
 //! Reading an environment's files from a commit, never from the working copy (research R9).
 
 use application::repository::TreeReadError;
-use domain::repository::{CommitId, EntryKind, RepositoryPath, TreeEntry};
+use domain::repository::{BlobId, CommitId, EntryKind, RepositoryPath, TreeEntry};
 use gix::objs::tree::EntryKind as GixKind;
 
 use crate::branches::object_id;
@@ -86,6 +86,24 @@ pub fn read(
     if !matches!(kind, GixKind::Blob | GixKind::BlobExecutable) {
         return Err(TreeReadError::NotAFile(entry_kind(kind)));
     }
+    content(repository, id, limit)
+}
+
+/// The bytes of the file `blob`, refusing one over `limit` bytes as [`read`] does.
+pub fn read_blob(
+    repository: &gix::Repository,
+    blob: &BlobId,
+    limit: u64,
+) -> Result<Vec<u8>, TreeReadError> {
+    content(repository, gix::ObjectId::from(*blob.as_bytes()), limit)
+}
+
+/// The bytes of the blob `id`, refusing one over `limit` bytes from the object header.
+fn content(
+    repository: &gix::Repository,
+    id: gix::ObjectId,
+    limit: u64,
+) -> Result<Vec<u8>, TreeReadError> {
     let size = repository.find_header(id).map_err(git)?.size();
     if size > limit {
         return Err(TreeReadError::TooLarge { size });

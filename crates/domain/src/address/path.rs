@@ -123,6 +123,39 @@ impl AddressKey {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Whether the address with this key is below the one with the key `above`, and not it. Every
+    /// other address is below the home address.
+    ///
+    /// ```
+    /// # use domain::address::Address;
+    /// let key = |segments: &[&str]| Address::new(segments).map(|address| address.key());
+    /// assert!(key(&["Docs", "install"])?.is_below(&key(&["docs"])?));
+    /// assert!(!key(&["docs-old"])?.is_below(&key(&["docs"])?));
+    /// # Ok::<(), domain::configuration::InvalidValue>(())
+    /// ```
+    #[must_use]
+    pub fn is_below(&self, above: &Self) -> bool {
+        if above.0.is_empty() {
+            !self.0.is_empty()
+        } else {
+            self.0
+                .strip_prefix(&above.0)
+                .is_some_and(|rest| rest.starts_with('/'))
+        }
+    }
+
+    /// The keys of the address and of those above it, the nearest first and the home address left
+    /// out, starting with the first of at most `most` segments.
+    pub fn up(&self, most: usize) -> impl Iterator<Item = Self> {
+        let segments = self.0.split('/').count();
+        std::iter::successors(Some(self.0.as_str()), |key| {
+            key.rsplit_once('/').map(|(above, _)| above)
+        })
+        .skip(segments.saturating_sub(most))
+        .filter(|key| !key.is_empty())
+        .map(|key| Self(key.to_owned()))
+    }
 }
 
 /// A segment lowercased, then composed.

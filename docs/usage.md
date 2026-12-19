@@ -159,12 +159,15 @@ interrupted leaves the previous index as it was. It finds the instance as `whisp
 
 ```text
 $ whisper rebuild-index
-indexed 3 posts, 2 pages, 4 recipes, 5 terms, and 15 addresses from 5b6c7d8e9f0a (schema 6) in 0.2 s
+indexed 3 posts, 2 pages, 4 recipes, 5 terms, 15 addresses, 2 declared and 4 automatic redirects from 5b6c7d8e9f0a (schema 7) in 0.2 s
 ```
 
 Each content type `site.toml` declares that has items is counted after posts and pages, by slug.
 The addresses are those of every item that has one, every term's archive, and each kind's
-listing (docs/configuration.md, Permalinks).
+listing (docs/configuration.md, Permalinks). The redirects are those `site.toml` declares, and one
+from each address that changed in the history of the checked-out commit (docs/content.md, When an
+address changes). A clone without its whole history cannot give them: clone it again in full, or
+set `permalinks.automatic_redirects` to `false`.
 
 It refuses, and leaves the index untouched, when:
 
@@ -176,7 +179,7 @@ It refuses, and leaves the index untouched, when:
 - the configuration, the policy, or the content is invalid, which it reports as `whisper validate`
   does.
 
-`--format json` prints `{"outcome":"built","commit":…,"schema_version":6,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"seconds":…}`,
+`--format json` prints `{"outcome":"built","commit":…,"schema_version":7,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"declared_redirects":…,"automatic_redirects":…,"seconds":…}`,
 or `{"outcome":"refused"|"failed","reason":…,"message":…}`, with `changes` for uncommitted changes
 and the `whisper validate` fields `format`, `valid`, and `files` for invalid content.
 
@@ -347,9 +350,11 @@ one public address, computed from `site.toml` (docs/configuration.md, Permalinks
 ### `whisper address resolve <ADDRESS> [--at MOMENT] [--format human|json]`
 
 Tells what `ADDRESS` names for visitors at a moment, as the site will answer it: `found` when it
-is written as its target's canonical address; `redirect` when it names the target but is written
-otherwise, in other capitals, without its last `/`, or with other percent-encoding, so a visitor
-is sent to the canonical address; or `not found`. A hidden item, an archive or listing without a
+is written as its target's canonical address; `redirect` when a visitor is sent to another
+address; or `not found`. A redirect is `canonical` when the address names the target but is written
+otherwise, in other capitals, without its last `/`, or with other percent-encoding; `declared` when
+`site.toml` redirects it; or `automatic` when what it named has another address now. It is
+`permanent` unless a declared one on the way is not, and always leads straight to the last address. A hidden item, an archive or listing without a
 visible item, a page beyond the last, and a malformed address are not found alike, so an address
 tells nothing of what visitors cannot see. `ADDRESS` is a path or a full address under the site's
 base address; a query and fragment are ignored. `--at` and the instance are as for
@@ -357,7 +362,13 @@ base address; a query and fragment are ignored. `--at` and the instance are as f
 
 ```text
 $ whisper address resolve /2026/12/17/Hello-World
-redirect  post 2026/hello-world  https://example.com/2026/12/17/hello-world/
+redirect  canonical, permanent  post 2026/hello-world  https://example.com/2026/12/17/hello-world/
+
+$ whisper address resolve /2026/12/17/hello/
+redirect  automatic, permanent  post 2026/hello-world  https://example.com/2026/12/17/hello-world/
+
+$ whisper address resolve /sale/
+redirect  declared, temporary  https://shop.example.net/winter/
 
 $ whisper address resolve /category/guides/page/2/
 found  category guides, page 2  https://example.com/category/guides/page/2/
@@ -376,10 +387,11 @@ archive (`posts by ana`); a numbered page adds `, page 2`. It reads the index on
 `whisper content list` does, except that a malformed address is answered `not found` without the
 index being read.
 
-`--format json` prints `{"outcome","commit","moment","target","page","address"}`, as the JSON
-Schema [`docs/schemas/address-resolution.schema.json`](schemas/address-resolution.schema.json)
-describes, with `outcome` `found`, `redirect`, or `not_found`, and without `target`, `page`, and
-`address` when it is `not_found`. `target` is `{"type":"item","kind","path"}`,
+`--format json` prints `{"outcome","commit","moment","target","page","address"}`, and for a
+redirect `reason` and `permanent`, as the JSON Schema [`docs/schemas/address-resolution.schema.json`](schemas/address-resolution.schema.json)
+describes, with `outcome` `found`, `redirect`, or `not_found`, without `target`, `page`, and
+`address` when it is `not_found`, and without `target` and `page` when a declared redirect leads
+to an address that names nothing the site knows. `target` is `{"type":"item","kind","path"}`,
 `{"type":"term","taxonomy","path"}`, `{"type":"listing","kind"}`,
 `{"type":"date","kind","year"}` with `month` and `day` when the archive has them, or
 `{"type":"author","kind","name"}`. A refusal is that of `whisper content list`.
@@ -393,3 +405,30 @@ describes, with `outcome` `found`, `redirect`, or `not_found`, and without `targ
 | 66 | The site directory holds no repository. |
 | 75 | Another WhisperCMS process is using the index. |
 | 78 | Invalid settings or `site.toml`. |
+
+### `whisper redirect list [--at MOMENT] [--format human|json]`
+
+Lists every redirect of the site, in the order of their addresses: the ones `site.toml` declares
+(docs/configuration.md, Redirects) and the ones made because an address changed (docs/content.md,
+When an address changes). `--at` and the instance are as for `whisper content list`.
+
+```text
+$ whisper redirect list
+/2026/12/17/hello/  automatic  permanent  https://example.com/2026/12/17/hello-world/  since 3f2a9c41d07e
+/docs/v1/*          declared   permanent  https://example.com/docs/
+/old-shop/          declared   permanent  https://example.com/shop/  (leads nowhere)
+```
+
+Each line shows the old address, with `*` when everything below it is redirected too; whether the
+redirect is declared or automatic, permanent or temporary; where it leads at the moment, every
+other redirect followed; and, for an automatic one, the commit since which the address no longer
+names what it leads to. `(leads nowhere)` marks a declared redirect to an address of the site that
+names nothing visitors see, and an automatic one whose item or archive they do not see. A redirect
+to a file the site serves some other way is marked too, so a mark is not always a mistake. An
+address that is both declared and the old address of an archive is listed once for each: the
+archive's numbered pages still redirect by themselves.
+
+`--format json` prints `{"outcome":"listed","commit","moment","redirects"}`, each redirect with
+`from`, `reason`, `permanent`, `below`, `leads`, `to`, and `since`, as the JSON Schema
+[`docs/schemas/redirect-list.schema.json`](schemas/redirect-list.schema.json) describes. Refusals
+and exit statuses are those of `whisper content list`.
