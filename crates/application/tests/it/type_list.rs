@@ -48,6 +48,7 @@ fn list(store: &FakeIndexStore, types: &ContentTypes) -> Result<TypeListing, Lis
             permalinks: &domain::address::Permalinks::default(),
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
+            html: testkit::content::default_html(),
         },
     )
 }
@@ -117,6 +118,7 @@ fn an_index_of_another_commit_time_zone_or_configuration_is_refused() {
             permalinks: &domain::address::Permalinks::default(),
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
+            html: testkit::content::default_html(),
         },
     );
     assert!(matches!(other_commit, Err(ListError::OtherCommit { .. })));
@@ -131,6 +133,7 @@ fn an_index_of_another_commit_time_zone_or_configuration_is_refused() {
             permalinks: &domain::address::Permalinks::default(),
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
+            html: testkit::content::default_html(),
         },
     );
     assert!(matches!(other_zone, Err(ListError::OtherTimeZone { .. })));

@@ -209,7 +209,10 @@ fn a_name_that_is_not_unicode_is_refused_by_the_content_check() {
         FakeContentFiles::default().with_file(&Path::new("/site/content/posts").join(name), "x");
     let checked = check_content(
         &files,
-        &FakeFrontMatter::default(),
+        application::content::Formats {
+            front_matter: &FakeFrontMatter::default(),
+            markup: &testkit::fakes::FakeMarkup,
+        },
         &FakeMetrics::default(),
         Path::new("/site"),
         application::content::SiteRules {
@@ -219,6 +222,7 @@ fn a_name_that_is_not_unicode_is_refused_by_the_content_check() {
             permalinks: &domain::address::Permalinks::default(),
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
+            html: testkit::content::default_html(),
         },
         None,
     );

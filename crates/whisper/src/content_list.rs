@@ -10,7 +10,7 @@ use application::configuration::load;
 use application::content::SiteRules;
 use application::repository::{GitError, SiteRepositories, SiteRepository};
 use application::telemetry::Metrics;
-use application::visibility::{ContentListing, ListError, ListedItem, list_content};
+use application::visibility::{ContentListing, ListError, ListedItem, RenderError, list_content};
 use domain::configuration::{BaseAddress, InvalidValue, SiteConfiguration, TimeZoneName};
 use domain::content::{ContentDate, ContentKind, ContentTypes, WrittenDate};
 use jiff::Timestamp;
@@ -42,6 +42,8 @@ pub(crate) enum Refusal {
     Git(GitError),
     #[error(transparent)]
     List(#[from] ListError),
+    #[error(transparent)]
+    Render(#[from] RenderError),
     #[error("`--type {kind}` names no kind of this site; use {expected}")]
     UnknownKind { kind: String, expected: String },
 }
@@ -54,6 +56,7 @@ impl Refusal {
             Self::NothingCheckedOut => "nothing_checked_out",
             Self::Git(error) => error.kind(),
             Self::List(error) => error.kind(),
+            Self::Render(error) => error.kind(),
             Self::UnknownKind { .. } => "unknown_kind",
         }
     }

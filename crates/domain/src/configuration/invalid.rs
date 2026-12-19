@@ -344,6 +344,12 @@ pub enum InvalidValue {
     /// A redirect to an unencrypted address.
     #[error("must not use `http://`, which is unencrypted; use `https://`")]
     InsecureRedirect,
+    /// HTML that a site cannot permit (specs/016-content-rendering research R8).
+    #[error("{reason}")]
+    BadHtml {
+        /// What is wrong.
+        reason: String,
+    },
     /// No enabled admin may change policy.
     #[error(
         "leaves no enabled admin identity whose roles grant `policy.change`, so no one could \

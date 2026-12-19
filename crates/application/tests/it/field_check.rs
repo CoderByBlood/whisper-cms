@@ -94,6 +94,7 @@ fn validate_with(
             permalinks: &domain::address::Permalinks::default(),
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
+            html: testkit::content::default_html(),
         },
     )
 }
@@ -492,7 +493,10 @@ fn check_site(recipes: Vec<(&str, Vec<(Key, Node)>)>) -> CheckedContent {
     );
     check_content(
         &files,
-        &front_matter,
+        application::content::Formats {
+            front_matter: &front_matter,
+            markup: &testkit::fakes::FakeMarkup,
+        },
         &FakeMetrics::default(),
         repository(),
         SiteRules {
@@ -502,6 +506,7 @@ fn check_site(recipes: Vec<(&str, Vec<(Key, Node)>)>) -> CheckedContent {
             permalinks: &domain::address::Permalinks::default(),
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
+            html: testkit::content::default_html(),
         },
         None,
     )

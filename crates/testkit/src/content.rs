@@ -757,6 +757,14 @@ pub fn default_redirects() -> &'static domain::redirect::Redirects {
     &DEFAULT
 }
 
+/// The HTML of a site that permits none of its own, for rules that must outlive a call.
+#[must_use]
+pub fn default_html() -> &'static domain::html::PermittedHtml {
+    static DEFAULT: std::sync::LazyLock<domain::html::PermittedHtml> =
+        std::sync::LazyLock::new(domain::html::PermittedHtml::built_in);
+    &DEFAULT
+}
+
 /// The base address `https://example.com/`, for rules that must outlive a call.
 ///
 /// # Panics

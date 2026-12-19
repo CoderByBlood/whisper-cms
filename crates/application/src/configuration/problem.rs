@@ -120,6 +120,14 @@ pub enum ProblemCode {
     BadRedirect,
     /// A declared redirect from the address of an item, a term's archive, or a listing.
     RedirectHidesContent,
+    /// A link to a content file that does not exist (specs/016-content-rendering).
+    UnknownLink,
+    /// A link or image whose address leads nowhere, or where content may not lead.
+    BadLink,
+    /// HTML in content that the site does not permit.
+    HtmlNotPermitted,
+    /// Content that would take too long to render.
+    TooComplex,
 }
 
 impl ProblemCode {
@@ -179,6 +187,10 @@ impl ProblemCode {
             Self::DuplicateRedirect => "duplicate-redirect",
             Self::BadRedirect => "bad-redirect",
             Self::RedirectHidesContent => "redirect-hides-content",
+            Self::UnknownLink => "unknown-link",
+            Self::BadLink => "bad-link",
+            Self::HtmlNotPermitted => "html-not-permitted",
+            Self::TooComplex => "too-complex",
         }
     }
 }

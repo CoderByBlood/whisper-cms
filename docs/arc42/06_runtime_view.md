@@ -58,6 +58,7 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
    - Terms are resolved at rebuild: each reference in front matter becomes a term path, each post without a category gets the default one, and each assignment is stored with the term's ancestors, so an archive of a term holds the items below it with no walk at query time. Archives and filters are answered from a moment like every other visitor query, and `whisper taxonomy list --at MOMENT` shows each term's visible counts (AD-053).
    - Addresses are computed at the check and the rebuild from the permalinks: a collision or a reserved shape is a content problem, and the rebuild stores the address of every item, term archive, and listing by key with what it names, so a request needs no scan (AD-056, AD-057).
    - Automatic redirects are derived at the rebuild too: the first-parent line of the checked-out commit is read through the `SiteRepository` port (`line`, `changed_files`, `read_blob`), only the files whose items may have left an address are read, and each address visitors could have seen that no longer names its item, archive, or listing is stored with what had it and the commit since which it does not. The declared redirects are stored beside them (AD-058).
+   - Every body is inspected at the check and the rebuild through the `ContentMarkup` port: HTML the site does not permit, a body over a limit, and a link to a content file that does not exist are content problems, with their line and column (AD-060, AD-061).
 
 5. **Extension Registration**
    - Load all installed Plugins and Themes.
@@ -128,6 +129,7 @@ A running server pulls new commits and verifies their signers as in step 2 befor
    - Where content refers to visitor data by pseudonymous identifier (for example an approved comment), display data is joined from the operational store.
 
 5. **Rendering**
+   - The item's body becomes safe HTML at the current moment (AD-060, AD-061): the body is read from the index; its Markdown becomes HTML; limits are checked, each link to a content file is replaced by the item's address or, when visitors do not see the item, by its text alone, and headings get their anchors; the sanitizer comes last. The result is the same for the same commit, item, and moment. `whisper content render` runs this step today.
    - The Theme supplies the rendering context (content + metadata).
    - The host renders the associated precompiled template.
    - The host applies accepted transforms to the HTML stream.

@@ -55,6 +55,11 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Automatic Redirect** | A redirect from a former address to the present one of the item, term archive, or listing that had it (AD-058). |
 | **Former Address** | An address visitors could see in an earlier commit that no longer names the same item, archive, or listing. |
 | **Holder** | What had a former address, with the commit since which it has another (AD-058). |
+| **Content Link** | A link in a body written as the path of another item's file, resolved to the item's address when rendered (AD-061). |
+| **Permitted HTML** | The elements and attributes content may hold: the built-in list and what `[html]` in `site.toml` adds (AD-062). |
+| **Sanitizer** | The last step of rendering, which keeps only permitted HTML, on the tree a browser would build (AD-060). |
+| **Anchor** | The `id` of a heading, made from its text, to which a link with `#` leads. |
+| **Outline** | An item's headings in order, each with its level, text, and anchor. |
 | **Field Query** | Up to 8 conditions on a kind's queryable fields, each equal to a value, a list containing a value, or a range, with an optional sort by one of them (AD-055). |
 | **Content Identity** | An item's kind and its path in its kind's folder without `.md`, such as the post `2026/hello`. Paths are compared in Unicode composed form. |
 | **Front Matter** | The fields at the start of a content file, in TOML between `+++` lines or YAML between `---` lines. The rest of the file is the body. |

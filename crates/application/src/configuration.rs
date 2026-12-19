@@ -7,6 +7,7 @@
 
 mod document;
 mod fields;
+mod html;
 mod init;
 pub(crate) mod load;
 mod permalinks;

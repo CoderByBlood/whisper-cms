@@ -2,7 +2,7 @@
 //! (contracts/library-api.md; research R12).
 
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{Shutdown, TcpStream};
 use std::time::Duration;
 
 use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
@@ -278,6 +278,18 @@ fn several_requests_on_one_connection_are_all_received() -> Result<(), String> {
     Ok(())
 }
 
+/// Ends what is sent on `stream`, then waits until the collector has read it and closes the
+/// connection without an answer. Without the wait, the test could end before it is read.
+fn closed_unanswered(mut stream: TcpStream) -> Result<(), String> {
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .and_then(|()| stream.shutdown(Shutdown::Write))
+        .map_err(|e| e.to_string())?;
+    let read = read_some(&mut stream, &mut [0_u8; 16]).map_err(|e| e.to_string())?;
+    assert_eq!(read, 0);
+    Ok(())
+}
+
 #[test]
 fn a_request_without_a_complete_head_is_ignored() -> Result<(), String> {
     let collector = TestCollector::start().map_err(|e| e.to_string())?;
@@ -287,13 +299,13 @@ fn a_request_without_a_complete_head_is_ignored() -> Result<(), String> {
     stream
         .write_all(b"POST /v1/metrics HTTP/1.1\r\n")
         .map_err(|e| e.to_string())?;
-    drop(stream);
+    closed_unanswered(stream)?;
     let mut short =
         TcpStream::connect(endpoint.trim_start_matches("http://")).map_err(|e| e.to_string())?;
     short
         .write_all(b"POST /v1/metrics HTTP/1.1\r\nContent-Length: 10\r\n\r\nabc")
         .map_err(|e| e.to_string())?;
-    drop(short);
+    closed_unanswered(short)?;
     let status = post(&endpoint, "/v1/metrics", &metrics_request())?;
     assert_eq!(status, "HTTP/1.1 200 OK");
     assert_eq!(collector.received().metrics.len(), 4);

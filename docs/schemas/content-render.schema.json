@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "whisper content render --format json",
+  "description": "An item's safe HTML and outline, as `whisper content render --format json` writes them (specs/016-content-rendering contracts/whisper-cli.md). A refusal is written as every listing command writes one: `outcome` `refused`, with `reason` and `message`.",
+  "type": "object",
+  "required": ["outcome", "commit", "moment", "item", "html", "outline"],
+  "additionalProperties": false,
+  "properties": {
+    "outcome": { "const": "rendered" },
+    "commit": {
+      "description": "The commit the content index was built from, which is the one checked out.",
+      "type": "string"
+    },
+    "moment": {
+      "description": "The moment the links are for, in UTC: one to an item that visitors do not see then is shown without a link.",
+      "type": "string"
+    },
+    "item": {
+      "description": "The item: its kind's folder, `posts`, `pages`, or the slug of a declared type, then its path there without `.md`.",
+      "type": "string"
+    },
+    "html": {
+      "description": "Its body as HTML, holding only what the site permits; empty for an empty body.",
+      "type": "string"
+    },
+    "outline": {
+      "description": "Its headings, in order.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/heading" }
+    }
+  },
+  "$defs": {
+    "heading": {
+      "type": "object",
+      "required": ["level", "text", "anchor"],
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "description": "1 for `h1` to 6 for `h6`.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "text": {
+          "description": "The heading's text, without formatting.",
+          "type": "string"
+        },
+        "anchor": {
+          "description": "The heading's `id` in `html`, so `#` and it leads to the heading.",
+          "type": "string"
+        }
+      }
+    }
+  }
+}

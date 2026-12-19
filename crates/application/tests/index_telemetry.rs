@@ -118,7 +118,10 @@ fn rebuilt_with(
         rebuild_index(
             clone,
             &testkit::fakes::FakeConfigurationFiles::default(),
-            front_matter,
+            application::content::Formats {
+                front_matter,
+                markup: &testkit::fakes::FakeMarkup,
+            },
             store,
             metrics,
             application::content::SiteRules {
@@ -128,6 +131,7 @@ fn rebuilt_with(
                 permalinks: &domain::address::Permalinks::default(),
                 redirects: testkit::content::default_redirects(),
                 base: testkit::content::sample_base(),
+                html: testkit::content::default_html(),
             },
             None,
         )
@@ -322,6 +326,7 @@ fn a_term_listing_runs_in_its_span_with_counts_and_no_names() {
                 permalinks: &domain::address::Permalinks::default(),
                 redirects: testkit::content::default_redirects(),
                 base: testkit::content::sample_base(),
+                html: testkit::content::default_html(),
             },
             moment,
         )
@@ -354,6 +359,7 @@ fn a_term_listing_runs_in_its_span_with_counts_and_no_names() {
                 permalinks: &domain::address::Permalinks::default(),
                 redirects: testkit::content::default_redirects(),
                 base: testkit::content::sample_base(),
+                html: testkit::content::default_html(),
             },
             moment,
         )
@@ -380,6 +386,7 @@ fn rules(zone: &TimeZoneName) -> application::content::SiteRules<'_> {
         permalinks: testkit::content::default_permalinks(),
         redirects: testkit::content::default_redirects(),
         base: testkit::content::sample_base(),
+        html: testkit::content::default_html(),
     }
 }
 
@@ -414,6 +421,7 @@ fn a_type_listing_runs_in_its_span_with_its_outcome_and_no_names() {
                     permalinks: &domain::address::Permalinks::default(),
                     redirects: testkit::content::default_redirects(),
                     base: testkit::content::sample_base(),
+                    html: testkit::content::default_html(),
                 },
             )
         })

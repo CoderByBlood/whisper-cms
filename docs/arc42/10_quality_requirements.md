@@ -91,6 +91,7 @@ Quality
 | **S-10** | Someone pushes a commit directly to the Git remote with a key not authorized for the paths it changes. | Server refuses the commit and reports it; it keeps serving the last verified commit. |
 | **S-11** | A tampered or unsigned extension package is placed in the repository. | Signature verification fails on load; the package is not loaded; incident recorded; the site keeps serving. |
 | **S-12** | A visitor submits a comment with name, email, and IP address. | Personal data stored only in the operational store; any committed comment carries only the approved text and a pseudonymous submitter identifier; an erasure request deletes the data without rewriting Git history. |
+| **S-13** | Content holds script, a hostile address, HTML that closes the theme's elements, or a pattern made to exhaust the parser. | `whisper validate` refuses it with its line; rendered anyway, the HTML holds only what the site permits, or the body is refused as over a limit; the time stays in step with its size (AD-060; the attack catalogue and the complexity timing test). |
 
 ### 10.4.2 Performance Scenarios
 | ID | Scenario | Response / Mechanism |
@@ -104,6 +105,7 @@ Quality
 | **P-07** | A commit changes site configuration while the site serves traffic. | A new instance starts on the commit; traffic switches only once it is ready; p95 latency stays within target and the running instance's configuration never changes. |
 | **P-08** | A visitor requests any address of a site of 10,000 items with 500 terms: an item, an archive or listing page, a non-canonical form, or nothing. | One point read and at most one range scan answer it in under 10 ms; computing addresses adds at most 10 % to a rebuild (AD-056; the index timing test). |
 | **P-09** | A visitor follows an old link to an item that moved, on a site of 10,000 items with 1,000 commits and 10,000 declared and 10,000 automatic redirects. | The visitor is sent to the present address in one step, found in under 10 ms; a full rebuild, its history included, takes under 60 seconds (AD-058, AD-059; the index timing test). |
+| **P-10** | A 10 KB post with 20 links to other items is rendered on a site of 10,000 items. | Rendered in under 5 ms, and the full rebuild that checks every link stays under 60 seconds (AD-061; the index timing test). |
 
 ### 10.4.3 User Experience Scenarios
 | ID | Scenario | Response / Mechanism |

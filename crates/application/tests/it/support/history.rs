@@ -308,7 +308,10 @@ impl History {
         rebuild_index(
             &self.cloned(),
             &self.configurations,
-            &self.front_matter,
+            application::content::Formats {
+                front_matter: &self.front_matter,
+                markup: &testkit::fakes::FakeMarkup,
+            },
             store,
             &FakeMetrics::default(),
             SiteRules::of(&settings),

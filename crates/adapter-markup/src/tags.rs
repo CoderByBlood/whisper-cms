@@ -1,0 +1,253 @@
+//! HTML read as a list of tags and text, as the sanitizer's own tokenizer reads it, and written
+//! back (specs/016-content-rendering research R4).
+
+use std::cell::{Cell, RefCell};
+
+use html5ever::Attribute;
+use html5ever::buffer_queue::BufferQueue;
+use html5ever::tendril::StrTendril;
+use html5ever::tokenizer::states::RawKind;
+use html5ever::tokenizer::{TagKind, Token as Read, TokenSink, TokenSinkResult, Tokenizer};
+
+/// An attribute's name and value.
+pub(crate) type Pair = (String, String);
+
+/// A piece of HTML. Comments, declarations, and `<plaintext>` are left out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Token {
+    /// A start tag, with its name in lowercase and its attributes, each name once.
+    Open(String, Vec<Pair>),
+    /// An end tag.
+    Close(String),
+    /// Text, with its character references resolved.
+    Text(String),
+}
+
+/// How the content of `name` is read, for an element whose content is not read as HTML. Such
+/// content is always dropped: it is not text for a reader, and reading it differently from the
+/// browser is the classic way past a sanitizer.
+pub(crate) fn raw_kind(name: &str) -> Option<RawKind> {
+    match name {
+        "script" => Some(RawKind::ScriptData),
+        "textarea" | "title" => Some(RawKind::Rcdata),
+        "style" | "xmp" | "iframe" | "noembed" | "noframes" | "noscript" => Some(RawKind::Rawtext),
+        _ => None,
+    }
+}
+
+/// Collects tokens, leaving out the content of elements of a [`raw_kind`].
+#[derive(Default)]
+struct Collector {
+    tokens: RefCell<Vec<Token>>,
+    raw: Cell<bool>,
+}
+
+impl TokenSink for Collector {
+    type Handle = ();
+
+    fn process_token(&self, token: Read, _line: u64) -> TokenSinkResult<()> {
+        let mut tokens = self.tokens.borrow_mut();
+        match token {
+            // A browser reads all that follows this tag as text.
+            Read::TagToken(tag) if &*tag.name == "plaintext" => {}
+            Read::TagToken(tag) if tag.kind == TagKind::StartTag => {
+                let name = tag.name.to_string();
+                let kind = raw_kind(&name);
+                tokens.push(Token::Open(
+                    name.clone(),
+                    tag.attrs.iter().map(pair).collect(),
+                ));
+                if let Some(kind) = kind {
+                    tokens.push(Token::Close(name));
+                    self.raw.set(true);
+                    return TokenSinkResult::RawData(kind);
+                }
+            }
+            Read::TagToken(tag) => {
+                if !self.raw.replace(false) {
+                    tokens.push(Token::Close(tag.name.to_string()));
+                }
+            }
+            Read::CharacterTokens(text) if !self.raw.get() => {
+                tokens.push(Token::Text(text.to_string()));
+            }
+            _ => {}
+        }
+        TokenSinkResult::Continue
+    }
+}
+
+/// `attribute` as a name and a value.
+fn pair(attribute: &Attribute) -> Pair {
+    (
+        attribute.name.local.to_string(),
+        attribute.value.to_string(),
+    )
+}
+
+/// The tokens of `html`.
+pub(crate) fn read(html: &str) -> Vec<Token> {
+    let queue = BufferQueue::default();
+    queue.push_back(StrTendril::from(html));
+    let tokenizer = Tokenizer::new(
+        Collector::default(),
+        html5ever::tokenizer::TokenizerOpts::default(),
+    );
+    let _ = tokenizer.feed(&queue);
+    tokenizer.end();
+    tokenizer.sink.tokens.into_inner()
+}
+
+/// `tokens` as HTML.
+pub(crate) fn write(tokens: &[Token]) -> String {
+    let mut html = String::new();
+    for token in tokens {
+        match token {
+            Token::Open(name, attributes) => {
+                html.push('<');
+                html.push_str(name);
+                for (name, value) in attributes {
+                    html.push(' ');
+                    html.push_str(name);
+                    html.push_str("=\"");
+                    html.push_str(&value.replace('&', "&amp;").replace('"', "&quot;"));
+                    html.push('"');
+                }
+                html.push('>');
+            }
+            Token::Close(name) => {
+                html.push_str("</");
+                html.push_str(name);
+                html.push('>');
+            }
+            Token::Text(text) => {
+                html.push_str(&text.replace('&', "&amp;").replace('<', "&lt;"));
+            }
+        }
+    }
+    html
+}
+
+/// Where the start tags of some HTML are.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Scan {
+    /// The byte offset of each start tag's `<`, in order, but for `<plaintext>`: one for each
+    /// [`Token::Open`].
+    pub(crate) opens: Vec<usize>,
+    /// The most attributes on one tag.
+    pub(crate) most_attributes: usize,
+    /// Where the tag starts that ends before its `>`, if one does.
+    pub(crate) unfinished: Option<usize>,
+    /// Where the element starts whose content is dropped and that is never closed, if one is.
+    pub(crate) unclosed: Option<usize>,
+}
+
+/// Finds the start tags of `html` and counts their attributes, in time that grows in step with
+/// its size, which reading them does not do.
+pub(crate) fn scan(html: &str) -> Scan {
+    let mut found = Scan::default();
+    let mut at = 0;
+    while let Some(start) = after(html, at, "<") {
+        let rest = html.get(start..).unwrap_or_default();
+        let mut next = rest.chars().skip(1);
+        let kind = next.next();
+        let skipped = match kind {
+            Some('!') if rest.starts_with("<!--") => {
+                after(html, start + 2, "-->").map(|end| end + 3)
+            }
+            Some('!' | '?') => after(html, start, ">").map(|end| end + 1),
+            Some('/') if next.next().is_some_and(|c| c.is_ascii_alphabetic()) => {
+                tag(html, start + 2, &mut found)
+            }
+            Some(c) if c.is_ascii_alphabetic() => {
+                let end = tag(html, start + 1, &mut found);
+                if end.is_some() && name_of(rest.get(1..).unwrap_or_default()) != "plaintext" {
+                    found.opens.push(start);
+                }
+                end.and_then(|end| content_end(html, start, end, &mut found))
+            }
+            _ => Some(start + 1),
+        };
+        let Some(end) = skipped else {
+            let in_tag = kind.is_some_and(|c| c == '/' || c.is_ascii_alphabetic());
+            found.unfinished = (in_tag && found.unclosed.is_none()).then_some(start);
+            break;
+        };
+        at = end;
+    }
+    found
+}
+
+/// The name, in lowercase, of the tag whose text after `<` or `</` is `written`.
+pub(crate) fn name_of(written: &str) -> String {
+    let name = written.split(|c: char| c.is_ascii_whitespace() || matches!(c, '/' | '>'));
+    name.take(1).collect::<String>().to_ascii_lowercase()
+}
+
+/// Where `part` is in `html` at or after the byte `from`.
+fn after(html: &str, from: usize, part: &str) -> Option<usize> {
+    let rest = html.get(from..).unwrap_or_default();
+    rest.find(part).map(|found| from + found)
+}
+
+/// Reads the name and attributes of the tag whose name starts at `from`, and gives the offset
+/// after its `>`; `None` when it has none.
+fn tag(html: &str, from: usize, found: &mut Scan) -> Option<usize> {
+    let bytes = html.as_bytes();
+    let is = |at: usize, stops: &[u8]| bytes.get(at).is_some_and(|byte| stops.contains(byte));
+    let until = |mut at: usize, stops: &[u8]| {
+        while at < bytes.len() && !is(at, stops) {
+            at += 1;
+        }
+        at
+    };
+    let past = |mut at: usize, skips: &[u8]| {
+        while is(at, skips) {
+            at += 1;
+        }
+        at
+    };
+    let mut at = until(from, b" \t\n\r\x0c/>");
+    let mut attributes = 0;
+    loop {
+        at = past(at, b" \t\n\r\x0c/");
+        match bytes.get(at) {
+            None => return None,
+            Some(b'>') => break,
+            Some(_) => {}
+        }
+        attributes += 1;
+        // A `=` before any name is part of the name.
+        at = past(until(at + 1, b" \t\n\r\x0c/>="), b" \t\n\r\x0c");
+        if is(at, b"=") {
+            at = past(at + 1, b" \t\n\r\x0c");
+            at = match bytes.get(at) {
+                Some(quote @ (b'"' | b'\'')) => until(at + 1, &[*quote]) + 1,
+                _ => until(at, b" \t\n\r\x0c>"),
+            };
+        }
+    }
+    found.most_attributes = found.most_attributes.max(attributes);
+    Some(at + 1)
+}
+
+/// Where reading goes on after the start tag at `start`, which ends at `end`: there, or at the end
+/// tag of an element whose content is not read as HTML.
+fn content_end(html: &str, start: usize, end: usize, found: &mut Scan) -> Option<usize> {
+    let name = name_of(html.get(start + 1..end).unwrap_or_default());
+    if raw_kind(&name).is_none() {
+        return Some(end);
+    }
+    let mut at = end;
+    while let Some(close) = after(html, at, "</") {
+        let named = html
+            .get(close + 2..close + 2 + name.len())
+            .is_some_and(|written| written.eq_ignore_ascii_case(&name));
+        if named {
+            return Some(close);
+        }
+        at = close + 2;
+    }
+    found.unclosed = Some(start);
+    None
+}

@@ -56,6 +56,7 @@ fn rules(zone: &TimeZoneName) -> SiteRules<'_> {
         permalinks: testkit::content::default_permalinks(),
         redirects: testkit::content::default_redirects(),
         base: testkit::content::sample_base(),
+        html: testkit::content::default_html(),
     }
 }
 
@@ -295,6 +296,7 @@ fn custom_kinds_follow_pages_by_slug_each_in_its_shape_s_order() {
         permalinks: &domain::address::Permalinks::default(),
         redirects: testkit::content::default_redirects(),
         base: testkit::content::sample_base(),
+        html: testkit::content::default_html(),
     };
     let moment = at("2026-12-17T12:00:00Z");
     let commit = CommitId::from_bytes(COMMIT);

@@ -112,7 +112,10 @@ impl Site {
         rebuild_index(
             &self.clone,
             &FakeConfigurationFiles::default(),
-            &self.front_matter,
+            application::content::Formats {
+                front_matter: &self.front_matter,
+                markup: &testkit::fakes::FakeMarkup,
+            },
             store,
             &FakeMetrics::default(),
             application::content::SiteRules {
@@ -122,6 +125,7 @@ impl Site {
                 permalinks: &domain::address::Permalinks::default(),
                 redirects: testkit::content::default_redirects(),
                 base: testkit::content::sample_base(),
+                html: testkit::content::default_html(),
             },
             None,
         )
@@ -269,7 +273,10 @@ fn a_post_s_address_takes_its_first_category_or_the_default() {
     rebuild_index(
         &site.clone,
         &FakeConfigurationFiles::default(),
-        &site.front_matter,
+        application::content::Formats {
+            front_matter: &site.front_matter,
+            markup: &testkit::fakes::FakeMarkup,
+        },
         &store,
         &FakeMetrics::default(),
         application::content::SiteRules {
@@ -279,6 +286,7 @@ fn a_post_s_address_takes_its_first_category_or_the_default() {
             permalinks: &permalinks,
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
+            html: testkit::content::default_html(),
         },
         None,
     )
@@ -396,7 +404,10 @@ fn a_site_without_content_builds_an_empty_index() {
     let rebuilt = rebuild_index(
         &clone,
         &FakeConfigurationFiles::default(),
-        &FakeFrontMatter::default(),
+        application::content::Formats {
+            front_matter: &FakeFrontMatter::default(),
+            markup: &testkit::fakes::FakeMarkup,
+        },
         &store,
         &FakeMetrics::default(),
         application::content::SiteRules {
@@ -406,6 +417,7 @@ fn a_site_without_content_builds_an_empty_index() {
             permalinks: &domain::address::Permalinks::default(),
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
+            html: testkit::content::default_html(),
         },
         None,
     )
@@ -422,7 +434,10 @@ fn a_missing_repository_is_refused_first() {
     let refused = rebuild_index(
         &missing,
         &FakeConfigurationFiles::default(),
-        &site.front_matter,
+        application::content::Formats {
+            front_matter: &site.front_matter,
+            markup: &testkit::fakes::FakeMarkup,
+        },
         &store,
         &FakeMetrics::default(),
         application::content::SiteRules {
@@ -432,6 +447,7 @@ fn a_missing_repository_is_refused_first() {
             permalinks: &domain::address::Permalinks::default(),
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
+            html: testkit::content::default_html(),
         },
         None,
     );
@@ -869,7 +885,10 @@ fn custom_items_are_written_and_counted_by_kind_and_the_build_records_the_types(
     let rebuilt = rebuild_index(
         &site.clone,
         &FakeConfigurationFiles::default(),
-        &site.front_matter,
+        application::content::Formats {
+            front_matter: &site.front_matter,
+            markup: &testkit::fakes::FakeMarkup,
+        },
         &store,
         &FakeMetrics::default(),
         application::content::SiteRules {
@@ -879,6 +898,7 @@ fn custom_items_are_written_and_counted_by_kind_and_the_build_records_the_types(
             permalinks: &domain::address::Permalinks::default(),
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
+            html: testkit::content::default_html(),
         },
         None,
     )

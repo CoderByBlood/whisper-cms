@@ -12,6 +12,7 @@ mod site_repository;
 mod address_resolve;
 mod cli;
 mod content_list;
+mod content_render;
 mod content_timing;
 mod diagnostics;
 mod export;

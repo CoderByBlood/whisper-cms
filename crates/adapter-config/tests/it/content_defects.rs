@@ -34,6 +34,7 @@ fn problems(kind: ContentKind, name: &str, text: &[u8]) -> Vec<Problem> {
             permalinks: &domain::address::Permalinks::default(),
             redirects: testkit::content::default_redirects(),
             base: testkit::content::sample_base(),
+            html: testkit::content::default_html(),
         },
     );
     result.map_or_else(

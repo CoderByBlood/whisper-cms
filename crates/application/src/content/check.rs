@@ -12,12 +12,14 @@ use domain::content::{
 };
 use domain::policy::{IdentityName, PolicySet};
 
+use super::links::{FileLinks, body_problems, unknown_links};
 use super::terms::{TAXONOMIES_DIRECTORY, term_file};
 use super::validate::{Places, SiteRules, inspect};
-use super::{ContentEntry, ContentFiles, EntryKind, FrontMatter};
+use super::{ContentEntry, ContentFiles, EntryKind, Formats, FrontMatter};
 use super::{KIND_LABELS, kind_label};
 use crate::configuration::walk::{shown, suggestion};
 use crate::configuration::{Invalid, Position, Problem, ProblemCode, ReadError};
+use crate::markup::ContentMarkup;
 use crate::repository::READ_LIMIT;
 use crate::telemetry::catalogue::CONTENT_ITEMS;
 use crate::telemetry::{Label, Metrics};
@@ -52,6 +54,7 @@ struct Read {
     id: ContentId,
     file: PathBuf,
     places: Places,
+    links: FileLinks,
 }
 
 /// The path of every page of `items` and `others`.
@@ -100,7 +103,8 @@ struct TermFile {
 /// Checks every file under `<repository>/content/`: each on its own, then all together, against
 /// `rules`: dates without an offset are in its zone, term fields and the term files of
 /// `content/taxonomies/` are checked against its taxonomies, and each declared type's items are
-/// in the folder named after it (specs/013-custom-content-types research R7). Authors are checked only when `policy` is given. A missing
+/// in the folder named after it (specs/013-custom-content-types research R7), and the links and
+/// HTML of each body (specs/016-content-rendering FR-010). Authors are checked only when `policy` is given. A missing
 /// `content` folder holds no items. Files and folders whose name starts with `.` are ignored.
 /// Reads nothing outside the folder and changes nothing (FR-020).
 ///
@@ -109,7 +113,7 @@ struct TermFile {
 #[must_use]
 pub fn check_content(
     files: &impl ContentFiles,
-    front_matter: &impl FrontMatter,
+    formats: Formats<'_, impl FrontMatter, impl ContentMarkup>,
     metrics: &impl Metrics,
     repository: &Path,
     rules: SiteRules<'_>,
@@ -134,36 +138,34 @@ pub fn check_content(
                 let checked = files
                     .read(&file, READ_LIMIT)
                     .map_err(|error| vec![read_problem(&file, error)])
-                    .and_then(|bytes| term_file(&file, &bytes, front_matter, &taxonomy));
+                    .and_then(|bytes| term_file(&file, &bytes, formats.front_matter, &taxonomy));
                 let slug = taxonomy.slug().clone();
                 defined.add(index, file, slug, checked, &mut problems);
             }
-            Identified::Item(id) => {
-                let inspected = files
-                    .read(&file, READ_LIMIT)
-                    .map_err(|error| vec![read_problem(&file, error)])
-                    .and_then(|bytes| {
-                        inspect(&id, &file, &bytes, front_matter, rules)
-                            .map(|(_, item, places, _)| (item, places))
+            Identified::Item(id) => match read_item(files, formats, &id, &file, rules) {
+                Ok((item, places, links, found)) => {
+                    problems.extend(found.into_iter().map(|problem| (index, problem)));
+                    read.push(Read {
+                        entry: index,
+                        id: item.id(),
+                        file,
+                        places,
+                        links,
                     });
-                match inspected {
-                    Ok((item, places)) => {
-                        read.push(Read {
-                            entry: index,
-                            id: item.id(),
-                            file,
-                            places,
-                        });
-                        items.push(item);
-                    }
-                    Err(found) => {
-                        others.push(id);
-                        problems.extend(found.into_iter().map(|problem| (index, problem)));
-                    }
+                    items.push(item);
                 }
-            }
+                Err(found) => {
+                    others.push(id);
+                    problems.extend(found.into_iter().map(|problem| (index, problem)));
+                }
+            },
         }
     }
+    let links = read
+        .iter()
+        .map(|read| (read.entry, &read.file, &read.links));
+    let known = read.iter().map(|read| &read.id).chain(&others);
+    problems.extend(unknown_links(links, known));
     let authors: Option<BTreeSet<IdentityName>> =
         policy.map(|set| set.admins().map(|admin| admin.name().clone()).collect());
     let pages = page_paths(&items, &others);
@@ -211,6 +213,26 @@ pub fn check_content(
         terms,
         invalid: (!valid).then(|| Invalid::new(problems)),
     }
+}
+
+/// The item `id` in `file`, where its fields are, its links to content files, and the problems of
+/// its body; or the problems that leave no item.
+fn read_item(
+    files: &impl ContentFiles,
+    formats: Formats<'_, impl FrontMatter, impl ContentMarkup>,
+    id: &ContentId,
+    file: &Path,
+    rules: SiteRules<'_>,
+) -> Result<(ContentItem, Places, FileLinks, Vec<Problem>), Vec<Problem>> {
+    files
+        .read(file, READ_LIMIT)
+        .map_err(|error| vec![read_problem(file, error)])
+        .and_then(|bytes| {
+            inspect(id, file, &bytes, formats.front_matter, rules).map(|(_, item, places, body)| {
+                let (problems, links) = body_problems(formats.markup, (id, file), body, rules);
+                (item, places, links, problems)
+            })
+        })
 }
 
 /// The entries of the content folder `root`, none when it is missing, and the problem of one that

@@ -251,6 +251,36 @@ content types, fields, or permalinks than `site.toml` declares), `unknown_kind`,
 | 75 | Another WhisperCMS process is using the index. |
 | 78 | Invalid settings or `site.toml`. |
 
+### `whisper content render <ITEM> [--at MOMENT] [--format human|json]`
+
+Prints an item of the index as the safe HTML visitors get, its links leading to the present
+addresses of the items they name (docs/content.md, The body). `ITEM` is the item's path under
+`content/`, without `.md`. An item visitors do not see is printed too, so it can be checked before
+it is published; but a link to an item they do not see at the moment is shown without a link, as
+they would get it. `--at` and the instance are as for `whisper content list`.
+
+```text
+$ whisper content render pages/about
+<h2 id="team">Team</h2>
+<p>Write to <a href="/2026/12/17/hello/">us</a>.</p>
+```
+
+`--format json` prints `{"outcome":"rendered","commit","moment","item","html","outline"}`, as the
+JSON Schema [`docs/schemas/content-render.schema.json`](schemas/content-render.schema.json)
+describes, `outline` holding each heading's `level`, `text`, and `anchor`, in order. A refusal is
+that of `whisper content list`, with two more values of `reason`: `not_found`, when the site has no
+such item, and `too_complex`, when its body is over a limit, which `whisper validate` reports.
+
+| Status | `whisper content render` |
+| ------ | ------------------------ |
+| 0 | The item was printed. |
+| 1 | A file could not be read. |
+| 2 | Bad options, including a moment that cannot be read. |
+| 65 | No such item, or one over a limit; nothing checked out, a damaged repository, or no index, or one that is stale, damaged, or built from another commit, time zone, or configuration. |
+| 66 | The site directory holds no repository. |
+| 75 | Another WhisperCMS process is using the index. |
+| 78 | Invalid settings or `site.toml`. |
+
 ### `whisper taxonomy list [--at MOMENT] [--format human|json]`
 
 Lists every taxonomy in the index, `categories` and `tags` first, then the site's own by slug, and

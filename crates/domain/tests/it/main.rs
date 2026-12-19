@@ -2,6 +2,7 @@
 //! and linked once (each `tests/*.rs` file would otherwise be its own binary).
 
 mod addresses;
+mod anchors;
 mod configuration;
 mod content_dates;
 mod content_properties;
@@ -10,6 +11,8 @@ mod content_types;
 mod content_values;
 mod field_values;
 mod fields;
+mod html;
+mod links;
 mod path_pattern;
 mod policy;
 mod redirect_chains;

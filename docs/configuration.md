@@ -89,6 +89,8 @@ kinds = ["posts"]
 | `permalinks.per_page` | integer | no | `10` | 1–100. |
 | `permalinks.automatic_redirects` | boolean | no | `true` | `false` stops [redirects](#redirects) from addresses that changed. |
 | `redirects` | array of tables | no | — | At most 10,000 [redirects](#redirects), each a `[[redirects]]` table. |
+| `html.attributes` | array of strings | no | — | At most 100 attributes that every element [content may hold](#html-in-content) may have, such as `class`. |
+| `html.elements` | table | no | — | At most 100 [elements](#html-in-content) that content may also hold, or that get more attributes, each with a list of at most 100 attributes. |
 
 No other settings are allowed, at any level.
 
@@ -176,6 +178,15 @@ production = "main"
 # [[redirects]]
 # from = "/old-shop/"
 # to = "/shop/"
+
+# More HTML for content. What each addition lets it do: docs/configuration.md
+# [html]
+# More HTML attributes that content may give any element it may hold.
+# attributes = ["class"]
+
+# More HTML that content may hold: elements, each with a list of its attributes.
+# [html.elements]
+# iframe = ["src", "title", "width", "height"]
 ```
 
 ## Custom taxonomies
@@ -388,6 +399,52 @@ below = true
 
 Addresses that differ only in their query, such as `/?p=123`, cannot be redirected, and neither
 can patterns: declare each address, or everything below one.
+
+## HTML in content
+
+Content may hold the HTML of text: structure, tables, quotes, lists, figures, images, details,
+abbreviations, and code ([the list](content.md#html)). Anything else is reported and never reaches
+visitors. A site can permit more:
+
+```toml
+[html]
+attributes = ["class"]                       # on every permitted element
+
+[html.elements]
+iframe = ["src", "width", "height", "title"] # a new element, with the attributes it may have
+p = ["style"]                                # more attributes for an element already permitted
+```
+
+Everyone who may write content can then use it, so permit only what content needs:
+
+| Addition | What content can then do to visitors |
+| -------- | ------------------------------------ |
+| `class` | Take the look of any part of the theme, such as a menu, or of a warning that is not one. |
+| `style` | Set colours, fonts, and sizes; nothing that moves an element over others or loads anything. |
+| `id` | Already permitted. Each is given only once in an item. |
+| `iframe` with `src` | Show a page of any `https` site inside the post, which sees visitors' network addresses and may run its own scripts in its frame. Limit the sites with a content security policy. |
+| `iframe` with `allow` | Let that page ask for the camera, the position, or payments. |
+| `video`, `audio`, `source` with `src` | Load from any `https` site, which sees visitors' network addresses, as images do. |
+| `form` with `action`, `input`, `button` | Ask visitors for anything, such as a password, and send it to any site. |
+| `a` with `target` | Open links in a new window. |
+| `a` with `download` | Save a file instead of showing it. |
+
+What would run script in the page, or change the page as a whole, can never be permitted: `script`,
+`style`, `object`, `embed`, `applet`, `param`, `base`, `meta`, `link`, `title`, `head`, `body`,
+`html`, `frame`, `frameset`, `noframes`, `noscript`, `noembed`, `template`, `xmp`, `plaintext`,
+`svg`, `math`, custom elements, and elements HTML does not have; and the attributes `on…`,
+`srcdoc`, `ping`, and `http-equiv`. Addresses in any attribute follow the
+[rules of links and images](content.md#links-and-images), and the text inside an `iframe` or a
+`textarea` is dropped.
+
+An inline `style` may set these properties, and no `url()` in any of them:
+`background-color`, `color`, `direction`, `font-family`, `font-size`, `font-style`,
+`font-variant`, `font-weight`, `height`, `letter-spacing`, `line-height`, `list-style-type`,
+`max-height`, `max-width`, `min-height`, `min-width`, `text-align`, `text-decoration`,
+`text-indent`, `text-transform`, `vertical-align`, `white-space`, `width`, `word-break`,
+`word-spacing`.
+
+When a site stops permitting an element, `whisper validate` reports every item that uses it.
 
 ## Local instance settings
 

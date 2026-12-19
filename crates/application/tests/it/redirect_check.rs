@@ -71,7 +71,10 @@ fn problems<S: AsRef<str>>(sources: &[(&[S], bool)]) -> Vec<(String, String)> {
         .collect();
     let checked = check_content(
         &files,
-        &front_matter,
+        application::content::Formats {
+            front_matter: &front_matter,
+            markup: &testkit::fakes::FakeMarkup,
+        },
         &FakeMetrics::default(),
         repository,
         SiteRules {
@@ -81,6 +84,7 @@ fn problems<S: AsRef<str>>(sources: &[(&[S], bool)]) -> Vec<(String, String)> {
             permalinks: &build.permalinks,
             redirects: &Redirects::new(true, declared).unwrap(),
             base: sample_base(),
+            html: testkit::content::default_html(),
         },
         None,
     );

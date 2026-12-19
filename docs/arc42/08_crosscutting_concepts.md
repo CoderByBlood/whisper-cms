@@ -140,6 +140,13 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Content wins over a declared redirect, and that over an automatic one. A redirect to something hidden is not found, exactly as if the item had never been, so an old address reveals nothing.
   - The answer says where to send the visitor, why, and whether for good; the server (feature 18) turns it into an HTTP status. `whisper redirect list` shows every redirect and where it leads.
 
+- **Content Rendering and Safety (AD-060, AD-061, AD-062):**
+  - A body is CommonMark with GitHub's extensions and the HTML that text needs. Whatever made the HTML, the sanitizer runs last, on the tree a browser would build, and nothing changes its output. So no body can run script, load anything over `http://`, or close an element of the theme around it.
+  - What the sanitizer would remove is a content problem found before publishing, so authors never lose text without being told. Messages name elements and attributes that HTML has, never text of the body.
+  - Limits on nesting, attributes, unclosed formatting, and `&` in text are checked before the sanitizer, so the time to render grows in step with a body's size, whatever the body holds.
+  - A link is written as the path of a content file and resolved when the item is rendered, at a moment, like every other visitor query: an item visitors do not see is never linked or hinted at.
+  - A site may permit more elements and attributes in `site.toml`, never those that run script or change the page as a whole. `whisper content render` shows the result for administration.
+
 - **Repository Integrity (AD-048):**
   - Pulls only fast-forward. A branch whose remote history was rewritten is refused and reported, and the other branches still move; all branches that move do so in one reference transaction.
   - `whisper integrity` checks that each environment branch exists, that every object in their histories is present, hashes to its id, and decodes, that each branch is at a verified commit, and that the working copy matches the checked-out commit. It never writes.

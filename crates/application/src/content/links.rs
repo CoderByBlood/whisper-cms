@@ -1,0 +1,174 @@
+//! What is wrong with an item's body: links that lead nowhere, HTML that is not permitted, and a
+//! body over a limit (specs/016-content-rendering FR-010, research R6). No problem holds text of
+//! the body.
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use domain::content::{ContentId, LinkError, LinkTarget};
+use domain::html::{AttributeName, ElementName};
+use domain::repository::RepositoryPath;
+
+use super::SiteRules;
+use super::validate::{Body, moved};
+use crate::configuration::{Position, Problem, ProblemCode};
+use crate::markup::{ContentMarkup, Excess, Refused};
+
+/// The help of a link to a file that is not there.
+const FOLDER_HELP: &str = "check the path; it starts from this file's folder";
+
+/// The links of an item's body to content files, each with its place in the item's file.
+pub(super) type FileLinks = Vec<(RepositoryPath, Position)>;
+
+/// The problems of `body`, the body of the item `id` at `file`, as
+/// `markup` finds them under `rules`; and its links to content files, for [`unknown_links`].
+pub(super) fn body_problems(
+    markup: &impl ContentMarkup,
+    (id, file): (&ContentId, &Path),
+    body: Body<'_>,
+    rules: SiteRules<'_>,
+) -> (Vec<Problem>, FileLinks) {
+    let report = markup.inspect(body.text, rules.html);
+    let at = |problem: Problem, position| problem.at(moved(position, body.before));
+    let mut problems: Vec<Problem> = report
+        .excess
+        .iter()
+        .map(|excess| too_complex(file, *excess))
+        .chain(
+            report
+                .refused
+                .iter()
+                .map(|refused| at(refused_html(file, refused.what), refused.position)),
+        )
+        .collect();
+    let mut links = FileLinks::new();
+    for link in report.links {
+        match LinkTarget::of(id, &link.written, link.used) {
+            Ok(LinkTarget::ContentFile { path, .. }) => {
+                links.push((path, moved(link.position, body.before)));
+            }
+            Ok(_) => {}
+            Err(error) => problems.push(at(bad_link(file, error), link.position)),
+        }
+    }
+    (problems, links)
+}
+
+/// The problem of each link of `links`, those of one file with its entry, that names none of
+/// `items`.
+pub(super) fn unknown_links<'a>(
+    links: impl Iterator<Item = (usize, &'a PathBuf, &'a FileLinks)>,
+    items: impl Iterator<Item = &'a ContentId>,
+) -> Vec<(usize, Problem)> {
+    let items: HashSet<String> = items.map(ToString::to_string).collect();
+    let unknown: Vec<(usize, &PathBuf, &RepositoryPath, Position)> = links
+        .flat_map(|(entry, file, links)| {
+            links
+                .iter()
+                .map(move |(path, position)| (entry, file, path, *position))
+        })
+        .filter(|(_, _, path, _)| !items.contains(path.as_str()))
+        .collect();
+    if unknown.is_empty() {
+        return Vec::new();
+    }
+    let folded: BTreeMap<String, &String> = items
+        .iter()
+        .map(|item| (item.to_lowercase(), item))
+        .collect();
+    unknown
+        .into_iter()
+        .map(|(entry, file, path, position)| {
+            let (message, help) = match folded.get(&path.as_str().to_lowercase()) {
+                Some(item) => (
+                    format!("the link differs from `{item}` in capitals"),
+                    "write it as the file is named",
+                ),
+                None => ("the link names no item of the site".to_owned(), FOLDER_HELP),
+            };
+            let problem = Problem::new(ProblemCode::UnknownLink, file, message)
+                .at(position)
+                .help(Some(help.to_owned()));
+            (entry, problem)
+        })
+        .collect()
+}
+
+/// The problem of an address that leads nowhere for `error`.
+fn bad_link(file: &Path, error: LinkError) -> Problem {
+    let (code, help) = match error {
+        LinkError::Scheme => (
+            ProblemCode::BadLink,
+            "write a whole address, such as `https://example.com/`, or the path of an item's \
+             `.md` file",
+        ),
+        LinkError::Insecure => (
+            ProblemCode::InsecureAddress,
+            "use `https://`, or add the file to `media/`",
+        ),
+        LinkError::Credentials => (
+            ProblemCode::CredentialInAddress,
+            "remove the user name and password",
+        ),
+        LinkError::Outside => (ProblemCode::BadLink, FOLDER_HELP),
+        LinkError::NotAContentFile => (
+            ProblemCode::BadLink,
+            "link to the item's `.md` file, or write the whole address, starting with `/`",
+        ),
+        LinkError::NotMedia => (
+            ProblemCode::BadLink,
+            "add the file to `media/`, and write its path from this file's folder",
+        ),
+        LinkError::Malformed => (
+            ProblemCode::BadLink,
+            "write `%20` for a space and `%25` for `%`, and leave no address empty",
+        ),
+    };
+    Problem::new(code, file, format!("the address {error}")).help(Some(help.to_owned()))
+}
+
+/// The problem of HTML that is not permitted.
+fn refused_html(file: &Path, what: Refused) -> Problem {
+    let permit = "remove it, or permit it in `[html]` of `site.toml`";
+    let (message, help) = match what {
+        Refused::Element(Some(name)) if ElementName::parse(name).is_ok() => (
+            format!("`<{name}>` is not permitted"),
+            "remove it, or permit it in `[html.elements]` of `site.toml`",
+        ),
+        Refused::Element(Some(name)) => (format!("`<{name}>` is never permitted"), "remove it"),
+        Refused::Element(None) => (
+            "an element that HTML does not have".to_owned(),
+            "to show it as text, write it between backticks, or write `&lt;` for `<`",
+        ),
+        Refused::Attribute(Some(name)) if AttributeName::parse(name).is_ok() => (
+            format!("the attribute `{name}`, or its value, is not permitted here"),
+            permit,
+        ),
+        Refused::Attribute(Some(name)) => (
+            format!("the attribute `{name}` is never permitted"),
+            "remove it",
+        ),
+        Refused::Attribute(None) => ("an attribute is not permitted here".to_owned(), permit),
+        Refused::StyleProperty => (
+            "a property of an inline `style` is not permitted".to_owned(),
+            "use only those of text, colour, and size that docs/configuration.md lists",
+        ),
+        Refused::Unfinished => (
+            "a tag is not finished, so what follows it would be lost".to_owned(),
+            "finish or close it, or write `&lt;` for `<`",
+        ),
+    };
+    Problem::new(ProblemCode::HtmlNotPermitted, file, message).help(Some(help.to_owned()))
+}
+
+/// The problem of a body over the limit `excess`.
+fn too_complex(file: &Path, excess: Excess) -> Problem {
+    let help = match excess {
+        Excess::Nesting => "put fewer lists and quotes inside each other, and close each element",
+        Excess::Attributes => "remove attributes",
+        Excess::Formatting => "close each `<b>`, `<i>`, and the like in the paragraph it is in",
+        Excess::Text => "split the text into paragraphs",
+    };
+    Problem::new(ProblemCode::TooComplex, file, format!("the body {excess}"))
+        .help(Some(help.to_owned()))
+}

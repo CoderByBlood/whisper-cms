@@ -7,9 +7,10 @@ use std::io::{self, Write};
 use adapter_config::{DocumentFrontMatter, TomlFiles};
 use adapter_git::GixRepositories;
 use adapter_index::RedbIndex;
+use adapter_markup::Markdown;
 use adapter_policy::CedarEngine;
 use application::configuration::{Invalid, load};
-use application::content::SiteRules;
+use application::content::{Formats, SiteRules};
 use application::index::{RebuildError, Rebuilt, rebuild_index};
 use application::policy::load_policy;
 use application::repository::SiteRepositories;
@@ -52,7 +53,10 @@ pub fn run(args: &RebuildIndexArgs, metrics: &impl Metrics) -> ExitStatus {
     let rebuilt = rebuild_index(
         &repository,
         &TomlFiles,
-        &DocumentFrontMatter,
+        Formats {
+            front_matter: &DocumentFrontMatter,
+            markup: &Markdown,
+        },
         &store,
         metrics,
         SiteRules::of(&loaded.site),

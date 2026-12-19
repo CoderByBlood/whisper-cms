@@ -165,7 +165,7 @@ impl<'a> Addresses<'a> {
     }
 
     /// Why no item may have `address`: it has the shape of a numbered page, a date archive, or
-    /// an author archive, or lies under a taxonomy's or the author base (research R7), whether or
+    /// an author archive, or lies under a taxonomy's or the author base (research R7), or below `/media/`, whether or
     /// not that archive exists.
     #[must_use]
     pub fn reserved(&self, address: &Address) -> Option<Reserved> {
@@ -190,6 +190,8 @@ impl<'a> Addresses<'a> {
             })
         } else if self.date(segments).is_some() {
             Some(Reserved::DateArchive)
+        } else if segments.len() > 1 && first.as_deref() == Some("media") {
+            Some(Reserved::Media)
         } else {
             None
         }

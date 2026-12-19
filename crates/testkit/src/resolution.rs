@@ -20,7 +20,7 @@ use domain::address::{
 };
 use domain::configuration::{BaseAddress, TimeZoneName};
 use domain::content::{
-    ContentItem, ContentKind, ContentPath, ContentType, ContentTypes, MAX_PAGE_LEVELS,
+    ContentId, ContentItem, ContentKind, ContentPath, ContentType, ContentTypes, MAX_PAGE_LEVELS,
     TaxonomySlug, TermId, TermPath,
 };
 use domain::redirect::{Declared, Destination, Holder, MAX_CHAIN, RedirectReason, StoredRedirect};
@@ -132,6 +132,29 @@ impl Site<'_> {
                 .map(|address| (address, Target::Listing(kind)))
         });
         items.chain(terms).chain(listings).collect()
+    }
+
+    /// Where a link to the file of the item `to`, followed by `suffix`, leads visitors at
+    /// `moment` on a site at `base`: below the base address, to the item's address; `None` when
+    /// visitors do not see the item, it has no address, or the site has no such item
+    /// (specs/016-content-rendering SC-003).
+    #[must_use]
+    pub fn link_reference(
+        &self,
+        to: &ContentId,
+        suffix: &str,
+        base: &BaseAddress,
+        moment: Timestamp,
+    ) -> Option<String> {
+        let item = self.items.iter().find(|item| item.item.id() == *to)?;
+        let address = item
+            .address
+            .as_ref()
+            .filter(|_| item.visible_from.at(moment))?;
+        // The whole address without its scheme and host.
+        let whole = address.written(base);
+        let path = whole.splitn(4, '/').nth(3).unwrap_or_default();
+        Some(format!("/{path}{suffix}"))
     }
 
     /// What `request` names for visitors at `moment`, as [`Model::resolve`] says.

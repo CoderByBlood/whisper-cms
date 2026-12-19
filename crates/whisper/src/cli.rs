@@ -103,6 +103,7 @@ impl Command {
             Self::Init(_) => "init",
             Self::RebuildIndex(_) => "rebuild-index",
             Self::Content(ContentCommand::List(_)) => "content-list",
+            Self::Content(ContentCommand::Render(_)) => "content-render",
             Self::Taxonomy(TaxonomyCommand::List(_)) => "taxonomy-list",
             Self::Type(TypeCommand::List(_)) => "type-list",
             Self::Address(AddressCommand::Resolve(_)) => "address-resolve",
@@ -118,6 +119,30 @@ pub enum ContentCommand {
     /// Lists every post, page, and item of a declared type in the content index, with its status
     /// and whether visitors see it at a moment, and when that next changes.
     List(ContentKindArgs),
+    /// Prints an item as the safe HTML visitors get at a moment, its links leading to the present
+    /// addresses of the items they name.
+    Render(ContentRenderArgs),
+}
+
+/// Options of `content render` (specs/016-content-rendering/contracts/whisper-cli.md).
+#[derive(Args)]
+pub struct ContentRenderArgs {
+    /// Which site's index to render the item from.
+    #[command(flatten)]
+    pub instance: InstanceArgs,
+
+    /// The item: its path under `content/`, without `.md`, such as `posts/2026/hello`.
+    #[arg(value_name = "ITEM")]
+    pub item: String,
+
+    /// The moment to render the item for, in a form front matter accepts for dates: a day, a
+    /// local date-time in the site's time zone, or a date-time with an offset [default: now].
+    #[arg(long, value_name = "MOMENT")]
+    pub at: Option<String>,
+
+    /// How to write the item: its HTML alone, or with its outline as JSON.
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    pub format: ReportFormat,
 }
 
 /// Options of `content list` (specs/013-custom-content-types/contracts/whisper-cli.md).

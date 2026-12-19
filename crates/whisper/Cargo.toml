@@ -12,6 +12,7 @@ repository.workspace = true
 adapter-config = { path = "../adapter-config" }
 adapter-git = { path = "../adapter-git" }
 adapter-index = { path = "../adapter-index" }
+adapter-markup = { path = "../adapter-markup" }
 adapter-policy = { path = "../adapter-policy" }
 adapter-secrets = { path = "../adapter-secrets" }
 adapter-signing = { path = "../adapter-signing" }

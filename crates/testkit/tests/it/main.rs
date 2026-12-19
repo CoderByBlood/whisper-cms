@@ -7,6 +7,7 @@ mod content_conformance;
 mod git;
 mod git_signed;
 mod index_conformance;
+mod markup_conformance;
 mod metrics_conformance;
 mod policy_conformance;
 mod repository_conformance;

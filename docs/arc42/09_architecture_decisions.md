@@ -70,6 +70,11 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-055 | Queryable fields are indexed by value in the kind's order | Filters and sorts by field answer the first page with one bounded range scan |
 | AD-056 | Fixed addresses are stored by folded key; archives and numbered pages are recognized by shape | Any request resolves with one point read and at most one range scan, and a hidden item is answered as a missing one |
 | AD-057 | Address collisions and reserved shapes are content problems | Two things never share an address, and a site sees every collision before publishing |
+| AD-058 | Automatic redirects are derived from Git history at each rebuild | Any index of one commit redirects alike, and nothing is written for it |
+| AD-059 | Content wins over declared redirects, which win over automatic ones | Publishing at an address always works, and an owner can overrule every automatic redirect |
+| AD-060 | Content is sanitized last, whatever its format | One authority decides what is safe, for Markdown and every later format |
+| AD-061 | Links between items are written as files and resolved when rendered | Links follow an item's address, work in editors, and never reveal hidden items |
+| AD-062 | Sites may permit more HTML above a fixed floor | A site can embed what it needs, and none can permit script |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -1084,3 +1089,54 @@ One address may be that of visible content, be declared as a redirect, lie below
 - A redirect of everything below an address may stand above real content, which is still seen.  
 - A destination that names nothing the site knows is still answered as declared, since a file, a theme's, or a plugin's route may be there; `whisper redirect list` marks it.  
 - The server (feature 18) chooses the HTTP status and what becomes of the query.
+
+## 9.61 AD-060 — Content Is Sanitized Last, Whatever Its Format
+**Context:**  
+A body is written by people of different trust, by agents, and later by other source formats, and its HTML is shown on the site's own origin. It must not run script, load over an insecure connection, reach out of its place in the page, or take time out of step with its size (specs/016-content-rendering FR-002 to FR-004, FR-015, SC-002, SC-005).
+
+**Decision:**  
+`adapter-markup` implements the `ContentMarkup` port in three steps. Convert: `comrak` reads Markdown, and each piece of HTML in it is read by itself and written as whole tags. Finish: one pass checks the limits, resolves addresses, and gives headings their anchors. Sanitize: `ammonia`, with the site's `PermittedHtml`, builds the tree a browser would and writes only what is permitted; this repeats until the result no longer changes, and nothing changes it afterwards. At most 100 elements may be open at once, at most 100 attributes be on a tag, and formatting to open again and `&` in text are bounded by what a browser's algorithm would do with them. `inspect` judges a body by the same rules with positions, for `whisper validate` and the rebuild.
+
+**Rationale:**  
+- A sanitizer at the end covers every format and every mistake of the steps before it.  
+- Only a real HTML tree shows that balanced text such as `<li><li></li></li>` closes a theme's element.  
+- The sanitizer's parser takes time out of step with size on four kinds of input; limits refuse them, where cutting would lose content.  
+- Rejected: a sanitizer of our own; turning HTML in Markdown off; a time limit, which would make one body valid on one server and not on another.
+
+**Consequences:**  
+- Another format replaces the first step only.  
+- `comrak` and `ammonia` each have one principal maintainer (TD-30), and the limits stand in for fixes of theirs (TD-31).  
+- Property tests hold `inspect` and the sanitizer together: a body without a problem loses nothing.
+
+## 9.62 AD-061 — Links between Items Are Written as Files and Resolved When Rendered
+**Context:**  
+An item's address changes with its slug, date, and the permalink settings. A link written as an address breaks or redirects, cannot be followed in an editor or on GitHub, and cannot be checked without computing every address (specs/016-content-rendering FR-005 to FR-010).
+
+**Decision:**  
+A link to an item is the relative path of its file. `LinkTarget::of`, a pure rule of `domain`, classifies what is written; the content check reports a file that does not exist or differs in capitals; and `Visitors::render` asks for the item's address at the moment, one point read for each. An item visitors do not see, or without an address, leaves the link's text alone. A path to `media/` becomes an address below `/media/`, which no item may take. An address on the site is kept as written, with the base path added.
+
+**Rationale:**  
+- The same link works in an editor, on GitHub, and on the site, whatever its settings.  
+- Deciding at the moment, as for all visitor queries (AD-052), reveals nothing of hidden content.  
+- Rejected: rewriting links when an item moves (commits by the system); storing resolved links in the index (stale when a linked item appears).
+
+**Consequences:**  
+- Moving a file breaks links to it, and `whisper validate` names each one.  
+- A rendered item depends on the moment; keeping and reusing it is part of feature 18.  
+- Whether a file in `media/` exists is not checked until media is part of the core's features.
+
+## 9.63 AD-062 — Sites May Permit More HTML above a Fixed Floor
+**Context:**  
+Some sites embed videos, forms, or styled elements, and one list cannot suit all. But a site's settings must not be able to make its content unsafe by mistake (specs/016-content-rendering FR-003, FR-003a).
+
+**Decision:**  
+`[html]` in `site.toml` adds elements and attributes to the built-in list. The names are types of `domain`, `ElementName` and `AttributeName`, that cannot hold what runs script, changes the page as a whole, or smuggles markup past a parser: `script`, `style`, `object`, `svg`, `template`, `on…`, `srcdoc`, and the others `docs/configuration.md` lists. The address rules apply to every attribute that holds one, `style` keeps only properties of text, colour, and size, and the content of `iframe` and `textarea` is dropped.
+
+**Rationale:**  
+- Making the floor a type means no setting, test, or adapter can get below it.  
+- Additions are part of the fingerprint, so a changed list is a changed configuration.  
+- Rejected: a fixed list (sites would turn to plugins for an embed); a switch that turns sanitizing off.
+
+**Consequences:**  
+- An `<iframe>` a site permits shows another site's page; its owner answers for that.  
+- Taking an addition away makes the content that used it a problem at the next check.

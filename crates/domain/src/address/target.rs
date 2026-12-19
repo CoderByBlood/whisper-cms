@@ -215,4 +215,7 @@ pub enum Reserved {
         /// The setting that gives the base, such as `permalinks.category_base`.
         setting: String,
     },
+    /// Below `/media/`, where the files of the site's `media/` folder are
+    /// (specs/016-content-rendering research R6).
+    Media,
 }

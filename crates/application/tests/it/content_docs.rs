@@ -95,7 +95,39 @@ fn every_content_problem_code_is_documented() {
         ProblemCode::AddressCollision,
         ProblemCode::ReservedAddress,
         ProblemCode::NoAddress,
+        ProblemCode::UnknownLink,
+        ProblemCode::BadLink,
+        ProblemCode::InsecureAddress,
+        ProblemCode::HtmlNotPermitted,
+        ProblemCode::TooComplex,
     ];
     let codes: Vec<&str> = codes.iter().map(|code| code.as_str()).collect();
     assert_eq!(documented, codes);
+}
+
+#[test]
+fn the_html_content_may_hold_is_documented() {
+    let html = domain::html::PermittedHtml::built_in();
+    let section = DOCS
+        .split_once("\n### HTML\n")
+        .and_then(|(_, rest)| rest.split_once("\nEach may have"))
+        .map_or("", |(list, _)| list);
+    let listed: Vec<&str> = section.split('`').skip(1).step_by(2).collect();
+    assert_eq!(listed, html.elements().collect::<Vec<_>>());
+    for row in rows("\n### HTML\n") {
+        let [element, attributes] = row.as_slice() else {
+            panic!("{row:?}");
+        };
+        for attribute in attributes.split('`').skip(1).step_by(2) {
+            let element = element.trim_matches('`');
+            assert!(
+                html.attributes(element).any(|known| known == attribute),
+                "{element} {attribute}"
+            );
+        }
+    }
+    let settings = include_str!("../../../../docs/configuration.md");
+    for property in domain::html::PermittedHtml::style_properties() {
+        assert!(settings.contains(&format!("`{property}`")), "{property}");
+    }
 }
