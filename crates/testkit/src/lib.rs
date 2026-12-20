@@ -4,11 +4,14 @@
 //!
 //! Other crates use this crate only as a dev-dependency, so it is never part of a shipped binary.
 
+pub mod acme;
+pub mod certificates;
 pub mod collector;
 pub mod conformance;
 pub mod content;
 pub mod fakes;
 pub mod git;
 pub mod http;
+pub mod http2;
 pub mod resolution;
 pub mod telemetry;

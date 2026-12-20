@@ -10,13 +10,20 @@ repository.workspace = true
 
 [dependencies]
 application = { path = "../application" }
+base64ct.workspace = true
 domain = { path = "../domain" }
+h2.workspace = true
+hyper.workspace = true
 jiff.workspace = true
 opentelemetry-proto.workspace = true
 prost.workspace = true
 rcgen.workspace = true
 rustls.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 ssh-key.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

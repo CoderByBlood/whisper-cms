@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use super::{Counter, Histogram, Metric, Unit};
+use super::{Counter, Gauge, Histogram, Metric, Unit};
 
 /// Wall time of one `whisper` command; `outcome` is `success` or the failure kind.
 pub const COMMAND_DURATION: Histogram = Histogram::new(
@@ -105,7 +105,7 @@ pub const HTTP_REQUESTS: Counter = Counter::new(
     "whisper.http.requests",
     Unit::Count,
     "Requests answered by the web server.",
-    &["method", "outcome"],
+    &["method", "outcome", "protocol"],
 );
 
 /// Time until the answer to a request was ready to be sent.
@@ -113,6 +113,48 @@ pub const HTTP_REQUEST_DURATION: Histogram = Histogram::new(
     "whisper.http.request.duration",
     Unit::Seconds,
     "Time until the answer to a request was ready to be sent.",
+    &["outcome"],
+);
+
+/// Connections that the web server closed, by why: their visitor had too many (`too_many`), they
+/// came neither from a trusted proxy nor from this machine (`not_a_proxy`), or they did what no
+/// browser does (`abusive`).
+pub const HTTP_CONNECTIONS_REFUSED: Counter = Counter::new(
+    "whisper.http.connections.refused",
+    Unit::Count,
+    "Connections closed because of what their visitor did.",
+    &["reason"],
+);
+
+/// Handshakes of encrypted connections, by how they ended.
+pub const TLS_HANDSHAKES: Counter = Counter::new(
+    "whisper.tls.handshakes",
+    Unit::Count,
+    "Handshakes of encrypted connections.",
+    &["outcome"],
+);
+
+/// Time until the certificate in use ends; below 0 when it has ended.
+pub const CERTIFICATE_REMAINING: Gauge = Gauge::new(
+    "whisper.certificate.remaining",
+    Unit::Seconds,
+    "Time until the certificate in use ends.",
+    &[],
+);
+
+/// The certificate in use: 1 for it, and 0 for those before it.
+pub const CERTIFICATE_IN_USE: Gauge = Gauge::new(
+    "whisper.certificate.in_use",
+    Unit::Count,
+    "The certificate in use: 1 for it, and 0 for those before it.",
+    &["names", "issuer"],
+);
+
+/// Attempts to obtain a certificate, by how they ended.
+pub const CERTIFICATE_ATTEMPTS: Counter = Counter::new(
+    "whisper.certificate.attempts",
+    Unit::Count,
+    "Attempts to obtain a certificate.",
     &["outcome"],
 );
 
@@ -139,6 +181,11 @@ pub const CATALOGUE: &[Metric] = &[
     INDEX_REBUILD_DURATION.metric(),
     HTTP_REQUESTS.metric(),
     HTTP_REQUEST_DURATION.metric(),
+    HTTP_CONNECTIONS_REFUSED.metric(),
+    TLS_HANDSHAKES.metric(),
+    CERTIFICATE_REMAINING.metric(),
+    CERTIFICATE_IN_USE.metric(),
+    CERTIFICATE_ATTEMPTS.metric(),
     CONTENT_RENDERS.metric(),
 ];
 

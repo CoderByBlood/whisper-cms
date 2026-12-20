@@ -4,6 +4,9 @@
 //! conformance suite proves it.
 
 mod answers;
+mod certificate_authority;
+mod certificate_files;
+mod certificate_use;
 mod configuration_files;
 mod content_files;
 mod front_matter;
@@ -20,6 +23,9 @@ mod secrets_store;
 mod signatures;
 
 pub use answers::{FakeAnswers, Gate};
+pub use certificate_authority::{Asked, FakeCertificateAuthority};
+pub use certificate_files::FakeCertificateFiles;
+pub use certificate_use::{FakeCertificateUse, fake_pair};
 pub use configuration_files::{
     FakeConfigurationFiles, Step, identities_document, roles_document, settings_document,
     signers_document, site_document,

@@ -163,6 +163,22 @@
   (`reserved-address`) and such a base address.
 - A clone that is interrupted no longer leaves a half-made repository.
 - A content file whose name writes an accent as a character of its own, as some systems do, can be indexed.
+- **A server that other machines can reach no longer starts in plain HTTP.** Let it obtain a certificate by itself
+  (`[server.automatic_certificate]`), name your own (`[server.certificate]`), or say that a proxy encrypts
+  (`behind_proxy = true`). Servers on `127.0.0.1` behind a proxy on the same machine need no change.
+  `docs/https.md` says how, step by step.
+- `whisper serve` serves sites over HTTPS, with TLS 1.3 and 1.2, HTTP/2 and HTTP/1.1. It obtains and renews
+  certificates from Let's Encrypt or another ACME authority, and keeps them in the secrets store; or it reads your own
+  and takes new files into use without a restart. Plain HTTP only leads to HTTPS.
+- Answers of a site whose base address is `https://` have `Strict-Transport-Security`, also behind a proxy.
+- The new `[server]` settings are `http_listen`, `additional_hosts`, and `behind_proxy`. The JSON of `whisper serve`
+  gains `way`, `url`, and `certificate`, and `whisper validate` reports settings with which a server would not start.
+- `whisper serve` checks every request before anything is looked up for it: one without a valid host or with a
+  repeated header is refused with 400, an address over 8 KiB with 414, and a body over 1 MiB with 413.
+- Each visitor may send 600 requests at once and 1,200 a minute, and have 100 connections open. `[rate_limit]` in
+  `site.toml` sets other limits or none. Behind a proxy on another machine, name it in the new instance
+  setting `server.trusted_proxies`; nginx must be told to send `X-Forwarded-For`.
+- `[[cors]]` rules in `site.toml` let other websites' scripts read parts of the site.
 
 ## v0.0.1
 

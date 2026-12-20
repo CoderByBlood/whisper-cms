@@ -77,9 +77,14 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-062 | Sites may permit more HTML above a fixed floor | A site can embed what it needs, and none can permit script |
 | AD-063 | Performance is gated on instructions, compared with the commit a change starts from | A slower hot path fails the pull request that causes it, on any machine |
 | AD-064 | The server answers from one verified commit | Nothing changes under a visitor, and two servers can prove they serve the same; changes need a restart until feature 39 |
-| AD-065 | HTTP/1.1 on `hyper`, without a framework | Few dependencies and exact limits; a proxy adds encryption and HTTP/2 |
+| AD-065 | HTTP on `hyper`, without a framework | Few dependencies and exact limits; more of the protocol is ours to configure |
 | AD-066 | Rendered content is kept in memory for an interval | An item is rendered once for as long as the result is right; kept content is lost at a restart |
 | AD-067 | The build refuses a way from a request to a model | The invariant is checked before code runs, for code not written yet |
+| AD-068 | Only the ingress controller makes a request that can be answered | The compiler refuses a route around the checks |
+| AD-069 | Visitors are limited by address, in memory, and named only by trusted proxies | No store or account is needed; each server counts for itself |
+| AD-070 | There is no way to serve others unencrypted | Safe without knowledge; a local start needs no certificate, and every other names who encrypts |
+| AD-071 | HTTPS and HTTP/2 with `hyper` and `rustls`, not Pingora | One stack on all three systems, with limits of our own for HTTP/2 |
+| AD-072 | The server keeps its certificates itself | Nothing else to install; the server speaks to an authority and stores a key |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -1184,22 +1189,21 @@ A server must serve only verified commits, always start in the same order, and n
 - A media file is read whole once (TD-33), and integrity checks grow with the history (TD-34).  
 - `clone_from` clones beside the destination and renames, so a start that is interrupted leaves nothing half-made.
 
-## 9.66 AD-065 — HTTP/1.1 on `hyper`, Without a Framework
+## 9.66 AD-065 — HTTP on `hyper`, Without a Framework
 **Context:**  
 The server needs routing of its own, since every address is resolved by the index, and limits on what a visitor may take.
 
 **Decision:**  
-`adapter-http` uses `hyper` and `tokio`, HTTP/1.1 only, without encryption. Requests are answered on up to 64 blocking threads, as the index and the files are read without `async`; only the adapter knows of `async`. `/_whisper/` holds the server's own addresses. Limits hold for each connection and for all together.
+`adapter-http` uses `hyper` and `tokio`. (It began with HTTP/1.1 and without encryption, which was left to a proxy; AD-070 and AD-071 replace that.) Requests are answered on up to 64 blocking threads, as the index and the files are read without `async`; only the adapter knows of `async`. `/_whisper/` holds the server's own addresses. Limits hold for each connection and for all together.
 
 **Rationale:**  
 - A framework's router would have one route.  
 - `hyper` gives the limits on time and size that slow and hostile visitors call for, and leaves the rest to us.  
-- A proxy in front already terminates TLS for most sites, and speaks HTTP/2 and 3 to visitors.  
 - Rejected: `axum` (its router and extractors unused); an `async` core (`domain` and `application` stay free of a runtime, Principle XV).
 
 **Consequences:**  
-- To be reached from other machines, a site needs a proxy that encrypts; the server warns of it.  
-- Limits for each visitor's address come with the ingress controller (TD-35).
+- What a framework brings, such as limits for HTTP/2, is configured or written here.  
+- Limits for each visitor's address are the ingress controller's (AD-069).
 
 ## 9.67 AD-066 — Rendered Content Is Kept in Memory for an Interval
 **Context:**  
@@ -1231,3 +1235,90 @@ No request may reach a model (Principle VI), which review alone cannot hold as t
 **Consequences:**  
 - A new crate or module on the request path is added to the file with the change that adds it.  
 - The gateway (feature 68) must keep to the reserved names, `adapter-models` and `application::models`.
+
+## 9.69 AD-068 — Only the Ingress Controller Makes a Request That Can Be Answered
+**Context:**  
+Every external request must be checked before any handler runs (Principle IX). A check that each route has to call is forgotten by one of them sooner or later.
+
+**Decision:**  
+The ingress controller is the module `ingress` of `adapter-http`. The code that answers takes an `Admitted`, whose fields are private to that module, so there is one way from a connection to an answer. The order of the checks is fixed, with the cheapest and the visitor's allowance first, and the first that fails decides the answer. Bodies are never read.
+
+**Rationale:**  
+- A route around the checks does not compile, for routes not written yet as well.  
+- The rules themselves (allowance, whose request it is, which website may read what) are pure functions in `domain`, tested without a connection.  
+- Rejected: a crate of its own (adapters may not depend on one another, and a port between the two would have one implementation); layers of `tower` (a dependency, and an order that is only a convention).
+
+**Consequences:**  
+- Features that read bodies (forms, plugin endpoints) extend `Admitted`, and with it the checks.  
+- A refusal that `hyper` makes while it reads the head is answered before the visitor is known, and uses no allowance; the limit on connections bounds it.
+
+## 9.70 AD-069 — Visitors Are Limited by Address, in Memory, and Named Only by Trusted Proxies
+**Context:**  
+One visitor could take all connections or answers. Visitors have no account, and most servers stand behind a proxy, where all connections come from one address.
+
+**Decision:**  
+A visitor is an IPv4 address or a 64-bit network of IPv6. Of each, only the moment is kept when the allowance will be full again; that gives a burst and a steady rate. At most 200,000 are remembered, about 10 MB, and those nearest to a full allowance go first. `X-Forwarded-For` is believed only from `server.trusted_proxies`, by default the same machine, and is read from the right up to the first address that is not a trusted proxy. When a trusted proxy names nobody, nobody is limited, and one warning says so.
+
+**Rationale:**  
+- The default is right for a server alone and for one behind a proxy on the same machine, with no setting.  
+- A visitor cannot pretend to be another: what they write stands left of what the proxy adds.  
+- Limiting all visitors together, when the proxy is set up wrongly, would close the site to everyone.  
+- Rejected: a counter for each minute (twice the limit at its turn); counters shared between servers (a store on the request path); the `Forwarded` header (proxies do not send it unasked).
+
+**Consequences:**  
+- Each server counts for itself (TD-36).  
+- People behind one address share an allowance, so the default is far above what a reader needs.  
+- The limits are site configuration, so a change of them is a commit, and rebuilds the index (TD-37).
+
+## 9.71 AD-070 — There Is No Way to Serve Others Unencrypted
+**Context:**  
+Safety is the first goal of WhisperCMS. A server that others can reach in plain text lets anyone on the way read what visitors do, and change what they get. A warning is overlooked, and leaving encryption to a proxy leaves the mistake possible.
+
+**Decision:**  
+The settings lead to one value, `ServingWay`: this machine only, one's own certificate, an automatic certificate, or behind a proxy that encrypts. Every other combination is refused at the start and by `whisper validate`, with the ways on. The HTTP adapter is built from `Listening`, which needs a loopback address, a certificate, or the list of proxies that alone are answered. No option turns this off.
+
+**Rationale:**  
+- A new site works at once on the machine it is written on, and the step to the internet cannot be done wrongly without noticing.  
+- As the types have no case for everyone in plain text, later code cannot add it by accident.  
+- For a proxy on another machine, the operator must say that it encrypts, as the server cannot see it. Only the named machines are answered, so a forgotten firewall shows nothing.  
+- Rejected: a warning; a setting `allow_insecure`; counting private networks as safe (others are in them too).
+
+**Consequences:**  
+- A server started in a container for a proxy outside of it must name that proxy.  
+- Settings of earlier builds that listened for others in plain text are refused.  
+- What the named proxy does is the operator's to answer for.
+
+## 9.72 AD-071 — HTTPS and HTTP/2 with `hyper` and `rustls`, Not Pingora
+**Context:**  
+Earlier notes named Pingora, a framework for proxies. The server must encrypt and speak HTTP/2 on macOS, Windows, and Linux.
+
+**Decision:**  
+`adapter-http` adds `rustls` (with `aws-lc-rs`, through `tokio-rustls`) and the `http2` feature of `hyper`. Versions and methods are those that `rustls` offers by default. Limits that the libraries do not have are ours: for cancelled requests, for frames without a purpose, for answers nobody reads, and for how much of the server one visitor takes.
+
+**Rationale:**  
+- Pingora supports Windows only in part, and is made for passing requests on, which this server does not do; its cache and balancing would be unused.  
+- `hyper` was there already, and `rustls` already encrypts the way to Git remotes. `rustls` has no weak method that one could switch on.  
+- HTTP/2 multiplies what one connection can ask for, so each known attack has a test.  
+- Rejected: HTTP/2 in plain text (no browser speaks it); HTTP/3 for now (a second transport, for a gain on poor networks only).
+
+**Consequences:**  
+- When `hyper` or `rustls` change, the attacks' tests and the checks from outside say whether the limits still hold (TD-40).  
+- Programs older than TLS 1.2 cannot open a site.
+
+## 9.73 AD-072 — The Server Keeps Its Certificates Itself
+**Context:**  
+Encryption that calls for a second program and a timer is left out or ends unnoticed. Certificates live ever shorter.
+
+**Decision:**  
+The server obtains certificates from Let's Encrypt or any authority that speaks ACME, shows the proofs on its own ports, and renews when a third of the life is left or when the authority advises it. `adapter-acme` uses `instant-acme` for the protocol; when to ask and what to accept is decided by pure code in `domain` and `application`. What is kept is one secret in the secrets store. Certificates from elsewhere are read from files and looked at again every 30 seconds.
+
+**Rationale:**  
+- Five settings and one start lead from a local site to one on the internet.  
+- The moment to ask next is kept before each attempt, so that restarts cannot run into the authority's limits.  
+- The secrets store is already encrypted, closed to extensions, and backed up.  
+- Rejected: `certbot` beside the server (a second thing to install, not on every system); `rustls-acme` (its own cache and timing, which are what must follow our rules); proofs through DNS (needs the rights to each provider).
+
+**Consequences:**  
+- The terms of the authority must be accepted in the settings; nobody accepts them for the operator.  
+- The host names of a site are public, as authorities list every certificate.  
+- A server without a protection key for its secrets store does not start with an automatic certificate.

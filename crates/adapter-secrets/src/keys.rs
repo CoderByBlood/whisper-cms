@@ -194,41 +194,37 @@ impl Supplied for FileKey {
         let origin = path.display().to_string();
         File::open(path)
             .and_then(|file| {
-                let private = private(&file, path);
+                let exposed = exposed(&file);
                 let mut text = Zeroizing::new(Vec::new());
                 file.take(MAX_KEY_FILE)
                     .read_to_end(&mut text)
-                    .map(|_| (private, text))
+                    .map(|_| (exposed, text))
             })
             .map_err(|error| SecretsError::KeyUnavailable {
                 reason: format!("the key file {origin} cannot be read: {error}"),
             })
-            .and_then(|(private, text)| private.and_then(|()| parse(&text, &origin)))
+            .and_then(|(exposed, text)| {
+                if exposed {
+                    Err(SecretsError::KeyFileExposed { path: path.clone() })
+                } else {
+                    parse(&text, &origin)
+                }
+            })
     }
 }
 
-/// Refuses the key file at `path` when its group or others may read or write it.
+/// Whether the group of `file`, which holds a key, or others may read or write it.
 #[cfg(unix)]
-fn private(file: &File, path: &Path) -> Result<(), SecretsError> {
+pub(crate) fn exposed(file: &File) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    let exposed = file
-        .metadata()
-        .is_ok_and(|metadata| metadata.permissions().mode() & 0o077 != 0);
-    (!exposed)
-        .then_some(())
-        .ok_or_else(|| SecretsError::KeyFileExposed {
-            path: path.to_path_buf(),
-        })
+    file.metadata()
+        .is_ok_and(|metadata| metadata.permissions().mode() & 0o077 != 0)
 }
 
-/// Windows files have access control lists rather than modes; the site directory's are inherited.
+/// Windows files have access control lists rather than modes; those of the directory are inherited.
 #[cfg(not(unix))]
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "the same signature as the Unix check, which can refuse the file"
-)]
-fn private(_: &File, _: &Path) -> Result<(), SecretsError> {
-    Ok(())
+pub(crate) const fn exposed(_: &File) -> bool {
+    false
 }
 
 /// The key in the `WHISPER_SECRETS_KEY` variable, read once.

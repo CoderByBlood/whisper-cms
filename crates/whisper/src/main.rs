@@ -3,6 +3,7 @@
 //! docs/observability.md).
 
 mod address_resolve;
+mod certificate;
 mod cli;
 mod content_list;
 mod content_render;

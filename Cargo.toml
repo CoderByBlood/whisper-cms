@@ -40,7 +40,7 @@ strsim = "0.11"
 # Git read side (specs/007-git-repository-access/research.md R1, R3, R11).
 gix = { version = "0.91", default-features = false, features = ["parallel", "sha1", "blocking-network-client", "blocking-http-transport-reqwest-rust-tls", "index", "credentials"] }
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls"] }
-rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem", "x509-parser"] }
 rustls = "0.23"
 proptest = "1"
 tempfile = "3"
@@ -71,8 +71,14 @@ ammonia = "4.2"
 html5ever = "0.40"
 # Server runtime (specs/018-server-runtime/plan.md, Dependency Register).
 tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "net", "time", "signal", "sync", "macros"] }
-hyper = { version = "1.13", default-features = false, features = ["http1", "server"] }
+hyper = { version = "1.13", default-features = false, features = ["http1", "http2", "server"] }
 hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
+# HTTPS and certificates (specs/019-ingress-controller/plan.md, Dependency Register).
+# A client that only tests use; the same one that `hyper` speaks HTTP/2 with.
+h2 = "0.4"
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+x509-parser = "0.18"
+instant-acme = { version = "0.8.6", default-features = false, features = ["aws-lc-rs", "hyper-rustls", "x509-parser", "time"] }
 
 # Settings read by `cargo xtask` (specs/002-ci-pipeline/data-model.md).
 [workspace.metadata.xtask]

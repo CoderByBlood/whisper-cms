@@ -50,7 +50,7 @@ workspace {
                 }
 
                 group "Inbound adapters" {
-                    IngressController = component IngressController "Ingress Controller (adapter-http; CORS, methods, headers, rate limits)" "Rust" "Component,Adapter,Inbound"
+                    IngressController = component IngressController "Ingress Controller (adapter-http; encryption, rate limits, host, headers, sizes, CORS, methods)" "Rust" "Component,Adapter,Inbound"
                     WebServer = component WebServer "HTTP Router (adapter-http; maps page routes to the active theme and endpoint routes to plugins)" "Rust" "Component,Adapter,Inbound"
                 }
 
@@ -84,6 +84,7 @@ workspace {
                     OpsAdapter = component OpsAdapter "Operational Store Adapter (adapter-ops; change proposals, decisions, audit log, visitor personal data, operational settings)" "Embedded store" "Component,Adapter,Outbound"
                     PolicyEngine = component PolicyEngine "Policy Engine (declarative authorization)" "Rust" "Component,Adapter,Outbound,Security"
                     Secrets = component Secrets "Secrets Store (credentials, keys; never exposed to extensions)" "Rust" "Component,Adapter,Outbound,Security"
+                    CertificateAuthorityAdapter = component CertificateAuthorityAdapter "Certificate Authority Adapter (adapter-acme; orders and renews certificates)" "Rust" "Component,Adapter,Outbound,Security"
                     ModelGateway = component ModelGateway "Model Gateway (adapter-models; the only route to a model; never a dependency of request-path crates)" "Rust" "Component,Adapter,Outbound,Security"
                 }
 
@@ -109,6 +110,9 @@ workspace {
                 CLI -> CoreServices "Invokes setup and maintenance commands"
                 CLI -> IngressController "Starts and stops"
                 CLI -> WebServer "Starts and stops"
+                CoreServices -> CertificateAuthorityAdapter "Orders a certificate when one is due"
+                CoreServices -> IngressController "Puts a certificate in use"
+                CoreServices -> Secrets "Keeps the automatic certificate"
                 CLI -> ExtensionHost "Installs, upgrades, and validates extensions"
 
                 # Agent tasks (outside the request path)
@@ -143,19 +147,22 @@ workspace {
         
         Marketplace = softwareSystem Marketplace "Index of publicly available extensions (optional)" "External,System,Marketplace,Optional"
         ExternalServices = softwareSystem ExternalServices "Services that extensions are granted to call: media, email, spam checks, embed providers (optional)" "External,System,Optional"
+        CertificateAuthority = softwareSystem CertificateAuthority "Gives certificates for the site's host names, by default Let's Encrypt (optional)" "External,System,Optional"
         ModelEndpoint = softwareSystem ModelEndpoint "AI model used by the agents of agentic extensions (optional)" "External,System,Model,Optional"
 
         # People ↔ Systems
         admin -> AdminClient "Configures site, manages extensions, reviews proposals" "Local UI"
         admin -> CLI "Sets up and maintains server instances" "Command line"
         author -> AdminClient "Creates and edits content" "Local UI"
-        visitor -> IngressController "Requests pages and assets" "HTTP/HTTPS"
+        visitor -> IngressController "Requests pages and assets" "HTTPS"
 
         # Systems ↔ External Systems
         AdminClient -> GitRepo "Commit & push environment branches; review change proposals on the review branch" "Git"
         Server -> GitRepo "Pulls and verifies commits (content hot, configuration by blue-green swap); pushes pending change proposals to the review branch" "Git"
         AdminClient -> Marketplace "Search extension metadata" "" "Optional"
         OutboundNetwork -> ExternalServices "Calls granted hosts for extensions" "HTTPS" "Optional"
+        CertificateAuthorityAdapter -> CertificateAuthority "Orders certificates" "HTTPS (ACME)" "Optional"
+        CertificateAuthority -> IngressController "Checks proofs" "HTTPS/HTTP" "Optional"
         ModelGateway -> ModelEndpoint "Sends model requests for agent tasks; never from the request path" "" "Optional"
 
         deploymentEnvironment Server {
@@ -166,6 +173,10 @@ workspace {
 
             Edge = deploymentNode "Public Internet" "Network" {
                 softwareSystemInstance VisitorDesktop
+            }
+
+            AuthorityHost = deploymentNode "Certificate Authority" "Optional; by default Let's Encrypt" {
+                softwareSystemInstance CertificateAuthority
             }
 
             ModelHost = deploymentNode "Model Endpoint" "Optional; same machine or remote service" {
@@ -185,7 +196,7 @@ workspace {
 
             # Runtime relationships
             ProdServer -> GitServer "Pull; push the review branch" "Git"
-            Edge -> ProdServer "Traffic from visitors on configurable ports" "HTTP/HTTPS"
+            Edge -> ProdServer "Traffic from visitors on configurable ports" "HTTPS"
         }
 
         deploymentEnvironment Admin {
@@ -245,6 +256,7 @@ workspace {
             include EventBus ExtensionHost TemplateEngine CoreServices
             include ThemeHandlers PluginHandlers
             include IndexAdapter MarkupAdapter RenderedCache OpsAdapter GitAdapter PolicyEngine ExtDataAdapter
+            exclude "CoreServices -> IngressController"
             autolayout lr
             title "WhisperCMS - Server - Request Path (no model interaction)"
         }
@@ -263,6 +275,7 @@ workspace {
             include admin CLI CoreServices
             include IngressController WebServer ExtensionHost
             include GitAdapter IndexAdapter MarkupAdapter OpsAdapter PolicyEngine
+            include Secrets CertificateAuthorityAdapter CertificateAuthority
             exclude "IngressController -> WebServer"
             exclude "ExtensionHost -> CoreServices"
             autolayout lr

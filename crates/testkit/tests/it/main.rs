@@ -1,12 +1,15 @@
 //! The integration tests of `testkit`, built as one test binary so that it is compiled
 //! and linked once (each `tests/*.rs` file would otherwise be its own binary).
 
+mod acme;
 mod answers;
+mod certificates_conformance;
 mod collector;
 mod configuration_conformance;
 mod content_conformance;
 mod git;
 mod git_signed;
+mod http2;
 mod index_conformance;
 mod markup_conformance;
 mod media_conformance;

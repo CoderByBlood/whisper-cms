@@ -8,6 +8,7 @@
 mod document;
 mod fields;
 mod html;
+mod ingress;
 mod init;
 pub(crate) mod load;
 mod permalinks;
@@ -15,9 +16,11 @@ mod ports;
 mod problem;
 pub(crate) mod redirects;
 mod schema;
+mod serving;
 mod types;
 pub(crate) mod validate;
 pub(crate) mod walk;
+mod way;
 
 pub use document::{Key, Node, Position, SourceFile, Value};
 pub use init::{CreatedSite, InitError, NewSite, init, starter_title};
@@ -31,7 +34,8 @@ pub use ports::{
 };
 pub use problem::{COMMAND_LINE, Invalid, MAX_PROBLEMS_PER_FILE, Problem, ProblemCode, Problems};
 pub use schema::{
-    FIELD_SCHEMA, Field, FieldKind, REDIRECT_SCHEMA, SETTINGS_SCHEMA, SITE_SCHEMA, TAXONOMY_SCHEMA,
-    TYPE_SCHEMA,
+    CORS_SCHEMA, FIELD_SCHEMA, Field, FieldKind, REDIRECT_SCHEMA, SETTINGS_SCHEMA, SITE_SCHEMA,
+    TAXONOMY_SCHEMA, TYPE_SCHEMA,
 };
 pub use validate::{validate_settings, validate_site};
+pub use way::check_serving_way;

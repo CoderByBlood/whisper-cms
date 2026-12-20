@@ -1,0 +1,60 @@
+@startuml WhisperCMS-Flow-Server-Certificate
+!include _style.iuml
+title WhisperCMS - Keeping an Automatic Certificate (arc42 6.2)
+
+|Server|
+start
+:Bind the encrypted and the plain port;
+
+|Secrets Store|
+:Read the certificate, the account,
+and the next moment to ask;
+
+|Server|
+if (Does a kept certificate fit the names and the moment?) then (yes)
+  :Serve the site with it;
+else (no)
+  :Serve no site yet;
+endif
+
+repeat
+  |Server|
+  :Wait until the next moment;
+
+  if (Is a certificate missing, or a third
+  of its life left, or a renewal advised?) then (yes)
+
+    |Secrets Store|
+    :Keep the count of attempts and
+    the next moment, then ask;
+
+    |Certificate Authority|
+    :Take the order, and name a proof
+    for each host;
+
+    |Server|
+    :Show each proof in a TLS handshake or at
+    ""/.well-known/acme-challenge/"" of the plain port;
+
+    |Certificate Authority|
+    :Connect to each host and check its proof;
+
+    if (Is a certificate given that the server can use?) then (yes)
+
+      |Secrets Store|
+      :Keep the certificate and its key;
+
+      |Server|
+      :Use it for new connections;
+    else (no)
+
+      |Server|
+      :Say why, and when it asks next;
+    endif
+  else (no)
+  endif
+repeat while (Is the server to go on?) is (yes) not (no)
+
+|Server|
+stop
+@enduml

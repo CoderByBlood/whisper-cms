@@ -81,7 +81,7 @@ Quality
 | --- | -------- | -------------------- |
 | **S-01** | Malicious plugin attempts filesystem access outside its sandbox. | Sandbox denies call; error logged; site continues serving requests. |
 | **S-02** | Admin modifies core settings incorrectly. | Validation fails; transaction rolled back; invalid commit rejected by Git hook. |
-| **S-03** | Network request with malformed headers reaches server. | Ingress rejects request before routing. |
+| **S-03** | A request with a missing, repeated, or malformed header, a method that is not offered, or too large an address, head, or body reaches the server. | The ingress controller refuses it with its own status before anything is looked up for it: the contract tests' fake site is asked for nothing (AD-068). |
 | **S-04** | Unauthorized theme attempts privileged API. | Policy check denies action; incident recorded. |
 | **S-05** | Request-path handler attempts a model request. | Model gateway is not available on the request path; request denied and logged; response completes without model interaction. |
 | **S-06** | Agent requests a model without a granted model capability. | Model gateway denies the request; incident recorded; no credentials exposed. |
@@ -92,6 +92,8 @@ Quality
 | **S-11** | A tampered or unsigned extension package is placed in the repository. | Signature verification fails on load; the package is not loaded; incident recorded; the site keeps serving. |
 | **S-12** | A visitor submits a comment with name, email, and IP address. | Personal data stored only in the operational store; any committed comment carries only the approved text and a pseudonymous submitter identifier; an erasure request deletes the data without rewriting Git history. |
 | **S-13** | Content holds script, a hostile address, HTML that closes the theme's elements, or a pattern made to exhaust the parser. | `whisper validate` refuses it with its line; rendered anyway, the HTML holds only what the site permits, or the body is refused as over a limit; the time stays in step with its size (AD-060; the attack catalogue and the complexity timing test). |
+| **S-14** | Settings would let other machines ask for the site in plain text. | `whisper validate` reports it and the server does not start; a test goes through every combination of the settings (AD-070). |
+| **S-15** | The certificate authority is unreachable, or refuses, for weeks before a certificate ends. | The certificate in use stays, the server asks again at growing intervals and says why, and warnings become errors in the last seven days (AD-072). |
 
 ### 10.4.2 Performance Scenarios
 | ID | Scenario | Response / Mechanism |
@@ -106,10 +108,13 @@ Quality
 | **P-08** | A visitor requests any address of a site of 10,000 items with 500 terms: an item, an archive or listing page, a non-canonical form, or nothing. | One point read and at most one range scan answer it in under 10 ms; computing addresses adds at most 10 % to a rebuild (AD-056; the index timing test). |
 | **P-09** | A visitor follows an old link to an item that moved, on a site of 10,000 items with 1,000 commits and 10,000 declared and 10,000 automatic redirects. | The visitor is sent to the present address in one step, found in under 10 ms; a full rebuild, its history included, takes under 60 seconds (AD-058, AD-059; the index timing test). |
 | **P-10** | A 10 KB post with 20 links to other items is rendered on a site of 10,000 items. | Rendered in under 5 ms, and the full rebuild that checks every link stays under 60 seconds (AD-061; the index timing test). |
-
 | **P-11** | A server starts for a site of 1,000 posts and 300 commits whose index is up to date. | It accepts requests within 1 second, not counting a remote; idle, it takes under 50 MB of memory and no processor time (the timing test of `whisper serve`). |
 | **P-12** | 50 visitors at a time ask for pages, archives, and media of a site of 10,000 posts. | 95 % of answers take under 50 ms (the same timing test). |
 | **P-13** | A server is stopped while it answers. | No answer that had begun is cut off within 30 seconds, in 100 stops of 100 (the same timing test). |
+| **P-14** | One visitor sends ten times the default limit while 50 others read a site of 10,000 posts. | That visitor is refused (429) once the allowance is used up, and 95 % of the others' answers still take under 50 ms (the same timing test). |
+| **P-15** | A million visitors with different addresses each send a request. | The server's memory grows by at most 16 MB (the same timing test; AD-069). |
+| **P-16** | 50 visitors at a time read a site of 10,000 posts over HTTPS, with HTTP/1.1 or HTTP/2. | 95 % of answers take under 50 ms, and an idle server takes under 50 MB (the timing test of HTTPS). |
+| **P-17** | A visitor attacks over HTTP/2: rapid cancelling, endless headers, floods of frames, or unread answers. | The others' answers still take under 50 ms for 95 %, and memory grows by at most 16 MB (the same timing test; AD-071). |
 
 ### 10.4.3 User Experience Scenarios
 | ID | Scenario | Response / Mechanism |

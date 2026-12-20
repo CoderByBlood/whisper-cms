@@ -59,6 +59,14 @@ pub enum SecretsError {
         /// The secret.
         name: SecretName,
     },
+    /// Only the server writes this secret.
+    #[error(
+        "`{name}` is written by the server itself; `whisper secret remove` makes it begin anew"
+    )]
+    Reserved {
+        /// The secret.
+        name: SecretName,
+    },
     /// The site configuration does not define the environment.
     #[error(
         "the site has no environment `{environment}`; its environments are {}",
@@ -114,6 +122,7 @@ impl SecretsError {
             Self::Damaged { .. } => "damaged",
             Self::UnsupportedVersion { .. } => "unsupported_version",
             Self::Missing { .. } => "missing",
+            Self::Reserved { .. } => "reserved",
             Self::UnknownEnvironment { .. } => "unknown_environment",
             Self::InvalidEnvironment { .. } => "invalid_environment",
             Self::Full { .. } => "full",

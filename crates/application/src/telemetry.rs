@@ -10,6 +10,8 @@ pub mod catalogue;
 use std::fmt;
 use std::marker::PhantomData;
 
+use domain::certificate::CertificateFacts;
+
 /// The unit a metric is measured in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unit {
@@ -237,6 +239,13 @@ pub trait Metrics {
 
     /// Sets `gauge` to `value` for `labels`. Values that are not finite are dropped.
     fn set(&self, gauge: &Gauge, value: f64, labels: &[Label]);
+
+    /// Sets `gauge` to `value` for `certificate`: label `names` has its names, with `,` between
+    /// them, and label `issuer` its issuer. Values that are not finite are dropped.
+    ///
+    /// These are the only labels that are not fixed text. A server shows its certificate to
+    /// everyone who connects, so none of this can be a secret, and it has one at a time.
+    fn set_certificate(&self, gauge: &Gauge, value: f64, certificate: &CertificateFacts);
 }
 
 impl<M: Metrics + ?Sized> Metrics for &M {
@@ -250,5 +259,9 @@ impl<M: Metrics + ?Sized> Metrics for &M {
 
     fn set(&self, gauge: &Gauge, value: f64, labels: &[Label]) {
         (**self).set(gauge, value, labels);
+    }
+
+    fn set_certificate(&self, gauge: &Gauge, value: f64, certificate: &CertificateFacts) {
+        (**self).set_certificate(gauge, value, certificate);
     }
 }

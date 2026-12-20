@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use application::serving::Answers;
 use application::telemetry::Metrics;
+use domain::serving_way::{LoopbackAddress, SiteHosts};
 use jiff::Timestamp;
 use tokio::net::TcpListener;
 use tokio::runtime::{Builder, Runtime};
@@ -15,8 +16,10 @@ use tokio::sync::{Semaphore, watch};
 use tokio::time::sleep;
 
 use crate::connection;
-use crate::respond::Site;
+use crate::ingress::{Ingress, IngressRules};
+use crate::respond::{Site, Visit, connection_refused};
 use crate::signals::{Signals, stop_at};
+use crate::tls::ServingCertificates;
 
 /// The most requests that are answered at the same moment; more wait.
 const ANSWERING_THREADS: usize = 64;
@@ -26,12 +29,40 @@ const ANSWERING_THREADS: usize = 64;
 pub struct Limits {
     /// The size of a request's head, in bytes; at least 8 KiB.
     pub head_bytes: usize,
+    /// The length of an address with its query, in bytes.
+    pub address_bytes: usize,
+    /// The stated size of a request's body, in bytes. Bodies are never read.
+    pub body_bytes: u64,
     /// The time to send a request's head, and how long a connection may stay unused.
     pub head_time: Duration,
     /// How long an answer may wait for the visitor to read more of it.
     pub stalled: Duration,
     /// The open connections. More wait to be accepted.
     pub connections: u16,
+    /// The open connections of one visitor; more are closed. Trusted proxies may have any number.
+    pub visitor_connections: u16,
+    /// The visitors whose use of their allowance is remembered at the same time.
+    pub visitors: usize,
+    /// How often visitors who have their full allowance again are forgotten.
+    pub forgetting: Duration,
+    /// The time to greet and agree on encryption.
+    pub handshake: Duration,
+    /// The answers that are prepared for one visitor at the same moment; more wait.
+    pub visitor_answers: usize,
+    /// The answers to one visitor that are not wholly sent; more wait.
+    pub visitor_unfinished: usize,
+    /// The requests at the same moment over one connection of HTTP/2.
+    pub streams: u32,
+    /// The requests that one connection of HTTP/2 may cancel; more are too many if it finishes
+    /// fewer.
+    pub cancelled: usize,
+    /// The requests of one connection of HTTP/2 that the server may have to give up because of the
+    /// visitor's errors.
+    pub own_resets: usize,
+    /// The bytes that one connection of HTTP/2 may send besides those that its requests need.
+    pub idle_bytes: u64,
+    /// How long the answers over a connection of HTTP/2 may wait for the visitor to read more.
+    pub unread: Duration,
     /// The time that requests in progress have to finish when the server stops.
     pub finishing: Duration,
     /// The wait before accepting again after the system could not open a connection.
@@ -42,9 +73,22 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             head_bytes: 16 * 1024,
+            address_bytes: 8 * 1024,
+            body_bytes: 1024 * 1024,
             head_time: Duration::from_secs(15),
             stalled: Duration::from_secs(30),
             connections: 1_000,
+            visitor_connections: 100,
+            visitors: 200_000,
+            forgetting: Duration::from_mins(1),
+            handshake: Duration::from_secs(15),
+            visitor_answers: 16,
+            visitor_unfinished: 200,
+            streams: 100,
+            cancelled: 200,
+            own_resets: 100,
+            idle_bytes: 256 * 1024,
+            unread: Duration::from_secs(30),
             finishing: Duration::from_secs(30),
             pause: Duration::from_millis(100),
         }
@@ -95,58 +139,145 @@ pub struct Stopped {
     pub closed: usize,
 }
 
+/// Where a server listens, and what it does there (specs/019-ingress-controller research R13).
+#[derive(Clone, Debug)]
+pub enum Listening {
+    /// The site in plain HTTP, for this machine only.
+    SameMachine(LoopbackAddress),
+    /// The site over HTTPS, for everyone.
+    Encrypted {
+        /// Where the site is.
+        listen: SocketAddr,
+        /// Where plain HTTP is answered with the way to the site, if anywhere.
+        http: Option<SocketAddr>,
+        /// The only hosts that are served.
+        hosts: SiteHosts,
+        /// What visitors are encrypted for with.
+        certificates: ServingCertificates,
+    },
+    /// The site in plain HTTP, for trusted proxies and this machine only.
+    BehindProxy(SocketAddr),
+}
+
+/// What a port does.
+#[derive(Debug)]
+pub(crate) enum Port {
+    /// Serves the site in plain HTTP to this machine, and to trusted `proxies` if they may.
+    Plain { proxies: bool },
+    /// Serves the site over HTTPS.
+    Encrypted {
+        hosts: SiteHosts,
+        certificates: ServingCertificates,
+    },
+    /// Sends everyone to the site, and proves to an authority who this is.
+    Redirect { certificates: ServingCertificates },
+}
+
 /// A server that listens. Connections wait until it runs.
 #[derive(Debug)]
 pub struct Server {
     runtime: Runtime,
-    listener: TcpListener,
+    listeners: Vec<(TcpListener, Port)>,
     address: SocketAddr,
+    plain_address: Option<SocketAddr>,
     signals: Signals,
     stopper: Stopper,
 }
 
+/// What listening on `address` gave.
+fn bound<T>(address: SocketAddr, result: io::Result<T>) -> Result<T, BindError> {
+    result.map_err(|error| BindError {
+        address,
+        reason: error.to_string(),
+    })
+}
+
 impl Server {
-    /// Listens on `listen`; port 0 lets the system choose one. From then on Ctrl+C, and the
-    /// platform's other ways to end a program, stop the server instead of ending the process.
+    /// Listens as `listening` says, on every port or on none; port 0 lets the system choose one. From
+    /// then on Ctrl+C, and the platform's other ways to end a program, stop the server instead of
+    /// ending the process.
     ///
     /// # Errors
     ///
     /// [`BindError`].
-    pub fn bind(listen: SocketAddr) -> Result<Self, BindError> {
-        StdTcpListener::bind(listen)
-            .and_then(Self::on)
-            .map_err(|error| BindError {
-                address: listen,
-                reason: error.to_string(),
+    pub fn bind(listening: Listening) -> Result<Self, BindError> {
+        let (address, ports) = match listening {
+            Listening::SameMachine(address) => {
+                let address = address.get();
+                (address, vec![(address, Port::Plain { proxies: false })])
+            }
+            Listening::BehindProxy(address) => {
+                (address, vec![(address, Port::Plain { proxies: true })])
+            }
+            Listening::Encrypted {
+                listen,
+                http,
+                hosts,
+                certificates,
+            } => {
+                let redirect = http.map(|http| {
+                    let certificates = certificates.clone();
+                    (http, Port::Redirect { certificates })
+                });
+                let site = Port::Encrypted {
+                    hosts,
+                    certificates,
+                };
+                (
+                    listen,
+                    [(listen, site)].into_iter().chain(redirect).collect(),
+                )
+            }
+        };
+        ports
+            .into_iter()
+            .map(|(address, port)| {
+                bound(address, StdTcpListener::bind(address)).map(|listener| (listener, port))
             })
+            .collect::<Result<Vec<_>, _>>()
+            .and_then(|ports| bound(address, Self::with(ports)))
     }
 
-    /// Uses `listener`, which already listens, as [`bind`](Self::bind) does.
+    /// Uses `listener`, which already listens, and serves the site there in plain HTTP to this machine
+    /// only, whatever its address. Otherwise as [`bind`](Self::bind).
     ///
     /// # Errors
     ///
     /// The system's error when the listener cannot be used.
     pub fn on(listener: StdTcpListener) -> io::Result<Self> {
+        Self::with(vec![(listener, Port::Plain { proxies: false })])
+    }
+
+    /// Uses the listeners of `ports`, of which the first is the site's.
+    fn with(ports: Vec<(StdTcpListener, Port)>) -> io::Result<Self> {
         Builder::new_multi_thread()
             .enable_all()
             .max_blocking_threads(ANSWERING_THREADS)
             .thread_name("whisper-http")
             .build()
             .and_then(|runtime| {
-                // The listener and the signals belong to the runtime.
+                // The listeners and the signals belong to the runtime.
                 let entered = runtime.enter();
-                let parts = listener
-                    .set_nonblocking(true)
-                    .and_then(|()| listener.local_addr())
-                    .and_then(|address| {
-                        TcpListener::from_std(listener)
-                            .and_then(|listener| Signals::new().map(|s| (address, listener, s)))
+                let ready = ports
+                    .into_iter()
+                    .map(|(listener, port)| {
+                        listener
+                            .set_nonblocking(true)
+                            .and_then(|()| TcpListener::from_std(listener))
+                            .map(|listener| (listener, port))
+                    })
+                    .collect::<io::Result<Vec<_>>>()
+                    .and_then(|listeners| {
+                        addresses(&listeners).and_then(|addresses| {
+                            Signals::new().map(|signals| (listeners, addresses, signals))
+                        })
                     });
                 drop(entered);
-                parts.map(|(address, listener, signals)| Self {
+                ready.map(|(listeners, (address, plain_address), signals)| Self {
                     runtime,
-                    listener,
+                    listeners,
                     address,
+                    plain_address,
                     signals,
                     stopper: Stopper(watch::Sender::new(0)),
                 })
@@ -159,6 +290,12 @@ impl Server {
         self.address
     }
 
+    /// The address where it answers plain HTTP with the way to the site, if there is one.
+    #[must_use]
+    pub const fn plain_address(&self) -> Option<SocketAddr> {
+        self.plain_address
+    }
+
     /// Stops the server while it runs.
     #[must_use]
     pub fn stopper(&self) -> Stopper {
@@ -166,29 +303,60 @@ impl Server {
     }
 
     /// Answers requests with `answers` until the server is asked to stop and has finished those in
-    /// progress, within `limits`. `clock` is read once for each request.
-    pub fn run<A, C, M>(self, limits: Limits, answers: Arc<A>, clock: C, metrics: M) -> Stopped
+    /// progress, within `limits`. `answers` is asked only for requests that pass the checks of
+    /// the ingress controller, which goes by `rules`, and not for the server's health; `clock` is
+    /// read once for each of those.
+    pub fn run<A, C, M>(
+        self,
+        limits: Limits,
+        rules: IngressRules,
+        answers: Arc<A>,
+        clock: C,
+        metrics: M,
+    ) -> Stopped
     where
         A: Answers,
         C: Fn() -> Timestamp + Send + Sync + 'static,
         M: Metrics + Send + Sync + 'static,
     {
         let asked = Asked(self.stopper.0.subscribe());
-        let site = Arc::new(Site::new(answers, clock, metrics, asked.clone()));
+        let ingress = Ingress::new(rules, &limits);
+        if let Some(forgetting) = ingress.forgetting() {
+            self.runtime.spawn(forgetting.every(limits.forgetting));
+        }
+        let site = Site::new(answers, clock, metrics, asked.clone(), ingress);
         self.runtime.spawn(stop_at(self.signals, self.stopper));
         let closed = self
             .runtime
-            .block_on(accept(self.listener, limits, site, asked));
+            .block_on(accept(self.listeners, limits, Arc::new(site), asked));
         // Ends what is left without waiting for it.
         self.runtime.shutdown_background();
         Stopped { closed }
     }
 }
 
+/// Reports that a connection could not be accepted, most often for the system's limit of open files,
+/// and waits for `pause`: it passes when connections close, and accepting again at once would only
+/// keep the processor busy.
+async fn not_accepted(error: &std::io::Error, pause: Duration) {
+    let error = error.to_string();
+    tracing::warn!(error, "a connection could not be accepted");
+    sleep(pause).await;
+}
+
+/// The addresses of `listeners`: the site's, and that of the port beside it.
+fn addresses(listeners: &[(TcpListener, Port)]) -> io::Result<(SocketAddr, Option<SocketAddr>)> {
+    let mut addresses = listeners.iter().map(|(listener, _)| listener.local_addr());
+    addresses
+        .next()
+        .unwrap_or(Err(io::Error::from(io::ErrorKind::AddrNotAvailable)))
+        .and_then(|site| addresses.next().transpose().map(|plain| (site, plain)))
+}
+
 /// Serves each connection in its own task until the server is `asked` to stop, then waits for
 /// those still open. Gives how many it stopped waiting for.
 async fn accept<A, C, M>(
-    listener: TcpListener,
+    listeners: Vec<(TcpListener, Port)>,
     limits: Limits,
     site: Arc<Site<A, C, M>>,
     mut asked: Asked,
@@ -198,8 +366,49 @@ where
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
 {
-    // A connection has a permit for as long as it is open.
+    // A connection has a permit for as long as it is open, whichever port it came to.
     let open = Arc::new(Semaphore::new(usize::from(limits.connections)));
+    let ports = listeners
+        .into_iter()
+        .map(|(listener, port)| {
+            let (site, open, asked) = (Arc::clone(&site), Arc::clone(&open), asked.clone());
+            tokio::spawn(accept_on(
+                listener,
+                Arc::new(port),
+                limits,
+                site,
+                open,
+                asked,
+            ))
+        })
+        .collect::<Vec<_>>();
+    asked.times(1).await;
+    for port in ports {
+        // From then on the system refuses new connections.
+        let _ = port.await;
+    }
+    tokio::select! {
+        biased;
+        _ = open.acquire_many(u32::from(limits.connections)) => {}
+        () = asked.times(2) => {}
+        () = sleep(limits.finishing) => {}
+    }
+    usize::from(limits.connections).saturating_sub(open.available_permits())
+}
+
+/// Serves the connections that come to one `port`, until the server is `asked` to stop.
+async fn accept_on<A, C, M>(
+    listener: TcpListener,
+    port: Arc<Port>,
+    limits: Limits,
+    site: Arc<Site<A, C, M>>,
+    open: Arc<Semaphore>,
+    mut asked: Asked,
+) where
+    A: Answers,
+    C: Fn() -> Timestamp + Send + Sync + 'static,
+    M: Metrics + Send + Sync + 'static,
+{
     loop {
         let next = async {
             let permit = Arc::clone(&open).acquire_owned().await;
@@ -211,30 +420,26 @@ where
             next = next => next,
         };
         match accepted {
-            Ok((stream, _)) => {
-                let connection =
-                    connection::serve(stream, limits, Arc::clone(&site), asked.clone());
-                tokio::spawn(async move {
-                    connection.await;
-                    drop(permit);
-                });
+            Ok((stream, peer)) => {
+                let peer = peer.ip();
+                // Without a place, the connection is closed here and its permit is free again.
+                match site.ingress.place(peer, &port) {
+                    Ok(place) => {
+                        let visit = Visit {
+                            site: Arc::clone(&site),
+                            port: Arc::clone(&port),
+                            peer,
+                        };
+                        let connection = connection::serve(stream, visit, limits, asked.clone());
+                        tokio::spawn(async move {
+                            connection.await;
+                            drop((place, permit));
+                        });
+                    }
+                    Err(reason) => connection_refused(&site.metrics, reason),
+                }
             }
-            // Most often the system's limit of open files. It passes when connections close, and
-            // accepting again at once would only keep the processor busy.
-            Err(error) => {
-                let error = error.to_string();
-                tracing::warn!(error, "a connection could not be accepted");
-                sleep(limits.pause).await;
-            }
+            Err(error) => not_accepted(&error, limits.pause).await,
         }
     }
-    // From here on the system refuses new connections.
-    drop(listener);
-    tokio::select! {
-        biased;
-        _ = open.acquire_many(u32::from(limits.connections)) => {}
-        () = asked.times(2) => {}
-        () = sleep(limits.finishing) => {}
-    }
-    usize::from(limits.connections).saturating_sub(open.available_permits())
 }

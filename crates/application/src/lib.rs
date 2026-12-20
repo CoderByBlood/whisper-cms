@@ -4,6 +4,7 @@
 //! `domain`, performs no I/O, and compiles for every supported platform without target-specific
 //! code (Principle XVIII).
 
+pub mod certificates;
 pub mod configuration;
 pub mod content;
 pub mod index;

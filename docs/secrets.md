@@ -89,6 +89,17 @@ whisper secret new-key /run/keys/whisper.key
 A secret name is 1 to 128 lowercase letters, digits, `.`, `_`, and `-`, starting with a lowercase
 letter, such as `git.remote.token`.
 
+## The certificate that the server obtains
+
+With an [automatic certificate](https.md), `whisper serve` keeps the certificate, its key, its account
+with the certificate authority, and when it may ask again, in one secret of the environment it serves:
+`tls.automatic`. Only the server writes it, so `whisper secret set` refuses the name. `whisper secret
+list` shows it, and after `whisper secret remove tls.automatic` the next start asks for another
+certificate with a new account. Without a protection key the server does not start, as it could not keep
+what it obtains and would ask the authority again at every start, until that refuses.
+
+A certificate of your own stays in its files and never enters the store.
+
 ## The Git remote's token
 
 `git.remote.token` is the token `whisper pull` sends to an HTTPS remote that asks for credentials,
@@ -124,7 +135,7 @@ To restore, put `store` back in `secrets/` and make the same key available.
 | ------ | ---- |
 | 0 | Success. |
 | 1 | The store cannot be read or written, or the value cannot be read from standard input. |
-| 2 | A bad secret name, an unknown or missing `--environment`, an empty or oversized value, a value given on the command line, or `rekey` without `--new-key-file` when the key is supplied by a file or variable. |
+| 2 | A bad secret name, `set` for `tls.automatic`, an unknown or missing `--environment`, an empty or oversized value, a value given on the command line, or `rekey` without `--new-key-file` when the key is supplied by a file or variable. |
 | 65 | The store is altered or damaged, its format version is newer than this release reads, or `remove` names a secret that is not stored. |
 | 69 | The protection key is unavailable: no platform store, no saved key while a store exists, an unset variable, or an unreadable key file. |
 | 73 | The store already holds 1,024 secrets, or `new-key` cannot create its file (including when the file exists). |
@@ -137,6 +148,6 @@ Errors name the environment and the secret, and never the value or the key.
 
 Every operation opens a `whisper.secrets.operation` span, with fields `operation` (`set`, `list`,
 `remove`, `read`, `rekey`), `environment`, `name`, `reader` (for reads: `git_remote`,
-`commit_signer`, `model_gateway`), and `outcome`. It also adds one to the
+`commit_signer`, `model_gateway`, `certificate_keeper`), and `outcome`. It also adds one to the
 `whisper.secrets.operations` counter, labelled `operation` and `outcome`
 ([observability](observability.md)). Values and keys are never recorded.

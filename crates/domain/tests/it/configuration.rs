@@ -1,15 +1,17 @@
 //! Contract tests for `domain::configuration` (contracts/library-api.md; data-model.md
 //! "Domain types" and "Fingerprint encoding").
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use domain::address::Address;
 use domain::configuration::{
     BaseAddress, BranchName, EnvironmentName, Environments, Fingerprint, INDEX_DIRECTORY,
     InstanceSettings, InvalidValue, REPOSITORY_DIRECTORY, RemoteAddress, RepositorySource,
     SETTINGS_SCHEMA, SITE_CONFIGURATION_FILE, SITE_SCHEMA, SchemaVersion, ServerSettings,
     SiteConfiguration, SiteDescription, SiteDirectory, SiteTitle, TimeZoneName, time_zone_names,
 };
+use domain::ingress::{CorsRule, CorsRules, Network, Origin, RateLimit, TrustedProxies};
 use domain::repository::CommitId;
 
 type TestResult = Result<(), InvalidValue>;
@@ -951,6 +953,60 @@ fn permitted_html_is_part_of_a_site_and_of_its_fingerprint_only_when_added_to() 
 }
 
 #[test]
+fn ingress_rules_are_part_of_a_site_and_of_its_fingerprint_only_when_changed() -> TestResult {
+    let base = site("Example", None, "UTC", &[("production", "main")])?;
+    assert_eq!(base.rate_limit(), Some(RateLimit::default()));
+    assert!(base.cors().is_empty());
+    let mut prints = BTreeSet::from([base.fingerprint().to_string()]);
+    let written = base
+        .clone()
+        .with_rate_limit(Some(RateLimit::new(1_200, Some(600))?))
+        .with_cors(CorsRules::default());
+    assert_eq!(written.fingerprint(), base.fingerprint());
+    for limit in [
+        None,
+        Some(RateLimit::new(1_200, Some(601))?),
+        Some(RateLimit::new(1_201, Some(600))?),
+    ] {
+        let changed = base.clone().with_rate_limit(limit);
+        assert_eq!(changed.rate_limit(), limit);
+        assert!(
+            prints.insert(changed.fingerprint().to_string()),
+            "{limit:?}"
+        );
+    }
+    let origin = |text| Origin::parse(text);
+    let app = origin("https://app.example.com")?;
+    let other = origin("https://other.example")?;
+    let media = Address::new(["media"])?;
+    let named = |origins| CorsRule::named(media.clone(), origins).map_err(|_| InvalidValue::Empty);
+    for rule in [
+        CorsRule::everyone(Address::home()),
+        CorsRule::everyone(media.clone()),
+        named(vec![app.clone()])?,
+        named(vec![app.clone(), other.clone()])?,
+    ] {
+        let rules = CorsRules::new(vec![rule]).map_err(|_| InvalidValue::Empty)?;
+        let changed = base.clone().with_cors(rules.clone());
+        assert_eq!(changed.cors(), &rules);
+        assert!(
+            prints.insert(changed.fingerprint().to_string()),
+            "{rules:?}"
+        );
+    }
+    let print = |origins| {
+        named(origins).map(|rule| {
+            CorsRules::new(vec![rule]).map(|rules| base.clone().with_cors(rules).fingerprint())
+        })
+    };
+    assert_eq!(
+        print(vec![app.clone(), other.clone()])?,
+        print(vec![other, app])?
+    );
+    Ok(())
+}
+
+#[test]
 fn a_base_address_cannot_lie_where_the_servers_own_addresses_are() -> TestResult {
     for address in [
         "https://example.com/_whisper",
@@ -974,9 +1030,12 @@ fn a_server_listens_on_this_machine_only_unless_told_otherwise() -> TestResult {
     assert_eq!(settings.server(), &ServerSettings::default());
     assert_eq!(settings.server().listen.to_string(), "127.0.0.1:8080");
     assert_eq!(settings.server().environment, None);
+    assert_eq!(settings.server().trusted_proxies, TrustedProxies::default());
     let server = ServerSettings {
         listen: ServerSettings::listen("[::1]:0")?,
         environment: Some(EnvironmentName::new("staging")?),
+        trusted_proxies: TrustedProxies::new(vec![Network::parse("10.0.0.0/8")?])?,
+        ..ServerSettings::default()
     };
     assert_eq!(settings.with_server(server.clone()).server(), &server);
     for refused in ["localhost:8080", "127.0.0.1", "8080", ":8080", "", "::1:80"] {

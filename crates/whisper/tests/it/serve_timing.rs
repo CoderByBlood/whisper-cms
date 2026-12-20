@@ -11,19 +11,19 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use testkit::http::Connection;
+use testkit::http::{Connection, Reply};
 
 use crate::serving::Serving;
-use crate::site_repository::{ONE, Site};
+use crate::site_repository::{ONE, Site, site_toml};
 
 /// How much slower a build with debug assertions may be.
-const SLACK: u32 = if cfg!(debug_assertions) { 10 } else { 1 };
+pub const SLACK: u32 = if cfg!(debug_assertions) { 10 } else { 1 };
 
 /// A file larger than what the system keeps for a visitor.
 const PICTURE: usize = 300_000;
 
-/// Held by each test of this module while it measures.
-static MEASURING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Held by each test of `whisper serve`'s times while it measures.
+pub static MEASURING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn inline(path: &str, text: &str) -> String {
     format!("M 100644 inline {path}\ndata {}\n{text}\n", text.len())
@@ -31,7 +31,15 @@ fn inline(path: &str, text: &str) -> String {
 
 /// A site of `posts` posts of 10 KB and a picture, made by `commits` commits.
 fn site(posts: usize, commits: usize) -> Site {
+    site_with(&site_toml(ONE), posts, commits)
+}
+
+/// [`site`], whose `site.toml` is `toml`.
+pub fn site_with(toml: &str, posts: usize, commits: usize) -> Site {
     let site = Site::new(ONE);
+    if toml != site_toml(ONE) {
+        site.commit("main", &[("site.toml", toml.as_bytes())]);
+    }
     let body = "A line of the body of a post, long enough to give it some weight.\n".repeat(150);
     let mut stream = format!("reset refs/heads/plain\nfrom {}\n\n", site.head("main"));
     let picture = inline("media/picture.jpg", &"p".repeat(PICTURE));
@@ -58,7 +66,7 @@ fn site(posts: usize, commits: usize) -> Site {
 }
 
 /// The memory in kilobytes and the processor time of the process `id`, as `ps` tells them.
-fn usage(id: u32) -> (u64, String) {
+pub fn usage(id: u32) -> (u64, String) {
     let id = id.to_string();
     let shown = Command::new("ps")
         .args(["-o", "rss=,time=", "-p", &id])
@@ -93,9 +101,35 @@ fn a_site_of_a_thousand_posts_starts_in_a_second_and_then_idles() {
     assert!(memory < 50 * 1024, "{memory} KB");
 }
 
-/// One visitor's requests, one after another on one connection; gives how long each took.
-fn visit(address: SocketAddr, visitor: usize) -> Vec<Duration> {
-    let mut connection = Connection::open(address).unwrap();
+/// What gives the answer for an address, over one connection.
+pub trait Ask: FnMut(&str) -> Reply {}
+
+impl<F: FnMut(&str) -> Reply> Ask for F {}
+
+/// The address of `visitor`, as a proxy gives it.
+pub fn address(visitor: usize) -> std::net::Ipv4Addr {
+    std::net::Ipv4Addr::from(0x0a00_0000 + u32::try_from(visitor).unwrap())
+}
+
+/// How `visitor` asks over plain HTTP.
+fn plainly(address: SocketAddr, visitor: usize) -> impl Ask {
+    over(Connection::open(address).unwrap(), visitor)
+}
+
+/// How `visitor` asks over `connection`, of HTTP/1.1.
+pub fn over(mut connection: Connection, visitor: usize) -> impl Ask {
+    let from = address(visitor);
+    move |target| {
+        let request = format!(
+            "GET {target} HTTP/1.1\r\nHost: example.com\r\nX-Forwarded-For: {from}\r\n\r\n"
+        );
+        connection.send(&request).unwrap();
+        connection.answer().unwrap()
+    }
+}
+
+/// One visitor's requests, one after another; gives how long each took.
+fn visit(mut ask: impl Ask, visitor: usize) -> Vec<Duration> {
     (0..200)
         .map(|at| {
             let index = (visitor * 977 + at * 131) % 10_000;
@@ -105,10 +139,8 @@ fn visit(address: SocketAddr, visitor: usize) -> Vec<Duration> {
                 2 => (format!("/2026/01/01/nothing-{index}/"), 404),
                 _ => (format!("/2026/01/01/p{index}/"), 503),
             };
-            let request = format!("GET {target} HTTP/1.1\r\nHost: localhost\r\n\r\n");
             let started = Instant::now();
-            connection.send(&request).unwrap();
-            let reply = connection.answer().unwrap();
+            let reply = ask(&target);
             let elapsed = started.elapsed();
             assert_eq!(reply.status, status, "{target}");
             elapsed
@@ -121,18 +153,120 @@ fn fifty_visitors_of_ten_thousand_posts_are_answered_in_fifty_milliseconds() {
     let _measuring = MEASURING.lock();
     let site = site(10_000, 10);
     let server = Serving::start(&site, &[]);
-    let address = server.address;
-    let visitors: Vec<_> = (0..50)
-        .map(|visitor| thread::spawn(move || visit(address, visitor)))
-        .collect();
-    let mut times: Vec<Duration> = visitors
-        .into_iter()
-        .flat_map(|visitor| visitor.join().unwrap())
-        .collect();
+    let slow = fifty_visitors(|visitor| plainly(server.address, visitor));
+    assert!(slow < Duration::from_millis(50) * SLACK, "{slow:?}");
+}
+
+/// The time within which 95 % of the answers to 50 visitors at once are given, each of whom asks as
+/// `connect` makes them.
+pub fn fifty_visitors<A: Ask>(connect: impl Fn(usize) -> A + Sync) -> Duration {
+    let mut times: Vec<Duration> = thread::scope(|scope| {
+        let visitors: Vec<_> = (0..50)
+            .map(|visitor| {
+                let connect = &connect;
+                scope.spawn(move || visit(connect(visitor), visitor))
+            })
+            .collect();
+        visitors
+            .into_iter()
+            .flat_map(|visitor| visitor.join().unwrap())
+            .collect()
+    });
     times.sort();
     let slow = times.get(times.len() * 95 / 100).copied().unwrap();
     println!("95 % of {} answers within {slow:?}", times.len());
+    slow
+}
+
+/// What specs/019-ingress-controller SC-003 asks for: a visitor who sends ten times the default
+/// limit, 200 requests a second, is refused and takes nothing from the others.
+#[test]
+fn one_visitor_who_asks_too_much_does_not_slow_the_others() {
+    let _measuring = MEASURING.lock();
+    let site = site(10_000, 10);
+    let server = Serving::start(&site, &[]);
+    let address = server.address;
+    let (stopping, refused) = (AtomicBool::new(false), AtomicUsize::new(0));
+    let slow = thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut connection = Connection::open(address).unwrap();
+            let request =
+                "GET /media/picture.jpg HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 198.51.100.1\r\n\r\n";
+            while !stopping.load(Ordering::SeqCst) {
+                connection.send(request).unwrap();
+                if connection.answer().unwrap().status == 429 {
+                    refused.fetch_add(1, Ordering::SeqCst);
+                }
+                thread::sleep(Duration::from_millis(4));
+            }
+        });
+        // Until the burst is used up.
+        while refused.load(Ordering::SeqCst) == 0 {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let slow = fifty_visitors(|visitor| plainly(address, visitor));
+        stopping.store(true, Ordering::SeqCst);
+        slow
+    });
+    println!("{} requests refused meanwhile", refused.into_inner());
     assert!(slow < Duration::from_millis(50) * SLACK, "{slow:?}");
+}
+
+/// What specs/019-ingress-controller SC-004 asks for, with a limit that makes the server remember
+/// each visitor for a minute.
+#[test]
+fn a_million_visitors_take_little_memory() {
+    let _measuring = MEASURING.lock();
+    let site = site_with(&(site_toml(ONE) + ONE_EACH), 10, 1);
+    let server = Serving::start(&site, &[]);
+    let address = server.address;
+    a_million_visitors(&server, || Connection::open(address).unwrap());
+}
+
+/// A limit of one request for each visitor.
+pub const ONE_EACH: &str = "\n[rate_limit]\nrequests_per_minute = 1\nburst = 1\n";
+
+/// Asks `server` for a million visitors over what `connect` opens, and measures what they add.
+pub fn a_million_visitors(server: &Serving, connect: impl Fn() -> Connection + Sync) {
+    const AT_ONCE: u32 = 100;
+    let visits = |first: u32, count: u32| {
+        let mut connection = connect();
+        for group in (first..first + count).step_by(AT_ONCE as usize) {
+            let requests = (group..group + AT_ONCE).fold(String::new(), |mut all, visitor| {
+                // Scattered, and each only once, as the factor is odd.
+                let visitor = std::net::Ipv4Addr::from(visitor.wrapping_mul(0x9e37_79b1));
+                let _ = write!(
+                    all,
+                    "PUT / HTTP/1.1\r\nHost: example.com\r\nX-Forwarded-For: {visitor}\r\n\r\n"
+                );
+                all
+            });
+            connection.send(&requests).unwrap();
+            for _ in 0..AT_ONCE {
+                assert_eq!(connection.answer().unwrap().status, 405);
+            }
+        }
+    };
+    // Each of eight connections is for visitors of its own, from `skip` on.
+    let all = |skip: u32, each: u32| {
+        thread::scope(|scope| {
+            for worker in 0..8 {
+                let visits = &visits;
+                scope.spawn(move || visits(worker * 125_000 + skip, each));
+            }
+        });
+    };
+    all(0, AT_ONCE);
+    let (before, _) = usage(server.child.id());
+    let started = Instant::now();
+    // Those before have used their allowance up.
+    all(AT_ONCE, 125_000 - AT_ONCE);
+    let (after, _) = usage(server.child.id());
+    println!(
+        "a million visitors in {:?}: from {before} KB to {after} KB",
+        started.elapsed()
+    );
+    assert!(after < before + 16 * 1024, "{before} KB, {after} KB");
 }
 
 /// Asks for the picture until the server stops; counts the whole answers in `whole`.

@@ -20,6 +20,8 @@ pub enum TrustedReader {
     CommitSigner,
     /// Authenticates to model providers (the agent features).
     ModelGateway,
+    /// Keeps the certificate that the server obtains by itself (feature 19).
+    CertificateKeeper,
 }
 
 impl TrustedReader {
@@ -30,6 +32,7 @@ impl TrustedReader {
             Self::GitRemote => "git_remote",
             Self::CommitSigner => "commit_signer",
             Self::ModelGateway => "model_gateway",
+            Self::CertificateKeeper => "certificate_keeper",
         }
     }
 }
@@ -53,6 +56,7 @@ pub struct NewSecret<'a> {
 ///
 /// # Errors
 ///
+/// [`SecretsError::Reserved`] for a name that only the server writes;
 /// [`SecretsError::UnknownEnvironment`] for an environment the site does not define;
 /// [`SecretsError::Full`] when the store holds the most secrets it may; or the errors of
 /// [`KeySource`] and [`SecretsStore`]. Nothing is written unless the whole change succeeds.
@@ -72,15 +76,55 @@ pub fn set_secret(
     let span = operation_span("set", Some(environment), Some(&name), None);
     let _entered = span.enter();
     let result = site_environment(environments, environment).and_then(|environment| {
-        let key = existing_or_new_key(store, keys)?;
+        if name == SecretName::automatic_certificate() {
+            Err(SecretsError::Reserved { name })
+        } else {
+            put(store, keys, environment, name, value, now)
+        }
+    });
+    finish(metrics, &span, "set", result.as_ref().err());
+    result
+}
+
+/// Stores what the server keeps of the certificates it obtains by itself, `value`, for
+/// `environment`, as [`set_secret`] does for an operator.
+///
+/// # Errors
+///
+/// Those of [`set_secret`], apart from those about names.
+pub fn keep_certificate(
+    store: &impl SecretsStore,
+    keys: &impl KeySource,
+    metrics: &impl Metrics,
+    environment: &EnvironmentName,
+    value: SecretValue,
+    now: Timestamp,
+) -> Result<(), SecretsError> {
+    let name = SecretName::automatic_certificate();
+    let reader = Some(TrustedReader::CertificateKeeper);
+    let span = operation_span("set", Some(environment.as_str()), Some(&name), reader);
+    let _entered = span.enter();
+    let result = put(store, keys, environment.clone(), name, value, now);
+    finish(metrics, &span, "set", result.as_ref().err());
+    result
+}
+
+/// Writes one secret.
+fn put(
+    store: &impl SecretsStore,
+    keys: &impl KeySource,
+    environment: EnvironmentName,
+    name: SecretName,
+    value: SecretValue,
+    now: Timestamp,
+) -> Result<(), SecretsError> {
+    existing_or_new_key(store, keys).and_then(|key| {
         store.update(&key, &key, |secrets| {
             secrets
                 .set(environment, name, value, now)
                 .map_err(|_| SecretsError::Full { max: Secrets::MAX })
         })
-    });
-    finish(metrics, &span, "set", result.as_ref().err());
-    result
+    })
 }
 
 /// What is stored, sorted by name and then environment, without any value. Empty when no store
@@ -271,7 +315,7 @@ pub fn site_environment(
 }
 
 /// The key that opens the existing store, or a new key when there is no store yet.
-fn existing_or_new_key(
+pub(crate) fn existing_or_new_key(
     store: &impl SecretsStore,
     keys: &impl KeySource,
 ) -> Result<ProtectionKey, SecretsError> {

@@ -2,11 +2,12 @@
 //! protection key (specs/006-secrets-store).
 //!
 //! [`FileSecretsStore`] implements the `SecretsStore` port and [`AnyKeySource`] the `KeySource`
-//! port. Only binaries may depend on this crate: the dependency-graph guardrail forbids any other
+//! port; [`PemFiles`] reads the files of a certificate. Only binaries may depend on this crate: the dependency-graph guardrail forbids any other
 //! adapter, such as a future extension host, from reaching it (FR-016).
 
 mod format;
 mod keys;
+mod pem;
 mod store;
 
 pub use format::{HEADER, MAX_FILE, VERSION};
@@ -14,4 +15,5 @@ pub use keys::{
     AnyKeySource, EnvironmentKey, FileKey, KEY_VARIABLE, NewKeyError, PlatformKeys, SERVICE,
     generate_key, write_new_key,
 };
+pub use pem::PemFiles;
 pub use store::{DIRECTORY, FileSecretsStore, Interruption, STORE_FILE};

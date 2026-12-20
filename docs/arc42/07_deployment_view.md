@@ -56,7 +56,18 @@ Git acts as the **delivery and control channel** between admin and server, repla
 - **Host:** bare metal, virtual machine, or container.
 - **Operating system:** macOS, Windows, or Linux.
 - **Networking:**
-  - Inbound HTTP on one configurable address (`server.listen`), by default only for the same machine. The server does not encrypt: to open a site to others, put a reverse proxy with a certificate in front of it (AD-065).
+  - Inbound on one configurable address (`server.listen`), by default only for the same machine, in one of four ways (AD-070, [docs/https.md](../https.md)):
+
+    | Way | Who can reach it | Who encrypts |
+    | --- | ---------------- | ------------ |
+    | Same machine | this machine only, such as a proxy on it | nobody; nothing leaves the machine |
+    | Own certificate | everyone | the server, with files it looks at again every 30 seconds |
+    | Automatic certificate | everyone, also on the ports 443 and 80 from the internet | the server, with a certificate it obtains and renews |
+    | Behind a proxy | the machines in `server.trusted_proxies` | the proxy; the operator answers for the network between |
+
+  - With a certificate, a second, plain port (`server.http_listen`, usually 80) only leads to HTTPS and shows proofs to the authority.
+  - A proxy names the visitor in `X-Forwarded-For`, which the server believes only from the machines in `server.trusted_proxies`, by default its own (AD-069).
+  - Outbound HTTPS to the certificate authority, only for an automatic certificate.
   - Outbound access to remote Git repositories, including pushes to the review branch.
   - Outbound access to a model endpoint, only where agent tasks with a granted model capability run.
   - Outbound access for extensions only through the capability-gated outbound network service.
@@ -65,7 +76,7 @@ Git acts as the **delivery and control channel** between admin and server, repla
   - Git repository cloned to local storage by `whisper pull`, from a local path (which needs the `git` program installed) or an `https://` address; SSH addresses are refused for now (TD-17). A private remote needs its token stored as `git.remote.token` for the instance's environment; a self-hosted server with a private certificate authority is trusted through the `repository_certificate` setting. Each instance's settings also name its `trusted_commit`, which the operator copies from a source they trust; every later commit is verified from there.
   - Content index in `index/` in the site directory, one `redb` file (`content.redb`). It is derived: never backed up, deletable at any time, and rebuilt by `whisper rebuild-index` from the checked-out commit. Only one process at a time opens it; another gets exit status 75 (R-25).
   - Operational store and extension data store on local storage. They are authoritative: backed up, with tested restores.
-  - Secrets store in `secrets/` in the site directory, owner-only on Unix. It is authoritative and belongs to the instance, not the site: each instance holds only its own environments' credentials, and it is never replicated to other instances. Back it up, and back up its protection key separately.
+  - Secrets store in `secrets/` in the site directory, owner-only on Unix. With an automatic certificate it also holds that certificate, its key, and the account at the authority, so several servers for one name each have their own. It is authoritative and belongs to the instance, not the site: each instance holds only its own environments' credentials, and it is never replicated to other instances. Back it up, and back up its protection key separately.
   - Protection key: on a server, in a key file outside the site directory that only its owner can read (`secrets.key = "file"`), or in the `WHISPER_SECRETS_KEY` variable (`"environment"`). Where the host has a user session with a credential store, the platform store also works (`"platform"`).
 - **Configuration:** local instance settings identify the repository and the site directory.
 
@@ -203,11 +214,12 @@ This follows from hosting agents and is not yet decided:
 | Boundary | Description |
 | -------- | ----------- |
 | **Git Boundary** | The only synchronization channel between admin and server, including change-proposal review on the review branch. No RPC or REST APIs. A server serves only commits whose signers it has verified. |
-| **Ingress Boundary** | All external HTTP requests validated by the ingress controller before routing. |
+| **Ingress Boundary** | All external HTTP requests validated by the ingress controller before routing. A header that names the visitor is believed only from a trusted proxy. |
+| **Network Boundary** | What leaves the machine for visitors is encrypted by the server, or the server answers only the proxy that does. There is no setting for anything else (AD-070). |
 | **Extension Boundary** | Plugins and themes are signed, run in WebAssembly sandboxes, and cannot access system files or sockets; outbound network access goes only through the capability-gated host service. |
 | **Model Boundary** | Models are reached only through the model gateway, only by agent tasks, and never from the request path. |
 | **Admin Client Boundary** | The admin UI is isolated from the backend and cannot invoke privileged operations directly. |
-| **Secret Boundary** | Credentials stay in each instance's secrets store, outside Git, and are read only by trusted components (Git remote, commit signer, model gateway). They are never exposed to extensions: no adapter, including the extension host, may depend on the store's adapter. |
+| **Secret Boundary** | Credentials stay in each instance's secrets store, outside Git, and are read only by trusted components (Git remote, commit signer, certificate keeper, model gateway). They are never exposed to extensions: no adapter, including the extension host, may depend on the store's adapter. |
 
 ## 7.10 Build and Verification Infrastructure
 **Summary:** Every change is built and verified on GitHub-hosted runners before it reaches `main` (AD-039, AD-042).

@@ -4,9 +4,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use adapter_http::{Limits, Server};
+use adapter_http::{IngressRules, Limits, Listening, Server};
 use application::serving::Answer;
 use application::telemetry::MetricKind;
+use domain::configuration::BaseAddress;
+use domain::ingress::{CorsRules, RateLimit, TrustedProxies};
 use domain::media::MediaType;
 use jiff::Timestamp;
 use testkit::fakes::{FakeAnswers, FakeMetrics, Recorded};
@@ -47,6 +49,20 @@ fn answers() -> FakeAnswers {
         .panicking("/secret-panic")
 }
 
+/// The rules of a site that sets none.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failure fails the test"
+)]
+fn rules() -> IngressRules {
+    IngressRules {
+        trusted_proxies: TrustedProxies::default(),
+        rate_limit: Some(RateLimit::default()),
+        cors: CorsRules::default(),
+        base_address: BaseAddress::parse("https://example.com/").unwrap(),
+    }
+}
+
 /// The label of `method`.
 fn label(method: &str) -> &'static str {
     match method {
@@ -71,7 +87,10 @@ fn check_metrics(recorded: &[Recorded]) {
     labels.push(vec![("method", "other"), ("outcome", "unreadable")]);
     let labels: Vec<_> = labels
         .into_iter()
-        .map(|labels| (MetricKind::Counter, labels))
+        .map(|mut labels| {
+            labels.push(("protocol", "1.1"));
+            (MetricKind::Counter, labels)
+        })
         .collect();
     assert_eq!(counted, labels);
     let timed = recorded
@@ -89,11 +108,12 @@ fn check_metrics(recorded: &[Recorded]) {
 fn each_request_is_recorded_without_what_the_visitor_sent() {
     let captured = capture_process();
     let metrics: &'static FakeMetrics = Box::leak(Box::default());
-    let server = Server::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let server = Server::bind(Listening::BehindProxy("127.0.0.1:0".parse().unwrap())).unwrap();
     let (address, stopper) = (server.address(), server.stopper());
     let running = std::thread::spawn(move || {
         server.run(
             Limits::default(),
+            rules(),
             Arc::new(answers()),
             Timestamp::now,
             metrics,

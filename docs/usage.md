@@ -37,7 +37,7 @@ in this order, and listens only when all of it has succeeded:
 What to serve and where are settings ([Configuration](configuration.md#local-instance-settings)):
 
 - `--listen` (`WHISPER_LISTEN`, `server.listen`) is an IP address and a port. By default it is
-  `127.0.0.1:8080`, which only the same machine can reach.
+  `127.0.0.1:8080`, which only the same machine can reach. For others, see [HTTPS](https.md).
 - `--environment` (`WHISPER_ENVIRONMENT`, `server.environment`) is needed when the site has several.
 
 The server answers from the commit it started on. To serve newer commits, and after a change of the
@@ -50,7 +50,8 @@ platform, give the same answers at the same moment.
 
 With `--format json` it writes one line when it serves, or one when it does not start
 (`docs/schemas/serve.schema.json`). Problems are reported as the commands above report them, with their
-[exit statuses](#exit-statuses); besides those, 69 says that the address cannot be listened on, and 73 that
+[exit statuses](#exit-statuses), and those of certificates as [HTTPS](https.md#when-it-does-not-start) lists
+them, mostly with 78; besides those, 69 says that the address cannot be listened on, and 73 that
 the index or the folder for media cannot be written.
 
 ### What visitors get
@@ -63,16 +64,56 @@ the index or the folder for media cannot be written.
   whole, in part, or not at all when the browser has them already. Names that start with `.` are not found.
   A file that could run script, such as an SVG, runs none. The files are first written to `cache/media/`
   in the site directory, which each start empties; never back it up.
+- A site whose base address is `https://` tells browsers to use nothing else for a year, and is served with HTTP/2
+  or HTTP/1.1 ([HTTPS](https.md#what-visitors-get)).
+- Each visitor may send 600 requests at once and 1,200 a minute, unless the site
+  [sets other limits](configuration.md#limits-for-visitors). More is refused (429) with the seconds to wait in
+  `Retry-After`. Each may have 100 connections open; more are closed.
+- Only `GET` and `HEAD` are offered (405). Refused before anything is looked up are requests that name no valid
+  host or repeat a header that they may have once (400), an address over 8 KiB (414), a body over 1 MiB (413), and
+  a head over 16 KiB or 100 headers (431). Bodies are never read.
+- Other websites' scripts may read what [the site permits them](configuration.md#other-websites), and nothing by
+  default.
 - `/_whisper/health` answers `healthy` (200) while the server accepts requests, for monitoring. Addresses
   that start with `/_whisper/` belong to the server, whatever the site's base address.
 
 ### Open a server to others
 
-The server does not encrypt. Put a reverse proxy with a certificate in front of it, on the same machine,
-and leave `server.listen` as it is. The proxy must pass on the path as the visitor sent it. The server
-ignores `Host` and the `Forwarded` headers: `site.base_address` says where the site is. One visitor may not
-hold it up (a slow or large request is cut off, and at most 1,000 connections are open), but there are no
-limits for each visitor's address yet; set those in the proxy.
+A server that other machines can reach encrypts, or it does not start. With a host name that leads to the
+server, three settings are enough for it to obtain its certificate by itself: [HTTPS](https.md) says how, step by
+step, and what the other ways are.
+
+### Behind a proxy
+
+A [proxy that encrypts](https.md#behind-a-proxy) can stand in front of the server. It must pass on the path as the
+visitor sent it. `Host` changes no answer then: `site.base_address` says where the site is.
+
+The limits are for each visitor, so the proxy must say who that is, in `X-Forwarded-For`. The server believes it
+from the machines in [`server.trusted_proxies`](configuration.md#local-instance-settings), by default this machine
+alone, and from nobody else. Of several addresses, the last that is not a trusted proxy counts, so what a visitor
+writes there themselves changes nothing. Caddy and Apache send the header by themselves; nginx must be told:
+
+```text
+# Caddy
+example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+
+# nginx, in the server's block
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+
+# Apache, in the virtual host
+AllowEncodedSlashes NoDecode
+ProxyPass "/" "http://127.0.0.1:8080/" nocanon
+```
+
+When a trusted proxy does not send it, the server limits nobody, rather than all visitors together, and warns once
+in its log. Each server counts for itself: behind a proxy that spreads visitors over three servers, a visitor may ask
+three times as much.
 
 ### Stop a server
 

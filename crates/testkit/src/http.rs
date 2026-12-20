@@ -1,12 +1,16 @@
-//! A plain HTTP client for the tests of a server: it sends exactly what a test gives it, also what
+//! An HTTP/1.1 client for the tests of a server: it sends exactly what a test gives it, also what
 //! no real client would, and reads answers as they are.
 
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::sync::Arc;
 use std::time::Duration;
 
+use rustls::pki_types::ServerName;
+use rustls::{ClientConfig, ClientConnection, StreamOwned};
+
 /// How long to wait for a server before a test fails.
-const PATIENCE: Duration = Duration::from_secs(30);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(30);
 
 /// An answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,11 +40,101 @@ impl Reply {
     }
 }
 
+/// What a connection is made of.
+#[derive(Debug)]
+enum Wire {
+    Plain(TcpStream),
+    Encrypted(Box<StreamOwned<ClientConnection, TcpStream>>),
+}
+
+impl Read for Wire {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Plain(stream) => stream.read(buffer),
+            Self::Encrypted(stream) => stream.read(buffer),
+        }
+    }
+}
+
+impl Write for Wire {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Plain(stream) => stream.write(bytes),
+            Self::Encrypted(stream) => stream.write(bytes),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Plain(stream) => stream.flush(),
+            Self::Encrypted(stream) => stream.flush(),
+        }
+    }
+}
+
 /// One open connection.
 #[derive(Debug)]
-pub struct Connection(BufReader<TcpStream>);
+pub struct Connection(BufReader<Wire>);
 
 impl Connection {
+    /// Connects to a server over TLS, as `config` says, and asks for `name`.
+    ///
+    /// # Errors
+    ///
+    /// The system's error, or why there was no agreement.
+    pub fn encrypted(
+        address: SocketAddr,
+        name: &str,
+        config: &Arc<ClientConfig>,
+    ) -> io::Result<Self> {
+        ServerName::try_from(name.to_owned())
+            .map_err(io::Error::other)
+            .and_then(|name| {
+                ClientConnection::new(Arc::clone(config), name).map_err(io::Error::other)
+            })
+            .and_then(|mut session| {
+                TcpStream::connect(address).and_then(|mut stream| {
+                    let mut shaken = stream.set_read_timeout(Some(PATIENCE));
+                    while shaken.is_ok() && session.is_handshaking() {
+                        shaken = session.complete_io(&mut stream).map(drop);
+                    }
+                    shaken.map(|()| {
+                        let stream = Box::new(StreamOwned::new(session, stream));
+                        Self(BufReader::new(Wire::Encrypted(stream)))
+                    })
+                })
+            })
+    }
+
+    /// What was agreed on with the server, over TLS.
+    #[must_use]
+    pub fn session(&self) -> Option<&ClientConnection> {
+        match self.0.get_ref() {
+            Wire::Encrypted(stream) => Some(&stream.conn),
+            Wire::Plain(_) => None,
+        }
+    }
+
+    /// Sends `bytes` as they are.
+    ///
+    /// # Errors
+    ///
+    /// The system's error.
+    pub fn send_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let wire = self.0.get_mut();
+        wire.write_all(bytes).and_then(|()| wire.flush())
+    }
+
+    /// Reads `length` bytes.
+    ///
+    /// # Errors
+    ///
+    /// When the connection ends first.
+    pub fn bytes(&mut self, length: usize) -> io::Result<Vec<u8>> {
+        let mut bytes = vec![0; length];
+        self.0.read_exact(&mut bytes).map(|()| bytes)
+    }
+
     /// Connects to a server.
     ///
     /// # Errors
@@ -50,7 +144,7 @@ impl Connection {
         TcpStream::connect(address).and_then(|stream| {
             stream
                 .set_read_timeout(Some(PATIENCE))
-                .map(|()| Self(BufReader::new(stream)))
+                .map(|()| Self(BufReader::new(Wire::Plain(stream))))
         })
     }
 
@@ -60,7 +154,7 @@ impl Connection {
     ///
     /// The system's error.
     pub fn send(&mut self, text: &str) -> io::Result<()> {
-        self.0.get_mut().write_all(text.as_bytes())
+        self.send_bytes(text.as_bytes())
     }
 
     /// The head of the next answer, without reading its body.
@@ -112,8 +206,7 @@ impl Connection {
         let length = head
             .header("content-length")
             .and_then(|length| length.parse().ok());
-        let mut body = vec![0; length.unwrap_or(0)];
-        self.0.read_exact(&mut body).map(|()| body)
+        self.bytes(length.unwrap_or(0))
     }
 
     /// Everything until the server closes the connection.
@@ -125,6 +218,31 @@ impl Connection {
         let mut rest = Vec::new();
         self.0.read_to_end(&mut rest).map(|_| rest)
     }
+}
+
+/// The address of this machine in its network, if it has one that works: whoever connects to it is seen
+/// as another machine.
+#[must_use]
+pub fn network_address() -> Option<IpAddr> {
+    // Nothing is sent to these. They only choose a way out, of which a machine may have several.
+    ["192.0.2.1:9", "224.0.0.1:9", "10.0.0.1:9", "192.168.0.1:9"]
+        .into_iter()
+        .filter_map(|target| {
+            UdpSocket::bind("0.0.0.0:0")
+                .and_then(|socket| socket.connect(target).and_then(|()| socket.local_addr()))
+                .ok()
+        })
+        .map(|address| address.ip())
+        .filter(|address| !address.is_loopback() && !address.is_unspecified())
+        .find(|address| {
+            TcpListener::bind((*address, 0))
+                .is_ok_and(|listener| listener.local_addr().is_ok_and(answers))
+        })
+}
+
+/// Whether this machine can connect to `address`, one of its own.
+fn answers(address: SocketAddr) -> bool {
+    TcpStream::connect_timeout(&address, Duration::from_secs(2)).is_ok()
 }
 
 /// What a server at `address` answers to one request of `method` for `target`, with `headers`, each

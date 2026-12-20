@@ -23,6 +23,19 @@ category = "io"
 name = "hyper"
 category = "framework"
 
+# Certificates are used only by `adapter-http`, and obtained only by `adapter-acme` (feature 19, AD-072).
+[[crate]]
+name = "rustls"
+category = "io"
+
+[[crate]]
+name = "tokio-rustls"
+category = "io"
+
+[[crate]]
+name = "instant-acme"
+category = "io"
+
 [[crate]]
 name = "axum"
 category = "framework"

@@ -5,14 +5,17 @@
 //! without target-specific code (Principle XVIII). Later features add the entities and rules.
 
 pub mod address;
+pub mod certificate;
 pub mod configuration;
 pub mod content;
 pub mod html;
+pub mod ingress;
 pub mod media;
 pub mod policy;
 pub mod redirect;
 pub mod repository;
 pub mod secrets;
 mod sensitive;
+pub mod serving_way;
 
 pub use sensitive::{REDACTED, Sensitive};

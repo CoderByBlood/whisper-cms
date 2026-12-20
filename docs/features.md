@@ -255,13 +255,16 @@ theme installed" response, and graceful shutdown. Rendered content is kept and r
 served commit changes or an item's visibility does. Adds `whisper serve`, and switches on the
 invariant tests that keep the request path free of model calls. *(VI, XI, XIII, XVIII)*
 
-### 19. Ingress controller
+### 19. Ingress controller with HTTPS and HTTP/2
 
-**Status:** Planned
+**Status:** Implemented — specs/019-ingress-controller/
 
-Put the ingress controller in front of the web server: validate methods and headers, enforce
-request size limits, apply CORS rules and rate limits from site configuration, and reject invalid
-requests before any handler runs. *(IX, XIII)*
+Make the server safe to face the internet by itself. Put the ingress controller in front of the web
+server: encrypt everything that leaves the machine, with the operator's own certificate or one
+obtained and renewed automatically, and never serve other machines unencrypted unless a named proxy
+encrypts for them; speak HTTP/2; validate methods and headers; enforce request size limits; apply
+CORS rules and rate limits from site configuration; and reject invalid requests before any handler
+runs. *(VII, IX, XIII)*
 
 ### 20. Extension packages and manifests
 

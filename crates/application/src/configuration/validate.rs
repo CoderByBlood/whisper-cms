@@ -15,8 +15,10 @@ use domain::repository::CommitId;
 
 use super::fields::site_fields;
 use super::html::site_html;
+use super::ingress::{site_cors, site_rate_limit, trusted_proxies};
 use super::permalinks::{base_of, same_base, site_permalinks};
 use super::redirects::site_redirects;
+use super::serving;
 use super::types::{keys_of, site_types, type_names};
 use super::walk::{Layer, Leaf, Walk, shown, suggestion, take};
 use super::{
@@ -73,6 +75,8 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
     let permalinks = site_permalinks(&walk, &mut problems);
     let redirects = site_redirects(&walk, base_address.as_ref(), &mut problems);
     let html = site_html(&walk, &mut problems);
+    let rate_limit = site_rate_limit(&walk, &mut problems);
+    let cors = site_cors(&walk, base_address.as_ref(), &mut problems);
     let types = site_types(&walk, &taxonomy_names(&walk), &mut problems);
     let taxonomies = site_taxonomies(&walk, types.as_ref(), &mut problems);
     // A site whose time zone is invalid is refused; its dates are read in UTC meanwhile.
@@ -90,6 +94,7 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
         time_zone,
         environments,
         (taxonomies, types, permalinks, redirects, html),
+        cors,
     ) {
         (
             true,
@@ -98,9 +103,12 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
             Some(time_zone),
             Some(environments),
             (Some(taxonomies), Some(types), Some(permalinks), Some(redirects), Some(html)),
+            Some(cors),
         ) => SiteConfiguration::new(title, description, base_address, time_zone, environments)
             .with_redirects(redirects)
             .with_html(html)
+            .with_rate_limit(rate_limit)
+            .with_cors(cors)
             .with_permalinks(permalinks)
             .and_then(|site| site.with_taxonomies(taxonomies).with_content_types(types))
             .ok(),
@@ -483,7 +491,7 @@ pub fn validate_settings(
         )),
         &mut problems,
     );
-    let server = server_settings(walk.as_ref(), overrides, &mut problems);
+    let server = server_settings(walk.as_ref(), overrides, &directory, &mut problems);
     if walk.is_none() && site_directory.is_none() && problems.is_empty() {
         problems.push(
             Problem::new(
@@ -527,10 +535,12 @@ fn given(overrides: &Overrides) -> Vec<&'static str> {
 fn server_settings(
     walk: Option<&Walk<'_>>,
     overrides: &Overrides,
+    directory: &Path,
     problems: &mut Vec<Problem>,
 ) -> ServerSettings {
     let default = ServerSettings::default();
     ServerSettings {
+        trusted_proxies: trusted_proxies(walk, problems),
         listen: overridable(
             walk,
             ("server.listen", "--listen or WHISPER_LISTEN"),
@@ -546,6 +556,13 @@ fn server_settings(
             problems,
             |name| EnvironmentName::new(name),
         ),
+        ..walk.map_or(default, |walk| ServerSettings {
+            http_listen: serving::http_listen(walk, problems),
+            behind_proxy: serving::behind_proxy(walk, problems),
+            additional_hosts: serving::additional_hosts(walk, problems),
+            certificate: serving::certificate(walk, directory, problems),
+            ..ServerSettings::default()
+        })
     }
 }
 

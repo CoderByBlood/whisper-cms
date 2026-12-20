@@ -14,9 +14,12 @@ domain = { path = "../domain" }
 hyper.workspace = true
 hyper-util.workspace = true
 jiff.workspace = true
+rustls.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tokio-rustls.workspace = true
 tracing.workspace = true
+x509-parser.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

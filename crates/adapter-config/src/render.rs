@@ -2,6 +2,7 @@
 
 use domain::address::Permalinks;
 use std::fmt::Write as _;
+use std::path::Path;
 
 use application::configuration::{Field, SETTINGS_SCHEMA, SITE_SCHEMA};
 use application::policy::Identities;
@@ -10,14 +11,16 @@ use domain::configuration::{
 };
 use domain::content::{ContentKind, ContentTypes, FieldDeclaration, FieldValue};
 use domain::html::PermittedHtml;
+use domain::ingress::{Origin, RateLimit};
 use domain::policy::{
     ExtensionSelector, Grant, IdentityName, POLICY_SCHEMA, PathPattern, Role, RoleName, SignerRule,
 };
+use domain::serving_way::{AuthorityAddress, CertificateSource, HostName, HttpListen};
 
 /// The starter site configuration for `site`: every setting with a comment saying what it is,
 /// and commented-out examples of a description, a default category, a second environment, a
-/// taxonomy, a content type, a custom field, the permalink settings, a redirect, and more HTML for
-/// content, when `site` has none of its own.
+/// taxonomy, a content type, a custom field, the permalink settings, a redirect, more HTML for
+/// content, the limit for visitors, and a rule for other websites, when `site` has none of its own.
 #[must_use]
 pub fn render_site_configuration(site: &SiteConfiguration) -> String {
     let mut text = String::from(
@@ -93,6 +96,8 @@ pub fn render_site_configuration(site: &SiteConfiguration) -> String {
     permalinks_table(&mut text, site);
     redirect_tables(&mut text, site);
     html_table(&mut text, site.html());
+    rate_limit_table(&mut text, site.rate_limit());
+    cors_tables(&mut text, site);
     text
 }
 
@@ -220,6 +225,52 @@ fn html_table(text: &mut String, html: &PermittedHtml) {
         );
     } else {
         let _ = write!(text, "[html.elements]\n{}", elements.concat());
+    }
+}
+
+/// Appends the `[rate_limit]` table with every setting, commented out when `limit` is the default;
+/// without a limit, the numbers are.
+fn rate_limit_table(text: &mut String, limit: Option<RateLimit>) {
+    let shown = limit.unwrap_or_default();
+    let (all, numbers) = match limit {
+        Some(limit) if limit == RateLimit::default() => ("# ", "# "),
+        Some(_) => ("", ""),
+        None => ("", "# "),
+    };
+    let _ = write!(text, "\n# The limit for each visitor.\n{all}[rate_limit]\n");
+    for (prefix, name, value) in [
+        (all, "enabled", limit.is_some().to_string()),
+        (
+            numbers,
+            "requests_per_minute",
+            shown.requests_per_minute().to_string(),
+        ),
+        (numbers, "burst", shown.burst().to_string()),
+    ] {
+        comment(text, SITE_SCHEMA, &format!("rate_limit.{name}"));
+        let _ = writeln!(text, "{prefix}{name} = {value}");
+    }
+}
+
+/// Appends the `[[cors]]` table of each rule of `site`, or a commented-out example when there are
+/// none.
+fn cors_tables(text: &mut String, site: &SiteConfiguration) {
+    comment(text, SITE_SCHEMA, "cors");
+    if site.cors().is_empty() {
+        text.push_str(
+            "# [[cors]]\n# path = \"/media/\"\n# origins = [\"https://app.example.com\"]\n",
+        );
+    }
+    for rule in site.cors().iter() {
+        let origins = rule.origins().map_or_else(
+            || list(["*"].into_iter()),
+            |origins| list(origins.map(Origin::as_str)),
+        );
+        let _ = writeln!(
+            text,
+            "[[cors]]\npath = {}\norigins = {origins}",
+            quote(&rule.path().written(site.base_address())),
+        );
     }
 }
 
@@ -361,6 +412,97 @@ fn server_table(text: &mut String, server: &ServerSettings) {
     } else {
         comment(text, SETTINGS_SCHEMA, "server.environment");
         text.push_str("# environment = \"production\"\n");
+    }
+    let trusted: Vec<String> = server
+        .trusted_proxies
+        .networks()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let trusted = list(trusted.iter().map(String::as_str));
+    setting(text, SETTINGS_SCHEMA, "server.trusted_proxies", &trusted);
+    let behind = server.behind_proxy.to_string();
+    setting(text, SETTINGS_SCHEMA, "server.behind_proxy", &behind);
+    let http = match server.http_listen {
+        HttpListen::Default => None,
+        HttpListen::Off => Some("off".to_owned()),
+        HttpListen::At(address) => Some(address.to_string()),
+    };
+    let http = http.map(|http| quote(&http));
+    optional(text, "server.http_listen", http, "\"0.0.0.0:80\"");
+    let hosts = list(server.additional_hosts.iter().map(HostName::as_str));
+    setting(text, SETTINGS_SCHEMA, "server.additional_hosts", &hosts);
+    certificate_tables(text, server.certificate.as_ref());
+}
+
+/// Appends the tables of a certificate of one's own and of an automatic one, commented out when
+/// `certificate` is none of them.
+fn certificate_tables(text: &mut String, certificate: Option<&CertificateSource>) {
+    let path = |path: &Path| quote(&path.to_string_lossy());
+    let (chain, key, automatic) = match certificate {
+        Some(CertificateSource::Own { chain, key }) => (Some(path(chain)), Some(path(key)), None),
+        Some(CertificateSource::Automatic(automatic)) => (None, None, Some(automatic)),
+        None => (None, None, None),
+    };
+    heading(text, "server.certificate", chain.is_some());
+    optional(
+        text,
+        "server.certificate.chain",
+        chain,
+        "\"/etc/ssl/site.pem\"",
+    );
+    optional(text, "server.certificate.key", key, "\"/etc/ssl/site.key\"");
+    heading(text, "server.automatic_certificate", automatic.is_some());
+    let terms = automatic.map(|_| "true".to_owned());
+    optional(
+        text,
+        "server.automatic_certificate.accept_terms",
+        terms,
+        "true",
+    );
+    let contact = automatic.and_then(|a| a.contact.as_ref());
+    let contact = contact.map(|contact| quote(contact.as_str()));
+    let example = "\"admin@example.com\"";
+    optional(
+        text,
+        "server.automatic_certificate.contact",
+        contact,
+        example,
+    );
+    let authority = automatic.map(|a| quote(a.authority.as_str()));
+    let example = quote(AuthorityAddress::default().as_str());
+    optional(
+        text,
+        "server.automatic_certificate.authority",
+        authority,
+        &example,
+    );
+    let root = automatic
+        .and_then(|a| a.authority_root.as_deref())
+        .map(path);
+    let example = "\"/etc/ssl/authority.pem\"";
+    optional(
+        text,
+        "server.automatic_certificate.authority_root",
+        root,
+        example,
+    );
+}
+
+/// Appends a blank line and the heading of table `name`, commented out unless it is `used`.
+fn heading(text: &mut String, name: &str, used: bool) {
+    let mark = if used { "" } else { "# " };
+    let _ = write!(text, "\n{mark}[{name}]\n");
+}
+
+/// Appends setting `name` with `value`, or with `example` commented out when there is none.
+fn optional(text: &mut String, name: &str, value: Option<String>, example: &str) {
+    if let Some(value) = value {
+        setting(text, SETTINGS_SCHEMA, name, &value);
+    } else {
+        comment(text, SETTINGS_SCHEMA, name);
+        let key = name.rsplit('.').next().unwrap_or(name);
+        let _ = writeln!(text, "# {key} = {example}");
     }
 }
 

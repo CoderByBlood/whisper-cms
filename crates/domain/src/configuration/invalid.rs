@@ -341,6 +341,12 @@ pub enum InvalidValue {
         /// What is wrong.
         reason: String,
     },
+    /// Not an address on the site (specs/019-ingress-controller data-model.md `CorsRule.path`).
+    #[error("{reason}")]
+    BadPath {
+        /// What is wrong.
+        reason: String,
+    },
     /// A redirect to an unencrypted address.
     #[error("must not use `http://`, which is unencrypted; use `https://`")]
     InsecureRedirect,

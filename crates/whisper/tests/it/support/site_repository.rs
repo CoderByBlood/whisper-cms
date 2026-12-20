@@ -9,6 +9,7 @@ use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::{Output, Stdio};
 
+use domain::certificate::CertificatePair;
 use testkit::git::{Git, HttpsServer, Signer};
 
 use super::process::{command, text};
@@ -165,6 +166,24 @@ impl Site {
             ),
         )
         .unwrap();
+    }
+
+    /// Writes the settings, cloning from the origin, with `server` under `[server]`.
+    pub fn server_settings(&self, server: &str) {
+        let origin = self.origin.display().to_string();
+        self.settings(&origin, &format!("[server]\n{server}"));
+    }
+
+    /// Writes `pair` to `name.pem` and `name.key`, which only the owner may read.
+    pub fn certificate(&self, name: &str, pair: &CertificatePair) {
+        let key = self.work.join(format!("{name}.key"));
+        fs::write(self.work.join(format!("{name}.pem")), pair.chain()).unwrap();
+        fs::write(&key, pair.key().expose()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+        }
     }
 
     /// The site's working copy.

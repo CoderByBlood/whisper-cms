@@ -7,7 +7,9 @@ use super::{
     CACHE_DIRECTORY, EnvironmentName, INDEX_DIRECTORY, InvalidValue, REPOSITORY_DIRECTORY,
     SITE_CONFIGURATION_FILE,
 };
+use crate::ingress::TrustedProxies;
 use crate::repository::CommitId;
+use crate::serving_way::{CertificateSource, HostName, HttpListen};
 
 /// The local directory that holds an instance's working copy of the site repository and, in later
 /// features, its data stores. Always absolute.
@@ -229,14 +231,30 @@ pub struct ServerSettings {
     pub listen: SocketAddr,
     /// The environment it serves; `None` for the only one a site has.
     pub environment: Option<EnvironmentName>,
+    /// The machines that pass requests on to it, whose word about the visitor it takes.
+    pub trusted_proxies: TrustedProxies,
+    /// Where it answers in plain HTTP beside HTTPS.
+    pub http_listen: HttpListen,
+    /// The certificate that it encrypts with.
+    pub certificate: Option<CertificateSource>,
+    /// Whether a proxy encrypts for its visitors.
+    pub behind_proxy: bool,
+    /// The host names besides the base address's that lead to the site.
+    pub additional_hosts: Vec<HostName>,
 }
 
 impl Default for ServerSettings {
-    /// `127.0.0.1:8080`, which only this machine can reach, and the site's only environment.
+    /// `127.0.0.1:8080`, which only this machine can reach, the site's only environment, and the proxies
+    /// of this machine.
     fn default() -> Self {
         Self {
             listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 8080)),
             environment: None,
+            trusted_proxies: TrustedProxies::default(),
+            http_listen: HttpListen::Default,
+            certificate: None,
+            behind_proxy: false,
+            additional_hosts: Vec::new(),
         }
     }
 }

@@ -172,6 +172,7 @@ pub const fn secrets_status(error: &SecretsError) -> ExitStatus {
         | SecretsError::Missing { .. } => ExitStatus::InvalidInput,
         SecretsError::UnknownEnvironment { .. }
         | SecretsError::InvalidEnvironment { .. }
+        | SecretsError::Reserved { .. }
         | SecretsError::KeyNotReplaceable => ExitStatus::Usage,
         SecretsError::Full { .. } => ExitStatus::CannotCreate,
         SecretsError::Io { .. } => ExitStatus::Failure,

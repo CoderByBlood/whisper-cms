@@ -6,6 +6,8 @@
 use std::collections::BTreeMap;
 
 use application::telemetry::{Counter, Gauge, Histogram, Label, Metric, MetricKind, Metrics, Unit};
+use domain::certificate::CertificateFacts;
+use jiff::Timestamp;
 
 use crate::fakes::Recorded;
 
@@ -30,8 +32,20 @@ pub const QUEUE: Gauge = Gauge::new(
     "A value the conformance suite sets.",
     &[],
 );
+/// The gauge the suite sets for a certificate.
+pub const CERTIFICATE: Gauge = Gauge::new(
+    "whisper.conformance.certificate",
+    Unit::Count,
+    "A value the conformance suite sets for a certificate.",
+    &["names", "issuer"],
+);
 /// Every metric the suite uses.
-pub const CATALOGUE: &[Metric] = &[REQUESTS.metric(), LATENCY.metric(), QUEUE.metric()];
+pub const CATALOGUE: &[Metric] = &[
+    REQUESTS.metric(),
+    LATENCY.metric(),
+    QUEUE.metric(),
+    CERTIFICATE.metric(),
+];
 
 /// A metric name and its labels, sorted by key.
 pub type Series = (String, Vec<(String, String)>);
@@ -53,7 +67,13 @@ impl Observed {
     #[must_use]
     pub fn from_recorded(recorded: &[Recorded]) -> Self {
         recorded.iter().fold(Self::default(), |mut observed, r| {
-            let series = series(r.name, r.labels.iter().copied());
+            let names = r.certificate.as_ref().map(|c| c.names().join(","));
+            let certificate = r.certificate.as_ref().zip(names.as_deref());
+            let labels = certificate
+                .into_iter()
+                .flat_map(|(c, names)| [("names", names), ("issuer", c.issuer())])
+                .chain(r.labels.iter().copied());
+            let series = series(r.name, labels);
             match r.kind {
                 MetricKind::Counter => *observed.counters.entry(series).or_default() += r.value,
                 MetricKind::Histogram => {
@@ -101,7 +121,19 @@ pub fn check<M: Metrics>(metrics: &M, observe: impl Fn() -> Observed) -> Result<
     for value in [3.0, 7.0, f64::NAN] {
         metrics.set(&QUEUE, value, &[]);
     }
+    let certificates = Vec::from_iter(certificate());
+    for value in [1.0, 0.0, f64::NAN] {
+        for facts in &certificates {
+            metrics.set_certificate(&CERTIFICATE, value, facts);
+        }
+    }
     compare(&observe())
+}
+
+/// The certificate the suite sets a gauge for.
+fn certificate() -> Option<CertificateFacts> {
+    let names = vec!["a.test".to_owned(), "b.test".to_owned()];
+    CertificateFacts::new(names, "Test".to_owned(), Timestamp::MIN, Timestamp::MAX).ok()
 }
 
 /// `Ok` when `observed` is what the suite's recordings must aggregate to.
@@ -112,7 +144,16 @@ fn compare(observed: &Observed) -> Result<(), String> {
             (series(REQUESTS.name(), [("outcome", "failed")]), 1.0),
         ]),
         histograms: BTreeMap::from([(series(LATENCY.name(), [("route", "home")]), (2, 2.0))]),
-        gauges: BTreeMap::from([(series(QUEUE.name(), []), 7.0)]),
+        gauges: BTreeMap::from([
+            (series(QUEUE.name(), []), 7.0),
+            (
+                series(
+                    CERTIFICATE.name(),
+                    [("names", "a.test,b.test"), ("issuer", "Test")],
+                ),
+                0.0,
+            ),
+        ]),
     };
     if *observed == expected {
         Ok(())

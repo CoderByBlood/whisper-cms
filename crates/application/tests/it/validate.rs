@@ -242,7 +242,8 @@ fn unknown_settings_suggest_the_closest_name_when_it_is_close() {
         far.expected.as_deref(),
         Some(
             "one of `schema`, `site`, `environments`, `taxonomies`, `types`, `fields`, \
-             `permalinks`, `redirects`, `html`"
+             `permalinks`, `redirects`, `html`, \
+             `rate_limit`, `cors`"
         )
     );
 }

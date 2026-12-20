@@ -200,7 +200,8 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   `parking_lot` 0.12 and `hashbrown` 0.16 families that parts of `gix` use next to its newer ones;
   `rand_core` 0.9 and `getrandom` 0.3, which `opentelemetry_sdk` uses next to the 0.10 and 0.4
   generation of `gix` and `proptest`; `hashbrown` 0.14, under `gix`'s temporary-file registry;
-  and `windows-link` 0.100, under `rustls-platform-verifier`'s Android path.
+  `windows-link` 0.100, under `rustls-platform-verifier`'s Android path; `base64` 0.22, under
+  `instant-acme`; `synstructure` 0.13, under `x509-parser`; and `untrusted` 0.7, under `aws-lc-rs`.
 - **Crate placement:** the `dependency-graph` guardrail fails if `domain` or `application`
   depends, directly or transitively, through normal or build dependencies, on an I/O,
   async-runtime, framework, storage-engine, Git, WebAssembly-runtime, or telemetry-backend crate,
@@ -258,9 +259,19 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   already on the `storage-engine` list of `banned-core-crates.toml`. Its single principal
   maintainer is an approved exception to the maintenance rule (TD-23). The index is derived: a
   rebuild replaces it in one transaction.
-- **Web server:** only `adapter-http` uses `hyper` (features `http1` and `server`), `hyper-util` (`tokio`), and
-  `tokio`, which stay banned from the core (AD-065). `gix` is built with its `parallel` feature, so that
+- **Web server:** only `adapter-http` uses `hyper` (features `http1`, `http2`, and `server`) and `hyper-util`
+  (`tokio`), which stay banned from the core with `tokio` (AD-065). `gix` is built with its `parallel` feature, so that
   requests on several threads can read one repository.
+- **Ingress controller:** the code of `adapter-http` that answers takes only the type `Admitted`, whose fields are
+  private to the module `ingress`, so no route can be reached around the checks (AD-068). Keep it so: nothing
+  outside that module may read a raw request.
+- **Encryption:** only `adapter-http` encrypts for visitors (`rustls` through `tokio-rustls`, with `aws-lc-rs`), and
+  only `adapter-acme` speaks to certificate authorities (`instant-acme`); all three are banned from the core
+  (AD-070 to AD-072). Versions and methods are those `rustls` offers by default: never add one. A site may be
+  served in plain text only through `ServingWay` and `Listening`, which have no case for everyone. When the
+  handshake, the limits of HTTP/2, or their libraries change, run `testssl.sh`, `h2spec`, and Pebble again as
+  `specs/019-ingress-controller/quickstart.md` says: they are programs from outside, and no gate. `h2` is a
+  dependency of tests only.
 - **Content rendering:** only `adapter-markup` reads Markdown (`comrak`, default features off) and
   HTML (`ammonia`, the sanitizer, and `html5ever`, the browser-grade parser it is built on), so both
   stay replaceable behind the `ContentMarkup` port. `ammonia` always runs last, and no other code

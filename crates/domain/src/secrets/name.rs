@@ -62,6 +62,13 @@ impl SecretName {
         Self("git.remote.token".to_owned())
     }
 
+    /// `tls.automatic`: the certificate that the server obtains by itself, with its key and its
+    /// account, which only the server writes and reads (specs/019-ingress-controller research R20).
+    #[must_use]
+    pub fn automatic_certificate() -> Self {
+        Self("tls.automatic".to_owned())
+    }
+
     /// The name.
     #[must_use]
     pub fn as_str(&self) -> &str {
