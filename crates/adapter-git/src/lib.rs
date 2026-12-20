@@ -9,6 +9,7 @@ mod changes;
 mod history;
 mod media;
 mod package;
+mod references;
 mod remote;
 mod tree;
 mod verify;
@@ -270,7 +271,7 @@ impl SiteRepository for GixRepository {
     }
 
     fn move_branches(&self, moves: &[BranchMove]) -> Result<(), GitError> {
-        branches::move_branches(&self.repository, &self.path, moves)
+        branches::move_branches(self, moves)
     }
 
     fn update_working_copy(&self) -> Result<WorkingCopyUpdate, GitError> {

@@ -15,6 +15,7 @@ mod media;
 mod package;
 mod pull;
 mod read;
+mod references;
 mod timing;
 mod uncommitted;
 mod verify;

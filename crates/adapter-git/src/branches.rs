@@ -1,7 +1,6 @@
 //! Branch heads, ancestry, and moving branches in one reference transaction (research R8).
 
 use std::collections::HashSet;
-use std::path::Path;
 
 use application::repository::{BranchMove, GitError};
 use domain::configuration::BranchName;
@@ -9,7 +8,7 @@ use domain::repository::{CheckedOut, CommitId};
 use gix::refs::Target;
 use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit, RefLog};
 
-use crate::{damaged, io_error};
+use crate::{GixRepository, damaged, io_error, references};
 
 /// The `gix` id of `commit`.
 pub fn object_id(commit: &CommitId) -> gix::ObjectId {
@@ -94,21 +93,21 @@ pub fn contains(
 
 /// Moves every branch of `moves` in one transaction: none moves unless each is where its move
 /// expects it (FR-007).
-pub fn move_branches(
-    repository: &gix::Repository,
-    path: &Path,
-    moves: &[BranchMove],
-) -> Result<(), GitError> {
+pub fn move_branches(clone: &GixRepository, moves: &[BranchMove]) -> Result<(), GitError> {
     // A `BranchName` always makes a valid reference name, so none is dropped.
     let edits = moves.iter().filter_map(|branch_move| {
         gix::refs::FullName::try_from(local_name(&branch_move.branch))
             .ok()
             .map(|name| edit(name, branch_move))
     });
-    repository
-        .edit_references(edits)
-        .map(drop)
-        .map_err(io_error(path))
+    let names = moves.iter().map(|moved| local_name(&moved.branch));
+    references::changing(clone, names, || {
+        clone
+            .repository
+            .edit_references(edits)
+            .map(drop)
+            .map_err(io_error(&clone.path))
+    })
 }
 
 /// The edit that moves one branch.

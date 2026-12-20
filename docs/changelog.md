@@ -33,6 +33,8 @@
   (exit 65) while the others still move. A private remote gets the instance's `git.remote.token`,
   read only when the remote asks for credentials. SSH addresses are refused for now. No Git hook,
   filter, or user or system Git configuration is ever used.
+- A `whisper pull` or `whisper serve` that was killed while it changed branches no longer stops the
+  next one: the lock files it left in the repository are removed, and those of a running `git` are not.
 - `whisper integrity` checks the site repository without changing it: every environment branch,
   every object in their histories, and the working copy. It exits 65 when the repository is not
   sound and with the new status 66 when there is no repository.

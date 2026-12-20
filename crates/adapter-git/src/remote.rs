@@ -22,7 +22,7 @@ use gix::remote::Direction;
 use gix::sec::identity::Credentials;
 
 use crate::branches::{commit_id, contains, object_id};
-use crate::{GixRepository, io_error, text, working_copy};
+use crate::{GixRepository, io_error, references, text, working_copy};
 
 /// The user name sent with a token (research R4).
 const TOKEN_USER: &str = "x-access-token";
@@ -198,7 +198,11 @@ pub fn fetch(
             )
         })
         .collect();
-    fetch_refspecs(clone, source, &refspecs, credentials).map(|ref_map| {
+    let names = branches.iter().map(|branch| tracking(branch.as_str()));
+    references::changing(clone, names, || {
+        fetch_refspecs(clone, source, &refspecs, credentials)
+    })
+    .map(|ref_map| {
         branches
             .iter()
             .map(|branch| {

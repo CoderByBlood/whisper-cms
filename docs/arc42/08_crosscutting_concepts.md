@@ -162,6 +162,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Pulls only fast-forward. A branch whose remote history was rewritten is refused and reported, and the other branches still move; all branches that move do so in one reference transaction.
   - `whisper integrity` checks that each environment branch exists, that every object in their histories is present, hashes to its id, and decodes, that each branch is at a verified commit, and that the working copy matches the checked-out commit. It never writes.
   - The working copy belongs to WhisperCMS: it is written from Git objects through temporary files and renames, a record makes an interrupted update finishable, and a file changed by hand stops the update instead of being overwritten.
+  - A process that is killed while it changes references leaves Git's lock files behind. A record of what each process is changing, locked by the operating system while it lives, tells them from the locks of a running `git`, so the next fetch or pull removes only them.
   - Reads of an environment's files come from its branch's commit, never from the working copy, and are limited to 16 MiB.
 
 - **Durability Guarantees:**
