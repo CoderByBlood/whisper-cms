@@ -173,22 +173,24 @@ The feature is finished in one commit and one CI run. Everything is recorded as 
 because `main` accepts the pull request only once its required checks pass: if CI fails, the fix is
 a new commit on the same branch anyway, and if it passes, no second commit and CI run is needed.
 
-1. Run every merge gate that applies to this feature, as listed in the plan's Constitution Check
-   (row 21) and in *Merge gates* in the constitution. Run the gates locally the way CI runs them,
-   with `cargo xtask check` and the other commands in `docs/engineering-standards.md` (from a clean
-   coverage state: `cargo llvm-cov clean --workspace` first). Report each gate as passed, failed, or
-   not yet applicable.
-2. If any applicable gate fails locally or any task is unchecked, the feature is not done. Fix it,
-   or report what is blocking it, and leave both the status and **gates verified** unchanged.
+1. Run the fast local checks (`docs/engineering-standards.md`, *Local check*), from a clean
+   coverage state: `cargo llvm-cov clean --workspace`, then
+   `cargo xtask check --except timing benchmarks` on this machine. Also run the timing tests that the
+   feature adds or changes, by name, in a release build. Don't run the whole timing suite, the
+   benchmarks, or other platforms locally: the required CI checks run every merge gate on every
+   platform, in parallel. Report each local check as passed, failed, or not applicable, and name
+   the gates that only CI runs.
+2. If any local check fails or any task is unchecked, the feature is not done. Fix it, or report
+   what is blocking it, and leave both the status and **gates verified** unchanged.
 3. Update the `docs/arc42/` sections the plan named, and regenerate diagrams if the model or flows
    changed (`cargo make generate-diagrams`, then `cargo make check-diagrams`).
-4. Only when every task is checked and every applicable gate passes locally:
-   - check off **gates verified**, listing the gates that passed locally and noting that the
-     required CI checks enforce them on every platform before merge;
+4. Only when every task is checked and every fast local check passes:
+   - check off **gates verified**, listing the checks that passed locally and noting that the
+     required CI checks run every merge gate on every platform before merge;
    - change the feature's status line to `**Status:** Implemented — specs/0NN-short-name/`.
 5. Summarize for the user: what was built, the result of each gate, the arc42 changes, and anything
    deferred. Offer to commit, push, and open the pull request with
-   `.github/pull_request_template.md`, with its gate checkboxes ticked from the local run, but
+   `.github/pull_request_template.md`, with the gate checkboxes ticked that the local run covered, but
    don't commit, push, or open it until the user says so.
 6. After the pull request is opened, watch its checks and report the result. If a required check
    fails, fix the cause in a new commit on the same branch, after the user agrees, and leave the
@@ -198,7 +200,7 @@ a new commit on the same branch anyway, and if it passes, no second commit and C
 ## Rules
 
 - One feature per run. After finishing, don't start the next feature on your own.
-- Never mark a feature Implemented on a branch whose gates fail locally, and never edit another
+- Never mark a feature Implemented on a branch whose fast local checks fail, and never edit another
   feature's status line.
 - Never merge a pull request, even with an administrator bypass, until every required check has
   passed on its latest commit. The bypass skips required checks, so this rule is what keeps an

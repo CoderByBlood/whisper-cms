@@ -40,6 +40,14 @@ command, so local and CI results agree. The `xtask` crate implements it
 (`specs/001-workspace-guardrails/contracts/`, `specs/002-ci-pipeline/contracts/`,
 `specs/017-performance-benchmarks/contracts/`).
 
+Before a feature's pull request is pushed, run the fast local checks on your own machine:
+`cargo llvm-cov clean --workspace`, then `cargo xtask check --except timing benchmarks`, and the
+timing tests that the change adds or changes, by name, in a release build. Together they take about
+ten minutes. The whole timing suite, the benchmarks, and the other platforms are left to CI, whose
+required checks run every merge gate in parallel and decide whether the pull request merges
+(*Continuous integration*). Run any of them locally only to find the cause of a failure in CI, or
+when a change could affect speed on a platform that CI does not time.
+
 - `mobile` builds the library of each crate in `admin-client-crates` (`[workspace.metadata.xtask]`
   in the root `Cargo.toml`, currently `domain`, `application`, `adapter-config`, `adapter-secrets`, `adapter-signing`,
   `adapter-index`, `adapter-markup`, `adapter-wasm`, and `adapter-sandbox`) for every target pinned in
