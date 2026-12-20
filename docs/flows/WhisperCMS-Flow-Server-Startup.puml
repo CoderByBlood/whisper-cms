@@ -44,10 +44,19 @@ partition "3. Configuration validation" {
   endif
 }
 
-partition "4. Extension check (adapter-signing, adapter-wasm)" {
+partition "4. Extension check and trial\n(adapter-signing, adapter-wasm, adapter-sandbox)" {
   while (Another extension package in the commit?) is (yes)
     if (Files, publisher signature, manifest,\nhost interface, and module are valid?) then (yes)
-      :Keep it for registration;
+      if (Policy grants what it requires?) then (yes)
+        :Prepare the module;
+        if (Entry point start succeeds\nin the sandbox, or there is none?) then (yes)
+          :Keep it for registration;
+        else (no)
+          :Warn with the reason; leave it out;
+        endif
+      else (no)
+        :Warn with the reason; leave it out;
+      endif
     else (no)
       :Warn with the reason; leave it out;
     endif
@@ -69,17 +78,12 @@ partition "5. Content ingestion (adapter-index)" {
 }
 
 partition "6. Extension registration (extension host)" {
-  while (Another checked extension to register?) is (yes)
-    if (Module stays within\nits granted capabilities?) then (yes)
-      :Prepare the module for execution;
-      :Register plugin event subscriptions,
-      theme routes, and declared agents;
-    else (no)
-      :Log the failure; do not register;
-    endif
+  while (Another loaded extension to register?) is (yes)
+    :Register plugin event subscriptions,
+    theme routes, and declared agents;
   endwhile (no)
   note right
-    No extension code executes
+    No extension is called for a visitor
     before the server is ready.
   end note
 }

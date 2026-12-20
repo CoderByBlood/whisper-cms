@@ -21,6 +21,8 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Extension packages are signed by their publisher; the signature is verified on install and on every load, and an unsigned or mismatched package is not loaded.
   - The policy names the publishers that a site trusts, with their keys, in files of the kind `publishers`. A new site trusts none, and no command adds one: an administrator does, in a signed commit (AD-075). A signature says who made a package, and nothing here calls one safe.
   - Packages are untrusted until they are checked: names, numbers, and sizes of files are limited before they are read, and the work of checking a module is counted before it is done (AD-076). Each file is compared with its digest again when it is used.
+  - What an extension may use is granted by name in the policy, in files of the kind `grants`, and no command adds a grant. It has what it requests and is granted, never more; a use of anything else is denied and logged (AD-079). An extension's identity says what it may do there.
+  - What runs extensions is an interpreter without vector instructions, so no memory is ever writable and executable (AD-077). It gets random modules and modules made to break out in tests, on every platform.
   - Before serving a commit, a server verifies that every new commit is validly signed and that its signer is authorized by policy for the paths it changes. An unauthorized commit is refused and reported, and the last verified commit keeps serving, so a direct push to the remote cannot bypass roles.
   - Trust starts at the `trusted_commit` in the instance settings, never at something the remote says. Each later commit is judged by the policy of its first parent, so a commit cannot authorize itself, and a branch follows only its own first-parent line, so a removed admin cannot lead it around the commit that removed them (AD-049).
   - Only SSH signatures are accepted. Admins' public keys and the signer rules, which say who may change which paths, are part of the versioned policy; removing a key refuses later commits and keeps earlier ones.
@@ -66,6 +68,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Static Dispatch:** Ports are consumed through generics resolved at compile time; `dyn` is used only where static dispatch is impossible, and every use is on a reviewed allowlist.
 - **Async and Streaming I/O:** Non-blocking request handling and streaming transformations.
 - **Pay-for-What-You-Use:** Optional features compiled conditionally; unused modules incur no cost. With no agentic extension installed, the agent runtime and model gateway impose near-zero overhead.
+- **Limits for Extensions:** An invocation may take 20 million units of work, 100 ms, and 16 MiB of memory, and 16 run at once, so together they never take more than 256 MiB (AD-078). A loaded extension of ordinary code keeps about the size of its module in memory.
 - **Sandbox Boundary Cost:**
   - Modules are validated and prepared at startup, so per-request work is limited to running handlers.
   - Extensions exchange small typed values and descriptors with the host; bulk and streaming work stays in the host.
@@ -288,7 +291,7 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 - **Error Typing:** Typed, contextual errors: each library crate defines `thiserror` types with their causes as sources; untyped catch-all errors are refused in library code by a source rule. Binaries report an error as one `error:` line and one `caused by:` line per cause, and map it to a documented exit status (`docs/observability.md`).
 - **Circuit Breaking:** Protects external calls, including Git remotes, model endpoints, and extensions' outbound network requests.
 - **Retry Policies:** deterministic retry with exponential backoff for transient Git or I/O errors.
-- **Containment:** Extension failures logged and quarantined; core continues unaffected. A sandbox fault or exhausted budget ends only that invocation.
+- **Containment:** Extension failures logged and quarantined; core continues unaffected. A sandbox fault or exhausted budget ends only that invocation. Quarantine begins with five failures in a minute and ends with a trial that succeeds (AD-080).
 - **Agent Failures:** A failed or slow agent task, or an unavailable model, has no effect on content delivery.
 - **Graceful Shutdown:** Ctrl+C and the platform's other requests to end let requests in progress finish within 30 seconds, then flush telemetry and exit with status 0 (6.2).
 - **Request Failures:** A failure, a panic included, ends only its request, with a 500 that says nothing of the cause.

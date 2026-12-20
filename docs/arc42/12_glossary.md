@@ -117,7 +117,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Sandbox** | Isolated execution context for untrusted plugin or theme code, provided by WebAssembly. |
 | **WebAssembly (WASM)** | A portable binary format executed in a sandbox with isolated memory and no ambient access to the host. WhisperCMS uses it to isolate all extension code. |
 | **WebAssembly Module** | The compiled unit containing an extension's executable logic. |
-| **Host Interface** | What the core offers to extension modules across the sandbox boundary: functions, each available only with the corresponding capability. It has a semantic version of its own, `0.1.0` today, and each manifest says which versions its extension works with. |
+| **Host Interface** | What the core offers to extension modules across the sandbox boundary: functions, each available only with the corresponding capability. It has a semantic version of its own, `0.2.0` today, and each manifest says which versions its extension works with. |
 | **Execution Budget** | Host-enforced limits on the memory and execution time of an extension invocation. |
 
 ## 12.4 Extensions and Event System
@@ -129,7 +129,10 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Theme** | An extension that owns the site's page routes, request handling (including form submissions), and presentation. It may turn validated visitor input into change proposals but never writes directly. |
 | **Endpoint Route** | A route a plugin declares outside the theme's page routes, for example a webhook or callback; registered at startup. |
 | **Extension Host** | The runtime adapter managing package verification, sandbox lifecycle, capability enforcement, host services, and communication with extensions. |
-| **Capability** | A declared permission allowing limited access (e.g., filesystem read, outbound network, extension data storage, model access). Managed through manifest and sandbox policy. |
+| **Capability** | The right to use one part of what the host interface offers (e.g., writing to the log, and later outbound network, extension data storage, or model access). An extension has it only if its manifest requests it and the policy grants it (AD-079). |
+| **Grant** | What the policy of a site gives an extension, by its full name, in a file of the kind `grants`. |
+| **Invocation** | One call of an extension by the host, in a new instance, with limits on work, time, and memory. |
+| **Quarantine** | The time in which an extension that failed repeatedly is not invoked; it ends with a trial that succeeds (AD-080). |
 | **Outbound Network Service** | The capability-gated host service through which extensions make outbound requests: time-bounded, circuit-broken, outside the request path unless explicitly granted with a strict time budget, and never a route to a model. |
 | **Extension Package** | A folder with everything an extension consists of: manifest, module, a theme's templates and assets, the list of the files with their SHA-256, and the signature over that list (AD-074). |
 | **Package Fingerprint** | The SHA-256 of a package's list of files, written `sha256:<hex>`. It identifies the package with all its contents. |

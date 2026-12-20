@@ -40,9 +40,17 @@ command, so local and CI results agree. The `xtask` crate implements it
 (`specs/001-workspace-guardrails/contracts/`, `specs/002-ci-pipeline/contracts/`,
 `specs/017-performance-benchmarks/contracts/`).
 
+Before a feature's pull request is pushed, run the fast local checks on your own machine:
+`cargo llvm-cov clean --workspace`, then `cargo xtask check --except timing benchmarks`, and the
+timing tests that the change adds or changes, by name, in a release build. Together they take about
+ten minutes. The whole timing suite, the benchmarks, and the other platforms are left to CI, whose
+required checks run every merge gate in parallel and decide whether the pull request merges
+(*Continuous integration*). Run any of them locally only to find the cause of a failure in CI, or
+when a change could affect speed on a platform that CI does not time.
+
 - `mobile` builds the library of each crate in `admin-client-crates` (`[workspace.metadata.xtask]`
   in the root `Cargo.toml`, currently `domain`, `application`, `adapter-config`, `adapter-secrets`, `adapter-signing`,
-  `adapter-index`, `adapter-markup`, and `adapter-wasm`) for every target pinned in
+  `adapter-index`, `adapter-markup`, `adapter-wasm`, and `adapter-sandbox`) for every target pinned in
   `rust-toolchain.toml`. Libraries are not linked, so no Android or Apple SDK is needed and it
   runs on every desktop platform. `adapter-policy` is not in the list yet: whether `cedar-policy`
   builds for every mobile target is checked by feature 41, which adds it (TD-15).
@@ -245,10 +253,18 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   that are accepted), so RSA code is not in the tree (TD-19); `domain` uses `base64ct` to read public
   keys, and `testkit` uses `ssh-key` to sign fixture commits.
 - **Extension packages:** only `adapter-wasm` reads WebAssembly, with `wasmparser` (default features off, with `std`,
-  `validate`, `features`, and `simd`), which checks modules and cannot run them; it is banned from the core. What bounds
+  `validate`, `features`, and `simd`, so that it can name the vector instructions that it refuses), which checks modules
+  and cannot run them; it is banned from the core. What bounds
   the work and memory of a check is counted before it is done, never timed, so every platform refuses the same
   packages (AD-076): keep it so when `wasmparser` is updated, and run the timing tests of `extension_timing`.
   `domain` reads versions with `semver`.
+- **Extension sandbox:** only `adapter-sandbox` runs WebAssembly, with `wasmi` (default features off; without `simd`, where
+  its latest flaw was); it is banned from the core. **These versions move together:** `wasmparser` is the version that
+  `wasmi` uses, so that what is checked is what is run, and `wasm-smith` and `wat`, which only `testkit` uses, belong to the same
+  release; `cargo deny` fails on a second version. An update of `wasmi` can change the units that work is counted in: the
+  fixed results in the tests of `adapter-sandbox` show it, and then it is a change of the host interface. The functions that extensions can
+  call are in `HostInterface` in `domain`; each needs a capability, a hostile test for each argument, and its row in
+  [extensions.md](extensions.md) (AD-077 to AD-080).
 - **Secrets:** `domain` uses `zeroize` so that values and keys are wiped when dropped. Only
   `adapter-secrets` encrypts (`chacha20poly1305`, default features off, with `alloc`,
   `getrandom`, and `zeroize`) and reaches the platform credential stores: `security-framework` on Apple
@@ -300,6 +316,7 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
 | No `#[cfg(test)]` in `src/` | `cargo xtask check` (`source-rules`), parsing `crates/*/src/` | XVI.5 |
 | Ordinary tests, and their time limit | `cargo xtask check` (`tests`), running `cargo-nextest` | XVI |
 | Time bounds | `cargo xtask check` (`timing`): the timing tests in a release build | VII, VIII |
+| Sandbox fuzzing and penetration | The `tests` guardrail: random modules and modules made to break out (`testkit::random_modules`, `testkit::attackers`), run by `adapter-sandbox` on every platform; a million random ones in the `timing` guardrail | IX |
 | Performance regressions | `cargo xtask check` (`benchmarks`): instructions counted by Valgrind, against the merge base | VII, VIII |
 | Coverage | `cargo-llvm-cov`: lines, regions, and functions at 100 %, merged across the platform matrix | XVII |
 | No coverage exclusions | `cargo xtask check` (`source-rules`): exclusion attributes and `ignore-filename-regex` | XVII.3 |

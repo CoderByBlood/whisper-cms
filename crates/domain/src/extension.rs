@@ -1,16 +1,29 @@
 //! Extension packages as checked values: the names of their files, the list that is signed, the
 //! manifest, and the versions that decide whether an extension can run
-//! (specs/020-extension-packages/data-model.md).
+//! (specs/020-extension-packages/data-model.md); and the rules for running them: capabilities, the
+//! host interface, limits, and quarantine (specs/021-extension-sandbox-host/data-model.md).
 
+mod access;
+mod capability;
+mod health;
+mod interface;
+mod limits;
 mod list;
 mod manifest;
 mod path;
 mod version;
+mod voice;
 
+pub use access::Access;
+pub use capability::{Capability, Need, Requests};
+pub use health::{Admission, Health, QuarantineChange};
+pub use interface::{EntryPoint, HostFunction, Import, Item, Misuse, ModuleShape};
+pub use limits::{Ending, InvocationLimits};
 pub use list::{Digest, FileList, FileListError, PackageFingerprint};
 pub use manifest::{ExtensionKind, HomePage, Manifest, ShownText, installed_at};
 pub use path::{FileRole, PackagePath};
 pub use version::{ExtensionVersion, HostInterface, HostRequirement, Incompatible};
+pub use voice::{Allowance, Voice};
 
 /// The folder of the site repository that holds the installed packages.
 pub const EXTENSIONS_DIRECTORY: &str = "extensions";

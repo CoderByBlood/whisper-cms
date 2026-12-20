@@ -10,7 +10,7 @@ use application::extensions::{
     CheckError, Entries, ModuleError, ModuleReader, PackageFiles, PackagePlace, PackageSeal,
     PlaceError,
 };
-use domain::extension::{Digest, FileList, PackagePath};
+use domain::extension::{Digest, FileList, ModuleShape, PackagePath};
 use domain::repository::RepositoryPath;
 use testkit::conformance::content_files::Tree;
 use testkit::conformance::{module_reader, package_files, package_place, package_seal};
@@ -100,34 +100,47 @@ fn a_file_can_change_after_it_was_read() {
 }
 
 /// Gives as many verdicts as there are modules, all the same, but one when there are none.
-struct Same(Result<(), ModuleError>);
+struct Same(Result<ModuleShape, ModuleError>);
 
 impl ModuleReader for Same {
-    fn check(&self, modules: &[&[u8]]) -> Vec<Result<(), ModuleError>> {
+    fn check(&self, modules: &[&[u8]]) -> Vec<Result<ModuleShape, ModuleError>> {
         vec![self.0.clone(); modules.len().max(1)]
     }
 }
 
 #[test]
 fn the_fake_module_reader_conforms_and_others_do_not() {
-    let (valid, component) = (modules::small(), modules::component());
+    let (valid, component) = (modules::writing(1, "hello"), modules::component());
     let complex = modules::types(20);
+    let starting = modules::text("(module (func) (start 0))");
+    let large = modules::text("(module (memory 257))");
     let samples = module_reader::Samples {
         valid: &valid,
+        shape: modules::writing_shape(),
         component: &component,
         invalid: b"nothing",
         complex: &complex,
+        starting: &starting,
+        large: &large,
     };
-    let fake = FakeModuleReader::default().refusing(
-        &complex,
-        ModuleError::TooComplex {
-            reason: "types".to_owned(),
-        },
-    );
+    let too_complex = ModuleError::TooComplex {
+        reason: "types".to_owned(),
+    };
+    let fake = FakeModuleReader::default()
+        .shaping(&valid, modules::writing_shape())
+        .refusing(&complex, too_complex)
+        .refusing(&starting, ModuleError::StartSection)
+        .refusing(&large, ModuleError::MemoryTooLarge { pages: 257 });
     assert_eq!(module_reader::check(&fake, &samples), Ok(()));
     assert!(fake.calls().contains(&vec![component.len()]));
-    let error = module_reader::check(&Same(Ok(())), &samples).unwrap_err();
-    for rule in ["refused as one", "as invalid", "too complex", "no modules"] {
+    let error = module_reader::check(&Same(Ok(ModuleShape::default())), &samples).unwrap_err();
+    for rule in [
+        "refused as one",
+        "as invalid",
+        "too complex",
+        "for that",
+        "no modules",
+    ] {
         assert!(error.contains(rule), "{rule}: {error}");
     }
     let error = module_reader::check(&Same(Err(ModuleError::Component)), &samples).unwrap_err();

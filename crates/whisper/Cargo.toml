@@ -17,6 +17,7 @@ adapter-http = { path = "../adapter-http" }
 adapter-index = { path = "../adapter-index" }
 adapter-markup = { path = "../adapter-markup" }
 adapter-policy = { path = "../adapter-policy" }
+adapter-sandbox = { path = "../adapter-sandbox" }
 adapter-secrets = { path = "../adapter-secrets" }
 adapter-signing = { path = "../adapter-signing" }
 adapter-telemetry = { path = "../adapter-telemetry" }

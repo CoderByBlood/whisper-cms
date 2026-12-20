@@ -3,10 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    Action, AdminIdentity, ExtensionId, Grant, IdentityId, IdentityKind, IdentityName,
+    Action, AdminIdentity, ExtensionId, Grant, Grants, IdentityId, IdentityKind, IdentityName,
     KeyFingerprint, Publisher, Role, RoleName, SignerRule, SystemIdentity,
 };
 use crate::configuration::InvalidValue;
+use crate::extension::Capability;
 
 /// Which extensions an assignment of roles applies to.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -35,6 +36,7 @@ pub struct PolicySet {
     extensions: BTreeMap<ExtensionSelector, BTreeSet<RoleName>>,
     signers: Vec<SignerRule>,
     publishers: BTreeMap<IdentityName, Publisher>,
+    grants: BTreeMap<ExtensionId, Grants>,
 }
 
 impl PolicySet {
@@ -82,6 +84,7 @@ impl PolicySet {
             extensions,
             signers,
             publishers: BTreeMap::new(),
+            grants: BTreeMap::new(),
         };
         errors.extend(set.duplicate_keys());
         errors.extend(set.unknown_roles());
@@ -134,6 +137,40 @@ impl PolicySet {
         } else {
             Err(errors)
         }
+    }
+
+    /// This set with the capabilities that the site grants its extensions, in place of any it had.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::DuplicateGrants`] for each extension given twice.
+    pub fn with_grants(mut self, grants: Vec<Grants>) -> Result<Self, Vec<InvalidValue>> {
+        let mut errors = Vec::new();
+        self.grants = BTreeMap::new();
+        for one in grants {
+            let extension = one.extension().clone();
+            if self.grants.insert(extension.clone(), one).is_some() {
+                errors.push(InvalidValue::DuplicateGrants { extension });
+            }
+        }
+        if errors.is_empty() {
+            Ok(self)
+        } else {
+            Err(errors)
+        }
+    }
+
+    /// The grants of every extension that has any, in the order of their names.
+    pub fn grants(&self) -> impl Iterator<Item = &Grants> {
+        self.grants.values()
+    }
+
+    /// The capabilities that the site grants `extension`.
+    #[must_use]
+    pub fn granted(&self, extension: &ExtensionId) -> BTreeSet<Capability> {
+        self.grants
+            .get(extension)
+            .map_or_else(BTreeSet::new, |one| one.capabilities().clone())
     }
 
     /// The publishers whose extensions the site accepts, in name order.

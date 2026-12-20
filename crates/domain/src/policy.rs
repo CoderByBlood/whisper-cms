@@ -9,6 +9,7 @@
 mod action;
 mod decision;
 mod fingerprint;
+mod grants;
 mod identity;
 mod key;
 mod publisher;
@@ -19,6 +20,7 @@ mod signer;
 pub use action::{Action, ItemKind, Scope, Status};
 pub use decision::{Decision, Question, Reason, Resource, RuleId};
 pub use fingerprint::PolicyFingerprint;
+pub use grants::Grants;
 pub use identity::{
     DisplayName, ExtensionId, IdentityId, IdentityKind, IdentityName, RoleName, SystemIdentity,
 };

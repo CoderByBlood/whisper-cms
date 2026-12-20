@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "whisper serve --format json",
-  "description": "What `whisper serve --format json` writes, one line for each document: one when the site is served, or one when the server does not start (specs/018-server-runtime contracts/whisper-cli.md, specs/019-ingress-controller contracts/library-api.md, specs/020-extension-packages contracts/whisper-cli.md).",
+  "description": "What `whisper serve --format json` writes, one line for each document: one when the site is served, or one when the server does not start (specs/018-server-runtime contracts/whisper-cli.md, specs/019-ingress-controller contracts/library-api.md, specs/020-extension-packages contracts/whisper-cli.md, specs/021-extension-sandbox-host contracts/whisper-cli.md).",
   "oneOf": [{ "$ref": "#/$defs/serving" }, { "$ref": "#/$defs/refused" }],
   "$defs": {
     "serving": {
@@ -54,23 +54,25 @@
           "enum": ["reused", "built"]
         },
         "extensions": {
-          "description": "The installed extensions of the commit, each checked completely at this start.",
+          "description": "The installed extensions of the commit, each checked completely and tried once at this start.",
           "type": "object",
           "required": ["loaded", "refused"],
           "additionalProperties": false,
           "properties": {
             "loaded": {
-              "description": "Those that passed, in the order of their names.",
+              "description": "Those that are loaded, in the order of their names.",
               "type": "array",
               "items": {
                 "type": "object",
-                "required": ["id", "version", "kind", "package"],
+                "required": ["id", "version", "kind", "package", "capabilities", "denied"],
                 "additionalProperties": false,
                 "properties": {
                   "id": { "description": "Its name, `<publisher>/<name>`.", "type": "string" },
                   "version": { "description": "Its version.", "type": "string" },
                   "kind": { "description": "What it is.", "enum": ["plugin", "theme"] },
-                  "package": { "description": "Identifies everything in it: the SHA-256 of the list of its files.", "type": "string" }
+                  "package": { "description": "Identifies everything in it: the SHA-256 of the list of its files.", "type": "string" },
+                  "capabilities": { "description": "What it requests and the policy grants it.", "type": "array", "items": { "type": "string" } },
+                  "denied": { "description": "What it requests, can do without, and is not granted.", "type": "array", "items": { "type": "string" } }
                 }
               }
             },

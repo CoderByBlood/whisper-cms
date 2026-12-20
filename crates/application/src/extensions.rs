@@ -1,17 +1,26 @@
 //! Extension packages: the one check that sealing, installing, and loading share, and the use cases
 //! around it (Principle IX; specs/020-extension-packages).
 //!
-//! Only [`check_package`] and [`check_installed`] make a [`CheckedPackage`], so nothing is installed
-//! or loaded that was not checked completely, and its files are had through
-//! [`CheckedPackage::read`], which gives only what was checked. No code of an extension runs here.
+//! Only [`check_package`], [`check_installed`], and [`load_installed`] make a [`CheckedPackage`], so
+//! nothing is installed or loaded that was not checked completely, and its files are had through
+//! [`CheckedPackage::read`], which gives only what was checked.
+//!
+//! The code of an extension runs in [`load_installed`], which tries each once, and in [`invoke`],
+//! and nowhere else: in a [`Sandbox`], with what its [`LoadedExtension::access`] allows
+//! (specs/021-extension-sandbox-host).
 
 mod check;
 mod commit;
 mod contents;
 mod install;
 mod installed;
+mod invoke;
+mod load;
 mod manifest;
 mod ports;
+pub(crate) mod requests;
+mod review;
+mod sandbox;
 mod seal;
 
 pub use check::{
@@ -20,8 +29,15 @@ pub use check::{
 pub use commit::CommitPackages;
 pub use install::{InstallError, InstallOutcome, Installation, Installed, install_package};
 pub use installed::{InstalledExtensions, RefusedPackage, check_installed};
+pub use invoke::{InvokePorts, Invoked, invoke};
+pub use load::{LoadPorts, LoadedExtension, LoadedExtensions, load_installed};
 pub use manifest::{MANIFEST_SCHEMA, RESERVED_MANIFEST_SETTINGS};
 pub use ports::{
     Entries, ModuleError, ModuleReader, PackageFiles, PackagePlace, PackageSeal, PlaceError,
+};
+pub use requests::CAPABILITY_SCHEMA;
+pub use review::{GrantAdvice, Notice, NoticeCode, grant_advice, review_grants};
+pub use sandbox::{
+    ExtensionState, ExtensionStates, Invocation, LineLevel, LogLine, Sandbox, SandboxError,
 };
 pub use seal::{SealError, SealOutcome, Sealed, seal_package};

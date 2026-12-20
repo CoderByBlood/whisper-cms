@@ -5,8 +5,8 @@ use std::fmt;
 use super::EnvironmentName;
 use crate::content::Slug;
 use crate::policy::{
-    Action, IdentityId, IdentityKind, IdentityName, KeyFingerprint, RoleName, SigningKey,
-    SystemIdentity,
+    Action, ExtensionId, IdentityId, IdentityKind, IdentityName, KeyFingerprint, RoleName,
+    SigningKey, SystemIdentity,
 };
 
 /// The rule a configuration or policy value broke. Messages complete the sentence "the value …" and never
@@ -201,6 +201,12 @@ pub enum InvalidValue {
     DuplicatePublisher {
         /// The publisher.
         publisher: IdentityName,
+    },
+    /// An extension is granted capabilities in two places.
+    #[error("grants capabilities to `{extension}`, which has grants already")]
+    DuplicateGrants {
+        /// The extension.
+        extension: ExtensionId,
     },
     /// Two publishers have the same key, so a signature would not name one of them.
     #[error("has the key {key}, which the publisher `{first}` has already")]

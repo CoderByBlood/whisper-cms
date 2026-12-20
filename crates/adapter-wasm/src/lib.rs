@@ -1,9 +1,11 @@
 //! The WebAssembly adapter: implements the `ModuleReader` port with `wasmparser`. It says whether a
-//! module is valid WebAssembly 2.0 and within the limits, and never runs one
-//! (specs/020-extension-packages/research.md R6, R7, R18).
+//! module is valid WebAssembly 2.0 and within the limits, and what it imports and exports, and never
+//! runs one (specs/020-extension-packages/research.md R6, R7, R18;
+//! specs/021-extension-sandbox-host/research.md R2).
 //!
 //! It is pure Rust and builds for every server and admin client platform.
 
+mod shape;
 mod work;
 
 use std::fmt;
@@ -11,7 +13,7 @@ use std::sync::{Mutex, PoisonError, mpsc};
 use std::thread;
 
 use application::extensions::{ModuleError, ModuleReader};
-use domain::extension::ModuleLimits;
+use domain::extension::{ModuleLimits, ModuleShape};
 use wasmparser::{
     BinaryReaderError, FuncValidatorAllocations, Parser, Payload, ValidPayload, Validator,
     WasmFeatures,
@@ -19,8 +21,9 @@ use wasmparser::{
 
 use work::{Arity, too_much_work};
 
-/// The proposals that became part of WebAssembly 2.0, and no later ones.
-const FEATURES: WasmFeatures = WasmFeatures::WASM2;
+/// The proposals that became part of WebAssembly 2.0, and no later ones; and no vector instructions,
+/// which the sandbox does not run.
+const FEATURES: WasmFeatures = WasmFeatures::WASM2.difference(WasmFeatures::SIMD);
 
 /// Checks modules with `wasmparser`.
 ///
@@ -41,7 +44,7 @@ impl fmt::Debug for WasmModules {
 
 impl WasmModules {
     /// Checks one module, with memory of an earlier check if there is any.
-    fn check_one(&self, module: &[u8]) -> Result<(), ModuleError> {
+    fn check_one(&self, module: &[u8]) -> Result<ModuleShape, ModuleError> {
         let spare = || self.spare.lock().unwrap_or_else(PoisonError::into_inner);
         let mut memory = spare().pop().unwrap_or_default();
         let result = check(module, &mut memory);
@@ -51,7 +54,7 @@ impl WasmModules {
 }
 
 impl ModuleReader for WasmModules {
-    fn check(&self, modules: &[&[u8]]) -> Vec<Result<(), ModuleError>> {
+    fn check(&self, modules: &[&[u8]]) -> Vec<Result<ModuleShape, ModuleError>> {
         if let [module] = modules {
             return vec![self.check_one(module)];
         }
@@ -78,7 +81,7 @@ impl ModuleReader for WasmModules {
 
 /// Checks one module. Everything that bounds the time and memory of the check is looked at before
 /// the part of the module that it is about is read. `memory` is used, and left for the next.
-fn check(module: &[u8], memory: &mut FuncValidatorAllocations) -> Result<(), ModuleError> {
+fn check(module: &[u8], memory: &mut FuncValidatorAllocations) -> Result<ModuleShape, ModuleError> {
     // The magic number, a version of two bytes, and what it is: 0 for a module, 1 for a component.
     if module.starts_with(b"\0asm") && module.get(6..8) == Some(&[1, 0]) {
         return Err(ModuleError::Component);
@@ -88,6 +91,7 @@ fn check(module: &[u8], memory: &mut FuncValidatorAllocations) -> Result<(), Mod
     let mut validator = Validator::new_with_features(FEATURES);
     let mut arity = Arity::default();
     let mut functions = Vec::new();
+    let mut shape = ModuleShape::default();
     for payload in parser.parse_all(module) {
         let payload = payload.map_err(invalid)?;
         within_limits(&payload)?;
@@ -97,6 +101,7 @@ fn check(module: &[u8], memory: &mut FuncValidatorAllocations) -> Result<(), Mod
         if let ValidPayload::Func(function, body) = validator.payload(&payload).map_err(invalid)? {
             functions.push((function, body));
         }
+        shape::read(&mut shape, payload, &validator)?;
     }
     if too_much_work(arity, functions.iter().map(|(_, body)| body)) {
         return Err(ModuleError::TooComplex {
@@ -114,13 +119,18 @@ fn check(module: &[u8], memory: &mut FuncValidatorAllocations) -> Result<(), Mod
             result
         })
         .map_err(invalid)
+        .map(|()| shape)
 }
+
+/// The most imports.
+#[expect(clippy::cast_possible_truncation, reason = "it is 1,000")]
+const IMPORTS: u32 = ModuleShape::IMPORTS as u32;
 
 /// Refuses a section with more entries than the limits allow, by the number at its start.
 fn within_limits(payload: &Payload<'_>) -> Result<(), ModuleError> {
     let (count, most, what) = match payload {
         Payload::TypeSection(section) => (section.count(), ModuleLimits::TYPES, "types"),
-        Payload::ImportSection(section) => (section.count(), ModuleLimits::ITEMS, "imports"),
+        Payload::ImportSection(section) => (section.count(), IMPORTS, "imports"),
         Payload::FunctionSection(section) => (section.count(), ModuleLimits::ITEMS, "functions"),
         Payload::TableSection(section) => (section.count(), ModuleLimits::ITEMS, "tables"),
         Payload::MemorySection(section) => (section.count(), ModuleLimits::ITEMS, "memories"),
@@ -147,7 +157,7 @@ fn within_limits(payload: &Payload<'_>) -> Result<(), ModuleError> {
 )]
 fn invalid(error: BinaryReaderError) -> ModuleError {
     ModuleError::Invalid {
-        offset: usize::try_from(error.offset()).unwrap_or(usize::MAX),
+        offset: error.offset(),
         // Some messages have line breaks.
         reason: error
             .message()

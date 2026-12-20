@@ -89,6 +89,11 @@ impl PolicySet {
                 .collect();
             lines.extend(keys.into_iter().map(|key| line("key", key)));
         }
+        for grants in self.grants() {
+            lines.push(line("grants", &grants.extension().to_string()));
+            let capabilities = grants.capabilities().iter();
+            lines.extend(capabilities.map(|one| line("capability", one.as_str())));
+        }
         let mut cedar: Vec<&String> = cedar.iter().collect();
         cedar.sort();
         lines.extend(cedar.into_iter().map(|policy| line("cedar", policy)));

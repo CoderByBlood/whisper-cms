@@ -4,14 +4,15 @@ use std::path::Path;
 use std::time::Instant;
 
 use domain::extension::{
-    Digest, ExtensionKind, FileList, FileRole, HostInterface, Incompatible, Manifest,
-    PackageFingerprint, PackagePath,
+    Digest, ExtensionKind, FileList, FileRole, HostInterface, Incompatible, Manifest, ModuleShape,
+    PackageFingerprint, PackagePath, Requests,
 };
 use domain::policy::{ExtensionId, KeyFingerprint, PolicySet, SigningKey};
 use tracing::Span;
 
 use super::contents::{Contents, at, changed, limit, read_contents, read_list};
 use super::manifest::{ManifestRead, read_manifest};
+use super::requests::misuses;
 use super::{ModuleError, ModuleReader, PackageFiles};
 use crate::configuration::load::read_problems;
 use crate::configuration::walk::shown_up_to;
@@ -112,13 +113,22 @@ const BEFORE_MANIFEST: [ProblemCode; 15] = [
 ];
 
 /// The problems after those of the manifest, in the order of the checks.
-const AFTER_MANIFEST: [ProblemCode; 6] = [
+const AFTER_MANIFEST: [ProblemCode; 15] = [
     ProblemCode::WrongPlace,
     ProblemCode::IncompatibleHost,
     ProblemCode::ModuleIsComponent,
     ProblemCode::BadModule,
+    ProblemCode::StartSection,
+    ProblemCode::MemoryTooLarge,
     ProblemCode::TooComplex,
+    ProblemCode::UnknownImport,
+    ProblemCode::WrongImportType,
+    ProblemCode::CapabilityNotRequested,
+    ProblemCode::UnknownEntryPoint,
+    ProblemCode::NoMemory,
     ProblemCode::PluginWithPresentation,
+    ProblemCode::CapabilityNotGranted,
+    ProblemCode::FailedStart,
 ];
 
 /// The problem of a refused package that counts as the reason: the first in the order of the checks,
@@ -336,6 +346,7 @@ pub(super) struct Prepared {
     /// The module, if it could be read.
     pub(super) module: Option<Vec<u8>>,
     module_path: std::path::PathBuf,
+    requests: Option<Requests>,
     problems: Vec<Problem>,
     manifest: Option<Manifest>,
     files: Option<FileList>,
@@ -357,12 +368,13 @@ impl Prepared {
     /// The package, if it has no problem, and `module` is what checking its module gave.
     pub(super) fn conclude(
         mut self,
-        module: Option<Result<(), ModuleError>>,
+        module: Option<Result<ModuleShape, ModuleError>>,
     ) -> Result<CheckedPackage, CheckError> {
         let checked = module.is_some();
-        if let Some(Err(error)) = module {
+        if let Some(module) = module {
+            let requests = self.requests.as_ref();
             self.problems
-                .push(module_problem(&self.module_path, &error));
+                .extend(module_problems(&self.module_path, module, requests));
         }
         let whole = self
             .manifest
@@ -386,8 +398,21 @@ impl Prepared {
 /// The most characters of what is wrong with a module that are shown.
 const MODULE_REASON: usize = 300;
 
-/// The problem of the module at `path`.
-pub(super) fn module_problem(path: &Path, error: &ModuleError) -> Problem {
+/// The problems of the module at `path`, if checking it gave `module`, and the manifest has
+/// `requests`.
+pub(super) fn module_problems(
+    path: &Path,
+    module: Result<ModuleShape, ModuleError>,
+    requests: Option<&Requests>,
+) -> Vec<Problem> {
+    module.map_or_else(
+        |error| vec![refused_module(path, &error)],
+        |shape| misuses(path, &shape, requests),
+    )
+}
+
+/// The problem of the module at `path` that is refused with `error`.
+fn refused_module(path: &Path, error: &ModuleError) -> Problem {
     let (code, help) = match error {
         ModuleError::Component => (
             ProblemCode::ModuleIsComponent,
@@ -396,8 +421,18 @@ pub(super) fn module_problem(path: &Path, error: &ModuleError) -> Problem {
         ),
         ModuleError::Invalid { .. } => (
             ProblemCode::BadModule,
-            "build the extension again as a core module of WebAssembly 2.0, without later proposals \
-             such as threads or exceptions",
+            "build the extension again as a core module of WebAssembly 2.0, without vector \
+             instructions (`simd128`), and without later proposals such as threads or exceptions",
+        ),
+        ModuleError::StartSection => (
+            ProblemCode::StartSection,
+            "export the function as `whispercms_start` instead, which the host calls once when a \
+             server starts",
+        ),
+        ModuleError::MemoryTooLarge { .. } => (
+            ProblemCode::MemoryTooLarge,
+            "lower the memory that the module begins with, for example with the linker's option \
+             `--initial-memory`",
         ),
         ModuleError::TooComplex { .. } => (
             ProblemCode::TooComplex,
@@ -446,11 +481,13 @@ where
         ))
     }));
     let manifest = described.manifest.clone();
+    let requests = described.requests.clone();
     problems.extend(describe_problems(described, &contents, folder));
     let signature = contents.bytes(FileRole::Signature).map(Digest::of);
     Ok(Prepared {
         module: contents.take_module(),
         module_path: at(folder, PackagePath::MODULE),
+        requests,
         problems,
         manifest,
         files,

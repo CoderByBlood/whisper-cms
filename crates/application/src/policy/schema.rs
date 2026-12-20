@@ -18,7 +18,7 @@ pub const COMMON_SCHEMA: &[Field] = &[
         kind: FieldKind::String,
         required: true,
         default: None,
-        summary: "What the file defines: `roles`, `identities`, `signers`, or `publishers`.",
+        summary: "What the file defines: `roles`, `identities`, `signers`, `publishers`, or `grants`.",
     },
 ];
 
@@ -196,5 +196,23 @@ pub const PUBLISHERS_SCHEMA: &[Field] = &[
         required: true,
         default: None,
         summary: "The SSH public keys the publisher signs with, one line each, at least one.",
+    },
+];
+
+/// A file of `kind = "grants"`.
+pub const GRANTS_SCHEMA: &[Field] = &[
+    Field {
+        name: "grants.<id>",
+        kind: FieldKind::Table,
+        required: true,
+        default: None,
+        summary: "An extension, `publisher/name`; the file must name at least one.",
+    },
+    Field {
+        name: "grants.<id>.capabilities",
+        kind: FieldKind::StringArray,
+        required: true,
+        default: None,
+        summary: "The capabilities that the site grants the extension, at least one.",
     },
 ];

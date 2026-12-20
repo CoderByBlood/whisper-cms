@@ -105,7 +105,7 @@ fn each_installed_package_is_a_check_of_its_own() {
     let files = place(FakePackageFiles::default(), "a", &good);
     let shop = Shop::new(place(files, "b", &good));
     let rows = recorded(&shop, || {
-        check_installed(&shop.ports(), Path::new("/x/extensions"), None);
+        let _ = check_installed(&shop.ports(), Path::new("/x/extensions"), None);
     });
     assert_eq!(
         rows,

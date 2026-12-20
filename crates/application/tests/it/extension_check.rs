@@ -13,7 +13,9 @@ use application::configuration::{Problem, ProblemCode, ReadError};
 use application::extensions::{
     CheckError, CheckPorts, Entries, ModuleError, Operation, PackageFiles, Trust, check_package,
 };
-use domain::extension::{Digest, FileList, PackageLimits, PackagePath};
+use domain::extension::{
+    Capability, Digest, FileList, Import, Item, ModuleShape, PackageLimits, PackagePath,
+};
 use domain::policy::{ExtensionId, SigningKey};
 use testkit::fakes::{FakePackageFiles, FakeSignatures};
 use testkit::packages::{Package, modules};
@@ -293,6 +295,16 @@ fn a_module_that_is_not_accepted_is_refused_for_that() {
             ProblemCode::TooComplex,
             "10001 types",
         ),
+        (
+            ModuleError::StartSection,
+            ProblemCode::StartSection,
+            "by being loaded",
+        ),
+        (
+            ModuleError::MemoryTooLarge { pages: 300 },
+            ProblemCode::MemoryTooLarge,
+            "300 pages of 64 KiB, and at most 256",
+        ),
     ] {
         let mut shop = Shop::with(&package);
         shop.modules = shop.modules.refusing(&modules::small(), error);
@@ -307,17 +319,17 @@ fn a_module_that_is_not_accepted_is_refused_for_that() {
 #[test]
 fn what_another_host_interface_needs_is_refused_with_who_must_be_updated() {
     for (range, help) in [
-        ("^0.2", "update WhisperCMS"),
+        ("^0.3", "update WhisperCMS"),
         ("<0.1.0", "newer version of the extension"),
     ] {
-        let package = signed(plugin().manifest_with("^0.1", range));
+        let package = signed(plugin().manifest_with("^0.2", range));
         let found = problems(Shop::with(&package).check(None, None));
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].code, ProblemCode::IncompatibleHost);
         assert_eq!(found[0].position.map(|at| at.line), Some(5));
         let message = &found[0].message;
         assert!(
-            message.contains(range) && message.contains("0.1.0"),
+            message.contains(range) && message.contains("0.2.0"),
             "{message}"
         );
         assert!(
@@ -342,7 +354,7 @@ fn a_package_in_the_folder_of_another_is_refused() {
 
 #[test]
 fn every_problem_is_reported_at_once_and_the_first_check_gives_the_reason() {
-    let package = signed(plugin().manifest_with("^0.1", "^7"))
+    let package = signed(plugin().manifest_with("^0.2", "^7"))
         .with("assets/a.css", b"")
         .with("module.wasm", b"other")
         .with("files.sha256.sig", b"none");
@@ -364,7 +376,7 @@ fn every_problem_is_reported_at_once_and_the_first_check_gives_the_reason() {
     let package = signed(
         plugin()
             .manifest_with("1.2.0", "one")
-            .manifest_with("^0.1", "^7"),
+            .manifest_with("^0.2", "^7"),
     );
     let error = Shop::with(&package).check(None, None).unwrap_err();
     assert_eq!(error.code(), ProblemCode::InvalidValue);
@@ -589,4 +601,133 @@ fn the_lines_that_are_proposed_make_the_publisher_trusted() {
     assert_eq!(SigningKey::parse(text), Ok(key(1)));
     assert!(more.contains(&another));
     // The whole text is parsed and used in crates/whisper/tests/it/extension_install.rs.
+}
+
+const REQUEST: &str = "[capabilities.log]\nneed = \"optional\"\n";
+
+/// A plugin whose manifest ends with `more`.
+fn requesting(more: &str) -> Package {
+    let end = "host_interface = \"^0.2\"\n";
+    plugin().manifest_with(end, &format!("{end}{more}"))
+}
+
+/// The problems of `package` when its module has `shape`.
+fn shaped(package: Package, shape: ModuleShape) -> Vec<Problem> {
+    let mut shop = Shop::with(&signed(package));
+    shop.modules = shop.modules.shaping(&modules::small(), shape);
+    problems(shop.check(None, None))
+}
+
+/// [`modules::writing_shape`] with another import.
+fn importing(module: &str, name: &str, item: Item) -> ModuleShape {
+    ModuleShape {
+        imports: vec![Import {
+            module: module.to_owned(),
+            name: name.to_owned(),
+            item,
+        }],
+        ..modules::writing_shape()
+    }
+}
+
+#[test]
+fn a_module_that_uses_what_its_manifest_requests_is_accepted() {
+    let mut shop = Shop::with(&signed(requesting(REQUEST)));
+    shop.modules = shop
+        .modules
+        .shaping(&modules::small(), modules::writing_shape());
+    let checked = shop.check(None, None).unwrap();
+    let requested: Vec<_> = checked.manifest().capabilities.keys().collect();
+    assert_eq!(requested, [&Capability::Log]);
+}
+
+#[test]
+fn each_misuse_of_the_host_interface_has_its_own_reason() {
+    let write = || Item::Function("(i32, i32, i32) -> (i32)".to_owned());
+    let exporting = |name: &str, item| ModuleShape {
+        imports: Vec::new(),
+        exports: vec![(name.to_owned(), item)],
+    };
+    let without_memory = ModuleShape {
+        exports: Vec::new(),
+        ..modules::writing_shape()
+    };
+    for (shape, code, message, help) in [
+        (
+            importing("whispercms:log", "wirte", write()),
+            ProblemCode::UnknownImport,
+            "`whispercms:log.wirte`",
+            "did you mean `whispercms:log.write`?",
+        ),
+        (
+            importing("env", "\u{1b}[2J", write()),
+            ProblemCode::UnknownImport,
+            "`env.\\u{1b}[2J`",
+            "wasm32-unknown-unknown",
+        ),
+        (
+            importing("whispercms:log", "write", Item::Memory),
+            ProblemCode::WrongImportType,
+            "must be a function (i32, i32, i32) -> (i32), but is a memory",
+            "as the host interface has it",
+        ),
+        (
+            exporting("whispercms_strat", write()),
+            ProblemCode::UnknownEntryPoint,
+            "`whispercms_strat`",
+            "did you mean `whispercms_start`?",
+        ),
+        (
+            exporting("whispercms_\u{202e}", write()),
+            ProblemCode::UnknownEntryPoint,
+            "`whispercms_\\u{202e}`",
+            "another name",
+        ),
+        (
+            without_memory,
+            ProblemCode::NoMemory,
+            "none as `memory`",
+            "export the module's memory",
+        ),
+    ] {
+        let found = shaped(requesting(REQUEST), shape);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(place(&found[0]), ("module.wasm".to_owned(), code));
+        assert!(found[0].message.contains(message), "{}", found[0].message);
+        let shown = found[0].help.clone().unwrap();
+        assert!(shown.contains(help), "{shown}");
+    }
+}
+
+#[test]
+fn a_capability_that_is_not_requested_is_shown_with_the_lines_that_request_it() {
+    let found = shaped(plugin(), modules::writing_shape());
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].code, ProblemCode::CapabilityNotRequested);
+    let help = found[0].help.clone().unwrap();
+    let lines = help.split_once("\n\n").unwrap().1;
+    let mut shop = Shop::with(&signed(requesting(lines)));
+    shop.modules = shop
+        .modules
+        .shaping(&modules::small(), modules::writing_shape());
+    assert!(shop.check(None, None).is_ok());
+}
+
+#[test]
+fn what_is_missing_is_not_told_when_the_requests_cannot_be_read() {
+    let wrong = requesting("[capabilities.lag]\nneed = \"required\"\n");
+    let codes = |shape| -> Vec<_> {
+        let found = shaped(wrong.clone(), shape);
+        found.iter().map(|problem| problem.code).collect()
+    };
+    assert_eq!(
+        codes(modules::writing_shape()),
+        [ProblemCode::UnknownCapability]
+    );
+    // What is wrong whatever it requests is told.
+    let other = importing("whispercms:lag", "write", Item::Other);
+    assert_eq!(
+        codes(other),
+        [ProblemCode::UnknownCapability, ProblemCode::UnknownImport]
+    );
 }

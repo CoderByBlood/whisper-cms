@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use domain::extension::{FileList, PackagePath};
+use domain::extension::{FileList, InvocationLimits, ModuleShape, PackagePath};
 use domain::repository::RepositoryPath;
 
 use super::CheckError;
@@ -49,8 +49,10 @@ pub enum ModuleError {
     /// A WebAssembly component, of which a module is one part.
     #[error("it is a WebAssembly component, not a module")]
     Component,
-    /// Not a valid module of WebAssembly 2.0.
-    #[error("it is not valid WebAssembly 2.0 at byte {offset}: {reason}")]
+    /// Not a valid module of WebAssembly 2.0 without vector instructions.
+    #[error(
+        "it is not valid WebAssembly 2.0 without vector instructions at byte {offset}: {reason}"
+    )]
     Invalid {
         /// Where, counted from 0.
         offset: usize,
@@ -63,16 +65,30 @@ pub enum ModuleError {
         /// What there is too much of, and how much there may be.
         reason: String,
     },
+    /// It has a start section, so that loading it would run code.
+    #[error("it runs code by being loaded, in a start section")]
+    StartSection,
+    /// Its memory is larger at the beginning than an extension may have.
+    #[error(
+        "its memory begins with {pages} pages of 64 KiB, and at most {} are allowed",
+        InvocationLimits::STANDARD.memory >> 16
+    )]
+    MemoryTooLarge {
+        /// How many pages it begins with.
+        pages: u64,
+    },
 }
 
 /// Checks WebAssembly modules without running them.
 pub trait ModuleReader {
-    /// Whether each of `modules` is a valid module of WebAssembly 2.0 within
-    /// [`domain::extension::ModuleLimits`]: one result for each, in their order, the same for the
-    /// same bytes on every machine. At most [`domain::extension::ModuleLimits::AT_ONCE`] are
+    /// What each of `modules` imports and exports, if it is a valid module of WebAssembly 2.0 without
+    /// vector instructions, without a start section, with no more memory at the beginning than
+    /// [`InvocationLimits::memory`], no more imports than [`ModuleShape::IMPORTS`], and otherwise
+    /// within [`domain::extension::ModuleLimits`]: one result for each, in their order, the same for
+    /// the same bytes on every machine. At most [`domain::extension::ModuleLimits::AT_ONCE`] are
     /// checked at the same moment. Callers give at most
     /// [`domain::extension::ModuleLimits::TOGETHER`] bytes, or one larger module.
-    fn check(&self, modules: &[&[u8]]) -> Vec<Result<(), ModuleError>>;
+    fn check(&self, modules: &[&[u8]]) -> Vec<Result<ModuleShape, ModuleError>>;
 }
 
 /// Writes what sealing adds to a package folder.

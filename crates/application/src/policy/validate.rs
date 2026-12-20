@@ -5,20 +5,25 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use domain::configuration::InvalidValue;
+use domain::extension::Capability;
 use domain::policy::{
-    Action, AdminIdentity, Condition, DisplayName, ExtensionId, ExtensionSelector, Grant,
+    Action, AdminIdentity, Condition, DisplayName, ExtensionId, ExtensionSelector, Grant, Grants,
     IdentityKind, IdentityName, ItemKind, KeyFingerprint, POLICY_SCHEMA, PathPattern, PolicySet,
     Publisher, Role, RoleName, SignerRule, SigningKey, Status, SystemIdentity,
 };
 
 use super::schema::{
-    COMMON_SCHEMA, IDENTITIES_SCHEMA, PUBLISHERS_SCHEMA, ROLES_SCHEMA, SIGNERS_SCHEMA,
+    COMMON_SCHEMA, GRANTS_SCHEMA, IDENTITIES_SCHEMA, PUBLISHERS_SCHEMA, ROLES_SCHEMA,
+    SIGNERS_SCHEMA,
 };
-use super::{IDENTITIES_KIND, POLICY_DIRECTORY, PUBLISHERS_KIND, ROLES_KIND, SIGNERS_KIND};
+use super::{
+    GRANTS_KIND, IDENTITIES_KIND, POLICY_DIRECTORY, PUBLISHERS_KIND, ROLES_KIND, SIGNERS_KIND,
+};
 use crate::configuration::walk::suggestion;
 use crate::configuration::{
     Field, FieldKind, Invalid, Key, Node, Position, Problem, ProblemCode, SourceFile, Value,
 };
+use crate::extensions::requests::unknown_capability;
 
 /// Checks the TOML policy files `files`, read from the policy directory `directory`, and builds
 /// the policy set they describe together.
@@ -43,6 +48,7 @@ pub fn validate_policy_files(directory: &Path, files: &[SourceFile]) -> Result<P
         extensions,
         signers,
         publishers,
+        grants,
         references,
         admin_references,
         includes_at,
@@ -69,7 +75,8 @@ pub fn validate_policy_files(directory: &Path, files: &[SourceFile]) -> Result<P
             .collect()
     };
     let set = PolicySet::new(roles, admins, systems, extensions, signers)
-        .and_then(|set| set.with_publishers(publishers));
+        .and_then(|set| set.with_publishers(publishers))
+        .and_then(|set| set.with_grants(grants));
     match set {
         Ok(set) if complete => Ok(set),
         Ok(_) => Err(Invalid::new(problems)),
@@ -115,6 +122,8 @@ struct Checker {
     publishers: Vec<Publisher>,
     publisher_names: BTreeSet<IdentityName>,
     publisher_keys: BTreeMap<KeyFingerprint, IdentityName>,
+    grants: Vec<Grants>,
+    granted: BTreeSet<ExtensionId>,
     references: Vec<Reference<RoleName>>,
     admin_references: Vec<Reference<IdentityName>>,
     includes_at: BTreeMap<RoleName, (PathBuf, Position)>,
@@ -269,6 +278,11 @@ impl Checker {
                 ));
                 self.publishers_file(&cx, entries, start);
             }
+            (Some(true), Some(GRANTS_KIND)) => {
+                self.problems
+                    .extend(cx.unknown_keys(entries, "", &["schema", "kind", "grants"]));
+                self.grants_file(&cx, entries, start);
+            }
             (Some(true), Some(_)) => {
                 self.problems.extend(cx.unknown_keys(
                     entries,
@@ -330,21 +344,27 @@ impl Checker {
             self.problems.push(cx.wrong_type(node, "kind", "kind"));
             return None;
         };
-        [ROLES_KIND, IDENTITIES_KIND, SIGNERS_KIND, PUBLISHERS_KIND]
-            .into_iter()
-            .find(|kind| kind == text)
-            .or_else(|| {
-                let problem = cx
-                    .problem(
-                        ProblemCode::UnsupportedKind,
-                        node.position,
-                        "kind",
-                        "`kind` names a kind of policy file this release does not read".to_owned(),
-                    )
-                    .expected("`roles`, `identities`, `signers`, or `publishers`");
-                self.problems.push(problem);
-                None
-            })
+        [
+            ROLES_KIND,
+            IDENTITIES_KIND,
+            SIGNERS_KIND,
+            PUBLISHERS_KIND,
+            GRANTS_KIND,
+        ]
+        .into_iter()
+        .find(|kind| kind == text)
+        .or_else(|| {
+            let problem = cx
+                .problem(
+                    ProblemCode::UnsupportedKind,
+                    node.position,
+                    "kind",
+                    "`kind` names a kind of policy file this release does not read".to_owned(),
+                )
+                .expected("`roles`, `identities`, `signers`, `publishers`, or `grants`");
+            self.problems.push(problem);
+            None
+        })
     }
 
     /// Checks the roles of a file of `kind = "roles"`.
@@ -685,6 +705,83 @@ impl Checker {
             let publisher = Publisher::new(name, keys);
             let publisher = self.check(cx, list.position, &keys_setting, publisher);
             self.publishers.extend(publisher);
+        }
+    }
+
+    /// Checks the grants of a file of `kind = "grants"`.
+    fn grants_file(&mut self, cx: &Context<'_>, entries: &[(Key, Node)], start: Position) {
+        let Some((_, node)) = get(entries, "grants") else {
+            self.problems
+                .push(cx.missing(start, "grants", "grants.<id>"));
+            return;
+        };
+        let Value::Table(grants) = &node.value else {
+            self.problems
+                .push(cx.wrong_type(node, "grants", "grants.<id>"));
+            return;
+        };
+        if grants.is_empty() {
+            let error = InvalidValue::TooFew { min: 1 };
+            self.problems
+                .push(cx.rejected(node.position, "grants", &error));
+        }
+        for (key, node) in grants {
+            self.grants_of(cx, key, node);
+        }
+    }
+
+    /// Checks the grants of one extension.
+    fn grants_of(&mut self, cx: &Context<'_>, key: &Key, node: &Node) {
+        let setting = format!("grants.{}", key.name);
+        let extension = ExtensionId::parse(&key.name).and_then(|extension| {
+            if self.granted.insert(extension.clone()) {
+                Ok(extension)
+            } else {
+                Err(InvalidValue::DuplicateGrants { extension })
+            }
+        });
+        let extension = extension
+            .map_err(|error| {
+                let every = "each extension is named; nothing is granted to every one, or to all \
+                             of a publisher";
+                let help = key.name.contains('*').then(|| every.to_owned());
+                self.problems
+                    .push(cx.rejected(key.position, &setting, &error).help(help));
+            })
+            .ok();
+        let Value::Table(entries) = &node.value else {
+            self.problems
+                .push(cx.wrong_type(node, &setting, "grants.<id>"));
+            return;
+        };
+        self.problems
+            .extend(cx.unknown_keys(entries, &setting, &["capabilities"]));
+        let field = "grants.<id>.capabilities";
+        let setting = format!("{setting}.capabilities");
+        let Some((_, list)) = get(entries, "capabilities") else {
+            self.problems
+                .push(cx.missing(node.position, &setting, field));
+            return;
+        };
+        let before = self.problems.len();
+        let names = self.strings(cx, list, &setting, field);
+        let capabilities: Vec<_> = names
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, position)| {
+                let capability = Capability::named(name);
+                if capability.is_none() {
+                    let problem = unknown_capability(cx.path(), position, &setting, name);
+                    self.problems.push(problem);
+                }
+                capability
+            })
+            .collect();
+        // One that does not exist is a problem already; that none is left would only distract.
+        if let Some(extension) = extension.filter(|_| self.problems.len() == before) {
+            let grants = Grants::new(extension, capabilities);
+            let grants = self.check(cx, list.position, &setting, grants);
+            self.grants.extend(grants);
         }
     }
 
@@ -1105,7 +1202,9 @@ const fn code_of(error: &InvalidValue) -> ProblemCode {
         InvalidValue::UnknownAction => ProblemCode::UnknownAction,
         InvalidValue::UnknownRole { .. } => ProblemCode::UnknownRole,
         InvalidValue::DuplicateRole { .. } => ProblemCode::DuplicateRole,
-        InvalidValue::DuplicatePublisher { .. } => ProblemCode::DuplicateIdentity,
+        InvalidValue::DuplicatePublisher { .. } | InvalidValue::DuplicateGrants { .. } => {
+            ProblemCode::DuplicateIdentity
+        }
         InvalidValue::KeyOfTwoPublishers { .. } => ProblemCode::DuplicateKey,
         InvalidValue::ForbiddenGrant { .. } => ProblemCode::ForbiddenGrant,
         InvalidValue::ConditionOnSiteAction => ProblemCode::ConditionOnSiteAction,
@@ -1123,6 +1222,7 @@ fn field_kind(name: &str) -> FieldKind {
         .chain(IDENTITIES_SCHEMA)
         .chain(SIGNERS_SCHEMA)
         .chain(PUBLISHERS_SCHEMA)
+        .chain(GRANTS_SCHEMA)
         .find(|field: &&Field| field.name == name)
         .map_or(FieldKind::String, |field| field.kind)
 }

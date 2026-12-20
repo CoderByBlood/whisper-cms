@@ -1,0 +1,278 @@
+//! Loading the installed extensions when a server starts: each is checked, gets what the site
+//! grants it, is prepared, and is tried once (specs/021-extension-sandbox-host research R11).
+
+use std::path::Path;
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use domain::configuration::Fingerprint;
+use domain::extension::{Access, Ending, EntryPoint, ModuleLimits, Need, PackagePath};
+use domain::policy::{ExtensionId, PolicySet};
+
+use super::contents::at;
+use super::installed::{Candidate, each_portion};
+use super::invoke::{Told, count};
+use super::review::not_granted;
+use super::{
+    CheckError, CheckPorts, CheckedPackage, ExtensionState, Invocation, ModuleReader, PackageFiles,
+    RefusedPackage, Sandbox,
+};
+use crate::configuration::walk::shown_up_to;
+use crate::configuration::{ConfigurationFiles, Invalid, Problem, ProblemCode};
+use crate::repository::SignatureVerifier;
+use crate::telemetry::Metrics;
+
+/// What loading extensions needs.
+#[derive(Debug)]
+pub struct LoadPorts<'a, F, D, V, W, M, S> {
+    /// What checking them needs.
+    pub check: CheckPorts<'a, F, D, V, W, M>,
+    /// Prepares and tries them.
+    pub sandbox: &'a S,
+}
+
+/// An extension that may be invoked: `L` is its module as the sandbox prepared it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadedExtension<L> {
+    /// The package, which passed every check.
+    pub package: CheckedPackage,
+    /// What it may use.
+    pub access: Access,
+    /// The module of the package.
+    pub module: L,
+}
+
+impl<L> LoadedExtension<L> {
+    /// The extension's name.
+    #[must_use]
+    pub const fn id(&self) -> &ExtensionId {
+        self.package.manifest().id()
+    }
+}
+
+/// What a server made of the installed packages.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadedExtensions<L> {
+    /// Those that may be invoked, in the order of their names.
+    pub loaded: Vec<LoadedExtension<L>>,
+    /// Those that are not loaded, in the order of their folders, after anything that is no package.
+    pub refused: Vec<RefusedPackage>,
+}
+
+impl<L> Default for LoadedExtensions<L> {
+    fn default() -> Self {
+        Self {
+            loaded: Vec::new(),
+            refused: Vec::new(),
+        }
+    }
+}
+
+impl<L> LoadedExtensions<L> {
+    /// Identifies which packages are loaded with which capabilities, and which are refused for what
+    /// reason.
+    #[must_use]
+    pub fn fingerprint(&self) -> Fingerprint {
+        let loaded = self.loaded.iter().map(|one| {
+            let granted = names(&one.access, " ");
+            format!("{} {} {granted}\n", one.id(), one.package.fingerprint())
+        });
+        let refused = self
+            .refused
+            .iter()
+            .map(|package| format!("{} refused {}\n", package.place, package.reason));
+        let text: String = loaded.chain(refused).collect();
+        Fingerprint::of(text.as_bytes())
+    }
+}
+
+/// Loads every package below `top`, the site's folder `extensions`: checks it as
+/// [`super::check_package`] does, decides by `policy` what it may use, prepares its module, and
+/// runs its entry point `start` once, if it has one. The module is the very bytes that were checked.
+///
+/// A package that does not pass one of these steps is refused with the reason, and nothing more is
+/// done with it. Never fails because of a package. Several are tried at a time.
+#[must_use]
+pub fn load_installed<F, D, V, W, M, S>(
+    ports: &LoadPorts<'_, F, D, V, W, M, S>,
+    top: &Path,
+    policy: &PolicySet,
+) -> LoadedExtensions<S::Module>
+where
+    F: PackageFiles,
+    D: ConfigurationFiles,
+    V: SignatureVerifier,
+    W: ModuleReader,
+    M: Metrics,
+    S: Sandbox,
+{
+    let metrics = ports.check.metrics;
+    let mut found = LoadedExtensions::default();
+    found.refused = each_portion(&ports.check, top, Some(policy), |candidates| {
+        let tried = in_parallel(candidates, |candidate| {
+            let Candidate {
+                place,
+                folder,
+                watch,
+                checked,
+            } = candidate;
+            let tried = checked.map(|(package, module)| {
+                try_once(ports.sandbox, &folder, policy, package, &module)
+            });
+            (place, watch, tried)
+        });
+        let mut refused = Vec::new();
+        for (place, watch, tried) in tried {
+            let result = watch
+                .span
+                .in_scope(|| tried.and_then(|tried| tried.tell(metrics)));
+            watch.stop(metrics, result.as_ref().err());
+            match result {
+                Ok(extension) => found.loaded.push(extension),
+                Err(error) => refused.push(RefusedPackage::of(place, error)),
+            }
+        }
+        refused
+    });
+    found
+}
+
+/// What `access` grants, with `between` in between.
+fn names(access: &Access, between: &str) -> String {
+    let granted: Vec<_> = access.granted().iter().map(|one| one.as_str()).collect();
+    granted.join(between)
+}
+
+/// What came of preparing and trying an extension.
+struct Tried<L> {
+    id: ExtensionId,
+    /// The trial and how long it took, if it came to that.
+    trial: Option<(Invocation, Duration)>,
+    result: Result<LoadedExtension<L>, CheckError>,
+}
+
+/// Decides what `package` at `folder` may use, and prepares and tries its `module`.
+fn try_once<S: Sandbox>(
+    sandbox: &S,
+    folder: &Path,
+    policy: &PolicySet,
+    package: CheckedPackage,
+    module: &[u8],
+) -> Tried<S::Module> {
+    let manifest = package.manifest();
+    let id = manifest.id().clone();
+    let requests = &manifest.capabilities;
+    let refused = |problems, trial| Tried {
+        id: id.clone(),
+        trial,
+        result: Err(CheckError::Refused(Invalid::new(problems))),
+    };
+    let access = match Access::decide(requests, &policy.granted(&id)) {
+        Ok(access) => access,
+        Err(missing) => {
+            let file = at(folder, PackagePath::MANIFEST);
+            return refused(not_granted(&file, policy, &id, requests, &missing), None);
+        }
+    };
+    let module = match sandbox.prepare(module) {
+        Ok(module) => module,
+        Err(error) => {
+            return refused(vec![failed_start(folder, &error.to_string())], None);
+        }
+    };
+    let started = Instant::now();
+    let trial = sandbox.run(&module, EntryPoint::Start, &access);
+    let time = started.elapsed();
+    if trial.ending != Ending::Completed {
+        let what = format!("when it was tried, it {}", trial.ending);
+        return refused(vec![failed_start(folder, &what)], Some((trial, time)));
+    }
+    Tried {
+        id: id.clone(),
+        trial: Some((trial, time)),
+        result: Ok(LoadedExtension {
+            package,
+            access,
+            module,
+        }),
+    }
+}
+
+/// The problem that the extension at `folder` cannot be started.
+fn failed_start(folder: &Path, what: &str) -> Problem {
+    // What ended it may quote the module.
+    let what = shown_up_to(what, 300);
+    Problem::new(
+        ProblemCode::FailedStart,
+        &at(folder, PackagePath::MODULE),
+        format!("the extension cannot be started: {what}"),
+    )
+    .help(Some(
+        "tell its publisher, or install another version; until then the site runs without it"
+            .to_owned(),
+    ))
+}
+
+impl<L> Tried<L> {
+    /// Writes to the log and counts what happened, and gives the extension.
+    fn tell(self, metrics: &impl Metrics) -> Result<LoadedExtension<L>, CheckError> {
+        if let Some((trial, time)) = self.trial {
+            let (_, told) = Told::decide(ExtensionState::default(), Duration::ZERO, &trial, time);
+            told.write(metrics, &self.id, EntryPoint::Start, &trial);
+            count(
+                metrics,
+                EntryPoint::Start,
+                trial.ending.as_str(),
+                Some(time),
+            );
+        }
+        let extension = self.result?;
+        let requested: Vec<_> = extension
+            .package
+            .manifest()
+            .capabilities
+            .iter()
+            .map(|(one, need)| match need {
+                Need::Required => one.to_string(),
+                Need::Optional => format!("{one} (optional)"),
+            })
+            .collect();
+        tracing::info!(
+            extension = %self.id,
+            version = %extension.package.manifest().version,
+            requested = requested.join(", "),
+            granted = names(&extension.access, ", "),
+            "an extension is loaded"
+        );
+        Ok(extension)
+    }
+}
+
+/// What `work` makes of each of `items`, in their order, several at a time.
+fn in_parallel<T: Send, R: Send>(items: Vec<T>, work: impl Fn(T) -> R + Sync) -> Vec<R> {
+    let mut shares: Vec<Vec<(usize, T)>> = Vec::new();
+    for (index, item) in items.into_iter().enumerate() {
+        match shares.get_mut(index % ModuleLimits::AT_ONCE) {
+            Some(share) => share.push((index, item)),
+            None => shares.push(vec![(index, item)]),
+        }
+    }
+    let (sender, results) = mpsc::channel();
+    let work = &work;
+    thread::scope(|scope| {
+        for share in shares {
+            let sender = sender.clone();
+            scope.spawn(move || {
+                for (index, item) in share {
+                    // The receiver is there until all have ended.
+                    let _ = sender.send((index, work(item)));
+                }
+            });
+        }
+    });
+    drop(sender);
+    let mut done: Vec<_> = results.into_iter().collect();
+    done.sort_by_key(|(index, _)| *index);
+    done.into_iter().map(|(_, result)| result).collect()
+}

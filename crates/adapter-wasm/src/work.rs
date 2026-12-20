@@ -27,8 +27,7 @@ impl Arity {
     /// a group of types would be read at once, however many there are, only to be refused then.
     pub fn of(section: &TypeSectionReader<'_>, module: &[u8]) -> Result<Self, ModuleError> {
         let range = section.range();
-        let start = usize::try_from(range.start).unwrap_or(usize::MAX);
-        let bytes = module.get(start..).unwrap_or_default();
+        let bytes = module.get(range.start..).unwrap_or_default();
         let mut reader = BinaryReader::new(bytes, range.start);
         let count = reader.read_var_u32().map_err(invalid);
         count.and_then(|_| {
@@ -37,7 +36,7 @@ impl Arity {
                 let form = reader.read_u8().map_err(invalid)?;
                 if form != FUNCTION_TYPE {
                     return Err(ModuleError::Invalid {
-                        offset: usize::try_from(offset).unwrap_or(usize::MAX),
+                        offset,
                         reason: "a type is not a function type".to_owned(),
                     });
                 }
@@ -65,8 +64,8 @@ pub fn too_much_work<'a, 'm: 'a>(
 ) -> bool {
     let size: u64 = bodies
         .clone()
-        .map(|body| body.range().end - body.range().start)
-        .sum();
+        .map(|body| u64::try_from(body.range().len()).unwrap_or(u64::MAX))
+        .fold(0, u64::saturating_add);
     size.saturating_mul(arity) > ModuleLimits::WORK
         && bodies
             .try_fold(0_u64, |work, body| {

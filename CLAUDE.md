@@ -15,10 +15,13 @@ This repository uses spec-driven development with GitHub Spec Kit.
   `SPECIFY_FEATURE_DIRECTORY=specs/0NN-short-name` so Spec Kit doesn't pick its own number.
 - Keep the feature's status line in `docs/features.md` current: set it to
   `In progress — specs/0NN-short-name/` when the spec is created, and to
-  `Implemented — specs/0NN-short-name/` only when every task is done and every applicable merge
-  gate passes locally, in the feature's own pull request, before it is pushed. Never mark a feature
-  Implemented otherwise. The required CI checks then confirm the gates on every platform: never
-  merge a pull request, even with an administrator bypass, until they pass on its latest commit.
+  `Implemented — specs/0NN-short-name/` only when every task is done and the fast local checks
+  pass, in the feature's own pull request, before it is pushed. Never mark a feature Implemented
+  otherwise. The fast local checks are `cargo xtask check --except timing benchmarks` on your own
+  machine, plus the feature's new or changed timing tests by name
+  (`docs/engineering-standards.md`, *Local check*). The required CI checks run every merge gate on
+  every platform: never merge a pull request, even with an administrator bypass, until they pass
+  on its latest commit.
 - Each feature's `specs/0NN-short-name/progress.md` records the SDD steps finished and the user's
   approvals; check a step only when it is complete, and an approval only when the user gave it.
 - Do not create specs unless asked.

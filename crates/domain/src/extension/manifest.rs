@@ -4,7 +4,7 @@ use std::fmt;
 
 use url::Url;
 
-use super::{EXTENSIONS_DIRECTORY, ExtensionVersion, HostRequirement, path};
+use super::{EXTENSIONS_DIRECTORY, ExtensionVersion, HostRequirement, Requests, path};
 use crate::configuration::{InvalidValue, text};
 use crate::policy::ExtensionId;
 use crate::repository::RepositoryPath;
@@ -163,6 +163,8 @@ pub struct Manifest {
     pub license: Option<ShownText>,
     /// Where to read more.
     pub homepage: Option<HomePage>,
+    /// The capabilities it requests.
+    pub capabilities: Requests,
 }
 
 impl Manifest {
@@ -187,6 +189,7 @@ impl Manifest {
             description: None,
             license: None,
             homepage: None,
+            capabilities: Requests::new(),
         })
     }
 

@@ -18,6 +18,7 @@ use application::extensions::{
     CheckPorts, InstallError, Installation, PackagePlace, install_package,
 };
 use application::repository::SiteRepositories;
+use domain::extension::{Capability, Need};
 use domain::repository::RepositoryPath;
 use testkit::fakes::FakeMetrics;
 use testkit::git::{Git, Signer};
@@ -103,6 +104,29 @@ fn a_package_is_installed_replaced_and_left_alone() {
     assert_eq!(report["recovered"], false);
     assert_eq!(report["path"], Shop::shown(&shop.installed()));
     assert_eq!(report["extension"]["trusted"], true);
+}
+
+/// specs/021-extension-sandbox-host FR-024.
+#[test]
+fn what_is_not_granted_is_told_and_keeps_nothing_from_being_installed() {
+    let shop = Shop::new();
+    let package = Package::plugin("acme/gallery", "1.0.0")
+        .requesting(Capability::Log, Need::Required)
+        .signed(&acme())
+        .unwrap();
+    let folder = shop.offer("gallery", &package);
+    for first in ["installed acme/gallery", "acme/gallery 1.0.0 is already"] {
+        let (report, errors) = shop.run(&install(&folder, &[]), 0);
+        assert!(report.starts_with(first), "{report}");
+        let end = "site's log  not granted\nTo grant them, add this to policy/grants.toml and \
+                   commit it:\n  schema = 1\n  kind = \"grants\"\n\n  [grants.\"acme/gallery\"]\n  \
+                   capabilities = [\"log\"]\n";
+        assert!(report.ends_with(end), "{report}");
+        assert_eq!(errors, "");
+    }
+    let report = shop.report(&install(&folder, &[]), 0);
+    assert_eq!(report["extension"]["capabilities"][0]["granted"], false);
+    assert!(!shop.site().join("policy/grants.toml").exists());
 }
 
 #[test]
@@ -191,14 +215,14 @@ fn an_unknown_publisher_comes_with_the_lines_that_would_trust_it() {
 #[test]
 fn a_package_of_another_host_interface_is_not_installed() {
     let shop = Shop::new();
-    for (range, who) in [("^0.2", "update WhisperCMS"), ("^0.0.9", "newer version")] {
+    for (range, who) in [("^0.3", "update WhisperCMS"), ("^0.0.9", "newer version")] {
         let package = Package::plugin("acme/gallery", "1.0.0")
-            .manifest_with("^0.1", range)
+            .manifest_with("^0.2", range)
             .signed(&acme())
             .unwrap();
         let folder = shop.offer("gallery", &package);
         let (_, errors) = shop.run(&install(&folder, &[]), 65);
-        for part in ["error[incompatible-host]", range, "0.1.0", who] {
+        for part in ["error[incompatible-host]", range, "0.2.0", who] {
             assert!(errors.contains(part), "{part} in {errors}");
         }
         assert!(!shop.installed().exists());

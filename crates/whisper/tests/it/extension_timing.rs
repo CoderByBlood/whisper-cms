@@ -1,4 +1,5 @@
-//! What extensions cost: specs/020-extension-packages SC-005, SC-006, and SC-008. The bounds of time
+//! What checking extensions costs: specs/020-extension-packages SC-005, SC-006, and SC-008, whose bound
+//! for idle memory is in `sandbox_timing` since they stay loaded. The bounds of time
 //! are the spec's in builds without debug assertions and ten times them otherwise. Unix only, for
 //! `ps`.
 #![cfg(unix)]
@@ -23,10 +24,10 @@ use crate::site_repository::{ONE, Site, site_toml};
 const MB: u64 = 1024;
 
 /// How many extensions a site has here.
-const MANY: usize = 20;
+pub const MANY: usize = 20;
 
 /// Commits an extension with each of `modules` to `site`.
-fn install(site: &Site, modules: &[Vec<u8>]) {
+pub fn install(site: &Site, modules: &[Vec<u8>]) {
     let trusted = publishers(&[("acme", &acme())]);
     let mut files = vec![("policy/publishers.toml".to_owned(), trusted.into_bytes())];
     for (number, module) in modules.iter().enumerate() {
@@ -43,20 +44,32 @@ fn install(site: &Site, modules: &[Vec<u8>]) {
     site.commit("main", &files);
 }
 
-/// Modules of 1 MB of ordinary code, each another.
-fn ordinary() -> Vec<Vec<u8>> {
-    (0..MANY)
+/// `count` modules of 1 MB of ordinary code, each another.
+pub fn ordinary(count: usize) -> Vec<Vec<u8>> {
+    (0..count)
         .map(|number| modules::ordinary(1_000_000 + number * 2_016))
         .collect()
 }
 
+/// The most kilobytes that `count` loaded extensions with modules of `bytes` together may keep
+/// (specs/021-extension-sandbox-host SC-005).
+pub const fn kept_by(count: usize, bytes: usize) -> u64 {
+    (bytes as u64 * 3 / 2) / MB + 100 * count as u64
+}
+
 /// The time of one start of `site`, whose index is there.
-fn start(site: &Site) -> Duration {
+pub fn start(site: &Site) -> Duration {
     let started = Instant::now();
     let server = Serving::start(site, &[]);
     let elapsed = started.elapsed();
     server.kill();
     elapsed
+}
+
+/// How many extensions `server` loaded.
+pub fn loaded(server: &Serving) -> usize {
+    let loaded = server.report.pointer("/extensions/loaded");
+    loaded.and_then(Value::as_array).map_or(0, Vec::len)
 }
 
 /// The most memory in kilobytes that `child` is seen to take until `ended` says so.
@@ -99,7 +112,7 @@ fn twenty_extensions_lengthen_a_start_by_less_than_a_fifth_of_a_second() {
     let toml = site_toml(ONE);
     let (without, with) = (site_with(&toml, 1_000, 10), site_with(&toml, 1_000, 10));
     install(&without, &[]);
-    install(&with, &ordinary());
+    install(&with, &ordinary(MANY));
     let _ = (start(&without), start(&with));
     let (mut plain, mut extended): (Vec<_>, Vec<_>) =
         (0..9).map(|_| (start(&without), start(&with))).unzip();
@@ -112,15 +125,6 @@ fn twenty_extensions_lengthen_a_start_by_less_than_a_fifth_of_a_second() {
     println!("a start takes {plain:?}, and with {MANY} extensions {extended:?}");
     assert!(extended < plain + Duration::from_millis(200) * SLACK);
     assert!(extended < Duration::from_secs(1) * SLACK);
-
-    let server = Serving::start(&with, &[]);
-    let loaded = server.report.pointer("/extensions/loaded");
-    let loaded = loaded.and_then(Value::as_array).map(Vec::len);
-    assert_eq!(loaded, Some(MANY), "{}", server.report);
-    thread::sleep(Duration::from_secs(2));
-    let (memory, _) = usage(server.child.id());
-    println!("idle with {MANY} extensions: {memory} KB");
-    assert!(memory < 50 * MB, "{memory} KB");
 }
 
 #[test]
@@ -132,10 +136,17 @@ fn hostile_extensions_take_little_memory_at_a_start() {
         install(&without, &[]);
         let module = modules::greedy(size, 10_000, 50_000);
         install(&with, &vec![module; MANY]);
+        assert_eq!(loaded(&Serving::start(&with, &[])), MANY);
         let _ = (start(&without), start(&with));
         let (plain, extended) = (peak_of_start(&without), peak_of_start(&with));
         println!("{MANY} of {size} bytes: {extended} KB, and {plain} KB without");
-        assert!(extended < plain + 128 * MB, "{extended} KB, {plain} KB");
+        // They stay loaded, and the engine keeps up to 16 MB for so many entries, whatever the size
+        // (specs/021-extension-sandbox-host/research.md R14).
+        let kept = kept_by(MANY, MANY * size) + MANY as u64 * 16 * MB;
+        assert!(
+            extended < plain + 128 * MB + kept,
+            "{extended} KB, {plain} KB"
+        );
     }
 }
 

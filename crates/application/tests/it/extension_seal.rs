@@ -78,7 +78,7 @@ fn nothing_is_written_with_any_problem() {
             ProblemCode::InvalidValue,
         ),
         (
-            plain.manifest_with("^0.1", "^3"),
+            plain.manifest_with("^0.2", "^3"),
             "extension.toml",
             ProblemCode::IncompatibleHost,
         ),

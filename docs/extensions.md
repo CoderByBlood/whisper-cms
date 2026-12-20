@@ -5,14 +5,18 @@ site. Each comes as a **package**: a folder with a manifest, a WebAssembly modul
 templates and assets. Its **publisher** signs it, and a site accepts only packages signed by
 publishers that its policy trusts.
 
-This version of WhisperCMS checks, installs, and loads packages. It does not run their modules yet,
-and does not use themes' templates and assets yet.
+This version of WhisperCMS checks, installs, and loads packages, and runs their modules in a sandbox
+when a server starts. Nothing calls them for a visitor yet, and themes' templates and assets are not
+used yet.
 
 ## What a signature does not say
 
 A signature says who made an extension, and that nobody changed it since. It does **not** say that
 the extension is safe, does what its description says, or has no mistakes. Trusting a publisher
 means trusting what they make and how they keep their key. WhisperCMS never calls an extension safe.
+
+What an extension can do is limited all the same: it runs in a [sandbox](#the-sandbox), and has only
+the [capabilities](#capabilities) that the site grants it.
 
 ## Use an extension
 
@@ -28,17 +32,95 @@ means trusting what they make and how they keep their key. WhisperCMS never call
 3. Compare the fingerprint with the one that the publisher gives in a place you trust, such as their
    own website, and not in the package. If they are the same, add the lines to
    `policy/publishers.toml` ([policy](policy.md#publishers-file)), and install again.
-4. Commit `policy/` and `extensions/` with your signature. Whoever signs the commit must be allowed
+4. `whisper extension install` also lists what the extension requests, and the lines that grant it.
+   Decide what to allow, and add these lines to `policy/grants.toml`
+   ([policy](policy.md#grants-file)).
+5. Commit `policy/` and `extensions/` with your signature. Whoever signs the commit must be allowed
    to change these paths.
-5. Start the server with that commit. `whisper serve` lists the extensions that it loaded.
+6. Start the server with that commit. `whisper serve` lists the extensions that it loaded, each with
+   what it may use.
 
 To install another version, add `--replace`. To remove an extension, delete its folder
 `extensions/<publisher>/<name>/` and commit. The commands are described in
 [usage](usage.md#extensions).
 
 Every package is checked again, completely, at every start, as its files are in the commit that is
-served. One that is refused is not loaded: the server warns and serves the site without it.
-`whisper validate` reports every problem before you commit.
+served. Then it is tried once. One that is refused, or that fails, is not loaded: the server warns and
+serves the site without it. `whisper validate` reports every problem that can be found without running
+anything before you commit.
+
+## Capabilities
+
+A **capability** is the right to use one part of what WhisperCMS offers to extensions. The manifest
+says which ones an extension requests, and the site's policy which ones it is granted. An extension has
+a capability only if both say so, and there is no grant for every extension.
+
+| Capability | What it allows |
+| ---------- | -------------- |
+| `log` | write lines to the site's log |
+
+```toml
+[capabilities.log]
+need = "required"
+```
+
+`need` is `required` if the extension cannot do without it: it is not loaded until it is granted. It
+is `optional` if it can: the extension is loaded, and each use is denied, counted, and told in the log.
+The module must not use a capability that the manifest does not request.
+
+`whisper validate` also tells of grants and requests that do not match. These notices are no problems:
+
+| Code | Meaning | What to do |
+| ---- | ------- | ---------- |
+| `optional-not-granted` | An extension runs without something that it could use. | Grant it if you want to, with the lines that are shown. |
+| `needless-grant` | A grant of something that the extension does not request. | Delete it, so that a later version does not have it unnoticed. |
+| `grant-without-extension` | Grants for an extension that is not installed. | Delete them, or install the extension. |
+
+## The sandbox
+
+A module runs apart from the server and from every other extension. It has a memory of its own, and
+reaches nothing outside it: no files, no network, no clock, no random numbers, and no other extension.
+It can only call the functions of the [host interface](#the-host-interface-for-modules).
+
+Each call into a module is an **invocation**. It gets a new instance: memory, global values, and
+tables are as the module defines them, whatever happened before. Nothing stays after it.
+
+### What an invocation may take
+
+| What | At most |
+| ---- | ------- |
+| Work | 20,000,000 units |
+| Time, with the wait for a free place | 100 milliseconds |
+| Memory | 16 MiB (256 pages), in one memory |
+| Entries of all tables together | 50,000, in 10 tables |
+| Calls within calls | 1,000 |
+| Values and locals on the stack | 1 MiB |
+| Invocations at the same moment, of all extensions | 16 |
+| A line for the log | 1,000 bytes; a longer one is cut |
+| Lines for the log in an invocation | 20 |
+| Lines for the log in a minute, of one extension | 100 |
+
+Work is counted, so it is the same on every computer. An instruction is 1 unit. Copying or filling 32
+bytes is 1 unit, and so is making 32 bytes of memory at the beginning. `memory.grow` and `table.grow`
+are 100 units and what they fill. A call to WhisperCMS is 100 units, and 1 more for each 32 bytes it
+reads.
+
+`memory.grow` and `table.grow` give −1 for more than there may be, and the module can go on. An
+invocation that reaches the limit of work or time, or does what WebAssembly does not allow, **fails**:
+it ends at once, and what it did is ignored. The server is not affected. The log says which extension
+it was and why.
+
+An invocation that uses more than half of its work or time is told in the log as slow, at most once a
+minute for each extension.
+
+### Quarantine
+
+An extension that fails 5 times within a minute is put in **quarantine**: it is not called for 1 minute.
+Then one call is let through as a trial. If it succeeds, the extension is in use again. If it fails, the
+quarantine begins again and is twice as long, up to 1 hour. Other extensions go on.
+
+The log tells of each quarantine as an error, with the reason and its length. A new start of the server
+ends it. A denied call is no failure.
 
 ## The package
 
@@ -86,7 +168,7 @@ schema = 1
 id = "acme/gallery"
 version = "1.2.0"
 kind = "plugin"
-host_interface = "^0.1"
+host_interface = "^0.2"
 
 name = "Gallery"
 description = "Shows pictures in a grid."
@@ -100,29 +182,101 @@ homepage = "https://acme.example/gallery"
 | `id` | string | yes | — | The publisher and the extension's name, as `publisher/name`. |
 | `version` | string | yes | — | The extension's version, a semantic version such as `1.2.0`. |
 | `kind` | string | yes | — | What the extension is: `plugin` or `theme`. |
-| `host_interface` | string | yes | — | The versions of the host interface it works with, such as `^0.1`. |
+| `host_interface` | string | yes | — | The versions of the host interface it works with, such as `^0.2`. |
 | `name` | string | no | — | The extension's name for people, at most 200 characters. |
 | `description` | string | no | — | What it does, on one line of at most 500 characters. |
 | `license` | string | no | — | Its licence, such as `Apache-2.0`, at most 100 characters. |
 | `homepage` | string | no | — | Where to read more: an `https` or `http` address without credentials. |
+| `capabilities` | table | no | — | The capabilities it requests, each a `[capabilities.<name>]` table. |
 
 The name before the `/` in `id` is the publisher's name in the site's policy. It and the
 extension's name are also names of folders, so the rules for files' names hold for them too.
 
-Any other setting is refused. `capabilities`, `events`, `routes`, `configuration`, and `agents` are
-refused with `not-supported-yet`: later versions of WhisperCMS will support them.
+A capability is requested as [above](#capabilities), with the setting `need`.
+
+Any other setting is refused. `events`, `routes`, `configuration`, and `agents` are refused
+with `not-supported-yet`: later versions of WhisperCMS will support them.
 
 ### The host interface
 
 The **host interface** is what WhisperCMS offers to modules. It has a version of its own, which is
-`0.1.0` in this version. `host_interface` is a range as Cargo writes it: `^0.1` accepts every `0.1`
+`0.2.0` in this version. `host_interface` is a range as Cargo writes it: `^0.2` accepts every `0.2`
 version, and `>=1.2, <1.5` those between. An extension whose range does not include the version of
 the running WhisperCMS is refused with `incompatible-host`, which says which of the two to update.
 
 ### The module
 
-`module.wasm` is a core module of WebAssembly 2.0. Components and later proposals, such as threads
-and exceptions, are refused.
+`module.wasm` is a core module of WebAssembly 2.0 without vector instructions. Components and later
+proposals, such as threads and exceptions, are refused. So are a start section, which would run code
+before anything asked for it, a memory that begins with more than an invocation may have, and imports
+and exports that do not fit the host interface.
+
+## The host interface for modules
+
+This is all of version 0.2.0.
+
+### What WhisperCMS calls
+
+A module may export these functions. Any other export whose name begins with `whispercms_` is refused.
+
+| Export | Type | When it is called |
+| ------ | ---- | ----------------- |
+| `whispercms_start` | `() -> ()` | Once when a server starts, before it answers. If it fails, the extension is not loaded. |
+
+### What a module can call
+
+Any other import is refused. A module that imports one of these also exports its memory as `memory`.
+
+| Module | Function | Type | Capability |
+| ------ | -------- | ---- | ---------- |
+| `whispercms:log` | `write` | `(i32, i32, i32) -> (i32)` | `log` |
+
+`write(level, address, length)` writes a line to the site's log, with the extension's name. `level` is
+0 for debug, 1 for information, 2 for a warning, and 3 for an error. `address` and `length` say where
+the line is in the module's memory, as UTF-8. It returns:
+
+- `0`: the line was taken. One over the limit of 1,000 bytes was cut at a character.
+- `1`: the extension is not granted `log`, and nothing happened.
+- `2`: the invocation wrote as many lines as it may, and this one was left out.
+
+Another level, bytes outside the memory, and bytes that are not UTF-8 are a fault, which ends the
+invocation. Control characters in a line are shown in the log, and have no effect there.
+
+### An example
+
+This is a whole module in WebAssembly's text form. It says hello in the log when a server starts:
+
+```wat
+(module
+  (import "whispercms:log" "write" (func $write (param i32 i32 i32) (result i32)))
+  (memory (export "memory") 1)
+  (data (i32.const 0) "Hello from an extension")
+  (func (export "whispercms_start")
+    (drop (call $write (i32.const 1) (i32.const 0) (i32.const 23)))))
+```
+
+Save it as `hello.wat`, and translate it with `wat2wasm` of the
+[WebAssembly Binary Toolkit](https://github.com/WebAssembly/wabt), or with `wasm-tools parse`:
+
+```sh
+wat2wasm hello.wat -o hello/module.wasm
+```
+
+Beside it goes the manifest `hello/extension.toml`:
+
+```toml
+schema = 1
+id = "acme/hello"
+version = "1.0.0"
+kind = "plugin"
+host_interface = "^0.2"
+
+[capabilities.log]
+need = "required"
+```
+
+Then seal, sign, and check it as described below. Any language that produces a core module can be used,
+such as Rust with the target `wasm32-unknown-unknown`.
 
 ## Publish an extension
 
@@ -189,7 +343,17 @@ A package is refused with every problem that can be found, each with its file an
 | `wrong-place` | The package is in a folder that belongs to another extension, or to none. | Use `whisper extension install`, which puts each in its folder. |
 | `incompatible-host` | This version of WhisperCMS does not have the host interface that the extension requires. | Update WhisperCMS or the extension, as the message says. |
 | `module-is-component` | The module is a WebAssembly component. | Build a core module, for example for `wasm32-unknown-unknown`. |
-| `bad-module` | The module is not valid WebAssembly 2.0. | Build it again without later proposals. |
+| `bad-module` | The module is not valid WebAssembly 2.0, or has vector instructions. | Build it again without vector instructions and later proposals. |
+| `start-section` | The module runs code by being loaded. | Export the function as `whispercms_start` instead. |
+| `memory-too-large` | The module's memory begins larger than an invocation may have. | Lower the memory that it begins with. |
 | `too-complex` | Checking the module would take too long. | Make it smaller, or split very large functions. |
+| `unknown-capability` | The manifest or the policy names a capability that does not exist. | Correct its name, or update WhisperCMS. |
+| `unknown-import` | The module imports what the host interface does not have. | Build it without that import. |
+| `wrong-import-type` | The module imports a function with another type than it has. | Declare it as the table of functions says. |
+| `capability-not-requested` | The module uses a capability that its manifest does not request. | Add the lines that are shown to the manifest. |
+| `unknown-entry-point` | The module exports a name that begins with `whispercms_` and is never called. | Correct the name, or choose another. |
+| `no-memory` | The module calls functions that read its memory, and does not export it. | Export the memory as `memory`. |
+| `capability-not-granted` | The policy does not grant the extension what it requires. | Add the lines that are shown to the policy, if you want to allow it. |
+| `failed-start` | The extension failed when it was tried at the start. | Tell its publisher, or install another version. |
 | `plugin-with-presentation` | A plugin has templates or assets. | Delete them, or make it a theme. |
 | `unfinished-install` | An install was stopped while it replaced a package. | Run the install again. |

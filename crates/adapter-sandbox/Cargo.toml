@@ -1,0 +1,20 @@
+[package]
+name = "adapter-sandbox"
+description = "WhisperCMS extension host: runs extensions in WebAssembly sandboxes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+application = { path = "../application" }
+domain = { path = "../domain" }
+wasmi.workspace = true
+
+[dev-dependencies]
+testkit = { path = "../testkit" }
+
+[lints]
+workspace = true

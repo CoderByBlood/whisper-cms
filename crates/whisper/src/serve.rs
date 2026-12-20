@@ -1,6 +1,7 @@
 //! `whisper serve`: prepares the site and answers its visitors until it is asked to stop
 //! (specs/018-server-runtime/contracts/whisper-cli.md).
 
+use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -12,14 +13,16 @@ use adapter_http::{IngressRules, Limits, Listening, Server, ServingCertificates,
 use adapter_index::RedbIndex;
 use adapter_markup::Markdown;
 use adapter_policy::CedarEngine;
+use adapter_sandbox::{PreparedModule, WasmSandbox};
 use adapter_secrets::{AnyKeySource, FileSecretsStore};
 use adapter_signing::SshSignatures;
 use adapter_telemetry::OtelMetrics;
 use adapter_wasm::WasmModules;
 use application::certificates::Step;
+use application::configuration::ProblemCode;
 use application::configuration::{Overrides, load_settings};
 use application::content::Formats;
-use application::extensions::InstalledExtensions;
+use application::extensions::LoadedExtensions;
 use application::index::{IndexStore, RebuildError};
 use application::repository::SecretCredentials;
 use application::serving::{
@@ -28,7 +31,7 @@ use application::serving::{
 };
 use domain::certificate::CertificateFacts;
 use domain::configuration::{Environments, InstanceSettings};
-use domain::extension::EXTENSIONS_DIRECTORY;
+use domain::extension::{Capability, EXTENSIONS_DIRECTORY};
 use domain::ingress::TrustedProxies;
 use domain::repository::{BranchUpdate, IntegrityReport};
 use domain::serving_way::{CertificateSource, ServingWay, WayProblem};
@@ -42,12 +45,16 @@ use crate::rebuild_index::{items, rebuild_status, refuse_invalid};
 use crate::report::{ExitStatus, render};
 use crate::repository::{git_status, problem_lines, repositories, token_environment};
 use crate::secret::key_source;
+use crate::validate::detail;
 
 /// The most memory that rendered content is kept in, in bytes.
 const RENDERED_BYTES: usize = 32 * 1024 * 1024;
 
 /// The index as a server reads it.
 type Index = <RedbIndex as IndexStore>::Index;
+
+/// The extensions of the site, ready to be invoked.
+type Extensions = LoadedExtensions<PreparedModule>;
 
 /// The site as this server answers from it.
 type Site = ServedSite<Index, CommitMedia, MemoryItems, Markdown, OtelMetrics>;
@@ -98,6 +105,8 @@ struct Ready {
     announcement: Announcement,
     /// What keeps the certificate, and what its first step did.
     keeper: Option<(Keeper, Step)>,
+    /// The loaded extensions, which stay loaded for as long as the server runs.
+    extensions: Extensions,
 }
 
 /// What is told once the site is served.
@@ -192,6 +201,7 @@ fn prepare(
                 markup: &Markdown,
             },
             modules: &WasmModules::default(),
+            sandbox: &WasmSandbox::default(),
             store: &RedbIndex::new(directory.index()),
             metrics,
         },
@@ -231,7 +241,7 @@ fn prepare(
         metrics: metrics.clone(),
     };
     let told = (state, used, extensions_json(&extensions));
-    open(format, settings, site, told, (store, keys))
+    open(format, settings, site, (told, extensions), (store, keys))
 }
 
 /// Finds the way to serve `site`, with its certificate if it needs one, and listens.
@@ -239,7 +249,7 @@ fn open(
     format: ReportFormat,
     settings: &InstanceSettings,
     site: Site,
-    (state, index, extensions): (ServedState, IndexUse, Value),
+    ((state, index, told), extensions): ((ServedState, IndexUse, Value), Extensions),
     (store, keys): (FileSecretsStore, AnyKeySource),
 ) -> Result<Ready, ExitStatus> {
     let base_address = site.site.base_address();
@@ -296,9 +306,10 @@ fn open(
             address,
             state,
             index,
-            extensions,
+            extensions: told,
         },
         keeper,
+        extensions,
     })
 }
 
@@ -350,6 +361,7 @@ fn serve(format: ReportFormat, ready: Ready, metrics: &OtelMetrics) -> ExitStatu
         trusted_proxies,
         announcement,
         keeper,
+        extensions,
     } = ready;
     match keeper {
         None => announcement.tell(None),
@@ -377,6 +389,7 @@ fn serve(format: ReportFormat, ready: Ready, metrics: &OtelMetrics) -> ExitStatu
         Timestamp::now,
         metrics.clone(),
     );
+    drop(extensions);
     if format == ReportFormat::Human {
         print(&stopped_line(stopped));
     }
@@ -399,7 +412,7 @@ const fn index_word(index: IndexUse) -> &'static str {
 }
 
 /// Says that `step` is done, or what it warns of.
-fn tell(format: ReportFormat, step: &StartStep<'_>) {
+fn tell(format: ReportFormat, step: &StartStep<'_, PreparedModule>) {
     let line = match step {
         StartStep::Warning(warning) => {
             warn(&warning_text(warning));
@@ -445,8 +458,18 @@ fn warning_text(warning: &StartWarning) -> String {
             } else {
                 format!("the extension {}", package.place)
             };
+            let more = match package.reason {
+                // That command runs nothing, so it cannot tell why something does not start.
+                ProblemCode::FailedStart => "; the site is served without it\n".to_owned(),
+                // The lines that would grant it.
+                ProblemCode::CapabilityNotGranted => {
+                    let help = package.help().map(|help| detail("help", help));
+                    format!("\n{}", help.unwrap_or_default())
+                }
+                _ => "; `whisper validate` tells more\n".to_owned(),
+            };
             format!(
-                "warning: {what} is not loaded: {} ({}); `whisper validate` tells more\n",
+                "warning: {what} is not loaded: {} ({}){more}",
                 package.message(),
                 package.reason
             )
@@ -455,13 +478,21 @@ fn warning_text(warning: &StartWarning) -> String {
 }
 
 /// The loaded extensions of `found`, if the site has any at all.
-fn extensions_line(found: &InstalledExtensions) -> Option<String> {
+fn extensions_line(found: &Extensions) -> Option<String> {
     let loaded: Vec<String> = found
         .loaded
         .iter()
-        .map(|package| {
-            let manifest = package.manifest();
-            format!("{} {} ({})", manifest.id(), manifest.version, manifest.kind)
+        .map(|extension| {
+            let manifest = extension.package.manifest();
+            let granted = extension.access.granted().iter();
+            let granted: Vec<_> = granted.map(|one| format!(" {one}")).collect();
+            format!(
+                "{} {} ({}){}",
+                manifest.id(),
+                manifest.version,
+                manifest.kind,
+                granted.concat()
+            )
         })
         .collect();
     match (loaded.as_slice(), found.refused.as_slice()) {
@@ -472,17 +503,22 @@ fn extensions_line(found: &InstalledExtensions) -> Option<String> {
 }
 
 /// `found` as docs/schemas/serve.schema.json describes it.
-fn extensions_json(found: &InstalledExtensions) -> Value {
+fn extensions_json(found: &Extensions) -> Value {
     let loaded: Vec<Value> = found
         .loaded
         .iter()
-        .map(|package| {
-            let manifest = package.manifest();
+        .map(|extension| {
+            let manifest = extension.package.manifest();
+            let names = |capabilities: &BTreeSet<Capability>| -> Vec<&str> {
+                capabilities.iter().map(|one| one.as_str()).collect()
+            };
             json!({
                 "id": manifest.id().to_string(),
                 "version": manifest.version.to_string(),
                 "kind": manifest.kind.as_str(),
-                "package": package.fingerprint().to_string(),
+                "package": extension.package.fingerprint().to_string(),
+                "capabilities": names(extension.access.granted()),
+                "denied": names(extension.access.denied()),
             })
         })
         .collect();

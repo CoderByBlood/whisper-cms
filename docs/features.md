@@ -278,7 +278,7 @@ install and on every load. Adds `whisper extension validate`, `whisper extension
 
 ### 21. Extension sandbox host
 
-**Status:** Planned
+**Status:** Implemented — specs/021-extension-sandbox-host/
 
 Implement the extension host as a runtime adapter behind application ports:
 

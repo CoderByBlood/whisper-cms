@@ -164,6 +164,26 @@ pub enum ProblemCode {
     PluginWithPresentation,
     /// An install was stopped while it replaced a package.
     UnfinishedInstall,
+    /// A capability that this version of WhisperCMS does not have (specs/021-extension-sandbox-host).
+    UnknownCapability,
+    /// A module that runs code by being loaded.
+    StartSection,
+    /// A module whose memory begins larger than an extension may have.
+    MemoryTooLarge,
+    /// A module that imports what the host interface does not have.
+    UnknownImport,
+    /// A module with an import or an entry point of another type than the host interface has.
+    WrongImportType,
+    /// A module that uses a capability which its manifest does not request.
+    CapabilityNotRequested,
+    /// A module that exports something for the host which the host does not know.
+    UnknownEntryPoint,
+    /// A module that calls functions which read its memory, and exports none.
+    NoMemory,
+    /// An extension without a capability that it requires.
+    CapabilityNotGranted,
+    /// An extension that failed when it was tried at the start.
+    FailedStart,
 }
 
 impl ProblemCode {
@@ -245,6 +265,16 @@ impl ProblemCode {
             Self::ModuleIsComponent => "module-is-component",
             Self::PluginWithPresentation => "plugin-with-presentation",
             Self::UnfinishedInstall => "unfinished-install",
+            Self::UnknownCapability => "unknown-capability",
+            Self::StartSection => "start-section",
+            Self::MemoryTooLarge => "memory-too-large",
+            Self::UnknownImport => "unknown-import",
+            Self::WrongImportType => "wrong-import-type",
+            Self::CapabilityNotRequested => "capability-not-requested",
+            Self::UnknownEntryPoint => "unknown-entry-point",
+            Self::NoMemory => "no-memory",
+            Self::CapabilityNotGranted => "capability-not-granted",
+            Self::FailedStart => "failed-start",
         }
     }
 }

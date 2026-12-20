@@ -93,6 +93,48 @@ pub const EXTENSION_CHECK_DURATION: Histogram = Histogram::new(
     &["operation"],
 );
 
+/// Invocations of extensions; `entry` is `start`, and `outcome` is `completed`, `fault`,
+/// `out-of-work`, `out-of-time`, `busy`, or `quarantined`.
+pub const EXTENSION_INVOCATIONS: Counter = Counter::new(
+    "whisper.extension.invocations",
+    Unit::Count,
+    "Invocations of extensions.",
+    &["entry", "outcome"],
+);
+
+/// Time that an invocation took, with the wait for a free place; `entry` as for
+/// [`EXTENSION_INVOCATIONS`]. Those in quarantine do not take place.
+pub const EXTENSION_INVOCATION_DURATION: Histogram = Histogram::new(
+    "whisper.extension.invocation.duration",
+    Unit::Seconds,
+    "Time that an invocation of an extension took.",
+    &["entry"],
+);
+
+/// Calls that were denied, as the policy does not grant the `capability`.
+pub const EXTENSION_DENIALS: Counter = Counter::new(
+    "whisper.extension.denials",
+    Unit::Count,
+    "Calls of extensions that were denied.",
+    &["capability"],
+);
+
+/// Changes of quarantine; `change` is `began`, `extended`, or `ended`.
+pub const EXTENSION_QUARANTINES: Counter = Counter::new(
+    "whisper.extension.quarantines",
+    Unit::Count,
+    "Quarantines of extensions that began, were extended, or ended.",
+    &["change"],
+);
+
+/// Lines that extensions wrote for the log; `outcome` is `written` or `left-out`.
+pub const EXTENSION_LINES: Counter = Counter::new(
+    "whisper.extension.lines",
+    Unit::Count,
+    "Lines of extensions for the log.",
+    &["outcome"],
+);
+
 /// Content items checked; `kind` is `post` or `page`, and `outcome` is `valid` or `invalid`.
 /// Paths, titles, and authors are never labels.
 pub const CONTENT_ITEMS: Counter = Counter::new(
@@ -197,6 +239,11 @@ pub const CATALOGUE: &[Metric] = &[
     GIT_COMMITS.metric(),
     EXTENSION_CHECKS.metric(),
     EXTENSION_CHECK_DURATION.metric(),
+    EXTENSION_INVOCATIONS.metric(),
+    EXTENSION_INVOCATION_DURATION.metric(),
+    EXTENSION_DENIALS.metric(),
+    EXTENSION_QUARANTINES.metric(),
+    EXTENSION_LINES.metric(),
     CONTENT_ITEMS.metric(),
     INDEX_ITEMS.metric(),
     INDEX_REBUILD_DURATION.metric(),

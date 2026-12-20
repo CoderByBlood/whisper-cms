@@ -1,10 +1,9 @@
-//! Checking every installed package: at each start, and in `whisper validate`
+//! Checking every installed package: when they are loaded, and in `whisper validate`
 //! (specs/020-extension-packages research R8, R13, R14, R18).
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use domain::configuration::Fingerprint;
 use domain::extension::{EXTENSIONS_DIRECTORY, ModuleLimits, PackageLimits};
 use domain::policy::{ExtensionId, PolicySet};
 
@@ -40,10 +39,25 @@ pub struct RefusedPackage {
 }
 
 impl RefusedPackage {
+    /// The package at `place`, which is refused with `error`.
+    pub(super) fn of(place: String, error: CheckError) -> Self {
+        Self {
+            reason: error.code(),
+            problems: problems(&place, error),
+            place,
+        }
+    }
+
     /// What is wrong, as the first problem in the order of the checks says it.
     #[must_use]
     pub fn message(&self) -> &str {
         first_problem(&self.problems).map_or("", |problem| &problem.message)
+    }
+
+    /// What to do about it, as the same problem says it, on one line or more.
+    #[must_use]
+    pub fn help(&self) -> Option<&String> {
+        first_problem(&self.problems).and_then(|problem| problem.help.as_ref())
     }
 }
 
@@ -56,34 +70,62 @@ pub struct InstalledExtensions {
     pub refused: Vec<RefusedPackage>,
 }
 
-impl InstalledExtensions {
-    /// Identifies which packages are loaded, and which are refused for what reason.
-    #[must_use]
-    pub fn fingerprint(&self) -> Fingerprint {
-        let loaded = self
-            .loaded
-            .iter()
-            .map(|package| format!("{} {}\n", package.manifest().id(), package.fingerprint()));
-        let refused = self
-            .refused
-            .iter()
-            .map(|package| format!("{} refused {}\n", package.place, package.reason));
-        let text: String = loaded.chain(refused).collect();
-        Fingerprint::of(text.as_bytes())
-    }
-}
-
 /// Checks every package below `top`, the site's folder `extensions`, as
 /// [`super::check_package`] does, with `publishers` as the policy. A site without that folder has
 /// none. Anything there that is no package is refused too. Never fails because of a package.
 ///
 /// Modules are checked several at a time, in portions that keep to the limits of
 /// [`ModuleReader::check`].
+#[must_use]
 pub fn check_installed<F, D, V, W, M>(
     ports: &CheckPorts<'_, F, D, V, W, M>,
     top: &Path,
     publishers: Option<&PolicySet>,
 ) -> InstalledExtensions
+where
+    F: PackageFiles,
+    D: ConfigurationFiles,
+    V: SignatureVerifier,
+    W: ModuleReader,
+    M: Metrics,
+{
+    let mut loaded = Vec::new();
+    let refused = each_portion(ports, top, publishers, |candidates| {
+        let mut refused = Vec::new();
+        for candidate in candidates {
+            let checked = candidate.checked;
+            candidate.watch.stop(ports.metrics, checked.as_ref().err());
+            match checked {
+                Ok((package, _)) => loaded.push(package),
+                Err(error) => refused.push(RefusedPackage::of(candidate.place, error)),
+            }
+        }
+        refused
+    });
+    InstalledExtensions { loaded, refused }
+}
+
+/// A folder where a package must be.
+pub(super) struct Candidate {
+    /// Where it is in the site repository.
+    pub(super) place: String,
+    /// Where it was read.
+    pub(super) folder: PathBuf,
+    /// Its check, which the one who gets it stops.
+    pub(super) watch: Watch,
+    /// The package with the bytes of its module, if it passed.
+    pub(super) checked: Result<(CheckedPackage, Vec<u8>), CheckError>,
+}
+
+/// Checks every package below `top`, and gives them to `judge` in portions and in the order of their
+/// folders. Gives what is refused: what is among the packages and is none, and after it what `judge`
+/// gives.
+pub(super) fn each_portion<F, D, V, W, M>(
+    ports: &CheckPorts<'_, F, D, V, W, M>,
+    top: &Path,
+    publishers: Option<&PolicySet>,
+    mut judge: impl FnMut(Vec<Candidate>) -> Vec<RefusedPackage>,
+) -> Vec<RefusedPackage>
 where
     F: PackageFiles,
     D: ConfigurationFiles,
@@ -97,16 +139,16 @@ where
             let reason = format!("there are more than {MOST} files or folders below this one");
             return none_of(top, ProblemCode::TooManyFiles, reason);
         }
-        Err(ReadError::NotFound) => return InstalledExtensions::default(),
+        Err(ReadError::NotFound) => return Vec::new(),
         Err(error) => {
             let reason = format!("the folder cannot be read: {}", why_unreadable(error));
             return none_of(top, ProblemCode::Unreadable, reason);
         }
     };
-    let mut installed = InstalledExtensions::default();
+    let mut refused = Vec::new();
     let (folders, strangers) = sort(&entries);
     if !strangers.is_empty() {
-        installed.refused.push(refused_strangers(top, &strangers));
+        refused.push(refused_strangers(top, &strangers));
     }
     let mut waiting = Waiting::default();
     for (publisher, name) in folders {
@@ -121,13 +163,13 @@ where
         });
         let more = prepared.as_ref().map_or(0, size);
         if waiting.bytes > 0 && waiting.bytes + more > ModuleLimits::TOGETHER {
-            std::mem::take(&mut waiting).finish(ports, &mut installed);
+            refused.extend(judge(std::mem::take(&mut waiting).check(ports.modules)));
         }
         waiting.bytes += more;
-        waiting.packages.push((place, watch, prepared));
+        waiting.packages.push((place, folder, watch, prepared));
     }
-    waiting.finish(ports, &mut installed);
-    installed
+    refused.extend(judge(waiting.check(ports.modules)));
+    refused
 }
 
 /// The bytes of the module that waits to be checked.
@@ -138,41 +180,34 @@ fn size(prepared: &Prepared) -> usize {
 /// Packages whose modules are checked together.
 #[derive(Default)]
 struct Waiting {
-    packages: Vec<(String, Watch, Result<Prepared, CheckError>)>,
+    packages: Vec<(String, PathBuf, Watch, Result<Prepared, CheckError>)>,
     bytes: usize,
 }
 
 impl Waiting {
-    /// Checks the modules, and adds each package to those that are loaded or refused.
-    fn finish<F, D, V, W: ModuleReader, M: Metrics>(
-        self,
-        ports: &CheckPorts<'_, F, D, V, W, M>,
-        installed: &mut InstalledExtensions,
-    ) {
-        let modules: Vec<&[u8]> = self
+    /// Checks the modules, and gives each package.
+    fn check(self, modules: &impl ModuleReader) -> Vec<Candidate> {
+        let waiting: Vec<&[u8]> = self
             .packages
             .iter()
-            .filter_map(|(_, _, prepared)| prepared.as_ref().ok()?.module.as_deref())
+            .filter_map(|(_, _, _, prepared)| prepared.as_ref().ok()?.module.as_deref())
             .collect();
-        let mut found = ports.modules.check(&modules).into_iter();
-        for (place, watch, prepared) in self.packages {
-            let result = prepared.and_then(|prepared| {
-                let module = prepared.module.as_ref().and_then(|_| found.next());
-                prepared.conclude(module)
-            });
-            watch.stop(ports.metrics, result.as_ref().err());
-            match result {
-                Ok(package) => installed.loaded.push(package),
-                Err(error) => {
-                    let reason = error.code();
-                    installed.refused.push(RefusedPackage {
-                        problems: problems(&place, error),
-                        place,
-                        reason,
-                    });
-                }
-            }
-        }
+        let mut found = modules.check(&waiting).into_iter();
+        let mut conclude = |mut prepared: Prepared| {
+            let module = prepared.module.take();
+            let found = module.as_ref().and_then(|_| found.next());
+            let package = prepared.conclude(found)?;
+            Ok((package, module.unwrap_or_default()))
+        };
+        self.packages
+            .into_iter()
+            .map(|(place, folder, watch, prepared)| Candidate {
+                place,
+                folder,
+                watch,
+                checked: prepared.and_then(&mut conclude),
+            })
+            .collect()
     }
 }
 
@@ -264,14 +299,11 @@ fn misnamed(folder: &Path, error: &str) -> CheckError {
 }
 
 /// Nothing is loaded, because of one problem of the folder `top`.
-fn none_of(top: &Path, reason: ProblemCode, message: String) -> InstalledExtensions {
+fn none_of(top: &Path, reason: ProblemCode, message: String) -> Vec<RefusedPackage> {
     let problem = Problem::new(reason, top, message).help(Some("move or remove it".to_owned()));
-    InstalledExtensions {
-        loaded: Vec::new(),
-        refused: vec![RefusedPackage {
-            place: EXTENSIONS_DIRECTORY.to_owned(),
-            reason,
-            problems: Invalid::one(problem),
-        }],
-    }
+    vec![RefusedPackage {
+        place: EXTENSIONS_DIRECTORY.to_owned(),
+        reason,
+        problems: Invalid::one(problem),
+    }]
 }

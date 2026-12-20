@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use application::configuration::{Node, Position, ProblemCode, SourceFile, Value};
 use application::content::Formats;
-use application::extensions::InstalledExtensions;
+use application::extensions::{Invocation, LoadedExtensions};
 use application::index::{ContentIndex, IndexError, RebuildError};
 use application::repository::GitError;
 use application::serving::{
@@ -16,14 +16,16 @@ use application::serving::{
 use domain::configuration::{
     EnvironmentName, InstanceSettings, RepositorySource, ServerSettings, SiteDirectory,
 };
+use domain::extension::{Capability, Ending, Need};
 use domain::repository::{EntryKind, RefusalReason};
 use testkit::fakes::{
     FakeCommit, FakeCredentials, FakeFrontMatter, FakeIndex, FakeIndexStore, FakeMarkup,
-    FakeModuleReader, FakePolicyEngine, FakeSignatures,
+    FakeModuleReader, FakePolicyEngine, FakeSandbox, FakeSignatures,
 };
 use testkit::packages::Package;
 
 use crate::signed::{Site, by, clone_path, key as signer, source};
+use crate::support::packages;
 use crate::support::{abs, entry, replace, site_entries, site_table, table, text};
 
 /// A `site.toml` titled `title`, with the environment `production` alone.
@@ -42,6 +44,7 @@ struct Instance {
     site: Site,
     store: FakeIndexStore,
     front_matter: FakeFrontMatter,
+    sandbox: FakeSandbox,
     source: Option<RepositorySource>,
     environment: Option<&'static str>,
 }
@@ -63,7 +66,8 @@ fn installed(id: &str, package: &Package) -> FakeCommit {
         .signed_by(&signer("ana"))
 }
 
-type Outcome = Result<Started<FakeIndex, Vec<String>>, StartError>;
+type Ready = Started<FakeIndex, Vec<String>, Vec<u8>>;
+type Outcome = Result<Ready, StartError>;
 
 impl Instance {
     fn new() -> Self {
@@ -83,6 +87,7 @@ impl Instance {
             site,
             store: FakeIndexStore::default(),
             front_matter: FakeFrontMatter::default(),
+            sandbox: FakeSandbox::default(),
             source: Some(source()),
             environment: Some("production"),
         }
@@ -149,12 +154,13 @@ impl Instance {
                     markup: &FakeMarkup,
                 },
                 modules: &FakeModuleReader::default(),
+                sandbox: &self.sandbox,
                 store: &self.store,
                 metrics: &self.site.metrics,
             },
             settings,
             |_| FakeCredentials::default(),
-            |step| told.push(shown(step)),
+            |step| told.push(shown(&step)),
         );
         (started, told)
     }
@@ -164,7 +170,7 @@ impl Instance {
         self.start_with(&self.settings())
     }
 
-    fn started(&self) -> Started<FakeIndex, Vec<String>> {
+    fn started(&self) -> Ready {
         self.start().0.unwrap()
     }
 
@@ -173,7 +179,7 @@ impl Instance {
     }
 }
 
-fn shown(step: StartStep<'_>) -> String {
+fn shown(step: &StartStep<'_, Vec<u8>>) -> String {
     match step {
         StartStep::Repository {
             environment,
@@ -497,16 +503,18 @@ fn every_failure_of_the_repository_ends_the_start() {
 fn installed_extensions_are_checked_and_one_that_is_refused_is_told() {
     let instance = Instance::with_publisher();
     let none = instance.started();
-    assert_eq!(none.extensions, InstalledExtensions::default());
+    assert_eq!(none.extensions, LoadedExtensions::default());
+    assert_eq!(instance.sandbox.prepared(), Vec::<Vec<u8>>::new());
+    assert_eq!(instance.sandbox.runs(), []);
 
     let _ = instance.site.main(gallery("1.0.0", "acme"));
     let (first, told) = instance.start();
     let first = first.unwrap();
     assert_eq!(told[3], "extensions 1 0");
     assert_eq!(told.len(), 5);
-    let version = |started: &Started<_, _>| {
+    let version = |started: &Ready| {
         let package = started.extensions.loaded.first();
-        package.map(|package| package.manifest().version.to_string())
+        package.map(|one| one.package.manifest().version.to_string())
     };
     assert_eq!(version(&first).as_deref(), Some("1.0.0"));
 
@@ -553,4 +561,34 @@ fn what_is_loaded_and_why_not_changes_the_fingerprint_of_the_extensions() {
     ];
     let different: std::collections::HashSet<_> = states.iter().collect();
     assert_eq!(different.len(), states.len());
+}
+
+/// specs/021-extension-sandbox-host US1, US2: an extension that fails when it is tried, and one that
+/// lacks what it requires, keep nothing from starting.
+#[test]
+fn an_extension_that_cannot_be_started_is_left_out() {
+    let mut instance = Instance::with_publisher();
+    let faulty = &packages::module("faulty");
+    instance.sandbox =
+        FakeSandbox::default().running(faulty, [Invocation::ended(Ending::OutOfWork)]);
+    let signed = |package: Package| package.signed_for_fakes(&signer("acme"));
+    let a = signed(Package::plugin("acme/a", "1.0.0").with("module.wasm", faulty));
+    let b = signed(Package::plugin("acme/b", "1.0.0").requesting(Capability::Log, Need::Required));
+    let c = signed(Package::plugin("acme/c", "1.0.0").requesting(Capability::Log, Need::Optional));
+    for (id, package) in [("acme/a", a), ("acme/b", b), ("acme/c", c)] {
+        let _ = instance.site.main(installed(id, &package));
+    }
+    let (started, told) = instance.start();
+    let extensions = started.unwrap().extensions;
+    assert_eq!(
+        told[3..6],
+        [
+            "extensions 1 2",
+            "extensions/acme/a failed-start",
+            "extensions/acme/b capability-not-granted"
+        ]
+    );
+    let left = &extensions.loaded[0];
+    assert_eq!(left.id().to_string(), "acme/c");
+    assert!(left.access.denied().contains(&Capability::Log));
 }
