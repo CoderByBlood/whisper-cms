@@ -6,10 +6,10 @@
 use std::fs;
 use std::path::Path;
 
-use domain::extension::FileList;
+use domain::extension::{Capability, FileList, Need};
 use serde_json::{Value, json};
 use testkit::git::Signer;
-use testkit::packages::Package;
+use testkit::packages::{Package, modules};
 
 use crate::extensions::{Shop, acme, contents, gallery, publishers};
 use crate::process::text;
@@ -46,7 +46,7 @@ fn a_good_package_is_described_with_and_without_a_site() {
     let tenths = (size * 10).div_ceil(1000);
     let described = format!(
         "acme/gallery 1.2.0, a theme by acme\n\
-         requires   host interface ^0.1; this version of WhisperCMS has 0.1.0\n\
+         requires   host interface ^0.2; this version of WhisperCMS has 0.2.0\n\
          files      4, {}.{} KB\n\
          signed by  {}\n\
          package    {}\n",
@@ -56,7 +56,8 @@ fn a_good_package_is_described_with_and_without_a_site() {
         fingerprint(&package)
     );
     let (report, errors) = shop.run(&["validate", &folder], 0);
-    let unchecked = "trust      not checked; name a site with --site\n";
+    let unchecked =
+        "trust      not checked, like grants; name a site with --site\ncapabilities\n  none\n";
     assert_eq!(
         (report, errors.as_str()),
         (format!("{described}{unchecked}"), "")
@@ -65,7 +66,7 @@ fn a_good_package_is_described_with_and_without_a_site() {
         &["validate", "../work/gallery", "--site", "site/repository"],
         0,
     );
-    let trusted = "trust      acme is a trusted publisher of this site\n";
+    let trusted = "trust      acme is a trusted publisher of this site\ncapabilities\n  none\n";
     assert_eq!(report, format!("{described}{trusted}"));
     assert_eq!(contents(&shop.work()), before, "nothing is written");
 
@@ -74,14 +75,105 @@ fn a_good_package_is_described_with_and_without_a_site() {
         "format": 1, "outcome": "valid", "extension": {
             "id": "acme/gallery", "version": "1.2.0", "kind": "theme", "publisher": "acme",
             "name": null, "description": null, "license": null, "homepage": null,
-            "requires_host_interface": "^0.1", "host_interface": "0.1.0", "files": 4,
+            "requires_host_interface": "^0.2", "host_interface": "0.2.0", "files": 4,
             "size": size, "signer": acme().key().fingerprint().to_string(),
-            "package": fingerprint(&package), "trusted": true,
+            "package": fingerprint(&package), "trusted": true, "capabilities": [], "grant": null,
         }
     });
     assert_eq!(report, expected);
     expected["extension"]["trusted"] = Value::Null;
     assert_eq!(shop.report(&["validate", &folder], 0), expected);
+}
+
+/// specs/021-extension-sandbox-host FR-024, SC-008: what is requested, and the lines that grant it.
+#[test]
+fn what_a_package_requests_is_listed_with_the_lines_that_grant_it() {
+    let shop = Shop::new();
+    let requesting = |need| {
+        let package = Package::plugin("acme/gallery", "1.0.0").requesting(Capability::Log, need);
+        shop.offer("gallery", &package.signed(&acme()).unwrap())
+    };
+    let folder = requesting(Need::Required);
+    let (report, _) = shop.run(&["validate", &folder], 0);
+    let request = "capabilities\n  log  required  write lines to the site's log";
+    assert!(report.ends_with(&format!("{request}\n")), "{report}");
+    let extension = shop.report(&["validate", &folder], 0)["extension"].clone();
+    let capability = |need: &str, granted: Value| {
+        let allows = "write lines to the site's log";
+        json!([{ "name": "log", "need": need, "allows": allows, "granted": granted }])
+    };
+    assert_eq!(
+        extension["capabilities"],
+        capability("required", Value::Null)
+    );
+    assert_eq!(extension["grant"], Value::Null);
+
+    let site = ["validate", &folder, "--site", "site/repository"];
+    let (report, _) = shop.run(&site, 0);
+    let lines = "To grant them, add this to policy/grants.toml and commit it:\n\
+                 \x20 schema = 1\n  kind = \"grants\"\n\n\
+                 \x20 [grants.\"acme/gallery\"]\n  capabilities = [\"log\"]\n";
+    assert!(
+        report.ends_with(&format!("{request}  not granted\n{lines}")),
+        "{report}"
+    );
+    let extension = shop.report(&site, 0)["extension"].clone();
+    assert_eq!(
+        extension["capabilities"],
+        capability("required", json!(false))
+    );
+
+    // The lines work as they are shown.
+    let grants = shop.site().join("policy/grants.toml");
+    fs::write(&grants, extension["grant"].as_str().unwrap()).unwrap();
+    let (report, _) = shop.run(&site, 0);
+    assert!(
+        report.ends_with(&format!("{request}  granted\n")),
+        "{report}"
+    );
+    let extension = shop.report(&site, 0)["extension"].clone();
+    assert_eq!(
+        extension["capabilities"],
+        capability("required", json!(true))
+    );
+    assert_eq!(extension["grant"], Value::Null);
+
+    // Beside grants for another, only the entry is shown.
+    let other =
+        "schema = 1\nkind = \"grants\"\n\n[grants.\"acme/other\"]\ncapabilities = [\"log\"]\n";
+    fs::write(&grants, other).unwrap();
+    requesting(Need::Optional);
+    let extension = shop.report(&site, 0)["extension"].clone();
+    assert_eq!(
+        extension["capabilities"],
+        capability("optional", json!(false))
+    );
+    let grant = extension["grant"].as_str().unwrap();
+    assert!(grant.starts_with("# `log` is optional"), "{grant}");
+    fs::write(&grants, format!("{other}\n{grant}\n")).unwrap();
+    assert_eq!(shop.report(&site, 0)["extension"]["grant"], Value::Null);
+}
+
+/// specs/021-extension-sandbox-host FR-009, FR-012, FR-020.
+#[test]
+fn a_module_that_takes_more_than_it_requests_is_refused_and_nothing_is_run() {
+    let shop = Shop::new();
+    let offer = |package: Package| shop.offer("gallery", &package.signed(&acme()).unwrap());
+    let plugin = || Package::plugin("acme/gallery", "1.0.0");
+    let writing = modules::writing(1, "hello");
+    let folder = offer(plugin().with("module.wasm", &writing));
+    let report = shop.report(&["validate", &folder], 65);
+    assert_eq!(codes(&report), ["capability-not-requested"]);
+    let folder =
+        offer(plugin().manifest_with("kind", "[capabilities.lgo]\nneed = \"required\"\nkind"));
+    assert!(codes(&shop.report(&["validate", &folder], 65)).contains(&"unknown-capability"));
+    // Running this would never end.
+    let endless = modules::text("(module (func (export \"whispercms_start\") (loop br 0)))");
+    let folder = offer(plugin().with("module.wasm", &endless));
+    shop.run(&["validate", &folder], 0);
+    shop.run(&["install", &folder, "--site", "site/repository"], 0);
+    let output = shop.whisper(&["validate", "--site", "site/repository"], &[]);
+    assert!(output.status.success());
 }
 
 #[test]
@@ -146,14 +238,14 @@ fn every_mistake_is_reported_at_once_and_corrected_it_is_good() {
 #[test]
 fn a_package_for_another_host_interface_says_who_has_to_be_updated() {
     let shop = Shop::new();
-    for (range, who) in [("^0.2", "update WhisperCMS"), ("^0.0.9", "newer version")] {
+    for (range, who) in [("^0.3", "update WhisperCMS"), ("^0.0.9", "newer version")] {
         let package = Package::plugin("acme/gallery", "1.0.0")
-            .manifest_with("^0.1", range)
+            .manifest_with("^0.2", range)
             .signed(&acme())
             .unwrap();
         let folder = shop.offer("gallery", &package);
         let (_, errors) = shop.run(&["validate", &folder], 65);
-        for part in ["error[incompatible-host]", range, "0.1.0", who] {
+        for part in ["error[incompatible-host]", range, "0.2.0", who] {
             assert!(errors.contains(part), "{part} in {errors}");
         }
     }
@@ -260,7 +352,7 @@ fn one_package_is_the_same_on_every_platform() {
     assert_eq!(
         (extension["package"].as_str(), extension["signer"].as_str()),
         (
-            Some("sha256:0decf5d62e8cfa2e68761f828581a7b2e10daed6d59af2b8b56a1d2037d1998b"),
+            Some("sha256:10d3c9c0dab7d32e42e83008cd38de813cd3339ac4e2c4fe7ce8f286c45d77a9"),
             Some("SHA256:z/fSv0Z0RZS+Lccbc6ZoOWwt/fbj1VFJGSBKQbo4icE")
         )
     );

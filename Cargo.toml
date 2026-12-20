@@ -80,14 +80,21 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc
 x509-parser = "0.18"
 instant-acme = { version = "0.8.6", default-features = false, features = ["aws-lc-rs", "hyper-rustls", "x509-parser", "time"] }
 # Extension packages (specs/020-extension-packages/plan.md, Dependency Register). `wasmparser` has to
-# stay at the version that the engine of feature 21 uses.
-wasmparser = { version = "0.264", default-features = false, features = ["std", "validate", "features", "simd"] }
+# stay at the version that `wasmi` uses, so that what is checked is what is run.
+wasmparser = { version = "0.228", default-features = false, features = ["std", "validate", "features", "simd"] }
 semver = "1"
+# Running extensions (specs/021-extension-sandbox-host/plan.md, Dependency Register). `simd` is left
+# out on purpose (research R1, R2); `wat`, `wasm-smith`, and `arbitrary`,
+# which gives `wasm-smith` its random bytes, are for tests.
+wasmi = { version = "2.0.6", default-features = false, features = ["std", "validate", "memory64", "auto-dispatch", "deterministic"] }
+arbitrary = { version = "1.5", default-features = false }
+wat = { version = "=1.228.0", default-features = false }
+wasm-smith = { version = "0.228", default-features = false, features = ["wasmparser"] }
 
 # Settings read by `cargo xtask` (specs/002-ci-pipeline/data-model.md).
 [workspace.metadata.xtask]
 # Crates used by admin clients: built for every mobile target in rust-toolchain.toml.
-admin-client-crates = ["domain", "application", "adapter-config", "adapter-secrets", "adapter-signing", "adapter-index", "adapter-markup", "adapter-wasm"]
+admin-client-crates = ["domain", "application", "adapter-config", "adapter-secrets", "adapter-signing", "adapter-index", "adapter-markup", "adapter-wasm", "adapter-sandbox"]
 # The nightly that runs Miri on allowlisted `unsafe` crates; never used to build the product.
 miri-toolchain = "nightly-2026-12-14"
 
@@ -96,6 +103,10 @@ miri-toolchain = "nightly-2026-12-14"
 # makes every test binary slower to link, most of all on Windows. Coverage does not use it.
 [profile.dev]
 debug = "line-tables-only"
+
+# Without this, an extension that uses its whole budget takes seconds in tests.
+[profile.dev.package.wasmi]
+opt-level = 3
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -1,12 +1,13 @@
 //! WebAssembly modules for tests, put together byte by byte, also ones that were made to take long
 //! or much memory to check (specs/020-extension-packages research R7, R18).
 
+use domain::extension::{Import, Item, ModuleShape};
+
 /// What a core module starts with.
 const HEADER: &[u8] = b"\0asm\x01\0\0\0";
 
 /// The sections of a module.
 const TYPES: u8 = 1;
-const IMPORTS: u8 = 2;
 const FUNCTIONS: u8 = 3;
 const MEMORIES: u8 = 5;
 const GLOBALS: u8 = 6;
@@ -69,6 +70,44 @@ pub fn functions(types: &[Vec<u8>], bodies: &[Vec<u8>]) -> Vec<u8> {
         section(FUNCTIONS, &list(&vec![vec![0]; bodies.len()])),
         section(CODE, &list(&code)),
     ])
+}
+
+/// The module that `text` describes in WebAssembly's text form, and nothing if it describes none.
+#[must_use]
+pub fn text(text: &str) -> Vec<u8> {
+    wat::parse_str(text).unwrap_or_default()
+}
+
+/// A module that writes `line` to the log when the server starts, with `level` as the host interface
+/// numbers it. The line has no quotes and no backslashes.
+#[must_use]
+pub fn writing(level: i32, line: &str) -> Vec<u8> {
+    let length = line.len();
+    text(&format!(
+        r#"(module
+            (import "whispercms:log" "write" (func $write (param i32 i32 i32) (result i32)))
+            (memory (export "memory") 1)
+            (data (i32.const 0) "{line}")
+            (func (export "whispercms_start")
+                (drop (call $write (i32.const {level}) (i32.const 0) (i32.const {length})))))"#
+    ))
+}
+
+/// What [`writing`] imports and exports.
+#[must_use]
+pub fn writing_shape() -> ModuleShape {
+    let function = |signature: &str| Item::Function(signature.to_owned());
+    ModuleShape {
+        imports: vec![Import {
+            module: "whispercms:log".to_owned(),
+            name: "write".to_owned(),
+            item: function("(i32, i32, i32) -> (i32)"),
+        }],
+        exports: vec![
+            ("memory".to_owned(), Item::Memory),
+            ("whispercms_start".to_owned(), function("() -> ()")),
+        ],
+    }
 }
 
 /// A small valid module.
@@ -138,22 +177,15 @@ pub fn branch_tables(count: usize, targets: usize, results: usize) -> Vec<u8> {
     functions(&[function_type(0, results)], &[body])
 }
 
-/// A valid module of about `size` bytes with `types` types and `items` imports, globals, and exports
-/// each, the rest being functions that leave as much as they can on the stack: the most memory that
-/// checking can take.
+/// A valid module of about `size` bytes with `types` types, and `items` globals and exports each, the
+/// rest being functions that leave as much as they can on the stack: the most memory that checking
+/// can take. It has no imports, of which a module can have too few to matter, so that it is accepted.
 #[must_use]
 pub fn greedy(size: usize, types: usize, items: usize) -> Vec<u8> {
     let function = vec![vec![0x60, 0, 0]];
     let types = [function, (1..types).map(different_type).collect()].concat();
-    let imports: Vec<Vec<u8>> = (0..items)
-        .map(|index| [vec![0, 6], format!("{index:06}").into_bytes(), vec![0, 0]].concat())
-        .collect();
     let globals = vec![vec![0x7f, 0, 0x41, 0, 0x0b]; items];
-    let before = [
-        section(TYPES, &list(&types)),
-        section(IMPORTS, &list(&imports)),
-    ]
-    .concat();
+    let before = section(TYPES, &list(&types));
     let middle = [
         section(MEMORIES, &[1, 0, 1]),
         section(GLOBALS, &list(&globals)),

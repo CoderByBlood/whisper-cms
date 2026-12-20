@@ -14,9 +14,9 @@ use support::{entry, table, text};
 use testkit::fakes::roles_document;
 use testkit::git::Signer;
 
-const DIRECTORY: &str = "policy";
+pub const DIRECTORY: &str = "policy";
 
-fn node(line: u32, value: Value) -> Node {
+pub fn node(line: u32, value: Value) -> Node {
     Node {
         position: Position::new(line, 1),
         value,
@@ -33,7 +33,7 @@ fn keys(line: u32, keys: &[&str]) -> (Key, Node) {
 }
 
 /// A file `name` of kind `kind` holding `entries`.
-fn file(name: &str, kind: &str, entries: Vec<(Key, Node)>) -> SourceFile {
+pub fn file(name: &str, kind: &str, entries: Vec<(Key, Node)>) -> SourceFile {
     let mut all = vec![
         entry(1, "schema", Value::Integer(1)),
         entry(2, "kind", text(kind)),
@@ -54,8 +54,8 @@ fn publishers(name: &str, publishers: Vec<(Key, Node)>) -> SourceFile {
     )
 }
 
-/// The policy of one administrator with `files` added.
-fn validate(files: Vec<SourceFile>) -> Result<PolicySet, Invalid> {
+/// The files of the policy of one administrator, and `files`.
+pub fn with_administrator(files: Vec<SourceFile>) -> Vec<SourceFile> {
     let ana = table(vec![
         entry(5, "name", text("A person")),
         entry(
@@ -76,7 +76,12 @@ fn validate(files: Vec<SourceFile>) -> Result<PolicySet, Invalid> {
         ),
     ];
     all.extend(files);
-    validate_policy_files(Path::new(DIRECTORY), &all)
+    all
+}
+
+/// The policy of one administrator with `files` added.
+pub fn validate(files: Vec<SourceFile>) -> Result<PolicySet, Invalid> {
+    validate_policy_files(Path::new(DIRECTORY), &with_administrator(files))
 }
 
 /// The setting, line, and code of each problem of `files`.

@@ -1,0 +1,229 @@
+//! Running modules: the engine, and the work and time that an invocation gets
+//! (specs/021-extension-sandbox-host/research.md R1 to R5).
+
+use std::fmt;
+use std::time::Instant;
+
+use application::extensions::{Invocation, Sandbox, SandboxError};
+use domain::extension::{Access, Ending, EntryPoint, InvocationLimits};
+use wasmi::{
+    CompilationMode, Config, CustomFuelCosts, Engine, Error, Func, Linker, Module, OperatorCost,
+    Store, TypedResumableCall,
+};
+
+use crate::host::{Host, link};
+use crate::places::Places;
+
+/// The work of growing a memory or a table, which takes far longer than other instructions.
+const GROW: u8 = 100;
+
+/// Runs modules with `wasmi`.
+#[derive(Debug)]
+pub struct WasmSandbox {
+    limits: InvocationLimits,
+    places: Places,
+}
+
+impl Default for WasmSandbox {
+    /// A sandbox with the limits of servers.
+    fn default() -> Self {
+        Self::new(InvocationLimits::STANDARD)
+    }
+}
+
+impl WasmSandbox {
+    /// A sandbox with `limits`.
+    #[must_use]
+    pub const fn new(limits: InvocationLimits) -> Self {
+        Self {
+            places: Places::new(limits.at_once),
+            limits,
+        }
+    }
+}
+
+/// A module that is ready to run.
+///
+/// It has an engine of its own, as an engine keeps everything that it ever translated.
+pub struct PreparedModule {
+    engine: Engine,
+    module: Module,
+}
+
+impl fmt::Debug for PreparedModule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PreparedModule").finish_non_exhaustive()
+    }
+}
+
+impl Sandbox for WasmSandbox {
+    type Module = PreparedModule;
+
+    fn prepare(&self, module: &[u8]) -> Result<Self::Module, SandboxError> {
+        let engine = Engine::new(&config(&self.limits));
+        Module::new(&engine, module)
+            .map_err(|error| SandboxError {
+                reason: reason(&error),
+            })
+            .map(|module| PreparedModule { engine, module })
+    }
+
+    fn run(&self, module: &Self::Module, entry: EntryPoint, access: &Access) -> Invocation {
+        let deadline = Instant::now() + self.limits.time;
+        let Some(_place) = self.places.take(deadline) else {
+            return Invocation::ended(Ending::Busy);
+        };
+        let mut run = Run {
+            store: Store::new(&module.engine, Host::new(self.limits)),
+            limits: self.limits,
+            rest: self.limits.work,
+            deadline,
+        };
+        let ending = run.play(module, entry, access);
+        let work = run.work();
+        let host = run.store.into_data();
+        Invocation {
+            ending,
+            work,
+            lines: host.lines,
+            lines_left_out: host.lines_left_out,
+            denied: host.denied,
+        }
+    }
+}
+
+/// How the engine works. It knows nothing that the check of packages refuses. It looks at a function
+/// only when that is called first, and one that it does not accept is a fault then.
+fn config(limits: &InvocationLimits) -> Config {
+    let mut config = Config::default();
+    config
+        .compilation_mode(CompilationMode::Lazy)
+        .consume_fuel(true)
+        .operator_cost(OperatorCost {
+            memory_grow: GROW,
+            table_grow: GROW,
+            ..OperatorCost::default()
+        })
+        // What the first call translates is not counted, so that each call does the same work.
+        .fuel_cost(CustomFuelCosts {
+            bytes_copied_per_fuel: 32,
+            fuel_per_bytes_translated: 0,
+            fuel_per_bytes_validated: 0,
+        })
+        .set_max_recursion_depth(limits.depth)
+        .set_max_stack_height(limits.stack)
+        .set_max_cached_stacks(1)
+        .ignore_custom_sections(true)
+        .allow_start_fn(false)
+        .wasm_tail_call(false)
+        .wasm_multi_memory(false)
+        .wasm_extended_const(false)
+        .wasm_memory64(false)
+        .wasm_custom_page_sizes(false)
+        .wasm_wide_arithmetic(false);
+    config
+}
+
+/// One invocation.
+struct Run {
+    store: Store<Host>,
+    limits: InvocationLimits,
+    /// The work that the store has not got yet.
+    rest: u64,
+    deadline: Instant,
+}
+
+impl Run {
+    /// Makes an instance of `module` and calls `entry`, if it has that.
+    fn play(&mut self, module: &PreparedModule, entry: EntryPoint, access: &Access) -> Ending {
+        self.store.limiter(|host| host);
+        let mut linker = Linker::new(&module.engine);
+        link(&mut linker, access);
+        // This cannot be interrupted, nor does the engine count it. Nothing of the module runs, and
+        // no more data is copied than the module has.
+        let instance = match linker.instantiate_and_start(&mut self.store, &module.module) {
+            Ok(instance) => instance,
+            Err(error) => return ending(&error),
+        };
+        let set_up = self.store.data().set_up();
+        if set_up > self.rest {
+            return Ending::OutOfWork;
+        }
+        self.rest -= set_up;
+        let Some(function) = instance.get_func(&self.store, entry.export()) else {
+            return Ending::Completed;
+        };
+        let first = self.limits.portion.min(self.rest);
+        self.rest -= first;
+        self.give(first);
+        self.call(function)
+    }
+
+    /// Calls `function`, and lets it work in portions until it ends or may not go on.
+    fn call(&mut self, function: Func) -> Ending {
+        let function = match function.typed::<(), ()>(&self.store) {
+            Ok(function) => function,
+            Err(error) => return ending(&error),
+        };
+        let mut call = function.call_resumable(&mut self.store, ());
+        loop {
+            let paused = match call {
+                Ok(TypedResumableCall::OutOfFuel(paused)) => paused,
+                Ok(TypedResumableCall::Finished(())) => {
+                    return if self.store.data().debt > self.rest {
+                        Ending::OutOfWork
+                    } else {
+                        Ending::Completed
+                    };
+                }
+                Ok(TypedResumableCall::HostTrap(trap)) => return ending(trap.host_error()),
+                Err(error) => return ending(&error),
+            };
+            let left = self.left();
+            let debt = self.store.data().debt;
+            let missing = (paused.required_fuel() + debt).saturating_sub(left);
+            if missing > self.rest {
+                return Ending::OutOfWork;
+            }
+            if Instant::now() >= self.deadline {
+                return Ending::OutOfTime;
+            }
+            let more = missing.max(self.limits.portion).min(self.rest);
+            self.rest -= more;
+            self.store.data_mut().debt = 0;
+            self.give(left + more - debt);
+            call = paused.resume(&mut self.store);
+        }
+    }
+
+    /// The work that the instance can do before it is paused.
+    fn left(&self) -> u64 {
+        // It fails only in an engine that counts no work.
+        self.store.get_fuel().unwrap_or(0)
+    }
+
+    /// Lets the instance do `work` before it is paused.
+    fn give(&mut self, work: u64) {
+        // As above.
+        let _ = self.store.set_fuel(work);
+    }
+
+    /// The work that was done.
+    fn work(&self) -> u64 {
+        let used = self.limits.work - self.rest - self.left() + self.store.data().debt;
+        used.min(self.limits.work)
+    }
+}
+
+/// How an invocation ended that `error` ended. Work that is used up is no error: the engine pauses.
+fn ending(error: &Error) -> Ending {
+    Ending::Fault {
+        reason: reason(error),
+    }
+}
+
+/// What `error` says, on one line.
+fn reason(error: &Error) -> String {
+    let text = error.to_string();
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}

@@ -1,0 +1,277 @@
+//! Invoking an extension: not while it is in quarantine, and with everything that happened in the
+//! log and the metrics (specs/021-extension-sandbox-host research R9, R10, R13).
+
+use std::time::{Duration, Instant};
+
+use domain::extension::{Ending, EntryPoint, InvocationLimits, Manifest, QuarantineChange};
+use domain::policy::ExtensionId;
+
+use super::{
+    ExtensionState, ExtensionStates, Invocation, LineLevel, LoadedExtension, LogLine, Sandbox,
+};
+use crate::configuration::walk::shown_up_to;
+use crate::telemetry::catalogue::{
+    EXTENSION_DENIALS, EXTENSION_INVOCATION_DURATION, EXTENSION_INVOCATIONS, EXTENSION_LINES,
+    EXTENSION_QUARANTINES,
+};
+use crate::telemetry::{Label, Metrics};
+
+/// What invoking an extension needs.
+#[derive(Debug)]
+pub struct InvokePorts<'a, S, T, M> {
+    /// Runs it.
+    pub sandbox: &'a S,
+    /// Remembers how it did.
+    pub states: &'a T,
+    /// Where invocations are counted.
+    pub metrics: &'a M,
+}
+
+/// What came of wanting to invoke an extension.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Invoked {
+    /// It came to its end.
+    Completed,
+    /// It failed, and what it did is to be ignored.
+    Failed(Ending),
+    /// There was no free place for it. It did not run.
+    Busy,
+    /// It is in quarantine. It did not run.
+    Quarantined {
+        /// When it is tried again, on the clock of `now`.
+        until: Duration,
+    },
+}
+
+/// Runs `entry` of `extension` once, unless it is in quarantine. `now` is the time since the server
+/// began.
+///
+/// Runs in the span `whisper.extension.invoke`. Writes the extension's lines to the log with its
+/// name, and what it was denied, how it failed, and every change of its quarantine.
+pub fn invoke<S, T, M>(
+    ports: &InvokePorts<'_, S, T, M>,
+    extension: &LoadedExtension<S::Module>,
+    entry: EntryPoint,
+    now: Duration,
+) -> Invoked
+where
+    S: Sandbox,
+    T: ExtensionStates,
+    M: Metrics,
+{
+    let id = extension.id();
+    let span = tracing::info_span!(
+        "whisper.extension.invoke",
+        extension = %id,
+        entry = entry.as_str(),
+        outcome = tracing::field::Empty,
+        work = tracing::field::Empty,
+    );
+    span.in_scope(|| {
+        let admission = ports.states.update(id, |state| {
+            let (health, admission) = state.health.admit(now);
+            (ExtensionState { health, ..state }, admission)
+        });
+        let admission = match admission {
+            Ok(admission) => admission,
+            Err(until) => {
+                span.record("outcome", QUARANTINED);
+                count(ports.metrics, entry, QUARANTINED, None);
+                return Invoked::Quarantined { until };
+            }
+        };
+        let started = Instant::now();
+        let result = ports
+            .sandbox
+            .run(&extension.module, entry, &extension.access);
+        let time = started.elapsed();
+        let end = now + time;
+        span.record("outcome", result.ending.as_str());
+        span.record("work", result.work);
+        let (change, told) = ports.states.update(id, |state| {
+            let (health, change) = state.health.after(admission, &result.ending, end);
+            let state = ExtensionState { health, ..state };
+            let (state, told) = Told::decide(state, end, &result, time);
+            (state, (change, told))
+        });
+        told.write(ports.metrics, id, entry, &result);
+        count(ports.metrics, entry, result.ending.as_str(), Some(time));
+        if let Some(change) = change {
+            tell_change(
+                ports.metrics,
+                extension.package.manifest(),
+                change,
+                &result.ending,
+            );
+        }
+        match result.ending {
+            Ending::Completed => Invoked::Completed,
+            Ending::Busy => Invoked::Busy,
+            failure => Invoked::Failed(failure),
+        }
+    })
+}
+
+/// The outcome of an invocation that did not take place.
+const QUARANTINED: &str = "quarantined";
+
+/// The most characters of the reason of a failure that are shown.
+const REASON: usize = 300;
+
+/// Counts an invocation that ended as `outcome`, after `time` if it ran.
+pub(super) fn count(
+    metrics: &impl Metrics,
+    entry: EntryPoint,
+    outcome: &'static str,
+    time: Option<Duration>,
+) {
+    let entry = Label::new("entry", entry.as_str());
+    let labels = [entry, Label::new("outcome", outcome)];
+    metrics.add(&EXTENSION_INVOCATIONS, 1, &labels);
+    if let Some(time) = time {
+        metrics.record(&EXTENSION_INVOCATION_DURATION, time.as_secs_f64(), &[entry]);
+    }
+}
+
+/// What of an invocation goes to the log.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Told {
+    /// How many denials and lines, in this order.
+    lines: usize,
+    say_left_out: bool,
+    say_slow: bool,
+    time: Duration,
+}
+
+impl Told {
+    /// What of `result`, which took `time` and ended at `end`, goes to the log, with the `state`
+    /// that remembers it.
+    pub(super) fn decide(
+        state: ExtensionState,
+        end: Duration,
+        result: &Invocation,
+        time: Duration,
+    ) -> (ExtensionState, Self) {
+        let wanted = result.denied.len() + result.lines.len();
+        let (voice, allowance) = state.voice.allow(end, wanted, result.lines_left_out > 0);
+        let limits = InvocationLimits::STANDARD;
+        let much = result.work > limits.work / 2 || time > limits.time / 2;
+        let (voice, say_slow) = if much && result.ending == Ending::Completed {
+            voice.slow(end)
+        } else {
+            (voice, false)
+        };
+        let told = Self {
+            lines: allowance.lines,
+            say_left_out: allowance.say_left_out,
+            say_slow,
+            time,
+        };
+        (ExtensionState { voice, ..state }, told)
+    }
+
+    /// Writes that to the log, and counts everything. What an extension wrote is data of an event,
+    /// and never its message.
+    pub(super) fn write(
+        self,
+        metrics: &impl Metrics,
+        id: &ExtensionId,
+        entry: EntryPoint,
+        result: &Invocation,
+    ) {
+        let entry = entry.as_str();
+        for (capability, times) in &result.denied {
+            let capability = Label::new("capability", capability.as_str());
+            metrics.add(&EXTENSION_DENIALS, *times, &[capability]);
+        }
+        for (capability, times) in result.denied.iter().take(self.lines) {
+            tracing::warn!(
+                extension = %id,
+                entry,
+                capability = capability.as_str(),
+                times,
+                "an extension was denied a capability that the policy does not grant it"
+            );
+        }
+        let lines = self.lines.saturating_sub(result.denied.len());
+        result
+            .lines
+            .iter()
+            .take(lines)
+            .for_each(|line| say(id, line));
+        let written = result.lines.len().min(lines);
+        let left_out = result.lines_left_out + (result.lines.len() - written) as u64;
+        for (outcome, lines) in [("written", written as u64), ("left-out", left_out)] {
+            if lines > 0 {
+                metrics.add(&EXTENSION_LINES, lines, &[Label::new("outcome", outcome)]);
+            }
+        }
+        if self.say_left_out {
+            tracing::warn!(
+                extension = %id,
+                entry,
+                left_out,
+                "an extension writes more to the log than it may; for a minute this is not said again"
+            );
+        }
+        if self.say_slow {
+            tracing::warn!(
+                extension = %id,
+                entry,
+                work = result.work,
+                milliseconds = self.time.as_secs_f64() * 1_000.0,
+                "an extension is slow: it used more than half of what it may"
+            );
+        }
+        if result.ending.is_failure() {
+            tracing::warn!(
+                extension = %id,
+                entry,
+                outcome = result.ending.as_str(),
+                reason = shown_up_to(&result.ending.to_string(), REASON),
+                "an invocation of an extension failed"
+            );
+        }
+    }
+}
+
+/// Writes one `line` of the extension `id` to the log.
+fn say(id: &ExtensionId, line: &LogLine) {
+    let text = shown_up_to(&line.text, usize::MAX);
+    match line.level {
+        LineLevel::Debug => tracing::debug!(extension = %id, text, "an extension says"),
+        LineLevel::Info => tracing::info!(extension = %id, text, "an extension says"),
+        LineLevel::Warning => tracing::warn!(extension = %id, text, "an extension says"),
+        LineLevel::Error => tracing::error!(extension = %id, text, "an extension says"),
+    }
+}
+
+/// Writes `change` of the quarantine of the extension with `manifest` to the log, and counts it. `ending` brought it about.
+fn tell_change(
+    metrics: &impl Metrics,
+    manifest: &Manifest,
+    change: QuarantineChange,
+    ending: &Ending,
+) {
+    let (name, wait) = match change {
+        QuarantineChange::Began { wait } => ("began", Some(wait)),
+        QuarantineChange::Extended { wait } => ("extended", Some(wait)),
+        QuarantineChange::Ended => ("ended", None),
+    };
+    let (id, version) = (manifest.id(), &manifest.version);
+    metrics.add(&EXTENSION_QUARANTINES, 1, &[Label::new("change", name)]);
+    if let Some(wait) = wait {
+        tracing::error!(
+            extension = %id,
+            %version,
+            change = name,
+            reason = shown_up_to(&ending.to_string(), REASON),
+            seconds = wait.as_secs(),
+            help = "tell its publisher, or install another version; it is tried again after this \
+                    time, and when the server is started again",
+            "an extension is in quarantine, as it failed repeatedly"
+        );
+    } else {
+        tracing::info!(extension = %id, %version, "an extension is out of quarantine");
+    }
+}

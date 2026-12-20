@@ -15,7 +15,7 @@ use application::repository::SiteRepositories;
 use application::telemetry::Metrics;
 use serde_json::json;
 
-use super::report::{Done, Refusal, extension_json, origin, title};
+use super::report::{Done, Refusal, capabilities, extension_json, origin, title};
 use super::{package_folder, ports, resolved};
 use crate::cli::ExtensionInstallArgs;
 use crate::instance::{current_directory, overrides, settings_location};
@@ -71,7 +71,7 @@ pub fn run(args: &ExtensionInstallArgs, metrics: &impl Metrics) -> Result<Done, 
         text: text(&installed, &path),
         outcome,
         fields: json!({
-            "extension": extension_json(&installed.package),
+            "extension": extension_json(&installed.package, Some(&installed.policy)),
             "path": path,
             "replaced_version": replaced,
             "recovered": installed.recovered,
@@ -118,9 +118,13 @@ fn text(installed: &Installed, path: &str) -> String {
     let package = &installed.package;
     let manifest = package.manifest();
     let (id, version) = (manifest.id(), &manifest.version);
+    let requests = match capabilities(package, Some(&installed.policy)) {
+        none if none.is_empty() => none,
+        some => format!("capabilities\n{some}"),
+    };
     let what = match &installed.outcome {
         InstallOutcome::Unchanged => {
-            return format!("{id} {version} is already installed; nothing was changed\n");
+            return format!("{id} {version} is already installed; nothing was changed\n{requests}");
         }
         InstallOutcome::Installed => format!("installed {}", title(package)),
         InstallOutcome::Replaced { from } => {
@@ -134,7 +138,8 @@ fn text(installed: &Installed, path: &str) -> String {
         "{what}, signed by {}\n\
          in        {path}\n\
          It takes effect once it is committed and a server starts with that commit.\n\
-         A signature says who made an extension, not that it is safe.\n",
+         A signature says who made an extension, not that it is safe.\n\
+         {requests}",
         package.signer()
     )
 }

@@ -15,7 +15,7 @@ use application::configuration::{
     Invalid, Problem, ProblemCode, check_serving_way, load, load_site,
 };
 use application::content::{CheckedContent, Formats, SiteRules, check_content};
-use application::extensions::{PackagePlace, check_installed};
+use application::extensions::{Notice, PackagePlace, check_installed, review_grants};
 use application::policy::load_policy;
 use application::repository::SiteRepositories;
 use application::telemetry::Metrics;
@@ -128,6 +128,7 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
             Err(error) => return crate::fail(&error, ExitStatus::Usage),
         },
     };
+    let mut notices = Vec::new();
     let outcome: Outcome = site
         .map_err(|invalid| (invalid, "configuration".to_owned()))
         .and_then(|(files, repository, site)| {
@@ -143,7 +144,9 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
             });
             let extensions = site.as_ref().map(|_| {
                 let set = policy.as_ref().ok().map(|policy| &policy.set);
-                installed(&repository, set, metrics)
+                let (count, invalid, found) = installed(&repository, set, metrics);
+                notices = found;
+                (count, invalid)
             });
             let policy = policy.map(|policy| (policy.fingerprint, policy.files));
             let configuration = site.map(|(_, fingerprint)| fingerprint);
@@ -155,24 +158,30 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
         ExitStatus::InvalidConfiguration
     };
     match args.format {
-        ReportFormat::Human => human(&outcome),
+        ReportFormat::Human => {
+            human(&outcome);
+            let text: Vec<_> = notices.iter().map(notice_lines).collect();
+            let _ = io::stderr().write_all(text.concat().as_bytes());
+        }
         ReportFormat::Json => {
-            let _ = writeln!(io::stdout(), "{}", json(&outcome, check));
+            let _ = writeln!(io::stdout(), "{}", json(&outcome, check, &notices));
         }
     }
     status
 }
 
 /// Checks the installed extensions in the working copy `repository`, with the policy `set` if it is
-/// valid, and looks for one that an interrupted install took away: how many there are, and every
-/// problem of any.
+/// valid, compares them with what it grants, and looks for one that an interrupted install took away:
+/// how many there are, every problem of any, and what else there is to know.
 fn installed(
     repository: &Path,
     set: Option<&PolicySet>,
     metrics: &impl Metrics,
-) -> (usize, Option<Invalid>) {
+) -> (usize, Option<Invalid>, Vec<Notice>) {
     let top = repository.join(EXTENSIONS_DIRECTORY);
     let found = check_installed(&ports(&WasmModules::default(), metrics), &top, set);
+    let (missing, notices) = set.map_or_default(|set| review_grants(&found, &top, set));
+    let missing = Some(missing).filter(|missing| !missing.is_empty());
     let opened = GixRepositories::default().open(repository).ok().flatten();
     let interrupted = opened.and_then(|repository| repository.unfinished().transpose());
     let interrupted = interrupted.map(|place| {
@@ -189,11 +198,13 @@ fn installed(
         .refused
         .into_iter()
         .map(|package| package.problems)
+        .chain(missing.map(Invalid::new))
         .chain(interrupted)
         .flat_map(|invalid| invalid.files)
         .collect();
     let invalid = Some(files).filter(|files| !files.is_empty());
-    (found.loaded.len(), invalid.map(|files| Invalid { files }))
+    let invalid = invalid.map(|files| Invalid { files });
+    (found.loaded.len(), invalid, notices)
 }
 
 /// The outcome of the policy, the content, and the extensions, checked after a valid configuration:
@@ -296,32 +307,56 @@ pub fn report_invalid(invalid: &Invalid, subject: &str) {
     let _ = io::stderr().write_all(text.as_bytes());
 }
 
+/// One notice, as problems are shown.
+fn notice_lines(notice: &Notice) -> String {
+    let text = format!("notice[{}]: {}\n", notice.code, notice.message);
+    let place = notice.file.display().to_string();
+    with_details(text, &place, [("help", Some(&notice.help))])
+}
+
 /// One problem: its code and message, where it is, and what was expected and how to fix it.
 fn problem_lines(problem: &Problem) -> String {
-    let mut text = format!("error[{}]: {}\n", problem.code, problem.message);
+    let text = format!("error[{}]: {}\n", problem.code, problem.message);
     let place = problem.position.map_or_else(String::new, |position| {
         format!(":{}:{}", position.line, position.column)
     });
-    let _ = writeln!(text, "  --> {}{place}", problem.file.display());
-    for (label, value) in [("expected", &problem.expected), ("help", &problem.help)] {
-        if let Some(value) = value {
-            // Lines to copy into a file are part of some help.
-            let mut lines = value.lines();
-            let first = lines.next().unwrap_or_default();
-            let _ = writeln!(text, "  = {label}: {first}");
-            for line in lines {
-                let _ = writeln!(text, "{}", format!("    {line}").trim_end());
-            }
-        }
+    let place = format!("{}{place}", problem.file.display());
+    let details = [
+        ("expected", problem.expected.as_ref()),
+        ("help", problem.help.as_ref()),
+    ];
+    with_details(text, &place, details)
+}
+
+/// `text`, and below it the place that it is about and `details`.
+fn with_details<const N: usize>(
+    mut text: String,
+    place: &str,
+    details: [(&str, Option<&String>); N],
+) -> String {
+    let _ = writeln!(text, "  --> {place}");
+    for (label, value) in details {
+        text.push_str(&value.map_or_default(|value| detail(label, value)));
+    }
+    text
+}
+
+/// The lines of one detail. Lines to copy into a file are part of some help.
+pub fn detail(label: &str, value: &str) -> String {
+    let mut lines = value.lines();
+    let mut text = format!("  = {label}: {}\n", lines.next().unwrap_or_default());
+    for line in lines {
+        let _ = writeln!(text, "{}", format!("    {line}").trim_end());
     }
     text
 }
 
 /// The JSON report, format 1. `fingerprint` is the configuration's for `validate` and the
 /// policy's for `policy validate`; `content` counts the posts and pages of a valid site, and
-/// `extensions` its installed extensions; they are `null` when anything is invalid, and absent from
+/// `extensions` its installed extensions; they are `null` when anything is invalid. `notices` tells
+/// of grants and requests that do not match and keep nothing from working. All three are absent from
 /// `policy validate`.
-fn json(outcome: &Outcome, check: Check) -> serde_json::Value {
+fn json(outcome: &Outcome, check: Check, notices: &[Notice]) -> serde_json::Value {
     let mut report = report_json(outcome);
     if check == Check::All
         && let Some(fields) = report.as_object_mut()
@@ -340,6 +375,15 @@ fn json(outcome: &Outcome, check: Check) -> serde_json::Value {
         fields.insert("content".to_owned(), content);
         let extensions = outcome.as_ref().ok().and_then(|checked| checked.extensions);
         fields.insert("extensions".to_owned(), extensions.into());
+        let notices = notices.iter().map(|notice| {
+            serde_json::json!({
+                "code": notice.code.as_str(),
+                "path": notice.file.display().to_string(),
+                "message": notice.message,
+                "help": notice.help,
+            })
+        });
+        fields.insert("notices".to_owned(), notices.collect());
     }
     report
 }

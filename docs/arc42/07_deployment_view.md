@@ -85,8 +85,8 @@ Git acts as the **delivery and control channel** between admin and server, repla
 `whisper serve` runs a server in the foreground, for a service manager to start, stop with `SIGTERM`, and check at `/_whisper/health`. It serves one environment of one instance.
 
 1. Clone or update Git repository on start, and verify commit signers.
-2. Check the extension packages, their signatures first; leave out those that are refused.
-3. Update the content index from repository content, then load and sandbox plugins/themes.
+2. Check the extension packages, their signatures first, and try each once in the sandbox; leave out those that fail.
+3. Update the content index from repository content.
 4. Start the ingress controller and web server.
 5. Serve requests and dispatch events.
 6. Pull Git updates and verify their signers. Content-only commits are re-ingested by the running instance; commits that change configuration, extensions, or policies are applied by starting a new instance and switching traffic to it once it is ready (blue-green). Unauthorized commits are refused and reported.

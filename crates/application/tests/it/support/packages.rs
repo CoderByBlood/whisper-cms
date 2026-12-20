@@ -12,15 +12,16 @@ use application::configuration::{Invalid, Problem, ProblemCode};
 use application::extensions::{
     CheckError, CheckPorts, CheckedPackage, Operation, check_package, first_problem,
 };
+use domain::extension::Capability;
 use domain::policy::{
-    AdminIdentity, DisplayName, ExtensionId, IdentityName, PolicySet, Publisher, RoleName,
+    AdminIdentity, DisplayName, ExtensionId, Grants, IdentityName, PolicySet, Publisher, RoleName,
     SigningKey,
 };
 use testkit::fakes::{
     FakeConfigurationFiles, FakeMetrics, FakeModuleReader, FakePackageFiles, FakeSignatures,
 };
 use testkit::git::Signer;
-use testkit::packages::Package;
+use testkit::packages::{Package, modules};
 
 /// The folder that packages are checked in.
 pub const FOLDER: &str = "/p";
@@ -117,6 +118,27 @@ pub fn policy(publishers: &[(&str, &[u8])]) -> PolicySet {
     )
     .and_then(|set| set.with_publishers(publishers.collect()))
     .unwrap()
+}
+
+/// Bytes that the fakes take for a module, different for each `name`.
+pub fn module(name: &str) -> Vec<u8> {
+    modules::module(&[name.as_bytes().to_vec()])
+}
+
+/// The id `id`.
+pub fn extension(id: &str) -> ExtensionId {
+    ExtensionId::parse(id).unwrap()
+}
+
+/// A policy that trusts `acme` and grants each of `extensions` to write to the log.
+pub fn granting(extensions: &[&str]) -> PolicySet {
+    let grants = extensions.iter().map(|id| {
+        let capabilities = vec![Capability::Log];
+        Grants::new(extension(id), capabilities).unwrap()
+    });
+    policy(&[("acme", &[1])])
+        .with_grants(grants.collect())
+        .unwrap()
 }
 
 /// Every problem in `invalid`, in order.

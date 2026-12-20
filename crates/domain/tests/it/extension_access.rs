@@ -1,0 +1,211 @@
+//! Contract tests of capabilities, the host interface, and limits
+//! (specs/021-extension-sandbox-host/data-model.md).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use domain::extension::{
+    Access, Capability, Ending, EntryPoint, HostInterface, Import, InvocationLimits, Item, Misuse,
+    ModuleShape, Need, Requests, Voice,
+};
+
+/// The type of `whispercms:log.write`.
+const WRITE: &str = "(i32, i32, i32) -> (i32)";
+
+fn requests(need: Need) -> Requests {
+    BTreeMap::from([(Capability::Log, need)])
+}
+
+fn function(signature: &str) -> Item {
+    Item::Function(signature.to_owned())
+}
+
+fn import(module: &str, name: &str, item: Item) -> Import {
+    Import {
+        module: module.to_owned(),
+        name: name.to_owned(),
+        item,
+    }
+}
+
+/// A module that writes to the log.
+fn writing() -> ModuleShape {
+    ModuleShape {
+        imports: vec![import("whispercms:log", "write", function(WRITE))],
+        exports: vec![
+            ("memory".to_owned(), Item::Memory),
+            ("whispercms_start".to_owned(), function("() -> ()")),
+        ],
+    }
+}
+
+#[test]
+fn every_capability_has_its_own_name_and_import_module() {
+    let names: BTreeSet<_> = Capability::ALL.iter().map(|one| one.as_str()).collect();
+    let modules: BTreeSet<_> = Capability::ALL
+        .iter()
+        .map(|one| one.import_module())
+        .collect();
+    assert_eq!(names.len(), Capability::ALL.len());
+    assert_eq!(modules.len(), Capability::ALL.len());
+    for one in Capability::ALL {
+        assert_eq!(Capability::named(one.as_str()), Some(*one));
+        assert_eq!(one.to_string(), one.as_str());
+        assert_eq!(one.import_module(), format!("whispercms:{one}"));
+        assert!(one.allows().starts_with(char::is_lowercase));
+    }
+    for none in ["", "Log", "log ", "*", "whispercms:log"] {
+        assert_eq!(Capability::named(none), None, "{none}");
+    }
+}
+
+#[test]
+fn a_need_is_required_or_optional() {
+    for need in [Need::Required, Need::Optional] {
+        assert_eq!(Need::named(need.as_str()), Some(need));
+    }
+    assert_eq!(Need::named("maybe"), None);
+}
+
+#[test]
+fn an_extension_gets_what_is_requested_and_granted() {
+    let log = BTreeSet::from([Capability::Log]);
+    let none = BTreeSet::new();
+    for need in [Need::Required, Need::Optional] {
+        let access = Access::decide(&requests(need), &log);
+        assert_eq!(
+            access.as_ref().map(Access::granted),
+            Ok(&log),
+            "{need:?} and granted"
+        );
+        assert_eq!(access.as_ref().map(Access::denied), Ok(&none));
+    }
+    let without = Access::decide(&requests(Need::Optional), &none);
+    assert_eq!(without.as_ref().map(Access::granted), Ok(&none));
+    assert_eq!(without.as_ref().map(Access::denied), Ok(&log));
+}
+
+#[test]
+fn an_extension_does_not_run_without_what_it_requires() {
+    assert_eq!(
+        Access::decide(&requests(Need::Required), &BTreeSet::new()),
+        Err(BTreeSet::from([Capability::Log]))
+    );
+}
+
+#[test]
+fn a_grant_that_is_not_requested_gives_nothing() {
+    let access = Access::decide(&Requests::new(), &BTreeSet::from([Capability::Log]));
+    assert_eq!(access, Ok(Access::default()));
+}
+
+#[test]
+fn a_module_that_uses_what_it_requests_fits() {
+    for need in [Need::Required, Need::Optional] {
+        assert_eq!(
+            HostInterface::misuses(&writing(), &requests(need)),
+            BTreeSet::new()
+        );
+    }
+    // Nothing is fine too, with or without a request.
+    let empty = ModuleShape::default();
+    assert_eq!(
+        HostInterface::misuses(&empty, &Requests::new()),
+        BTreeSet::new()
+    );
+    assert_eq!(
+        HostInterface::misuses(&empty, &requests(Need::Required)),
+        BTreeSet::new()
+    );
+}
+
+#[test]
+fn what_is_used_has_to_be_requested() {
+    assert_eq!(
+        HostInterface::misuses(&writing(), &Requests::new()),
+        BTreeSet::from([Misuse::NotRequested {
+            capability: Capability::Log
+        }])
+    );
+}
+
+#[test]
+fn every_misuse_of_a_module_is_found() {
+    let shape = ModuleShape {
+        imports: vec![
+            import("whispercms:log", "wrote", function(WRITE)),
+            import("wasi_snapshot_preview1", "fd_write", function(WRITE)),
+            import("whispercms:log", "write", function("(i32) -> ()")),
+            import("whispercms:log", "write", Item::Memory),
+            import("whispercms:log", "write", Item::Other),
+        ],
+        exports: vec![
+            ("whispercms_stop".to_owned(), function("() -> ()")),
+            ("whispercms_start".to_owned(), function("(i32) -> ()")),
+            // Something else may be called so, but it is no memory.
+            ("memory".to_owned(), Item::Other),
+        ],
+    };
+    let unknown = |module: &str, name: &str| Misuse::UnknownImport {
+        module: module.to_owned(),
+        name: name.to_owned(),
+    };
+    let wrong = |name: &str, expected: &str, found: &str| Misuse::WrongType {
+        name: name.to_owned(),
+        expected: format!("a function {expected}"),
+        found: found.to_owned(),
+    };
+    let write = "whispercms:log.write";
+    assert_eq!(
+        HostInterface::misuses(&shape, &requests(Need::Optional)),
+        BTreeSet::from([
+            unknown("whispercms:log", "wrote"),
+            unknown("wasi_snapshot_preview1", "fd_write"),
+            wrong(write, WRITE, "a function (i32) -> ()"),
+            wrong(write, WRITE, "a memory"),
+            wrong(write, WRITE, "a table or a global value"),
+            Misuse::UnknownEntryPoint {
+                name: "whispercms_stop".to_owned()
+            },
+            wrong("whispercms_start", "() -> ()", "a function (i32) -> ()"),
+            Misuse::NoMemory,
+        ])
+    );
+}
+
+#[test]
+fn entry_points_are_exports_with_the_prefix_of_the_host() {
+    for entry in EntryPoint::ALL {
+        assert!(entry.export().starts_with(HostInterface::ENTRY_PREFIX));
+        assert_eq!(
+            entry.export(),
+            format!("{}{}", HostInterface::ENTRY_PREFIX, entry.as_str())
+        );
+    }
+}
+
+#[test]
+fn only_what_the_extension_did_is_a_failure() {
+    let fault = Ending::Fault {
+        reason: "unreachable".to_owned(),
+    };
+    let failures = [fault, Ending::OutOfWork, Ending::OutOfTime];
+    let others = [Ending::Completed, Ending::Busy];
+    assert!(failures.iter().all(Ending::is_failure));
+    assert!(!others.iter().any(Ending::is_failure));
+    let all = failures.iter().chain(&others);
+    let names: BTreeSet<_> = all.clone().map(Ending::as_str).collect();
+    assert_eq!(names.len(), 5);
+    let texts: BTreeSet<_> = all.map(ToString::to_string).collect();
+    assert_eq!(texts.len(), 5);
+    assert!(texts.contains("failed: unreachable"));
+}
+
+#[test]
+fn the_limits_fit_together() {
+    let limits = InvocationLimits::STANDARD;
+    // FR-006: all instances at a time have at most 256 MB.
+    assert!(limits.memory * limits.at_once <= 256 << 20);
+    assert!(limits.portion < limits.work);
+    assert!(limits.lines <= Voice::LINES);
+    assert!(limits.lines * limits.line <= limits.memory);
+}

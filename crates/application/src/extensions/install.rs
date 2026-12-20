@@ -54,6 +54,8 @@ pub struct Installed {
     pub place: RepositoryPath,
     /// Whether an earlier install that was interrupted was put right first.
     pub recovered: bool,
+    /// The policy of the site, which says what the extension is granted.
+    pub policy: PolicySet,
 }
 
 /// Why nothing was installed. The working copy is as it was.
@@ -155,6 +157,7 @@ where
         package,
         place,
         recovered,
+        policy,
     })
 }
 

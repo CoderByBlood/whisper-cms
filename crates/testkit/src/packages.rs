@@ -9,7 +9,7 @@ use std::io;
 use std::path::Path;
 
 use application::configuration::{Key, Node, Position, Value};
-use domain::extension::{Digest, FileList, PackagePath};
+use domain::extension::{Capability, Digest, FileList, Need, PackagePath};
 use domain::policy::SigningKey;
 
 use crate::fakes::{FakePackageFiles, FakeSignatures};
@@ -26,7 +26,7 @@ pub struct Package {
 pub fn manifest(id: &str, version: &str, kind: &str) -> String {
     format!(
         "schema = 1\nid = \"{id}\"\nversion = \"{version}\"\nkind = \"{kind}\"\n\
-         host_interface = \"^0.1\"\n"
+         host_interface = \"^0.2\"\n"
     )
 }
 
@@ -56,6 +56,17 @@ impl Package {
             )
             .with("templates/post.html", b"<h1>{{ title }}</h1>\r\n")
             .with("assets/css/site.css", b"body { margin: 0 }\n")
+    }
+
+    /// This package, whose manifest also requests `capability`, as `need` says.
+    #[must_use]
+    pub fn requesting(self, capability: Capability, need: Need) -> Self {
+        let text = format!(
+            "{}\n[capabilities.{capability}]\nneed = \"{}\"\n",
+            self.text(PackagePath::MANIFEST),
+            need.as_str()
+        );
+        self.with(PackagePath::MANIFEST, text.as_bytes())
     }
 
     /// This package with `bytes` as the file at `path`.
@@ -161,60 +172,75 @@ impl Package {
 }
 
 /// Parses `text` as [`manifest`] writes it, a value a line: `key = "text"`, `key = 1`, or a line
-/// `[table]`, whose keys follow; any other value is a boolean. For fakes of the configuration files,
-/// which know no format.
+/// `[table]` or `[table.inner]`, whose keys follow; any other value is a boolean. For fakes of the
+/// configuration files, which know no format.
 #[must_use]
 pub fn document(text: &str) -> Node {
     let mut top: Vec<(Key, Node)> = Vec::new();
-    let mut inside = false;
+    let mut table: Vec<&str> = Vec::new();
     for (line, text) in (1..).zip(text.lines()) {
         let at = |column| Position::new(line, column);
-        let name = text.strip_prefix('[').and_then(|t| t.strip_suffix(']'));
-        let entry = if let Some(name) = name {
-            inside = true;
-            let table = (at(1), name.to_owned(), at(1), Value::Table(Vec::new()));
-            Some((table, false))
-        } else {
-            text.split_once(" = ").map(|(key, value)| {
-                let column = u32::try_from(key.len() + 4).unwrap_or(u32::MAX);
-                let quoted = value.strip_prefix('"').and_then(|v| v.strip_suffix('"'));
-                let parsed = quoted.map_or_else(
-                    || {
-                        value
-                            .parse()
-                            .map_or(Value::Boolean(value == "true"), Value::Integer)
-                    },
-                    |text| Value::String(text.to_owned()),
-                );
-                ((at(1), key.to_owned(), at(column), parsed), inside)
-            })
-        };
-        let Some(((key_at, name, value_at, value), inside)) = entry else {
-            continue;
-        };
-        let entry = (
-            Key {
-                name,
-                position: key_at,
-            },
-            Node {
-                position: value_at,
-                value,
-            },
-        );
-        match top.last_mut() {
-            Some((
-                _,
-                Node {
-                    value: Value::Table(entries),
-                    ..
+        if let Some(name) = text.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
+            table = name.split('.').collect();
+            put(&mut top, &table, at(1), None);
+        } else if let Some((key, value)) = text.split_once(" = ") {
+            let column = u32::try_from(key.len() + 4).unwrap_or(u32::MAX);
+            let quoted = value.strip_prefix('"').and_then(|v| v.strip_suffix('"'));
+            let parsed = quoted.map_or_else(
+                || {
+                    value
+                        .parse()
+                        .map_or(Value::Boolean(value == "true"), Value::Integer)
                 },
-            )) if inside => entries.push(entry),
-            _ => top.push(entry),
+                |text| Value::String(text.to_owned()),
+            );
+            put(
+                &mut top,
+                &table,
+                at(1),
+                Some(entry(key, at(1), at(column), parsed)),
+            );
         }
     }
     Node {
         position: Position::new(1, 1),
         value: Value::Table(top),
+    }
+}
+
+/// The entry of `name` at `key_at` with `value` at `value_at`.
+fn entry(name: &str, key_at: Position, value_at: Position, value: Value) -> (Key, Node) {
+    (
+        Key {
+            name: name.to_owned(),
+            position: key_at,
+        },
+        Node {
+            position: value_at,
+            value,
+        },
+    )
+}
+
+/// Adds `new` to the table at `path` below `entries`. Tables that are missing are made at `position`.
+fn put(
+    entries: &mut Vec<(Key, Node)>,
+    path: &[&str],
+    position: Position,
+    new: Option<(Key, Node)>,
+) {
+    let Some((name, rest)) = path.split_first() else {
+        entries.extend(new);
+        return;
+    };
+    let found = entries.iter().position(|(key, _)| key.name == *name);
+    let index = found.unwrap_or(entries.len());
+    if found.is_none() {
+        entries.push(entry(name, position, position, Value::Table(Vec::new())));
+    }
+    if let Some((_, node)) = entries.get_mut(index)
+        && let Value::Table(inner) = &mut node.value
+    {
+        put(inner, rest, position, new);
     }
 }

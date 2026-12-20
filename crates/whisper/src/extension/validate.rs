@@ -35,8 +35,8 @@ pub fn run(args: &ExtensionValidateArgs, metrics: &impl Metrics) -> Result<Done,
     )
     .map_err(|error| Refusal::of_check(&folder, error))?;
     Ok(Done {
-        text: description(&package),
+        text: description(&package, policy.as_ref()),
         outcome: "valid",
-        fields: json!({ "extension": extension_json(&package) }),
+        fields: json!({ "extension": extension_json(&package, policy.as_ref()) }),
     })
 }

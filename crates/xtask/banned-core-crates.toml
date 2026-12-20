@@ -100,6 +100,7 @@ category = "wasm-runtime"
 name = "wasmer"
 category = "wasm-runtime"
 
+# Modules are run only by `adapter-sandbox` (feature 21, AD-077).
 [[crate]]
 name = "wasmi"
 category = "wasm-runtime"

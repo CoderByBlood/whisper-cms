@@ -3,10 +3,12 @@
 
 use domain::configuration::{InvalidValue, SchemaVersion};
 use domain::extension::{
-    ExtensionKind, ExtensionVersion, HomePage, HostRequirement, Manifest, ShownText, installed_at,
+    ExtensionKind, ExtensionVersion, HomePage, HostRequirement, Manifest, Requests, ShownText,
+    installed_at,
 };
 use domain::policy::ExtensionId;
 
+use super::requests::requests;
 use crate::configuration::walk::{Layer, Leaf, Walk, take};
 use crate::configuration::{Field, FieldKind, Position, Problem, SourceFile};
 
@@ -45,7 +47,7 @@ pub const MANIFEST_SCHEMA: &[Field] = &[
         kind: FieldKind::String,
         required: true,
         default: None,
-        summary: "The versions of the host interface it works with, such as `^0.1`.",
+        summary: "The versions of the host interface it works with, such as `^0.2`.",
     },
     Field {
         name: "name",
@@ -75,17 +77,18 @@ pub const MANIFEST_SCHEMA: &[Field] = &[
         default: None,
         summary: "Where to read more: an `https` or `http` address without credentials.",
     },
+    Field {
+        name: "capabilities",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "The capabilities it requests, each a `[capabilities.<name>]` table.",
+    },
 ];
 
 /// Settings that later versions of WhisperCMS will support. A manifest that has one is refused, as
 /// the extension would not work as its author meant.
-pub const RESERVED_MANIFEST_SETTINGS: &[&str] = &[
-    "capabilities",
-    "events",
-    "routes",
-    "configuration",
-    "agents",
-];
+pub const RESERVED_MANIFEST_SETTINGS: &[&str] = &["events", "routes", "configuration", "agents"];
 
 /// What could be read of a manifest.
 #[derive(Debug, Default)]
@@ -98,6 +101,8 @@ pub(super) struct ManifestRead {
     pub(super) kind: Option<ExtensionKind>,
     /// What it requires, and where that stands.
     pub(super) host: Option<(HostRequirement, Position)>,
+    /// The capabilities it requests, unless a problem hides some.
+    pub(super) requests: Option<Requests>,
     /// Every problem.
     pub(super) problems: Vec<Problem>,
 }
@@ -142,6 +147,13 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
         ShownText::new(text, ShownText::LICENSE)
     });
     let homepage = value(&walk, "homepage", &mut problems, HomePage::parse);
+    let capabilities = take(
+        Some(
+            walk.leaf("capabilities")
+                .map_or(Ok(Requests::new()), requests),
+        ),
+        &mut problems,
+    );
     let place = |setting| walk.leaf(setting).map(|leaf| leaf.node.position);
     let required = id
         .clone()
@@ -155,6 +167,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
             manifest.description = description;
             manifest.license = license;
             manifest.homepage = homepage;
+            manifest.capabilities = capabilities.clone().unwrap_or_default();
             manifest
         });
     ManifestRead {
@@ -162,6 +175,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
         id: id.zip(place("id")),
         kind,
         host: host.zip(place("host_interface")),
+        requests: capabilities,
         problems,
     }
 }

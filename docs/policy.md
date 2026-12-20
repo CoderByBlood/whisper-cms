@@ -98,7 +98,7 @@ grants = [
 | Setting | Type | Required | Default | Meaning |
 | ------- | ---- | -------- | ------- | ------- |
 | `schema` | integer | yes | — | The schema version of this file. |
-| `kind` | string | yes | — | What the file defines: `roles`, `identities`, `signers`, or `publishers`. |
+| `kind` | string | yes | — | What the file defines: `roles`, `identities`, `signers`, `publishers`, or `grants`. |
 | `roles.<name>` | table | yes | — | A role; the file must define at least one. |
 | `roles.<name>.description` | string | no | — | What the role is for. |
 | `roles.<name>.includes` | array of strings | no | `[]` | Roles whose grants this role also has. |
@@ -156,7 +156,7 @@ roles = ["extension"]
 | Setting | Type | Required | Default | Meaning |
 | ------- | ---- | -------- | ------- | ------- |
 | `schema` | integer | yes | — | The schema version of this file. |
-| `kind` | string | yes | — | What the file defines: `roles`, `identities`, `signers`, or `publishers`. |
+| `kind` | string | yes | — | What the file defines: `roles`, `identities`, `signers`, `publishers`, or `grants`. |
 | `admins.<name>` | table | no | — | An admin identity, `admin:<name>`. |
 | `admins.<name>.name` | string | yes | — | The admin's name as shown to people. |
 | `admins.<name>.roles` | array of strings | yes | — | The roles the admin holds. |
@@ -209,7 +209,7 @@ admins = ["cleo"]
 | Setting | Type | Required | Default | Meaning |
 | ------- | ---- | -------- | ------- | ------- |
 | `schema` | integer | yes | — | The schema version of this file. |
-| `kind` | string | yes | — | What the file defines: `roles`, `identities`, `signers`, or `publishers`. |
+| `kind` | string | yes | — | What the file defines: `roles`, `identities`, `signers`, `publishers`, or `grants`. |
 | `rules` | array of tables | yes | — | Who may change which paths; the file must have at least one rule. |
 | `rules[].paths` | array of strings | yes | — | The paths, at least one; `*` matches any characters, also `/`. |
 | `rules[].roles` | array of strings | no | `[]` | The roles whose holders may change them. |
@@ -246,7 +246,7 @@ keys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC7pTlN1laDT6iFyPKIt8hD5lCF+l35ER6m
 | Setting | Type | Required | Default | Meaning |
 | ------- | ---- | -------- | ------- | ------- |
 | `schema` | integer | yes | — | The schema version of this file. |
-| `kind` | string | yes | — | What the file defines: `roles`, `identities`, `signers`, or `publishers`. |
+| `kind` | string | yes | — | What the file defines: `roles`, `identities`, `signers`, `publishers`, or `grants`. |
 | `publishers.<name>` | table | yes | — | A publisher whose extensions the site accepts; the file must name at least one. |
 | `publishers.<name>.keys` | array of strings | yes | — | The SSH public keys the publisher signs with, one line each, at least one. |
 
@@ -255,6 +255,35 @@ fingerprint, from a place you trust, such as the publisher's own website, and no
 that it signed. Keys have the same types as admins' keys, and one key belongs to at most one
 publisher. Extensions are checked again at every start, so removing a key stops every extension that
 was signed with it, from the next start on.
+
+Releases of WhisperCMS before this kind of file was added refuse a policy that has one.
+
+## Grants file
+
+An extension can use a part of WhisperCMS only if it asks for that capability in its manifest and the
+site grants it here ([extensions](extensions.md#capabilities)). A new site grants nothing, so
+`whisper init` writes no such file. `whisper extension install` and `whisper extension validate`
+show what an extension asks for, and the lines to add; no command adds them.
+
+```toml
+schema = 1
+kind = "grants"
+
+[grants."acme/gallery"]
+capabilities = ["log"]
+```
+
+| Setting | Type | Required | Default | Meaning |
+| ------- | ---- | -------- | ------- | ------- |
+| `schema` | integer | yes | — | The schema version of this file. |
+| `kind` | string | yes | — | What the file defines: `roles`, `identities`, `signers`, `publishers`, or `grants`. |
+| `grants.<id>` | table | yes | — | An extension, `publisher/name`; the file must name at least one. |
+| `grants.<id>.capabilities` | array of strings | yes | — | The capabilities that the site grants the extension, at least one. |
+
+Every extension is named by its full name. There are no grants for all extensions or for all of one
+publisher, so installing another extension never gives it anything. A grant applies from the next
+start of a server on. Grants say what an extension can reach, and an extension's roles say what it may do
+there.
 
 Releases of WhisperCMS before this kind of file was added refuse a policy that has one.
 
@@ -319,7 +348,7 @@ with these codes as well:
 
 | Code | Meaning |
 | ---- | ------- |
-| `unsupported-kind` | A policy file's `kind` is not `roles`, `identities`, `signers`, or `publishers`. |
+| `unsupported-kind` | A policy file's `kind` is not `roles`, `identities`, `signers`, `publishers`, or `grants`. |
 | `unexpected-file` | An entry in `policy/` that is not a `*.toml` or `*.cedar` file. |
 | `unknown-action` | A grant names an action that is not in the catalogue; a close name is suggested. |
 | `unknown-role` | A role is included or given but not defined; a close name is suggested. |

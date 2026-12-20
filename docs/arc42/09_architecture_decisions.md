@@ -88,7 +88,11 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-073 | One use case checks extension packages, in the application circle | Every way in checks the same things; nothing is loaded without that check |
 | AD-074 | A package is a folder with a signed list of digests | Readable in Git and checkable with standard tools; publishers sign with `ssh-keygen` |
 | AD-075 | The policy names trusted publishers, and no command adds one | Trust is a signed, reviewed decision; a first install takes one more step |
-| AD-076 | Modules are core WebAssembly 2.0, limited by counted work | Every platform refuses the same modules, in bounded time and memory |
+| AD-076 | Modules are core WebAssembly 2.0 without vectors, limited by counted work | Every platform refuses the same modules, in bounded time and memory |
+| AD-077 | Extensions run in an interpreter, `wasmi`, on every platform | One behaviour everywhere and no code made at run time; 5 to 6 times slower than compiled code |
+| AD-078 | Work is counted in units, and time is a second limit | The same invocation ends in the same place on every machine, and never takes long |
+| AD-079 | A capability is requested in the manifest and granted by name in the policy | An extension never has more than both say; a new capability needs a new grant |
+| AD-080 | Quarantine begins with repeated failures and ends with a trial | One failure does not stop an extension, and a broken one costs next to nothing |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -1382,7 +1386,7 @@ Policy files of the kind `publishers` give each publisher's name their keys. A n
 Modules come from outside. Checking one can be made to take long and much memory, and what is valid depends on the proposals that a checker knows.
 
 **Decision:**  
-A module is a core module of WebAssembly 2.0; components and later proposals are refused. `adapter-wasm` checks it with `wasmparser`, which cannot run anything. The entries of each section, and the work of checking the code, are counted and limited before they are looked at. No limit is a time.
+A module is a core module of WebAssembly 2.0 without vector instructions, which the engine is built without (AD-077); components and later proposals are refused. So are a start section, a memory that begins larger than an invocation may have, and imports and exports that do not fit the host interface. `adapter-wasm` checks it with `wasmparser`, which cannot run anything. The entries of each section, and the work of checking the code, are counted and limited before they are looked at. No limit is a time.
 
 **Rationale:**  
 - A limit in seconds would refuse on a slow machine what a fast one accepts, and two servers would serve different sites.  
@@ -1391,4 +1395,71 @@ A module is a core module of WebAssembly 2.0; components and later proposals are
 
 **Consequences:**  
 - Memory for checking is kept from one module to the next and given back at the end, so that many large modules take no more than a few.  
-- The checker and the later engine must agree on what is valid (TD-43).
+- The checker and the engine must agree on what is valid: both use one version of `wasmparser`.
+
+## 9.78 AD-077 — Extensions Run in an Interpreter on Every Platform
+**Context:**  
+The server runs on macOS, Windows, and Linux, and admin clients will also run extensions, on iOS and iPadOS without code made at run time. The engine is the wall between untrusted code and everything else.
+
+**Decision:**  
+`adapter-sandbox` runs modules with `wasmi`, an interpreter written in Rust, behind the port `Sandbox`, and leaves out its vector instructions. Every invocation has a new instance, and each loaded module an engine of its own.
+
+**Rationale:**  
+- An interpreter makes no machine code, so no mistake in such code can open the wall, and no memory has to be executable.  
+- One engine behaves alike everywhere, with the same count of work (AD-078), and a preview shows what the server does.  
+- Preparing 20 modules of 1 MB takes 3 ms. Wasmtime took 2.6 to 23 s, where a start may take one, and whoever can change a cache of its machine code controls the server.  
+- Rejected: Wasmtime with its interpreter Pulley (far slower to prepare); Wasmtime compiled on servers and interpreted elsewhere (two behaviours); a process for each extension (iOS does not allow it, and each costs memory).
+
+**Consequences:**  
+- Code runs 5 to 6 times slower than compiled. Heavy work stays in the host.  
+- Behind the port, the engine can be replaced if measurements of real extensions ask for it.  
+- A flaw in the engine is a hole in the wall (R-26).
+
+## 9.79 AD-078 — Work Is Counted in Units, and Time Is a Second Limit
+**Context:**  
+An extension must not hold a server up. A limit in time alone ends the same invocation in different places on different machines, and on a busy one at random.
+
+**Decision:**  
+An invocation may do 20 million units of work: one for an instruction, and more for what takes longer. The engine gets them in portions of a million, and the host looks at the clock between two, so that none takes longer than 100 ms. Both are failures. Making the instance is counted too. 16 invocations run at once; others wait within their own time.
+
+**Rationale:**  
+- What an extension can do is the same everywhere and can be tested by its publisher.  
+- Portions need no thread and no signal, and no `unsafe`.  
+- Rejected: a thread that interrupts (its moment differs each time); limits that a site can set (an extension would work on one site and not on another; TD-44).
+
+**Consequences:**  
+- The most work takes 4 to 15 ms, measured with modules made to be slow, so time only matters on slow or overloaded machines.  
+- The costs are part of the behaviour: changing them, or the engine, can end an extension that worked.
+
+## 9.80 AD-079 — A Capability Is Requested in the Manifest and Granted by Name in the Policy
+**Context:**  
+Administrators have to see what an extension wants and decide, and later versions must not get more unnoticed.
+
+**Decision:**  
+Each capability is one module of imports, such as `whispercms:log`. The manifest requests it as `required` or `optional`, and the check refuses a module that imports more than it requests. The policy grants capabilities to one extension by its full name, in files of the kind `grants`. Commands show the lines to add, and add none. Grants apply from the next start on, and are part of the fingerprint.
+
+**Rationale:**  
+- What a module can reach is visible in the module itself, so the manifest cannot hide it.  
+- A grant is a signed commit that can be reviewed and taken back, like trust in a publisher (AD-075).  
+- `optional` lets an administrator refuse something and still use the extension.  
+- Rejected: grants for all extensions or for a publisher (the next one installed would have them unseen); asking at a terminal (nothing would record who agreed).
+
+**Consequences:**  
+- A first install takes one more step.  
+- Without an optional grant the function is there and says no, so every extension has to look at what it returns.  
+- Grants that nothing uses are reported by `whisper validate`.
+
+## 9.81 AD-080 — Quarantine Begins With Repeated Failures and Ends With a Trial
+**Context:**  
+The constitution asks for failing extensions to be put in quarantine. A single failure may come from one odd request. An extension that always fails would cost its whole budget each time.
+
+**Decision:**  
+Five failures within a minute begin a quarantine of a minute. Then one invocation is let through. If it succeeds, the extension is in use; if not, the quarantine is twice as long, up to an hour. The rules are a pure function in `domain`; `adapter-sandbox` keeps the state of each extension in memory.
+
+**Rationale:**  
+- A broken extension is invoked at most ten times in an hour, and one that recovers comes back without anyone.  
+- Rejected: for good at the first failure (one visitor could switch an extension off); for good after several (a fault of a moment would need a person).
+
+**Consequences:**  
+- Whether an extension runs depends on the moment, so it is told in the log as an error, and counted.  
+- A new start forgets the quarantine, and tries the extension once anyway.

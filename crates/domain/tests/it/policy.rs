@@ -3,9 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::configuration::InvalidValue;
+use domain::extension::Capability;
 use domain::policy::{
     Action, AdminIdentity, Condition, DEFAULT_ROLES_FILE, Decision, DisplayName, ExtensionId,
-    ExtensionSelector, Grant, IdentityId, IdentityKind, IdentityName, ItemKind, Member,
+    ExtensionSelector, Grant, Grants, IdentityId, IdentityKind, IdentityName, ItemKind, Member,
     POLICY_SCHEMA, PathPattern, PolicySet, Publisher, Question, Reason, Resource, Role, RoleName,
     RuleId, Scope, SignerRule, SigningKey, Status, SystemIdentity,
 };
@@ -1097,5 +1098,75 @@ fn the_policy_fingerprint_tells_publishers_and_their_keys_apart() -> TestResult 
     let all = BTreeSet::from([none, one, other_key, other_name, both]);
     assert_eq!(all.len(), 5);
     assert_eq!(both, of(vec![publisher("acme", &[BO_KEY, ANA_KEY])?])?);
+    Ok(())
+}
+
+/// A set in which `ana` administrates, with `grants`.
+fn with_grants(grants: Vec<Grants>) -> Result<Result<PolicySet, Vec<InvalidValue>>, InvalidValue> {
+    let set = with_publishers(Vec::new())?.map_err(|_| InvalidValue::Empty)?;
+    Ok(set.with_grants(grants))
+}
+
+fn log_for(extension: &str) -> Result<Grants, InvalidValue> {
+    Grants::new(ExtensionId::parse(extension)?, vec![Capability::Log])
+}
+
+#[test]
+fn grants_have_one_or_more_different_capabilities() -> TestResult {
+    let gallery = ExtensionId::parse("acme/gallery")?;
+    let of = |capabilities| Grants::new(gallery.clone(), capabilities);
+    assert_eq!(of(Vec::new()), Err(InvalidValue::TooFew { min: 1 }));
+    assert_eq!(
+        of(vec![Capability::Log, Capability::Log]),
+        Err(InvalidValue::Duplicate)
+    );
+    let grants = of(vec![Capability::Log])?;
+    assert_eq!(grants.extension(), &gallery);
+    assert_eq!(grants.capabilities(), &BTreeSet::from([Capability::Log]));
+    Ok(())
+}
+
+#[test]
+fn a_set_grants_each_extension_its_own() -> TestResult {
+    let (zoo, acme) = (log_for("zoo/map")?, log_for("acme/gallery")?);
+    let set = with_grants(vec![zoo.clone(), acme.clone()])?.map_err(|_| InvalidValue::Empty)?;
+    assert_eq!(set.grants().collect::<Vec<_>>(), [&acme, &zoo]);
+    assert_eq!(
+        set.granted(zoo.extension()),
+        BTreeSet::from([Capability::Log])
+    );
+    // Another one of the same publisher has none.
+    assert_eq!(
+        set.granted(&ExtensionId::parse("zoo/mop")?),
+        BTreeSet::new()
+    );
+    Ok(())
+}
+
+#[test]
+fn grants_for_one_extension_are_in_one_place() -> TestResult {
+    let acme = log_for("acme/gallery")?;
+    let errors = errors_of(with_grants(vec![acme.clone(), acme.clone()])?);
+    let extension = acme.extension().clone();
+    assert_eq!(errors, vec![InvalidValue::DuplicateGrants { extension }]);
+    Ok(())
+}
+
+#[test]
+fn the_policy_fingerprint_tells_grants_apart() -> TestResult {
+    let of = |grants| {
+        with_grants(grants)?
+            .map(|set| set.fingerprint(&[]))
+            .map_err(|_| InvalidValue::Empty)
+    };
+    let before = with_publishers(Vec::new())?
+        .map(|set| set.fingerprint(&[]))
+        .map_err(|_| InvalidValue::Empty)?;
+    let none = of(Vec::new())?;
+    let one = of(vec![log_for("acme/gallery")?])?;
+    let other = of(vec![log_for("acme/map")?])?;
+    let both = of(vec![log_for("acme/map")?, log_for("acme/gallery")?])?;
+    assert_eq!(before, none);
+    assert_eq!(BTreeSet::from([none, one, other, both]).len(), 4);
     Ok(())
 }

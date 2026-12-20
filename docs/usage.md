@@ -18,12 +18,12 @@ the `git` program only for a repository at a local path.
 $ whisper serve
 repository  production  main  d0025bc40615
 integrity   no problems
-extensions  acme/gallery 1.2.0 (plugin)
+extensions  acme/gallery 1.2.0 (plugin) log
 index       reused, 1000 posts, 0 pages
 serving     http://127.0.0.1:8080/  fingerprint sha256:4be1…
 ```
 
-The line `extensions` is there only when the site has any.
+The line `extensions` is there only when the site has any. It names the loaded ones, and what each may use.
 
 ### `whisper serve [--listen ADDRESS] [--environment NAME] [--format human|json]`
 
@@ -35,8 +35,10 @@ in this order, and listens only when all of it has succeeded:
    verified commit.
 2. It checks the repository's integrity.
 3. It checks the configuration and policy of the commit.
-4. It checks every [extension](extensions.md) of the commit completely, its signature too, and loads those
-   that pass. One that is refused is a warning: the site is served without it.
+4. It checks every [extension](extensions.md) of the commit completely, its signature too, loads those
+   that pass and are granted what they require, and tries each once. One that is refused or fails is a warning:
+   the site is served without it. What a loaded extension may use, and where it runs, is in
+   [Extensions](extensions.md#the-sandbox).
 5. It checks the content of the commit, and indexes it, unless the index is already that of the commit.
 
 What to serve and where are settings ([Configuration](configuration.md#local-instance-settings)):
@@ -502,7 +504,18 @@ installed acme/gallery 1.2.0, a plugin by acme, signed by SHA256:OFQ/ueQbrVt02DG
 in        /srv/site/repository/extensions/acme/gallery
 It takes effect once it is committed and a server starts with that commit.
 A signature says who made an extension, not that it is safe.
+capabilities
+  log  required  write lines to the site's log  not granted
+To grant them, add this to policy/grants.toml and commit it:
+  schema = 1
+  kind = "grants"
+
+  [grants."acme/gallery"]
+  capabilities = ["log"]
 ```
+
+The last part is there when the extension requests [capabilities](extensions.md#capabilities). What is not granted does
+not keep it from being installed, and no command grants anything.
 
 Nothing is committed, and nothing is changed when the package is refused. `--replace` puts another version in
 the place of the installed one. When an install is interrupted, the next one first puts back what was there.
@@ -510,16 +523,19 @@ the place of the installed one. When an install is interrupted, the next one fir
 ### `whisper extension validate <FOLDER> [--site REPOSITORY] [--format human|json]`
 
 Checks a package completely and reports every problem. With `--site`, it also checks whether the policy in that
-working copy trusts the key that signed it.
+working copy trusts the key that signed it, and shows what it grants of what the extension requests. Nothing of the
+package is run.
 
 ```text
 $ whisper extension validate gallery
 acme/gallery 1.2.0, a plugin by acme
-requires   host interface ^0.1; this version of WhisperCMS has 0.1.0
+requires   host interface ^0.2; this version of WhisperCMS has 0.2.0
 files      14, 1.3 MB
 signed by  SHA256:OFQ/ueQbrVt02DGMQdRjRubNIMqML7xSQLKEWcTyb24
 package    sha256:7b1912ea579f9ec27edb35d5c1a535076c6384e569778d9f645cacd638c26633
-trust      not checked; name a site with --site
+trust      not checked, like grants; name a site with --site
+capabilities
+  log  required  write lines to the site's log
 ```
 
 ### `whisper extension seal <FOLDER> [--format human|json]`

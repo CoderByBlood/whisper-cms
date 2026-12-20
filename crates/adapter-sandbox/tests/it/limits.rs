@@ -1,0 +1,279 @@
+//! Every limit of an invocation, at it and one beyond
+//! (specs/021-extension-sandbox-host/data-model.md `InvocationLimits`).
+
+use std::sync::{Barrier, mpsc};
+use std::thread;
+use std::time::Duration;
+
+use adapter_sandbox::{PreparedModule, WasmSandbox};
+use application::extensions::{Invocation, Sandbox};
+use domain::extension::{Ending, EntryPoint, InvocationLimits};
+use testkit::attackers::attackers;
+use testkit::conformance::sandbox::{Samples, log_access};
+
+use crate::support::{PATIENT, is_fault, module, run, run_within, texts};
+
+const ENDLESS: &str = "(func $start (loop (br 0)))";
+
+/// Loops, writes, copies, and grows, so that portions end everywhere.
+const BUSY: &str = r#"(memory (export "memory") 1) (data (i32.const 0) "a line for the log")
+    (func $start (local $i i32)
+        (loop $next
+            (drop (call $write (i32.const 1) (i32.const 0) (i32.const 18)))
+            (memory.copy (i32.const 1000) (i32.const 0) (i32.const 30000))
+            (drop (memory.grow (i32.and (local.get $i) (i32.const 1))))
+            (local.set $i (i32.add (local.get $i) (i32.const 1)))
+            (br_if $next (i32.lt_u (local.get $i) (i32.const 60)))))"#;
+
+#[test]
+fn work_at_the_limit_is_done_and_one_unit_less_is_not_enough() {
+    for fields in [
+        BUSY,
+        "(func $start (local i32) (loop (br_if 0 (i32.lt_u (local.tee 0 (i32.add (local.get 0)
+            (i32.const 1))) (i32.const 1000)))))",
+        "(memory (export \"memory\") 1)
+         (func $start (drop (call $write (i32.const 1) (i32.const 0) (i32.const 999))))",
+    ] {
+        let needed = run(fields).work;
+        let with = |work| run_within(InvocationLimits { work, ..PATIENT }, &module(fields));
+        assert!(needed > 100);
+        assert_eq!(with(needed).ending, Ending::Completed);
+        assert_eq!(with(needed).work, needed);
+        assert_eq!(with(needed - 1).ending, Ending::OutOfWork);
+        assert!(with(needed - 1).work < needed);
+    }
+}
+
+#[test]
+fn portions_change_nothing_about_the_work() {
+    for fields in [BUSY, ENDLESS] {
+        let with = |portion| {
+            let limits = InvocationLimits {
+                portion,
+                work: 200_000,
+                ..PATIENT
+            };
+            run_within(limits, &module(fields))
+        };
+        let whole = with(200_000);
+        assert!(whole.work > 60 * 100);
+        for portion in [1, 2, 7, 99, 100, 101, 4_096, 199_999] {
+            assert_eq!(with(portion), whole, "{portion}");
+        }
+    }
+}
+
+#[test]
+fn the_first_call_does_the_same_work_as_later_ones() {
+    let sandbox = WasmSandbox::new(PATIENT);
+    let module = sandbox.prepare(&module(BUSY)).unwrap();
+    let once = || sandbox.run(&module, EntryPoint::Start, &log_access(true));
+    let first = once();
+    assert_eq!([once(), once()], [first.clone(), first]);
+}
+
+#[test]
+fn making_an_instance_is_work_too() {
+    let large = module("(memory (export \"memory\") 200) (func $start)");
+    let needed = run_within(PATIENT, &large).work;
+    let copied = 200 * 65_536 / 32;
+    assert!(needed >= copied, "{needed}");
+    let limits = InvocationLimits {
+        work: needed - 1,
+        ..PATIENT
+    };
+    assert_eq!(run_within(limits, &large).ending, Ending::OutOfWork);
+}
+
+#[test]
+fn an_invocation_ends_when_its_time_is_over() {
+    let limits = InvocationLimits {
+        time: Duration::ZERO,
+        ..PATIENT
+    };
+    let result = run_within(limits, &module(ENDLESS));
+    assert_eq!(result.ending, Ending::OutOfTime);
+    assert!(result.work <= limits.portion);
+    // What needs no second portion is done.
+    let short = run_within(limits, &module("(func $start)"));
+    assert_eq!(short.ending, Ending::Completed);
+}
+
+#[test]
+fn a_memory_has_at_most_its_limit() {
+    let of = |pages: usize| module(&format!("(memory {pages}) (func $start)"));
+    let limits = InvocationLimits {
+        memory: 10 << 16,
+        ..PATIENT
+    };
+    assert_eq!(run_within(limits, &of(10)).ending, Ending::Completed);
+    assert!(is_fault(&run_within(limits, &of(11)).ending, "memory"));
+    let growing = |pages: usize, answer: i32| {
+        module(&format!(
+            "(memory 4) (func $start (if (i32.ne (memory.grow (i32.const {pages}))
+                (i32.const {answer})) (then unreachable)))"
+        ))
+    };
+    assert_eq!(run_within(limits, &growing(6, 4)).ending, Ending::Completed);
+    assert_eq!(
+        run_within(limits, &growing(7, -1)).ending,
+        Ending::Completed
+    );
+}
+
+#[test]
+fn tables_have_at_most_their_limit_together() {
+    let limits = InvocationLimits {
+        table_entries: 100,
+        tables: 2,
+        ..PATIENT
+    };
+    let of = |fields: &str| run_within(limits, &module(&format!("{fields} (func $start)")));
+    let two = of("(table 60 funcref) (table 40 externref)");
+    assert_eq!(two.ending, Ending::Completed);
+    let over = of("(table 60 funcref) (table 41 externref)");
+    assert!(is_fault(&over.ending, "table"), "{:?}", over.ending);
+    let three = of("(table 0 funcref) (table 0 funcref) (table 0 funcref)");
+    assert!(is_fault(&three.ending, "table"), "{:?}", three.ending);
+    // What a table refuses by itself is not taken from the others.
+    let growing = "(table $a 0 1 funcref) (table $b 0 funcref)
+        (func $start
+            (if (i32.ne (table.grow $a (ref.null func) (i32.const 90)) (i32.const -1))
+                (then unreachable))
+            (if (i32.ne (table.grow $b (ref.null func) (i32.const 100)) (i32.const 0))
+                (then unreachable))
+            (if (i32.ne (table.grow $b (ref.null func) (i32.const 1)) (i32.const -1))
+                (then unreachable)))";
+    let result = run_within(limits, &module(growing));
+    assert_eq!(result.ending, Ending::Completed);
+}
+
+#[test]
+fn calls_are_nested_as_deep_as_the_limit() {
+    let deep = |calls: usize| {
+        module(&format!(
+            "(func $start (call $down (i32.const {calls})))
+             (func $down (param i32) (if (local.get 0)
+                (then (call $down (i32.sub (local.get 0) (i32.const 1))))))"
+        ))
+    };
+    let limits = InvocationLimits {
+        depth: 100,
+        ..PATIENT
+    };
+    assert_eq!(run_within(limits, &deep(90)).ending, Ending::Completed);
+    let over = run_within(limits, &deep(100));
+    assert!(is_fault(&over.ending, "stack"), "{:?}", over.ending);
+    // The stack of values has a limit of its own.
+    let limits = InvocationLimits {
+        stack: 4_096,
+        ..PATIENT
+    };
+    assert_eq!(run_within(limits, &deep(10)).ending, Ending::Completed);
+    let over = run_within(limits, &deep(900));
+    assert!(is_fault(&over.ending, "stack"), "{:?}", over.ending);
+}
+
+/// Writes `count` lines of `length` bytes at `address`, and fails if any but those over the limit
+/// is left out.
+fn writing(data: &str, (address, length): (usize, usize), count: usize) -> Invocation {
+    run(&format!(
+        "(memory (export \"memory\") 1) (data (i32.const 0) \"{data}\")
+         (func $start (local $i i32) (loop $next
+            (if (i32.ne (call $write (i32.const 1) (i32.const {address}) (i32.const {length}))
+                    (select (i32.const 2) (i32.const 0) (i32.ge_u (local.get $i) (i32.const 20))))
+                (then unreachable))
+            (local.set $i (i32.add (local.get $i) (i32.const 1)))
+            (br_if $next (i32.lt_u (local.get $i) (i32.const {count})))))"
+    ))
+}
+
+#[test]
+fn twenty_lines_are_kept_and_the_others_counted() {
+    let result = writing("x", (0, 1), 20);
+    assert_eq!((result.lines.len(), result.lines_left_out), (20, 0));
+    let result = writing("x", (0, 1), 23);
+    assert_eq!(result.ending, Ending::Completed);
+    assert_eq!((result.lines.len(), result.lines_left_out), (20, 3));
+}
+
+#[test]
+fn a_long_line_is_cut_at_a_character() {
+    let data = format!("{}€€", "x".repeat(998));
+    let line = |length| {
+        let result = writing(&data, (0, length), 1);
+        assert_eq!(result.ending, Ending::Completed, "{length}");
+        texts(&result)[0].to_owned()
+    };
+    assert_eq!(line(998), "x".repeat(998));
+    assert_eq!(line(1_001), "x".repeat(998), "the limit cuts the character");
+    assert_eq!(line(1_004), "x".repeat(998));
+    assert_eq!(line(0), "");
+    // Cut by the extension itself, it is no text.
+    for length in [999, 1_000] {
+        let result = writing(&data, (0, length), 1);
+        assert!(is_fault(&result.ending, "UTF-8"), "{length}");
+    }
+    // Up to the very end of the memory.
+    let last = writing("", (65_535, 1), 1);
+    assert_eq!(texts(&last), ["\0"]);
+    assert_eq!(writing("", (65_536, 0), 1).ending, Ending::Completed);
+    assert!(is_fault(&writing("", (65_537, 0), 1).ending, "outside"));
+}
+
+#[test]
+fn only_so_many_run_at_once_and_one_more_waits_for_its_time() {
+    let samples = Samples::default();
+    // One portion takes far longer than the time, so that the place is not free within it.
+    let limits = InvocationLimits {
+        at_once: 1,
+        work: 1_000_000_000,
+        portion: 1_000_000_000,
+        time: Duration::from_millis(10),
+        ..PATIENT
+    };
+    let sandbox = WasmSandbox::new(limits);
+    let endless = sandbox.prepare(&samples.endless).unwrap();
+    let silent = sandbox.prepare(&samples.silent).unwrap();
+    let run = |module: &PreparedModule| sandbox.run(module, EntryPoint::Start, &log_access(true));
+    let (sender, results) = mpsc::channel();
+    let begin = Barrier::new(4);
+    thread::scope(|scope| {
+        for _ in 0..4 {
+            let sender = sender.clone();
+            let (run, endless, begin) = (&run, &endless, &begin);
+            scope.spawn(move || {
+                begin.wait();
+                sender.send(run(endless)).unwrap();
+            });
+        }
+    });
+    drop(sender);
+    let endings: Vec<_> = results.iter().map(|result| result.ending).collect();
+    assert!(endings.contains(&Ending::OutOfWork), "{endings:?}");
+    assert!(endings.contains(&Ending::Busy), "{endings:?}");
+    // Afterwards every place is free again.
+    assert_eq!(run(&silent).ending, Ending::Completed);
+}
+
+#[test]
+fn without_a_place_nothing_is_run() {
+    let limits = InvocationLimits {
+        at_once: 0,
+        time: Duration::ZERO,
+        ..PATIENT
+    };
+    let result = run_within(limits, &Samples::default().writing);
+    assert_eq!(result, Invocation::ended(Ending::Busy));
+}
+
+#[test]
+fn a_server_stops_every_attacker_within_its_limits() {
+    let sandbox = WasmSandbox::default();
+    for attacker in attackers() {
+        let module = sandbox.prepare(&attacker.module()).unwrap();
+        let result = sandbox.run(&module, EntryPoint::Start, &log_access(true));
+        assert!(result.work <= InvocationLimits::STANDARD.work);
+        assert!(result.lines.len() <= InvocationLimits::STANDARD.lines);
+    }
+}

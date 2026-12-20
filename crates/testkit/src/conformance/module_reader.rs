@@ -1,20 +1,27 @@
 //! The conformance suite of the `ModuleReader` port.
 
 use application::extensions::{ModuleError, ModuleReader};
+use domain::extension::ModuleShape;
 
 use super::verdict;
 
 /// Modules for [`check`].
 #[derive(Debug)]
 pub struct Samples<'a> {
-    /// A valid module of WebAssembly 2.0.
+    /// A valid module of WebAssembly 2.0 that imports and exports something.
     pub valid: &'a [u8],
+    /// What it imports and exports.
+    pub shape: ModuleShape,
     /// A component.
     pub component: &'a [u8],
     /// Something that is no valid module.
     pub invalid: &'a [u8],
     /// A valid module beyond a limit.
     pub complex: &'a [u8],
+    /// A valid module with a start section.
+    pub starting: &'a [u8],
+    /// A valid module whose memory is too large at the beginning.
+    pub large: &'a [u8],
 }
 
 /// Checks through the port only that each of `samples` gives its own result, alone and with the
@@ -26,7 +33,9 @@ pub struct Samples<'a> {
 pub fn check(reader: &impl ModuleReader, samples: &Samples<'_>) -> Result<(), String> {
     let one = |module| reader.check(&[module]);
     let all = [
+        samples.starting,
         samples.complex,
+        samples.large,
         samples.valid,
         samples.component,
         samples.invalid,
@@ -37,7 +46,10 @@ pub fn check(reader: &impl ModuleReader, samples: &Samples<'_>) -> Result<(), St
     verdict(
         "ModuleReader",
         [
-            (one(samples.valid) == [Ok(())], "a valid module must pass"),
+            (
+                one(samples.valid) == [Ok(samples.shape.clone())],
+                "a valid module must pass, with what it imports and exports",
+            ),
             (
                 one(samples.component) == [Err(ModuleError::Component)],
                 "a component must be refused as one",
@@ -55,6 +67,17 @@ pub fn check(reader: &impl ModuleReader, samples: &Samples<'_>) -> Result<(), St
                     [Err(ModuleError::TooComplex { .. })]
                 ),
                 "a module beyond a limit must be refused as too complex",
+            ),
+            (
+                one(samples.starting) == [Err(ModuleError::StartSection)],
+                "a module with a start section must be refused for that",
+            ),
+            (
+                matches!(
+                    one(samples.large).as_slice(),
+                    [Err(ModuleError::MemoryTooLarge { .. })]
+                ),
+                "a module with too much memory must be refused for that",
             ),
             (
                 together == alone,

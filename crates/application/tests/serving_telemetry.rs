@@ -16,7 +16,7 @@ use signed::{Site, clone_path, source};
 use support::{abs, entry, replace, site_entries, table, text};
 use testkit::fakes::{
     FakeCredentials, FakeFrontMatter, FakeIndexStore, FakeMarkup, FakeModuleReader,
-    FakePolicyEngine, FakeSignatures,
+    FakePolicyEngine, FakeSandbox, FakeSignatures,
 };
 
 #[test]
@@ -58,6 +58,7 @@ fn a_start_records_its_outcome_and_a_span_for_each_step() {
                         markup: &FakeMarkup,
                     },
                     modules: &FakeModuleReader::default(),
+                    sandbox: &FakeSandbox::default(),
                     store: &FakeIndexStore::default(),
                     metrics,
                 },

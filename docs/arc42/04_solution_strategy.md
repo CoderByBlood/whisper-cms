@@ -6,7 +6,7 @@ WhisperCMS is architected as a **content engine**, not a framework.
 Its workspace is layered as concentric circles, each a crate or group of crates, with source-code dependencies pointing inward only:
 - **`domain`** — entities, value objects, and domain rules; pure, with no I/O, async runtime, framework, or storage-engine crates.
 - **`application`** — use cases, plus the ports (traits) they need from the outside world, such as `ContentRepository`, `IndexStore`, `ProposalQueue`, and `Clock`.
-- **Adapters** — one crate per external concern (for example `adapter-git`, `adapter-index`, `adapter-signing`, `adapter-wasm`, `adapter-ops`, `adapter-http`, `adapter-models`), each implementing ports from `application`. Adapters never depend on each other. Stateful runtime services — the extension host, the template engine, and the agent runtime — are **runtime adapters** implementing application ports; the model gateway (`adapter-models`) and the policy engine are outbound adapters. The event bus stays in the core only as pure logic: typed events, phase rules, and dispatch order.
+- **Adapters** — one crate per external concern (for example `adapter-git`, `adapter-index`, `adapter-signing`, `adapter-wasm`, `adapter-sandbox`, `adapter-ops`, `adapter-http`, `adapter-models`), each implementing ports from `application`. Adapters never depend on each other. Stateful runtime services — the extension host, the template engine, and the agent runtime — are **runtime adapters** implementing application ports; the model gateway (`adapter-models`) and the policy engine are outbound adapters. The event bus stays in the core only as pure logic: typed events, phase rules, and dispatch order.
 - **Binaries** — composition roots, the only place where concrete adapters are chosen and wired together (server, admin clients, CLI).
 - **`testkit`** — in-memory fakes of the ports and their conformance suites, used by other crates only as a dev-dependency (AD-035).
 
@@ -73,7 +73,7 @@ Each store is owned by one adapter crate and reached only through ports, so the 
 - **Server (the live CMS):** macOS, Windows, and Linux.
 - **Administration and authoring:** macOS, Windows, Linux, Android, iOS, and iPadOS, all with the same local-first workflow.
 
-`domain` and `application` are platform-independent and compile for every target; platform-specific code lives only in adapters and binaries. Each component respects the execution rules of its platform — on iOS and iPadOS, which prohibit JIT compilation, the extension sandbox in the admin client runs without a JIT.
+`domain` and `application` are platform-independent and compile for every target; platform-specific code lives only in adapters and binaries. Each component respects the execution rules of its platform — on iOS and iPadOS, which prohibit JIT compilation, the extension sandbox in the admin client runs without a JIT. The server uses the same interpreter, so an extension behaves alike everywhere, and no platform needs code that is made while it runs (AD-077).
 
 ## 4.4 Runtime Architecture and Interaction Strategy
 **Summary:** Both server and admin client runtimes follow deterministic startup flows and strictly mediated communication paths.
@@ -81,7 +81,7 @@ Each store is owned by one adapter crate and reached only through ports, so the 
 ### **Server Runtime**
 1. Read local instance settings, then open or clone the Git repository, verify its integrity, and verify that every commit after the instance's trusted commit is validly signed by a signer its parent's policy authorizes for the paths it changes (AD-049).
 2. Load and validate the site configuration (once; a running instance never changes its configuration).
-3. Check every extension package, its publisher's signature first of all (AD-073); one that is refused is left out.
+3. Check every extension package, its publisher's signature first of all (AD-073), compare what it requests with what the policy grants, and try it once in the sandbox; one that fails is left out.
 4. Ingest content into the content index, then register the plugins and themes that passed.
 5. Mount theme page routes and plugin endpoint routes.
 6. Start ingress controller and web server.

@@ -13,6 +13,7 @@ use std::net::TcpListener;
 use adapter_git::GixRepositories;
 use application::extensions::PackagePlace;
 use application::repository::SiteRepositories;
+use domain::extension::{Capability, Need};
 use domain::repository::RepositoryPath;
 use serde_json::{Value, json};
 use testkit::git::Signer;
@@ -25,7 +26,7 @@ use crate::serving::{Serving, whisper};
 use crate::site_repository::{ONE, Site, assert_status, short};
 
 /// A site that trusts `acme`, with `packages` committed, each at the place of an extension's name.
-fn site(packages: &[(&str, &Package)]) -> Site {
+pub fn site(packages: &[(&str, &Package)]) -> Site {
     let site = Site::new(ONE);
     let trusted = publishers(&[("acme", &acme())]);
     site.commit("main", &[("policy/publishers.toml", trusted.as_bytes())]);
@@ -36,7 +37,7 @@ fn site(packages: &[(&str, &Package)]) -> Site {
 }
 
 /// Commits `package` as the extension `id`.
-fn commit(site: &Site, id: &str, package: &Package) {
+pub fn commit(site: &Site, id: &str, package: &Package) {
     let files: Vec<(String, &[u8])> = package
         .files()
         .iter()
@@ -57,7 +58,7 @@ fn plain() -> Package {
 }
 
 /// What `whisper serve` reports of the extensions, and its fingerprint.
-fn served(site: &Site) -> (Value, Value) {
+pub fn served(site: &Site) -> (Value, Value) {
     let serving = Serving::start(site, &[]);
     follows_the_schema(&serving.report);
     let report = serving.report.clone();
@@ -66,10 +67,15 @@ fn served(site: &Site) -> (Value, Value) {
 }
 
 /// The output for people of a `whisper serve` that ends as its address is taken, and its warnings.
-fn told(site: &Site) -> (String, String) {
+pub fn told(site: &Site) -> (String, String) {
+    told_with(site, &[])
+}
+
+/// The same, with the variables `env`.
+pub fn told_with(site: &Site, env: &[(&str, &str)]) -> (String, String) {
     let taken = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = taken.local_addr().unwrap().to_string();
-    let output = whisper(site, &["serve", "--listen", &address], &[])
+    let output = whisper(site, &["serve", "--listen", &address], env)
         .output()
         .unwrap();
     assert_status(&output, 69);
@@ -168,11 +174,11 @@ fn without_the_publishers_key_none_is_loaded() {
 fn what_git_left_out_what_is_for_another_version_and_strangers_are_refused() {
     let left_out = gallery("1.2.0").without("assets/css/site.css");
     let later = Package::plugin("acme/later", "1.0.0")
-        .manifest_with("^0.1", "^0.2")
+        .manifest_with("^0.2", "^0.3")
         .signed(&acme())
         .unwrap();
     let earlier = Package::plugin("acme/earlier", "1.0.0")
-        .manifest_with("^0.1", "^0.0.9")
+        .manifest_with("^0.2", "^0.0.9")
         .signed(&acme())
         .unwrap();
     let site = site(&[
@@ -207,8 +213,8 @@ fn what_git_left_out_what_is_for_another_version_and_strangers_are_refused() {
     let (_, errors) = told(&site);
     let strangers = "warning: something in the folder extensions is not loaded: ";
     assert!(errors.starts_with(strangers), "{errors}");
-    assert!(errors.contains("host interface ^0.2"), "{errors}");
-    assert!(errors.contains("has 0.1.0"), "{errors}");
+    assert!(errors.contains("host interface ^0.3"), "{errors}");
+    assert!(errors.contains("has 0.2.0"), "{errors}");
 }
 
 #[test]
@@ -260,6 +266,63 @@ fn validate_reports_every_problem_of_every_installed_extension() {
     let (_, errors) = validate();
     let last = "error: policy, content, and extensions are invalid (8 problems in 4 files)\n";
     assert!(errors.ends_with(last), "{errors}");
+}
+
+/// specs/021-extension-sandbox-host FR-025.
+#[test]
+fn validate_compares_the_grants_with_what_is_installed() {
+    let shop = Shop::new();
+    let install = |need| {
+        let package = Package::plugin("acme/plain", "1.0.0").requesting(Capability::Log, need);
+        let folder = shop.site().join("extensions/acme/plain");
+        package.signed(&acme()).unwrap().write(&folder).unwrap();
+    };
+    let grant = |id: &str| {
+        let text = format!(
+            "schema = 1\nkind = \"grants\"\n\n[grants.\"{id}\"]\ncapabilities = [\"log\"]\n"
+        );
+        fs::write(shop.site().join("policy/grants.toml"), text).unwrap();
+    };
+    let args = ["validate", "--site", "site/repository"];
+    let notices = || {
+        let output = shop.whisper(&[&args[..], &["--format", "json"]].concat(), &[]);
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let notices = report["notices"].as_array().unwrap().iter();
+        let notices: Vec<_> = notices
+            .map(|notice| notice["code"].as_str().unwrap().to_owned())
+            .collect();
+        notices
+    };
+    install(Need::Required);
+    assert_eq!(codes(&shop), ["capability-not-granted"]);
+    assert_eq!(notices(), [] as [&str; 0]);
+    grant("acme/plain");
+    assert_eq!(codes(&shop), [] as [&str; 0]);
+    let output = shop.whisper(&args, &[]);
+    assert_eq!(text(&output.stderr), "");
+
+    install(Need::Optional);
+    grant("acme/gone");
+    assert_eq!(codes(&shop), [] as [&str; 0]);
+    assert_eq!(
+        notices(),
+        ["optional-not-granted", "grant-without-extension"]
+    );
+    let output = shop.whisper(&args, &[]);
+    assert_status(&output, 0);
+    let errors = text(&output.stderr);
+    assert!(
+        errors.starts_with("notice[optional-not-granted]: "),
+        "{errors}"
+    );
+    assert!(
+        errors.contains("\nnotice[grant-without-extension]: "),
+        "{errors}"
+    );
+    assert!(
+        errors.contains("\n    [grants.\"acme/plain\"]\n"),
+        "{errors}"
+    );
 }
 
 #[test]

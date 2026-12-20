@@ -222,7 +222,7 @@ fn taxonomy_slug(leaf: &Leaf<'_>, key: &Key, setting: &str) -> Result<TaxonomySl
 }
 
 /// The problem with a declaration at `setting` that is not a table, which needs `needs`.
-pub(super) fn not_a_table(leaf: &Leaf<'_>, node: &Node, setting: &str, needs: &str) -> Problem {
+pub(crate) fn not_a_table(leaf: &Leaf<'_>, node: &Node, setting: &str, needs: &str) -> Problem {
     Problem::new(
         ProblemCode::WrongType,
         leaf.file,
@@ -398,7 +398,7 @@ const TAXONOMY_HELP: &str =
 /// `problem`, found walking a table on its own, as a problem of `setting`'s table, whose key is
 /// at `position`: its setting and message name the whole setting, it is put at the key when it
 /// has no place of its own, and it has `help` when it has none of its own.
-pub(super) fn nested(problem: &Problem, setting: &str, position: Position, help: &str) -> Problem {
+pub(crate) fn nested(problem: &Problem, setting: &str, position: Position, help: &str) -> Problem {
     let inner = problem.setting.clone().unwrap_or_default();
     let whole = format!("{setting}.{inner}");
     let mut renamed = problem.clone();

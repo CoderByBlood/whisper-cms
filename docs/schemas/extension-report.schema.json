@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "whisper extension validate, seal, and install --format json",
-  "description": "What the `whisper extension` commands report with `--format json` (specs/020-extension-packages contracts/whisper-cli.md). `outcome` says which of the reports it is.",
+  "description": "What the `whisper extension` commands report with `--format json` (specs/020-extension-packages contracts/whisper-cli.md, specs/021-extension-sandbox-host contracts/whisper-cli.md). `outcome` says which of the reports it is.",
   "oneOf": [
     {
       "$ref": "#/$defs/valid"
@@ -262,7 +262,9 @@
         "size",
         "signer",
         "package",
-        "trusted"
+        "trusted",
+        "capabilities",
+        "grant"
       ],
       "additionalProperties": false,
       "properties": {
@@ -341,6 +343,54 @@
         },
         "trusted": {
           "description": "`true` when the policy of the site gives the key to the publisher; `null` when no site was named.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "capabilities": {
+          "description": "What it requests, in the order of the names.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/capability"
+          }
+        },
+        "grant": {
+          "description": "The lines that grant it everything it requests, for a file of the policy with `kind = \"grants\"`: its whole entry. `null` when nothing is missing or no site was named.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "capability": {
+      "type": "object",
+      "required": [
+        "name",
+        "need",
+        "allows",
+        "granted"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Its name, such as `log` (docs/extensions.md lists them).",
+          "type": "string"
+        },
+        "need": {
+          "description": "Whether the extension can do without it.",
+          "enum": [
+            "required",
+            "optional"
+          ]
+        },
+        "allows": {
+          "description": "What it allows, for people.",
+          "type": "string"
+        },
+        "granted": {
+          "description": "Whether the policy of the site grants it; `null` when no site was named.",
           "type": [
             "boolean",
             "null"

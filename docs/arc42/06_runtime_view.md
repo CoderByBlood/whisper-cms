@@ -49,7 +49,9 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 
 4. **Extension Check**
    - Check every package in `extensions/<publisher>/<name>/` of the commit completely, as an install does: the digest of every file, the publisher's signature, the trust that the commit's policy gives the key, the manifest, the host interface, and the module (AD-073). Modules are checked four at a time, and only as many are held in memory as have 4 MiB together.
-   - A package that is refused is left out and reported as a warning with its reason; the site is served without it. Nothing of a package is run.
+   - Decide what each may use: what its manifest requests and the policy grants (AD-079). Without something that it requires, it is refused.
+   - Prepare its module, and call its entry point `whispercms_start` once, if it has one, in the sandbox and under the ordinary limits. If that fails, it is refused.
+   - A package that is refused is left out and reported as a warning with its reason; the site is served without it.
 
 5. **Content Ingestion**
    - Scan content directories: `content/posts/`, `content/pages/`, the folder of each content type `site.toml` declares, and the term files in `content/taxonomies/`, never following links and ignoring names that start with `.`; a folder of an undeclared type is refused.
@@ -65,9 +67,7 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
    - Every body is inspected at the check and the rebuild through the `ContentMarkup` port: HTML the site does not permit, a body over a limit, and a link to a content file that does not exist are content problems, with their line and column (AD-060, AD-061).
 
 6. **Extension Registration**
-   - Take the Plugins and Themes that passed the check, and no others.
-   - Validate each WebAssembly module against the capabilities granted to it.
-   - Prepare modules for execution so that per-request work is limited to running handlers.
+   - Take the Plugins and Themes that were loaded in step 4, and no others.
    - Register Plugin event subscriptions and endpoint routes, Theme page routes, and declared agents.
 
 7. **Web Server Bootstrapping**
@@ -75,16 +75,16 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
    - Start the event bus and tracing layers.
    - Bind network ports and start the ingress controller. This comes last: until then nothing listens, so a server that cannot start never answers.
 
-`whisper serve` runs this sequence today, but for running extensions (step 6 and the routes of 7): it gets the repository, cloned or pulled; verifies every environment's commits; checks integrity; loads the configuration and the policy of the served commit; checks the extensions; opens the index, or rebuilds it when it is not of that commit; empties the folder media are delivered from; and listens (AD-064). Each step runs in a span and is reported, and the first that fails ends the start with the exit status of the command that checks the same thing. A remote that cannot be used is a warning when the repository is there: the site is served as it was last pulled. The report ends with the *state fingerprint*, over the environment, the commit, the configuration, the policy, the loaded extensions, and the content of the index, so two servers can show that they give the same answers.
+`whisper serve` runs this sequence today, but for registering extensions (step 6 and the routes of 7): it gets the repository, cloned or pulled; verifies every environment's commits; checks integrity; loads the configuration and the policy of the served commit; checks, prepares, and tries the extensions; opens the index, or rebuilds it when it is not of that commit; empties the folder media are delivered from; and listens (AD-064). Each step runs in a span and is reported, and the first that fails ends the start with the exit status of the command that checks the same thing. A remote that cannot be used is a warning when the repository is there: the site is served as it was last pulled. The report ends with the *state fingerprint*, over the environment, the commit, the configuration, the policy, the loaded extensions with what they are granted, and the content of the index, so two servers can show that they give the same answers.
 
 8. **Ready State**
    - WhisperCMS listens for incoming requests.
-   - System guarantees that no extension executes before the server is fully initialized.
+   - System guarantees that no extension is called for a visitor before the server is fully initialized.
    - The agent runtime accepts agent tasks only from this point on.
 
 **Key Properties:**
 - Deterministic startup order.
-- No untrusted code execution during initialization.
+- The only untrusted code that runs during initialization is an extension's `whispercms_start`, in the sandbox, within its limits, and after its signature and its capabilities were checked.
 - An extension whose signature, manifest, or module fails validation is not registered.
 - Git provides a verifiable system baseline at runtime start: only signer-verified commits are served.
 - The secrets store is not opened during startup. It is opened when a trusted component first needs a secret, such as the Git remote's token, so an instance with no secrets needs no protection key. The commands that manage secrets are described in 6.8.
@@ -255,6 +255,7 @@ Until themes (feature 25), step 2 ends the flow: `whisper serve` answers the hea
 - Supports local reasoning and verifiable event flow.
 - Phase rules prevent re-entrant dispatch and feedback loops.
 - A handler that exceeds its budget is terminated and its response proposals are discarded.
+- How one invocation runs, today for the entry point `whispercms_start` only, is this: ask whether the extension is in quarantine; wait for one of 16 places, within its time; make a new instance with only the functions of the host interface; run it in portions, looking at the clock between them; drop the instance; and then write its lines, count, and note the failure or success for the quarantine (AD-078, AD-080).
 - Handlers in this flow cannot reach the model gateway.
 
 ## 6.6 Agent Task Flow

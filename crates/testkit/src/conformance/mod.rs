@@ -9,6 +9,7 @@ pub mod certificate_files;
 pub mod certificate_use;
 pub mod configuration_files;
 pub mod content_files;
+pub mod extension_states;
 pub mod front_matter;
 pub mod index_store;
 pub mod key_source;
@@ -23,6 +24,7 @@ pub mod policy_engine;
 pub mod rendered_items;
 pub mod repository;
 pub mod repository_initializer;
+pub mod sandbox;
 pub mod secrets_store;
 pub mod signature_verifier;
 

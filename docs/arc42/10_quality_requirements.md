@@ -79,7 +79,7 @@ Quality
 ### 10.4.1 Safety Scenarios
 | ID | Scenario | Response / Mechanism |
 | --- | -------- | -------------------- |
-| **S-01** | Malicious plugin attempts filesystem access outside its sandbox. | Sandbox denies call; error logged; site continues serving requests. |
+| **S-01** | Malicious plugin attempts to leave its sandbox. | No module has a way to files, the network, or other memory; a use of a capability that is not granted is denied and logged; the site continues serving requests (AD-077, AD-079). Tests with modules made to break out on every platform, and a million random ones in the timing test. |
 | **S-02** | Admin modifies core settings incorrectly. | Validation fails; transaction rolled back; invalid commit rejected by Git hook. |
 | **S-03** | A request with a missing, repeated, or malformed header, a method that is not offered, or too large an address, head, or body reaches the server. | The ingress controller refuses it with its own status before anything is looked up for it: the contract tests' fake site is asked for nothing (AD-068). |
 | **S-04** | Unauthorized theme attempts privileged API. | Policy check denies action; incident recorded. |
@@ -99,8 +99,8 @@ Quality
 | ID | Scenario | Response / Mechanism |
 | --- | -------- | -------------------- |
 | **P-01** | Site receives 100 concurrent visitors. | Async non-blocking handlers maintain < 50 ms p95 latency. |
-| **P-02** | Plugin emits heavy computation. | Event bus isolates plugin; execution time capped; response streamed concurrently. |
-| **P-03** | Idle instance with no traffic. | Memory footprint < 50 MB; CPU near 0 %. |
+| **P-02** | Plugin emits heavy computation. | It is stopped after 20 million units of work or 100 ms (AD-078); while extensions attack, 95 % of requests are answered in under 50 ms (timing test). |
+| **P-03** | Idle instance with no traffic. | Memory footprint < 50 MB without extensions, and at most 1.5 times its module and 100 KB more for each loaded one of ordinary code; CPU near 0 %. |
 | **P-04** | Large content rebuild (10 000 pages). | Batched content-index updates + incremental Git commits complete within 60 s. |
 | **P-05** | Agent task is slow, or the model endpoint is unavailable, while the site serves traffic. | No request waits on the task; p95 latency stays < 50 ms; task ends within its budget and the failure is logged. |
 | **P-06** | No agentic extension is installed. | Agent runtime and model gateway stay idle; overhead stays within the target for zero-cost optional features. |

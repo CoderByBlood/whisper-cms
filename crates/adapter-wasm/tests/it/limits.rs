@@ -5,15 +5,13 @@ use adapter_wasm::WasmModules;
 use application::extensions::{ModuleError, ModuleReader};
 use domain::extension::ModuleLimits;
 use testkit::packages::modules::{
-    branch_tables, exports, function_type, functions, module, number, ordinary, section, types,
+    branch_tables, exports, function_type, functions, greedy, module, number, ordinary, section,
+    types,
 };
 
 /// The verdict on `module`.
 fn verdict(module: &[u8]) -> Result<(), ModuleError> {
-    WasmModules::default()
-        .check(&[module])
-        .into_iter()
-        .collect()
+    WasmModules::default().check(&[module]).remove(0).map(drop)
 }
 
 /// Whether `module` is refused as too complex, for a reason that mentions `what`.
@@ -25,6 +23,7 @@ fn too_complex(module: &[u8], what: &str) -> bool {
 fn as_many_entries_as_allowed_are_accepted() {
     assert_eq!(verdict(&types(10_000)), Ok(()));
     assert_eq!(verdict(&exports(50_000)), Ok(()));
+    assert_eq!(verdict(&greedy(0, 1, 1_000)), Ok(()));
 }
 
 #[test]
@@ -34,8 +33,12 @@ fn one_entry_more_is_refused_before_any_is_read() {
         &module(&[section(1, &number(10_001))]),
         &format!("it has {most} types, and at most 10000 are allowed")
     ));
+    let imports = module(&[section(2, &number(1_001))]);
+    assert!(too_complex(
+        &imports,
+        "it has 1001 imports, and at most 1000 are allowed"
+    ));
     for (id, what) in [
-        (2, "imports"),
         (3, "functions"),
         (4, "tables"),
         (5, "memories"),
@@ -50,13 +53,12 @@ fn one_entry_more_is_refused_before_any_is_read() {
 }
 
 /// A module of one function with a thousand results, whose checking takes 250 million units of work
-/// less 1,000, and `more`: a branch table of 249,999 targets, the instruction before, and the end.
+/// less 1,000, and `more`: branch tables of 249,999 targets together, the instruction before, and the
+/// end. One table may have at most 131,072 targets.
 fn work(more: &[u8]) -> Vec<u8> {
-    let table = [vec![0, 0x0e], number(249_998), vec![0; 249_999]].concat();
-    functions(
-        &[function_type(0, 1_000)],
-        &[[table, more.to_vec()].concat()],
-    )
+    let table = |targets| [vec![0x0e], number(targets - 1), vec![0; targets]].concat();
+    let code = [vec![0], table(124_999), table(125_000), more.to_vec()].concat();
+    functions(&[function_type(0, 1_000)], &[code])
 }
 
 #[test]

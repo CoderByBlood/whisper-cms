@@ -3,6 +3,7 @@
 
 mod acme;
 mod answers;
+mod attackers;
 mod certificates_conformance;
 mod collector;
 mod configuration_conformance;
@@ -21,5 +22,6 @@ mod rendered_conformance;
 mod repository_conformance;
 mod repository_line;
 mod resolution;
+mod sandbox_conformance;
 mod secrets_conformance;
 mod signatures_conformance;

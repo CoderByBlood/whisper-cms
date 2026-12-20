@@ -185,7 +185,7 @@ accepts the result, and a site that trusts the key installs it.
 - **FR-001**: A package MUST be a folder that contains a manifest, one WebAssembly module, a list of its files with the digest
   of each, and the publisher's signature over that list. A theme's MAY contain templates and assets, each in a folder of their
   own. Anything else MUST be refused. The module MUST be a core module of WebAssembly 2.0; components and later proposals are
-  refused for now.
+  refused for now. (Feature 21 also refuses vector instructions and modules that run code by being loaded.)
 - **FR-002**: Every file except the list and the signature MUST be in the list, and every file in the list MUST exist with that
   digest. So the signature covers the whole package, and each refusal can name the file.
 - **FR-003**: Packages MUST contain only regular files with names that every supported platform can hold, no two of which
@@ -289,7 +289,7 @@ accepts the result, and a site that trusts the key installs it.
 - **SC-007**: A package made and signed on one supported platform is valid, and has the same fingerprint, on every other.
 - **SC-008**: Validating a million damaged or random packages never ends the program, hangs it, or takes more than 128 MB of
   memory. Checking all extensions at a start adds at most 128 MB too, however many there are, and an idle server with 20
-  extensions stays under 50 MB.
+  extensions stays under 50 MB. (The last is replaced by SC-005 of feature 21, where modules stay loaded.)
 
 ## Constitution Alignment *(mandatory)*
 

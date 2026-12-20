@@ -259,26 +259,4 @@ fn the_result_is_the_same_from_a_commit() {
     let folder = check(&shop, Some(&acme()));
     assert_eq!(committed.loaded, folder.loaded);
     assert_eq!(refused(&committed), refused(&folder));
-    assert_eq!(committed.fingerprint(), folder.fingerprint());
-}
-
-#[test]
-fn the_fingerprint_says_which_packages_are_loaded_and_why_others_are_not() {
-    let newer = signed(Package::plugin("acme/a", "1.0.1"));
-    let one = [("acme/a", plugin("acme/a"))];
-    let found = [
-        check(&Shop::new(installed(&[])), Some(&acme())),
-        check(&Shop::new(installed(&one)), Some(&acme())),
-        check(&Shop::new(installed(&one)), Some(&policy(&[]))),
-        check(
-            &Shop::new(installed(&one)),
-            Some(&policy(&[("acme", &[2])])),
-        ),
-        check(&Shop::new(installed(&[("acme/a", newer)])), Some(&acme())),
-    ];
-    let different: std::collections::HashSet<_> = found
-        .iter()
-        .map(|found| found.fingerprint().to_string())
-        .collect();
-    assert_eq!(different.len(), found.len());
 }

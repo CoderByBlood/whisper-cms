@@ -184,12 +184,19 @@
 - Extension packages: a plugin or a theme is a folder with a manifest, `extension.toml`, a WebAssembly module, and, for
   a theme, templates and assets, signed by its publisher with an SSH key. `whisper extension validate` checks one,
   `whisper extension seal` prepares one for its publisher to sign, and `whisper extension install` puts one in the
-  working copy of a site. Extensions do not run yet. `docs/extensions.md` describes them.
+  working copy of a site. `docs/extensions.md` describes them.
 - A site accepts only extensions of publishers whose keys its policy has, in the new kind of policy file `publishers`.
   Earlier builds refuse a policy with such a file.
 - `whisper serve` checks every extension of the commit at each start, and serves the site without those that are
   refused. `whisper validate` checks them too. The fingerprint of `whisper serve` covers the extensions, so it differs
   from that of earlier builds for the same commit.
+- Extensions run in a sandbox, today once when a server starts: each call in a memory of its own, with limits on work, time,
+  and memory, and without any way to files, the network, or other extensions. One that keeps failing is left alone
+  for a while. The host interface is 0.2.0 and lets extensions write to the site's log.
+- An extension requests what it uses in its manifest, as required or optional, and a site grants it by name in the new kind
+  of policy file `grants`. `whisper extension install` and `validate` show the lines to add, and `whisper validate`
+  tells where requests and grants differ. Earlier builds refuse a policy with such a file.
+- Modules with vector instructions or a start section are refused.
 
 ## v0.0.1
 

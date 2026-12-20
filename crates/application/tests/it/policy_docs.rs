@@ -3,7 +3,8 @@
 
 use application::configuration::Field;
 use application::policy::{
-    COMMON_SCHEMA, IDENTITIES_SCHEMA, PUBLISHERS_SCHEMA, ROLES_SCHEMA, SIGNERS_SCHEMA,
+    COMMON_SCHEMA, GRANTS_SCHEMA, IDENTITIES_SCHEMA, PUBLISHERS_SCHEMA, ROLES_SCHEMA,
+    SIGNERS_SCHEMA,
 };
 use domain::policy::{Action, Scope};
 
@@ -70,6 +71,11 @@ fn the_publishers_table_matches_the_schema() {
         "\n## Publishers file\n",
         &[COMMON_SCHEMA, PUBLISHERS_SCHEMA],
     );
+}
+
+#[test]
+fn the_grants_table_matches_the_schema() {
+    check("\n## Grants file\n", &[COMMON_SCHEMA, GRANTS_SCHEMA]);
 }
 
 #[test]

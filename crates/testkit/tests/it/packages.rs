@@ -65,7 +65,7 @@ fn find<'n>(node: &'n Node, keys: &[&str]) -> Option<&'n Node> {
 #[test]
 fn a_document_has_the_values_at_their_places() {
     let text = format!(
-        "{}# a comment\n[agents]\nscopes = true\n[events]\n",
+        "{}# a comment\n[agents]\nscopes = true\n[events]\n[a.b]\nx = 1\n[a.c]\ny = \"z\"\n",
         manifest("a/b", "1.0.0", "plugin")
     );
     let root = document(&text);
@@ -82,6 +82,11 @@ fn a_document_has_the_values_at_their_places() {
         Some((Value::Boolean(true), 8, 10))
     );
     assert_eq!(found(&["events"]), Some((Value::Table(Vec::new()), 9, 1)));
+    assert_eq!(found(&["a", "b", "x"]), Some((Value::Integer(1), 11, 5)));
+    assert_eq!(
+        found(&["a", "c", "y"]),
+        Some((Value::String("z".to_owned()), 13, 5))
+    );
     assert_eq!(found(&["id", "x"]), None);
 }
 
@@ -96,4 +101,10 @@ fn modules_have_the_size_and_shape_asked_for() {
     assert!(modules::component() != modules::module(&[]));
     assert!(modules::types(300) != modules::exports(300));
     assert!(modules::branch_tables(2, 3, 4).len() < 100);
+}
+
+/// As a manifest with a mistake may have it.
+#[test]
+fn what_is_below_a_value_is_left_out_of_a_document() {
+    assert_eq!(document("a = 1\n[a]\nb = 2"), document("a = 1"));
 }

@@ -6,8 +6,9 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use application::configuration::Invalid;
-use application::extensions::{CheckError, CheckedPackage, PlaceError, Trust};
+use application::extensions::{CheckError, CheckedPackage, PlaceError, Trust, grant_advice};
 use domain::extension::{HomePage, HostInterface, ShownText};
+use domain::policy::PolicySet;
 use serde_json::{Value, json};
 
 use crate::cli::ReportFormat;
@@ -154,8 +155,8 @@ pub fn origin(package: &CheckedPackage) -> String {
     format!("a {} by {}", manifest.kind, manifest.id().publisher())
 }
 
-/// Everything there is to say of `package`.
-pub fn description(package: &CheckedPackage) -> String {
+/// Everything there is to say of `package`, by `policy` if a site was named.
+pub fn description(package: &CheckedPackage, policy: Option<&PolicySet>) -> String {
     let manifest = package.manifest();
     let mut text = format!("{}\n", title(package));
     let trust = match package.trust() {
@@ -163,7 +164,7 @@ pub fn description(package: &CheckedPackage) -> String {
             "{} is a trusted publisher of this site",
             manifest.id().publisher()
         ),
-        Trust::NotChecked => "not checked; name a site with --site".to_owned(),
+        Trust::NotChecked => "not checked, like grants; name a site with --site".to_owned(),
     };
     for (label, value) in [
         (
@@ -184,6 +185,41 @@ pub fn description(package: &CheckedPackage) -> String {
     ] {
         let _ = writeln!(text, "{label:<11}{value}");
     }
+    text.push_str("capabilities\n");
+    if manifest.capabilities.is_empty() {
+        text.push_str("  none\n");
+    }
+    text.push_str(&capabilities(package, policy));
+    text
+}
+
+/// What `package` requests, whether the site grants it by `policy`, and what would grant the rest.
+/// Nothing for a package that requests nothing.
+pub fn capabilities(package: &CheckedPackage, policy: Option<&PolicySet>) -> String {
+    let manifest = package.manifest();
+    let granted = policy.map(|policy| policy.granted(manifest.id()));
+    let mut text = String::new();
+    for (capability, need) in &manifest.capabilities {
+        let state = granted.as_ref().map_or("", |granted| {
+            if granted.contains(capability) {
+                "  granted"
+            } else {
+                "  not granted"
+            }
+        });
+        let (need, allows) = (need.as_str(), capability.allows());
+        let _ = writeln!(text, "  {capability}  {need}  {allows}{state}");
+    }
+    let advice = policy
+        .and_then(|policy| grant_advice(policy, manifest.id(), &manifest.capabilities))
+        .map(|advice| {
+            let lines = advice.lines.lines();
+            let lines: Vec<_> = lines
+                .map(|line| format!("{}\n", format!("  {line}").trim_end()))
+                .collect();
+            format!("To grant them, {}:\n{}", advice.action, lines.concat())
+        });
+    text.push_str(&advice.unwrap_or_default());
     text
 }
 
@@ -199,9 +235,25 @@ fn size(bytes: u64) -> String {
     format!("{}.{} {name}", tenths / 10, tenths % 10)
 }
 
-/// The fields of a report that describe `package`.
-pub fn extension_json(package: &CheckedPackage) -> Value {
+/// The fields of a report that describe `package`, by `policy` if a site was named.
+pub fn extension_json(package: &CheckedPackage, policy: Option<&PolicySet>) -> Value {
     let manifest = package.manifest();
+    let granted = policy.map(|policy| policy.granted(manifest.id()));
+    let capabilities: Vec<_> = manifest
+        .capabilities
+        .iter()
+        .map(|(capability, need)| {
+            json!({
+                "name": capability.as_str(),
+                "need": need.as_str(),
+                "allows": capability.allows(),
+                "granted": granted.as_ref().map(|granted| granted.contains(capability)),
+            })
+        })
+        .collect();
+    let grant = policy
+        .and_then(|policy| grant_advice(policy, manifest.id(), &manifest.capabilities))
+        .map(|advice| advice.lines);
     json!({
         "id": manifest.id().to_string(),
         "version": manifest.version.to_string(),
@@ -218,5 +270,7 @@ pub fn extension_json(package: &CheckedPackage) -> Value {
         "signer": package.signer().to_string(),
         "package": package.fingerprint().to_string(),
         "trusted": (package.trust() == Trust::Trusted).then_some(true),
+        "capabilities": capabilities,
+        "grant": grant,
     })
 }

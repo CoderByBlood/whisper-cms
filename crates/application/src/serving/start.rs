@@ -16,7 +16,8 @@ use tracing::Span;
 use crate::configuration::{ConfigurationFiles, Invalid, load_site, load_site_at};
 use crate::content::{Formats, FrontMatter, SiteRules};
 use crate::extensions::{
-    CheckPorts, CommitPackages, InstalledExtensions, ModuleReader, RefusedPackage, check_installed,
+    CheckPorts, CommitPackages, LoadPorts, LoadedExtensions, ModuleReader, RefusedPackage, Sandbox,
+    load_installed,
 };
 use crate::index::{
     CommitContent, ContentIndex, IndexBuild, IndexError, IndexStore, RebuildError, index_commit,
@@ -32,7 +33,7 @@ use crate::visibility::same_site;
 
 /// What starting needs.
 #[derive(Debug)]
-pub struct StartPorts<'a, R, S, F, E, P, K, W, I, M> {
+pub struct StartPorts<'a, R, S, F, E, P, K, W, X, I, M> {
     /// Opens and clones the site's repository.
     pub repositories: &'a R,
     /// Verifies the signatures of commits and extensions.
@@ -45,6 +46,8 @@ pub struct StartPorts<'a, R, S, F, E, P, K, W, I, M> {
     pub formats: Formats<'a, P, K>,
     /// Checks the modules of extensions.
     pub modules: &'a W,
+    /// Runs extensions.
+    pub sandbox: &'a X,
     /// Holds the index.
     pub store: &'a I,
     /// Where operations are counted.
@@ -84,7 +87,7 @@ pub enum StartWarning {
 
 /// What an observer is told, as it happens.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum StartStep<'a> {
+pub enum StartStep<'a, L> {
     /// The repository is there, up to date, and its commits are verified.
     Repository {
         /// The environment to be served.
@@ -98,9 +101,9 @@ pub enum StartStep<'a> {
     Integrity,
     /// The configuration and the policy of the commit are valid.
     Configuration,
-    /// Every installed extension of the commit is checked. Each that is refused is also told of as a
-    /// warning.
-    Extensions(&'a InstalledExtensions),
+    /// Every installed extension of the commit is loaded or refused. Each that is refused is also
+    /// told of as a warning.
+    Extensions(&'a LoadedExtensions<L>),
     /// The content is valid and indexed.
     Content {
         /// What the index holds.
@@ -156,25 +159,30 @@ impl StartError {
     }
 }
 
-/// A site ready to be served: `I` is its open index, and `C` its policy as the engine compiled it.
+/// A site ready to be served: `I` is its open index, `C` its policy as the engine compiled it, and
+/// `L` a module as the sandbox prepared it.
 #[derive(Debug)]
-pub struct Started<I, C> {
+pub struct Started<I, C, L> {
     /// The index of the served commit.
     pub index: I,
     /// The configuration of the served commit.
     pub site: SiteConfiguration,
     /// The policy of the served commit.
     pub policy: LoadedPolicy<C>,
-    /// The extensions of the served commit, each checked completely.
-    pub extensions: InstalledExtensions,
+    /// The extensions of the served commit, each checked completely and tried once.
+    pub extensions: LoadedExtensions<L>,
     /// What is served.
     pub state: ServedState,
 }
 
+/// What [`start`] gives with the ports `I`, `E`, and `X`.
+pub type Ready<I, E, X> =
+    Started<<I as IndexStore>::Index, <E as PolicyEngine>::Compiled, <X as Sandbox>::Module>;
+
 /// Prepares the site of `settings` to be served, in this order, telling `observer` of each step once
 /// it is done: gets the repository, cloned or brought up to date with the configured remote, and
 /// verifies every environment's commits; checks its integrity; loads the configuration and the
-/// policy of the served commit; checks its installed extensions, of which one that is refused is a
+/// policy of the served commit; loads its installed extensions, of which one that is refused is a
 /// warning; and opens the index, building it when it is not of that commit. Once
 /// the site's environments are read, the working copy is not read again but by the integrity check.
 /// A remote that cannot be used is a warning when the repository is there. `credentials` gives those
@@ -184,12 +192,12 @@ pub struct Started<I, C> {
 /// # Errors
 ///
 /// [`StartError`], of the first step that fails.
-pub fn start<R, S, F, E, P, K, W, I, M, C>(
-    ports: &StartPorts<'_, R, S, F, E, P, K, W, I, M>,
+pub fn start<R, S, F, E, P, K, W, X, I, M, C>(
+    ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M>,
     settings: &InstanceSettings,
     credentials: impl Fn(Option<&Environments>) -> C,
-    mut observer: impl FnMut(StartStep<'_>),
-) -> Result<Started<I::Index, E::Compiled>, StartError>
+    mut observer: impl FnMut(StartStep<'_, X::Module>),
+) -> Result<Ready<I, E, X>, StartError>
 where
     R: SiteRepositories,
     S: SignatureVerifier,
@@ -198,6 +206,7 @@ where
     P: FrontMatter,
     K: ContentMarkup,
     W: ModuleReader,
+    X: Sandbox,
     I: IndexStore,
     M: Metrics,
     C: RemoteCredentials,
@@ -285,17 +294,18 @@ struct Served {
 
 /// The repository, cloned or brought up to date, with every environment's commits verified; the
 /// site's environments; and what is to be served.
-fn get_repository<R, S, F, E, P, K, W, I, M, C>(
-    ports: &StartPorts<'_, R, S, F, E, P, K, W, I, M>,
+fn get_repository<R, S, F, E, P, K, W, X, I, M, C>(
+    ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M>,
     settings: &InstanceSettings,
     credentials: impl Fn(Option<&Environments>) -> C,
-    observer: &mut impl FnMut(StartStep<'_>),
+    observer: &mut impl FnMut(StartStep<'_, X::Module>),
 ) -> Result<(R::Repository, Environments, Served), StartError>
 where
     R: SiteRepositories,
     S: SignatureVerifier,
     F: ConfigurationFiles,
     E: PolicyEngine,
+    X: Sandbox,
     M: Metrics,
     C: RemoteCredentials,
 {
@@ -424,8 +434,8 @@ fn sound(report: IntegrityReport) -> Result<(), StartError> {
 type Settled<C> = (SiteConfiguration, Fingerprint, LoadedPolicy<C>);
 
 /// The configuration and the policy of `commit`, whatever the working copy holds.
-fn load_settled<R, S, F, E, P, K, W, I, M>(
-    ports: &StartPorts<'_, R, S, F, E, P, K, W, I, M>,
+fn load_settled<R, S, F, E, P, K, W, X, I, M>(
+    ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M>,
     repository: &impl SiteRepository,
     commit: &CommitId,
 ) -> Result<Settled<E::Compiled>, StartError>
@@ -441,38 +451,42 @@ where
     Ok((site, configuration, policy))
 }
 
-/// The installed extensions of `commit`, each checked by its `policy`, whatever the working copy
+/// The installed extensions of `commit`, loaded as its `policy` says, whatever the working copy
 /// holds.
-fn load_extensions<R, S, F, E, P, K, W, I, M, C>(
-    ports: &StartPorts<'_, R, S, F, E, P, K, W, I, M>,
+fn load_extensions<R, S, F, E, P, K, W, X, I, M, C>(
+    ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M>,
     repository: &impl SiteRepository,
     commit: &CommitId,
     policy: &LoadedPolicy<C>,
-) -> Result<InstalledExtensions, GitError>
+) -> Result<LoadedExtensions<X::Module>, GitError>
 where
     S: SignatureVerifier,
     F: ConfigurationFiles,
     W: ModuleReader,
+    X: Sandbox,
     M: Metrics,
 {
     let packages = CommitPackages::new(repository, commit.clone());
-    let installed = check_installed(
-        &CheckPorts {
-            files: &packages,
-            documents: ports.files,
-            verifier: ports.verifier,
-            modules: ports.modules,
-            metrics: ports.metrics,
+    let installed = load_installed(
+        &LoadPorts {
+            check: CheckPorts {
+                files: &packages,
+                documents: ports.files,
+                verifier: ports.verifier,
+                modules: ports.modules,
+                metrics: ports.metrics,
+            },
+            sandbox: ports.sandbox,
         },
         Path::new(EXTENSIONS_DIRECTORY),
-        Some(&policy.set),
+        &policy.set,
     );
     packages.failure().map_or(Ok(installed), Err)
 }
 
 /// The index of `commit` with the settings of `site`: the one there is, or a new one.
-fn open_index<R, S, F, E, P, K, W, I, M>(
-    ports: &StartPorts<'_, R, S, F, E, P, K, W, I, M>,
+fn open_index<R, S, F, E, P, K, W, X, I, M>(
+    ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M>,
     repository: &impl SiteRepository,
     commit: &CommitId,
     site: &SiteConfiguration,
