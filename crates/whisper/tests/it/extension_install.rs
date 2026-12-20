@@ -251,9 +251,13 @@ fn a_working_copy_that_cannot_be_written_is_named() {
     assert_eq!(contents(&shop.site().join("extensions")), before);
 }
 
-/// SC-001, with the real adapters, in this process for speed.
-#[test]
-fn no_change_to_a_signed_package_is_installed() {
+/// SC-001, with the real adapters, in this process for speed: changes every file in each way, and
+/// each byte whose number `step` divides.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "a test helper: a failure fails the test"
+)]
+pub fn no_change_is_installed(step: usize) {
     let shop = Shop::new();
     let work = shop.work().canonicalize().unwrap();
     let (folder, site) = (work.join("offered"), work.join("site").join("repository"));
@@ -283,7 +287,7 @@ fn no_change_to_a_signed_package_is_installed() {
     };
     for (path, bytes) in good.files() {
         let file = folder.join(path);
-        for index in 0..bytes.len() {
+        for index in (0..bytes.len()).step_by(step) {
             let mut changed = bytes.clone();
             changed[index] ^= 1;
             fs::write(&file, changed).unwrap();
@@ -309,6 +313,12 @@ fn no_change_to_a_signed_package_is_installed() {
     }
     assert!(contents(&site) == before, "the repository is as it was");
     assert!(install().is_ok());
+}
+
+/// Every byte is changed among the timing tests, which run in a release build.
+#[test]
+fn no_change_to_a_signed_package_is_installed() {
+    no_change_is_installed(16);
 }
 
 #[test]

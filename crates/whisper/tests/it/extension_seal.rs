@@ -121,17 +121,20 @@ fn a_package_with_problems_is_not_sealed() {
     assert_eq!(shop.report(&["seal", "none"], 66)["reason"], "not-found");
 }
 
-#[cfg(unix)]
 #[test]
-fn a_folder_that_cannot_be_written_is_named() {
-    use std::os::unix::fs::PermissionsExt as _;
+fn a_list_that_cannot_be_written_is_named() {
     let shop = Shop::new();
     let folder = shop.offer("gallery", &Package::plugin("acme/gallery", "1.0.0"));
-    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+    shop.run(&["seal", &folder], 0);
+    let list = Path::new(&folder).join("files.sha256");
+    let before = fs::metadata(&list).unwrap().permissions();
+    let mut kept = before.clone();
+    kept.set_readonly(true);
+    fs::set_permissions(&list, kept).unwrap();
     // The superuser may write everywhere.
-    if fs::write(Path::new(&folder).join("probe"), "").is_err() {
+    if fs::OpenOptions::new().write(true).open(&list).is_err() {
         let report = shop.report(&["seal", &folder], 73);
         assert_eq!(report["reason"], "unwritable");
     }
-    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(&list, before).unwrap();
 }

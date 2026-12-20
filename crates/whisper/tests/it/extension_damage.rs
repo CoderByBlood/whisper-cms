@@ -107,7 +107,7 @@ pub fn check(package: &Package, signer: &Signer, number: u64) -> Duration {
 #[test]
 fn every_kind_of_damage_is_refused() {
     let (package, signer) = (gallery("1.0.0"), acme());
-    for number in 0..KINDS * 256 {
+    for number in 0..KINDS * 32 {
         check(&package, &signer, number);
     }
 }

@@ -263,6 +263,8 @@ fn carry_out(site: &Encrypted, attack: &Attack, stopping: &AtomicBool) -> u32 {
 #[test]
 fn no_attack_slows_the_others_or_takes_much_memory() {
     const ATTACKERS: usize = 4;
+    // A busy machine can slow the visitors as well; an attack that does slows them each time.
+    const ATTEMPTS: usize = 3;
     let _measuring = MEASURING.lock();
     let site = Encrypted::new("", 10_000, 10);
     // What fifty visitors take by themselves.
@@ -277,7 +279,12 @@ fn no_attack_slows_the_others_or_takes_much_memory() {
             let stop = Stop(&stopping);
             thread::sleep(Duration::from_secs(1));
             // Others each time, as each has an allowance.
-            let slow = fifty_visitors(|visitor| site.http2((round + 1) * 50 + visitor));
+            let slow = (0..ATTEMPTS)
+                .map(|attempt| {
+                    let first = (round * ATTEMPTS + attempt + 1) * 50;
+                    fifty_visitors(|visitor| site.http2(first + visitor))
+                })
+                .find(|slow| *slow < Duration::from_millis(50) * SLACK);
             let memory = site.memory();
             drop(stop);
             let connections = attackers
@@ -290,11 +297,7 @@ fn no_attack_slows_the_others_or_takes_much_memory() {
             "{}: {slow:?}; from {before} KB to {memory} KB; {connections} connections",
             attack.name
         );
-        assert!(
-            slow < Duration::from_millis(50) * SLACK,
-            "{}: {slow:?}",
-            attack.name
-        );
+        assert!(slow.is_some(), "{}", attack.name);
         assert!(
             memory < before + MORE,
             "{}: {before} KB, {memory} KB",

@@ -159,7 +159,7 @@ be updated if the range begins above the host interface, and otherwise the exten
 
 ## R17. A million damaged packages
 
-**Decision**: Two tests. A property test with 256 cases for each kind of damage runs with the ordinary tests. The million of SC-008 runs among the timing tests, in a release build on all processors, and measures memory. Both work on small packages in memory, with the real adapters.
+**Decision**: Two tests. A property test with 32 cases for each kind of damage runs with the ordinary tests (256 took longer than two minutes on Windows in CI). In the same way, the test of SC-001 changes every sixteenth byte of a package among the ordinary tests, and every byte among the timing tests. The million of SC-008 runs among the timing tests, in a release build on all processors, and measures memory. Both work on small packages in memory, with the real adapters.
 
 ## R18. Memory ceilings
 

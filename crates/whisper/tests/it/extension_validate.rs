@@ -4,6 +4,7 @@
 #![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
 
 use std::fs;
+use std::path::Path;
 
 use domain::extension::FileList;
 use serde_json::{Value, json};
@@ -129,9 +130,11 @@ fn every_mistake_is_reported_at_once_and_corrected_it_is_good() {
     );
     let (output, errors) = shop.run(&["validate", &folder], 65);
     assert_eq!(output, "");
-    let manifest = format!("  --> {folder}");
+    let manifest = format!("  --> {}", Shop::shown(Path::new(&folder)));
     assert!(errors.contains(&manifest), "{errors}");
     assert!(errors.contains("extension.toml:3:"), "{errors}");
+    // Without the line breaks of the library's message.
+    assert!(errors.contains("expected=[ 0x0, 0x61"), "{errors}");
     assert!(
         errors.ends_with("error: the package is invalid (6 problems in 3 files)\n"),
         "{errors}"

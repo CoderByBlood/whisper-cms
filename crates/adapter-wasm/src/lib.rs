@@ -148,6 +148,11 @@ fn within_limits(payload: &Payload<'_>) -> Result<(), ModuleError> {
 fn invalid(error: BinaryReaderError) -> ModuleError {
     ModuleError::Invalid {
         offset: usize::try_from(error.offset()).unwrap_or(usize::MAX),
-        reason: error.message().to_owned(),
+        // Some messages have line breaks.
+        reason: error
+            .message()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
     }
 }

@@ -88,9 +88,10 @@ impl Http2 {
             let body = body.map(|body| Bytes::copy_from_slice(body.as_bytes()));
             sender
                 .send_request(request, body.is_none())
-                .and_then(|(answer, mut sending)| {
-                    body.map_or(Ok(()), |body| sending.send_data(body, true))
-                        .map(|()| Pending(answer))
+                .map(|(answer, mut sending)| {
+                    // A server may answer before the body is sent, and then wants no more of it.
+                    let _ = body.map(|body| sending.send_data(body, true));
+                    Pending(answer)
                 })
                 .map_err(io::Error::other)
         })

@@ -13,6 +13,7 @@ use serde_json::Value;
 use testkit::packages::{Package, modules};
 
 use crate::extension_damage::check;
+use crate::extension_install::no_change_is_installed;
 use crate::extensions::{Shop, acme, gallery, publishers};
 use crate::process::command;
 use crate::serve_timing::{MEASURING, SLACK, site_with, usage};
@@ -202,4 +203,11 @@ fn a_million_damaged_packages_do_no_harm() {
     );
     assert!(slowest < Duration::from_secs(1), "{slowest:?}");
     assert!(memory < 128 * MB, "{memory} KB");
+}
+
+/// SC-001. Here for the number of packages to check, not to measure them.
+#[test]
+fn no_byte_of_a_signed_package_can_be_changed() {
+    let _measuring = MEASURING.lock();
+    no_change_is_installed(1);
 }

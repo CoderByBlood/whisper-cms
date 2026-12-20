@@ -229,8 +229,9 @@ where
         // Its headers, the length included, are those of the answer to `GET`.
         *answer.body_mut() = Content::Ready(Bytes::new());
     }
-    // Over HTTP/2, only the request ends.
-    if has_body && !http2 {
+    // Over HTTP/2, only the request ends. A finishing server closes the connection as well; the
+    // visitor is told here, as the connection may not have noticed yet.
+    if (has_body || site.asked.finishing()) && !http2 {
         answer
             .headers_mut()
             .insert(CONNECTION, HeaderValue::from_static("close"));
