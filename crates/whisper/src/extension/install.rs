@@ -1,0 +1,140 @@
+//! `whisper extension install`: puts a package in the working copy of a site.
+
+use std::io::{self, Write};
+use std::path::PathBuf;
+
+use adapter_config::TomlFiles;
+use adapter_git::GixRepositories;
+use adapter_policy::CedarEngine;
+use adapter_wasm::WasmModules;
+use application::configuration::load_settings;
+use application::extensions::{
+    InstallError, InstallOutcome, Installation, Installed, install_package,
+};
+use application::repository::SiteRepositories;
+use application::telemetry::Metrics;
+use serde_json::json;
+
+use super::report::{Done, Refusal, extension_json, origin, title};
+use super::{package_folder, ports, resolved};
+use crate::cli::ExtensionInstallArgs;
+use crate::instance::{current_directory, overrides, settings_location};
+use crate::report::ExitStatus;
+
+/// Installs the package.
+pub fn run(args: &ExtensionInstallArgs, metrics: &impl Metrics) -> Result<Done, Refusal> {
+    let folder = package_folder(&args.folder)?;
+    let named = site(args, metrics)?;
+    let no_site = |why: String| {
+        Refusal::new(
+            ExitStatus::NoInput,
+            "no-site",
+            format!("{}: {why}", named.display()),
+        )
+    };
+    let site = resolved(&named).map_err(|error| Refusal::no_folder(&named, &error))?;
+    let repository = GixRepositories::default()
+        .open(&site)
+        .map_err(|error| no_site(error.to_string()))?
+        .ok_or_else(|| no_site("this is not the repository of a site".to_owned()))?;
+    let installation = Installation {
+        folder: &folder,
+        site: &site,
+        replace: args.replace,
+    };
+    let installed = install_package(
+        &ports(&WasmModules::default(), metrics),
+        &CedarEngine,
+        &repository,
+        installation,
+    )
+    .map_err(|error| refusal(&installation, error))?;
+    if installed.recovered {
+        let _ = io::stderr().write_all(
+            b"warning: an earlier install had been interrupted; the extension that it had taken \
+              away was put back first\n",
+        );
+    }
+    let path = installed
+        .place
+        .as_str()
+        .split('/')
+        .fold(site, |path, part| path.join(part))
+        .display()
+        .to_string();
+    let (outcome, replaced) = match &installed.outcome {
+        InstallOutcome::Installed => ("installed", None),
+        InstallOutcome::Replaced { from } => ("replaced", from.as_ref().map(ToString::to_string)),
+        InstallOutcome::Unchanged => ("unchanged", None),
+    };
+    Ok(Done {
+        text: text(&installed, &path),
+        outcome,
+        fields: json!({
+            "extension": extension_json(&installed.package),
+            "path": path,
+            "replaced_version": replaced,
+            "recovered": installed.recovered,
+        }),
+    })
+}
+
+/// The top of the site repository's working copy that `args` name.
+fn site(args: &ExtensionInstallArgs, metrics: &impl Metrics) -> Result<PathBuf, Refusal> {
+    if let Some(site) = &args.site {
+        return Ok(site.clone());
+    }
+    let base = current_directory();
+    let location = settings_location(args.instance.settings.as_deref(), &base)
+        .map_err(|error| Refusal::new(ExitStatus::Usage, "no-settings", error.to_string()))?;
+    load_settings(
+        &TomlFiles,
+        metrics,
+        &location,
+        &overrides(&args.instance, base),
+    )
+    .map(|settings| settings.site_directory().repository())
+    .map_err(|invalid| Refusal::invalid_site("invalid-settings", invalid, "configuration"))
+}
+
+/// What is said of `error`.
+fn refusal(installation: &Installation<'_>, error: InstallError) -> Refusal {
+    let message = error.to_string();
+    match error {
+        InstallError::Check(error) => Refusal::of_check(installation.folder, error),
+        InstallError::Policy(invalid) => {
+            Refusal::invalid_site("invalid-policy", invalid, "the policy of the site")
+        }
+        InstallError::AlreadyInstalled { .. } => {
+            Refusal::new(ExitStatus::InvalidInput, "already-installed", message)
+        }
+        InstallError::InsideSite => Refusal::new(ExitStatus::Usage, "inside-site", message),
+        InstallError::Place(error) => Refusal::of_place(&error),
+    }
+}
+
+/// The report for people on what was `installed` at `path`.
+fn text(installed: &Installed, path: &str) -> String {
+    let package = &installed.package;
+    let manifest = package.manifest();
+    let (id, version) = (manifest.id(), &manifest.version);
+    let what = match &installed.outcome {
+        InstallOutcome::Unchanged => {
+            return format!("{id} {version} is already installed; nothing was changed\n");
+        }
+        InstallOutcome::Installed => format!("installed {}", title(package)),
+        InstallOutcome::Replaced { from } => {
+            let from = from
+                .as_ref()
+                .map_or_else(|| "(damaged)".to_owned(), ToString::to_string);
+            format!("replaced {id} {from} with {version}, {}", origin(package))
+        }
+    };
+    format!(
+        "{what}, signed by {}\n\
+         in        {path}\n\
+         It takes effect once it is committed and a server starts with that commit.\n\
+         A signature says who made an extension, not that it is safe.\n",
+        package.signer()
+    )
+}

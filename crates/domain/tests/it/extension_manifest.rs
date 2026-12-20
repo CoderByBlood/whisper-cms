@@ -1,0 +1,182 @@
+//! Contract tests for versions, compatibility, and the values of a manifest
+//! (specs/020-extension-packages/data-model.md).
+
+use domain::configuration::InvalidValue;
+use domain::extension::{
+    ExtensionKind, ExtensionVersion, HomePage, HostInterface, HostRequirement, Incompatible,
+    Manifest, ShownText, installed_at,
+};
+use domain::policy::ExtensionId;
+
+type TestResult = Result<(), InvalidValue>;
+
+#[test]
+fn versions_are_semantic_and_bounded() -> TestResult {
+    let (old, new) = (
+        ExtensionVersion::parse("1.9.0")?,
+        ExtensionVersion::parse("1.10.0-beta.1+build")?,
+    );
+    assert!(old < new);
+    assert_eq!(new.to_string(), "1.10.0-beta.1+build");
+    for text in ["", "1", "1.2", "v1.2.3", "1.2.3 ", "01.2.3"] {
+        assert!(
+            matches!(
+                ExtensionVersion::parse(text),
+                Err(InvalidValue::Malformed { .. })
+            ),
+            "{text:?}"
+        );
+    }
+    let long = format!("1.2.3-{}", "a".repeat(122));
+    assert!(ExtensionVersion::parse(&long).is_ok());
+    assert_eq!(
+        ExtensionVersion::parse(&format!("{long}a")),
+        Err(InvalidValue::TooLong {
+            max: 128,
+            found: 129
+        })
+    );
+    Ok(())
+}
+
+#[test]
+fn a_range_is_written_as_in_cargo() -> TestResult {
+    assert_eq!(
+        HostRequirement::parse(">=1.2, <1.5")?.to_string(),
+        ">=1.2, <1.5"
+    );
+    assert_eq!(HostRequirement::parse("0.1")?.to_string(), "^0.1");
+    assert!(matches!(
+        HostRequirement::parse("newest"),
+        Err(InvalidValue::Malformed { .. })
+    ));
+    assert!(matches!(
+        HostRequirement::parse(&"1".repeat(129)),
+        Err(InvalidValue::TooLong { .. })
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_range_that_excludes_the_host_says_who_has_to_be_updated() -> TestResult {
+    let host = HostInterface::new(1, 4, 2);
+    assert_eq!(host.to_string(), "1.4.2");
+    for range in ["1", "^1.4", "~1.4.1", "=1.4.2", ">1.3", "<2", "*", "1.*"] {
+        assert_eq!(
+            HostRequirement::parse(range)?.check(&host),
+            Ok(()),
+            "{range}"
+        );
+    }
+    for range in [
+        "2",
+        "^1.5",
+        "~1.4.3",
+        "=1.4.3",
+        ">1.4.2",
+        ">=1.5, <2",
+        "2.*",
+        ">1.4",
+    ] {
+        assert_eq!(
+            HostRequirement::parse(range)?.check(&host),
+            Err(Incompatible::WhisperTooOld),
+            "{range}"
+        );
+    }
+    for range in ["0.9", "~1.3", "=1.4.1", "<1.4", "<=1.4.1", ">=1.1, <1.2"] {
+        assert_eq!(
+            HostRequirement::parse(range)?.check(&host),
+            Err(Incompatible::ExtensionTooOld),
+            "{range}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_host_interface_offers_nothing_yet() {
+    assert_eq!(HostInterface::CURRENT.to_string(), "0.1.0");
+}
+
+#[test]
+fn texts_cannot_control_what_shows_them() -> TestResult {
+    assert_eq!(
+        ShownText::new("Gallery – 写真", 20)?.as_str(),
+        "Gallery – 写真"
+    );
+    for (text, error) in [
+        ("", InvalidValue::Empty),
+        (" a", InvalidValue::SurroundingWhitespace),
+        ("a\u{1b}[2J", InvalidValue::ControlCharacter),
+        ("a\u{202e}b", InvalidValue::DirectionCharacter),
+        ("a\u{2066}b", InvalidValue::DirectionCharacter),
+        ("a\u{200f}b", InvalidValue::DirectionCharacter),
+        ("a\u{61c}b", InvalidValue::DirectionCharacter),
+        ("a\u{2028}b", InvalidValue::DirectionCharacter),
+        ("abcdef", InvalidValue::TooLong { max: 5, found: 6 }),
+    ] {
+        assert_eq!(ShownText::new(text, 5), Err(error), "{text:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_home_page_is_a_plain_web_address() -> TestResult {
+    assert_eq!(
+        HomePage::parse("http://Example.com/ä?b#c")?.as_str(),
+        "http://example.com/%C3%A4?b#c"
+    );
+    for address in ["javascript:alert(1)", "file:///etc/passwd"] {
+        assert!(
+            matches!(HomePage::parse(address), Err(InvalidValue::Scheme { .. })),
+            "{address}"
+        );
+    }
+    for address in ["https://ana@example.com/", "https://:secret@example.com/"] {
+        assert_eq!(HomePage::parse(address), Err(InvalidValue::Credentials));
+    }
+    assert!(matches!(
+        HomePage::parse("example.com"),
+        Err(InvalidValue::Malformed { .. })
+    ));
+    let long = format!("https://example.com/{}", "a".repeat(2_000));
+    assert!(matches!(
+        HomePage::parse(&long),
+        Err(InvalidValue::TooLong { max: 2_000, .. })
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_kind_has_one_name() {
+    assert_eq!(ExtensionKind::named("plugin"), Some(ExtensionKind::Plugin));
+    assert_eq!(ExtensionKind::named("theme"), Some(ExtensionKind::Theme));
+    assert_eq!(ExtensionKind::named("Theme"), None);
+    assert_eq!(ExtensionKind::Theme.to_string(), "theme");
+}
+
+#[test]
+fn a_package_belongs_in_a_folder_of_its_publisher() -> TestResult {
+    let id = ExtensionId::parse("acme/gallery")?;
+    assert_eq!(installed_at(&id)?.as_str(), "extensions/acme/gallery");
+    let manifest = Manifest::new(
+        id.clone(),
+        ExtensionVersion::parse("1.2.0")?,
+        ExtensionKind::Plugin,
+        HostRequirement::parse("^0.1")?,
+    )?;
+    assert_eq!(manifest.id(), &id);
+    assert_eq!(manifest.place(), &installed_at(&id)?);
+    assert_eq!(manifest.name, None);
+    for text in ["acme./a", "acme/a.", "con/a", "acme/nul"] {
+        assert!(
+            matches!(
+                installed_at(&ExtensionId::parse(text)?),
+                Err(InvalidValue::PackagePath { .. })
+            ),
+            "{text}"
+        );
+    }
+    Ok(())
+}

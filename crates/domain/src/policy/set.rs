@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     Action, AdminIdentity, ExtensionId, Grant, IdentityId, IdentityKind, IdentityName,
-    KeyFingerprint, Role, RoleName, SignerRule, SystemIdentity,
+    KeyFingerprint, Publisher, Role, RoleName, SignerRule, SystemIdentity,
 };
 use crate::configuration::InvalidValue;
 
@@ -34,6 +34,7 @@ pub struct PolicySet {
     systems: BTreeMap<SystemIdentity, BTreeSet<RoleName>>,
     extensions: BTreeMap<ExtensionSelector, BTreeSet<RoleName>>,
     signers: Vec<SignerRule>,
+    publishers: BTreeMap<IdentityName, Publisher>,
 }
 
 impl PolicySet {
@@ -80,6 +81,7 @@ impl PolicySet {
             systems,
             extensions,
             signers,
+            publishers: BTreeMap::new(),
         };
         errors.extend(set.duplicate_keys());
         errors.extend(set.unknown_roles());
@@ -94,6 +96,55 @@ impl PolicySet {
         } else {
             Err(errors)
         }
+    }
+
+    /// This set with the publishers whose extensions the site accepts, in place of any it had.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::DuplicatePublisher`] for each publisher given twice, and
+    /// [`InvalidValue::KeyOfTwoPublishers`] for each key that two have.
+    pub fn with_publishers(
+        mut self,
+        publishers: Vec<Publisher>,
+    ) -> Result<Self, Vec<InvalidValue>> {
+        let mut errors = Vec::new();
+        let mut map = BTreeMap::new();
+        for publisher in publishers {
+            let name = publisher.name().clone();
+            if map.insert(name.clone(), publisher).is_some() {
+                errors.push(InvalidValue::DuplicatePublisher { publisher: name });
+            }
+        }
+        let mut holders: BTreeMap<&KeyFingerprint, &IdentityName> = BTreeMap::new();
+        for (name, publisher) in &map {
+            for key in publisher.keys() {
+                let first = *holders.entry(key.fingerprint()).or_insert(name);
+                if first != name {
+                    errors.push(InvalidValue::KeyOfTwoPublishers {
+                        key: key.fingerprint().clone(),
+                        first: first.clone(),
+                    });
+                }
+            }
+        }
+        if errors.is_empty() {
+            self.publishers = map;
+            Ok(self)
+        } else {
+            Err(errors)
+        }
+    }
+
+    /// The publishers whose extensions the site accepts, in name order.
+    pub fn publishers(&self) -> impl Iterator<Item = &Publisher> {
+        self.publishers.values()
+    }
+
+    /// The publisher `name`, if the site accepts their extensions.
+    #[must_use]
+    pub fn publisher(&self, name: &IdentityName) -> Option<&Publisher> {
+        self.publishers.get(name)
     }
 
     /// Every role, in name order.

@@ -81,7 +81,7 @@ fn the_content_directory_conforms() {
 }
 
 /// Makes `link` a symbolic link to `target`, where the platform lets the tests make one.
-fn link<'a>(target: &Path, link: &'a Path) -> Option<&'a Path> {
+pub fn link<'a>(target: &Path, link: &'a Path) -> Option<&'a Path> {
     #[cfg(unix)]
     let made = std::os::unix::fs::symlink(target, link);
     #[cfg(windows)]

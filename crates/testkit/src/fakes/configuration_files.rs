@@ -14,6 +14,8 @@ use domain::policy::{
     ExtensionSelector, IdentityName, POLICY_SCHEMA, PathPattern, Role, RoleName, SignerRule,
 };
 
+use crate::packages::document;
+
 /// An operation of [`FakeConfigurationFiles`] that [`FakeConfigurationFiles::fail_on`] can make
 /// fail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -47,6 +49,7 @@ struct State {
     entries: BTreeMap<PathBuf, Entry>,
     links: BTreeSet<PathBuf>,
     documents: BTreeMap<String, Node>,
+    flat: bool,
     failing: BTreeSet<Step>,
     calls: Vec<String>,
 }
@@ -93,6 +96,15 @@ impl FakeConfigurationFiles {
     /// Makes parsing `text` give `root` from now on.
     pub fn register(&self, text: &str, root: Node) {
         self.lock().documents.insert(text.to_owned(), root);
+    }
+
+    /// A fake that also parses any text with a line `key = value` as [`crate::packages::document`]
+    /// does, as manifests of packages are written. Every other text it does not know stays a syntax
+    /// error.
+    #[must_use]
+    pub fn with_flat_documents(self) -> Self {
+        self.lock().flat = true;
+        self
     }
 
     /// A fake in which `path` is a file of `text`, as `read_text` gives it. Its parent
@@ -243,20 +255,19 @@ impl ConfigurationFiles for FakeConfigurationFiles {
 
     fn parse(&self, path: &Path, bytes: &[u8]) -> Result<SourceFile, ReadError> {
         self.parse_text(bytes).and_then(|text| {
-            self.lock().documents.get(&text).map_or_else(
-                || {
-                    Err(ReadError::Syntax(vec![(
-                        Position::new(1, 1),
-                        "not a document this fake knows".to_owned(),
-                    )]))
-                },
-                |root| {
-                    Ok(SourceFile {
-                        path: path.to_path_buf(),
-                        root: root.clone(),
-                    })
-                },
-            )
+            let state = self.lock();
+            let flat = || (state.flat && text.contains(" = ")).then(|| document(&text));
+            let root = state.documents.get(&text).cloned().or_else(flat);
+            root.map(|root| SourceFile {
+                path: path.to_path_buf(),
+                root,
+            })
+            .ok_or_else(|| {
+                ReadError::Syntax(vec![(
+                    Position::new(1, 1),
+                    "not a document this fake knows".to_owned(),
+                )])
+            })
         })
     }
 

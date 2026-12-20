@@ -260,9 +260,14 @@ fn carry_out(site: &Encrypted, attack: &Attack, stopping: &AtomicBool) -> u32 {
     connections
 }
 
+/// How many attack at once. SC-013 asks for one. They run on the processors of the server and of the
+/// others, unlike real ones, so there are more of them only where there are processors for them.
+fn attackers() -> usize {
+    thread::available_parallelism().map_or(1, |processors| (processors.get() / 4).clamp(1, 4))
+}
+
 #[test]
 fn no_attack_slows_the_others_or_takes_much_memory() {
-    const ATTACKERS: usize = 4;
     let _measuring = MEASURING.lock();
     let site = Encrypted::new("", 10_000, 10);
     // What fifty visitors take by themselves.
@@ -271,7 +276,7 @@ fn no_attack_slows_the_others_or_takes_much_memory() {
         let before = site.memory();
         let stopping = AtomicBool::new(false);
         let (slow, memory, connections) = thread::scope(|scope| {
-            let attackers: Vec<_> = (0..ATTACKERS)
+            let attackers: Vec<_> = (0..attackers())
                 .map(|_| scope.spawn(|| carry_out(&site, &attack, &stopping)))
                 .collect();
             let stop = Stop(&stopping);

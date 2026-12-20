@@ -19,6 +19,8 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 
 - **Signed Inputs:**
   - Extension packages are signed by their publisher; the signature is verified on install and on every load, and an unsigned or mismatched package is not loaded.
+  - The policy names the publishers that a site trusts, with their keys, in files of the kind `publishers`. A new site trusts none, and no command adds one: an administrator does, in a signed commit (AD-075). A signature says who made a package, and nothing here calls one safe.
+  - Packages are untrusted until they are checked: names, numbers, and sizes of files are limited before they are read, and the work of checking a module is counted before it is done (AD-076). Each file is compared with its digest again when it is used.
   - Before serving a commit, a server verifies that every new commit is validly signed and that its signer is authorized by policy for the paths it changes. An unauthorized commit is refused and reported, and the last verified commit keeps serving, so a direct push to the remote cannot bypass roles.
   - Trust starts at the `trusted_commit` in the instance settings, never at something the remote says. Each later commit is judged by the policy of its first parent, so a commit cannot authorize itself, and a branch follows only its own first-parent line, so a removed admin cannot lead it around the commit that removed them (AD-049).
   - Only SSH signatures are accepted. Admins' public keys and the signer rules, which say who may change which paths, are part of the versioned policy; removing a key refuses later commits and keeps earlier ones.
@@ -160,6 +162,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Pulls only fast-forward. A branch whose remote history was rewritten is refused and reported, and the other branches still move; all branches that move do so in one reference transaction.
   - `whisper integrity` checks that each environment branch exists, that every object in their histories is present, hashes to its id, and decodes, that each branch is at a verified commit, and that the working copy matches the checked-out commit. It never writes.
   - The working copy belongs to WhisperCMS: it is written from Git objects through temporary files and renames, a record makes an interrupted update finishable, and a file changed by hand stops the update instead of being overwritten.
+  - A process that is killed while it changes references leaves Git's lock files behind. A record of what each process is changing, locked by the operating system while it lives, tells them from the locks of a running `git`, so the next fetch or pull removes only them.
   - Reads of an environment's files come from its branch's commit, never from the working copy, and are limited to 16 MiB.
 
 - **Durability Guarantees:**
@@ -205,9 +208,9 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - **Plugins:** change behavior: answer events with response proposals and may declare endpoint routes of their own (for example webhooks and callbacks) outside the theme's page routes.
   - **Themes:** own page routes, request handling (including form submissions), and presentation; may turn validated visitor input into change proposals.
 
-- **Packaging:** Each extension is a package containing a manifest, a WebAssembly module, and, for themes, templates and static assets, signed by its publisher.
+- **Packaging:** Each extension is a package containing a manifest, a WebAssembly module, and, for themes, templates and static assets, signed by its publisher. It is a folder, installed as it is in the site repository ([docs/extensions.md](../extensions.md)).
 
-- **Manifest-Driven:** Each extension declares:
+- **Manifest-Driven:** Each extension declares the following. Today a manifest has the version and the required host interface; the others come with the features that use them, and are refused until then:
   - Capabilities (filesystem, outbound network, config access, extension data storage, endpoint routes, model access).
   - Version compatibility and required host interfaces.
   - Configuration schema.
@@ -218,7 +221,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 
 - **Lifecycle:**
   1. Installed via Git or marketplace; publisher signature verified.
-  2. Signature verified again and extension loaded at startup.
+  2. Checked again completely, signature included, and loaded at every startup.
   3. Executed through event subscriptions, routes, and, for agents, agent tasks.
   4. Disabled or removed via Git commit.
 
@@ -295,7 +298,7 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 
 - **Git Commits:** Represent atomic state transitions.
 - **Schema Stability:** Content models versioned through migrations, never implicit changes.
-- **Extension Compatibility:** Semantic versioning enforced at load time, including the version of the host interfaces a module requires.
+- **Extension Compatibility:** Semantic versioning enforced at load time, including the version of the host interface an extension requires, a range as Cargo writes it. A refusal says whether WhisperCMS or the extension has to be updated.
 - **Upgrade Path:** CLI tools validate and upgrade configuration schemas safely.
 - **Backward Compatibility:** Maintained at the host interface boundary; adapters bridge older extension versions.
 

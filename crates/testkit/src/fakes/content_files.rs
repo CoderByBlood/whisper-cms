@@ -70,6 +70,16 @@ impl FakeContentFiles {
         self.with(path, Entry::Other)
     }
 
+    /// How many folders there are below `root`, at any depth.
+    pub(super) fn folders(&self, root: &Path) -> usize {
+        self.entries
+            .iter()
+            .filter(|(path, entry)| {
+                matches!(entry, Entry::Folder) && path.starts_with(root) && path.as_path() != root
+            })
+            .count()
+    }
+
     /// Every path read so far, in order.
     #[must_use]
     pub fn reads(&self) -> Vec<PathBuf> {

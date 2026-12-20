@@ -2,7 +2,9 @@
 //! with the same kind, scope, type, required flag, and default.
 
 use application::configuration::Field;
-use application::policy::{COMMON_SCHEMA, IDENTITIES_SCHEMA, ROLES_SCHEMA, SIGNERS_SCHEMA};
+use application::policy::{
+    COMMON_SCHEMA, IDENTITIES_SCHEMA, PUBLISHERS_SCHEMA, ROLES_SCHEMA, SIGNERS_SCHEMA,
+};
 use domain::policy::{Action, Scope};
 
 const DOCS: &str = include_str!("../../../../docs/policy.md");
@@ -63,6 +65,14 @@ fn the_signers_table_matches_the_schema() {
 }
 
 #[test]
+fn the_publishers_table_matches_the_schema() {
+    check(
+        "\n## Publishers file\n",
+        &[COMMON_SCHEMA, PUBLISHERS_SCHEMA],
+    );
+}
+
+#[test]
 fn the_action_catalogue_matches_the_actions() {
     let rows: Vec<Vec<String>> = rows("\n## Actions\n")
         .into_iter()
@@ -97,6 +107,7 @@ fn every_policy_problem_code_is_documented() {
         "unknown-role",
         "duplicate-role",
         "duplicate-identity",
+        "duplicate-key",
         "role-cycle",
         "forbidden-grant",
         "condition-on-site-action",

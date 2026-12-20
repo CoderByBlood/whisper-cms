@@ -126,8 +126,44 @@ pub enum ProblemCode {
     BadLink,
     /// HTML in content that the site does not permit.
     HtmlNotPermitted,
-    /// Content that would take too long to render.
+    /// Content that would take too long to render, or a module that would take too long to check.
     TooComplex,
+    /// Two publishers have one key (specs/020-extension-packages).
+    DuplicateKey,
+    /// A file of a package with a name that not every platform can hold.
+    BadFileName,
+    /// A package with more files than one may have.
+    TooManyFiles,
+    /// A file that a package must have, or that its list names, is not there.
+    MissingFile,
+    /// A file of a package is not the one that was signed.
+    ChangedFile,
+    /// A file of a package that its list does not name.
+    UnlistedFile,
+    /// The list of a package's files is not in its one form.
+    BadFileList,
+    /// A package without a signature.
+    Unsigned,
+    /// A signature that was not made of this list, for an extension package.
+    BadSignature,
+    /// The policy does not name the publisher of a package.
+    UnknownPublisher,
+    /// A package is signed with a key that the policy does not give to its publisher.
+    UntrustedKey,
+    /// A package that is not in the folder that belongs to it.
+    WrongPlace,
+    /// A setting that this version of WhisperCMS does not support yet.
+    NotSupportedYet,
+    /// An extension that this version of WhisperCMS cannot run.
+    IncompatibleHost,
+    /// A module that is not valid WebAssembly 2.0.
+    BadModule,
+    /// A WebAssembly component where a module is required.
+    ModuleIsComponent,
+    /// A plugin with templates or assets.
+    PluginWithPresentation,
+    /// An install was stopped while it replaced a package.
+    UnfinishedInstall,
 }
 
 impl ProblemCode {
@@ -191,6 +227,24 @@ impl ProblemCode {
             Self::BadLink => "bad-link",
             Self::HtmlNotPermitted => "html-not-permitted",
             Self::TooComplex => "too-complex",
+            Self::DuplicateKey => "duplicate-key",
+            Self::BadFileName => "bad-file-name",
+            Self::TooManyFiles => "too-many-files",
+            Self::MissingFile => "missing-file",
+            Self::ChangedFile => "changed-file",
+            Self::UnlistedFile => "unlisted-file",
+            Self::BadFileList => "bad-file-list",
+            Self::Unsigned => "unsigned",
+            Self::BadSignature => "bad-signature",
+            Self::UnknownPublisher => "unknown-publisher",
+            Self::UntrustedKey => "untrusted-key",
+            Self::WrongPlace => "wrong-place",
+            Self::NotSupportedYet => "not-supported-yet",
+            Self::IncompatibleHost => "incompatible-host",
+            Self::BadModule => "bad-module",
+            Self::ModuleIsComponent => "module-is-component",
+            Self::PluginWithPresentation => "plugin-with-presentation",
+            Self::UnfinishedInstall => "unfinished-install",
         }
     }
 }
@@ -353,7 +407,7 @@ impl Invalid {
     }
 
     /// `<subject> is invalid (N problems in M files)`, such as `policy is invalid (1 problem in
-    /// 1 file)`, or `are invalid` when the subject names two things with `and`. The error's own
+    /// 1 file)`, or `are invalid` when the subject names several things. The error's own
     /// message uses the subject `configuration`.
     #[must_use]
     pub fn summary(&self, subject: &str) -> String {
@@ -361,7 +415,7 @@ impl Invalid {
         let files = self.files.len();
         format!(
             "{subject} {} invalid ({problems} {} in {files} {})",
-            if subject.contains(" and ") {
+            if subject.contains(" and ") || subject.ends_with('s') {
                 "are"
             } else {
                 "is"

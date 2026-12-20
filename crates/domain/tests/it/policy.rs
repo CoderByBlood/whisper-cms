@@ -6,8 +6,8 @@ use domain::configuration::InvalidValue;
 use domain::policy::{
     Action, AdminIdentity, Condition, DEFAULT_ROLES_FILE, Decision, DisplayName, ExtensionId,
     ExtensionSelector, Grant, IdentityId, IdentityKind, IdentityName, ItemKind, Member,
-    POLICY_SCHEMA, PathPattern, PolicySet, Question, Reason, Resource, Role, RoleName, RuleId,
-    Scope, SignerRule, SigningKey, Status, SystemIdentity,
+    POLICY_SCHEMA, PathPattern, PolicySet, Publisher, Question, Reason, Resource, Role, RoleName,
+    RuleId, Scope, SignerRule, SigningKey, Status, SystemIdentity,
 };
 
 type TestResult = Result<(), InvalidValue>;
@@ -1003,20 +1003,99 @@ fn the_fingerprint_of_a_state_changes_with_each_of_its_parts() -> TestResult {
     let no_policy = set.fingerprint(&[]);
     let policy = set.fingerprint(&["permit(principal, action, resource);".into()]);
     let states = [
-        StateFingerprint::of(&environment, &commit, &one, &no_policy, &one),
-        StateFingerprint::of(&other_environment, &commit, &one, &no_policy, &one),
-        StateFingerprint::of(&environment, &other_commit, &one, &no_policy, &one),
-        StateFingerprint::of(&environment, &commit, &other, &no_policy, &one),
-        StateFingerprint::of(&environment, &commit, &one, &policy, &one),
-        StateFingerprint::of(&environment, &commit, &one, &no_policy, &other),
+        StateFingerprint::of(&environment, &commit, &one, &no_policy, &one, &one),
+        StateFingerprint::of(&other_environment, &commit, &one, &no_policy, &one, &one),
+        StateFingerprint::of(&environment, &other_commit, &one, &no_policy, &one, &one),
+        StateFingerprint::of(&environment, &commit, &other, &no_policy, &one, &one),
+        StateFingerprint::of(&environment, &commit, &one, &policy, &one, &one),
+        StateFingerprint::of(&environment, &commit, &one, &no_policy, &one, &other),
+        StateFingerprint::of(&environment, &commit, &one, &no_policy, &other, &one),
     ];
     let different: std::collections::HashSet<_> = states.iter().collect();
     assert_eq!(different.len(), states.len());
     assert_eq!(
         states[0],
-        StateFingerprint::of(&environment, &commit, &one, &no_policy, &one)
+        StateFingerprint::of(&environment, &commit, &one, &no_policy, &one, &one)
     );
     let shown = states[0].to_string();
     assert!(shown.starts_with("sha256:") && shown.len() == 71, "{shown}");
+    Ok(())
+}
+
+/// A set in which `ana` administrates, with `publishers`.
+fn with_publishers(
+    publishers: Vec<Publisher>,
+) -> Result<Result<PolicySet, Vec<InvalidValue>>, InvalidValue> {
+    let set = signers(vec![admin("ana", &["administrator"], false)?], Vec::new())?
+        .map_err(|_| InvalidValue::Empty)?;
+    Ok(set.with_publishers(publishers))
+}
+
+fn publisher(name: &str, keys: &[&str]) -> Result<Publisher, InvalidValue> {
+    let keys = keys.iter().map(|k| key(k)).collect::<Result<Vec<_>, _>>()?;
+    Publisher::new(IdentityName::new(name)?, keys)
+}
+
+#[test]
+fn a_publisher_has_one_or_more_different_keys() -> TestResult {
+    assert_eq!(publisher("acme", &[]), Err(InvalidValue::TooFew { min: 1 }));
+    assert_eq!(
+        publisher("acme", &[ANA_KEY, ANA_KEY]),
+        Err(InvalidValue::Duplicate)
+    );
+    let acme = publisher("acme", &[ANA_KEY])?;
+    assert_eq!(acme.name().as_str(), "acme");
+    assert_eq!(acme.keys(), [key(ANA_KEY)?]);
+    assert!(acme.signs_with(key(ANA_KEY)?.fingerprint()));
+    assert!(!acme.signs_with(key(BO_KEY)?.fingerprint()));
+    Ok(())
+}
+
+#[test]
+fn a_set_names_the_publishers_it_trusts() -> TestResult {
+    let (zoo, acme) = (publisher("zoo", &[ANA_KEY])?, publisher("acme", &[BO_KEY])?);
+    let set = with_publishers(vec![zoo.clone(), acme.clone()])?.map_err(|_| InvalidValue::Empty)?;
+    assert_eq!(set.publishers().collect::<Vec<_>>(), [&acme, &zoo]);
+    assert_eq!(set.publisher(&IdentityName::new("zoo")?), Some(&zoo));
+    assert_eq!(set.publisher(&IdentityName::new("bar")?), None);
+    Ok(())
+}
+
+#[test]
+fn every_name_and_key_of_two_publishers_is_refused() -> TestResult {
+    assert_eq!(
+        errors_of(with_publishers(vec![
+            publisher("zoo", &[ANA_KEY])?,
+            publisher("acme", &[ANA_KEY])?,
+            publisher("acme", &[ANA_KEY, BO_KEY])?,
+        ])?),
+        vec![
+            InvalidValue::DuplicatePublisher {
+                publisher: IdentityName::new("acme")?
+            },
+            InvalidValue::KeyOfTwoPublishers {
+                key: key(ANA_KEY)?.fingerprint().clone(),
+                first: IdentityName::new("acme")?,
+            }
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn the_policy_fingerprint_tells_publishers_and_their_keys_apart() -> TestResult {
+    let of = |publishers| {
+        with_publishers(publishers)?
+            .map(|set| set.fingerprint(&[]))
+            .map_err(|_| InvalidValue::Empty)
+    };
+    let none = of(Vec::new())?;
+    let one = of(vec![publisher("acme", &[ANA_KEY])?])?;
+    let other_key = of(vec![publisher("acme", &[BO_KEY])?])?;
+    let other_name = of(vec![publisher("zoo", &[ANA_KEY])?])?;
+    let both = of(vec![publisher("acme", &[ANA_KEY, BO_KEY])?])?;
+    let all = BTreeSet::from([none, one, other_key, other_name, both]);
+    assert_eq!(all.len(), 5);
+    assert_eq!(both, of(vec![publisher("acme", &[BO_KEY, ANA_KEY])?])?);
     Ok(())
 }

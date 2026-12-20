@@ -11,6 +11,15 @@ fn a_signer_is_the_same_for_the_same_seed() {
 }
 
 #[test]
+fn a_security_key_signs_for_a_key_of_its_own() {
+    let signer = Signer::new(1).unwrap();
+    let (key, signature) = signer.sign_as_security_key("git", b"x").unwrap();
+    assert_eq!(key.kind(), "sk-ssh-ed25519@openssh.com");
+    assert!(signature.starts_with("-----BEGIN SSH SIGNATURE-----\n"));
+    assert!(signer.sign_as_security_key("", b"x").is_err());
+}
+
+#[test]
 fn commits_are_signed_without_changing_anything_else() {
     let scratch = tempfile::tempdir().unwrap();
     let git = Git::new(scratch.path()).unwrap();

@@ -41,12 +41,15 @@ command, so local and CI results agree. The `xtask` crate implements it
 `specs/017-performance-benchmarks/contracts/`).
 
 - `mobile` builds the library of each crate in `admin-client-crates` (`[workspace.metadata.xtask]`
-  in the root `Cargo.toml`, currently `domain`, `application`, `adapter-config`, `adapter-secrets`, and `adapter-signing`) for every target pinned in
+  in the root `Cargo.toml`, currently `domain`, `application`, `adapter-config`, `adapter-secrets`, `adapter-signing`,
+  `adapter-index`, `adapter-markup`, and `adapter-wasm`) for every target pinned in
   `rust-toolchain.toml`. Libraries are not linked, so no Android or Apple SDK is needed and it
   runs on every desktop platform. `adapter-policy` is not in the list yet: whether `cedar-policy`
   builds for every mobile target is checked by feature 41, which adds it (TD-15).
   `adapter-secrets` builds for Android, but has no platform key source there until feature 41
   (TD-16).
+- `tests` needs the programs `git` and `ssh-keygen` (OpenSSH 8.1 or later), with which publishers sign extension
+  packages; macOS, Windows, and most Linux distributions have both.
 - `benchmarks` compares what the benchmarks cost with the commit the branch started from (below). It
   runs on Linux with Valgrind 3.22 or later (`sudo apt-get install valgrind`) and is not applicable on
   macOS and Windows, where a Linux container or CI answers it.
@@ -101,7 +104,7 @@ stay out of extensions' reach (feature 06, FR-016).
   all tests pass on every supported platform means the CI run on Linux; every other test runs in CI
   on each platform.
 - **Benchmarks** (AD-063) guard the hot paths: building the index, finding what an address names,
-  rendering, and policy decisions. They are the test target `benchmarks` of `whisper`
+  rendering, policy decisions, and checking an extension's package. They are the test target `benchmarks` of `whisper`
   (`crates/whisper/tests/benchmarks/`), so the `tests` guardrail runs each once, in a debug build, and
   a broken one fails there. The `benchmarks` guardrail builds them in release at the working tree and at
   the merge base with `main`, and counts the instructions of each with Valgrind, which gives the same
@@ -238,9 +241,14 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   extension functions and partial evaluation are out; `miette` reads the positions of its
   errors), so the policy engine stays replaceable behind the `PolicyEngine` port. The policy files
   and how Cedar evaluates them are in [policy.md](policy.md).
-- **Signatures:** only `adapter-signing` verifies signatures (`ssh-key`, with only the key types
+- **Signatures:** only `adapter-signing` verifies signatures, of commits and of extension packages (`ssh-key`, with only the key types
   that are accepted), so RSA code is not in the tree (TD-19); `domain` uses `base64ct` to read public
   keys, and `testkit` uses `ssh-key` to sign fixture commits.
+- **Extension packages:** only `adapter-wasm` reads WebAssembly, with `wasmparser` (default features off, with `std`,
+  `validate`, `features`, and `simd`), which checks modules and cannot run them; it is banned from the core. What bounds
+  the work and memory of a check is counted before it is done, never timed, so every platform refuses the same
+  packages (AD-076): keep it so when `wasmparser` is updated, and run the timing tests of `extension_timing`.
+  `domain` reads versions with `semver`.
 - **Secrets:** `domain` uses `zeroize` so that values and keys are wiped when dropped. Only
   `adapter-secrets` encrypts (`chacha20poly1305`, default features off, with `alloc`,
   `getrandom`, and `zeroize`) and reaches the platform credential stores: `security-framework` on Apple

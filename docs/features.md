@@ -268,11 +268,12 @@ runs. *(VII, IX, XIII)*
 
 ### 20. Extension packages and manifests
 
-**Status:** Planned
+**Status:** Implemented — specs/020-extension-packages/
 
 Define the extension package: a manifest, a WebAssembly module, and, for themes, templates and
 assets. Validate manifests, check semver compatibility, and verify the publisher's signature on
-install and on every load. Adds `whisper extension validate` and `whisper extension install`.
+install and on every load. Adds `whisper extension validate`, `whisper extension seal`, and
+`whisper extension install`.
 *(IX)*
 
 ### 21. Extension sandbox host

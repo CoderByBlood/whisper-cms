@@ -86,6 +86,27 @@ fn problem_codes_have_their_kebab_names() {
         (ProblemCode::UnknownParent, "unknown-parent"),
         (ProblemCode::PageCycle, "page-cycle"),
         (ProblemCode::PageTooDeep, "page-too-deep"),
+        (ProblemCode::DuplicateKey, "duplicate-key"),
+        (ProblemCode::BadFileName, "bad-file-name"),
+        (ProblemCode::TooManyFiles, "too-many-files"),
+        (ProblemCode::MissingFile, "missing-file"),
+        (ProblemCode::ChangedFile, "changed-file"),
+        (ProblemCode::UnlistedFile, "unlisted-file"),
+        (ProblemCode::BadFileList, "bad-file-list"),
+        (ProblemCode::Unsigned, "unsigned"),
+        (ProblemCode::BadSignature, "bad-signature"),
+        (ProblemCode::UnknownPublisher, "unknown-publisher"),
+        (ProblemCode::UntrustedKey, "untrusted-key"),
+        (ProblemCode::WrongPlace, "wrong-place"),
+        (ProblemCode::NotSupportedYet, "not-supported-yet"),
+        (ProblemCode::IncompatibleHost, "incompatible-host"),
+        (ProblemCode::BadModule, "bad-module"),
+        (ProblemCode::ModuleIsComponent, "module-is-component"),
+        (
+            ProblemCode::PluginWithPresentation,
+            "plugin-with-presentation",
+        ),
+        (ProblemCode::UnfinishedInstall, "unfinished-install"),
     ];
     for (code, name) in codes {
         assert_eq!(code.as_str(), name);

@@ -11,6 +11,8 @@ mod content_set;
 mod content_types;
 mod content_values;
 mod cors_rules;
+mod extension_files;
+mod extension_manifest;
 mod field_values;
 mod fields;
 mod html;

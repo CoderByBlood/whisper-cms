@@ -11,6 +11,7 @@ mod decision;
 mod fingerprint;
 mod identity;
 mod key;
+mod publisher;
 mod role;
 mod set;
 mod signer;
@@ -22,6 +23,7 @@ pub use identity::{
     DisplayName, ExtensionId, IdentityId, IdentityKind, IdentityName, RoleName, SystemIdentity,
 };
 pub use key::{KeyFingerprint, SigningKey};
+pub use publisher::Publisher;
 pub use role::{AdminIdentity, Condition, Grant, Role};
 pub use set::{ExtensionSelector, Member, PolicySet};
 pub use signer::{PathPattern, SignerRule};

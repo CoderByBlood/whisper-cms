@@ -49,14 +49,27 @@ fn read_error(error: TreeReadError) -> ReadError {
     }
 }
 
-impl<R: SiteRepository> ContentFiles for CommitContent<'_, R> {
-    fn entries(&self, root: &Path) -> Result<Vec<ContentEntry>, ReadError> {
+impl<R: SiteRepository> CommitContent<'_, R> {
+    /// The entries below `root`, as [`ContentFiles::entries`] gives them, and whether these are all:
+    /// it stops after `most` entries and after `most` folders, `root` not counted. `note` is told of
+    /// each error of the repository.
+    pub(crate) fn some_entries(
+        &self,
+        root: &Path,
+        most: usize,
+        note: impl Fn(&TreeReadError),
+    ) -> Result<(Vec<ContentEntry>, bool), ReadError> {
         let top = tree_path(root).ok_or(ReadError::NotFound)?;
         let mut found = Vec::new();
         let mut next = vec![(top, PathBuf::new())];
+        let mut folders = 0;
         let mut first = true;
-        while let Some((folder, relative)) = next.pop() {
-            let listed = self.repository.list(&self.commit, &folder);
+        while let Some((folder, relative)) = next.pop().filter(|_| found.len().max(folders) <= most)
+        {
+            let listed = self
+                .repository
+                .list(&self.commit, &folder)
+                .inspect_err(&note);
             let children = match listed {
                 Ok(children) => children,
                 Err(error) if first => return Err(read_error(error)),
@@ -73,6 +86,7 @@ impl<R: SiteRepository> ContentFiles for CommitContent<'_, R> {
                 let path = relative.join(&child.name);
                 let kind = match child.kind {
                     TreeKind::Directory => {
+                        folders += 1;
                         // A name the tree holds is always one valid component.
                         next.extend(folder.join(&child.name).ok().map(|inner| (inner, path)));
                         continue;
@@ -85,16 +99,39 @@ impl<R: SiteRepository> ContentFiles for CommitContent<'_, R> {
             }
         }
         found.sort_by(|a, b| a.path.cmp(&b.path));
-        Ok(found)
+        let all = found.len().max(folders) <= most;
+        found.truncate(most);
+        Ok((found, all))
     }
+}
 
-    fn read(&self, path: &Path, limit: u64) -> Result<Vec<u8>, ReadError> {
+impl<R: SiteRepository> CommitContent<'_, R> {
+    /// The file at `path`, as [`ContentFiles::read`] gives it. `note` is told of an error of the
+    /// repository.
+    pub(crate) fn read_noting(
+        &self,
+        path: &Path,
+        limit: u64,
+        note: impl Fn(&TreeReadError),
+    ) -> Result<Vec<u8>, ReadError> {
         let path = tree_path(path).ok_or(ReadError::NotFound)?;
         self.repository
             .read(&self.commit, &path, limit)
+            .inspect_err(note)
             .map_err(|error| match error {
                 TreeReadError::TooLarge { .. } => ReadError::TooLarge { limit },
                 other => read_error(other),
             })
+    }
+}
+
+impl<R: SiteRepository> ContentFiles for CommitContent<'_, R> {
+    fn entries(&self, root: &Path) -> Result<Vec<ContentEntry>, ReadError> {
+        self.some_entries(root, usize::MAX, |_| ())
+            .map(|(found, _)| found)
+    }
+
+    fn read(&self, path: &Path, limit: u64) -> Result<Vec<u8>, ReadError> {
+        self.read_noting(path, limit, |_| ())
     }
 }

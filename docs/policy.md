@@ -17,11 +17,12 @@ action, the rule that decided it, and the fingerprint of the policy in force.
     ├── roles.toml          roles and what they grant (kind = "roles")
     ├── identities.toml     admins, system identities, extensions, and their roles
     ├── signers.toml        who may sign changes to which paths (kind = "signers")
+    ├── publishers.toml     optional: whose extensions the site accepts (kind = "publishers")
     └── *.cedar             optional Cedar policies, for rules the TOML cannot express
 ```
 
 Every `*.toml` file in `policy/` is read, and each says what it holds with `kind`; roles,
-identities, and signer rules may be split across several files. Every `*.cedar` file is read as Cedar policy. Any
+identities, signer rules, and publishers may be split across several files. Every `*.cedar` file is read as Cedar policy. Any
 other entry is a problem (`unexpected-file`), and so is a link: policy files must be regular files.
 Each file must be UTF-8 without a byte-order mark and at most 1 MiB.
 
@@ -97,7 +98,7 @@ grants = [
 | Setting | Type | Required | Default | Meaning |
 | ------- | ---- | -------- | ------- | ------- |
 | `schema` | integer | yes | — | The schema version of this file. |
-| `kind` | string | yes | — | What the file defines: `roles`, `identities`, or `signers`. |
+| `kind` | string | yes | — | What the file defines: `roles`, `identities`, `signers`, or `publishers`. |
 | `roles.<name>` | table | yes | — | A role; the file must define at least one. |
 | `roles.<name>.description` | string | no | — | What the role is for. |
 | `roles.<name>.includes` | array of strings | no | `[]` | Roles whose grants this role also has. |
@@ -155,7 +156,7 @@ roles = ["extension"]
 | Setting | Type | Required | Default | Meaning |
 | ------- | ---- | -------- | ------- | ------- |
 | `schema` | integer | yes | — | The schema version of this file. |
-| `kind` | string | yes | — | What the file defines: `roles`, `identities`, or `signers`. |
+| `kind` | string | yes | — | What the file defines: `roles`, `identities`, `signers`, or `publishers`. |
 | `admins.<name>` | table | no | — | An admin identity, `admin:<name>`. |
 | `admins.<name>.name` | string | yes | — | The admin's name as shown to people. |
 | `admins.<name>.roles` | array of strings | yes | — | The roles the admin holds. |
@@ -172,6 +173,11 @@ A key is one line of an OpenSSH public key file, such as `~/.ssh/id_ed25519.pub`
 are `ssh-ed25519`, `sk-ssh-ed25519@openssh.com` (a security key), `ecdsa-sha2-nistp256`, and
 `ecdsa-sha2-nistp384`; RSA keys are refused. The comment after the key is ignored. An admin may have
 several keys, but no two admins may share one.
+
+`extension.manage` is for the admin client of a later version. `whisper extension install` asks no policy
+whether its user may install: it changes only files of a working copy, as any editor can. What counts is the
+signed commit that brings the extension to a server, and the rules for `extensions/*` and `policy/*` in a signers
+file decide who may sign it.
 
 ## Signers file
 
@@ -193,12 +199,17 @@ roles = ["administrator"]
 paths = ["content/*", "media/*"]
 roles = ["editor"]
 admins = ["bo"]
+
+# Cleo alone, besides administrators, may install extensions of publishers that the site trusts already.
+[[rules]]
+paths = ["extensions/*"]
+admins = ["cleo"]
 ```
 
 | Setting | Type | Required | Default | Meaning |
 | ------- | ---- | -------- | ------- | ------- |
 | `schema` | integer | yes | — | The schema version of this file. |
-| `kind` | string | yes | — | What the file defines: `roles`, `identities`, or `signers`. |
+| `kind` | string | yes | — | What the file defines: `roles`, `identities`, `signers`, or `publishers`. |
 | `rules` | array of tables | yes | — | Who may change which paths; the file must have at least one rule. |
 | `rules[].paths` | array of strings | yes | — | The paths, at least one; `*` matches any characters, also `/`. |
 | `rules[].roles` | array of strings | no | `[]` | The roles whose holders may change them. |
@@ -217,6 +228,35 @@ instance trusts is named in its [settings](configuration.md) as `trusted_commit`
 Anyone who may change `policy/*` can give themselves every other right, so grant it as carefully as
 `policy.change`. Because merge commits are judged like any other, a merge made by a hosting service's
 button is accepted only if an admin's SSH key signed it.
+
+## Publishers file
+
+A site accepts only extensions whose publisher it trusts ([extensions](extensions.md)). A new site
+trusts none, so `whisper init` writes no such file. An administrator adds a publisher's key here
+before the first install; no command does it for them.
+
+```toml
+schema = 1
+kind = "publishers"
+
+[publishers.acme]
+keys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC7pTlN1laDT6iFyPKIt8hD5lCF+l35ER6mNseZFEha0"]
+```
+
+| Setting | Type | Required | Default | Meaning |
+| ------- | ---- | -------- | ------- | ------- |
+| `schema` | integer | yes | — | The schema version of this file. |
+| `kind` | string | yes | — | What the file defines: `roles`, `identities`, `signers`, or `publishers`. |
+| `publishers.<name>` | table | yes | — | A publisher whose extensions the site accepts; the file must name at least one. |
+| `publishers.<name>.keys` | array of strings | yes | — | The SSH public keys the publisher signs with, one line each, at least one. |
+
+The name is the one before the `/` in the names of the publisher's extensions. Get a key, or its
+fingerprint, from a place you trust, such as the publisher's own website, and not from the package
+that it signed. Keys have the same types as admins' keys, and one key belongs to at most one
+publisher. Extensions are checked again at every start, so removing a key stops every extension that
+was signed with it, from the next start on.
+
+Releases of WhisperCMS before this kind of file was added refuse a policy that has one.
 
 ## Cedar policies
 
@@ -279,12 +319,13 @@ with these codes as well:
 
 | Code | Meaning |
 | ---- | ------- |
-| `unsupported-kind` | A policy file's `kind` is not `roles`, `identities`, or `signers`. |
+| `unsupported-kind` | A policy file's `kind` is not `roles`, `identities`, `signers`, or `publishers`. |
 | `unexpected-file` | An entry in `policy/` that is not a `*.toml` or `*.cedar` file. |
 | `unknown-action` | A grant names an action that is not in the catalogue; a close name is suggested. |
 | `unknown-role` | A role is included or given but not defined; a close name is suggested. |
 | `duplicate-role` | Two roles have the same name. |
-| `duplicate-identity` | An identity is defined twice. |
+| `duplicate-identity` | An identity or a publisher is defined twice. |
+| `duplicate-key` | Two publishers have the same key, so a signature would not name one of them. |
 | `role-cycle` | Roles include each other in a cycle. |
 | `forbidden-grant` | A role is given to a kind of identity that may never be allowed one of its actions. |
 | `condition-on-site-action` | `own`, `kinds`, or `statuses` limit a grant of an action that is not about an item. |

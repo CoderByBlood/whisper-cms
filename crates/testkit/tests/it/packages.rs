@@ -1,0 +1,99 @@
+//! The packages that tests are built from (specs/020-extension-packages).
+
+use std::path::Path;
+
+use application::configuration::{Node, Value};
+use application::extensions::PackageFiles;
+use application::repository::{SignatureVerifier, SignedContent};
+use domain::extension::FileList;
+use testkit::fakes::{FakePackageFiles, FakeSignatures};
+use testkit::git::Signer;
+use testkit::packages::{Package, document, manifest, modules};
+
+#[test]
+fn a_package_is_sealed_and_signed() {
+    let signer = Signer::new(1).unwrap();
+    let package = Package::theme("acme/plain", "1.0.0")
+        .signed(&signer)
+        .unwrap();
+    let list = FileList::parse(package.text("files.sha256").as_bytes()).unwrap();
+    assert_eq!(list.len(), 4);
+    assert!(package.text("files.sha256.sig").starts_with("-----BEGIN"));
+    let package = package.with("bad name", b"").signed_for_fakes(signer.key());
+    let signature = package.text("files.sha256.sig");
+    assert_eq!(
+        FakeSignatures.verify(
+            SignedContent::ExtensionPackage,
+            signature.as_bytes(),
+            list.text().as_bytes()
+        ),
+        Ok(signer.key().clone())
+    );
+    assert_eq!(package.text("no such file"), "");
+}
+
+#[test]
+fn a_package_is_the_same_in_memory_and_on_disk() {
+    let package = Package::theme("acme/plain", "1.0.0")
+        .without("assets/css/site.css")
+        .manifest_with("1.0.0", "2.0.0");
+    let folder = tempfile::tempdir().unwrap();
+    package.write(folder.path()).unwrap();
+    let fake = package.add_to(FakePackageFiles::default(), Path::new("/p"));
+    assert_eq!(package.files().len(), 3);
+    for (path, bytes) in package.files() {
+        assert_eq!(&std::fs::read(folder.path().join(path)).unwrap(), bytes);
+        assert_eq!(
+            fake.read(&Path::new("/p").join(path), u64::MAX).as_ref(),
+            Ok(bytes)
+        );
+    }
+    assert!(package.text("extension.toml").contains("2.0.0"));
+}
+
+/// The value at `keys` in `node`, with its line and column.
+fn find<'n>(node: &'n Node, keys: &[&str]) -> Option<&'n Node> {
+    keys.iter().try_fold(node, |node, name| match &node.value {
+        Value::Table(entries) => entries
+            .iter()
+            .find(|(key, _)| key.name == *name)
+            .map(|(_, node)| node),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_document_has_the_values_at_their_places() {
+    let text = format!(
+        "{}# a comment\n[agents]\nscopes = true\n[events]\n",
+        manifest("a/b", "1.0.0", "plugin")
+    );
+    let root = document(&text);
+    let found = |keys: &[&str]| {
+        find(&root, keys).map(|node| (node.value.clone(), node.position.line, node.position.column))
+    };
+    assert_eq!(found(&["schema"]), Some((Value::Integer(1), 1, 10)));
+    assert_eq!(
+        found(&["id"]),
+        Some((Value::String("a/b".to_owned()), 2, 6))
+    );
+    assert_eq!(
+        found(&["agents", "scopes"]),
+        Some((Value::Boolean(true), 8, 10))
+    );
+    assert_eq!(found(&["events"]), Some((Value::Table(Vec::new()), 9, 1)));
+    assert_eq!(found(&["id", "x"]), None);
+}
+
+#[test]
+fn modules_have_the_size_and_shape_asked_for() {
+    assert_eq!(modules::number(300), [0xac, 2]);
+    assert!(modules::small().len() < 2_200);
+    let size = modules::ordinary(1 << 20).len();
+    assert!((1 << 20..(1 << 20) + 2_100).contains(&size), "{size}");
+    let size = modules::greedy(1 << 20, 100, 100).len();
+    assert!((1_000_000..=1 << 20).contains(&size), "{size}");
+    assert!(modules::component() != modules::module(&[]));
+    assert!(modules::types(300) != modules::exports(300));
+    assert!(modules::branch_tables(2, 3, 4).len() < 100);
+}

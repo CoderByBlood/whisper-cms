@@ -14,7 +14,8 @@ is invalid, the command stops before it does anything else and reports every pro
 
 `whisper init <DIR> --admin <NAME>` creates both, and `whisper validate` checks them
 (`whisper validate --help` lists the options). The site repository also holds the site's policy,
-in `policy/`, which is described in [policy](policy.md).
+in `policy/`, which is described in [policy](policy.md), and its extensions, in `extensions/`, which are
+described in [extensions](extensions.md).
 
 ## Where the files are
 
@@ -594,4 +595,4 @@ redirect leads from, so reports are safe to share. At most 50 problems are liste
 | `redirect-hides-content` | A redirect leads from the address of an item, a term archive, or a listing, which visitors see instead. |
 
 The policy files in `policy/` are checked with the same rules, and have problem codes of their
-own: see [policy](policy.md#problems).
+own: see [policy](policy.md#problems). So have the [extensions](extensions.md#problems) in `extensions/`.

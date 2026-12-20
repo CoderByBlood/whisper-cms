@@ -117,7 +117,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Sandbox** | Isolated execution context for untrusted plugin or theme code, provided by WebAssembly. |
 | **WebAssembly (WASM)** | A portable binary format executed in a sandbox with isolated memory and no ambient access to the host. WhisperCMS uses it to isolate all extension code. |
 | **WebAssembly Module** | The compiled unit containing an extension's executable logic. |
-| **Host Interface** | A function the core exposes to extension modules across the sandbox boundary. Each is available only with the corresponding capability. |
+| **Host Interface** | What the core offers to extension modules across the sandbox boundary: functions, each available only with the corresponding capability. It has a semantic version of its own, `0.1.0` today, and each manifest says which versions its extension works with. |
 | **Execution Budget** | Host-enforced limits on the memory and execution time of an extension invocation. |
 
 ## 12.4 Extensions and Event System
@@ -131,8 +131,11 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Extension Host** | The runtime adapter managing package verification, sandbox lifecycle, capability enforcement, host services, and communication with extensions. |
 | **Capability** | A declared permission allowing limited access (e.g., filesystem read, outbound network, extension data storage, model access). Managed through manifest and sandbox policy. |
 | **Outbound Network Service** | The capability-gated host service through which extensions make outbound requests: time-bounded, circuit-broken, outside the request path unless explicitly granted with a strict time budget, and never a route to a model. |
-| **Package Signature** | The publisher's signature over an extension package, verified on install and on every load; an unsigned or mismatched package is not loaded. |
-| **Manifest** | A metadata file describing extension type, capabilities, dependencies, version compatibility, event subscriptions, page or endpoint routes, and agents. |
+| **Extension Package** | A folder with everything an extension consists of: manifest, module, a theme's templates and assets, the list of the files with their SHA-256, and the signature over that list (AD-074). |
+| **Package Fingerprint** | The SHA-256 of a package's list of files, written `sha256:<hex>`. It identifies the package with all its contents. |
+| **Package Signature** | The publisher's signature over an extension package's list of files, verified on install and on every load; an unsigned or mismatched package is not loaded. |
+| **Publisher** | Who makes and signs extensions. Their name begins the names of their extensions, `publisher/name`, and the policy of a site says which publishers it trusts, with their keys (AD-075). |
+| **Manifest** | A metadata file describing an extension's type, version, required host interface, capabilities, event subscriptions, page or endpoint routes, and agents. |
 | **Event Bus** | Core logic defining typed events and commands, phase rules, and dispatch order; the extension host executes the handlers it selects. |
 | **Event Type** | One of the standardized event categories: Request, Content, Response, or System. |
 | **Handler** | Extension code invoked by the host for an event (plugins) or a route (themes). |
@@ -223,7 +226,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Test Kit** | The `testkit` crate: port fakes and conformance suites, used by other crates only as a dev-dependency (AD-035). |
 | **Coverage** | The share of lines, regions, and functions executed by tests. Must be 100 %, reached only through contract tests, with no exclusions. |
 | **Benchmark** | A program that does the work of one hot path a fixed number of times and checks its result, so that its cost can be compared between commits. |
-| **State Fingerprint** | What `whisper serve` reports of the state it serves: a hash of the environment, the commit, the configuration, the policy, and the content of the index. Servers with the same one give the same answers at the same moment (AD-064). |
+| **State Fingerprint** | What `whisper serve` reports of the state it serves: a hash of the environment, the commit, the configuration, the policy, the loaded extensions, and the content of the index. Servers with the same one give the same answers at the same moment (AD-064). |
 | **Served Commit** | The verified commit a server started on, which every answer comes from until it stops (AD-064). |
 | **Validity** | The interval in which rendered content stays the same: between two changes of what visitors see of the item or of those it links to (AD-066). |
 | **Health Address** | `/_whisper/health`, which says whether the server accepts requests. |

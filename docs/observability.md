@@ -46,11 +46,11 @@ changes meaning once released; a new kind of failure uses an existing status or 
 | 0 | Success. |
 | 1 | Failure: an internal or otherwise unclassified error. |
 | 2 | Usage error: invalid options, arguments, or settings values. |
-| 65 | Invalid input data (`EX_DATAERR`), such as a pull that refuses a rewritten branch or an unsound repository. |
-| 66 | An input does not exist (`EX_NOINPUT`): `whisper integrity` or `whisper rebuild-index` finds no site repository. |
+| 65 | Invalid input data (`EX_DATAERR`), such as a pull that refuses a rewritten branch, an unsound repository, or an extension package that is refused. |
+| 66 | An input does not exist (`EX_NOINPUT`): `whisper integrity` or `whisper rebuild-index` finds no site repository, or there is no folder for `whisper extension`. |
 | 69 | An external resource is unavailable (`EX_UNAVAILABLE`), such as a remote to clone from, or the address `whisper serve` should listen on. |
-| 73 | A file or directory could not be created (`EX_CANTCREAT`), as when `whisper serve` cannot write its folder for media, `whisper init` meets a non-empty directory or an existing settings file, or the content index's folder cannot be created. |
-| 75 | Try again later (`EX_TEMPFAIL`): another WhisperCMS process has the content index open. |
+| 73 | A file or directory could not be created (`EX_CANTCREAT`), as when `whisper serve` cannot write its folder for media, `whisper init` meets a non-empty directory or an existing settings file, the content index's folder cannot be created, or `whisper extension` cannot write the list or the working copy. |
+| 75 | Try again later (`EX_TEMPFAIL`): another WhisperCMS process has the content index open, or is installing an extension. |
 | 77 | Permission denied (`EX_NOPERM`): the protection key does not open the secrets store, or a Git remote refuses the credentials. |
 | 78 | Invalid configuration (`EX_CONFIG`). |
 
@@ -115,7 +115,7 @@ install a subscriber, built by `adapter-telemetry`; libraries never set up outpu
   `whisper address resolve`, and `whisper.content.render` (fields `outcome`, `rendered`, `not_found`,
   `too_complex`, or the reason the index was refused; `kind`, `post`, `page`, or `custom`; and the number of `links` in the body) around `whisper content
   render`. For `whisper serve`: `whisper.server.start` (field `outcome`, `ready` or the reason it does not start),
-  with a `whisper.server.start.step` (field `step`: `repository`, `integrity`, `configuration`, or `content`) for
+  with a `whisper.server.start.step` (field `step`: `repository`, `integrity`, `configuration`, `extensions`, or `content`) for
   each step, and `whisper.http.request` (fields `method` and `outcome`, as the metric `whisper.http.requests`)
   around each request. None records an address, where a redirect leads, path, title, name, slug, field value, or
   body.
@@ -162,6 +162,8 @@ for durations and sizes), or a `Gauge` (a current value).
 | `whisper.git.operations` | counter | `1` | `operation`, `outcome` | Operations on the site repository; `operation` is `open`, `clone`, `pull`, `verify`, `signers`, `read`, or `list`, and `outcome` is `success` or the kind of error (`no_repository`, `no_source`, `trusted_commit_missing`, `unsupported_remote`, `destination_not_empty`, `unreachable`, `credentials_refused`, `credentials`, `environment_required`, `working_copy_changed`, `damaged`, `unknown_environment`, `missing_branch`, `not_found`, `not_a_file`, `not_a_directory`, `too_large`, `refused_path`, `invalid_certificate`, `io`). Each operation runs in span `whisper.git.operation` with its `operation`, `outcome`, and, for reads, `environment`; never a path's content, a token, or an address with credentials (docs/usage.md). |
 | `whisper.git.duration` | histogram | `s` | `operation` | Time to clone, pull, or verify the site repository, or to verify the signers of new commits (`signers`). |
 | `whisper.git.commits` | counter | `1` | `outcome`, `reason` | Commits whose signer was verified; `outcome` is `accepted` or `refused`, and `reason` is `none` or why it was refused, as `whisper pull --format json` names it (docs/usage.md). Each refusal also emits a `warn` event, `commit refused`, with the commit, identity, key fingerprint, reason, and path; never a signature, a key's comment, or a display name. |
+| `whisper.extension.checks` | counter | `1` | `operation`, `outcome`, `reason` | Extension packages checked; `operation` is `validate`, `seal`, `install`, or `load`, `outcome` is `accepted` or `refused`, and `reason` is `none` or the code of the first problem (docs/extensions.md). Each check runs in span `whisper.extension.check` with its `operation`, `folder`, `outcome`, and `reason`; never with what is in a file. |
+| `whisper.extension.check.duration` | histogram | `s` | `operation` | Time to check an extension package. Packages that are loaded share the check of their modules, so each time includes the wait for the others. |
 | `whisper.content.items` | counter | `1` | `kind`, `outcome` | Content items checked by `whisper validate`; `kind` is `post` or `page`, and `outcome` is `valid` or `invalid`. Recorded inside span `whisper.content.check`, whose `outcome` field is `valid` or `invalid`. Paths, titles, slugs, and authors are never labels. |
 | `whisper.index.items` | counter | `1` | `kind` | Items written to the content index by a rebuild; `kind` is `post` or `page`. Paths, titles, slugs, bodies, and commits are never labels or span fields. |
 | `whisper.index.rebuild.duration` | histogram | `s` | none | Time to rebuild the content index with `whisper rebuild-index`, recorded for each build. Recorded inside span `whisper.index.rebuild`, whose `outcome` field is `built`, `refused`, or `failed`. |

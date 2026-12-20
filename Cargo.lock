@@ -144,6 +144,7 @@ dependencies = [
  "application",
  "domain",
  "ssh-key",
+ "tempfile",
  "testkit",
 ]
 
@@ -162,6 +163,16 @@ dependencies = [
  "tracing",
  "tracing-opentelemetry",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "adapter-wasm"
+version = "0.1.0"
+dependencies = [
+ "application",
+ "domain",
+ "testkit",
+ "wasmparser",
 ]
 
 [[package]]
@@ -1191,6 +1202,7 @@ dependencies = [
  "base64ct",
  "jiff 1.1.1",
  "proptest",
+ "semver",
  "serde",
  "sha2",
  "thiserror 2.0.21",
@@ -5622,6 +5634,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "wasmparser"
+version = "0.264.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fef67d509e777f18cd3854c71b8ed194dec928860e306f620077d9b7c9b32224"
+dependencies = [
+ "bitflags 2.13.2",
+ "indexmap 2.15.0",
+]
+
+[[package]]
 name = "web-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5677,6 +5699,7 @@ dependencies = [
  "adapter-secrets",
  "adapter-signing",
  "adapter-telemetry",
+ "adapter-wasm",
  "application",
  "clap",
  "domain",

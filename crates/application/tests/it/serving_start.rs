@@ -5,8 +5,9 @@
 
 use std::path::PathBuf;
 
-use application::configuration::{ProblemCode, SourceFile};
+use application::configuration::{Node, Position, ProblemCode, SourceFile, Value};
 use application::content::Formats;
+use application::extensions::InstalledExtensions;
 use application::index::{ContentIndex, IndexError, RebuildError};
 use application::repository::GitError;
 use application::serving::{
@@ -15,13 +16,14 @@ use application::serving::{
 use domain::configuration::{
     EnvironmentName, InstanceSettings, RepositorySource, ServerSettings, SiteDirectory,
 };
-use domain::repository::RefusalReason;
+use domain::repository::{EntryKind, RefusalReason};
 use testkit::fakes::{
-    FakeCredentials, FakeFrontMatter, FakeIndex, FakeIndexStore, FakeMarkup, FakePolicyEngine,
-    FakeSignatures,
+    FakeCommit, FakeCredentials, FakeFrontMatter, FakeIndex, FakeIndexStore, FakeMarkup,
+    FakeModuleReader, FakePolicyEngine, FakeSignatures,
 };
+use testkit::packages::Package;
 
-use crate::signed::{Site, by, clone_path, source};
+use crate::signed::{Site, by, clone_path, key as signer, source};
 use crate::support::{abs, entry, replace, site_entries, site_table, table, text};
 
 /// A `site.toml` titled `title`, with the environment `production` alone.
@@ -42,6 +44,23 @@ struct Instance {
     front_matter: FakeFrontMatter,
     source: Option<RepositorySource>,
     environment: Option<&'static str>,
+}
+
+/// A commit by `ana` that installs the gallery of `acme`, signed with the key of `who`.
+fn gallery(version: &str, who: &str) -> FakeCommit {
+    let package = Package::plugin("acme/gallery", version).signed_for_fakes(&signer(who));
+    installed("acme/gallery", &package)
+}
+
+/// A commit by `ana` with `package` in the folder of the extension `id`.
+fn installed(id: &str, package: &Package) -> FakeCommit {
+    let files = package.files().iter();
+    files
+        .fold(FakeCommit::default(), |commit, (path, bytes)| {
+            let path = format!("extensions/{id}/{path}");
+            commit.entry(&path, EntryKind::File, bytes)
+        })
+        .signed_by(&signer("ana"))
 }
 
 type Outcome = Result<Started<FakeIndex, Vec<String>>, StartError>;
@@ -67,6 +86,34 @@ impl Instance {
             source: Some(source()),
             environment: Some("production"),
         }
+    }
+
+    /// An instance whose policy trusts the publisher `acme`.
+    fn with_publisher() -> Self {
+        let mut instance = Self::new();
+        let key = Node {
+            position: Position::new(5, 1),
+            value: text(&signer("acme").to_string()),
+        };
+        let acme = table(vec![entry(5, "keys", Value::Array(vec![key]))]);
+        let root = table(vec![
+            entry(1, "schema", Value::Integer(1)),
+            entry(2, "kind", text("publishers")),
+            entry(4, "publishers", table(vec![entry(4, "acme", acme)])),
+        ]);
+        let root = Node {
+            position: Position::new(1, 1),
+            value: root,
+        };
+        instance.site.files = instance
+            .site
+            .files
+            .with_document("publishers", root)
+            .with_flat_documents();
+        let _ = instance
+            .site
+            .main(by("ana", "policy/publishers.toml", "publishers"));
+        instance
     }
 
     /// The same instance, whose checked-out `site.toml` is `document`.
@@ -101,6 +148,7 @@ impl Instance {
                     front_matter: &self.front_matter,
                     markup: &FakeMarkup,
                 },
+                modules: &FakeModuleReader::default(),
                 store: &self.store,
                 metrics: &self.site.metrics,
             },
@@ -134,6 +182,9 @@ fn shown(step: StartStep<'_>) -> String {
         } => format!("repository {environment} {branch} {commit}"),
         StartStep::Integrity => "integrity".to_owned(),
         StartStep::Configuration => "configuration".to_owned(),
+        StartStep::Extensions(found) => {
+            format!("extensions {} {}", found.loaded.len(), found.refused.len())
+        }
         StartStep::Content { build, index } => format!("content {} {index:?}", build.commit),
         StartStep::Warning(StartWarning::RemoteUnavailable(error)) => {
             format!("remote {}", error.kind())
@@ -141,6 +192,9 @@ fn shown(step: StartStep<'_>) -> String {
         StartStep::Warning(StartWarning::Refused(update)) => {
             let reason = update.refusal.as_ref().map(|refusal| refusal.reason.kind());
             format!("refused {} {reason:?}", update.environment)
+        }
+        StartStep::Warning(StartWarning::Extension(package)) => {
+            format!("{} {}", package.place, package.reason)
         }
     }
 }
@@ -156,6 +210,7 @@ fn a_first_start_clones_and_indexes_and_a_second_reuses_both() {
             format!("repository production main {commit}"),
             "integrity".to_owned(),
             "configuration".to_owned(),
+            "extensions 0 0".to_owned(),
             format!("content {commit} {index}"),
         ]
     };
@@ -196,7 +251,7 @@ fn without_a_configured_remote_nothing_is_contacted() {
     let called = instance.site.fakes.calls().len();
     let (started, told) = instance.start();
     assert_eq!(started.unwrap().state, before);
-    assert_eq!(told.len(), 4);
+    assert_eq!(told.len(), 5);
     let calls = instance.site.fakes.calls().split_off(called);
     assert!(
         !calls.contains(&"fetch") && !calls.contains(&"clone"),
@@ -226,7 +281,7 @@ fn a_remote_that_cannot_be_used_stops_only_a_first_start() {
         let (started, told) = instance.start();
         assert_eq!(started.unwrap().state, before);
         assert_eq!(told.first(), Some(&format!("remote {kind}")));
-        assert_eq!(told.len(), 5);
+        assert_eq!(told.len(), 6);
     }
 }
 
@@ -377,7 +432,7 @@ fn an_index_that_cannot_be_used_is_replaced_and_one_in_use_is_not() {
         let (started, told) = instance.start();
         assert_eq!(started.unwrap().state, built.started().state);
         assert!(
-            told[3].ends_with(&format!("{:?}", IndexUse::Built)),
+            told[4].ends_with(&format!("{:?}", IndexUse::Built)),
             "{told:?}"
         );
     }
@@ -407,9 +462,9 @@ fn without_a_trusted_commit_nothing_is_opened() {
 #[test]
 fn every_failure_of_the_repository_ends_the_start() {
     let prepared = || {
-        let instance = Instance::new();
+        let instance = Instance::with_publisher();
         let _ = instance.started();
-        let _ = instance.site.main(by("ana", "media/a.txt", "a"));
+        let _ = instance.site.main(gallery("1.0.0", "acme"));
         let called = instance.site.fakes.calls().len();
         (instance, called)
     };
@@ -435,4 +490,67 @@ fn every_failure_of_the_repository_ends_the_start() {
             );
         }
     }
+}
+
+/// specs/020-extension-packages US2: the commit's packages, by the commit's policy.
+#[test]
+fn installed_extensions_are_checked_and_one_that_is_refused_is_told() {
+    let instance = Instance::with_publisher();
+    let none = instance.started();
+    assert_eq!(none.extensions, InstalledExtensions::default());
+
+    let _ = instance.site.main(gallery("1.0.0", "acme"));
+    let (first, told) = instance.start();
+    let first = first.unwrap();
+    assert_eq!(told[3], "extensions 1 0");
+    assert_eq!(told.len(), 5);
+    let version = |started: &Started<_, _>| {
+        let package = started.extensions.loaded.first();
+        package.map(|package| package.manifest().version.to_string())
+    };
+    assert_eq!(version(&first).as_deref(), Some("1.0.0"));
+
+    // A changed file, then a key that is not the publisher's: the site is served without it.
+    let changed = by("ana", "extensions/acme/gallery/module.wasm", "changed");
+    let path = "extensions/acme/gallery";
+    for (commit, reason) in [
+        (changed, "changed-file"),
+        (gallery("2.0.0", "ana"), "untrusted-key"),
+    ] {
+        let _ = instance.site.main(commit);
+        let (started, told) = instance.start();
+        let extensions = started.unwrap().extensions;
+        assert_eq!(told[3..5], ["extensions 0 1", &format!("{path} {reason}")]);
+        assert_eq!(extensions.refused[0].reason.as_str(), reason);
+        assert_ne!(extensions.refused[0].message(), "");
+    }
+
+    // Others are not affected, and what is checked out plays no part.
+    let other = Package::plugin("acme/other", "1.0.0").signed_for_fakes(&signer("acme"));
+    let _ = instance.site.main(installed("acme/other", &other));
+    let started = instance.started();
+    assert_eq!(started.extensions.loaded.len(), 1);
+    assert_eq!(started.extensions.refused.len(), 1);
+}
+
+/// The fingerprint of a state is made of the digest of the extensions too, whatever the commit.
+#[test]
+fn what_is_loaded_and_why_not_changes_the_fingerprint_of_the_extensions() {
+    let extensions = |commits: Vec<FakeCommit>| {
+        let instance = Instance::with_publisher();
+        for commit in commits {
+            let _ = instance.site.main(commit);
+        }
+        instance.started().extensions.fingerprint()
+    };
+    let changed = || by("ana", "extensions/acme/gallery/module.wasm", "changed");
+    let states = [
+        extensions(vec![]),
+        extensions(vec![gallery("1.0.0", "acme")]),
+        extensions(vec![gallery("1.0.1", "acme")]),
+        extensions(vec![gallery("1.0.0", "ana")]),
+        extensions(vec![gallery("1.0.0", "acme"), changed()]),
+    ];
+    let different: std::collections::HashSet<_> = states.iter().collect();
+    assert_eq!(different.len(), states.len());
 }

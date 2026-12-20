@@ -1,10 +1,13 @@
 //! Starting a server: everything that must hold before it listens, in one fixed order
 //! (specs/018-server-runtime research R4).
 
+use std::path::Path;
+
 use domain::configuration::{
     BranchName, EnvironmentName, Environments, Fingerprint, InstanceSettings, SiteConfiguration,
     StateFingerprint,
 };
+use domain::extension::EXTENSIONS_DIRECTORY;
 use domain::repository::{
     BranchUpdate, CommitId, EnvironmentHead, IntegrityReport, PullOutcome, UpdateStatus,
 };
@@ -12,6 +15,9 @@ use tracing::Span;
 
 use crate::configuration::{ConfigurationFiles, Invalid, load_site, load_site_at};
 use crate::content::{Formats, FrontMatter, SiteRules};
+use crate::extensions::{
+    CheckPorts, CommitPackages, InstalledExtensions, ModuleReader, RefusedPackage, check_installed,
+};
 use crate::index::{
     CommitContent, ContentIndex, IndexBuild, IndexError, IndexStore, RebuildError, index_commit,
 };
@@ -26,17 +32,19 @@ use crate::visibility::same_site;
 
 /// What starting needs.
 #[derive(Debug)]
-pub struct StartPorts<'a, R, S, F, E, P, K, I, M> {
+pub struct StartPorts<'a, R, S, F, E, P, K, W, I, M> {
     /// Opens and clones the site's repository.
     pub repositories: &'a R,
-    /// Verifies the signatures of commits.
+    /// Verifies the signatures of commits and extensions.
     pub verifier: &'a S,
-    /// Reads the configuration and the policy files.
+    /// Reads the configuration, the policy files, and the manifests of extensions.
     pub files: &'a F,
     /// Decides who may change which paths.
     pub engine: &'a E,
     /// Reads the content's front matter and bodies.
     pub formats: Formats<'a, P, K>,
+    /// Checks the modules of extensions.
+    pub modules: &'a W,
     /// Holds the index.
     pub store: &'a I,
     /// Where operations are counted.
@@ -70,6 +78,8 @@ pub enum StartWarning {
     RemoteUnavailable(GitError),
     /// A branch was not moved, or was moved back, as a commit of it was refused.
     Refused(Box<BranchUpdate>),
+    /// An installed extension is not loaded.
+    Extension(RefusedPackage),
 }
 
 /// What an observer is told, as it happens.
@@ -88,6 +98,9 @@ pub enum StartStep<'a> {
     Integrity,
     /// The configuration and the policy of the commit are valid.
     Configuration,
+    /// Every installed extension of the commit is checked. Each that is refused is also told of as a
+    /// warning.
+    Extensions(&'a InstalledExtensions),
     /// The content is valid and indexed.
     Content {
         /// What the index holds.
@@ -152,6 +165,8 @@ pub struct Started<I, C> {
     pub site: SiteConfiguration,
     /// The policy of the served commit.
     pub policy: LoadedPolicy<C>,
+    /// The extensions of the served commit, each checked completely.
+    pub extensions: InstalledExtensions,
     /// What is served.
     pub state: ServedState,
 }
@@ -159,7 +174,8 @@ pub struct Started<I, C> {
 /// Prepares the site of `settings` to be served, in this order, telling `observer` of each step once
 /// it is done: gets the repository, cloned or brought up to date with the configured remote, and
 /// verifies every environment's commits; checks its integrity; loads the configuration and the
-/// policy of the served commit; and opens the index, building it when it is not of that commit. Once
+/// policy of the served commit; checks its installed extensions, of which one that is refused is a
+/// warning; and opens the index, building it when it is not of that commit. Once
 /// the site's environments are read, the working copy is not read again but by the integrity check.
 /// A remote that cannot be used is a warning when the repository is there. `credentials` gives those
 /// for the remote, from the site's environments once they are known. Runs in the span
@@ -168,8 +184,8 @@ pub struct Started<I, C> {
 /// # Errors
 ///
 /// [`StartError`], of the first step that fails.
-pub fn start<R, S, F, E, P, K, I, M, C>(
-    ports: &StartPorts<'_, R, S, F, E, P, K, I, M>,
+pub fn start<R, S, F, E, P, K, W, I, M, C>(
+    ports: &StartPorts<'_, R, S, F, E, P, K, W, I, M>,
     settings: &InstanceSettings,
     credentials: impl Fn(Option<&Environments>) -> C,
     mut observer: impl FnMut(StartStep<'_>),
@@ -181,6 +197,7 @@ where
     E: PolicyEngine,
     P: FrontMatter,
     K: ContentMarkup,
+    W: ModuleReader,
     I: IndexStore,
     M: Metrics,
     C: RemoteCredentials,
@@ -204,6 +221,14 @@ where
         let (site, configuration, policy) = step_span("configuration")
             .in_scope(|| load_settled(ports, &repository, &served.commit))?;
         observer(StartStep::Configuration);
+        let extensions = step_span("extensions")
+            .in_scope(|| load_extensions(ports, &repository, &served.commit, &policy))?;
+        observer(StartStep::Extensions(&extensions));
+        for package in &extensions.refused {
+            observer(StartStep::Warning(&StartWarning::Extension(
+                package.clone(),
+            )));
+        }
         let (index, index_use) = step_span("content").in_scope(|| {
             open_index(ports, &repository, &served.commit, &site, &policy)
                 .map_err(StartError::Index)
@@ -217,12 +242,14 @@ where
             &served.commit,
             &configuration,
             &policy.fingerprint,
+            &extensions.fingerprint(),
             &index.build().digest,
         );
         Ok(Started {
             index,
             site,
             policy,
+            extensions,
             state: ServedState {
                 environment: served.environment,
                 commit: served.commit,
@@ -258,8 +285,8 @@ struct Served {
 
 /// The repository, cloned or brought up to date, with every environment's commits verified; the
 /// site's environments; and what is to be served.
-fn get_repository<R, S, F, E, P, K, I, M, C>(
-    ports: &StartPorts<'_, R, S, F, E, P, K, I, M>,
+fn get_repository<R, S, F, E, P, K, W, I, M, C>(
+    ports: &StartPorts<'_, R, S, F, E, P, K, W, I, M>,
     settings: &InstanceSettings,
     credentials: impl Fn(Option<&Environments>) -> C,
     observer: &mut impl FnMut(StartStep<'_>),
@@ -397,8 +424,8 @@ fn sound(report: IntegrityReport) -> Result<(), StartError> {
 type Settled<C> = (SiteConfiguration, Fingerprint, LoadedPolicy<C>);
 
 /// The configuration and the policy of `commit`, whatever the working copy holds.
-fn load_settled<R, S, F, E, P, K, I, M>(
-    ports: &StartPorts<'_, R, S, F, E, P, K, I, M>,
+fn load_settled<R, S, F, E, P, K, W, I, M>(
+    ports: &StartPorts<'_, R, S, F, E, P, K, W, I, M>,
     repository: &impl SiteRepository,
     commit: &CommitId,
 ) -> Result<Settled<E::Compiled>, StartError>
@@ -414,9 +441,38 @@ where
     Ok((site, configuration, policy))
 }
 
+/// The installed extensions of `commit`, each checked by its `policy`, whatever the working copy
+/// holds.
+fn load_extensions<R, S, F, E, P, K, W, I, M, C>(
+    ports: &StartPorts<'_, R, S, F, E, P, K, W, I, M>,
+    repository: &impl SiteRepository,
+    commit: &CommitId,
+    policy: &LoadedPolicy<C>,
+) -> Result<InstalledExtensions, GitError>
+where
+    S: SignatureVerifier,
+    F: ConfigurationFiles,
+    W: ModuleReader,
+    M: Metrics,
+{
+    let packages = CommitPackages::new(repository, commit.clone());
+    let installed = check_installed(
+        &CheckPorts {
+            files: &packages,
+            documents: ports.files,
+            verifier: ports.verifier,
+            modules: ports.modules,
+            metrics: ports.metrics,
+        },
+        Path::new(EXTENSIONS_DIRECTORY),
+        Some(&policy.set),
+    );
+    packages.failure().map_or(Ok(installed), Err)
+}
+
 /// The index of `commit` with the settings of `site`: the one there is, or a new one.
-fn open_index<R, S, F, E, P, K, I, M>(
-    ports: &StartPorts<'_, R, S, F, E, P, K, I, M>,
+fn open_index<R, S, F, E, P, K, W, I, M>(
+    ports: &StartPorts<'_, R, S, F, E, P, K, W, I, M>,
     repository: &impl SiteRepository,
     commit: &CommitId,
     site: &SiteConfiguration,

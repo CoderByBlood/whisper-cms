@@ -355,10 +355,24 @@ fn a_start_after_one_that_was_killed_is_a_normal_start() {
     }
 }
 
+#[test]
+fn a_start_after_one_that_was_killed_while_it_moved_a_branch_is_a_normal_start() {
+    let site = pulled(ONE);
+    site.commit("main", &[("content/posts/new.md", text(HELLO).as_bytes())]);
+    let git = site.work.join("site/repository/.git");
+    let records = git.join("whisper/references");
+    fs::create_dir_all(&records).unwrap();
+    fs::write(records.join("0"), "refs/heads/main\npacked-refs\n").unwrap();
+    let lock = git.join("refs/heads/main.lock");
+    fs::write(&lock, "").unwrap();
+    Serving::start(&site, &[]).kill();
+    assert!(!lock.exists());
+}
+
 /// The fingerprint of the fixed site below, which every platform must give. It changes with the
 /// program's index schema and with what is indexed; then start the test, see that only that changed,
 /// and write the new one here.
-const FIXED: &str = "sha256:6bb409d9015d1f5bb6ff789b04f3aba5b298df86e157d09eb56151950adb9681";
+const FIXED: &str = "sha256:39d600248234081b59fa30a6278c974a87d8cdbc351e4baf43186a25c940b5b8";
 
 /// A commit of the `git fast-import` stream of the fixed site.
 fn fixed_commit(time: u32, from: &str, files: &[(&str, &str)]) -> String {

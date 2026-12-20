@@ -62,7 +62,7 @@ workspace {
 
                 # Stateful runtime services: adapters behind application ports
                 group "Runtime adapters" {
-                    ExtensionHost = component ExtensionHost "Extension Host (adapter crate: package signature and manifest validation, sandbox lifecycle, capability enforcement, execution budgets)" "Rust" "Component,Adapter,Runtime"
+                    ExtensionHost = component ExtensionHost "Extension Host (adapter crate: sandbox lifecycle, capability enforcement, execution budgets)" "Rust" "Component,Adapter,Runtime"
                     TemplateEngine = component TemplateEngine "Template Engine (adapter crate; renders precompiled theme templates)" "Rust" "Component,Adapter,Runtime"
                     AgentRuntime = component AgentRuntime "Agent Runtime (adapter crate; schedules and supervises agent tasks outside the request path)" "Rust" "Component,Adapter,Runtime"
                 }
@@ -84,6 +84,8 @@ workspace {
                     OpsAdapter = component OpsAdapter "Operational Store Adapter (adapter-ops; change proposals, decisions, audit log, visitor personal data, operational settings)" "Embedded store" "Component,Adapter,Outbound"
                     PolicyEngine = component PolicyEngine "Policy Engine (declarative authorization)" "Rust" "Component,Adapter,Outbound,Security"
                     Secrets = component Secrets "Secrets Store (credentials, keys; never exposed to extensions)" "Rust" "Component,Adapter,Outbound,Security"
+                    SignatureVerifier = component SignatureVerifier "Signature Verifier (adapter-signing; says which SSH key signed a commit or an extension package)" "Rust" "Component,Adapter,Outbound,Security"
+                    ModuleChecker = component ModuleChecker "Module Checker (adapter-wasm; says whether a WebAssembly module is valid and within the limits; runs nothing)" "Rust" "Component,Adapter,Outbound,Security"
                     CertificateAuthorityAdapter = component CertificateAuthorityAdapter "Certificate Authority Adapter (adapter-acme; orders and renews certificates)" "Rust" "Component,Adapter,Outbound,Security"
                     ModelGateway = component ModelGateway "Model Gateway (adapter-models; the only route to a model; never a dependency of request-path crates)" "Rust" "Component,Adapter,Outbound,Security"
                 }
@@ -97,23 +99,24 @@ workspace {
                 ExtensionHost -> TemplateEngine "Renders templates with the theme's context"
                 ExtensionHost -> CoreServices "Serves capability-gated host interfaces (content queries, change-proposal submission, outbound network)"
                 ExtensionHost -> PolicyEngine "Checks capabilities and policies"
-                ExtensionHost -> GitAdapter "Loads extension packages at startup"
+                CoreServices -> SignatureVerifier "Verifies the signatures of commits and extension packages"
+                CoreServices -> ModuleChecker "Checks the modules of extension packages"
+                CoreServices -> ExtensionHost "Hands over checked extension packages at startup"
                 CoreServices -> EventBus "Emits content and system events"
                 CoreServices -> IndexAdapter "Updates and queries the content index"
                 CoreServices -> RenderedCache "Keeps and reuses rendered content"
                 CoreServices -> MarkupAdapter "Checks bodies and renders them as safe HTML"
                 CoreServices -> OpsAdapter "Records change proposals, decisions, and the audit log; reads visitor personal data for rendering"
-                CoreServices -> GitAdapter "Reads content and configuration; verifies commit signers; exchanges pending change proposals on the review branch"
+                CoreServices -> GitAdapter "Reads content, configuration, and extension packages; verifies commit signers; exchanges pending change proposals on the review branch"
                 CoreServices -> PolicyEngine "Authorizes privileged actions and decides change proposals"
                 CoreServices -> ExtDataAdapter "Reads extension data; applies approved changes to it"
                 CoreServices -> OutboundNetwork "Performs granted outbound calls for extensions"
-                CLI -> CoreServices "Invokes setup and maintenance commands"
+                CLI -> CoreServices "Invokes setup, maintenance, and extension commands"
                 CLI -> IngressController "Starts and stops"
                 CLI -> WebServer "Starts and stops"
                 CoreServices -> CertificateAuthorityAdapter "Orders a certificate when one is due"
                 CoreServices -> IngressController "Puts a certificate in use"
                 CoreServices -> Secrets "Keeps the automatic certificate"
-                CLI -> ExtensionHost "Installs, upgrades, and validates extensions"
 
                 # Agent tasks (outside the request path)
                 EventBus -> AgentRuntime "Delivers agent triggers from outside the request path"
@@ -257,6 +260,7 @@ workspace {
             include ThemeHandlers PluginHandlers
             include IndexAdapter MarkupAdapter RenderedCache OpsAdapter GitAdapter PolicyEngine ExtDataAdapter
             exclude "CoreServices -> IngressController"
+            exclude "CoreServices -> ExtensionHost"
             autolayout lr
             title "WhisperCMS - Server - Request Path (no model interaction)"
         }
@@ -267,17 +271,18 @@ workspace {
             include ModelGateway PolicyEngine Secrets ModelEndpoint OutboundNetwork ExternalServices
             exclude "EventBus -> ExtensionHost"
             exclude "CoreServices -> EventBus"
+            exclude "CoreServices -> ExtensionHost"
             autolayout lr
             title "WhisperCMS - Server - Agent Path (outside the request path)"
         }
 
         component Server WhisperCMS-Component-Server-Operations {
             include admin CLI CoreServices
-            include IngressController WebServer ExtensionHost
+            include IngressController WebServer
             include GitAdapter IndexAdapter MarkupAdapter OpsAdapter PolicyEngine
+            include SignatureVerifier ModuleChecker
             include Secrets CertificateAuthorityAdapter CertificateAuthority
             exclude "IngressController -> WebServer"
-            exclude "ExtensionHost -> CoreServices"
             autolayout lr
             title "WhisperCMS - Server - Operations (CLI setup and maintenance)"
         }

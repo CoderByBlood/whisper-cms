@@ -74,6 +74,7 @@ Git acts as the **delivery and control channel** between admin and server, repla
   - Optional outbound OTLP/HTTP to a telemetry collector on the same host; another host only when explicitly allowed (TD-14).
 - **Persistence:**
   - Git repository cloned to local storage by `whisper pull`, from a local path (which needs the `git` program installed) or an `https://` address; SSH addresses are refused for now (TD-17). A private remote needs its token stored as `git.remote.token` for the instance's environment; a self-hosted server with a private certificate authority is trusted through the `repository_certificate` setting. Each instance's settings also name its `trusted_commit`, which the operator copies from a source they trust; every later commit is verified from there.
+  - Extension packages in `extensions/<publisher>/<name>/` in the repository, byte for byte as their publishers signed them. `whisper extension install` writes them there, with its own notes in `.git/whisper/install/`.
   - Content index in `index/` in the site directory, one `redb` file (`content.redb`). It is derived: never backed up, deletable at any time, and rebuilt by `whisper rebuild-index` from the checked-out commit. Only one process at a time opens it; another gets exit status 75 (R-25).
   - Operational store and extension data store on local storage. They are authoritative: backed up, with tested restores.
   - Secrets store in `secrets/` in the site directory, owner-only on Unix. With an automatic certificate it also holds that certificate, its key, and the account at the authority, so several servers for one name each have their own. It is authoritative and belongs to the instance, not the site: each instance holds only its own environments' credentials, and it is never replicated to other instances. Back it up, and back up its protection key separately.
@@ -84,8 +85,8 @@ Git acts as the **delivery and control channel** between admin and server, repla
 `whisper serve` runs a server in the foreground, for a service manager to start, stop with `SIGTERM`, and check at `/_whisper/health`. It serves one environment of one instance.
 
 1. Clone or update Git repository on start, and verify commit signers.
-2. Update the content index from repository content.
-3. Verify signatures, then validate, load, and sandbox plugins/themes.
+2. Check the extension packages, their signatures first; leave out those that are refused.
+3. Update the content index from repository content, then load and sandbox plugins/themes.
 4. Start the ingress controller and web server.
 5. Serve requests and dispatch events.
 6. Pull Git updates and verify their signers. Content-only commits are re-ingested by the running instance; commits that change configuration, extensions, or policies are applied by starting a new instance and switching traffic to it once it is ready (blue-green). Unauthorized commits are refused and reported.

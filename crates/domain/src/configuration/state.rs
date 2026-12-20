@@ -13,14 +13,16 @@ use crate::repository::CommitId;
 pub struct StateFingerprint(Fingerprint);
 
 impl StateFingerprint {
-    /// The fingerprint of serving `environment` at `commit`, whose site configuration and policy
-    /// have these fingerprints, from an index whose content has the digest `index`.
+    /// The fingerprint of serving `environment` at `commit`, whose site configuration, policy,
+    /// and installed extensions have these fingerprints, from an index whose content has the digest
+    /// `index`.
     #[must_use]
     pub fn of(
         environment: &EnvironmentName,
         commit: &CommitId,
         configuration: &Fingerprint,
         policy: &PolicyFingerprint,
+        extensions: &Fingerprint,
         index: &Fingerprint,
     ) -> Self {
         let lines = [
@@ -28,6 +30,7 @@ impl StateFingerprint {
             ("commit", commit.to_string()),
             ("configuration", configuration.to_string()),
             ("policy", policy.to_string()),
+            ("extensions", extensions.to_string()),
             ("index", index.to_string()),
         ];
         Self(Fingerprint::of_lines(

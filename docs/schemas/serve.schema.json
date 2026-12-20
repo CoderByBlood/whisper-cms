@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "whisper serve --format json",
-  "description": "What `whisper serve --format json` writes, one line for each document: one when the site is served, or one when the server does not start (specs/018-server-runtime contracts/whisper-cli.md, specs/019-ingress-controller contracts/library-api.md).",
+  "description": "What `whisper serve --format json` writes, one line for each document: one when the site is served, or one when the server does not start (specs/018-server-runtime contracts/whisper-cli.md, specs/019-ingress-controller contracts/library-api.md, specs/020-extension-packages contracts/whisper-cli.md).",
   "oneOf": [{ "$ref": "#/$defs/serving" }, { "$ref": "#/$defs/refused" }],
   "$defs": {
     "serving": {
       "type": "object",
-      "required": ["outcome", "way", "url", "address", "environment", "commit", "fingerprint", "certificate", "index"],
+      "required": ["outcome", "way", "url", "address", "environment", "commit", "fingerprint", "certificate", "index", "extensions"],
       "additionalProperties": false,
       "properties": {
         "outcome": { "const": "serving" },
@@ -52,6 +52,43 @@
         "index": {
           "description": "Whether the content index was already that of the commit, or had to be built.",
           "enum": ["reused", "built"]
+        },
+        "extensions": {
+          "description": "The installed extensions of the commit, each checked completely at this start.",
+          "type": "object",
+          "required": ["loaded", "refused"],
+          "additionalProperties": false,
+          "properties": {
+            "loaded": {
+              "description": "Those that passed, in the order of their names.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["id", "version", "kind", "package"],
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "description": "Its name, `<publisher>/<name>`.", "type": "string" },
+                  "version": { "description": "Its version.", "type": "string" },
+                  "kind": { "description": "What it is.", "enum": ["plugin", "theme"] },
+                  "package": { "description": "Identifies everything in it: the SHA-256 of the list of its files.", "type": "string" }
+                }
+              }
+            },
+            "refused": {
+              "description": "Those that are not loaded. The site is served without them.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["path", "reason", "message"],
+                "additionalProperties": false,
+                "properties": {
+                  "path": { "description": "Its folder in the site repository.", "type": "string" },
+                  "reason": { "description": "The code of the first problem in the order of the checks, such as `changed-file` (docs/extensions.md lists them).", "type": "string" },
+                  "message": { "description": "What is wrong, for people.", "type": "string" }
+                }
+              }
+            }
+          }
         }
       }
     },

@@ -15,9 +15,11 @@ use adapter_policy::CedarEngine;
 use adapter_secrets::{AnyKeySource, FileSecretsStore};
 use adapter_signing::SshSignatures;
 use adapter_telemetry::OtelMetrics;
+use adapter_wasm::WasmModules;
 use application::certificates::Step;
 use application::configuration::{Overrides, load_settings};
 use application::content::Formats;
+use application::extensions::InstalledExtensions;
 use application::index::{IndexStore, RebuildError};
 use application::repository::SecretCredentials;
 use application::serving::{
@@ -26,10 +28,12 @@ use application::serving::{
 };
 use domain::certificate::CertificateFacts;
 use domain::configuration::{Environments, InstanceSettings};
+use domain::extension::EXTENSIONS_DIRECTORY;
 use domain::ingress::TrustedProxies;
 use domain::repository::{BranchUpdate, IntegrityReport};
 use domain::serving_way::{CertificateSource, ServingWay, WayProblem};
 use jiff::Timestamp;
+use serde_json::{Value, json};
 
 use crate::certificate::{Keeper, KeptFor, NoCertificate};
 use crate::cli::{ReportFormat, ServeArgs};
@@ -106,6 +110,8 @@ pub struct Announcement {
     address: SocketAddr,
     state: ServedState,
     index: IndexUse,
+    /// The installed extensions, as JSON has them.
+    extensions: Value,
 }
 
 impl Announcement {
@@ -136,8 +142,8 @@ impl Announcement {
         }
     }
 
-    fn json(&self, certificate: Option<&CertificateFacts>) -> serde_json::Value {
-        serde_json::json!({
+    fn json(&self, certificate: Option<&CertificateFacts>) -> Value {
+        json!({
             "outcome": "serving",
             "way": self.way,
             "url": self.url,
@@ -145,12 +151,13 @@ impl Announcement {
             "environment": self.state.environment.as_str(),
             "commit": self.state.commit.as_str(),
             "fingerprint": self.state.fingerprint.to_string(),
-            "certificate": certificate.map(|facts| serde_json::json!({
+            "certificate": certificate.map(|facts| json!({
                 "names": facts.names(),
                 "issuer": facts.issuer(),
                 "ends": facts.not_after().to_string(),
             })),
             "index": index_word(self.index),
+            "extensions": self.extensions,
         })
     }
 }
@@ -169,7 +176,11 @@ fn prepare(
     let named = settings.server().environment.as_ref();
     let mut used = IndexUse::Built;
     let Started {
-        index, site, state, ..
+        index,
+        site,
+        state,
+        extensions,
+        ..
     } = start(
         &StartPorts {
             repositories: &repositories,
@@ -180,6 +191,7 @@ fn prepare(
                 front_matter: &DocumentFrontMatter,
                 markup: &Markdown,
             },
+            modules: &WasmModules::default(),
             store: &RedbIndex::new(directory.index()),
             metrics,
         },
@@ -218,14 +230,16 @@ fn prepare(
         markup: Markdown,
         metrics: metrics.clone(),
     };
-    open(format, settings, (site, state, used), (store, keys))
+    let told = (state, used, extensions_json(&extensions));
+    open(format, settings, site, told, (store, keys))
 }
 
 /// Finds the way to serve `site`, with its certificate if it needs one, and listens.
 fn open(
     format: ReportFormat,
     settings: &InstanceSettings,
-    (site, state, index): (Site, ServedState, IndexUse),
+    site: Site,
+    (state, index, extensions): (ServedState, IndexUse, Value),
     (store, keys): (FileSecretsStore, AnyKeySource),
 ) -> Result<Ready, ExitStatus> {
     let base_address = site.site.base_address();
@@ -282,6 +296,7 @@ fn open(
             address,
             state,
             index,
+            extensions,
         },
         keeper,
     })
@@ -398,6 +413,10 @@ fn tell(format: ReportFormat, step: &StartStep<'_>) {
         StartStep::Integrity => "integrity   no problems\n".to_owned(),
         // The content is checked with the configuration, and the next line tells of both.
         StartStep::Configuration => return,
+        StartStep::Extensions(found) => match extensions_line(found) {
+            Some(line) => line,
+            None => return,
+        },
         StartStep::Content { build, index } => {
             format!("index       {}, {}\n", index_word(*index), items(build))
         }
@@ -420,7 +439,65 @@ fn warning_text(warning: &StartWarning) -> String {
             update.branch,
             refusal_text(update)
         ),
+        StartWarning::Extension(package) => {
+            let what = if package.place == EXTENSIONS_DIRECTORY {
+                "something in the folder extensions".to_owned()
+            } else {
+                format!("the extension {}", package.place)
+            };
+            format!(
+                "warning: {what} is not loaded: {} ({}); `whisper validate` tells more\n",
+                package.message(),
+                package.reason
+            )
+        }
     }
+}
+
+/// The loaded extensions of `found`, if the site has any at all.
+fn extensions_line(found: &InstalledExtensions) -> Option<String> {
+    let loaded: Vec<String> = found
+        .loaded
+        .iter()
+        .map(|package| {
+            let manifest = package.manifest();
+            format!("{} {} ({})", manifest.id(), manifest.version, manifest.kind)
+        })
+        .collect();
+    match (loaded.as_slice(), found.refused.as_slice()) {
+        ([], []) => None,
+        ([], _) => Some("extensions  none\n".to_owned()),
+        _ => Some(format!("extensions  {}\n", loaded.join(", "))),
+    }
+}
+
+/// `found` as docs/schemas/serve.schema.json describes it.
+fn extensions_json(found: &InstalledExtensions) -> Value {
+    let loaded: Vec<Value> = found
+        .loaded
+        .iter()
+        .map(|package| {
+            let manifest = package.manifest();
+            json!({
+                "id": manifest.id().to_string(),
+                "version": manifest.version.to_string(),
+                "kind": manifest.kind.as_str(),
+                "package": package.fingerprint().to_string(),
+            })
+        })
+        .collect();
+    let refused: Vec<Value> = found
+        .refused
+        .iter()
+        .map(|package| {
+            json!({
+                "path": package.place,
+                "reason": package.reason.as_str(),
+                "message": package.message(),
+            })
+        })
+        .collect();
+    json!({ "loaded": loaded, "refused": refused })
 }
 
 /// Why the branch of `update` was not moved to the remote's commit.
@@ -471,7 +548,7 @@ fn refuse(format: ReportFormat, reason: &str, text: &str, message: &str) {
         ReportFormat::Human => warn(text),
         ReportFormat::Json => print(&format!(
             "{}\n",
-            serde_json::json!({ "outcome": "refused", "reason": reason, "message": message })
+            json!({ "outcome": "refused", "reason": reason, "message": message })
         )),
     }
 }

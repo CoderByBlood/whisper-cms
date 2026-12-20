@@ -84,6 +84,9 @@ pub enum Command {
     /// Works with the site's redirects.
     #[command(subcommand)]
     Redirect(RedirectCommand),
+    /// Checks, seals, and installs extensions.
+    #[command(subcommand)]
+    Extension(ExtensionCommand),
     /// Serves the site to its visitors over HTTP. First brings the repository up to date and
     /// verifies it, checks the site, and indexes its content; then listens until it is stopped with
     /// Ctrl+C or by the system.
@@ -114,6 +117,9 @@ impl Command {
             Self::Type(TypeCommand::List(_)) => "type-list",
             Self::Address(AddressCommand::Resolve(_)) => "address-resolve",
             Self::Redirect(RedirectCommand::List(_)) => "redirect-list",
+            Self::Extension(ExtensionCommand::Validate(_)) => "extension-validate",
+            Self::Extension(ExtensionCommand::Seal(_)) => "extension-seal",
+            Self::Extension(ExtensionCommand::Install(_)) => "extension-install",
             Self::Serve(_) => "serve",
             Self::SelfTest(_) => "self-test",
         }
@@ -370,6 +376,76 @@ pub enum FailKind {
     Unavailable,
     /// An internal error (exit status 1).
     Internal,
+}
+
+/// The `extension` commands (specs/020-extension-packages/contracts/whisper-cli.md).
+#[derive(Subcommand)]
+pub enum ExtensionCommand {
+    /// Checks an extension package completely, without running anything of it, and reports every
+    /// problem or describes it.
+    Validate(ExtensionValidateArgs),
+    /// Checks a package, writes the list of its files, and shows how to sign it. Never asks for a
+    /// private key.
+    Seal(ExtensionSealArgs),
+    /// Installs a package in the working copy of a site, if the site's policy trusts its publisher.
+    /// Commits nothing.
+    Install(ExtensionInstallArgs),
+}
+
+/// Options of `extension validate`.
+#[derive(Args)]
+pub struct ExtensionValidateArgs {
+    /// The folder of the package.
+    #[arg(value_name = "FOLDER")]
+    pub folder: PathBuf,
+
+    /// Also check that the policy in this working copy of a site trusts the publisher's key.
+    #[arg(long, value_name = "REPOSITORY")]
+    pub site: Option<PathBuf>,
+
+    /// How to write the report.
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    pub format: ReportFormat,
+}
+
+/// Options of `extension seal`.
+#[derive(Args)]
+pub struct ExtensionSealArgs {
+    /// The folder of the package.
+    #[arg(value_name = "FOLDER")]
+    pub folder: PathBuf,
+
+    /// How to write the report.
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    pub format: ReportFormat,
+}
+
+/// Options of `extension install`.
+#[derive(Args)]
+pub struct ExtensionInstallArgs {
+    /// The folder of the package.
+    #[arg(value_name = "FOLDER")]
+    pub folder: PathBuf,
+
+    /// Install it in the place of another version that is installed.
+    #[arg(long)]
+    pub replace: bool,
+
+    /// Which site to install it in.
+    #[command(flatten)]
+    pub instance: InstanceArgs,
+
+    /// Install it in this working copy of a site, without any local settings.
+    #[arg(
+        long,
+        value_name = "REPOSITORY",
+        conflicts_with_all = ["settings", "site_dir", "repository"]
+    )]
+    pub site: Option<PathBuf>,
+
+    /// How to write the report.
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    pub format: ReportFormat,
 }
 
 /// The options that say which site this instance uses. Each overrides its environment variable,

@@ -1,0 +1,201 @@
+//! Installing a package in the working copy of a site (specs/020-extension-packages research R9,
+//! R11).
+
+use std::path::Path;
+
+use domain::extension::{EXTENSIONS_DIRECTORY, ExtensionVersion};
+use domain::policy::{ExtensionId, PolicySet};
+use domain::repository::RepositoryPath;
+
+use super::check::prepare;
+use super::contents::at;
+use super::{
+    CheckError, CheckPorts, CheckedPackage, ModuleReader, Operation, PackageFiles, PackagePlace,
+    PlaceError, check_package,
+};
+use crate::configuration::{ConfigurationFiles, Invalid};
+use crate::policy::{PolicyEngine, load_policy};
+use crate::repository::SignatureVerifier;
+use crate::telemetry::Metrics;
+
+/// What is to be installed, and where.
+#[derive(Clone, Copy, Debug)]
+pub struct Installation<'a> {
+    /// The folder of the package, as an absolute path without links.
+    pub folder: &'a Path,
+    /// The top of the site repository's working copy, as an absolute path without links.
+    pub site: &'a Path,
+    /// Whether an installed package of the same name gives way.
+    pub replace: bool,
+}
+
+/// What an install did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InstallOutcome {
+    /// There was none of that name.
+    Installed,
+    /// It took the place of another.
+    Replaced {
+        /// The version there was; `None` when what was there was not a valid package.
+        from: Option<ExtensionVersion>,
+    },
+    /// The very same package was installed already, and nothing was written.
+    Unchanged,
+}
+
+/// An installed package.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Installed {
+    /// What was done.
+    pub outcome: InstallOutcome,
+    /// The package.
+    pub package: CheckedPackage,
+    /// Its folder in the site repository.
+    pub place: RepositoryPath,
+    /// Whether an earlier install that was interrupted was put right first.
+    pub recovered: bool,
+}
+
+/// Why nothing was installed. The working copy is as it was.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum InstallError {
+    /// The package was not accepted, or was changed while it was installed.
+    #[error(transparent)]
+    Check(CheckError),
+    /// The site's policy is not valid, so it cannot say whom the site trusts.
+    #[error("{}", .0.summary("the policy of the site"))]
+    Policy(Invalid),
+    /// Another version is installed, or something that is no valid package, and it was not to be
+    /// replaced.
+    #[error(
+        "{id} {} is installed; to install {offered} in its place, add --replace",
+        installed.as_ref().map_or_else(|| "in an unknown or damaged version".to_owned(), ToString::to_string)
+    )]
+    AlreadyInstalled {
+        /// The extension.
+        id: Box<ExtensionId>,
+        /// The version there is; `None` when what is there is not a valid package.
+        installed: Option<ExtensionVersion>,
+        /// The version of the package.
+        offered: ExtensionVersion,
+    },
+    /// The package is in the site's own folder of extensions.
+    #[error("the folder is one of the site's own extensions; name a folder outside the site")]
+    InsideSite,
+    /// The package could not be placed.
+    #[error(transparent)]
+    Place(PlaceError),
+}
+
+/// Installs the package of `installation`: puts right what an interrupted install left, checks the
+/// package by the policy in the working copy as [`check_package`] does, compares it with what is
+/// installed, and places it. Nothing but `extensions/` is written, and nothing at all unless every
+/// check passed. Nothing is committed, and nothing of the package is run.
+///
+/// # Errors
+///
+/// [`InstallError`].
+pub fn install_package<F, D, V, W, M, E, L>(
+    ports: &CheckPorts<'_, F, D, V, W, M>,
+    engine: &E,
+    working_copy: &L,
+    installation: Installation<'_>,
+) -> Result<Installed, InstallError>
+where
+    F: PackageFiles,
+    D: ConfigurationFiles,
+    V: SignatureVerifier,
+    W: ModuleReader,
+    M: Metrics,
+    E: PolicyEngine,
+    L: PackagePlace,
+{
+    let Installation {
+        folder,
+        site,
+        replace,
+    } = installation;
+    if folder.starts_with(site.join(EXTENSIONS_DIRECTORY)) {
+        return Err(InstallError::InsideSite);
+    }
+    let policy = load_policy(ports.documents, engine, ports.metrics, site)
+        .map_err(InstallError::Policy)?
+        .set;
+    let recovered = working_copy.recover().map_err(InstallError::Place)?;
+    let package = check_package(ports, folder, None, Some(&policy), Operation::Install)
+        .map_err(InstallError::Check)?;
+    let place = package.manifest().place().clone();
+    let outcome = match present(ports, &at(site, place.as_str()), &package, &policy) {
+        Present::Nothing => InstallOutcome::Installed,
+        Present::Same => InstallOutcome::Unchanged,
+        Present::Other(installed) => {
+            if !replace {
+                return Err(InstallError::AlreadyInstalled {
+                    id: Box::new(package.manifest().id().clone()),
+                    installed,
+                    offered: package.manifest().version.clone(),
+                });
+            }
+            InstallOutcome::Replaced { from: installed }
+        }
+    };
+    if outcome != InstallOutcome::Unchanged {
+        let files = package.digests().into_iter().map(|(path, _)| {
+            package
+                .read(ports.files, folder, &path)
+                .map(|bytes| (path, bytes))
+        });
+        let replace = outcome != InstallOutcome::Installed;
+        working_copy
+            .place(&place, files, replace)
+            .map_err(not_placed)?;
+    }
+    Ok(Installed {
+        outcome,
+        package,
+        place,
+        recovered,
+    })
+}
+
+/// Why a package was not installed that could not be placed: a file of it that has changed since the
+/// check is a problem of the package.
+fn not_placed(error: PlaceError) -> InstallError {
+    match error {
+        PlaceError::Source(error) => InstallError::Check(error),
+        error => InstallError::Place(error),
+    }
+}
+
+/// What is where a package belongs.
+enum Present {
+    Nothing,
+    /// The very same package.
+    Same,
+    /// Another, of this version; `None` for something that is no valid package.
+    Other(Option<ExtensionVersion>),
+}
+
+/// What is at `folder`, where `package` belongs. A version whose publisher's key has been withdrawn is a package.
+fn present<F, D, V, W, M>(
+    ports: &CheckPorts<'_, F, D, V, W, M>,
+    folder: &Path,
+    package: &CheckedPackage,
+    policy: &PolicySet,
+) -> Present
+where
+    F: PackageFiles,
+    D: ConfigurationFiles,
+    V: SignatureVerifier,
+    W: ModuleReader,
+{
+    let id = package.manifest().id();
+    let check = |policy| {
+        prepare(ports, folder, Some(id), policy).and_then(|prepared| prepared.finish(ports.modules))
+    };
+    match check(Some(policy)).or_else(|_| check(None)) {
+        Err(CheckError::NotFound) => Present::Nothing,
+        Ok(installed) if installed.is_same_as(package) => Present::Same,
+        found => Present::Other(found.ok().map(|found| found.manifest().version.clone())),
+    }
+}

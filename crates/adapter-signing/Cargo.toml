@@ -14,6 +14,7 @@ domain = { path = "../domain" }
 ssh-key.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 testkit = { path = "../testkit" }
 
 [lints]

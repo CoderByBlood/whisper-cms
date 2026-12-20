@@ -14,6 +14,8 @@ mod index_conformance;
 mod markup_conformance;
 mod media_conformance;
 mod metrics_conformance;
+mod packages;
+mod packages_conformance;
 mod policy_conformance;
 mod rendered_conformance;
 mod repository_conformance;

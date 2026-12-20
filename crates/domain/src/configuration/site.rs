@@ -6,6 +6,7 @@ use std::fmt;
 use super::{InvalidValue, SETTINGS_SCHEMA, SITE_SCHEMA};
 use crate::address::{Address, Addresses, Permalinks};
 use crate::content::{ContentKind, ContentTypes, Taxonomies};
+use crate::extension::MANIFEST_SCHEMA;
 use crate::html::PermittedHtml;
 use crate::ingress::{CorsRules, RateLimit};
 use crate::redirect::Redirects;
@@ -31,6 +32,15 @@ impl SchemaVersion {
     /// [`InvalidValue::Unsupported`] for any value other than [`SETTINGS_SCHEMA`].
     pub fn settings(found: i64) -> Result<Self, InvalidValue> {
         Self::check(found, SETTINGS_SCHEMA)
+    }
+
+    /// Checks the `schema` value of an extension's manifest.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::Unsupported`] for any value other than [`MANIFEST_SCHEMA`].
+    pub fn manifest(found: i64) -> Result<Self, InvalidValue> {
+        Self::check(found, MANIFEST_SCHEMA)
     }
 
     fn check(found: i64, newest: u32) -> Result<Self, InvalidValue> {

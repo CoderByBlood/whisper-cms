@@ -7,7 +7,7 @@
 //! `unknown-type.sig`, which is `ed25519.sig` with the key type's name changed.
 
 use adapter_signing::SshSignatures;
-use application::repository::{SignatureError, SignatureVerifier};
+use application::repository::{SignatureError, SignatureVerifier, SignedContent};
 use domain::policy::SigningKey;
 use testkit::conformance::signature_verifier::check;
 use testkit::git::Signer;
@@ -19,7 +19,13 @@ const ED25519: &[u8] = include_bytes!("fixtures/ed25519.sig");
 fn ssh_signatures_pass_the_conformance_suite() -> Result<(), String> {
     let signer = Signer::new(1)?;
     let signature = signer.sign("git", COMMIT)?;
-    check(&SshSignatures, signer.key(), COMMIT, signature.as_bytes())
+    check(
+        &SshSignatures,
+        SignedContent::Commit,
+        signer.key(),
+        COMMIT,
+        signature.as_bytes(),
+    )
 }
 
 #[test]
@@ -40,8 +46,14 @@ fn signatures_by_ssh_keygen_give_the_key_of_the_public_key_file() -> Result<(), 
         ),
     ] {
         let key = SigningKey::parse(public).map_err(|error| error.to_string())?;
-        check(&SshSignatures, &key, COMMIT, signature)
-            .map_err(|error| format!("{}: {error}", key.kind()))?;
+        check(
+            &SshSignatures,
+            SignedContent::Commit,
+            &key,
+            COMMIT,
+            signature,
+        )
+        .map_err(|error| format!("{}: {error}", key.kind()))?;
     }
     Ok(())
 }
@@ -56,7 +68,7 @@ fn signatures_by_other_key_types_are_unsupported() {
         b"-----BEGIN SIGNED MESSAGE-----\nMIIB\n-----END SIGNED MESSAGE-----\n",
     ] {
         assert_eq!(
-            SshSignatures.verify(signature, COMMIT),
+            SshSignatures.verify(SignedContent::Commit, signature, COMMIT),
             Err(SignatureError::Unsupported)
         );
     }
@@ -65,7 +77,11 @@ fn signatures_by_other_key_types_are_unsupported() {
 #[test]
 fn a_signature_for_another_purpose_is_bad() {
     assert_eq!(
-        SshSignatures.verify(include_bytes!("fixtures/other-namespace.sig"), COMMIT),
+        SshSignatures.verify(
+            SignedContent::Commit,
+            include_bytes!("fixtures/other-namespace.sig"),
+            COMMIT
+        ),
         Err(SignatureError::Bad)
     );
 }
@@ -73,12 +89,16 @@ fn a_signature_for_another_purpose_is_bad() {
 #[test]
 fn a_damaged_signature_never_gives_another_key() {
     assert_eq!(
-        SshSignatures.verify(b"-----BEGIN SSH SIGNATURE-----\nnothing", COMMIT),
+        SshSignatures.verify(
+            SignedContent::Commit,
+            b"-----BEGIN SSH SIGNATURE-----\nnothing",
+            COMMIT
+        ),
         Err(SignatureError::Bad)
     );
     // Every byte between the armor lines, replaced by another valid character. The format version
     // is not part of what is signed, so a changed one may still verify, but only as the same key.
-    let accepted = SshSignatures.verify(ED25519, COMMIT);
+    let accepted = SshSignatures.verify(SignedContent::Commit, ED25519, COMMIT);
     let mut still_accepted = 0;
     let end = ED25519.len() - "-----END SSH SIGNATURE-----\n".len();
     for position in 30..end {
@@ -86,7 +106,7 @@ fn a_damaged_signature_never_gives_another_key() {
         for byte in changed.iter_mut().skip(position).take(1) {
             *byte = if *byte == b'A' { b'B' } else { b'A' };
         }
-        let found = SshSignatures.verify(&changed, COMMIT);
+        let found = SshSignatures.verify(SignedContent::Commit, &changed, COMMIT);
         assert!(found.is_err() || found == accepted, "byte {position}");
         still_accepted += usize::from(found.is_ok());
     }

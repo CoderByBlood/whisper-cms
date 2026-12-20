@@ -15,7 +15,8 @@ use domain::configuration::{InstanceSettings, SiteDirectory};
 use signed::{Site, clone_path, source};
 use support::{abs, entry, replace, site_entries, table, text};
 use testkit::fakes::{
-    FakeCredentials, FakeFrontMatter, FakeIndexStore, FakeMarkup, FakePolicyEngine, FakeSignatures,
+    FakeCredentials, FakeFrontMatter, FakeIndexStore, FakeMarkup, FakeModuleReader,
+    FakePolicyEngine, FakeSignatures,
 };
 
 #[test]
@@ -34,7 +35,13 @@ fn a_start_records_its_outcome_and_a_span_for_each_step() {
     let trusted = settings
         .clone()
         .with_trusted_commit(Some(site.trusted.clone()));
-    let steps = ["repository", "integrity", "configuration", "content"];
+    let steps = [
+        "repository",
+        "integrity",
+        "configuration",
+        "extensions",
+        "content",
+    ];
     for (settings, outcome, steps) in [
         (settings, "no_trusted_commit", &steps[..1]),
         (trusted, "ready", &steps[..]),
@@ -50,6 +57,7 @@ fn a_start_records_its_outcome_and_a_span_for_each_step() {
                         front_matter: &FakeFrontMatter::default(),
                         markup: &FakeMarkup,
                     },
+                    modules: &FakeModuleReader::default(),
                     store: &FakeIndexStore::default(),
                     metrics,
                 },

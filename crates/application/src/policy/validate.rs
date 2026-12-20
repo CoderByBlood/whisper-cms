@@ -8,11 +8,13 @@ use domain::configuration::InvalidValue;
 use domain::policy::{
     Action, AdminIdentity, Condition, DisplayName, ExtensionId, ExtensionSelector, Grant,
     IdentityKind, IdentityName, ItemKind, KeyFingerprint, POLICY_SCHEMA, PathPattern, PolicySet,
-    Role, RoleName, SignerRule, SigningKey, Status, SystemIdentity,
+    Publisher, Role, RoleName, SignerRule, SigningKey, Status, SystemIdentity,
 };
 
-use super::schema::{COMMON_SCHEMA, IDENTITIES_SCHEMA, ROLES_SCHEMA, SIGNERS_SCHEMA};
-use super::{IDENTITIES_KIND, POLICY_DIRECTORY, ROLES_KIND, SIGNERS_KIND};
+use super::schema::{
+    COMMON_SCHEMA, IDENTITIES_SCHEMA, PUBLISHERS_SCHEMA, ROLES_SCHEMA, SIGNERS_SCHEMA,
+};
+use super::{IDENTITIES_KIND, POLICY_DIRECTORY, PUBLISHERS_KIND, ROLES_KIND, SIGNERS_KIND};
 use crate::configuration::walk::suggestion;
 use crate::configuration::{
     Field, FieldKind, Invalid, Key, Node, Position, Problem, ProblemCode, SourceFile, Value,
@@ -40,6 +42,7 @@ pub fn validate_policy_files(directory: &Path, files: &[SourceFile]) -> Result<P
         systems,
         extensions,
         signers,
+        publishers,
         references,
         admin_references,
         includes_at,
@@ -65,7 +68,9 @@ pub fn validate_policy_files(directory: &Path, files: &[SourceFile]) -> Result<P
             .flat_map(|error| place.problems(error))
             .collect()
     };
-    match PolicySet::new(roles, admins, systems, extensions, signers) {
+    let set = PolicySet::new(roles, admins, systems, extensions, signers)
+        .and_then(|set| set.with_publishers(publishers));
+    match set {
         Ok(set) if complete => Ok(set),
         Ok(_) => Err(Invalid::new(problems)),
         Err(errors) => Err(Invalid::new(
@@ -107,6 +112,9 @@ struct Checker {
     extensions: BTreeMap<ExtensionSelector, BTreeSet<RoleName>>,
     signers: Vec<SignerRule>,
     key_holders: BTreeMap<KeyFingerprint, IdentityName>,
+    publishers: Vec<Publisher>,
+    publisher_names: BTreeSet<IdentityName>,
+    publisher_keys: BTreeMap<KeyFingerprint, IdentityName>,
     references: Vec<Reference<RoleName>>,
     admin_references: Vec<Reference<IdentityName>>,
     includes_at: BTreeMap<RoleName, (PathBuf, Position)>,
@@ -253,6 +261,14 @@ impl Checker {
                     .extend(cx.unknown_keys(entries, "", &["schema", "kind", "rules"]));
                 self.signers_file(&cx, entries, start);
             }
+            (Some(true), Some(PUBLISHERS_KIND)) => {
+                self.problems.extend(cx.unknown_keys(
+                    entries,
+                    "",
+                    &["schema", "kind", "publishers"],
+                ));
+                self.publishers_file(&cx, entries, start);
+            }
             (Some(true), Some(_)) => {
                 self.problems.extend(cx.unknown_keys(
                     entries,
@@ -314,7 +330,7 @@ impl Checker {
             self.problems.push(cx.wrong_type(node, "kind", "kind"));
             return None;
         };
-        [ROLES_KIND, IDENTITIES_KIND, SIGNERS_KIND]
+        [ROLES_KIND, IDENTITIES_KIND, SIGNERS_KIND, PUBLISHERS_KIND]
             .into_iter()
             .find(|kind| kind == text)
             .or_else(|| {
@@ -325,7 +341,7 @@ impl Checker {
                         "kind",
                         "`kind` names a kind of policy file this release does not read".to_owned(),
                     )
-                    .expected("`roles`, `identities`, or `signers`");
+                    .expected("`roles`, `identities`, `signers`, or `publishers`");
                 self.problems.push(problem);
                 None
             })
@@ -596,6 +612,82 @@ impl Checker {
         names
     }
 
+    /// Checks the publishers of a file of `kind = "publishers"`.
+    fn publishers_file(&mut self, cx: &Context<'_>, entries: &[(Key, Node)], start: Position) {
+        let Some((_, node)) = get(entries, "publishers") else {
+            self.problems
+                .push(cx.missing(start, "publishers", "publishers.<name>"));
+            return;
+        };
+        let Value::Table(publishers) = &node.value else {
+            self.problems
+                .push(cx.wrong_type(node, "publishers", "publishers.<name>"));
+            return;
+        };
+        if publishers.is_empty() {
+            let error = InvalidValue::TooFew { min: 1 };
+            self.problems
+                .push(cx.rejected(node.position, "publishers", &error));
+        }
+        for (key, node) in publishers {
+            self.publisher(cx, key, node);
+        }
+    }
+
+    /// Checks one publisher.
+    fn publisher(&mut self, cx: &Context<'_>, key: &Key, node: &Node) {
+        let setting = format!("publishers.{}", key.name);
+        let name = IdentityName::new(key.name.as_str()).and_then(|name| {
+            if self.publisher_names.insert(name.clone()) {
+                Ok(name)
+            } else {
+                Err(InvalidValue::DuplicatePublisher { publisher: name })
+            }
+        });
+        let name = self.check(cx, key.position, &setting, name);
+        let Value::Table(entries) = &node.value else {
+            self.problems
+                .push(cx.wrong_type(node, &setting, "publishers.<name>"));
+            return;
+        };
+        self.problems
+            .extend(cx.unknown_keys(entries, &setting, &["keys"]));
+        let field = "publishers.<name>.keys";
+        let keys_setting = format!("{setting}.keys");
+        let Some((_, list)) = get(entries, "keys") else {
+            self.problems
+                .push(cx.missing(node.position, &keys_setting, field));
+            return;
+        };
+        let before = self.problems.len();
+        let keys = self.keys(cx, entries, &setting, field);
+        let Some(name) = name else {
+            return;
+        };
+        for (key, position) in &keys {
+            let first = self
+                .publisher_keys
+                .entry(key.fingerprint().clone())
+                .or_insert_with(|| name.clone())
+                .clone();
+            if first != name {
+                let error = InvalidValue::KeyOfTwoPublishers {
+                    key: key.fingerprint().clone(),
+                    first,
+                };
+                self.problems
+                    .push(cx.rejected(*position, &keys_setting, &error));
+            }
+        }
+        // A key that could not be read is a problem already; that none is left would only distract.
+        if self.problems.len() == before {
+            let keys = keys.into_iter().map(|(key, _)| key).collect();
+            let publisher = Publisher::new(name, keys);
+            let publisher = self.check(cx, list.position, &keys_setting, publisher);
+            self.publishers.extend(publisher);
+        }
+    }
+
     /// Checks the identities of a file of `kind = "identities"`.
     fn identities(&mut self, cx: &Context<'_>, entries: &[(Key, Node)]) {
         for (key, node) in entries {
@@ -679,7 +771,7 @@ impl Checker {
         };
         let fields = admin.then(|| self.admin_fields(cx, node, entries, setting));
         let keys = if admin {
-            self.keys(cx, entries, setting)
+            self.keys(cx, entries, setting, "admins.<name>.keys")
         } else {
             Vec::new()
         };
@@ -699,16 +791,17 @@ impl Checker {
         }
     }
 
-    /// Checks `keys` of an admin.
+    /// Checks `keys` of an admin or a publisher, which the schema has as `field`.
     fn keys(
         &mut self,
         cx: &Context<'_>,
         entries: &[(Key, Node)],
         setting: &str,
+        field: &str,
     ) -> Vec<(SigningKey, Position)> {
         let setting = format!("{setting}.keys");
-        let texts = get(entries, "keys")
-            .and_then(|(_, node)| self.strings(cx, node, &setting, "admins.<name>.keys"));
+        let texts =
+            get(entries, "keys").and_then(|(_, node)| self.strings(cx, node, &setting, field));
         texts
             .into_iter()
             .flatten()
@@ -1012,6 +1105,8 @@ const fn code_of(error: &InvalidValue) -> ProblemCode {
         InvalidValue::UnknownAction => ProblemCode::UnknownAction,
         InvalidValue::UnknownRole { .. } => ProblemCode::UnknownRole,
         InvalidValue::DuplicateRole { .. } => ProblemCode::DuplicateRole,
+        InvalidValue::DuplicatePublisher { .. } => ProblemCode::DuplicateIdentity,
+        InvalidValue::KeyOfTwoPublishers { .. } => ProblemCode::DuplicateKey,
         InvalidValue::ForbiddenGrant { .. } => ProblemCode::ForbiddenGrant,
         InvalidValue::ConditionOnSiteAction => ProblemCode::ConditionOnSiteAction,
         InvalidValue::NoAdministrator => ProblemCode::NoAdministrator,
@@ -1027,6 +1122,7 @@ fn field_kind(name: &str) -> FieldKind {
         .chain(ROLES_SCHEMA)
         .chain(IDENTITIES_SCHEMA)
         .chain(SIGNERS_SCHEMA)
+        .chain(PUBLISHERS_SCHEMA)
         .find(|field: &&Field| field.name == name)
         .map_or(FieldKind::String, |field| field.kind)
 }

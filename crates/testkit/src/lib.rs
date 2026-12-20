@@ -13,5 +13,6 @@ pub mod fakes;
 pub mod git;
 pub mod http;
 pub mod http2;
+pub mod packages;
 pub mod resolution;
 pub mod telemetry;
