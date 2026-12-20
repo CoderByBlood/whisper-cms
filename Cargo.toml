@@ -79,11 +79,15 @@ h2 = "0.4"
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 x509-parser = "0.18"
 instant-acme = { version = "0.8.6", default-features = false, features = ["aws-lc-rs", "hyper-rustls", "x509-parser", "time"] }
+# Extension packages (specs/020-extension-packages/plan.md, Dependency Register). `wasmparser` has to
+# stay at the version that the engine of feature 21 uses.
+wasmparser = { version = "0.264", default-features = false, features = ["std", "validate", "features", "simd"] }
+semver = "1"
 
 # Settings read by `cargo xtask` (specs/002-ci-pipeline/data-model.md).
 [workspace.metadata.xtask]
 # Crates used by admin clients: built for every mobile target in rust-toolchain.toml.
-admin-client-crates = ["domain", "application", "adapter-config", "adapter-secrets", "adapter-signing", "adapter-index", "adapter-markup"]
+admin-client-crates = ["domain", "application", "adapter-config", "adapter-secrets", "adapter-signing", "adapter-index", "adapter-markup", "adapter-wasm"]
 # The nightly that runs Miri on allowlisted `unsafe` crates; never used to build the product.
 miri-toolchain = "nightly-2026-12-14"
 

@@ -11,6 +11,7 @@ use domain::content::TypeSlug;
 use super::schema::SITE_SETTING_NAMES;
 use super::validate::{code_of, help_for};
 use super::{Field, Key, Node, Position, Problem, ProblemCode, SourceFile, Value};
+use crate::extensions::RESERVED_MANIFEST_SETTINGS;
 
 /// The least Jaro–Winkler similarity for a "did you mean" suggestion (research R3).
 const SUGGESTION_THRESHOLD: f64 = 0.8;
@@ -25,6 +26,8 @@ pub(crate) enum Layer {
     Site,
     /// Local instance settings.
     Settings,
+    /// The manifest of an extension.
+    Manifest,
     /// The front matter of an item: of a hierarchical kind, as pages, or a dated one, as posts;
     /// `custom` is a declared kind's slug, `None` for posts and pages.
     Item {
@@ -39,7 +42,7 @@ impl Layer {
     /// What a key is called: `setting` or `field`.
     pub(crate) const fn noun(self) -> &'static str {
         match self {
-            Self::Site | Self::Settings => "setting",
+            Self::Site | Self::Settings | Self::Manifest => "setting",
             Self::Item { .. } => "field",
         }
     }
@@ -47,7 +50,7 @@ impl Layer {
     /// What holds the keys: `the file` or `the front matter`.
     const fn subject(self) -> &'static str {
         match self {
-            Self::Site | Self::Settings => "the file",
+            Self::Site | Self::Settings | Self::Manifest => "the file",
             Self::Item { .. } => "the front matter",
         }
     }
@@ -228,6 +231,20 @@ impl<'a> Walk<'a> {
             .at(key.position)
             .setting(setting)
             .help(Some(help))
+        } else if self.layer == Layer::Manifest && RESERVED_MANIFEST_SETTINGS.contains(&setting) {
+            Problem::new(
+                ProblemCode::NotSupportedYet,
+                &self.file.path,
+                format!(
+                    "this version of WhisperCMS does not support `{setting}` of extensions yet"
+                ),
+            )
+            .at(key.position)
+            .setting(setting)
+            .help(Some(
+                "update WhisperCMS, or use a version of the extension that does without it"
+                    .to_owned(),
+            ))
         } else if self.layer == Layer::Settings
             && prefix.is_empty()
             && SITE_SETTING_NAMES.contains(&setting)
@@ -421,12 +438,17 @@ pub(crate) fn join(prefix: &str, name: &str) -> String {
 /// direction-changing characters escaped, so a message shows what is there and nothing else
 /// (FR-016).
 pub(crate) fn shown(text: &str) -> String {
+    shown_up_to(text, QUOTED_CHARACTERS)
+}
+
+/// `text` as [`shown`] gives it, but of at most `most` characters, before any is escaped.
+pub(crate) fn shown_up_to(text: &str, most: usize) -> String {
     let mut shown: String = text
         .chars()
-        .take(QUOTED_CHARACTERS)
+        .take(most)
         .flat_map(|c| {
             let hidden = c.is_control()
-                || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}' | '\u{feff}');
+                || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}' | '\u{feff}');
             let escaped: Vec<char> = if hidden {
                 c.escape_unicode().collect()
             } else {
@@ -435,7 +457,7 @@ pub(crate) fn shown(text: &str) -> String {
             escaped
         })
         .collect();
-    if text.chars().nth(QUOTED_CHARACTERS).is_some() {
+    if text.chars().nth(most).is_some() {
         shown.push('…');
     }
     shown

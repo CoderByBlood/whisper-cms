@@ -17,7 +17,9 @@ pub use authorize::authorize;
 pub use defaults::{Identities, default_roles, default_signers};
 pub use load::{LoadedPolicy, load_policy, load_policy_at};
 pub use ports::{CedarSource, EngineVerdict, PolicyEngine};
-pub use schema::{COMMON_SCHEMA, IDENTITIES_SCHEMA, ROLES_SCHEMA, SIGNERS_SCHEMA};
+pub use schema::{
+    COMMON_SCHEMA, IDENTITIES_SCHEMA, PUBLISHERS_SCHEMA, ROLES_SCHEMA, SIGNERS_SCHEMA,
+};
 pub use validate::validate_policy_files;
 
 /// The directory of the site repository that holds the policy files.
@@ -31,6 +33,12 @@ pub const IDENTITIES_KIND: &str = "identities";
 
 /// The `kind` of a policy file that says who may change which paths of the site repository.
 pub const SIGNERS_KIND: &str = "signers";
+
+/// The `kind` of a policy file that names the publishers whose extensions the site accepts.
+pub const PUBLISHERS_KIND: &str = "publishers";
+
+/// The file that publishers are best added to, in the policy directory. `whisper init` writes none.
+pub const PUBLISHERS_FILE: &str = "publishers.toml";
 
 /// The file of roles `whisper init` writes, in the policy directory.
 pub const ROLES_FILE: &str = "roles.toml";

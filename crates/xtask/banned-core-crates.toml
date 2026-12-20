@@ -104,6 +104,11 @@ category = "wasm-runtime"
 name = "wasmi"
 category = "wasm-runtime"
 
+# Modules are read only by `adapter-wasm` (feature 20, AD-076).
+[[crate]]
+name = "wasmparser"
+category = "wasm-runtime"
+
 # Telemetry output is set up only by adapters and binaries (feature 03, FR-012).
 [[crate]]
 name = "tracing-subscriber"

@@ -8,6 +8,7 @@ mod branches;
 mod changes;
 mod history;
 mod media;
+mod package;
 mod remote;
 mod tree;
 mod verify;
@@ -36,7 +37,8 @@ pub use media::CommitMedia;
 pub struct GixRepositories {
     /// One more root certificate, in PEM, trusted for HTTPS remotes.
     trusted: Option<Arc<[u8]>>,
-    /// Stops each working-copy update after its record and this many files (crash tests).
+    /// Stops each working-copy update after its record and this many files, and each placing of a
+    /// package after this many steps (crash tests).
     interrupt_after: Option<usize>,
 }
 
@@ -80,7 +82,8 @@ impl GixRepositories {
     }
 
     /// These repositories, stopping each working-copy update after its record and `files`
-    /// files with [`GitError::Io`], as a crash would. For crash tests only.
+    /// files with [`GitError::Io`], and each placing of a package after this many of its five steps,
+    /// as a crash would. For crash tests only.
     #[must_use]
     pub fn interrupted(self, files: usize) -> Self {
         Self {

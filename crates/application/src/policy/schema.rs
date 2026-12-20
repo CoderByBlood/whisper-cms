@@ -18,7 +18,7 @@ pub const COMMON_SCHEMA: &[Field] = &[
         kind: FieldKind::String,
         required: true,
         default: None,
-        summary: "What the file defines: `roles`, `identities`, or `signers`.",
+        summary: "What the file defines: `roles`, `identities`, `signers`, or `publishers`.",
     },
 ];
 
@@ -178,5 +178,23 @@ pub const SIGNERS_SCHEMA: &[Field] = &[
         required: false,
         default: Some("[]"),
         summary: "The admins who may change them, whatever their roles.",
+    },
+];
+
+/// A file of `kind = "publishers"`.
+pub const PUBLISHERS_SCHEMA: &[Field] = &[
+    Field {
+        name: "publishers.<name>",
+        kind: FieldKind::Table,
+        required: true,
+        default: None,
+        summary: "A publisher whose extensions the site accepts; the file must name at least one.",
+    },
+    Field {
+        name: "publishers.<name>.keys",
+        kind: FieldKind::StringArray,
+        required: true,
+        default: None,
+        summary: "The SSH public keys the publisher signs with, one line each, at least one.",
     },
 ];

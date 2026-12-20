@@ -7,6 +7,7 @@ mod certificate;
 mod cli;
 mod content_list;
 mod content_render;
+mod extension;
 mod init;
 mod instance;
 mod rebuild_index;
@@ -130,6 +131,7 @@ fn execute(command: &Command, metrics: &OtelMetrics) -> ExitStatus {
         Command::Type(TypeCommand::List(args)) => type_list::run(args, metrics),
         Command::Address(AddressCommand::Resolve(args)) => address_resolve::run(args, metrics),
         Command::Redirect(RedirectCommand::List(args)) => redirect_list::run(args, metrics),
+        Command::Extension(command) => extension::run(command, metrics),
         Command::Serve(args) => serve::run(args, metrics),
         Command::SelfTest(args) => match self_test::run(args) {
             Ok(()) => {

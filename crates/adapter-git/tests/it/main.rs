@@ -12,6 +12,7 @@ mod history;
 mod https;
 mod initialize;
 mod media;
+mod package;
 mod pull;
 mod read;
 mod timing;

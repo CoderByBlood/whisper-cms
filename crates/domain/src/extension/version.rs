@@ -1,0 +1,151 @@
+//! The versions of extensions and of what WhisperCMS offers them (research R16).
+
+use std::fmt;
+
+use semver::{Comparator, Op, Version, VersionReq};
+
+use crate::configuration::InvalidValue;
+
+/// The most bytes of a version or a range.
+const MAX: usize = 128;
+
+/// Refuses a text that is too long to be read.
+fn bounded(text: &str) -> Result<&str, InvalidValue> {
+    if text.len() > MAX {
+        Err(InvalidValue::TooLong {
+            max: MAX,
+            found: text.len(),
+        })
+    } else {
+        Ok(text)
+    }
+}
+
+/// The version of an extension: a semantic version, such as `1.2.0`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ExtensionVersion(Version);
+
+impl ExtensionVersion {
+    /// Reads a version.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::TooLong`] for more than 128 bytes, and [`InvalidValue::Malformed`].
+    pub fn parse(text: &str) -> Result<Self, InvalidValue> {
+        bounded(text).and_then(|text| {
+            Version::parse(text)
+                .map(Self)
+                .or(Err(InvalidValue::Malformed {
+                    reason: "must be a semantic version, such as `1.2.0`",
+                }))
+        })
+    }
+}
+
+impl fmt::Display for ExtensionVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// Everything that WhisperCMS offers to extensions, which has a version of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostInterface(Version);
+
+impl HostInterface {
+    /// What this version of WhisperCMS offers: 0.1.0, which is nothing yet.
+    pub const CURRENT: Self = Self::new(0, 1, 0);
+
+    /// The host interface with the version `major.minor.patch`.
+    #[must_use]
+    pub const fn new(major: u64, minor: u64, patch: u64) -> Self {
+        Self(Version::new(major, minor, patch))
+    }
+}
+
+impl fmt::Display for HostInterface {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// Which of the two has to be updated so that an extension can run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Incompatible {
+    /// The extension requires a host interface that comes after this one.
+    WhisperTooOld,
+    /// The extension was made for a host interface before this one.
+    ExtensionTooOld,
+}
+
+/// The versions of the host interface that an extension works with, as a range that is written as
+/// in Cargo: `^0.1`, or `>=1.2, <1.5`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct HostRequirement(VersionReq);
+
+impl HostRequirement {
+    /// Reads a range.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::TooLong`] for more than 128 bytes, and [`InvalidValue::Malformed`].
+    pub fn parse(text: &str) -> Result<Self, InvalidValue> {
+        bounded(text).and_then(|text| {
+            VersionReq::parse(text)
+                .map(Self)
+                .or(Err(InvalidValue::Malformed {
+                    reason: "must be a range of semantic versions, such as `^0.1` or \
+                             `>=1.2, <1.5`",
+                }))
+        })
+    }
+
+    /// Whether `host` is in this range.
+    ///
+    /// ```
+    /// use domain::extension::{HostInterface, HostRequirement, Incompatible};
+    ///
+    /// let host = HostInterface::new(1, 4, 0);
+    /// assert_eq!(HostRequirement::parse("^1.2")?.check(&host), Ok(()));
+    /// assert_eq!(HostRequirement::parse("^2")?.check(&host), Err(Incompatible::WhisperTooOld));
+    /// # Ok::<(), domain::configuration::InvalidValue>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`Incompatible`]: when any part of the range asks for a later version, it is WhisperCMS that
+    /// is too old, otherwise the extension.
+    pub fn check(&self, host: &HostInterface) -> Result<(), Incompatible> {
+        if self.0.matches(&host.0) {
+            Ok(())
+        } else if self
+            .0
+            .comparators
+            .iter()
+            .any(|part| !part.matches(&host.0) && asks_for_later(part, &host.0))
+        {
+            Err(Incompatible::WhisperTooOld)
+        } else {
+            Err(Incompatible::ExtensionTooOld)
+        }
+    }
+}
+
+impl fmt::Display for HostRequirement {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// Whether `part`, which `host` does not fulfil, would be fulfilled by a later version.
+fn asks_for_later(part: &Comparator, host: &Version) -> bool {
+    match part.op {
+        Op::Greater | Op::GreaterEq => true,
+        Op::Less | Op::LessEq => false,
+        // Any other names a version, and what is compatible with it lies at or after it.
+        _ => {
+            let named = (part.major, part.minor.unwrap_or(0), part.patch.unwrap_or(0));
+            named > (host.major, host.minor, host.patch)
+        }
+    }
+}

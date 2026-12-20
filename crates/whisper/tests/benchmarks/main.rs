@@ -7,6 +7,7 @@
 //! `BENCHMARKS`. A new group is a new file, named in [`benchmarks`].
 
 mod contract;
+mod extensions;
 mod ingestion;
 mod policy;
 mod rendering;
@@ -48,6 +49,7 @@ fn benchmarks() -> Vec<Benchmark> {
         rendering::BENCHMARKS,
         serving::BENCHMARKS,
         policy::BENCHMARKS,
+        extensions::BENCHMARKS,
     ]
     .concat()
 }

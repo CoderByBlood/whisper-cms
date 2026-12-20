@@ -7,6 +7,7 @@
 pub mod certificates;
 pub mod configuration;
 pub mod content;
+pub mod extensions;
 pub mod index;
 pub mod markup;
 pub mod policy;

@@ -1,0 +1,352 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "whisper extension validate, seal, and install --format json",
+  "description": "What the `whisper extension` commands report with `--format json` (specs/020-extension-packages contracts/whisper-cli.md). `outcome` says which of the reports it is.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/valid"
+    },
+    {
+      "$ref": "#/$defs/sealed"
+    },
+    {
+      "$ref": "#/$defs/installed"
+    },
+    {
+      "$ref": "#/$defs/refused"
+    }
+  ],
+  "$defs": {
+    "valid": {
+      "type": "object",
+      "required": [
+        "format",
+        "outcome",
+        "extension"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "const": 1
+        },
+        "outcome": {
+          "const": "valid"
+        },
+        "extension": {
+          "$ref": "#/$defs/extension"
+        }
+      },
+      "description": "`whisper extension validate`: the package passed every check."
+    },
+    "sealed": {
+      "type": "object",
+      "required": [
+        "format",
+        "outcome",
+        "list",
+        "files",
+        "package",
+        "sign"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "const": 1
+        },
+        "outcome": {
+          "description": "`signature_removed` when a signature was there that no longer fitted; `already_signed` when the signature fits and nothing was written.",
+          "enum": [
+            "sealed",
+            "signature_removed",
+            "already_signed"
+          ]
+        },
+        "list": {
+          "description": "The list of files.",
+          "type": "string"
+        },
+        "files": {
+          "description": "How many files are in the list.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "package": {
+          "description": "The SHA-256 of the list.",
+          "type": "string"
+        },
+        "sign": {
+          "description": "The program and arguments that sign the list; the fifth, after `-f`, is to be replaced by the publisher's key.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "`whisper extension seal`: the package may be signed."
+    },
+    "installed": {
+      "type": "object",
+      "required": [
+        "format",
+        "outcome",
+        "extension",
+        "path",
+        "replaced_version",
+        "recovered"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "const": 1
+        },
+        "outcome": {
+          "description": "`unchanged` when the very same package was installed already.",
+          "enum": [
+            "installed",
+            "replaced",
+            "unchanged"
+          ]
+        },
+        "extension": {
+          "$ref": "#/$defs/extension"
+        },
+        "path": {
+          "description": "Its folder in the working copy of the site.",
+          "type": "string"
+        },
+        "replaced_version": {
+          "description": "The version that gave way to it; `null` when none did, or when what was there was damaged.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recovered": {
+          "description": "Whether an extension that an interrupted install had taken away was put back first.",
+          "type": "boolean"
+        }
+      },
+      "description": "`whisper extension install`: the package is installed."
+    },
+    "refused": {
+      "type": "object",
+      "required": [
+        "format",
+        "outcome",
+        "reason",
+        "message",
+        "files"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "const": 1
+        },
+        "outcome": {
+          "const": "refused"
+        },
+        "reason": {
+          "description": "Why: the first problem of the package in the order of the checks, such as `unknown-publisher`, or one of `not-found`, `unreadable`, `no-settings`, `no-site`, `invalid-settings`, `invalid-policy`, `already-installed`, `inside-site`, `busy`, and `unwritable`.",
+          "type": "string"
+        },
+        "message": {
+          "description": "Why, for people.",
+          "type": "string"
+        },
+        "files": {
+          "description": "The files with problems; empty when the reason is none of a file.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/file"
+          }
+        }
+      },
+      "description": "Any of the commands: nothing was done."
+    },
+    "file": {
+      "type": "object",
+      "required": [
+        "path",
+        "problems",
+        "omitted"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "The file.",
+          "type": "string"
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/problem"
+          }
+        },
+        "omitted": {
+          "description": "How many more problems it has than are listed.",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "problem": {
+      "type": "object",
+      "required": [
+        "code",
+        "setting",
+        "line",
+        "column",
+        "message",
+        "expected",
+        "help"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "description": "What is wrong, such as `changed-file` (docs/extensions.md lists them).",
+          "type": "string"
+        },
+        "setting": {
+          "description": "The setting, if it is about one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "column": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "message": {
+          "description": "What is wrong, for people.",
+          "type": "string"
+        },
+        "expected": {
+          "description": "What was expected.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "help": {
+          "description": "What to do.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "extension": {
+      "type": "object",
+      "required": [
+        "id",
+        "version",
+        "kind",
+        "publisher",
+        "name",
+        "description",
+        "license",
+        "homepage",
+        "requires_host_interface",
+        "host_interface",
+        "files",
+        "size",
+        "signer",
+        "package",
+        "trusted"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Its name, `<publisher>/<name>`.",
+          "type": "string"
+        },
+        "version": {
+          "description": "Its version, a semantic version.",
+          "type": "string"
+        },
+        "kind": {
+          "description": "What it is.",
+          "enum": [
+            "plugin",
+            "theme"
+          ]
+        },
+        "publisher": {
+          "description": "The publisher its manifest names.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name for people, if its manifest gives one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "description": "What it is for, if its manifest says so.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "license": {
+          "description": "Its license, if its manifest gives one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "homepage": {
+          "description": "The address of its page, if its manifest gives one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requires_host_interface": {
+          "description": "The versions of the host interface it works with.",
+          "type": "string"
+        },
+        "host_interface": {
+          "description": "The version of the host interface that this version of WhisperCMS has.",
+          "type": "string"
+        },
+        "files": {
+          "description": "How many files it has, without the list and the signature.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "size": {
+          "description": "The bytes of these files together.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "signer": {
+          "description": "The fingerprint of the key that signed it, as `ssh-keygen -l` shows it.",
+          "type": "string"
+        },
+        "package": {
+          "description": "Identifies everything in it: the SHA-256 of the list of its files.",
+          "type": "string"
+        },
+        "trusted": {
+          "description": "`true` when the policy of the site gives the key to the publisher; `null` when no site was named.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

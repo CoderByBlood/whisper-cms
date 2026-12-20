@@ -291,19 +291,36 @@ pub enum SignatureError {
     /// Not an SSH signature, or one by a key type that is not accepted.
     #[error("not an SSH signature by a supported key type")]
     Unsupported,
-    /// An SSH signature that is malformed, was made for something other than Git, or does not
-    /// match the content.
+    /// An SSH signature that is malformed, was made for something else, or does not match the
+    /// content.
     #[error("not valid for the content")]
     Bad,
 }
 
-/// Verifies signatures on commits.
+/// What a signature was made for. It is part of what is signed, so one made for one purpose never
+/// counts for another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SignedContent {
+    /// A commit, signed by Git.
+    Commit,
+    /// The list of an extension package's files (specs/020-extension-packages research R3).
+    ExtensionPackage,
+}
+
+/// Verifies signatures on commits and extension packages.
 pub trait SignatureVerifier {
-    /// The key that made `signature` over `payload` for Git. It says nothing about whose key it
-    /// is. Reads no clock, file, or configuration.
+    /// The key that made `signature` over `payload`, to sign `content`. It says nothing about
+    /// whose key it is. Reads no clock, file, or configuration. The signature of a package must be,
+    /// byte for byte, as `ssh-keygen` writes it, so that no byte of a package can be changed; white
+    /// space around that of a commit does not matter.
     ///
     /// # Errors
     ///
     /// A [`SignatureError`].
-    fn verify(&self, signature: &[u8], payload: &[u8]) -> Result<SigningKey, SignatureError>;
+    fn verify(
+        &self,
+        content: SignedContent,
+        signature: &[u8],
+        payload: &[u8],
+    ) -> Result<SigningKey, SignatureError>;
 }

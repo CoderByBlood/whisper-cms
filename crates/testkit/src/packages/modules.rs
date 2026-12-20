@@ -1,0 +1,172 @@
+//! WebAssembly modules for tests, put together byte by byte, also ones that were made to take long
+//! or much memory to check (specs/020-extension-packages research R7, R18).
+
+/// What a core module starts with.
+const HEADER: &[u8] = b"\0asm\x01\0\0\0";
+
+/// The sections of a module.
+const TYPES: u8 = 1;
+const IMPORTS: u8 = 2;
+const FUNCTIONS: u8 = 3;
+const MEMORIES: u8 = 5;
+const GLOBALS: u8 = 6;
+const EXPORTS: u8 = 7;
+const CODE: u8 = 10;
+
+/// `n` as WebAssembly writes numbers: 7 bits a byte, the lowest first.
+#[must_use]
+pub fn number(mut n: usize) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    loop {
+        let low = u8::try_from(n & 127).unwrap_or(0);
+        n >>= 7;
+        if n == 0 {
+            bytes.push(low);
+            return bytes;
+        }
+        bytes.push(low | 128);
+    }
+}
+
+/// `parts` after their number.
+#[must_use]
+pub fn list(parts: &[Vec<u8>]) -> Vec<u8> {
+    [number(parts.len()), parts.concat()].concat()
+}
+
+/// The section `id` with `body`.
+#[must_use]
+pub fn section(id: u8, body: &[u8]) -> Vec<u8> {
+    [&[id], number(body.len()).as_slice(), body].concat()
+}
+
+/// A module of `sections`.
+#[must_use]
+pub fn module(sections: &[Vec<u8>]) -> Vec<u8> {
+    [HEADER, &sections.concat()].concat()
+}
+
+/// A function type of `parameters` and `results` values of type `i32`.
+#[must_use]
+pub fn function_type(parameters: usize, results: usize) -> Vec<u8> {
+    let values = |count| [number(count), vec![0x7f; count]].concat();
+    [vec![0x60], values(parameters), values(results)].concat()
+}
+
+/// A module of the function types `types`, and a function of type 0 for each of `bodies`, which are
+/// instructions without the final `end`.
+#[must_use]
+pub fn functions(types: &[Vec<u8>], bodies: &[Vec<u8>]) -> Vec<u8> {
+    let code: Vec<Vec<u8>> = bodies
+        .iter()
+        .map(|body| {
+            let body = [&[0], body.as_slice(), &[0x0b]].concat();
+            [number(body.len()), body].concat()
+        })
+        .collect();
+    module(&[
+        section(TYPES, &list(types)),
+        section(FUNCTIONS, &list(&vec![vec![0]; bodies.len()])),
+        section(CODE, &list(&code)),
+    ])
+}
+
+/// A small valid module.
+#[must_use]
+pub fn small() -> Vec<u8> {
+    ordinary(0)
+}
+
+/// A valid module of ordinary code, at least `size` bytes and at most 2,100 more, whose functions
+/// differ in nothing but their number.
+#[must_use]
+pub fn ordinary(size: usize) -> Vec<u8> {
+    // i32.const 0, drop
+    let body = [0x41, 0, 0x1a].repeat(670);
+    let count = size / 2_016 + 1;
+    functions(&[function_type(0, 0)], &vec![body; count])
+}
+
+/// A component without anything in it.
+#[must_use]
+pub fn component() -> Vec<u8> {
+    b"\0asm\x0d\0\x01\0".to_vec()
+}
+
+/// A valid module of `count` different function types.
+#[must_use]
+pub fn types(count: usize) -> Vec<u8> {
+    let types: Vec<Vec<u8>> = (0..count).map(different_type).collect();
+    module(&[section(TYPES, &list(&types))])
+}
+
+/// The function type number `index`, of sixteen parameters.
+fn different_type(index: usize) -> Vec<u8> {
+    let parameters = (0..16).map(|place| match (index >> (2 * place)) & 3 {
+        0 => 0x7f,
+        1 => 0x7e,
+        2 => 0x7d,
+        _ => 0x7c,
+    });
+    [vec![0x60, 16], parameters.collect(), vec![0]].concat()
+}
+
+/// A valid module of a memory and `count` exports of it.
+#[must_use]
+pub fn exports(count: usize) -> Vec<u8> {
+    module(&[
+        section(MEMORIES, &[1, 0, 1]),
+        section(EXPORTS, &exports_of_memory(count)),
+    ])
+}
+
+/// The body of a section of `count` exports of the first memory.
+fn exports_of_memory(count: usize) -> Vec<u8> {
+    let exports: Vec<Vec<u8>> = (0..count)
+        .map(|index| [vec![6], format!("{index:06}").into_bytes(), vec![2, 0]].concat())
+        .collect();
+    list(&exports)
+}
+
+/// A module of `count` branch tables of `targets` targets each, to a block with `results` results. It
+/// is valid, and checking it takes `count` × `targets` × `results` steps.
+#[must_use]
+pub fn branch_tables(count: usize, targets: usize, results: usize) -> Vec<u8> {
+    // unreachable; br_table, all to the function's own block
+    let table = [vec![0x0e], number(targets), vec![0; targets + 1]].concat();
+    let body = [vec![0], table.repeat(count)].concat();
+    functions(&[function_type(0, results)], &[body])
+}
+
+/// A valid module of about `size` bytes with `types` types and `items` imports, globals, and exports
+/// each, the rest being functions that leave as much as they can on the stack: the most memory that
+/// checking can take.
+#[must_use]
+pub fn greedy(size: usize, types: usize, items: usize) -> Vec<u8> {
+    let function = vec![vec![0x60, 0, 0]];
+    let types = [function, (1..types).map(different_type).collect()].concat();
+    let imports: Vec<Vec<u8>> = (0..items)
+        .map(|index| [vec![0, 6], format!("{index:06}").into_bytes(), vec![0, 0]].concat())
+        .collect();
+    let globals = vec![vec![0x7f, 0, 0x41, 0, 0x0b]; items];
+    let before = [
+        section(TYPES, &list(&types)),
+        section(IMPORTS, &list(&imports)),
+    ]
+    .concat();
+    let middle = [
+        section(MEMORIES, &[1, 0, 1]),
+        section(GLOBALS, &list(&globals)),
+        section(EXPORTS, &exports_of_memory(items)),
+    ]
+    .concat();
+    // A function's body may have at most 7,654,321 bytes.
+    let count = 2 + size / 7_600_000;
+    let left = size.saturating_sub(before.len() + middle.len() + 100);
+    let pushes = (left / count).min(7_600_000) / 2;
+    // i32.const 0, as often as it fits; unreachable, which allows any stack at the end
+    let body = [vec![0], [0x41, 0].repeat(pushes), vec![0, 0x0b]].concat();
+    let code = vec![[number(body.len()), body].concat(); count];
+    let functions = section(FUNCTIONS, &list(&vec![vec![0]; count]));
+    module(&[before, functions, middle, section(CODE, &list(&code))])
+}

@@ -85,6 +85,10 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-070 | There is no way to serve others unencrypted | Safe without knowledge; a local start needs no certificate, and every other names who encrypts |
 | AD-071 | HTTPS and HTTP/2 with `hyper` and `rustls`, not Pingora | One stack on all three systems, with limits of our own for HTTP/2 |
 | AD-072 | The server keeps its certificates itself | Nothing else to install; the server speaks to an authority and stores a key |
+| AD-073 | One use case checks extension packages, in the application circle | Every way in checks the same things; nothing is loaded without that check |
+| AD-074 | A package is a folder with a signed list of digests | Readable in Git and checkable with standard tools; publishers sign with `ssh-keygen` |
+| AD-075 | The policy names trusted publishers, and no command adds one | Trust is a signed, reviewed decision; a first install takes one more step |
+| AD-076 | Modules are core WebAssembly 2.0, limited by counted work | Every platform refuses the same modules, in bounded time and memory |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -623,7 +627,7 @@ Before serving a commit, a server verifies that **every new commit is validly si
 Extensions arrive through Git or a marketplace. Without signatures, a tampered or substituted package would be indistinguishable from the original.
 
 **Decision:**  
-Extension packages are **signed by their publisher**. The signature is verified **on install and on every load**, and an **unsigned or mismatched package is not loaded**.
+Extension packages are **signed by their publisher**. The signature is verified **on install and on every load**, and an **unsigned or mismatched package is not loaded**. How is said in AD-073 to AD-076.
 
 **Rationale:**  
 - Detects tampering anywhere between publisher and runtime.  
@@ -1322,3 +1326,69 @@ The server obtains certificates from Let's Encrypt or any authority that speaks 
 - The terms of the authority must be accepted in the settings; nobody accepts them for the operator.  
 - The host names of a site are public, as authorities list every certificate.  
 - A server without a protection key for its secrets store does not start with an automatic certificate.
+
+## 9.74 AD-073 — One Use Case Checks Extension Packages, in the Application Circle
+**Context:**  
+Packages are checked by publishers, at an install, by `whisper validate`, and at every start. Earlier notes gave the check to the extension host, which runs modules.
+
+**Decision:**  
+`check_package` in `application::extensions` is the only check, with ports for files, documents, signatures, and modules. Only it can make a `CheckedPackage`, and only from one can a package be loaded or installed. The extension host gets packages that have passed.
+
+**Rationale:**  
+- What an install accepts is what a start accepts, with the same reasons in the same words.  
+- The rules are tested without a WebAssembly runtime, and commands need none.  
+- The type keeps later code from loading a package around the check.  
+- Rejected: a check in the host (the commands would need the runtime); trusting the check of the install (the files lie in a repository that others write to).
+
+**Consequences:**  
+- Every start reads and checks all packages: about 60 ms for 20 extensions of 1 MB.  
+- A refused package never stops a start; the site is served without it.
+
+## 9.75 AD-074 — A Package Is a Folder with a Signed List of Digests
+**Context:**  
+A package has several files, lies in a Git repository, and must be what its publisher signed.
+
+**Decision:**  
+A package is a folder. `files.sha256` lists every file with its SHA-256, in one exact form that `sha256sum` reads, and the publisher signs the list with `ssh-keygen` in the namespace `whispercms-extension`. The digest of the list identifies the package. `whisper extension seal` writes the list and shows the line that signs it.
+
+**Rationale:**  
+- Changes are readable in Git, and anyone can check a package with standard tools.  
+- WhisperCMS never handles a publisher's private key; keys in hardware and agents work.  
+- The namespace keeps a signature made for something else, such as a commit, from passing for a package.  
+- Rejected: an archive (opaque in Git, and unpacking is a risk of its own); signing with keys of a certificate authority or of a registry (an outside party that a site would depend on).
+
+**Consequences:**  
+- The rules for names hold for every platform, so that a package is the same on each.  
+- Git must not change line ends in `extensions/`; the install sees to that.
+
+## 9.76 AD-075 — The Policy Names Trusted Publishers, and No Command Adds One
+**Context:**  
+A signature says that a key signed. Somebody has to decide whose key it is, and whether to trust them.
+
+**Decision:**  
+Policy files of the kind `publishers` give each publisher's name their keys. A new site trusts nobody. An install with an unknown publisher or key is refused, and shows the key's fingerprint and the lines to add. No command adds them, and nothing is trusted because it came first.
+
+**Rationale:**  
+- The decision is a signed commit that can be reviewed and taken back, under the same rules as roles.  
+- Removing a key stops its packages at the next start, wherever they were installed.  
+- Rejected: trust on first use (the moment when an attacker would come); a central list (a marketplace may later vouch for keys, but a site must not need one).
+
+**Consequences:**  
+- The first extension of a publisher takes one more step, with a comparison that only a person can make.  
+- Trust has no date on which it ends (TD-42).
+
+## 9.77 AD-076 — Modules Are Core WebAssembly 2.0, Limited by Counted Work
+**Context:**  
+Modules come from outside. Checking one can be made to take long and much memory, and what is valid depends on the proposals that a checker knows.
+
+**Decision:**  
+A module is a core module of WebAssembly 2.0; components and later proposals are refused. `adapter-wasm` checks it with `wasmparser`, which cannot run anything. The entries of each section, and the work of checking the code, are counted and limited before they are looked at. No limit is a time.
+
+**Rationale:**  
+- A limit in seconds would refuse on a slow machine what a fast one accepts, and two servers would serve different sites.  
+- A fixed set of features means that a module accepted today is accepted by every server of the site.  
+- Rejected: the component model (its interfaces still change; it can be added as a later version of the host interface); letting the engine check alone (it would run only on servers, and without our limits).
+
+**Consequences:**  
+- Memory for checking is kept from one module to the next and given back at the end, so that many large modules take no more than a few.  
+- The checker and the later engine must agree on what is valid (TD-43).

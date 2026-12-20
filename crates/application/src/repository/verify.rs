@@ -7,7 +7,8 @@ use std::rc::Rc;
 use domain::repository::{CommitId, CommitVerdict, Refusal, RefusalReason};
 
 use super::{
-    ChangedPath, CommitRecord, Evidence, GitError, SignatureVerifier, SiteRepository, judge,
+    ChangedPath, CommitRecord, Evidence, GitError, SignatureVerifier, SignedContent,
+    SiteRepository, judge,
 };
 use crate::configuration::ConfigurationFiles;
 use crate::policy::{LoadedPolicy, POLICY_DIRECTORY, PolicyEngine, load_policy_at};
@@ -219,10 +220,11 @@ where
         loaded
     };
     let mut evidence = Evidence {
-        signature: record
-            .signature
-            .as_ref()
-            .map(|signature| verification.verifier.verify(signature, &record.payload)),
+        signature: record.signature.as_ref().map(|signature| {
+            verification
+                .verifier
+                .verify(SignedContent::Commit, signature, &record.payload)
+        }),
         policy: policy.as_ref().as_ref(),
         paths: &[],
     };

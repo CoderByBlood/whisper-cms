@@ -2,6 +2,8 @@
 //! and linked once (each `tests/*.rs` file would otherwise be its own binary).
 
 // Shared by the test modules below.
+#[path = "support/extensions.rs"]
+mod extensions;
 #[path = "support/process.rs"]
 mod process;
 #[path = "support/serving.rs"]
@@ -20,6 +22,12 @@ mod content_render;
 mod content_timing;
 mod diagnostics;
 mod export;
+mod extension_damage;
+mod extension_install;
+mod extension_load;
+mod extension_seal;
+mod extension_timing;
+mod extension_validate;
 mod https_timing;
 mod index_equivalence;
 mod index_interrupt;

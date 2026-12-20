@@ -74,6 +74,25 @@ pub const GIT_COMMITS: Counter = Counter::new(
     &["outcome", "reason"],
 );
 
+/// Extension packages checked; `operation` is `validate`, `seal`, `install`, or `load`, `outcome` is
+/// `accepted` or `refused`, and `reason` is the code of the first problem or `none`. Extensions and
+/// publishers are never labels.
+pub const EXTENSION_CHECKS: Counter = Counter::new(
+    "whisper.extension.checks",
+    Unit::Count,
+    "Extension packages checked.",
+    &["operation", "outcome", "reason"],
+);
+
+/// Time to check an extension package; `operation` as for [`EXTENSION_CHECKS`]. Packages that are
+/// loaded share the check of their modules, so each time includes the wait for the others.
+pub const EXTENSION_CHECK_DURATION: Histogram = Histogram::new(
+    "whisper.extension.check.duration",
+    Unit::Seconds,
+    "Time to check an extension package.",
+    &["operation"],
+);
+
 /// Content items checked; `kind` is `post` or `page`, and `outcome` is `valid` or `invalid`.
 /// Paths, titles, and authors are never labels.
 pub const CONTENT_ITEMS: Counter = Counter::new(
@@ -176,6 +195,8 @@ pub const CATALOGUE: &[Metric] = &[
     GIT_OPERATIONS.metric(),
     GIT_DURATION.metric(),
     GIT_COMMITS.metric(),
+    EXTENSION_CHECKS.metric(),
+    EXTENSION_CHECK_DURATION.metric(),
     CONTENT_ITEMS.metric(),
     INDEX_ITEMS.metric(),
     INDEX_REBUILD_DURATION.metric(),

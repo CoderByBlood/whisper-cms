@@ -18,9 +18,12 @@ the `git` program only for a repository at a local path.
 $ whisper serve
 repository  production  main  d0025bc40615
 integrity   no problems
+extensions  acme/gallery 1.2.0 (plugin)
 index       reused, 1000 posts, 0 pages
 serving     http://127.0.0.1:8080/  fingerprint sha256:4be1…
 ```
+
+The line `extensions` is there only when the site has any.
 
 ### `whisper serve [--listen ADDRESS] [--environment NAME] [--format human|json]`
 
@@ -31,8 +34,10 @@ in this order, and listens only when all of it has succeeded:
    allows. A remote that cannot be used, and a refused commit, are warnings: the site is served at its last
    verified commit.
 2. It checks the repository's integrity.
-3. It checks the configuration, policy, and content of the commit, and indexes it, unless the index is
-   already that of the commit.
+3. It checks the configuration and policy of the commit.
+4. It checks every [extension](extensions.md) of the commit completely, its signature too, and loads those
+   that pass. One that is refused is a warning: the site is served without it.
+5. It checks the content of the commit, and indexes it, unless the index is already that of the commit.
 
 What to serve and where are settings ([Configuration](configuration.md#local-instance-settings)):
 
@@ -479,6 +484,60 @@ when it has none and `rules` holding only the rules it declares. A refusal is th
 | 66 | The site directory holds no repository. |
 | 75 | Another WhisperCMS process is using the index. |
 | 78 | Invalid settings or `site.toml`. |
+
+## Extensions
+
+What extensions and packages are, how to make and publish one, and every problem with what to do about it
+are in [Extensions](extensions.md). With `--format json`, the three commands print one document, as
+`docs/schemas/extension-report.schema.json` describes.
+
+### `whisper extension install <FOLDER> [--replace] [--site REPOSITORY] [--format human|json]`
+
+Checks the package in `FOLDER` completely, and puts it in the working copy of the site. Without `--site`, the
+settings say which site, and `--settings` and `--site-dir` work as for `whisper validate`.
+
+```text
+$ whisper extension install gallery
+installed acme/gallery 1.2.0, a plugin by acme, signed by SHA256:OFQ/ueQbrVt02DGMQdRjRubNIMqML7xSQLKEWcTyb24
+in        /srv/site/repository/extensions/acme/gallery
+It takes effect once it is committed and a server starts with that commit.
+A signature says who made an extension, not that it is safe.
+```
+
+Nothing is committed, and nothing is changed when the package is refused. `--replace` puts another version in
+the place of the installed one. When an install is interrupted, the next one first puts back what was there.
+
+### `whisper extension validate <FOLDER> [--site REPOSITORY] [--format human|json]`
+
+Checks a package completely and reports every problem. With `--site`, it also checks whether the policy in that
+working copy trusts the key that signed it.
+
+```text
+$ whisper extension validate gallery
+acme/gallery 1.2.0, a plugin by acme
+requires   host interface ^0.1; this version of WhisperCMS has 0.1.0
+files      14, 1.3 MB
+signed by  SHA256:OFQ/ueQbrVt02DGMQdRjRubNIMqML7xSQLKEWcTyb24
+package    sha256:7b1912ea579f9ec27edb35d5c1a535076c6384e569778d9f645cacd638c26633
+trust      not checked; name a site with --site
+```
+
+### `whisper extension seal <FOLDER> [--format human|json]`
+
+For publishers: checks a package that is not signed yet, writes the list of its files, `files.sha256`, and shows
+the line that signs it. It never reads a private key. A signature that no longer fits is removed.
+
+### Exit statuses of these commands
+
+| Status | Meaning |
+| ------ | ------- |
+| 0 | Done, or there was nothing to do. |
+| 2 | Bad options, or the folder is inside the site's `extensions/`. |
+| 65 | The package is refused, or another version is installed. |
+| 66 | The folder or the site does not exist or cannot be read. |
+| 73 | The list or the working copy cannot be written. |
+| 75 | Another install is running. |
+| 78 | The site's settings or policy are invalid. |
 
 ## Addresses
 

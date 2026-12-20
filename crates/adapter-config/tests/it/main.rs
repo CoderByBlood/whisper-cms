@@ -9,6 +9,7 @@ mod files;
 mod fingerprint_properties;
 mod front_matter_properties;
 mod location;
+mod package;
 mod parse;
 mod policy_fingerprint;
 mod render;

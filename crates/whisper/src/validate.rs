@@ -4,27 +4,36 @@
 
 use std::fmt::Write as _;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use adapter_config::{ContentDirectory, DocumentFrontMatter, TomlFiles};
+use adapter_git::GixRepositories;
 use adapter_markup::Markdown;
 use adapter_policy::CedarEngine;
-use application::configuration::{Invalid, Problem, check_serving_way, load, load_site};
+use adapter_wasm::WasmModules;
+use application::configuration::{
+    Invalid, Problem, ProblemCode, check_serving_way, load, load_site,
+};
 use application::content::{CheckedContent, Formats, SiteRules, check_content};
+use application::extensions::{PackagePlace, check_installed};
 use application::policy::load_policy;
+use application::repository::SiteRepositories;
 use application::telemetry::Metrics;
 use domain::configuration::{Fingerprint, SITE_CONFIGURATION_FILE, SiteConfiguration};
 use domain::content::ContentKind;
-use domain::policy::PolicyFingerprint;
+use domain::extension::EXTENSIONS_DIRECTORY;
+use domain::policy::{PolicyFingerprint, PolicySet};
 
 use crate::cli::{ReportFormat, ValidateArgs};
+use crate::extension::ports;
 use crate::instance::{current_directory, overrides, settings_location};
 use crate::report::ExitStatus;
 
 /// What to check.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Check {
-    /// The configuration, then the policy, then the content: `whisper validate`.
+    /// The configuration, then the policy, the content, and the installed extensions: `whisper
+    /// validate`.
     All,
     /// Only the policy: `whisper policy validate`.
     Policy,
@@ -40,6 +49,8 @@ struct Checked {
     policy: PolicyFingerprint,
     /// How many items of each kind, when the content was checked.
     content: Option<Counts>,
+    /// How many extensions are installed, when they were checked.
+    extensions: Option<usize>,
 }
 
 /// How many posts, pages, and items of each declared type with any, by slug, were checked.
@@ -64,9 +75,9 @@ fn counts(checked: &CheckedContent) -> Counts {
     )
 }
 
-/// What was checked, or every problem found and what was invalid: `configuration`, `policy`,
-/// `content`, or `policy and content`.
-type Outcome = Result<Checked, (Invalid, &'static str)>;
+/// What was checked, or every problem found and what was invalid: `configuration`, or any of
+/// `policy`, `content`, and `extensions`, joined.
+type Outcome = Result<Checked, (Invalid, String)>;
 
 /// What the configuration gave: the files read, the repository, and the site with its
 /// fingerprint when the configuration and the content are checked too.
@@ -117,23 +128,27 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
             Err(error) => return crate::fail(&error, ExitStatus::Usage),
         },
     };
-    let outcome: Outcome =
-        site.map_err(|invalid| (invalid, "configuration"))
-            .and_then(|(files, repository, site)| {
-                let policy = load_policy(&TomlFiles, &CedarEngine, metrics, &repository);
-                let content = site.as_ref().map(|(site, _)| {
-                    let set = policy.as_ref().ok().map(|policy| &policy.set);
-                    let formats = Formats {
-                        front_matter: &DocumentFrontMatter,
-                        markup: &Markdown,
-                    };
-                    let (files, rules) = (&ContentDirectory, SiteRules::of(site));
-                    check_content(files, formats, metrics, &repository, rules, set)
-                });
-                let policy = policy.map(|policy| (policy.fingerprint, policy.files));
-                let configuration = site.map(|(_, fingerprint)| fingerprint);
-                combine(files, configuration, policy, content)
+    let outcome: Outcome = site
+        .map_err(|invalid| (invalid, "configuration".to_owned()))
+        .and_then(|(files, repository, site)| {
+            let policy = load_policy(&TomlFiles, &CedarEngine, metrics, &repository);
+            let content = site.as_ref().map(|(site, _)| {
+                let set = policy.as_ref().ok().map(|policy| &policy.set);
+                let formats = Formats {
+                    front_matter: &DocumentFrontMatter,
+                    markup: &Markdown,
+                };
+                let (files, rules) = (&ContentDirectory, SiteRules::of(site));
+                check_content(files, formats, metrics, &repository, rules, set)
             });
+            let extensions = site.as_ref().map(|_| {
+                let set = policy.as_ref().ok().map(|policy| &policy.set);
+                installed(&repository, set, metrics)
+            });
+            let policy = policy.map(|policy| (policy.fingerprint, policy.files));
+            let configuration = site.map(|(_, fingerprint)| fingerprint);
+            combine(files, configuration, policy, content, extensions)
+        });
     let status = if outcome.is_ok() {
         ExitStatus::Success
     } else {
@@ -148,30 +163,78 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
     status
 }
 
-/// The outcome of the policy and the content, checked after a valid configuration: both their
-/// problems in one report when both are invalid.
+/// Checks the installed extensions in the working copy `repository`, with the policy `set` if it is
+/// valid, and looks for one that an interrupted install took away: how many there are, and every
+/// problem of any.
+fn installed(
+    repository: &Path,
+    set: Option<&PolicySet>,
+    metrics: &impl Metrics,
+) -> (usize, Option<Invalid>) {
+    let top = repository.join(EXTENSIONS_DIRECTORY);
+    let found = check_installed(&ports(&WasmModules::default(), metrics), &top, set);
+    let opened = GixRepositories::default().open(repository).ok().flatten();
+    let interrupted = opened.and_then(|repository| repository.unfinished().transpose());
+    let interrupted = interrupted.map(|place| {
+        let message = place.map_or_else(
+            |error| error.to_string(),
+            |place| format!("an interrupted install took the extension in `{place}` away"),
+        );
+        let problem = Problem::new(ProblemCode::UnfinishedInstall, &top, message);
+        Invalid::one(problem.help(Some(
+            "run `whisper extension install` again, which puts it back first".to_owned(),
+        )))
+    });
+    let files: Vec<_> = found
+        .refused
+        .into_iter()
+        .map(|package| package.problems)
+        .chain(interrupted)
+        .flat_map(|invalid| invalid.files)
+        .collect();
+    let invalid = Some(files).filter(|files| !files.is_empty());
+    (found.loaded.len(), invalid.map(|files| Invalid { files }))
+}
+
+/// The outcome of the policy, the content, and the extensions, checked after a valid configuration:
+/// the problems of all in one report.
 fn combine(
     files: Vec<PathBuf>,
     configuration: Option<Fingerprint>,
     policy: Result<(PolicyFingerprint, Vec<PathBuf>), Invalid>,
     content: Option<CheckedContent>,
+    extensions: Option<(usize, Option<Invalid>)>,
 ) -> Outcome {
     let counts = content.as_ref().map(counts);
-    match (policy, content.and_then(|checked| checked.invalid)) {
-        (Ok((policy, policy_files)), None) => Ok(Checked {
+    let content = content.and_then(|checked| checked.invalid);
+    let (extensions, wrong) = extensions.unzip();
+    let others: Vec<(&str, Invalid)> = [("content", content), ("extensions", wrong.flatten())]
+        .into_iter()
+        .filter_map(|(subject, invalid)| invalid.map(|invalid| (subject, invalid)))
+        .collect();
+    match policy {
+        Ok((policy, policy_files)) if others.is_empty() => Ok(Checked {
             files: files.into_iter().chain(policy_files).collect(),
             configuration,
             policy,
             content: counts,
+            extensions,
         }),
-        (Ok(_), Some(content)) => Err((content, "content")),
-        (Err(policy), None) => Err((policy, "policy")),
-        (Err(policy), Some(content)) => Err((
-            Invalid {
-                files: policy.files.into_iter().chain(content.files).collect(),
-            },
-            "policy and content",
-        )),
+        policy => {
+            let invalid = policy.err().map(|invalid| ("policy", invalid));
+            let (subjects, all): (Vec<_>, Vec<_>) = invalid.into_iter().chain(others).unzip();
+            let files = all.into_iter().flat_map(|invalid| invalid.files).collect();
+            Err((Invalid { files }, listed(&subjects)))
+        }
+    }
+}
+
+/// `names` as a sentence lists them: `a`, `a and b`, or `a, b, and c`.
+fn listed(names: &[&str]) -> String {
+    match names {
+        [first, second] => format!("{first} and {second}"),
+        [first @ .., last] if !first.is_empty() => format!("{}, and {last}", first.join(", ")),
+        _ => names.concat(),
     }
 }
 
@@ -190,13 +253,15 @@ fn human(outcome: &Outcome) {
                     format!("{pages} {}", noun(*pages, "page", "pages")),
                 ];
                 kinds.extend(custom.iter().map(|(slug, count)| format!("{count} {slug}")));
-                let last = kinds.pop().unwrap_or_default();
-                let joined = if kinds.len() == 1 {
-                    format!("{} and {last}", kinds.join(", "))
-                } else {
-                    format!("{}, and {last}", kinds.join(", "))
-                };
-                let _ = writeln!(text, "checked {joined}");
+                let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
+                let _ = writeln!(text, "checked {}", listed(&kinds));
+            }
+            match checked.extensions {
+                None | Some(0) => {}
+                Some(1) => text.push_str("checked 1 extension\n"),
+                Some(count) => {
+                    let _ = writeln!(text, "checked {count} extensions");
+                }
             }
             match checked.configuration {
                 Some(fingerprint) => {
@@ -240,15 +305,22 @@ fn problem_lines(problem: &Problem) -> String {
     let _ = writeln!(text, "  --> {}{place}", problem.file.display());
     for (label, value) in [("expected", &problem.expected), ("help", &problem.help)] {
         if let Some(value) = value {
-            let _ = writeln!(text, "  = {label}: {value}");
+            // Lines to copy into a file are part of some help.
+            let mut lines = value.lines();
+            let first = lines.next().unwrap_or_default();
+            let _ = writeln!(text, "  = {label}: {first}");
+            for line in lines {
+                let _ = writeln!(text, "{}", format!("    {line}").trim_end());
+            }
         }
     }
     text
 }
 
 /// The JSON report, format 1. `fingerprint` is the configuration's for `validate` and the
-/// policy's for `policy validate`; `content` counts the posts and pages of a valid site, is
-/// `null` when anything is invalid, and is absent from `policy validate`.
+/// policy's for `policy validate`; `content` counts the posts and pages of a valid site, and
+/// `extensions` its installed extensions; they are `null` when anything is invalid, and absent from
+/// `policy validate`.
 fn json(outcome: &Outcome, check: Check) -> serde_json::Value {
     let mut report = report_json(outcome);
     if check == Check::All
@@ -266,6 +338,8 @@ fn json(outcome: &Outcome, check: Check) -> serde_json::Value {
             serde_json::json!({ "posts": posts, "pages": pages, "custom": custom })
         });
         fields.insert("content".to_owned(), content);
+        let extensions = outcome.as_ref().ok().and_then(|checked| checked.extensions);
+        fields.insert("extensions".to_owned(), extensions.into());
     }
     report
 }

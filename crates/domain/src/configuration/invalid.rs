@@ -27,6 +27,9 @@ pub enum InvalidValue {
     /// Text contains a control character that is not allowed.
     #[error("must not contain control characters")]
     ControlCharacter,
+    /// Text contains a character that changes the direction of writing, or ends a line unseen.
+    #[error("must not contain characters that change the direction of writing")]
+    DirectionCharacter,
     /// Text starts or ends with whitespace.
     #[error("must not start or end with whitespace")]
     SurroundingWhitespace,
@@ -186,6 +189,26 @@ pub enum InvalidValue {
     RepositoryPath {
         /// The rule broken, as a sentence ending.
         reason: &'static str,
+    },
+    /// Not the name of a file that every platform can hold.
+    #[error("{reason}")]
+    PackagePath {
+        /// The rule broken, as a sentence ending.
+        reason: &'static str,
+    },
+    /// A publisher is defined twice.
+    #[error("defines the publisher `{publisher}`, who is defined already")]
+    DuplicatePublisher {
+        /// The publisher.
+        publisher: IdentityName,
+    },
+    /// Two publishers have the same key, so a signature would not name one of them.
+    #[error("has the key {key}, which the publisher `{first}` has already")]
+    KeyOfTwoPublishers {
+        /// The key.
+        key: KeyFingerprint,
+        /// The publisher who has it already.
+        first: IdentityName,
     },
     /// Not a slug; the closest valid slug, if there is one.
     #[error("must be lowercase letters and digits, with single hyphens between them")]

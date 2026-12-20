@@ -6,6 +6,7 @@ mod content;
 mod files;
 mod front_matter;
 mod location;
+mod package;
 mod parse;
 mod render;
 mod yaml;
@@ -14,6 +15,7 @@ pub use content::ContentDirectory;
 pub use files::{MAX_FILE_SIZE, MAX_SITE_FILE_SIZE, TomlFiles};
 pub use front_matter::DocumentFrontMatter;
 pub use location::{Platform, default_settings_path};
+pub use package::PackageFolder;
 pub use parse::parse;
 pub use render::{
     render_identities, render_roles, render_settings, render_signers, render_site_configuration,

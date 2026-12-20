@@ -47,7 +47,11 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
    - Compute the configuration fingerprint, a hash of the values that does not depend on formatting, so instances of one site can show they run the same configuration.
    - Load the policy in `policy/` the same way: validate the TOML and Cedar files, compile them once, and compute the policy fingerprint. Invalid policy also exits with status 78 before any other work. The rules are in [docs/policy.md](../policy.md).
 
-4. **Content Ingestion**
+4. **Extension Check**
+   - Check every package in `extensions/<publisher>/<name>/` of the commit completely, as an install does: the digest of every file, the publisher's signature, the trust that the commit's policy gives the key, the manifest, the host interface, and the module (AD-073). Modules are checked four at a time, and only as many are held in memory as have 4 MiB together.
+   - A package that is refused is left out and reported as a warning with its reason; the site is served without it. Nothing of a package is run.
+
+5. **Content Ingestion**
    - Scan content directories: `content/posts/`, `content/pages/`, the folder of each content type `site.toml` declares, and the term files in `content/taxonomies/`, never following links and ignoring names that start with `.`; a folder of an undeclared type is refused.
    - Split metadata (front matter) from the content body: the first line chooses TOML (`+++`) or YAML (`---`), and sizes are checked before anything is parsed.
    - Check each file against its kind's schema, then the whole set: unique slugs and paths, authors who are admins in the policy, and a page hierarchy without loops, at most 10 levels deep. Every problem is reported with its file, line, column, and fix; `whisper validate` runs these checks today (AD-050, [docs/content.md](../content.md)).
@@ -60,21 +64,20 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
    - Automatic redirects are derived at the rebuild too: the first-parent line of the checked-out commit is read through the `SiteRepository` port (`line`, `changed_files`, `read_blob`), only the files whose items may have left an address are read, and each address visitors could have seen that no longer names its item, archive, or listing is stored with what had it and the commit since which it does not. The declared redirects are stored beside them (AD-058).
    - Every body is inspected at the check and the rebuild through the `ContentMarkup` port: HTML the site does not permit, a body over a limit, and a link to a content file that does not exist are content problems, with their line and column (AD-060, AD-061).
 
-5. **Extension Registration**
-   - Load all installed Plugins and Themes.
-   - Verify each package's publisher signature; an unsigned or mismatched package is not loaded.
-   - Validate each manifest, and validate each WebAssembly module against the capabilities granted to it.
+6. **Extension Registration**
+   - Take the Plugins and Themes that passed the check, and no others.
+   - Validate each WebAssembly module against the capabilities granted to it.
    - Prepare modules for execution so that per-request work is limited to running handlers.
    - Register Plugin event subscriptions and endpoint routes, Theme page routes, and declared agents.
 
-6. **Web Server Bootstrapping**
+7. **Web Server Bootstrapping**
    - Mount Theme page routes and Plugin endpoint routes in the web server.
    - Start the event bus and tracing layers.
    - Bind network ports and start the ingress controller. This comes last: until then nothing listens, so a server that cannot start never answers.
 
-`whisper serve` runs this sequence today, but for extensions (steps 5 and the routes of 6): it gets the repository, cloned or pulled; verifies every environment's commits; checks integrity; loads the configuration and the policy of the served commit; opens the index, or rebuilds it when it is not of that commit; empties the folder media are delivered from; and listens (AD-064). Each step runs in a span and is reported, and the first that fails ends the start with the exit status of the command that checks the same thing. A remote that cannot be used is a warning when the repository is there: the site is served as it was last pulled. The report ends with the *state fingerprint*, over the environment, the commit, the configuration, the policy, and the content of the index, so two servers can show that they give the same answers.
+`whisper serve` runs this sequence today, but for running extensions (step 6 and the routes of 7): it gets the repository, cloned or pulled; verifies every environment's commits; checks integrity; loads the configuration and the policy of the served commit; checks the extensions; opens the index, or rebuilds it when it is not of that commit; empties the folder media are delivered from; and listens (AD-064). Each step runs in a span and is reported, and the first that fails ends the start with the exit status of the command that checks the same thing. A remote that cannot be used is a warning when the repository is there: the site is served as it was last pulled. The report ends with the *state fingerprint*, over the environment, the commit, the configuration, the policy, the loaded extensions, and the content of the index, so two servers can show that they give the same answers.
 
-7. **Ready State**
+8. **Ready State**
    - WhisperCMS listens for incoming requests.
    - System guarantees that no extension executes before the server is fully initialized.
    - The agent runtime accepts agent tasks only from this point on.

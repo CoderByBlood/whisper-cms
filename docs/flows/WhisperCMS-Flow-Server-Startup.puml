@@ -44,7 +44,17 @@ partition "3. Configuration validation" {
   endif
 }
 
-partition "4. Content ingestion (adapter-index)" {
+partition "4. Extension check (adapter-signing, adapter-wasm)" {
+  while (Another extension package in the commit?) is (yes)
+    if (Files, publisher signature, manifest,\nhost interface, and module are valid?) then (yes)
+      :Keep it for registration;
+    else (no)
+      :Warn with the reason; leave it out;
+    endif
+  endwhile (no)
+}
+
+partition "5. Content ingestion (adapter-index)" {
   if (The index is of this commit and configuration?) then (yes)
     :Reuse it;
   else (no)
@@ -58,10 +68,9 @@ partition "4. Content ingestion (adapter-index)" {
   end note
 }
 
-partition "5. Extension registration (extension host)" {
-  :Load installed plugins and themes;
-  while (Another extension to register?) is (yes)
-    if (Publisher signature, manifest, and module\nvalid within granted capabilities?) then (yes)
+partition "6. Extension registration (extension host)" {
+  while (Another checked extension to register?) is (yes)
+    if (Module stays within\nits granted capabilities?) then (yes)
       :Prepare the module for execution;
       :Register plugin event subscriptions,
       theme routes, and declared agents;
@@ -75,14 +84,14 @@ partition "5. Extension registration (extension host)" {
   end note
 }
 
-partition "6. Web server bootstrapping (adapter-http)" {
+partition "7. Web server bootstrapping (adapter-http)" {
   :Mount theme routes in the web server;
   :Start the event bus and tracing layers;
   :Empty the media cache;
   :Bind network ports and start the ingress controller;
 }
 
-partition "7. Ready" {
+partition "8. Ready" {
   :Report the state fingerprint;
   :Listen for incoming requests;
   :Agent runtime starts accepting agent tasks;

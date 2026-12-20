@@ -179,6 +179,15 @@
   `site.toml` sets other limits or none. Behind a proxy on another machine, name it in the new instance
   setting `server.trusted_proxies`; nginx must be told to send `X-Forwarded-For`.
 - `[[cors]]` rules in `site.toml` let other websites' scripts read parts of the site.
+- Extension packages: a plugin or a theme is a folder with a manifest, `extension.toml`, a WebAssembly module, and, for
+  a theme, templates and assets, signed by its publisher with an SSH key. `whisper extension validate` checks one,
+  `whisper extension seal` prepares one for its publisher to sign, and `whisper extension install` puts one in the
+  working copy of a site. Extensions do not run yet. `docs/extensions.md` describes them.
+- A site accepts only extensions of publishers whose keys its policy has, in the new kind of policy file `publishers`.
+  Earlier builds refuse a policy with such a file.
+- `whisper serve` checks every extension of the commit at each start, and serves the site without those that are
+  refused. `whisper validate` checks them too. The fingerprint of `whisper serve` covers the extensions, so it differs
+  from that of earlier builds for the same commit.
 
 ## v0.0.1
 

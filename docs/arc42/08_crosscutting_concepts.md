@@ -19,6 +19,8 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 
 - **Signed Inputs:**
   - Extension packages are signed by their publisher; the signature is verified on install and on every load, and an unsigned or mismatched package is not loaded.
+  - The policy names the publishers that a site trusts, with their keys, in files of the kind `publishers`. A new site trusts none, and no command adds one: an administrator does, in a signed commit (AD-075). A signature says who made a package, and nothing here calls one safe.
+  - Packages are untrusted until they are checked: names, numbers, and sizes of files are limited before they are read, and the work of checking a module is counted before it is done (AD-076). Each file is compared with its digest again when it is used.
   - Before serving a commit, a server verifies that every new commit is validly signed and that its signer is authorized by policy for the paths it changes. An unauthorized commit is refused and reported, and the last verified commit keeps serving, so a direct push to the remote cannot bypass roles.
   - Trust starts at the `trusted_commit` in the instance settings, never at something the remote says. Each later commit is judged by the policy of its first parent, so a commit cannot authorize itself, and a branch follows only its own first-parent line, so a removed admin cannot lead it around the commit that removed them (AD-049).
   - Only SSH signatures are accepted. Admins' public keys and the signer rules, which say who may change which paths, are part of the versioned policy; removing a key refuses later commits and keeps earlier ones.
@@ -205,9 +207,9 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - **Plugins:** change behavior: answer events with response proposals and may declare endpoint routes of their own (for example webhooks and callbacks) outside the theme's page routes.
   - **Themes:** own page routes, request handling (including form submissions), and presentation; may turn validated visitor input into change proposals.
 
-- **Packaging:** Each extension is a package containing a manifest, a WebAssembly module, and, for themes, templates and static assets, signed by its publisher.
+- **Packaging:** Each extension is a package containing a manifest, a WebAssembly module, and, for themes, templates and static assets, signed by its publisher. It is a folder, installed as it is in the site repository ([docs/extensions.md](../extensions.md)).
 
-- **Manifest-Driven:** Each extension declares:
+- **Manifest-Driven:** Each extension declares the following. Today a manifest has the version and the required host interface; the others come with the features that use them, and are refused until then:
   - Capabilities (filesystem, outbound network, config access, extension data storage, endpoint routes, model access).
   - Version compatibility and required host interfaces.
   - Configuration schema.
@@ -218,7 +220,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 
 - **Lifecycle:**
   1. Installed via Git or marketplace; publisher signature verified.
-  2. Signature verified again and extension loaded at startup.
+  2. Checked again completely, signature included, and loaded at every startup.
   3. Executed through event subscriptions, routes, and, for agents, agent tasks.
   4. Disabled or removed via Git commit.
 
@@ -295,7 +297,7 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 
 - **Git Commits:** Represent atomic state transitions.
 - **Schema Stability:** Content models versioned through migrations, never implicit changes.
-- **Extension Compatibility:** Semantic versioning enforced at load time, including the version of the host interfaces a module requires.
+- **Extension Compatibility:** Semantic versioning enforced at load time, including the version of the host interface an extension requires, a range as Cargo writes it. A refusal says whether WhisperCMS or the extension has to be updated.
 - **Upgrade Path:** CLI tools validate and upgrade configuration schemas safely.
 - **Backward Compatibility:** Maintained at the host interface boundary; adapters bridge older extension versions.
 

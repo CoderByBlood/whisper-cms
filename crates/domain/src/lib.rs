@@ -8,6 +8,7 @@ pub mod address;
 pub mod certificate;
 pub mod configuration;
 pub mod content;
+pub mod extension;
 pub mod html;
 pub mod ingress;
 pub mod media;

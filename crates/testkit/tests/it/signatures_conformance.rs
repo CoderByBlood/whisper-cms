@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use application::repository::{SignatureError, SignatureVerifier};
+use application::repository::{SignatureError, SignatureVerifier, SignedContent};
 use domain::policy::SigningKey;
 use testkit::conformance::signature_verifier::check;
 use testkit::fakes::FakeSignatures;
@@ -22,8 +22,18 @@ fn key() -> SigningKey {
 #[test]
 fn the_fake_passes() {
     let key = key();
-    let signature = FakeSignatures::sign(&key, PAYLOAD);
-    assert_eq!(check(&FakeSignatures, &key, PAYLOAD, &signature), Ok(()));
+    for (content, signature) in [
+        (SignedContent::Commit, FakeSignatures::sign(&key, PAYLOAD)),
+        (
+            SignedContent::ExtensionPackage,
+            FakeSignatures::sign_package(&key, PAYLOAD),
+        ),
+    ] {
+        assert_eq!(
+            check(&FakeSignatures, content, &key, PAYLOAD, &signature),
+            Ok(())
+        );
+    }
 }
 
 #[test]
@@ -34,7 +44,7 @@ fn the_fake_refuses_a_signature_that_names_no_key() {
         b"fake signature by nobody\ntree 1\n\nmessage\n",
     ] {
         assert_eq!(
-            FakeSignatures.verify(signature, PAYLOAD),
+            FakeSignatures.verify(SignedContent::Commit, signature, PAYLOAD),
             Err(SignatureError::Bad)
         );
     }
@@ -47,7 +57,7 @@ struct Careless {
 }
 
 impl SignatureVerifier for Careless {
-    fn verify(&self, _: &[u8], _: &[u8]) -> Result<SigningKey, SignatureError> {
+    fn verify(&self, _: SignedContent, _: &[u8], _: &[u8]) -> Result<SigningKey, SignatureError> {
         if self.accepts.fetch_xor(true, Ordering::Relaxed) {
             Ok(self.key.clone())
         } else {
@@ -63,7 +73,8 @@ fn the_suite_names_every_rule_that_fails() {
         key: key.clone(),
         accepts: AtomicBool::new(false),
     };
-    let error = check(&careless, &key, PAYLOAD, b"").unwrap_err();
+    let content = SignedContent::ExtensionPackage;
+    let error = check(&careless, content, &key, PAYLOAD, b"").unwrap_err();
     for rule in [
         "a valid signature must give the key",
         "verifying again must give the same result",
@@ -72,6 +83,11 @@ fn the_suite_names_every_rule_that_fails() {
         assert!(error.contains(rule), "{rule}: {error}");
     }
     careless.accepts.store(true, Ordering::Relaxed);
-    let error = check(&careless, &key, PAYLOAD, b"").unwrap_err();
+    let content = SignedContent::ExtensionPackage;
+    let error = check(&careless, content, &key, PAYLOAD, b"").unwrap_err();
     assert!(error.contains("over other content must be bad"), "{error}");
+    assert!(error.contains("must be exact"), "{error}");
+    careless.accepts.store(false, Ordering::Relaxed);
+    let error = check(&careless, SignedContent::Commit, &key, PAYLOAD, b"").unwrap_err();
+    assert!(error.contains("for another purpose must be bad"), "{error}");
 }

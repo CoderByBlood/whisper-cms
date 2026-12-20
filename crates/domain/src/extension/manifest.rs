@@ -1,0 +1,204 @@
+//! The manifest: who and what an extension is, and what it requires.
+
+use std::fmt;
+
+use url::Url;
+
+use super::{EXTENSIONS_DIRECTORY, ExtensionVersion, HostRequirement, path};
+use crate::configuration::{InvalidValue, text};
+use crate::policy::ExtensionId;
+use crate::repository::RepositoryPath;
+
+/// What an extension is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ExtensionKind {
+    /// Changes how the site behaves, and has no presentation.
+    Plugin,
+    /// Presents the site.
+    Theme,
+}
+
+impl ExtensionKind {
+    /// Both kinds.
+    pub const ALL: [Self; 2] = [Self::Plugin, Self::Theme];
+
+    /// The kind as a manifest writes it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Plugin => "plugin",
+            Self::Theme => "theme",
+        }
+    }
+
+    /// The kind that a manifest names `name`.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == name)
+    }
+}
+
+impl fmt::Display for ExtensionKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A line of text from a package that is shown to people. It holds nothing that could control a
+/// terminal or change the direction in which a line is written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShownText(String);
+
+impl ShownText {
+    /// The most characters of an extension's name for people.
+    pub const NAME: usize = 200;
+    /// The most characters of a description.
+    pub const DESCRIPTION: usize = 500;
+    /// The most characters of a licence.
+    pub const LICENSE: usize = 100;
+
+    /// Checks a text of at most `max` characters.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::Empty`], [`InvalidValue::TooLong`], [`InvalidValue::ControlCharacter`],
+    /// [`InvalidValue::SurroundingWhitespace`], and [`InvalidValue::DirectionCharacter`].
+    pub fn new(value: &str, max: usize) -> Result<Self, InvalidValue> {
+        text(value.to_owned(), max, false).and_then(|value| {
+            if value.chars().any(direction) {
+                Err(InvalidValue::DirectionCharacter)
+            } else {
+                Ok(Self(value))
+            }
+        })
+    }
+
+    /// The text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Whether `c` changes the direction of writing or ends a line without being a control character.
+const fn direction(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+/// The address of an extension's home page: `https` or `http`, without credentials.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HomePage(Url);
+
+impl HomePage {
+    /// The most bytes of an address.
+    pub const MAX: usize = 2_000;
+
+    /// Reads an address.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::TooLong`], [`InvalidValue::Malformed`], [`InvalidValue::Scheme`], and
+    /// [`InvalidValue::Credentials`].
+    pub fn parse(value: &str) -> Result<Self, InvalidValue> {
+        if value.len() > Self::MAX {
+            return Err(InvalidValue::TooLong {
+                max: Self::MAX,
+                found: value.len(),
+            });
+        }
+        let url = Url::parse(value).or(Err(InvalidValue::Malformed {
+            reason: "must be a full address, such as `https://example.com/gallery`",
+        }))?;
+        if !matches!(url.scheme(), "https" | "http") {
+            Err(InvalidValue::Scheme {
+                allowed: &["http", "https"],
+            })
+        } else if !url.username().is_empty() || url.password().is_some() {
+            Err(InvalidValue::Credentials)
+        } else {
+            Ok(Self(url))
+        }
+    }
+
+    /// The address, which is ASCII.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+/// The folder of the site repository where the extension `id` belongs:
+/// `extensions/<publisher>/<name>`.
+///
+/// # Errors
+///
+/// [`InvalidValue::PackagePath`] when a part of `id` cannot be a folder on every platform, such as
+/// `acme.` or `con`.
+pub fn installed_at(id: &ExtensionId) -> Result<RepositoryPath, InvalidValue> {
+    let (publisher, name) = (id.publisher().as_str(), id.name().as_str());
+    path::part(publisher)
+        .and_then(|()| path::part(name))
+        .and_then(|()| RepositoryPath::new(format!("{EXTENSIONS_DIRECTORY}/{publisher}/{name}")))
+}
+
+/// Who and what an extension is, and which host interface it works with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Manifest {
+    id: ExtensionId,
+    place: RepositoryPath,
+    /// Its version.
+    pub version: ExtensionVersion,
+    /// What it is.
+    pub kind: ExtensionKind,
+    /// The versions of the host interface it works with.
+    pub host: HostRequirement,
+    /// Its name for people.
+    pub name: Option<ShownText>,
+    /// What it does.
+    pub description: Option<ShownText>,
+    /// Its licence.
+    pub license: Option<ShownText>,
+    /// Where to read more.
+    pub homepage: Option<HomePage>,
+}
+
+impl Manifest {
+    /// A manifest with the settings every one has, and none of the others.
+    ///
+    /// # Errors
+    ///
+    /// As [`installed_at`] for an `id` that no folder can be named after.
+    pub fn new(
+        id: ExtensionId,
+        version: ExtensionVersion,
+        kind: ExtensionKind,
+        host: HostRequirement,
+    ) -> Result<Self, InvalidValue> {
+        installed_at(&id).map(|place| Self {
+            id,
+            place,
+            version,
+            kind,
+            host,
+            name: None,
+            description: None,
+            license: None,
+            homepage: None,
+        })
+    }
+
+    /// The extension's publisher and name.
+    #[must_use]
+    pub const fn id(&self) -> &ExtensionId {
+        &self.id
+    }
+
+    /// Where the package belongs in the site repository.
+    #[must_use]
+    pub const fn place(&self) -> &RepositoryPath {
+        &self.place
+    }
+}

@@ -209,7 +209,7 @@ pub(crate) fn read_error(e: &io::Error) -> ReadError {
 }
 
 /// The [`WriteError`] at `path` for an input or output error.
-fn write_error(path: &Path, e: &io::Error) -> WriteError {
+pub(crate) fn write_error(path: &Path, e: &io::Error) -> WriteError {
     let kind = match e.kind() {
         io::ErrorKind::AlreadyExists => WriteErrorKind::AlreadyExists,
         io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => WriteErrorKind::NotADirectory,

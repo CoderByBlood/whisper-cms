@@ -6,6 +6,8 @@
     reason = "each test file uses only part of the support module"
 )]
 
+pub mod packages;
+
 use std::path::{Component, Path, PathBuf};
 
 use application::configuration::{Key, Node, Position, SourceFile, Value};

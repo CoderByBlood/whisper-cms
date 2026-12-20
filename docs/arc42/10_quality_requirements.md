@@ -89,7 +89,7 @@ Quality
 | **S-08** | An agent attempts to approve its own change proposal or widen its permissions. | Denied — agents hold no approval or policy capability; incident recorded; the change proposal stays pending under the policy engine's decision. |
 | **S-09** | A change proposal arrives that no approval policy covers. | Policy engine fails closed: the change proposal is held for human approval and pushed to the review branch; nothing is applied until an administrator decides. |
 | **S-10** | Someone pushes a commit directly to the Git remote with a key not authorized for the paths it changes. | Server refuses the commit and reports it; it keeps serving the last verified commit. |
-| **S-11** | A tampered or unsigned extension package is placed in the repository. | Signature verification fails on load; the package is not loaded; incident recorded; the site keeps serving. |
+| **S-11** | A tampered or unsigned extension package is placed in the repository. | Every start checks every package; this one is not loaded, whichever file, name, list, or signature was changed; the server warns with the reason, counts it, and serves the site without it (AD-073; a test for each way to change a package, and a million damaged ones in the timing test). |
 | **S-12** | A visitor submits a comment with name, email, and IP address. | Personal data stored only in the operational store; any committed comment carries only the approved text and a pseudonymous submitter identifier; an erasure request deletes the data without rewriting Git history. |
 | **S-13** | Content holds script, a hostile address, HTML that closes the theme's elements, or a pattern made to exhaust the parser. | `whisper validate` refuses it with its line; rendered anyway, the HTML holds only what the site permits, or the body is refused as over a limit; the time stays in step with its size (AD-060; the attack catalogue and the complexity timing test). |
 | **S-14** | Settings would let other machines ask for the site in plain text. | `whisper validate` reports it and the server does not start; a test goes through every combination of the settings (AD-070). |
@@ -132,7 +132,7 @@ Quality
 ### 10.4.4 Developer Experience Scenarios
 | ID | Scenario | Response / Mechanism |
 | --- | -------- | -------------------- |
-| **D-01** | Developer writes new plugin. | Manifest validated; capabilities declared; event types auto-discovered via macros. |
+| **D-01** | Developer writes new plugin. | `whisper extension validate` reports every problem of the package at once, each with its place and what to do; capabilities declared; event types auto-discovered via macros. |
 | **D-02** | Contract test fails for theme rendering. | Tracing output provides span context; error localized within template. |
 | **D-03** | Contributor refactors domain logic. | Strong typing and CI tests prevent regressions; Git diff highlights all schema changes. |
 | **D-04** | Third-party plugin crashes. | Core logs failure, quarantines plugin, continues serving unaffected requests. |

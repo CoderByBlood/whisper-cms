@@ -80,6 +80,15 @@ impl PolicySet {
         }
         let signers: BTreeSet<String> = self.signer_rules().iter().map(signer_rule).collect();
         lines.extend(signers);
+        for publisher in self.publishers() {
+            lines.push(line("publisher", publisher.name().as_str()));
+            let keys: BTreeSet<&str> = publisher
+                .keys()
+                .iter()
+                .map(|key| key.fingerprint().as_str())
+                .collect();
+            lines.extend(keys.into_iter().map(|key| line("key", key)));
+        }
         let mut cedar: Vec<&String> = cedar.iter().collect();
         cedar.sort();
         lines.extend(cedar.into_iter().map(|policy| line("cedar", policy)));

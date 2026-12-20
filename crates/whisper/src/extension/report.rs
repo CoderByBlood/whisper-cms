@@ -1,0 +1,222 @@
+//! What the `whisper extension` commands report, for people and as
+//! docs/schemas/extension-report.schema.json says.
+
+use std::fmt::Write as _;
+use std::io::{self, Write};
+use std::path::Path;
+
+use application::configuration::Invalid;
+use application::extensions::{CheckError, CheckedPackage, PlaceError, Trust};
+use domain::extension::{HomePage, HostInterface, ShownText};
+use serde_json::{Value, json};
+
+use crate::cli::ReportFormat;
+use crate::report::ExitStatus;
+use crate::validate::{files_json, report_invalid};
+
+/// What a command did: its report for people, and the fields of the one in JSON.
+pub struct Done {
+    /// The lines for standard output.
+    pub text: String,
+    /// The `outcome`.
+    pub outcome: &'static str,
+    /// The other fields.
+    pub fields: Value,
+}
+
+/// Why a command did nothing.
+#[derive(Debug)]
+pub struct Refusal {
+    status: ExitStatus,
+    reason: &'static str,
+    message: String,
+    /// The problems, and what has them.
+    invalid: Option<(Invalid, &'static str)>,
+}
+
+impl Refusal {
+    pub fn new(status: ExitStatus, reason: &'static str, message: String) -> Self {
+        Self {
+            status,
+            reason,
+            message,
+            invalid: None,
+        }
+    }
+
+    /// The site's settings or policy, `subject`, have problems.
+    pub fn invalid_site(reason: &'static str, invalid: Invalid, subject: &'static str) -> Self {
+        Self {
+            status: ExitStatus::InvalidConfiguration,
+            reason,
+            message: invalid.summary(subject),
+            invalid: Some((invalid, subject)),
+        }
+    }
+
+    /// There is no folder at `path`, or it cannot be reached.
+    pub fn no_folder(path: &Path, error: &io::Error) -> Self {
+        let (reason, message) = match error.kind() {
+            io::ErrorKind::NotFound => ("not-found", "the folder does not exist".to_owned()),
+            _ => ("unreadable", format!("the folder cannot be read: {error}")),
+        };
+        Self::new(
+            ExitStatus::NoInput,
+            reason,
+            format!("{}: {message}", path.display()),
+        )
+    }
+
+    /// The package at `folder` was not accepted.
+    pub fn of_check(folder: &Path, error: CheckError) -> Self {
+        let reason = error.code().as_str();
+        match error {
+            CheckError::Refused(invalid) => Self {
+                status: ExitStatus::InvalidInput,
+                reason,
+                message: invalid.summary("the package"),
+                invalid: Some((invalid, "the package")),
+            },
+            error => Self::new(
+                ExitStatus::NoInput,
+                reason,
+                format!("{}: {error}", folder.display()),
+            ),
+        }
+    }
+
+    /// The package could not be placed.
+    pub fn of_place(error: &PlaceError) -> Self {
+        let (status, reason) = match error {
+            PlaceError::Busy => (ExitStatus::TemporaryFailure, "busy"),
+            _ => (ExitStatus::CannotCreate, "unwritable"),
+        };
+        Self::new(status, reason, error.to_string())
+    }
+}
+
+/// Writes the report of a command, and gives its exit status.
+pub fn finish(format: ReportFormat, result: Result<Done, Refusal>) -> ExitStatus {
+    let status = result
+        .as_ref()
+        .map_or_else(|refusal| refusal.status, |_| ExitStatus::Success);
+    match (format, result) {
+        (ReportFormat::Human, Ok(done)) => print(&done.text),
+        (ReportFormat::Human, Err(refusal)) => match refusal.invalid {
+            Some((invalid, subject)) => report_invalid(&invalid, subject),
+            None => {
+                let _ = writeln!(io::stderr(), "error: {}", refusal.message);
+            }
+        },
+        (ReportFormat::Json, Ok(done)) => print_json(done.outcome, done.fields),
+        (ReportFormat::Json, Err(refusal)) => print_json(
+            "refused",
+            json!({
+                "reason": refusal.reason,
+                "message": refusal.message,
+                "files": refusal
+                    .invalid
+                    .map_or_else(|| json!([]), |(invalid, _)| files_json(&invalid)),
+            }),
+        ),
+    }
+    status
+}
+
+/// Writes one JSON document with `outcome` and `fields`.
+fn print_json(outcome: &str, mut fields: Value) {
+    fields.as_object_mut().into_iter().for_each(|fields| {
+        fields.insert("format".to_owned(), json!(1));
+        fields.insert("outcome".to_owned(), json!(outcome));
+    });
+    print(&format!("{fields}\n"));
+}
+
+/// Writes `text` to standard output, ignoring write failures.
+fn print(text: &str) {
+    let _ = io::stdout().write_all(text.as_bytes());
+}
+
+/// Who and what `package` is, such as `acme/gallery 1.2.0, a plugin by acme`.
+pub fn title(package: &CheckedPackage) -> String {
+    let manifest = package.manifest();
+    format!(
+        "{} {}, {}",
+        manifest.id(),
+        manifest.version,
+        origin(package)
+    )
+}
+
+/// What kind `package` is of, and by whom, such as `a plugin by acme`.
+pub fn origin(package: &CheckedPackage) -> String {
+    let manifest = package.manifest();
+    format!("a {} by {}", manifest.kind, manifest.id().publisher())
+}
+
+/// Everything there is to say of `package`.
+pub fn description(package: &CheckedPackage) -> String {
+    let manifest = package.manifest();
+    let mut text = format!("{}\n", title(package));
+    let trust = match package.trust() {
+        Trust::Trusted => format!(
+            "{} is a trusted publisher of this site",
+            manifest.id().publisher()
+        ),
+        Trust::NotChecked => "not checked; name a site with --site".to_owned(),
+    };
+    for (label, value) in [
+        (
+            "requires",
+            format!(
+                "host interface {}; this version of WhisperCMS has {}",
+                manifest.host,
+                HostInterface::CURRENT
+            ),
+        ),
+        (
+            "files",
+            format!("{}, {}", package.files().len(), size(package.size())),
+        ),
+        ("signed by", package.signer().to_string()),
+        ("package", package.fingerprint().to_string()),
+        ("trust", trust),
+    ] {
+        let _ = writeln!(text, "{label:<11}{value}");
+    }
+    text
+}
+
+/// `bytes` in the unit that suits it, with one decimal.
+fn size(bytes: u64) -> String {
+    let (unit, name) = if bytes < 1_000_000 {
+        (1_000, "KB")
+    } else {
+        (1_000_000, "MB")
+    };
+    // Rounded up, so that no package looks empty.
+    let tenths = (bytes * 10).div_ceil(unit);
+    format!("{}.{} {name}", tenths / 10, tenths % 10)
+}
+
+/// The fields of a report that describe `package`.
+pub fn extension_json(package: &CheckedPackage) -> Value {
+    let manifest = package.manifest();
+    json!({
+        "id": manifest.id().to_string(),
+        "version": manifest.version.to_string(),
+        "kind": manifest.kind.as_str(),
+        "publisher": manifest.id().publisher().as_str(),
+        "name": manifest.name.as_ref().map(ShownText::as_str),
+        "description": manifest.description.as_ref().map(ShownText::as_str),
+        "license": manifest.license.as_ref().map(ShownText::as_str),
+        "homepage": manifest.homepage.as_ref().map(HomePage::as_str),
+        "requires_host_interface": manifest.host.to_string(),
+        "host_interface": HostInterface::CURRENT.to_string(),
+        "files": package.files().len(),
+        "size": package.size(),
+        "signer": package.signer().to_string(),
+        "package": package.fingerprint().to_string(),
+        "trusted": (package.trust() == Trust::Trusted).then_some(true),
+    })
+}
