@@ -59,17 +59,7 @@ impl NoCertificate {
     /// A short name that does not change.
     pub const fn reason(&self) -> &'static str {
         match self {
-            Self::Own(error) => match error {
-                CertificateError::Unreadable { .. }
-                | CertificateError::Io { .. }
-                | CertificateError::TooLarge { .. } => "certificate_unreadable",
-                CertificateError::KeyDoesNotFit => "certificate_key",
-                CertificateError::NotCovered { .. } => "certificate_names",
-                CertificateError::NotYetValid { .. } | CertificateError::Ended { .. } => {
-                    "certificate_time"
-                }
-                CertificateError::KeyFileExposed { .. } => "key_file_exposed",
-            },
+            Self::Own(error) => error.refusal(),
             Self::Open(_) => "secrets",
         }
     }

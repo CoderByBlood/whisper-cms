@@ -539,7 +539,7 @@ fn the_settings_file_validates_back_to_the_same_values() {
             &Overrides::default(),
         )
         .unwrap();
-        assert_eq!(read, settings, "{text}");
+        assert!(read == settings, "the settings read back differ");
         for field in SETTINGS_SCHEMA {
             assert!(
                 text.contains(&format!("# {}\n", field.summary)),

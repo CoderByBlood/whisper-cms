@@ -573,6 +573,20 @@ fn every_reason_has_its_own_name_and_says_what_is_wrong() {
         AuthorityError::NoWay { host: text() },
         AuthorityError::Invalid { reason: text() },
     ];
+    let refusals: Vec<&str> = certificate.iter().map(CertificateError::refusal).collect();
+    assert_eq!(
+        refusals,
+        [
+            "certificate_unreadable",
+            "certificate_key",
+            "certificate_names",
+            "certificate_time",
+            "certificate_time",
+            "certificate_unreadable",
+            "key_file_exposed",
+            "certificate_unreadable",
+        ]
+    );
     let mut kinds: Vec<&str> = certificate.iter().map(CertificateError::kind).collect();
     kinds.extend(authority.iter().map(AuthorityError::kind));
     let messages = certificate.iter().map(ToString::to_string);

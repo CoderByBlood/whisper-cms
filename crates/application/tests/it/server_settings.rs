@@ -241,7 +241,7 @@ fn an_automatic_certificate_needs_only_the_terms() {
         );
         match loaded.unwrap().server().certificate.clone() {
             Some(CertificateSource::Automatic(automatic)) => automatic,
-            other => panic!("{other:?}"),
+            _ => panic!("not an automatic certificate"),
         }
     };
     let least = automatic(vec![terms(true)]);

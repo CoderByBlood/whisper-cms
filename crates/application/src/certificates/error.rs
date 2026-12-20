@@ -82,6 +82,21 @@ impl CertificateError {
             Self::TooLarge { .. } => "too_large",
         }
     }
+
+    /// The short name under which a server says that it does not start for this, which does not
+    /// change.
+    #[must_use]
+    pub const fn refusal(&self) -> &'static str {
+        match self {
+            Self::Unreadable { .. } | Self::Io { .. } | Self::TooLarge { .. } => {
+                "certificate_unreadable"
+            }
+            Self::KeyDoesNotFit => "certificate_key",
+            Self::NotCovered { .. } => "certificate_names",
+            Self::NotYetValid { .. } | Self::Ended { .. } => "certificate_time",
+            Self::KeyFileExposed { .. } => "key_file_exposed",
+        }
+    }
 }
 
 /// Why an authority gave no certificate.

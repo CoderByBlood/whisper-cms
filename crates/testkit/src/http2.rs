@@ -45,6 +45,9 @@ impl Http2 {
             .and_then(|(name, runtime)| {
                 let sender = runtime.block_on(async {
                     let stream = TcpStream::connect(address).await?;
+                    // As browsers do: otherwise a request may wait for the server to confirm what was
+                    // sent before it, 40 milliseconds on Linux.
+                    let _ = stream.set_nodelay(true);
                     let stream = connector.connect(name, stream).await?;
                     let agreed = handshake(stream).await.map_err(io::Error::other);
                     agreed.map(|(sender, connection)| {

@@ -204,11 +204,10 @@ impl Supplied for FileKey {
                 reason: format!("the key file {origin} cannot be read: {error}"),
             })
             .and_then(|(exposed, text)| {
-                if exposed {
-                    Err(SecretsError::KeyFileExposed { path: path.clone() })
-                } else {
-                    parse(&text, &origin)
-                }
+                (!exposed)
+                    .then_some(())
+                    .ok_or(SecretsError::KeyFileExposed { path: path.clone() })
+                    .and_then(|()| parse(&text, &origin))
             })
     }
 }

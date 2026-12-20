@@ -405,6 +405,9 @@ The attacks of SC-013, each by four attackers who come back as soon as they are 
 | `SETTINGS` | 10.5 ms | 0.1 MB |
 | Unread answers | 10.9 ms | 7.2 MB |
 
+On Linux (container, 4 processors) the others get 95 % of their answers within 12 ms without an attack, and within 12 to 39 ms beside one. An earlier test client waited for the server to confirm each packet before it sent
+a small one, which browsers do not (`TCP_NODELAY`); that alone took 40 ms.
+
 **Found by them**: `h2` writes a warning to the log for hostile connections, as often as an attacker opens them. That fills the log, and stopped the server when nobody read its output any more. `h2` is now silent unless the log filter names it
 (`adapter-telemetry`, docs/observability.md). Our own code warns at most once for what visitors send.
 

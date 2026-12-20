@@ -160,4 +160,4 @@ read only for those.
 
 `certificate NAMES, by ISSUER, until DATE`, and then `serving URL fingerprint …`; while there is no certificate, `waiting for a certificate from DIRECTORY`. `ISSUER` is the whole distinguished name. Why an attempt failed, and when the
 next is, goes to the log on stderr, as everything that happens while the server runs. JSON: `serving` gains `url`, `way` (`same_machine`, `own_certificate`, `automatic_certificate`, `behind_proxy`), and `certificate` (`names`, `issuer`,
-`ends`) or `null`; it is written when the site is served. New reasons of `refused`: those of contracts/configuration.md, `certificate_unreadable`, `certificate_key`, `certificate_names`, `certificate_time`, `key_file_exposed`, and `secrets`.
+`ends`) or `null`; it is written when the site is served. New reasons of `refused`: those of contracts/configuration.md, `certificate_unreadable`, `certificate_key`, `certificate_names`, `certificate_time`, `key_file_exposed`, and `secrets`. `CertificateError::refusal()` gives those of the operator's own certificate.

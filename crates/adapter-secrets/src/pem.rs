@@ -21,18 +21,21 @@ impl CertificateFiles for PemFiles {
     fn read(&self, chain: &Path, key: &Path) -> Result<CertificatePair, CertificateError> {
         let (chain_text, _) = read(chain, MAX_CHAIN)?;
         let (key_text, exposed) = read(key, MAX_KEY)?;
-        if exposed {
-            return Err(CertificateError::KeyFileExposed {
+        (!exposed)
+            .then_some(())
+            .ok_or(CertificateError::KeyFileExposed {
                 path: key.to_path_buf(),
-            });
-        }
-        let chain_text =
-            std::str::from_utf8(&chain_text).map_err(|_| unreadable(chain, "no text"))?;
-        SecretValue::new(key_text.to_vec())
-            .map_err(|_| unreadable(key, "empty"))
-            .and_then(|key| {
-                CertificatePair::new(chain_text.to_owned(), key)
-                    .map_err(|_| unreadable(chain, "empty"))
+            })
+            .and_then(|()| {
+                std::str::from_utf8(&chain_text).map_err(|_| unreadable(chain, "no text"))
+            })
+            .and_then(|chain_text| {
+                SecretValue::new(key_text.to_vec())
+                    .map_err(|_| unreadable(key, "empty"))
+                    .map(|key| (chain_text.to_owned(), key))
+            })
+            .and_then(|(chain_text, key)| {
+                CertificatePair::new(chain_text, key).map_err(|_| unreadable(chain, "empty"))
             })
     }
 }
