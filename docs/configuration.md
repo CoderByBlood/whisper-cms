@@ -91,6 +91,10 @@ kinds = ["posts"]
 | `redirects` | array of tables | no | — | At most 10,000 [redirects](#redirects), each a `[[redirects]]` table. |
 | `html.attributes` | array of strings | no | — | At most 100 attributes that every element [content may hold](#html-in-content) may have, such as `class`. |
 | `html.elements` | table | no | — | At most 100 [elements](#html-in-content) that content may also hold, or that get more attributes, each with a list of at most 100 attributes. |
+| `rate_limit.enabled` | boolean | no | `true` | `false` switches the [limit for each visitor](#limits-for-visitors) off. |
+| `rate_limit.requests_per_minute` | integer | no | `1200` | 1–1,000,000: the requests that one visitor may send a minute. |
+| `rate_limit.burst` | integer | no | — | 1–1,000,000: the requests that one visitor may send at once after a rest. Half of `requests_per_minute`, rounded up, when not set: 600 with the default. |
+| `cors` | array of tables | no | — | At most 100 [rules for other websites](#other-websites), each a `[[cors]]` table. |
 
 No other settings are allowed, at any level.
 
@@ -187,6 +191,23 @@ production = "main"
 # More HTML that content may hold: elements, each with a list of its attributes.
 # [html.elements]
 # iframe = ["src", "title", "width", "height"]
+
+# The limit for each visitor.
+# [rate_limit]
+
+# Whether `whisper serve` limits how often one visitor may ask.
+# enabled = true
+
+# The requests one visitor may send a minute, 1–1,000,000.
+# requests_per_minute = 1200
+
+# The requests one visitor may send at once, 1–1,000,000; half of those a minute when none.
+# burst = 600
+
+# Other websites whose scripts may read this one, each rule a `[[cors]]` table.
+# [[cors]]
+# path = "/media/"
+# origins = ["https://app.example.com"]
 ```
 
 ## Custom taxonomies
@@ -446,6 +467,52 @@ An inline `style` may set these properties, and no `url()` in any of them:
 
 When a site stops permitting an element, `whisper validate` reports every item that uses it.
 
+## Limits for visitors
+
+[`whisper serve`](usage.md#what-visitors-get) lets each visitor send 600 requests at once and 1,200 a minute, which no
+reader comes near. A page with 50 images takes 51. A site may set other numbers, or none:
+
+```toml
+[rate_limit]
+requests_per_minute = 300
+burst = 100
+```
+
+A visitor is an IPv4 address, or a network of 64 bits of IPv6, so people in one office share their limit. Every
+request counts, those that are refused too, but for the health address. Whoever has used theirs up is
+answered 429 with the number of seconds to wait. `enabled = false` switches the limit off; then limit
+visitors in the proxy in front of the server. Each visitor may also have at most 100 connections open, which is not
+a setting.
+
+Behind a proxy, the server must be told who the visitor is: see
+[trusted proxies](usage.md#behind-a-proxy).
+
+## Other websites
+
+A browser lets a script of one website read another only when that other website permits it. Without a
+rule, this site permits none. A `[[cors]]` table permits some, or every one, to read an address and everything
+below it:
+
+```toml
+[[cors]]
+path = "/media/fonts/"
+origins = ["*"]
+
+[[cors]]
+path = "/media/"
+origins = ["https://app.example.com", "http://localhost:3000"]
+```
+
+| Setting | Type | Required | Default | Allowed values |
+| ------- | ---- | -------- | ------- | -------------- |
+| `path` | string | yes | — | A path on the site, starting with `/`, with the path of `site.base_address` if it has one; that alone, such as `/`, is the whole site. At most 32 segments, without a query or fragment, and not below `/_whisper/`. |
+| `origins` | array of strings | yes | — | 1–100 websites, each `https://` or `http://`, a host, and a port if it is not the usual one, without a path; or `["*"]` for every one. `*` cannot stand for a part of a host. |
+
+Where several rules cover an address, only the one with the longest path applies. Letter case and a trailing
+`/` in `path` make no difference. Permitted websites may read (`GET` and `HEAD`), also parts of files, and never
+with the visitor's cookies. A rule hides nothing: whatever the site publishes, everyone can still open and
+programs can still read. What it decides is what other websites' scripts see in a visitor's browser.
+
 ## Local instance settings
 
 ```toml
@@ -465,14 +532,24 @@ repository = "https://git.example.com/example.git"
 | `secrets.key_file` | string | no | — | Required when `secrets.key` is `"file"`, and refused otherwise. A path outside the site directory, relative to the settings file's directory; on Unix the file must not be readable or writable by its group or others. |
 | `server.listen` | string | no | `"127.0.0.1:8080"` | Where [`whisper serve`](usage.md#run-a-server) listens: an IP address and a port, such as `0.0.0.0:80` or `[::1]:8080`, not a host name. Port `0` lets the system choose a free one, which is then reported. |
 | `server.environment` | string | no | — | The environment `whisper serve` serves, one of those in `site.toml`. Needed when the site has more than one. |
+| `server.trusted_proxies` | array of strings | no | `["127.0.0.0/8", "::1"]` | At most 100 IP addresses and networks, such as `10.0.0.5` or `192.168.0.0/24`, of the [proxies](usage.md#behind-a-proxy) whose `X-Forwarded-For` `whisper serve` believes. `[]` believes none. Never name a network that visitors are in: they could pretend to be anyone. |
+| `server.behind_proxy` | boolean | no | `false` | `true` when a [proxy](https.md#behind-a-proxy) in front of the server encrypts for visitors. The server then answers trusted proxies and this machine only. Refused together with a certificate. |
+| `server.http_listen` | string | no | — | Where visitors who come by plain HTTP are sent to HTTPS: an IP address and a port, or `"off"`. When not given: port 80 of the address in `server.listen` if that has port 443, and otherwise nowhere. Only with a certificate. |
+| `server.additional_hosts` | array of strings | no | `[]` | At most 99 other host names that lead to the site, such as `www.example.com`. The certificate covers them too, and their visitors are sent to `site.base_address`. Only with a certificate. |
+| `server.certificate.chain` | string | no | — | Required in a `[server.certificate]` table, for [your own certificate](https.md#your-own-certificate): a PEM file with the certificate, followed by those that lead to its authority; relative to the settings file's directory. |
+| `server.certificate.key` | string | no | — | Required in a `[server.certificate]` table: a PEM file with the key, relative to the settings file's directory. On Unix it must not be readable or writable by its group or others. |
+| `server.automatic_certificate.accept_terms` | boolean | no | — | Required in a `[server.automatic_certificate]` table, for an [automatic certificate](https.md#an-automatic-certificate): `true` accepts the [terms of Let's Encrypt](https://letsencrypt.org/repository/), or of the authority you name. |
+| `server.automatic_certificate.contact` | string | no | — | An e-mail address at which the authority may reach you. |
+| `server.automatic_certificate.authority` | string | no | `"https://acme-v02.api.letsencrypt.org/directory"` | The `https://` address of the directory of a certificate authority (ACME). |
+| `server.automatic_certificate.authority_root` | string | no | — | A PEM file with the only root that is trusted for a private authority; relative to the settings file's directory. |
 
-With the default `server.listen`, only this machine can reach the server. Before you open it to other
-machines: the server does not encrypt, so put a reverse proxy with a certificate in front of it and let
-only the proxy reach it; it has no limit for each visitor; and whatever is in `media/` and whatever is
-published can then be read by anyone who can reach the address.
+With the default `server.listen`, only this machine can reach the server. A server that others can reach
+encrypts, with your own or an automatic certificate, or is behind a proxy that does: without one of them
+`whisper serve` does not start. [HTTPS](https.md) says how to set up each, step by step. Whatever is in `media/`
+and whatever is published can then be read by anyone who can reach the address.
 
-Site settings (`site`, `title`, `description`, `base_address`, `time_zone`, `environments`) are
-refused here: change them in `site.toml`, where they are versioned.
+Site settings (`site`, `title`, `description`, `base_address`, `time_zone`, `environments`, `rate_limit`,
+`cors`, and the others above) are refused here: change them in `site.toml`, where they are versioned.
 
 These settings can also be given for one command, and then win over the file:
 

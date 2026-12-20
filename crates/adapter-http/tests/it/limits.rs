@@ -22,9 +22,14 @@ fn site(limits: Limits) -> Running {
 fn the_limits_are_those_that_are_documented() {
     let limits = Limits::default();
     assert_eq!(limits.head_bytes, 16_384);
+    assert_eq!(limits.address_bytes, 8_192);
+    assert_eq!(limits.body_bytes, 1_048_576);
     assert_eq!(limits.head_time, Duration::from_secs(15));
     assert_eq!(limits.stalled, Duration::from_secs(30));
     assert_eq!(limits.connections, 1_000);
+    assert_eq!(limits.visitor_connections, 100);
+    assert_eq!(limits.visitors, 200_000);
+    assert_eq!(limits.forgetting, Duration::from_mins(1));
     assert_eq!(limits.finishing, Duration::from_secs(30));
     assert_eq!(limits.pause, Duration::from_millis(100));
 }
@@ -93,7 +98,7 @@ fn a_body_is_not_read_and_ends_the_connection() {
     connection
         .send("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 999999999\r\n\r\n")
         .unwrap();
-    assert_eq!(connection.answer().unwrap().status, 405);
+    assert_eq!(connection.answer().unwrap().status, 413);
     assert_eq!(connection.rest().unwrap(), b"");
 }
 

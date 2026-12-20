@@ -8,19 +8,123 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use adapter_http::{Limits, Server, Stopped, Stopper};
+use adapter_http::{
+    IngressRules, Limits, Listening, Server, ServingCertificates, Stopped, Stopper,
+};
+use application::certificates::CertificateUse;
+use domain::configuration::BaseAddress;
+use domain::ingress::{CorsRules, RateLimit, TrustedProxies};
+use domain::serving_way::{HostName, LoopbackAddress, SiteHosts};
 use jiff::Timestamp;
+use rustls::ClientConfig;
+use testkit::certificates::TestAuthority;
 use testkit::fakes::{FakeAnswers, FakeMetrics};
 use testkit::http::{self, Connection, Reply};
+use testkit::http2::Http2;
 
 /// Any free port of this machine.
 pub const ANY: &str = "127.0.0.1:0";
+
+/// Any free port of this machine, for this machine.
+pub fn same_machine() -> Listening {
+    Listening::SameMachine(LoopbackAddress::new(ANY.parse().unwrap()).unwrap())
+}
+
+/// The host of the site.
+pub const HOST: &str = "example.com";
+
+/// Another host that leads to the site.
+pub const OTHER_HOST: &str = "www.example.com";
+
+/// A site over HTTPS, with a plain port beside it, and how its visitors reach it.
+pub struct Encrypted {
+    pub site: Running,
+    pub plain: SocketAddr,
+    pub certificates: ServingCertificates,
+    pub authority: TestAuthority,
+}
+
+impl Encrypted {
+    pub fn new(answers: FakeAnswers) -> Self {
+        Self::by(rules(), limits(), answers)
+    }
+
+    pub fn by(rules: IngressRules, limits: Limits, answers: FakeAnswers) -> Self {
+        let authority = TestAuthority::new().unwrap();
+        let certificates = ServingCertificates::default();
+        let pair = authority.valid(&[HOST, OTHER_HOST]).unwrap();
+        certificates.put_in_use(&pair).unwrap();
+        Self::with(certificates, authority, rules, limits, answers)
+    }
+
+    pub fn with(
+        certificates: ServingCertificates,
+        authority: TestAuthority,
+        rules: IngressRules,
+        limits: Limits,
+        answers: FakeAnswers,
+    ) -> Self {
+        let additional = vec![HostName::parse(OTHER_HOST).unwrap()];
+        let server = Server::bind(Listening::Encrypted {
+            listen: ANY.parse().unwrap(),
+            http: Some(ANY.parse().unwrap()),
+            hosts: SiteHosts::new(&rules.base_address, additional),
+            certificates: certificates.clone(),
+        })
+        .unwrap();
+        let plain = server.plain_address().unwrap();
+        Self {
+            site: Running::ruled(server, limits, rules, answers),
+            plain,
+            certificates,
+            authority,
+        }
+    }
+
+    /// How a browser encrypts that speaks one of `protocols`.
+    pub fn client(&self, protocols: &[&str]) -> Arc<ClientConfig> {
+        self.authority
+            .client(rustls::ALL_VERSIONS, protocols)
+            .unwrap()
+    }
+
+    /// A connection of HTTP/1.1 that asked for `name`.
+    pub fn connect(&self, name: &str) -> std::io::Result<Connection> {
+        Connection::encrypted(self.site.address, name, &self.client(&["http/1.1"]))
+    }
+
+    /// A connection of HTTP/2.
+    pub fn http2(&self) -> Http2 {
+        Http2::open(self.site.address, HOST, &self.client(&["h2"])).unwrap()
+    }
+
+    /// The answer over HTTPS to `text`, sent as it is.
+    pub fn raw(&self, text: &str) -> Reply {
+        let mut connection = self.connect(HOST).unwrap();
+        connection.send(text).unwrap();
+        if text.starts_with("HEAD") {
+            connection.head().unwrap()
+        } else {
+            connection.answer().unwrap()
+        }
+    }
+}
 
 /// Limits that tests of one limit change, and that the others never reach.
 pub fn limits() -> Limits {
     Limits {
         finishing: Duration::from_secs(20),
         ..Limits::default()
+    }
+}
+
+/// The rules of a site that sets none.
+pub fn rules() -> IngressRules {
+    IngressRules {
+        trusted_proxies: TrustedProxies::default(),
+        rate_limit: Some(RateLimit::default()),
+        cors: CorsRules::default(),
+        base_address: BaseAddress::parse("https://example.com/").unwrap(),
     }
 }
 
@@ -40,17 +144,31 @@ impl Running {
     }
 
     pub fn within(limits: Limits, answers: FakeAnswers) -> Self {
-        Self::of(Server::bind(ANY.parse().unwrap()).unwrap(), limits, answers)
+        Self::of(Server::bind(same_machine()).unwrap(), limits, answers)
     }
 
     pub fn of(server: Server, limits: Limits, answers: FakeAnswers) -> Self {
+        Self::ruled(server, limits, rules(), answers)
+    }
+
+    pub fn by(rules: IngressRules, limits: Limits, answers: FakeAnswers) -> Self {
+        let server = Server::bind(same_machine()).unwrap();
+        Self::ruled(server, limits, rules, answers)
+    }
+
+    pub fn ruled(
+        server: Server,
+        limits: Limits,
+        rules: IngressRules,
+        answers: FakeAnswers,
+    ) -> Self {
         let answers = Arc::new(answers);
         let metrics: &'static FakeMetrics = Box::leak(Box::default());
         let readings = Arc::new(AtomicI64::new(0));
         let (address, stopper) = (server.address(), server.stopper());
         let (asked, read) = (Arc::clone(&answers), Arc::clone(&readings));
         let clock = move || Timestamp::from_second(read.fetch_add(1, Ordering::Relaxed)).unwrap();
-        let running = std::thread::spawn(move || server.run(limits, asked, clock, metrics));
+        let running = std::thread::spawn(move || server.run(limits, rules, asked, clock, metrics));
         Self {
             address,
             stopper,
@@ -66,6 +184,11 @@ impl Running {
 
     pub fn ask(&self, method: &str, target: &str, headers: &[&str]) -> Reply {
         http::ask(self.address, method, target, headers).unwrap()
+    }
+
+    /// How often the site was asked for something.
+    pub fn asked(&self) -> usize {
+        self.answers.asked().len()
     }
 
     /// A connection that asked for `path`.

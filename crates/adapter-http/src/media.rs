@@ -11,9 +11,10 @@ use hyper::header::{
 };
 use hyper::{Response, StatusCode};
 
+use crate::ingress::Admitted;
 use crate::pages::{NO_CACHE, Page, answer, short};
 use crate::range::{Part, names, part};
-use crate::respond::{Asking, Outcome};
+use crate::respond::Outcome;
 
 /// What a browser may do with a file that could run script: show it, with its own styles, in an
 /// origin of its own.
@@ -31,9 +32,9 @@ pub(crate) struct Delivery {
 
 /// How `file` is answered to what `asking` wants of it. Its version is the blob's id, so it
 /// changes exactly when the file does.
-pub(crate) fn deliver(file: &MediaFile, media_type: MediaType, asking: &Asking) -> Delivery {
+pub(crate) fn deliver(file: &MediaFile, media_type: MediaType, asking: &Admitted) -> Delivery {
     let tag = format!("\"{}\"", file.blob);
-    if names(asking.known.iter().map(String::as_str), &tag) {
+    if names(asking.known().iter().map(String::as_str), &tag) {
         let mut answer = answer(
             StatusCode::NOT_MODIFIED,
             Bytes::new(),
@@ -49,14 +50,8 @@ pub(crate) fn deliver(file: &MediaFile, media_type: MediaType, asking: &Asking) 
     }
     // A part of another version would not fit the part the visitor has.
     let part = asking
-        .range
-        .as_ref()
-        .filter(|_| {
-            asking
-                .range_of
-                .as_ref()
-                .is_none_or(|version| *version == tag)
-        })
+        .range()
+        .filter(|_| asking.range_of().is_none_or(|version| version == tag))
         .map_or(Part::Whole, |range| part(range, file.size));
     match part {
         Part::Whole => {

@@ -2,6 +2,7 @@
 //! each rule, which the suite must reject (contracts/library-api.md; FR-008).
 
 use application::telemetry::{Counter, Gauge, Histogram, Label, Metrics};
+use domain::certificate::CertificateFacts;
 use testkit::conformance::metrics::{Observed, check};
 use testkit::fakes::{FakeMetrics, Recorded};
 
@@ -44,6 +45,7 @@ enum Rule {
     LoseLabels,
     FirstGaugeWins,
     KeepInvalidValues,
+    LoseCertificates,
 }
 
 impl Metrics for Broken {
@@ -80,6 +82,12 @@ impl Metrics for Broken {
             self.inner.set(gauge, value, labels);
         }
     }
+
+    fn set_certificate(&self, gauge: &Gauge, value: f64, certificate: &CertificateFacts) {
+        if self.rule != Rule::LoseCertificates {
+            self.inner.set_certificate(gauge, value, certificate);
+        }
+    }
 }
 
 #[test]
@@ -89,6 +97,7 @@ fn an_implementation_breaking_any_rule_fails_with_a_message() {
         Rule::LoseLabels,
         Rule::FirstGaugeWins,
         Rule::KeepInvalidValues,
+        Rule::LoseCertificates,
     ] {
         let broken = Broken {
             inner: FakeMetrics::default(),

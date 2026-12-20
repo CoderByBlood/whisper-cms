@@ -7,6 +7,18 @@ Extensibility is central to WhisperCMS, but never at the expense of security. It
 
 This separation is central to keeping the system predictable and safe, while still giving developers powerful ways to extend behavior.
 
+## Neighbouring Systems
+A server speaks to few others, and each can fail without taking the site away from visitors.
+
+| Neighbour | What is exchanged | When it fails |
+| --------- | ----------------- | ------------- |
+| **Visitors' browsers** | Requests and answers, encrypted unless both are on one machine or a named proxy encrypts (AD-070). | — |
+| **Proxy in front of the server** (optional) | The visitors' requests with their addresses, in plain text inside the operator's own network. | Visitors get no answer. |
+| **Git remote** | Content, configuration, and change proposals. | The server stays at its last verified commit. |
+| **Certificate authority** (optional) | By default Let's Encrypt, through the ACME protocol: the site's host names, proofs that they lead to this server, and certificates (AD-072). Every certificate is entered in public lists. | The certificate in use stays until it ends, after a third of its life with attempts; only a first start needs the authority. |
+| **Telemetry collector** (optional) | Metrics and spans. | They are lost. |
+| **Model endpoint** (optional) | Requests of agent tasks, never of the request path. | Agent tasks wait or fail. |
+
 ## Functionally Out of Scope
 The WhisperCMS Architecture Specification defines the core functional boundaries of the platform — what WhisperCMS must do to operate safely, extensibly, and predictably. However, it also delineates a large body of functionality that is explicitly excluded from the platform’s core responsibilities. These out-of-scope functions may exist in the broader ecosystem (as extensions, companion tools, or integrations) but are not part of the WhisperCMS core or its architectural guarantees.
 ### 1. Marketing, Commerce, and Membership Features

@@ -22,7 +22,8 @@ struct Sealed {
 #[derive(Debug, Default)]
 pub struct FakeSecretsStore {
     sealed: Mutex<Option<Sealed>>,
-    fail_writes: Mutex<bool>,
+    /// After how many writes they fail.
+    fail_from: Mutex<Option<usize>>,
     writes: Mutex<usize>,
 }
 
@@ -30,9 +31,18 @@ impl FakeSecretsStore {
     /// Makes every later write fail with [`SecretsError::Io`], or succeed again.
     pub fn set_fail_writes(&self, fail: bool) {
         *self
-            .fail_writes
+            .fail_from
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = fail;
+            .unwrap_or_else(PoisonError::into_inner) = fail.then_some(0);
+    }
+
+    /// Makes writes fail once `more` of them have succeeded.
+    pub fn fail_writes_after(&self, more: usize) {
+        let from = self.writes().saturating_add(more);
+        *self
+            .fail_from
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(from);
     }
 
     /// How many times the store was written.
@@ -53,11 +63,11 @@ impl FakeSecretsStore {
 
     /// Replaces the store with `secrets` sealed with `key`.
     fn seal(&self, secrets: &Secrets, key: &ProtectionKey) -> Result<(), SecretsError> {
-        if *self
-            .fail_writes
+        let fail_from = *self
+            .fail_from
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-        {
+            .unwrap_or_else(PoisonError::into_inner);
+        if fail_from.is_some_and(|from| self.writes() >= from) {
             return Err(SecretsError::Io {
                 path: "fake-secrets-store".into(),
                 reason: "the fake store was told to fail writes".to_owned(),

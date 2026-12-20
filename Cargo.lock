@@ -3,6 +3,22 @@
 version = 4
 
 [[package]]
+name = "adapter-acme"
+version = "0.1.0"
+dependencies = [
+ "application",
+ "domain",
+ "instant-acme",
+ "jiff 1.1.1",
+ "rcgen",
+ "rustls",
+ "serde_json",
+ "tempfile",
+ "testkit",
+ "tokio",
+]
+
+[[package]]
 name = "adapter-cache"
 version = "0.1.0"
 dependencies = [
@@ -50,10 +66,13 @@ dependencies = [
  "hyper-util",
  "jiff 1.1.1",
  "proptest",
+ "rustls",
  "testkit",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
  "tracing",
+ "x509-parser",
 ]
 
 [[package]]
@@ -416,6 +435,12 @@ name = "base16ct"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd307490d624467aa6f74b0eabb77633d1f758a7b25f12bceb0b22e08d9726f6"
+
+[[package]]
+name = "base64"
+version = "0.22.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
 name = "base64"
@@ -2286,7 +2311,7 @@ version = "0.63.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca5b6ec3375166c8693d0768198106cfc241e67433b06de8736b025c5997241c"
 dependencies = [
- "base64",
+ "base64 0.23.1",
  "bstr",
  "gix-command",
  "gix-credentials",
@@ -2609,6 +2634,8 @@ dependencies = [
  "hyper",
  "hyper-util",
  "rustls",
+ "rustls-native-certs",
+ "rustls-platform-verifier",
  "tokio",
  "tokio-rustls",
  "tower-service",
@@ -2620,7 +2647,7 @@ version = "0.1.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94af64f0498600fb68aac31ebe9a148489f3f12b989fc22072be2b82368e268a"
 dependencies = [
- "base64",
+ "base64 0.23.1",
  "bytes",
  "futures-channel",
  "futures-util",
@@ -2804,6 +2831,34 @@ checksum = "3a580c13f0ffc335ef42dd3f6b1a41b726051c5e1656d9a3aa6fddb3c5dfbbf9"
 dependencies = [
  "block-padding",
  "hybrid-array",
+]
+
+[[package]]
+name = "instant-acme"
+version = "0.8.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6960de33c1f8e1e4915a6fdf070c5c31d3befda6524a8f518b6e9a478e2f76e"
+dependencies = [
+ "async-trait",
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "bytes",
+ "http",
+ "http-body",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "rcgen",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "time",
+ "tokio",
+ "x509-parser",
 ]
 
 [[package]]
@@ -3609,7 +3664,7 @@ version = "4.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2562f7914a879222f3cd7641f89ed8f7f0d9784cd17252fb6ca092e7eab03560"
 dependencies = [
- "base64",
+ "base64 0.23.1",
  "serde_core",
 ]
 
@@ -4155,7 +4210,7 @@ version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
 dependencies = [
- "base64",
+ "base64 0.23.1",
  "bytes",
  "futures-channel",
  "futures-core",
@@ -4561,7 +4616,7 @@ version = "3.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "56cb1ca7c93ae63d6439b5250f6b6b040f7e121f32e5dd2f5d523dd4149b3204"
 dependencies = [
- "base64",
+ "base64 0.23.1",
  "bs58",
  "chrono",
  "hex",
@@ -4969,7 +5024,10 @@ name = "testkit"
 version = "0.1.0"
 dependencies = [
  "application",
+ "base64ct",
  "domain",
+ "h2",
+ "hyper",
  "jiff 1.1.1",
  "opentelemetry-proto",
  "proptest",
@@ -4977,8 +5035,12 @@ dependencies = [
  "rcgen",
  "reqwest",
  "rustls",
+ "serde_json",
+ "sha2",
  "ssh-key",
  "tempfile",
+ "tokio",
+ "tokio-rustls",
  "tracing",
  "tracing-subscriber",
 ]
@@ -5604,6 +5666,7 @@ dependencies = [
 name = "whisper"
 version = "0.1.0"
 dependencies = [
+ "adapter-acme",
  "adapter-cache",
  "adapter-config",
  "adapter-git",
@@ -5620,6 +5683,7 @@ dependencies = [
  "jiff 1.1.1",
  "portable-pty",
  "rpassword",
+ "rustls",
  "serde_json",
  "tempfile",
  "testkit",

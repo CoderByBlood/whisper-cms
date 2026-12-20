@@ -362,3 +362,11 @@ fn the_guardrail_fails_when_cargo_metadata_cannot_run_or_fails() {
     assert!(failure_message(&guardrail("clean", &failed)).contains("failed to parse manifest"));
     assert!(!failure_message(&guardrail("clean", &garbage)).starts_with("not a failure"));
 }
+
+#[test]
+fn what_encrypts_for_visitors_stays_in_the_adapters() {
+    let banned = parse_banned_list(BANNED_CORE_CRATES).unwrap();
+    for name in ["rustls", "tokio-rustls", "instant-acme"] {
+        assert_eq!(banned.category(name), Some(Category::Io), "{name}");
+    }
+}

@@ -6,6 +6,8 @@ use std::cell::RefCell;
 
 use application::telemetry::catalogue::{CATALOGUE, COMMAND_DURATION, catalogue_findings};
 use application::telemetry::{Counter, Gauge, Histogram, Label, Metric, MetricKind, Metrics, Unit};
+use domain::certificate::CertificateFacts;
+use jiff::Timestamp;
 
 const REQUESTS: Counter = Counter::new(
     "whisper.test.requests",
@@ -94,6 +96,14 @@ impl Metrics for Calls {
             .borrow_mut()
             .push(format!("set {} {value} {}", gauge.name(), labels.len()));
     }
+
+    fn set_certificate(&self, gauge: &Gauge, value: f64, certificate: &CertificateFacts) {
+        self.0.borrow_mut().push(format!(
+            "certificate {} {value} {}",
+            gauge.name(),
+            certificate.issuer()
+        ));
+    }
 }
 
 fn use_port(metrics: impl Metrics) {
@@ -106,12 +116,16 @@ fn use_port(metrics: impl Metrics) {
 fn a_reference_to_a_port_is_a_port() {
     let calls = Calls::default();
     use_port(&calls);
+    let name = || "Test".to_owned();
+    let facts = CertificateFacts::new(vec![], name(), Timestamp::MIN, Timestamp::MAX).unwrap();
+    (&&calls).set_certificate(&SIZE, 1.0, &facts);
     assert_eq!(
         calls.0.borrow().as_slice(),
         [
             "add whisper.test.requests 2 1",
             "record whisper.test.latency 0.5 0",
             "set whisper.test.size 7 0",
+            "certificate whisper.test.size 1 Test",
         ]
     );
 }

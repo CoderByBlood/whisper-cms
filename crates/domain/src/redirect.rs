@@ -6,5 +6,6 @@ mod declared;
 mod stored;
 
 pub use chains::{MAX_CHAIN, MAX_REDIRECTS, RedirectError, Redirects};
+pub(crate) use declared::path_on_site;
 pub use declared::{Declared, Destination, MAX_SOURCE_SEGMENTS};
 pub use stored::{Holder, RedirectReason, StoredRedirect};

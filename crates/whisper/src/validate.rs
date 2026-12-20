@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use adapter_config::{ContentDirectory, DocumentFrontMatter, TomlFiles};
 use adapter_markup::Markdown;
 use adapter_policy::CedarEngine;
-use application::configuration::{Invalid, Problem, load, load_site};
+use application::configuration::{Invalid, Problem, check_serving_way, load, load_site};
 use application::content::{CheckedContent, Formats, SiteRules, check_content};
 use application::policy::load_policy;
 use application::telemetry::Metrics;
@@ -97,6 +97,11 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
                 &location,
                 &overrides(&args.instance, base),
             )
+            .and_then(|loaded| match check {
+                // A server with this configuration must be able to start.
+                Check::All => check_serving_way(&loaded, &location.path).map(|_| loaded),
+                Check::Policy => Ok(loaded),
+            })
             .map(|loaded| {
                 let repository = loaded.settings.site_directory().repository();
                 if check == Check::All {

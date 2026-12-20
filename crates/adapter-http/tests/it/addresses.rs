@@ -77,6 +77,7 @@ fn each_answer_is_a_short_page_with_its_status() {
                 ("cache-control", cache),
                 ("content-security-policy", "default-src 'none'"),
                 ("content-type", "text/html; charset=utf-8"),
+                ("strict-transport-security", "max-age=31536000"),
                 ("x-content-type-options", "nosniff"),
             ]
         );

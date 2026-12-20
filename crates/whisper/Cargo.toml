@@ -9,6 +9,7 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+adapter-acme = { path = "../adapter-acme" }
 adapter-cache = { path = "../adapter-cache" }
 adapter-config = { path = "../adapter-config" }
 adapter-git = { path = "../adapter-git" }
@@ -31,6 +32,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 portable-pty.workspace = true
+rustls.workspace = true
 tempfile.workspace = true
 testkit = { path = "../testkit" }
 

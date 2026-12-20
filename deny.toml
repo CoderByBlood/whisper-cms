@@ -87,6 +87,10 @@ skip = [
     # Android path uses jni 0.22, which uses windows-link 0.100.
     { crate = "hashbrown@0.14", reason = "dashmap 6, under gix-tempfile, uses hashbrown 0.14; remove when gix moves off dashmap 6" },
     { crate = "windows-link@0.100", reason = "jni 0.22, under rustls-platform-verifier, uses windows-link 0.100; remove when jni follows windows-sys" },
+    # HTTPS and certificates (specs/019-ingress-controller/plan.md, Dependency Register).
+    { crate = "base64@0.22", reason = "instant-acme 0.8 uses base64 0.22; remove when it moves on" },
+    { crate = "synstructure@0.13", reason = "asn1-rs-derive, under x509-parser (build-time), uses synstructure 0.13 with syn 2; remove when it moves on" },
+    { crate = "untrusted@0.7", reason = "aws-lc-rs uses untrusted 0.7, and rustls-webpki 0.9; remove when aws-lc-rs moves on" },
 ]
 
 [sources]

@@ -7,6 +7,7 @@ use super::{InvalidValue, SETTINGS_SCHEMA, SITE_SCHEMA};
 use crate::address::{Address, Addresses, Permalinks};
 use crate::content::{ContentKind, ContentTypes, Taxonomies};
 use crate::html::PermittedHtml;
+use crate::ingress::{CorsRules, RateLimit};
 use crate::redirect::Redirects;
 
 /// A schema version this release reads.
@@ -181,6 +182,25 @@ impl BaseAddress {
     #[must_use]
     pub fn path(&self) -> &str {
         self.0.path()
+    }
+
+    /// Whether it starts with `https://`.
+    #[must_use]
+    pub fn is_encrypted(&self) -> bool {
+        self.0.scheme() == "https"
+    }
+
+    /// Its host: a name in lower case, or an IP address, which has brackets when it is one of IPv6.
+    #[must_use]
+    pub fn host(&self) -> &str {
+        // An `http` or `https` address always has one.
+        self.0.host_str().unwrap_or_default()
+    }
+
+    /// Its scheme, host, and port, without a `/` at the end, such as `https://example.com`.
+    #[must_use]
+    pub fn origin(&self) -> String {
+        self.0.origin().ascii_serialization()
     }
 }
 
@@ -417,6 +437,8 @@ pub struct SiteConfiguration {
     permalinks: Permalinks,
     redirects: Redirects,
     html: PermittedHtml,
+    rate_limit: Option<RateLimit>,
+    cors: CorsRules,
 }
 
 impl SiteConfiguration {
@@ -441,6 +463,8 @@ impl SiteConfiguration {
             permalinks: Permalinks::default(),
             redirects: Redirects::default(),
             html: PermittedHtml::built_in(),
+            rate_limit: Some(RateLimit::default()),
+            cors: CorsRules::default(),
         }
     }
 
@@ -480,6 +504,32 @@ impl SiteConfiguration {
     #[must_use]
     pub const fn html(&self) -> &PermittedHtml {
         &self.html
+    }
+
+    /// The same configuration with `rate_limit`, how often one visitor may ask, or `None` for no
+    /// limit (specs/019-ingress-controller research R9).
+    #[must_use]
+    pub fn with_rate_limit(self, rate_limit: Option<RateLimit>) -> Self {
+        Self { rate_limit, ..self }
+    }
+
+    /// How often one visitor may ask; `None` when there is no limit.
+    #[must_use]
+    pub const fn rate_limit(&self) -> Option<RateLimit> {
+        self.rate_limit
+    }
+
+    /// The same configuration with `cors`, which other websites may read what
+    /// (specs/019-ingress-controller research R9).
+    #[must_use]
+    pub fn with_cors(self, cors: CorsRules) -> Self {
+        Self { cors, ..self }
+    }
+
+    /// Which other websites may read the site's answers: none without a rule.
+    #[must_use]
+    pub const fn cors(&self) -> &CorsRules {
+        &self.cors
     }
 
     /// The site's permalink settings.

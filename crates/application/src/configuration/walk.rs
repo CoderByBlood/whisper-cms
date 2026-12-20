@@ -60,6 +60,8 @@ pub(crate) struct Walk<'a> {
     layer: Layer,
     pub(crate) leaves: Vec<Leaf<'a>>,
     pub(crate) problems: Vec<Problem>,
+    /// The tables of settings, and where each is, `None` for one that is no table.
+    tables: BTreeMap<String, Option<Position>>,
 }
 
 /// One setting found in a file.
@@ -85,6 +87,7 @@ impl<'a> Walk<'a> {
             layer,
             leaves: Vec::new(),
             problems: Vec::new(),
+            tables: BTreeMap::new(),
         };
         let mut tables = BTreeMap::new();
         match &file.root.value {
@@ -125,6 +128,7 @@ impl<'a> Walk<'a> {
             })
             .collect::<Vec<_>>();
         walk.problems.extend(missing);
+        walk.tables = tables;
         walk
     }
 
@@ -257,6 +261,11 @@ impl<'a> Walk<'a> {
     /// The path of the file walked.
     pub(crate) fn file_path(&self) -> &'a Path {
         &self.file.path
+    }
+
+    /// Where the table of settings `name` is, if the file has it, also when it is empty.
+    pub(crate) fn table_at(&self, name: &str) -> Option<Position> {
+        self.tables.get(name).copied().flatten()
     }
 
     /// The setting named `name`, if the file has it.

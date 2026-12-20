@@ -13,7 +13,11 @@ use domain::configuration::{
     KeySourceSettings, RepositorySource, ServerSettings, SiteConfiguration, SiteDescription,
     SiteDirectory, SiteTitle, TimeZoneName,
 };
+use domain::ingress::{CorsRule, CorsRules, Network, Origin, RateLimit, TrustedProxies};
 use domain::repository::CommitId;
+use domain::serving_way::{
+    AuthorityAddress, AutomaticCertificate, CertificateSource, ContactAddress, HostName, HttpListen,
+};
 
 fn site(description: Option<&str>) -> Result<SiteConfiguration, InvalidValue> {
     Ok(SiteConfiguration::new(
@@ -72,6 +76,48 @@ fn the_starter_site_configuration_explains_every_setting_and_shows_examples() {
     assert!(text.contains("# automatic_redirects = true\n"));
     assert!(text.contains("# [[redirects]]\n"));
     assert!(text.contains("docs/configuration.md"));
+}
+
+#[test]
+fn a_site_s_own_ingress_rules_read_back_equal() {
+    let plain = site(None).unwrap();
+    let starter = render_site_configuration(&plain);
+    for line in [
+        "# [rate_limit]\n",
+        "# requests_per_minute = 1200\n",
+        "# burst = 600\n",
+        "# [[cors]]\n",
+    ] {
+        assert!(starter.contains(line), "{line}");
+    }
+    let path = |text| CorsRule::parse_path(text, plain.base_address()).unwrap();
+    let app = Origin::parse("https://app.example.com").unwrap();
+    let cors = CorsRules::new(vec![
+        CorsRule::everyone(path("/media/")),
+        CorsRule::named(path("/"), vec![app]).unwrap(),
+    ])
+    .unwrap();
+    for limit in [
+        None,
+        Some(RateLimit::default()),
+        Some(RateLimit::new(60, Some(5)).unwrap()),
+    ] {
+        let with = plain.clone().with_rate_limit(limit).with_cors(cors.clone());
+        let text = render_site_configuration(&with);
+        let read = validate_site(&file("site.toml", &text).unwrap()).unwrap();
+        assert_eq!(read.rate_limit(), limit, "{text}");
+        assert_eq!(read.cors(), &cors, "{text}");
+    }
+    // The examples are valid settings.
+    let text = starter
+        .replace("# [rate_limit]", "[rate_limit]")
+        .replace("# requests_per_minute", "requests_per_minute")
+        .replace(
+            "# [[cors]]\n# path = \"/media/\"\n# origins",
+            "[[cors]]\npath = \"/media/\"\norigins",
+        );
+    let read = validate_site(&file("site.toml", &text).unwrap()).unwrap();
+    assert_eq!(read.cors().iter().count(), 1);
 }
 
 #[test]
@@ -453,8 +499,29 @@ fn the_settings_file_validates_back_to_the_same_values() {
         ServerSettings {
             listen: ServerSettings::listen("[::]:80").unwrap(),
             environment: Some(EnvironmentName::new("staging").unwrap()),
+            trusted_proxies: TrustedProxies::new(vec![
+                Network::parse("10.0.0.0/8").unwrap(),
+                Network::parse("2001:db8::1").unwrap(),
+            ])
+            .unwrap(),
+            http_listen: HttpListen::Off,
+            additional_hosts: vec![HostName::parse("www.example.com").unwrap()],
+            certificate: Some(CertificateSource::Own {
+                chain: std::env::temp_dir().join("chain \"1\".pem"),
+                key: std::env::temp_dir().join("key.pem"),
+            }),
+            behind_proxy: true,
         },
-        ServerSettings::default(),
+        ServerSettings {
+            trusted_proxies: TrustedProxies::new(Vec::new()).unwrap(),
+            http_listen: HttpListen::At("0.0.0.0:80".parse().unwrap()),
+            certificate: Some(CertificateSource::Automatic(AutomaticCertificate {
+                contact: ContactAddress::parse("me@example.com").ok(),
+                authority: AuthorityAddress::parse("https://acme.example/dir").unwrap(),
+                authority_root: Some(std::env::temp_dir().join("root.pem")),
+            })),
+            ..ServerSettings::default()
+        },
     ];
     let others = certificates.into_iter().zip(commits).zip(servers);
     for ((repository, secrets), ((certificate, commit), server)) in
@@ -472,7 +539,7 @@ fn the_settings_file_validates_back_to_the_same_values() {
             &Overrides::default(),
         )
         .unwrap();
-        assert_eq!(read, settings, "{text}");
+        assert!(read == settings, "the settings read back differ");
         for field in SETTINGS_SCHEMA {
             assert!(
                 text.contains(&format!("# {}\n", field.summary)),

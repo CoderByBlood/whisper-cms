@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 
 use super::SiteConfiguration;
 use crate::address::Permalinks;
+use crate::ingress::RateLimit;
 
 /// Identifies a site configuration's values, whatever their formatting: comments, whitespace, key
 /// order, and equivalent spellings never change it, and any changed value does. Displayed as
@@ -154,6 +155,8 @@ impl SiteConfiguration {
                     .into_iter()
                     // Only what a site adds, so one that adds nothing keeps its fingerprint.
                     .chain(self.html().additions())
+                    .chain(self.rate_limit_line())
+                    .chain(self.cors().lines())
                     .map(|(key, value)| (key, Some(value))),
             )
             .collect();
@@ -175,6 +178,20 @@ impl SiteConfiguration {
         );
         Fingerprint(digest.finalize().into())
     }
+
+    /// The line of the rate limit, only when it is not the default one
+    /// (specs/019-ingress-controller contracts/configuration.md).
+    fn rate_limit_line(&self) -> Option<(String, String)> {
+        let limit = self.rate_limit();
+        (limit != Some(RateLimit::default())).then(|| {
+            let value = limit.map_or_else(
+                || "off".to_owned(),
+                |limit| format!("{} {}", limit.requests_per_minute(), limit.burst()),
+            );
+            ("rate_limit".to_owned(), value)
+        })
+    }
+
     /// The lines of the address settings, only those set (specs/014-permalinks-url-resolution
     /// research R1): a site with WordPress's defaults keeps its fingerprint.
     fn address_lines(&self) -> Vec<(String, Option<String>)> {

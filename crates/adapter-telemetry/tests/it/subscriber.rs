@@ -60,6 +60,19 @@ fn the_default_filter_shows_warnings_and_errors_only() -> Result<(), String> {
     Ok(())
 }
 
+/// A visitor decides how often the HTTP/2 library warns, so it must not write unless it is asked to.
+#[test]
+fn the_http2_library_is_shown_only_by_name() -> Result<(), String> {
+    let warn = || tracing::warn!(target: "h2::proto::streams", "at warn");
+    for filter in ["warn", "trace", "info,whisper=debug"] {
+        let lines = diagnostics(filter, LogFormat::Human, warn)?;
+        assert_eq!(lines, Vec::<String>::new(), "{filter}");
+    }
+    let lines = diagnostics("error,h2=warn", LogFormat::Human, warn)?;
+    assert_eq!(levels_in(&lines), ["warn"]);
+    Ok(())
+}
+
 #[test]
 fn a_lower_level_shows_more() -> Result<(), String> {
     let lines = diagnostics("debug", LogFormat::Human, every_level)?;

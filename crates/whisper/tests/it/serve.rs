@@ -26,10 +26,7 @@ const HELLO: &[u8] = b"+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"publ
 
 const HEALTH: &str = "/_whisper/health";
 
-/// An address that cannot be listened on, as no machine has it, and that is not this machine's only.
-const NOT_OURS: &str = "192.0.2.1:8080";
-
-fn follows_the_schema(report: &Value) {
+pub fn follows_the_schema(report: &Value) {
     let schema: Value =
         serde_json::from_str(include_str!("../../../../docs/schemas/serve.schema.json")).unwrap();
     let kind = if report["outcome"] == "serving" {
@@ -191,25 +188,24 @@ fn an_environment_must_be_one_of_the_site_s() {
 
 #[test]
 fn what_does_not_stop_the_start_is_a_warning() {
+    // Listening comes last, and ends each start here.
+    let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = taken.local_addr().unwrap().to_string();
     let site = pulled(ONE);
     let verified = site.head("main");
     let bad = site.commit_by("bo", "main", &[("site.toml", b"schema = 1\n")]);
-    let output = serve(&site, &["--listen", NOT_OURS], &[]);
+    let output = serve(&site, &["--listen", &address], &[]);
     assert_status(&output, 69);
     let errors = text(&output.stderr);
-    for said in [
-        format!("production (main): commit {} was refused", short(&bad)),
-        format!("other machines can reach {NOT_OURS}"),
-    ] {
-        assert!(errors.contains(&said), "{errors}");
-    }
+    let said = format!("production (main): commit {} was refused", short(&bad));
+    assert!(errors.contains(&said), "{errors}");
     assert!(text(&output.stdout).contains(short(&verified)));
 
     // A history that was rewritten.
     let site = pulled(ONE);
     let verified = site.head("main");
     site.git.rewrite(&site.origin, "main").unwrap();
-    let output = serve(&site, &["--listen", NOT_OURS], &[]);
+    let output = serve(&site, &["--listen", &address], &[]);
     assert_status(&output, 69);
     let errors = text(&output.stderr);
     assert!(errors.contains("history was rewritten"), "{errors}");
@@ -217,7 +213,7 @@ fn what_does_not_stop_the_start_is_a_warning() {
 
     // The remote is gone.
     site.settings("https://127.0.0.1:1/site.git", "");
-    let output = serve(&site, &["--listen", NOT_OURS], &[]);
+    let output = serve(&site, &["--listen", &address], &[]);
     assert_status(&output, 69);
     let errors = text(&output.stderr);
     assert!(

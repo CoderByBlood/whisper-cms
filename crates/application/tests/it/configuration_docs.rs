@@ -2,7 +2,7 @@
 //! required flag, and default (research R12).
 
 use application::configuration::{
-    FIELD_SCHEMA, Field, ProblemCode, REDIRECT_SCHEMA, SETTINGS_SCHEMA, SITE_SCHEMA,
+    CORS_SCHEMA, FIELD_SCHEMA, Field, ProblemCode, REDIRECT_SCHEMA, SETTINGS_SCHEMA, SITE_SCHEMA,
     TAXONOMY_SCHEMA, TYPE_SCHEMA,
 };
 use domain::content::FieldType;
@@ -70,6 +70,11 @@ fn the_custom_type_table_matches_the_schema() {
 #[test]
 fn the_redirect_table_matches_the_schema() {
     check("\n## Redirects\n", REDIRECT_SCHEMA);
+}
+
+#[test]
+fn the_table_of_rules_for_other_websites_matches_the_schema() {
+    check("\n## Other websites\n", CORS_SCHEMA);
 }
 
 #[test]

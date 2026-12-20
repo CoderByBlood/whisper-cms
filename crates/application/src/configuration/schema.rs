@@ -223,6 +223,53 @@ pub const SITE_SCHEMA: &[Field] = &[
         default: None,
         summary: "More HTML that content may hold: elements, each with a list of its attributes.",
     },
+    Field {
+        name: "rate_limit.enabled",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("true"),
+        summary: "Whether `whisper serve` limits how often one visitor may ask.",
+    },
+    Field {
+        name: "rate_limit.requests_per_minute",
+        kind: FieldKind::Integer,
+        required: false,
+        default: Some("1200"),
+        summary: "The requests one visitor may send a minute, 1–1,000,000.",
+    },
+    Field {
+        name: "rate_limit.burst",
+        kind: FieldKind::Integer,
+        required: false,
+        default: None,
+        summary: "The requests one visitor may send at once, 1–1,000,000; half of those a minute when none.",
+    },
+    Field {
+        name: "cors",
+        kind: FieldKind::TableArray,
+        required: false,
+        default: None,
+        summary: "Other websites whose scripts may read this one, each rule a `[[cors]]` table.",
+    },
+];
+
+/// The settings of each rule for other websites, a `[[cors]]` table of `site.toml`
+/// (specs/019-ingress-controller contracts/configuration.md).
+pub const CORS_SCHEMA: &[Field] = &[
+    Field {
+        name: "path",
+        kind: FieldKind::String,
+        required: true,
+        default: None,
+        summary: "The address that may be read, with everything below it: a path on the site.",
+    },
+    Field {
+        name: "origins",
+        kind: FieldKind::StringArray,
+        required: true,
+        default: None,
+        summary: "The other websites, such as `https://app.example.com`, or `*` alone for every one.",
+    },
 ];
 
 /// The settings of each redirect a site declares, a `[[redirects]]` table of `site.toml`
@@ -492,6 +539,76 @@ pub const SETTINGS_SCHEMA: &[Field] = &[
         default: None,
         summary: "The environment `whisper serve` serves; needed when the site has more than one.",
     },
+    Field {
+        name: "server.trusted_proxies",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: Some("[\"127.0.0.0/8\", \"::1\"]"),
+        summary: "The IP addresses and networks of the proxies that `whisper serve` believes about who sent a request.",
+    },
+    Field {
+        name: "server.behind_proxy",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("false"),
+        summary: "Whether a proxy in front of `whisper serve` encrypts for visitors; only trusted proxies can then ask for the site.",
+    },
+    Field {
+        name: "server.http_listen",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "Where `whisper serve` sends visitors from plain HTTP to HTTPS: an IP address and port, or `off`. Port 80 beside port 443 when not given.",
+    },
+    Field {
+        name: "server.additional_hosts",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: Some("[]"),
+        summary: "Other host names that lead to the site; their visitors are sent to its base address.",
+    },
+    Field {
+        name: "server.certificate.chain",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "A PEM file with your own certificate, followed by its authorities'; relative to this file.",
+    },
+    Field {
+        name: "server.certificate.key",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The PEM file with that certificate's key, which only its owner may read; relative to this file.",
+    },
+    Field {
+        name: "server.automatic_certificate.accept_terms",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: None,
+        summary: "`true` accepts the certificate authority's terms, and has `whisper serve` obtain and renew a certificate by itself.",
+    },
+    Field {
+        name: "server.automatic_certificate.contact",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "An e-mail address at which the certificate authority may reach you.",
+    },
+    Field {
+        name: "server.automatic_certificate.authority",
+        kind: FieldKind::String,
+        required: false,
+        default: Some("\"https://acme-v02.api.letsencrypt.org/directory\""),
+        summary: "The address of the certificate authority (ACME).",
+    },
+    Field {
+        name: "server.automatic_certificate.authority_root",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "A PEM file with the only root trusted for a private certificate authority; relative to this file.",
+    },
 ];
 
 /// Names that belong to the site configuration and must not appear in local settings.
@@ -507,4 +624,6 @@ pub(crate) const SITE_SETTING_NAMES: &[&str] = &[
     "fields",
     "permalinks",
     "redirects",
+    "rate_limit",
+    "cors",
 ];

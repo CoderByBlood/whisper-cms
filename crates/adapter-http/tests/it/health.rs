@@ -2,16 +2,16 @@
 
 use std::net::TcpListener;
 
-use adapter_http::Server;
+use adapter_http::{Listening, Server};
 use domain::address::HEALTH_ADDRESS;
 use testkit::fakes::FakeAnswers;
 use testkit::http::Connection;
 
-use crate::support::{ANY, Running};
+use crate::support::{ANY, Running, same_machine};
 
 #[test]
 fn a_server_listens_where_it_says() {
-    let server = Server::bind(ANY.parse().unwrap()).unwrap();
+    let server = Server::bind(same_machine()).unwrap();
     assert!(server.address().ip().is_loopback());
     assert_ne!(server.address().port(), 0);
     let given = Server::on(TcpListener::bind(ANY).unwrap()).unwrap();
@@ -21,10 +21,10 @@ fn a_server_listens_where_it_says() {
 #[test]
 fn an_address_that_cannot_be_listened_on_is_named_with_the_reason() {
     let taken = TcpListener::bind(ANY).unwrap().local_addr().unwrap();
-    let first = Server::bind(taken).unwrap();
+    let first = Server::bind(Listening::BehindProxy(taken)).unwrap();
     // An address of the block reserved for documentation, which no machine has.
     for address in [first.address(), "192.0.2.1:80".parse().unwrap()] {
-        let error = Server::bind(address).unwrap_err();
+        let error = Server::bind(Listening::BehindProxy(address)).unwrap_err();
         assert_eq!(error.address, address);
         assert_ne!(error.reason, "");
         assert_eq!(

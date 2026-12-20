@@ -7,6 +7,7 @@ mod support;
 mod conformance;
 mod crash;
 mod format;
+mod pem_files;
 mod platform_keys;
 mod store;
 mod tamper;

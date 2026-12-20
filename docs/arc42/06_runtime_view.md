@@ -95,6 +95,16 @@ Today a server serves the commit it started on until it is restarted (AD-064). W
 - **Commit that changes configuration, extensions, or policies:** a new instance starts on that commit and runs this startup flow; traffic switches to it only once it is ready, and the old instance then stops (blue-green). A running instance never changes its configuration.
 - **Unauthorized commit:** refused and reported; the server keeps serving the last verified commit.
 
+### **Keeping a Certificate**
+Which of the four ways a site is served follows from the settings, and a way that would serve other machines in plain text does not exist (AD-070). For the two with a certificate, a thread of its own takes one step at least every 30 seconds.
+
+![Keeping an Automatic Certificate](../diagrams/WhisperCMS-Flow-Server-Certificate.svg)
+
+1. **One's own certificate:** the files are read and checked (names, time, key, chain, and who may read the key). At the start a failed check ends the server. Later it changes nothing but a warning, and files that changed and pass are in use within a minute.
+2. **An automatic one:** the kept certificate is used if it fits. Otherwise the ports are open, the site is not served, and the authority is asked. The count of attempts and the next moment are kept *before* each attempt, so that neither a failure nor a restart can ask too often: after 1, 10, and 100 minutes, and then daily, or hourly while there is no certificate.
+3. **Renewal** begins when a third of the certificate's life is left, or earlier when the authority advises it.
+4. **A stop** does not wait for the authority.
+
 ## 6.3 Server Content Delivery Flow
 **Summary:** The server handles HTTP requests through controlled routing, event dispatch, and template rendering while maintaining sandbox isolation. No model interaction takes place in this flow.
 
@@ -109,14 +119,15 @@ Today a server serves the commit it started on until it is restarted (AD-064). W
 - **Persistence Layer (content index + Git)**
 
 ### **Sequence**
-Until themes (feature 25), step 2 ends the flow: `whisper serve` answers the health address, media, and redirects, refuses what is malformed, and answers *no theme installed* (503) at every address where visitors see something. [The contract](../../specs/018-server-runtime/contracts/http.md) lists every answer.
+Until themes (feature 25), step 2 ends the flow: `whisper serve` answers the health address, media, and redirects, and answers *no theme installed* (503) at every address where visitors see something. [The contract](../../specs/018-server-runtime/contracts/http.md) lists every answer.
 
 ![WhisperCMS Server Delivery](../diagrams/WhisperCMS-Flow-Server-Delivery.svg)
 
 1. **Ingress Validation**
-   - The ingress controller receives the HTTP request.
-   - Validates against safety rules (e.g., rate limits, allowed methods).
-   - Forwards to the web server.
+   - A connection is encrypted first; one for a host that is not the site's ends in the handshake. On the plain port, every request but a proof for the certificate authority is led to the same address over HTTPS.
+   - The ingress controller receives the HTTP request, and takes the visitor's address from the connection or, when that is a trusted proxy, from `X-Forwarded-For` (AD-069).
+   - It checks in a fixed order, and the first that fails decides the answer: the visitor's allowance (429), host (400, and 421 over HTTPS when it is not one of the site's), repeated headers (400), the length of the address (414), the size of the body (413), and the method (405). Another website's advance question is answered before the method is checked (204). The health address is exempt from the allowance. [The contract](../../specs/019-ingress-controller/contracts/http.md) lists every answer.
+   - What passes goes to the web server as `Admitted`; a request that was refused has asked the site for nothing (AD-068).
 
 2. **Routing**
    - The web server matches request paths to the active Theme’s page routes and HTTP handlers (GET, POST, HEAD…), or to a Plugin's endpoint route.
@@ -312,12 +323,13 @@ Until themes (feature 25), step 2 ends the flow: `whisper serve` answers the hea
 
 | Layer | Enforcement Mechanism |
 | ----- | --------------------- |
-| **Ingress** | Ingress controller validates request safety (CORS, method, headers). |
+| **Ingress** | Ingress controller validates request safety (allowance, host, headers, sizes, CORS, method); nothing else can make a request that the web server answers (AD-068). |
+| **Transport** | TLS for every connection from another machine, unless the settings say that a named proxy encrypts; then only that proxy is answered (AD-070). |
 | **Core Execution** | Policy engine evaluates authorization policies before sensitive actions and decides every change proposal; uncovered change proposals require human approval. Unknown and disabled identities, and actions outside an identity kind's allowed set, are denied before the engine is asked. Each decision names the identity, the action, the deciding rule, and the policy fingerprint. |
 | **Extension Host** | Package signatures verified on install and every load; WebAssembly sandbox enforces isolation; capability-based access to host interfaces. |
 | **Model Access** | Model gateway is the only route to a model; denied on the request path; subject to capability, policy, and usage limits. |
 | **Persistence** | Git cryptographically secures commits; a server serves a commit only after verifying its signature and that its signer is authorized for the paths it changes, so direct pushes cannot bypass roles. Pulls only fast-forward, so a rewritten remote history is refused rather than adopted, and every object is checked against its id before it is trusted. Repository operations read no user or system Git configuration and run no hooks, filters, or programs a repository configures. Visitor personal data stays out of Git. |
-| **Secrets** | Each instance's secrets store is one authenticated, encrypted file; a change to any byte is detected before any secret is used, and a wrong key is told apart from an altered file. Values are read only through `read_secret` by a trusted reader (Git remote, commit signer, model gateway); no adapter, including the extension host, can depend on the store's adapter. No output, log, metric, trace, or error contains a value. |
+| **Secrets** | Each instance's secrets store is one authenticated, encrypted file; a change to any byte is detected before any secret is used, and a wrong key is told apart from an altered file. Values are read only through `read_secret` by a trusted reader (Git remote, commit signer, certificate keeper, model gateway); no adapter, including the extension host, can depend on the store's adapter. No output, log, metric, trace, or error contains a value. |
 
 These guarantees ensure no untrusted code can alter system behavior outside its declared scope.
 

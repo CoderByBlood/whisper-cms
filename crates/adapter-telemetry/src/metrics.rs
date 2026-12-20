@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use application::telemetry::{Counter, Gauge, Histogram, Label, Metric, MetricKind, Metrics, Unit};
+use domain::certificate::CertificateFacts;
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Meter, MeterProvider};
 use opentelemetry_sdk::metrics::SdkMeterProvider;
@@ -93,6 +94,16 @@ impl Metrics for OtelMetrics {
     fn set(&self, gauge: &Gauge, value: f64, labels: &[Label]) {
         if let Some(instrument) = self.gauges.get(gauge.name()).filter(|_| value.is_finite()) {
             instrument.record(value, &attributes(labels));
+        }
+    }
+
+    fn set_certificate(&self, gauge: &Gauge, value: f64, certificate: &CertificateFacts) {
+        if let Some(instrument) = self.gauges.get(gauge.name()).filter(|_| value.is_finite()) {
+            let attributes = [
+                KeyValue::new("names", certificate.names().join(",")),
+                KeyValue::new("issuer", certificate.issuer().to_owned()),
+            ];
+            instrument.record(value, &attributes);
         }
     }
 }

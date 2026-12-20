@@ -1,10 +1,12 @@
 //! The answers that are not files: short pages, redirects, and the server's health
 //! (specs/018-server-runtime contracts/http.md). None tells more than it has to.
 
+use std::time::Duration;
+
 use hyper::body::Bytes;
 use hyper::header::{
     ALLOW, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HeaderName,
-    HeaderValue, LOCATION, X_CONTENT_TYPE_OPTIONS,
+    HeaderValue, LOCATION, RETRY_AFTER, X_CONTENT_TYPE_OPTIONS,
 };
 use hyper::{Response, StatusCode};
 
@@ -70,6 +72,58 @@ pub(crate) fn health(finishing: bool) -> Page {
     )
 }
 
+/// The answer to a visitor who has asked too often, and may ask again after `wait`.
+pub(crate) fn rate_limited(wait: Duration) -> Page {
+    // Rounded up, so that asking after it succeeds.
+    let rest = u64::from(wait.subsec_nanos() > 0);
+    let seconds = wait.as_secs().saturating_add(rest);
+    let mut page = short(
+        StatusCode::TOO_MANY_REQUESTS,
+        NO_STORE,
+        "Too many requests",
+        "You have asked for too much in a short time. Please wait a moment.",
+    );
+    page.headers_mut()
+        .insert(RETRY_AFTER, HeaderValue::from(seconds));
+    page
+}
+
+/// The answer to a request that is not written correctly, as `text` says.
+pub(crate) fn bad_request(text: &str) -> Page {
+    short(StatusCode::BAD_REQUEST, NO_STORE, "Bad request", text)
+}
+
+/// The answer to an address longer than any here.
+pub(crate) fn address_too_long() -> Page {
+    short(
+        StatusCode::URI_TOO_LONG,
+        NO_STORE,
+        "Address too long",
+        "This address is longer than any address here.",
+    )
+}
+
+/// The answer to a request with a body larger than any that is needed here.
+pub(crate) fn body_too_large() -> Page {
+    short(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        NO_STORE,
+        "Request too large",
+        "This request sends more than is accepted here.",
+    )
+}
+
+/// An answer that is in its headers alone.
+pub(crate) fn nothing() -> Page {
+    let mut page = answer(
+        StatusCode::NO_CONTENT,
+        Bytes::new(),
+        &[(CACHE_CONTROL, NO_STORE)],
+    );
+    page.headers_mut().remove(CONTENT_LENGTH);
+    page
+}
+
 /// The answer to a method that nothing here has.
 pub(crate) fn bad_method() -> Page {
     let mut page = short(
@@ -121,6 +175,53 @@ pub(crate) fn failed(reference: &str) -> Page {
         "Internal error",
         &format!("Something went wrong. Reference: {reference}"),
     )
+}
+
+/// The answer to a request for a host that is not the site's.
+pub(crate) fn misdirected() -> Page {
+    short(
+        StatusCode::MISDIRECTED_REQUEST,
+        NO_STORE,
+        "Misdirected request",
+        "This server has no site with this name.",
+    )
+}
+
+/// The answer to a request with more headers than any that is needed here.
+pub(crate) fn too_many_headers() -> Page {
+    short(
+        StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE,
+        NO_STORE,
+        "Request too large",
+        "This request has more headers than are accepted here.",
+    )
+}
+
+/// The answer to an authority that looks for a proof, which is `text`.
+pub(crate) fn proof(text: String) -> Page {
+    answer(
+        StatusCode::OK,
+        text.into(),
+        &[
+            (CONTENT_TYPE, "application/octet-stream"),
+            (CACHE_CONTROL, NO_STORE),
+        ],
+    )
+}
+
+/// The answer at an address that has moved to `location`, which is made of the site's own address and
+/// one that was asked for, and so fits into a header.
+pub(crate) fn moved(location: &str) -> Page {
+    let mut page = short(
+        StatusCode::MOVED_PERMANENTLY,
+        "max-age=3600",
+        "Moved",
+        "This page is at the address of the site.",
+    );
+    let location = HeaderValue::from_bytes(location.as_bytes()).ok();
+    page.headers_mut()
+        .extend(location.map(|location| (LOCATION, location)));
+    page
 }
 
 /// A redirect to `location`, or why it cannot be one.

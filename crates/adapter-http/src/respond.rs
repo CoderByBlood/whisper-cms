@@ -3,24 +3,30 @@
 
 use std::convert::Infallible;
 use std::hash::{BuildHasher, Hasher, RandomState};
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use application::serving::{Answer, Answers};
-use application::telemetry::catalogue::{HTTP_REQUEST_DURATION, HTTP_REQUESTS};
+use application::telemetry::catalogue::{
+    HTTP_CONNECTIONS_REFUSED, HTTP_REQUEST_DURATION, HTTP_REQUESTS, TLS_HANDSHAKES,
+};
 use application::telemetry::{Label, Metrics};
 use domain::address::HEALTH_ADDRESS;
-use hyper::body::{Body as _, Bytes, Incoming};
-use hyper::header::{AsHeaderName, CONNECTION, HeaderValue, IF_NONE_MATCH, IF_RANGE, RANGE};
-use hyper::{Method, Request, Response};
+use hyper::body::{Bytes, Incoming};
+use hyper::header::{CONNECTION, HeaderValue};
+use hyper::{Request, Response, Version};
 use jiff::Timestamp;
 use tokio::task::spawn_blocking;
 
+use crate::budget::Asking;
+use crate::ingress::{Admitted, Decided, Ingress, Way};
 use crate::media::deliver;
 use crate::pages::{self, Page};
-use crate::server::Asked;
-use crate::stream::{AnswerBody, Pieces};
+use crate::server::{Asked, Port};
+use crate::stream::{AnswerBody, Content, HTTP_2_PIECE, PIECE, Pieces};
+use crate::tls::Handshake;
 
 /// What every request is answered from.
 pub(crate) struct Site<A, C, M> {
@@ -28,16 +34,24 @@ pub(crate) struct Site<A, C, M> {
     clock: C,
     pub(crate) metrics: M,
     asked: Asked,
+    pub(crate) ingress: Ingress,
     references: References,
 }
 
 impl<A, C, M> Site<A, C, M> {
-    pub(crate) fn new(answers: Arc<A>, clock: C, metrics: M, asked: Asked) -> Self {
+    pub(crate) fn new(
+        answers: Arc<A>,
+        clock: C,
+        metrics: M,
+        asked: Asked,
+        ingress: Ingress,
+    ) -> Self {
         Self {
             answers,
             clock,
             metrics,
             asked,
+            ingress,
             references: References {
                 process: RandomState::new().build_hasher().finish() >> 32,
                 next: AtomicU64::new(1),
@@ -76,9 +90,29 @@ pub(crate) enum Outcome {
     BadMethod,
     Failed,
     Unreadable,
+    HeadTooLarge,
+    RateLimited,
+    BadHost,
+    RepeatedHeader,
+    AddressTooLong,
+    BodyTooLarge,
+    Preflight,
+    Misdirected,
+    OtherHost,
+    ToHttps,
+    Proof,
 }
 
 impl Outcome {
+    /// Of what is not a request.
+    const fn of_unreadable(too_large: bool) -> Self {
+        if too_large {
+            Self::HeadTooLarge
+        } else {
+            Self::Unreadable
+        }
+    }
+
     const fn name(self) -> &'static str {
         match self {
             Self::Health => "health",
@@ -93,89 +127,48 @@ impl Outcome {
             Self::BadMethod => "bad_method",
             Self::Failed => "failed",
             Self::Unreadable => "unreadable",
+            Self::HeadTooLarge => "head_too_large",
+            Self::RateLimited => "rate_limited",
+            Self::BadHost => "bad_host",
+            Self::RepeatedHeader => "repeated_header",
+            Self::AddressTooLong => "address_too_long",
+            Self::BodyTooLarge => "body_too_large",
+            Self::Preflight => "preflight",
+            Self::Misdirected => "misdirected",
+            Self::OtherHost => "other_host",
+            Self::ToHttps => "to_https",
+            Self::Proof => "proof",
         }
     }
-}
-
-/// How a request asks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Way {
-    Get,
-    Head,
-    Other,
-}
-
-impl Way {
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Get => "get",
-            Self::Head => "head",
-            Self::Other => "other",
-        }
-    }
-}
-
-/// What a request asks for. Its other headers have no effect, and its body is not read.
-pub(crate) struct Asking {
-    way: Way,
-    path: String,
-    query: Option<String>,
-    /// The versions of a file that the visitor has: the values of `If-None-Match`.
-    pub(crate) known: Vec<String>,
-    /// The part of a file that is wanted.
-    pub(crate) range: Option<String>,
-    /// The version that the part must be of.
-    pub(crate) range_of: Option<String>,
-    has_body: bool,
-}
-
-impl Asking {
-    fn of(request: &Request<Incoming>) -> Self {
-        let way = match *request.method() {
-            Method::GET => Way::Get,
-            Method::HEAD => Way::Head,
-            _ => Way::Other,
-        };
-        Self {
-            way,
-            path: request.uri().path().to_owned(),
-            query: request.uri().query().map(str::to_owned),
-            known: values(request, IF_NONE_MATCH),
-            // The standard defines parts for `GET` only.
-            range: values(request, RANGE).pop().filter(|_| way == Way::Get),
-            range_of: values(request, IF_RANGE).pop(),
-            has_body: !request.body().is_end_stream(),
-        }
-    }
-
-    /// The answer that needs nothing of the site, so that it is given however busy the site is.
-    fn at_once(&self, finishing: bool) -> Option<(Outcome, Page)> {
-        if self.way == Way::Other {
-            Some((Outcome::BadMethod, pages::bad_method()))
-        } else if self.path == HEALTH_ADDRESS {
-            Some((Outcome::Health, pages::health(finishing)))
-        } else {
-            None
-        }
-    }
-}
-
-/// The values of `name` that are text, in order.
-fn values(request: &Request<Incoming>, name: impl AsHeaderName) -> Vec<String> {
-    request
-        .headers()
-        .get_all(name)
-        .iter()
-        .filter_map(|value| value.to_str().ok().map(str::to_owned))
-        .collect()
 }
 
 /// An answer, and what is recorded of it.
-type Reply<F> = (Outcome, Response<AnswerBody<F>>);
+type Reply<F> = (Outcome, Response<Content<F>>);
 
-/// Answers `request`. An error or a panic ends this request only.
+/// Whose requests are answered, and how they reached the server.
+pub(crate) struct Visit<A, C, M> {
+    pub(crate) site: Arc<Site<A, C, M>>,
+    pub(crate) port: Arc<Port>,
+    /// The machine that they came from.
+    pub(crate) peer: IpAddr,
+}
+
+// Derived, it would ask that the answers and the metrics can be cloned too.
+impl<A, C, M> Clone for Visit<A, C, M> {
+    fn clone(&self) -> Self {
+        Self {
+            site: Arc::clone(&self.site),
+            port: Arc::clone(&self.port),
+            peer: self.peer,
+        }
+    }
+}
+
+/// Answers `request` of `visit`, which is counted as `asking` over HTTP/2. An error or a panic ends
+/// this request only.
 pub(crate) async fn handle<A, C, M>(
-    site: Arc<Site<A, C, M>>,
+    visit: Visit<A, C, M>,
+    asking: Option<Asking>,
     request: Request<Incoming>,
 ) -> Result<Response<AnswerBody<A::File>>, Infallible>
 where
@@ -184,28 +177,60 @@ where
     M: Metrics + Send + Sync + 'static,
 {
     let started = Instant::now();
-    let asking = Asking::of(&request);
-    let (way, has_body) = (asking.way, asking.has_body);
+    let Visit { site, port, peer } = visit;
+    let Decided {
+        way,
+        has_body,
+        telling,
+        visitor,
+        admitted,
+    } = site.ingress.decide(peer, &port, &request);
+    let http2 = request.version() == Version::HTTP_2;
+    let protocol = protocol(request.version());
     let span = request_span(way);
-    let at_once = asking.at_once(site.asked.finishing());
-    let (outcome, mut answer) = if let Some((outcome, page)) = at_once {
-        (outcome, page.map(AnswerBody::Ready))
-    } else {
-        let (answers, inside) = (Arc::clone(&site.answers), span.clone());
-        let moment = (site.clock)();
-        spawn_blocking(move || inside.in_scope(|| look_up(&*answers, &asking, moment)))
-            .await
-            .unwrap_or_else(|_| Err("answering it panicked".to_owned()))
-            .unwrap_or_else(|reason| {
-                let page = span.in_scope(|| failed(&site.references, &reason));
-                (Outcome::Failed, page.map(AnswerBody::Ready))
-            })
+    // Health needs nothing of the site, so that it is told however busy the site is.
+    let wanted = admitted.and_then(|wanted| {
+        if wanted.path() == HEALTH_ADDRESS {
+            Err((Outcome::Health, pages::health(site.asked.finishing())))
+        } else {
+            Ok(wanted)
+        }
+    });
+    let mut share = None;
+    let (outcome, mut answer) = match wanted {
+        Err((outcome, page)) => (outcome, page.map(Content::Ready)),
+        Ok(wanted) => {
+            // One visitor's answers wait for each other, and nobody else's do.
+            if let Some(visitor) = visitor {
+                share = Some(site.ingress.share(visitor).await);
+            }
+            let preparing = match &share {
+                Some(share) => Some(share.prepare().await),
+                None => None,
+            };
+            let (answers, inside) = (Arc::clone(&site.answers), span.clone());
+            let moment = (site.clock)();
+            let piece = if http2 { HTTP_2_PIECE } else { PIECE };
+            let answered = spawn_blocking(move || {
+                let _preparing = preparing;
+                inside.in_scope(|| look_up(&*answers, &wanted, moment, piece))
+            });
+            answered
+                .await
+                .unwrap_or_else(|_| Err("answering it panicked".to_owned()))
+                .unwrap_or_else(|reason| {
+                    let page = span.in_scope(|| failed(&site.references, &reason));
+                    (Outcome::Failed, page.map(Content::Ready))
+                })
+        }
     };
+    telling.tell(answer.headers_mut());
     if way == Way::Head {
         // Its headers, the length included, are those of the answer to `GET`.
-        *answer.body_mut() = AnswerBody::Ready(Bytes::new());
+        *answer.body_mut() = Content::Ready(Bytes::new());
     }
-    if has_body {
+    // Over HTTP/2, only the request ends.
+    if has_body && !http2 {
         answer
             .headers_mut()
             .insert(CONNECTION, HeaderValue::from_static("close"));
@@ -213,13 +238,22 @@ where
     span.record("outcome", outcome.name());
     span.record("status", answer.status().as_u16());
     span.in_scope(|| tracing::info!("request answered"));
-    count(&site.metrics, way, outcome);
+    count(&site.metrics, way, outcome, protocol);
     site.metrics.record(
         &HTTP_REQUEST_DURATION,
         started.elapsed().as_secs_f64(),
         &[Label::new("outcome", outcome.name())],
     );
-    Ok(answer)
+    Ok(answer.map(|content| AnswerBody::new(content, share, asking)))
+}
+
+/// How `version` is named in telemetry.
+fn protocol(version: Version) -> &'static str {
+    match version {
+        Version::HTTP_2 => "2",
+        Version::HTTP_10 => "1.0",
+        _ => "1.1",
+    }
 }
 
 /// The span of a request, in which it is answered.
@@ -235,24 +269,25 @@ fn request_span(way: Way) -> tracing::Span {
 /// The answer of the site to `asking`, or why there is none. Blocks.
 fn look_up<A: Answers>(
     answers: &A,
-    asking: &Asking,
+    asking: &Admitted,
     moment: Timestamp,
+    piece: usize,
 ) -> Result<Reply<A::File>, String> {
     let answer = answers
-        .answer(&asking.path, asking.query.as_deref(), moment)
+        .answer(asking.path(), asking.query(), moment)
         .map_err(|error| error.to_string())?;
     let (file, media_type) = match page(answer)? {
-        Found::Page(outcome, page) => return Ok((outcome, page.map(AnswerBody::Ready))),
+        Found::Page(outcome, page) => return Ok((outcome, page.map(Content::Ready))),
         Found::File(file, media_type) => (file, media_type),
     };
     let delivery = deliver(&file, media_type, asking);
     let body = match delivery.bytes {
-        Some(bytes) if asking.way == Way::Get => answers
+        Some(bytes) if !asking.head_only() => answers
             .open(&file)
             .map_err(|error| error.to_string())
-            .and_then(|file| Pieces::read(file, &bytes).map_err(|error| error.to_string()))
-            .map(AnswerBody::File)?,
-        _ => AnswerBody::Ready(delivery.answer.body().clone()),
+            .and_then(|file| Pieces::read(file, &bytes, piece).map_err(|error| error.to_string()))
+            .map(Content::File)?,
+        _ => Content::Ready(delivery.answer.body().clone()),
     };
     Ok((delivery.outcome, delivery.answer.map(|_| body)))
 }
@@ -285,19 +320,37 @@ fn failed(references: &References, reason: &str) -> Page {
 }
 
 /// Counts a request.
-fn count(metrics: &impl Metrics, way: Way, outcome: Outcome) {
+fn count(metrics: &impl Metrics, way: Way, outcome: Outcome, protocol: &'static str) {
     metrics.add(
         &HTTP_REQUESTS,
         1,
         &[
             Label::new("method", way.name()),
             Label::new("outcome", outcome.name()),
+            Label::new("protocol", protocol),
         ],
     );
 }
 
-/// Records what is not a request: its head was too large, or is not HTTP. `hyper` has answered it.
-pub(crate) fn unreadable(metrics: &impl Metrics) {
-    tracing::info!(outcome = Outcome::Unreadable.name(), "request refused");
-    count(metrics, Way::Other, Outcome::Unreadable);
+/// Records what is not a request: its head was `too_large`, or is not HTTP. `hyper` has answered it.
+pub(crate) fn unreadable(metrics: &impl Metrics, too_large: bool) {
+    let outcome = Outcome::of_unreadable(too_large);
+    tracing::info!(outcome = outcome.name(), "request refused");
+    count(metrics, Way::Other, outcome, "1.1");
+}
+
+/// Records a connection that was closed for `reason`.
+pub(crate) fn connection_refused(metrics: &impl Metrics, reason: &'static str) {
+    tracing::info!(reason, "connection refused");
+    metrics.add(
+        &HTTP_CONNECTIONS_REFUSED,
+        1,
+        &[Label::new("reason", reason)],
+    );
+}
+
+/// Records how a handshake ended: well, unless there is a `failure`.
+pub(crate) fn handshake_ended(metrics: &impl Metrics, failure: Option<Handshake>) {
+    let outcome = failure.map_or("ok", Handshake::name);
+    metrics.add(&TLS_HANDSHAKES, 1, &[Label::new("outcome", outcome)]);
 }

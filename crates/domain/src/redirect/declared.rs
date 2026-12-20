@@ -35,17 +35,22 @@ fn bad(reason: &str) -> InvalidValue {
     }
 }
 
-/// `text` as a path below `base`, which may have no query or fragment.
-fn site_path(text: &str, base: &BaseAddress) -> Result<RequestPath, InvalidValue> {
+/// `text` as a path below `base`, which may have no query or fragment, or why it is none.
+pub(crate) fn path_on_site(text: &str, base: &BaseAddress) -> Result<RequestPath, String> {
     RequestPath::parse(text, base)
-        .map_err(malformed)
+        .map_err(|error| error.to_string())
         .and_then(|path| {
             if text.contains(['?', '#']) {
-                Err(bad("must not have a query (`?`) or fragment (`#`)"))
+                Err("must not have a query (`?`) or fragment (`#`)".to_owned())
             } else {
                 Ok(path)
             }
         })
+}
+
+/// [`path_on_site`], for a redirect.
+fn site_path(text: &str, base: &BaseAddress) -> Result<RequestPath, InvalidValue> {
+    path_on_site(text, base).map_err(|reason| InvalidValue::BadRedirect { reason })
 }
 
 /// `text` as a full address without credentials.

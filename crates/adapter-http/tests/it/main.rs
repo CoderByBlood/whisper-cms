@@ -1,9 +1,18 @@
 //! The integration tests of `adapter-http`, built as one test binary.
 
 mod addresses;
+mod certificates;
+mod cors;
 mod failures;
 mod health;
+mod http2;
+mod http2_limits;
+mod https;
+mod ingress;
 mod limits;
 mod media;
+mod plain_port;
+mod proxies;
+mod rate_limit;
 mod stopping;
 mod support;

@@ -6,7 +6,9 @@ use std::net::{TcpListener, UdpSocket};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use adapter_http::{Limits, Server};
+use adapter_http::{IngressRules, Limits, Listening, Server};
+use domain::configuration::BaseAddress;
+use domain::ingress::{CorsRules, RateLimit, TrustedProxies};
 use domain::media::MediaType;
 use jiff::Timestamp;
 use testkit::fakes::{FakeAnswers, FakeMetrics};
@@ -24,6 +26,20 @@ fn pretending(socket: UdpSocket) -> TcpListener {
 #[cfg(windows)]
 fn pretending(socket: UdpSocket) -> TcpListener {
     std::os::windows::io::OwnedSocket::from(socket).into()
+}
+
+/// The rules of a site that sets none.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a failure fails the test"
+)]
+fn rules() -> IngressRules {
+    IngressRules {
+        trusted_proxies: TrustedProxies::default(),
+        rate_limit: Some(RateLimit::default()),
+        cors: CorsRules::default(),
+        base_address: BaseAddress::parse("https://example.com/").unwrap(),
+    }
 }
 
 /// Whether `message` was reported at `level`, with the system's reason, before long.
@@ -55,12 +71,14 @@ fn a_file_cut_short_and_a_connection_that_cannot_be_accepted_are_reported() {
         150_000,
         MediaType::UNKNOWN,
     ));
-    let server = Server::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let server = Server::bind(Listening::BehindProxy("127.0.0.1:0".parse().unwrap())).unwrap();
     let (address, stopper) = (server.address(), server.stopper());
     let metrics: &'static FakeMetrics = Box::leak(Box::default());
     let running = {
         let answers = Arc::clone(&answers);
-        std::thread::spawn(move || server.run(Limits::default(), answers, Timestamp::now, metrics))
+        std::thread::spawn(move || {
+            server.run(Limits::default(), rules(), answers, Timestamp::now, metrics)
+        })
     };
     let mut connection = Connection::open(address).unwrap();
     connection
@@ -77,8 +95,9 @@ fn a_file_cut_short_and_a_connection_that_cannot_be_accepted_are_reported() {
     let address = socket.local_addr().unwrap();
     let server = Server::on(pretending(socket)).unwrap();
     let stopper = server.stopper();
-    let running =
-        std::thread::spawn(move || server.run(Limits::default(), answers, Timestamp::now, metrics));
+    let running = std::thread::spawn(move || {
+        server.run(Limits::default(), rules(), answers, Timestamp::now, metrics)
+    });
     // Something to read wakes the server, which then cannot accept it.
     let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
     let _ = sender.send_to(b"a", address).unwrap();

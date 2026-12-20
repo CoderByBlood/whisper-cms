@@ -10,6 +10,7 @@ repository.workspace = true
 
 [dependencies]
 application = { path = "../application" }
+domain = { path = "../domain" }
 opentelemetry.workspace = true
 opentelemetry-otlp.workspace = true
 opentelemetry_sdk.workspace = true
@@ -19,7 +20,6 @@ tracing-opentelemetry.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
-domain = { path = "../domain" }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 serde_json.workspace = true
 testkit = { path = "../testkit" }

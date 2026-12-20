@@ -19,6 +19,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use application::telemetry::{Counter, Gauge, Histogram, Label, Metrics};
+use domain::certificate::CertificateFacts;
 
 use sites::Which;
 
@@ -79,6 +80,7 @@ impl Metrics for Discarded {
     fn add(&self, _: &Counter, _: u64, _: &[Label]) {}
     fn record(&self, _: &Histogram, _: f64, _: &[Label]) {}
     fn set(&self, _: &Gauge, _: f64, _: &[Label]) {}
+    fn set_certificate(&self, _: &Gauge, _: f64, _: &CertificateFacts) {}
 }
 
 /// Why the program ends without success.

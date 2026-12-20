@@ -11,6 +11,9 @@ use tracing_subscriber::filter::LevelFilter;
 /// The accepted levels, as listed in error messages.
 const LEVELS: &str = "off, error, warn, info, debug, trace";
 
+/// What is not shown unless a directive names its target.
+const BY_NAME_ONLY: &str = "h2=off";
+
 /// Which diagnostics are shown: a list of directives, each a level for every target or for one
 /// target and the targets below it.
 ///
@@ -18,6 +21,9 @@ const LEVELS: &str = "off, error, warn, info, debug, trace";
 /// `<level>` or `<target>=<level>`, where the level is one of `off`, `error`, `warn`, `info`,
 /// `debug`, or `trace` (any case) and the target is letters, digits, `_`, `-`, `.`, and `:`.
 /// Targets that name no crate are accepted, because later features add crates.
+///
+/// The HTTP/2 library `h2` is shown only when a directive names it: it warns of what a visitor sent,
+/// as often as they send it, so anyone could fill the log.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LogFilter {
     directives: Vec<(Option<String>, LevelFilter)>,
@@ -26,7 +32,7 @@ pub struct LogFilter {
 impl LogFilter {
     /// The `tracing-subscriber` filter for these directives.
     pub(crate) fn env_filter(&self) -> EnvFilter {
-        EnvFilter::builder().parse_lossy(self.to_string())
+        EnvFilter::builder().parse_lossy(format!("{BY_NAME_ONLY},{self}"))
     }
 }
 

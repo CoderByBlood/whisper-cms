@@ -100,7 +100,15 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Server Runtime** | The deployed instance that hosts the ingress controller, web server, and extension sandboxes to serve public content. |
 | **Admin Client Runtime** | The native admin application on macOS, Windows, Linux, Android, iOS, or iPadOS for local-first authoring, configuration, change-proposal review, and publishing via Git. |
 | **CLI** | Command-line interface for administration, initialization, and maintenance tasks. |
-| **Ingress Controller** | Edge layer validating HTTP requests before they reach the web server; enforces rate limits, allowed methods, and safety checks. |
+| **Ingress Controller** | Edge layer validating HTTP requests before they reach the web server; enforces rate limits, allowed methods, and safety checks. Nothing else can make a request that the web server answers (AD-068). |
+| **Visitor** | For limits, an IPv4 address or a 64-bit network of IPv6 that requests come from (AD-069). |
+| **Allowance** | What one visitor may still ask for: full after a rest, less with each request, and refilled steadily (AD-069). |
+| **Trusted Proxy** | A machine whose `X-Forwarded-For` says who the visitor is, named in `server.trusted_proxies` (AD-069). |
+| **Way of Serving** | Who a server answers and who encrypts: this machine only, one's own certificate, an automatic certificate, or behind a proxy (AD-070). |
+| **Automatic Certificate** | A certificate that the server obtains from a certificate authority and renews by itself (AD-072). |
+| **Certificate Authority** | Who confirms that a host name leads to a server, by default Let's Encrypt (AD-072). |
+| **Proof** | What the server shows on its own ports so that the authority sees that a host name leads to it. |
+| **Additional Host** | Another host name that leads to the site, and whose visitors are sent to its base address. |
 | **Web Server** | HTTP server routing page requests to Theme handlers and endpoint routes to Plugins, and triggering event dispatch to Plugins. |
 | **Startup Flow** | Deterministic initialization sequence: read local instance settings → open or clone the Git repository and verify commit signers → validate site configuration → ingest content into the content index → verify and register extensions → start the web server. |
 | **Delivery Flow** | Request-handling lifecycle: ingress validation → theme route match → plugin events → template rendering → response streaming. |
@@ -240,6 +248,10 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **YAML** | Yet Another Markup Language |
 | **JSON** | JavaScript Object Notation |
 | **HTTP** | HyperText Transfer Protocol |
+| **HTTPS** | HTTP over an encrypted connection (TLS) |
+| **TLS** | Transport Layer Security |
+| **ACME** | Automatic Certificate Management Environment, the protocol of certificate authorities |
+| **HSTS** | HTTP Strict Transport Security, the instruction to browsers to use only HTTPS |
 | **FFI** | Foreign Function Interface |
 | **JIT** | Just-In-Time compilation |
 | **OS** | Operating System |

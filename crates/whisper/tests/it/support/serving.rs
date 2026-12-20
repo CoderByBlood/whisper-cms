@@ -42,9 +42,15 @@ pub struct Serving {
 }
 
 impl Serving {
-    /// Starts `whisper serve` on a port that the system chooses, and waits until it serves.
+    /// Starts `whisper serve` on a port of this machine that the system chooses, and waits until it
+    /// serves.
     pub fn start(site: &Site, args: &[&str]) -> Self {
-        let mut all = vec!["serve", "--listen", "127.0.0.1:0", "--format", "json"];
+        Self::at(site, "127.0.0.1:0", args)
+    }
+
+    /// Starts `whisper serve` at `listen`, and waits until it serves.
+    pub fn at(site: &Site, listen: &str, args: &[&str]) -> Self {
+        let mut all = vec!["serve", "--listen", listen, "--format", "json"];
         all.extend(args);
         let mut child = whisper(site, &all, &[]).spawn().unwrap();
         let mut output = BufReader::new(child.stdout.take().unwrap());

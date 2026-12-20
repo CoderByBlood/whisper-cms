@@ -8,13 +8,14 @@ use std::sync::Arc;
 use adapter_cache::MemoryItems;
 use adapter_config::{DocumentFrontMatter, TomlFiles};
 use adapter_git::CommitMedia;
-use adapter_http::{Limits, Server, Stopped};
+use adapter_http::{IngressRules, Limits, Listening, Server, ServingCertificates, Stopped};
 use adapter_index::RedbIndex;
 use adapter_markup::Markdown;
 use adapter_policy::CedarEngine;
-use adapter_secrets::FileSecretsStore;
+use adapter_secrets::{AnyKeySource, FileSecretsStore};
 use adapter_signing::SshSignatures;
 use adapter_telemetry::OtelMetrics;
+use application::certificates::Step;
 use application::configuration::{Overrides, load_settings};
 use application::content::Formats;
 use application::index::{IndexStore, RebuildError};
@@ -23,10 +24,14 @@ use application::serving::{
     IndexUse, ServedSite, ServedState, StartError, StartPorts, StartStep, StartWarning, Started,
     start,
 };
+use domain::certificate::CertificateFacts;
 use domain::configuration::{Environments, InstanceSettings};
+use domain::ingress::TrustedProxies;
 use domain::repository::{BranchUpdate, IntegrityReport};
+use domain::serving_way::{CertificateSource, ServingWay, WayProblem};
 use jiff::Timestamp;
 
+use crate::certificate::{Keeper, KeptFor, NoCertificate};
 use crate::cli::{ReportFormat, ServeArgs};
 use crate::instance::{current_directory, overrides, settings_location, variable};
 use crate::rebuild_index::{items, rebuild_status, refuse_invalid};
@@ -85,8 +90,69 @@ fn settings(args: &ServeArgs, metrics: &OtelMetrics) -> Result<InstanceSettings,
 struct Ready {
     server: Server,
     site: Site,
+    trusted_proxies: TrustedProxies,
+    announcement: Announcement,
+    /// What keeps the certificate, and what its first step did.
+    keeper: Option<(Keeper, Step)>,
+}
+
+/// What is told once the site is served.
+pub struct Announcement {
+    format: ReportFormat,
+    way: &'static str,
+    /// Whom a certificate may have to be waited for from.
+    authority: String,
+    url: String,
+    address: SocketAddr,
     state: ServedState,
     index: IndexUse,
+}
+
+impl Announcement {
+    /// Says that the site is served, with `certificate` if it is encrypted here.
+    pub fn tell(&self, certificate: Option<&CertificateFacts>) {
+        print(&match self.format {
+            ReportFormat::Human => {
+                let certificate = certificate.map_or_else(String::new, |facts| {
+                    format!(
+                        "certificate {}, by {}, until {}\n",
+                        facts.names().join(", "),
+                        facts.issuer(),
+                        facts.not_after()
+                    )
+                });
+                let (url, fingerprint) = (&self.url, &self.state.fingerprint);
+                format!("{certificate}serving     {url}  fingerprint {fingerprint}\n")
+            }
+            ReportFormat::Json => format!("{}\n", self.json(certificate)),
+        });
+    }
+
+    /// Says that the site is not served yet. The log tells why when it takes long.
+    fn wait(&self) {
+        if self.format == ReportFormat::Human {
+            let authority = &self.authority;
+            print(&format!("waiting     for a certificate from {authority}\n"));
+        }
+    }
+
+    fn json(&self, certificate: Option<&CertificateFacts>) -> serde_json::Value {
+        serde_json::json!({
+            "outcome": "serving",
+            "way": self.way,
+            "url": self.url,
+            "address": self.address.to_string(),
+            "environment": self.state.environment.as_str(),
+            "commit": self.state.commit.as_str(),
+            "fingerprint": self.state.fingerprint.to_string(),
+            "certificate": certificate.map(|facts| serde_json::json!({
+                "names": facts.names(),
+                "issuer": facts.issuer(),
+                "ends": facts.not_after().to_string(),
+            })),
+            "index": index_word(self.index),
+        })
+    }
 }
 
 /// Does everything that must succeed before the server answers; listening comes last.
@@ -144,34 +210,121 @@ fn prepare(
         refuse(format, "unwritable", &render(&error), &error.to_string());
         ExitStatus::CannotCreate
     })?;
-    let listen = settings.server().listen;
-    if !listen.ip().is_loopback() {
-        warn(&format!(
-            "warning: other machines can reach {listen}, and the server does not encrypt; put a \
-             proxy that does in front of it\n"
-        ));
-    }
-    Server::bind(listen)
-        .map(|server| Ready {
-            server,
-            site: ServedSite {
-                index,
-                site,
-                media,
-                rendered: MemoryItems::new(RENDERED_BYTES),
-                markup: Markdown,
-                metrics: metrics.clone(),
-            },
+    let site = ServedSite {
+        index,
+        site,
+        media,
+        rendered: MemoryItems::new(RENDERED_BYTES),
+        markup: Markdown,
+        metrics: metrics.clone(),
+    };
+    open(format, settings, (site, state, used), (store, keys))
+}
+
+/// Finds the way to serve `site`, with its certificate if it needs one, and listens.
+fn open(
+    format: ReportFormat,
+    settings: &InstanceSettings,
+    (site, state, index): (Site, ServedState, IndexUse),
+    (store, keys): (FileSecretsStore, AnyKeySource),
+) -> Result<Ready, ExitStatus> {
+    let base_address = site.site.base_address();
+    let way = ServingWay::of(settings.server(), base_address)
+        .map_err(|problems| refuse_way(format, &problems))?;
+    let certificates = ServingCertificates::default();
+    let keeper = if let ServingWay::Encrypted {
+        source,
+        hosts,
+        http_listen,
+        ..
+    } = &way
+    {
+        let kept = KeptFor {
+            hosts: hosts.clone(),
+            http: http_listen.is_some(),
+            environment: state.environment.clone(),
+            store: Arc::new(store),
+            keys: Arc::new(keys),
+        };
+        Keeper::start(source, kept, &certificates, &site.metrics)
+            .map(Some)
+            .map_err(|error| refuse_certificate(format, &error))?
+    } else {
+        None
+    };
+    let authority = match &settings.server().certificate {
+        Some(CertificateSource::Automatic(automatic)) => automatic.authority.as_str().to_owned(),
+        _ => String::new(),
+    };
+    let (way, listening) = listening(way, certificates);
+    let server = Server::bind(listening).map_err(|error| {
+        let help = "stop the program that uses it, or choose another with --listen, \
+                    WHISPER_LISTEN, or `listen` under `[server]` in the instance settings\n";
+        let text = format!("{}{help}", render(&error));
+        refuse(format, "address_unavailable", &text, &error.to_string());
+        ExitStatus::Unavailable
+    })?;
+    let address = server.address();
+    let url = if keeper.is_some() {
+        base_address.as_str().to_owned()
+    } else {
+        format!("http://{address}/")
+    };
+    Ok(Ready {
+        server,
+        site,
+        trusted_proxies: settings.server().trusted_proxies.clone(),
+        announcement: Announcement {
+            format,
+            way,
+            authority,
+            url,
+            address,
             state,
-            index: used,
-        })
-        .map_err(|error| {
-            let help = "stop the program that uses it, or choose another with --listen, \
-                        WHISPER_LISTEN, or `listen` under `[server]` in the instance settings\n";
-            let text = format!("{}{help}", render(&error));
-            refuse(format, "address_unavailable", &text, &error.to_string());
-            ExitStatus::Unavailable
-        })
+            index,
+        },
+        keeper,
+    })
+}
+
+/// The name of `way`, and where a server listens for it.
+fn listening(way: ServingWay, certificates: ServingCertificates) -> (&'static str, Listening) {
+    match way {
+        ServingWay::SameMachine { listen } => ("same_machine", Listening::SameMachine(listen)),
+        ServingWay::BehindProxy { listen, .. } => ("behind_proxy", Listening::BehindProxy(listen)),
+        ServingWay::Encrypted {
+            listen,
+            http_listen,
+            source,
+            hosts,
+        } => (
+            match source {
+                CertificateSource::Own { .. } => "own_certificate",
+                CertificateSource::Automatic(_) => "automatic_certificate",
+            },
+            Listening::Encrypted {
+                listen,
+                http: http_listen,
+                hosts,
+                certificates,
+            },
+        ),
+    }
+}
+
+/// Reports why the settings describe no way to serve.
+fn refuse_way(format: ReportFormat, problems: &[WayProblem]) -> ExitStatus {
+    let reason = problems.first().map_or("invalid", |problem| problem.kind());
+    let text: String = problems.iter().map(render).collect();
+    let messages: Vec<String> = problems.iter().map(ToString::to_string).collect();
+    refuse(format, reason, &text, &messages.join("; "));
+    ExitStatus::InvalidConfiguration
+}
+
+/// Reports why there is no certificate to serve with, and none can be obtained.
+fn refuse_certificate(format: ReportFormat, error: &NoCertificate) -> ExitStatus {
+    refuse(format, error.reason(), &render(error), &error.to_string());
+    error.status()
 }
 
 /// Answers visitors until the server is asked to stop.
@@ -179,19 +332,32 @@ fn serve(format: ReportFormat, ready: Ready, metrics: &OtelMetrics) -> ExitStatu
     let Ready {
         server,
         site,
-        state,
-        index,
+        trusted_proxies,
+        announcement,
+        keeper,
     } = ready;
-    let address = server.address();
-    print(&match format {
-        ReportFormat::Human => format!(
-            "serving     http://{address}/  fingerprint {}\n",
-            state.fingerprint
-        ),
-        ReportFormat::Json => format!("{}\n", serving_json(address, &state, index)),
-    });
+    match keeper {
+        None => announcement.tell(None),
+        Some((keeper, first)) => {
+            let waiting = if let Some(facts) = &first.in_use {
+                announcement.tell(Some(facts));
+                None
+            } else {
+                announcement.wait();
+                Some(announcement)
+            };
+            keeper.keep(first.next, waiting);
+        }
+    }
+    let rules = IngressRules {
+        trusted_proxies,
+        rate_limit: site.site.rate_limit(),
+        cors: site.site.cors().clone(),
+        base_address: site.site.base_address().clone(),
+    };
     let stopped = server.run(
         Limits::default(),
+        rules,
         Arc::new(site),
         Timestamp::now,
         metrics.clone(),
@@ -208,17 +374,6 @@ fn stopped_line(stopped: Stopped) -> String {
         0 => "stopped\n".to_owned(),
         closed => format!("stopped; connections closed before they were finished: {closed}\n"),
     }
-}
-
-fn serving_json(address: SocketAddr, state: &ServedState, index: IndexUse) -> serde_json::Value {
-    serde_json::json!({
-        "outcome": "serving",
-        "address": address.to_string(),
-        "environment": state.environment.as_str(),
-        "commit": state.commit.as_str(),
-        "fingerprint": state.fingerprint.to_string(),
-        "index": index_word(index),
-    })
 }
 
 const fn index_word(index: IndexUse) -> &'static str {

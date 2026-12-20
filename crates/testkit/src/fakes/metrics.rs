@@ -4,6 +4,8 @@ use std::sync::{Mutex, PoisonError};
 
 use application::telemetry::{Counter, Gauge, Histogram, Label, MetricKind, Metrics};
 
+use domain::certificate::CertificateFacts;
+
 use crate::conformance::metrics::Observed;
 
 /// One value passed to a `Metrics` port.
@@ -17,6 +19,8 @@ pub struct Recorded {
     pub value: f64,
     /// The labels, in the order given.
     pub labels: Vec<(&'static str, &'static str)>,
+    /// The certificate it is for, for a value of `set_certificate`.
+    pub certificate: Option<CertificateFacts>,
 }
 
 /// Keeps every valid value passed to it, in order. Values the port contract says to drop are
@@ -47,15 +51,20 @@ impl FakeMetrics {
     }
 
     fn keep(&self, name: &'static str, kind: MetricKind, value: f64, labels: &[Label]) {
+        self.push(Recorded {
+            name,
+            kind,
+            value,
+            labels: labels.iter().map(|l| (l.key(), l.value())).collect(),
+            certificate: None,
+        });
+    }
+
+    fn push(&self, recorded: Recorded) {
         self.recorded
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(Recorded {
-                name,
-                kind,
-                value,
-                labels: labels.iter().map(|l| (l.key(), l.value())).collect(),
-            });
+            .push(recorded);
     }
 }
 
@@ -78,6 +87,18 @@ impl Metrics for FakeMetrics {
     fn set(&self, gauge: &Gauge, value: f64, labels: &[Label]) {
         if value.is_finite() {
             self.keep(gauge.name(), MetricKind::Gauge, value, labels);
+        }
+    }
+
+    fn set_certificate(&self, gauge: &Gauge, value: f64, certificate: &CertificateFacts) {
+        if value.is_finite() {
+            self.push(Recorded {
+                name: gauge.name(),
+                kind: MetricKind::Gauge,
+                value,
+                labels: Vec::new(),
+                certificate: Some(certificate.clone()),
+            });
         }
     }
 }

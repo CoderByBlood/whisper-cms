@@ -5,8 +5,23 @@ title WhisperCMS - Server Content Delivery Flow (arc42 6.3)
 |Ingress Controller|
 start
 :Receive the HTTP request;
-if (Passes safety rules?\n(rate limits, methods, CORS, headers)) then (no)
-  :Reject the request;
+if (May this visitor ask again now?) then (no)
+  :Refuse, and say how long to wait;
+  stop
+else (yes)
+endif
+if (Valid host, headers, and sizes?) then (no)
+  :Refuse the request;
+  stop
+else (yes)
+endif
+if (Another website's advance question?\n(CORS)) then (yes)
+  :Say what that website may read;
+  stop
+else (no)
+endif
+if (GET or HEAD?) then (no)
+  :Refuse, and say what is offered;
   stop
 else (yes)
   :Forward to the web server;

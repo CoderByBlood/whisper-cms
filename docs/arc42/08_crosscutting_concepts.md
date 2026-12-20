@@ -30,8 +30,15 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Model output is untrusted data.
 
 - **Ingress Safety:**
-  - The ingress controller validates every external request (method, headers, CORS, rate limits).
-  - Rejects unsafe input before it reaches web server routes.
+  - The ingress controller validates every external request (rate limits, host, headers, sizes, CORS, method), with the limits and the CORS rules of the site configuration (AD-068).
+  - Rejects unsafe input before it reaches web server routes: the routes take only a type that the ingress controller alone can make.
+  - A visitor's address is kept in memory only, as long as their allowance is not full or a connection is open, and is never logged, measured, or shown (AD-069).
+
+- **Encryption:**
+  - Nothing that visitors exchange with the server leaves the machine in plain text. The settings name one of four ways, and the type that the server is built from has no fifth (AD-070).
+  - TLS 1.3 and 1.2, only with forward secrecy and authenticated encryption; no setting weakens them (AD-071).
+  - Every answer of a site with an `https://` address tells browsers to use nothing else for a year.
+  - Keys of automatic certificates are only in the encrypted secrets store; keys in files must be closed to others, or the server does not start. No key, proof, or account is in an output, log, metric, or error.
 
 - **Policy Enforcement:**
   - The policy engine, an outbound adapter, evaluates authorization policies declaratively before any privileged action.
@@ -65,7 +72,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Local Reasoning:** Functions and abstractions are small, explicit, and testable in isolation.
 - **Benchmark Verification:** Benchmarks of the hot paths (building the index, resolving addresses, rendering, answering, and policy decisions) run for every pull request, which fails when one takes over 5 % more instructions than at the commit the change started from, unless the change explains it (AD-063).
 - **Reuse of Rendered Content:** A server renders an item once for as long as the result is the same, and keeps at most 32 MiB of results, dropping what was not used for longest (AD-066). The index may take 8 MiB of memory.
-- **Limits for Each Visitor:** A request's head may take 16 KiB and 15 seconds, an unread answer 30 seconds, and all visitors together 1,000 connections and 64 answers at the same moment; more wait (AD-065, TD-35).
+- **Limits for Each Visitor:** A request's head may take 16 KiB and 15 seconds, and an unread answer 30 seconds. One visitor may send 600 requests at once and 1,200 a minute, unless the site says otherwise, and have 100 connections, 16 answers in preparation, and 200 begun and not wholly sent (AD-069, TD-36). Over HTTP/2, a connection that cancels, sends without a purpose, or leaves answers unread beyond fixed bounds is closed (AD-071). All visitors together have 1,000 connections and 64 answers in preparation at the same moment; more wait (AD-065).
 - **Policy Evaluation:** Policy is compiled once when it is loaded, and the policies that could apply are prepared per role set and per action, so a decision evaluates only those. A decision takes a few microseconds; its time is held to SC-003 of feature 05 by a timing test, and its cost to that of earlier commits by the benchmarks.
 
 ## 8.4 Configuration and Environment
