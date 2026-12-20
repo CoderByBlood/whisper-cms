@@ -393,7 +393,7 @@ It is sent with the site's answers whenever the base address is `https://`, also
 | Memory of an idle server with 1,000 posts | 34 MB | 35 MB, and 37 MB with HTTPS (SC-004, SC-011) |
 | Three renewals with certificates for 30 s, and 10 visitors who each open a new connection for every request | | 61 s, 903,826 requests, none failed (SC-010) |
 
-The attacks of SC-013, each by four attackers who come back as soon as they are cut off, beside 50 others with HTTP/2:
+The attacks of SC-013, each by four attackers who come back as soon as they are cut off, beside 50 others with HTTP/2. (Since feature 20 the test has one attacker for every four processors, at least one and at most four: on CI's four processors, four attackers took from the server and the others what real ones bring themselves.)
 
 | Attack | 95 % of the others' answers | Memory added |
 |--------|-----|-----|

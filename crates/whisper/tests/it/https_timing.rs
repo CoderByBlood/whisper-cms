@@ -260,11 +260,14 @@ fn carry_out(site: &Encrypted, attack: &Attack, stopping: &AtomicBool) -> u32 {
     connections
 }
 
+/// How many attack at once. SC-013 asks for one. They run on the processors of the server and of the
+/// others, unlike real ones, so there are more of them only where there are processors for them.
+fn attackers() -> usize {
+    thread::available_parallelism().map_or(1, |processors| (processors.get() / 4).clamp(1, 4))
+}
+
 #[test]
 fn no_attack_slows_the_others_or_takes_much_memory() {
-    const ATTACKERS: usize = 4;
-    // A busy machine can slow the visitors as well; an attack that does slows them each time.
-    const ATTEMPTS: usize = 3;
     let _measuring = MEASURING.lock();
     let site = Encrypted::new("", 10_000, 10);
     // What fifty visitors take by themselves.
@@ -273,18 +276,13 @@ fn no_attack_slows_the_others_or_takes_much_memory() {
         let before = site.memory();
         let stopping = AtomicBool::new(false);
         let (slow, memory, connections) = thread::scope(|scope| {
-            let attackers: Vec<_> = (0..ATTACKERS)
+            let attackers: Vec<_> = (0..attackers())
                 .map(|_| scope.spawn(|| carry_out(&site, &attack, &stopping)))
                 .collect();
             let stop = Stop(&stopping);
             thread::sleep(Duration::from_secs(1));
             // Others each time, as each has an allowance.
-            let slow = (0..ATTEMPTS)
-                .map(|attempt| {
-                    let first = (round * ATTEMPTS + attempt + 1) * 50;
-                    fifty_visitors(|visitor| site.http2(first + visitor))
-                })
-                .find(|slow| *slow < Duration::from_millis(50) * SLACK);
+            let slow = fifty_visitors(|visitor| site.http2((round + 1) * 50 + visitor));
             let memory = site.memory();
             drop(stop);
             let connections = attackers
@@ -297,7 +295,11 @@ fn no_attack_slows_the_others_or_takes_much_memory() {
             "{}: {slow:?}; from {before} KB to {memory} KB; {connections} connections",
             attack.name
         );
-        assert!(slow.is_some(), "{}", attack.name);
+        assert!(
+            slow < Duration::from_millis(50) * SLACK,
+            "{}: {slow:?}",
+            attack.name
+        );
         assert!(
             memory < before + MORE,
             "{}: {before} KB, {memory} KB",
