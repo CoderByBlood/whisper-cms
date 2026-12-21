@@ -19,6 +19,7 @@ mod packages;
 mod packages_conformance;
 mod policy_conformance;
 mod random_requests;
+mod random_requests_timing;
 mod rendered_conformance;
 mod repository_conformance;
 mod repository_line;

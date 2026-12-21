@@ -21,23 +21,8 @@ fn received(seed: u64) -> (String, Vec<String>, Vec<String>) {
 }
 
 #[test]
-fn of_a_million_random_requests_none_passes_a_cookie_a_credential_or_an_address() {
-    let mut forbidden = std::collections::BTreeSet::new();
-    for seed in 0..1_000_000 {
-        let (data, secrets, names) = received(seed);
-        for secret in &secrets {
-            assert!(!data.contains(secret.as_str()), "{seed}: {data}");
-        }
-        for name in names {
-            assert!(!data.contains(&format!("\"{name}\"")), "{seed}: {data}");
-            forbidden.insert(name);
-        }
-    }
-    // Every forbidden header was tried, and so were unknown ones.
-    for name in FORBIDDEN_HEADERS {
-        assert!(forbidden.contains(name), "{name}");
-    }
-    assert!(forbidden.len() > FORBIDDEN_HEADERS.len());
+fn of_ten_thousand_random_requests_none_passes_a_cookie_a_credential_or_an_address() {
+    none_passes_a_cookie_a_credential_or_an_address(10_000);
 }
 
 #[test]
@@ -69,4 +54,24 @@ fn a_request_is_the_same_for_the_same_seed_and_holds_what_it_says() {
             .into_iter()
             .any(|event| event.data().contains("\"user-agent\":"))
     );
+}
+
+/// Of `requests` random requests, none passes a cookie, a credential, or an address.
+pub fn none_passes_a_cookie_a_credential_or_an_address(requests: u64) {
+    let mut forbidden = std::collections::BTreeSet::new();
+    for seed in 0..requests {
+        let (data, secrets, names) = received(seed);
+        for secret in &secrets {
+            assert!(!data.contains(secret.as_str()), "{seed}: {data}");
+        }
+        for name in names {
+            assert!(!data.contains(&format!("\"{name}\"")), "{seed}: {data}");
+            forbidden.insert(name);
+        }
+    }
+    // Every forbidden header was tried, and so were unknown ones.
+    for name in FORBIDDEN_HEADERS {
+        assert!(forbidden.contains(name), "{name}");
+    }
+    assert!(forbidden.len() > FORBIDDEN_HEADERS.len());
 }
