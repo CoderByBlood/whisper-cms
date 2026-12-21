@@ -33,7 +33,7 @@ fn site(rules: IngressRules, limits: Limits) -> Running {
     Running::by(
         rules,
         limits,
-        FakeAnswers::default().with("/", Answer::NoTheme),
+        FakeAnswers::default().with("/", Answer::NoTheme { item: None }),
     )
 }
 
@@ -217,7 +217,7 @@ fn one_visitor_cannot_have_every_answer_prepared_for_them() {
         ..limits()
     };
     let answers = FakeAnswers::default()
-        .with("/", Answer::NoTheme)
+        .with("/", Answer::NoTheme { item: None })
         .waiting("/slow", &gate);
     let site = Running::within(few, answers);
     let ask = |address| asking(&site, address, "/slow");
@@ -242,11 +242,9 @@ fn answers_wait_when_a_visitor_has_not_read_the_ones_before() {
         visitor_unfinished: 2,
         ..limits()
     };
-    let answers = FakeAnswers::default().with("/", Answer::NoTheme).with_file(
-        "/large",
-        &vec![7; 16 * 1024 * 1024],
-        MediaType::UNKNOWN,
-    );
+    let answers = FakeAnswers::default()
+        .with("/", Answer::NoTheme { item: None })
+        .with_file("/large", &vec![7; 16 * 1024 * 1024], MediaType::UNKNOWN);
     let site = Running::within(few, answers);
     let mut unread = [
         asking(&site, "192.0.2.1", "/large"),
@@ -274,7 +272,7 @@ fn a_visitor_who_leaves_while_waiting_gives_their_place_back() {
         ..limits()
     };
     let answers = FakeAnswers::default()
-        .with("/", Answer::NoTheme)
+        .with("/", Answer::NoTheme { item: None })
         .waiting("/slow", &gate);
     let site = Running::within(one, answers);
     let mut slow = asking(&site, "192.0.2.1", "/slow");

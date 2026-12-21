@@ -7,12 +7,12 @@ use domain::extension::{Ending, EntryPoint, InvocationLimits, Manifest, Quaranti
 use domain::policy::ExtensionId;
 
 use super::{
-    ExtensionState, ExtensionStates, Invocation, LineLevel, LoadedExtension, LogLine, Sandbox,
+    Call, ExtensionState, ExtensionStates, Invocation, LineLevel, LoadedExtension, LogLine, Sandbox,
 };
 use crate::configuration::walk::shown_up_to;
 use crate::telemetry::catalogue::{
     EXTENSION_DENIALS, EXTENSION_INVOCATION_DURATION, EXTENSION_INVOCATIONS, EXTENSION_LINES,
-    EXTENSION_QUARANTINES,
+    EXTENSION_OUT_OF_PHASE, EXTENSION_QUARANTINES,
 };
 use crate::telemetry::{Label, Metrics};
 
@@ -43,7 +43,7 @@ pub enum Invoked {
     },
 }
 
-/// Runs `entry` of `extension` once, unless it is in quarantine. `now` is the time since the server
+/// Runs `call` of `extension` once, unless it is in quarantine. `now` is the time since the server
 /// began.
 ///
 /// Runs in the span `whisper.extension.invoke`. Writes the extension's lines to the log with its
@@ -51,7 +51,7 @@ pub enum Invoked {
 pub fn invoke<S, T, M>(
     ports: &InvokePorts<'_, S, T, M>,
     extension: &LoadedExtension<S::Module>,
-    entry: EntryPoint,
+    call: &Call,
     now: Duration,
 ) -> Invoked
 where
@@ -60,6 +60,7 @@ where
     M: Metrics,
 {
     let id = extension.id();
+    let entry = call.entry;
     let span = tracing::info_span!(
         "whisper.extension.invoke",
         extension = %id,
@@ -83,7 +84,7 @@ where
         let started = Instant::now();
         let result = ports
             .sandbox
-            .run(&extension.module, entry, &extension.access);
+            .run(&extension.module, call, &extension.access);
         let time = started.elapsed();
         let end = now + time;
         span.record("outcome", result.ending.as_str());
@@ -140,6 +141,7 @@ pub(super) struct Told {
     lines: usize,
     say_left_out: bool,
     say_slow: bool,
+    say_out_of_phase: bool,
     time: Duration,
 }
 
@@ -161,10 +163,16 @@ impl Told {
         } else {
             (voice, false)
         };
+        let (voice, say_out_of_phase) = if result.out_of_phase.is_empty() {
+            (voice, false)
+        } else {
+            voice.out_of_phase(end)
+        };
         let told = Self {
             lines: allowance.lines,
             say_left_out: allowance.say_left_out,
             say_slow,
+            say_out_of_phase,
             time,
         };
         (ExtensionState { voice, ..state }, told)
@@ -193,6 +201,21 @@ impl Told {
                 "an extension was denied a capability that the policy does not grant it"
             );
         }
+        // A closure, so that the calls that are counted need not come with every kind of metrics.
+        result.out_of_phase.iter().for_each(|(call, times)| {
+            let call = call.as_str();
+            metrics.add(&EXTENSION_OUT_OF_PHASE, *times, &[Label::new("call", call)]);
+            if self.say_out_of_phase {
+                tracing::warn!(
+                    extension = %id,
+                    entry,
+                    call,
+                    times,
+                    "an extension made a call that its phase does not allow; for a minute this is \
+                     not said again"
+                );
+            }
+        });
         let lines = self.lines.saturating_sub(result.denied.len());
         result
             .lines

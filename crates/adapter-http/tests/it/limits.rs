@@ -15,7 +15,10 @@ use crate::support::{ANY, Running, limits};
 const SHORT: Duration = Duration::from_millis(300);
 
 fn site(limits: Limits) -> Running {
-    Running::within(limits, FakeAnswers::default().with("/", Answer::NoTheme))
+    Running::within(
+        limits,
+        FakeAnswers::default().with("/", Answer::NoTheme { item: None }),
+    )
 }
 
 #[test]
@@ -134,7 +137,7 @@ fn more_connections_than_allowed_wait_for_their_turn() {
             ..limits()
         },
         FakeAnswers::default()
-            .with("/", Answer::NoTheme)
+            .with("/", Answer::NoTheme { item: None })
             .waiting("/slow", &gate),
     );
     let mut waiting: Vec<_> = (0..2)

@@ -117,8 +117,8 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Sandbox** | Isolated execution context for untrusted plugin or theme code, provided by WebAssembly. |
 | **WebAssembly (WASM)** | A portable binary format executed in a sandbox with isolated memory and no ambient access to the host. WhisperCMS uses it to isolate all extension code. |
 | **WebAssembly Module** | The compiled unit containing an extension's executable logic. |
-| **Host Interface** | What the core offers to extension modules across the sandbox boundary: functions, each available only with the corresponding capability. It has a semantic version of its own, `0.2.0` today, and each manifest says which versions its extension works with. |
-| **Execution Budget** | Host-enforced limits on the memory and execution time of an extension invocation. |
+| **Host Interface** | What the core offers to extension modules across the sandbox boundary: functions, each available only with the corresponding capability. It has a semantic version of its own, `0.3.0` today, and each manifest says which versions its extension works with. |
+| **Execution Budget** | Host-enforced limits on the memory and execution time of an extension invocation. The handlers of a request share one budget of 40 million units and 50 ms (AD-081). |
 
 ## 12.4 Extensions and Event System
 
@@ -139,9 +139,13 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Package Signature** | The publisher's signature over an extension package's list of files, verified on install and on every load; an unsigned or mismatched package is not loaded. |
 | **Publisher** | Who makes and signs extensions. Their name begins the names of their extensions, `publisher/name`, and the policy of a site says which publishers it trusts, with their keys (AD-075). |
 | **Manifest** | A metadata file describing an extension's type, version, required host interface, capabilities, event subscriptions, page or endpoint routes, and agents. |
-| **Event Bus** | Core logic defining typed events and commands, phase rules, and dispatch order; the extension host executes the handlers it selects. |
+| **Event** | Something that happens in WhisperCMS and that plugins may handle: `request.received`, `content.resolved`, `response.answering`, `response.sent`, `system.started`, or `system.stopping`. Its data is canonical JSON (AD-082). |
+| **Event Bus** | `EventBus` in `application`: takes each request through its phases and dispatches each event to its handlers, in order and within a budget; the extension host runs them. |
 | **Event Type** | One of the standardized event categories: Request, Content, Response, or System. |
-| **Handler** | Extension code invoked by the host for an event (plugins) or a route (themes). |
+| **Subscription** | An event that an extension lists in `events` in its manifest. One to an event of requests is kept only with `observe-requests` (AD-083). |
+| **Handler** | Extension code invoked by the host for an event (plugins) or a route (themes). For an event it is the export `whispercms_event`. |
+| **Phase** | One of the steps of a request, each once and in this order: observe, propose, apply, finalize; and start and system outside requests. Each allows some host calls (AD-081). |
+| **Dispatch** | Running the handlers of one event, one after another in the order of the extensions' names, each within its share of the budget. |
 | **Response Proposal** | A suggestion a plugin makes for the response being served, such as a status, header, or transform. The theme accepts or discards it; it never persists. |
 | **Change Proposal** | A request to change content, configuration, or stored data, submitted to the core by extension code — a plugin, a theme handling visitor input, or an agent. The core validates and records it in the operational store, and the policy engine decides it. |
 | **Approval Policy** | A declarative rule, versioned in Git and created or changed only by humans, by which the policy engine decides change proposals: apply automatically, require human approval, or reject. A change proposal that no policy covers requires human approval. Every decision is recorded with the policy or person that made it. |

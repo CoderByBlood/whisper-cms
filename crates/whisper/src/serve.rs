@@ -13,7 +13,7 @@ use adapter_http::{IngressRules, Limits, Listening, Server, ServingCertificates,
 use adapter_index::RedbIndex;
 use adapter_markup::Markdown;
 use adapter_policy::CedarEngine;
-use adapter_sandbox::{PreparedModule, WasmSandbox};
+use adapter_sandbox::{MemoryStates, PreparedModule, WasmSandbox};
 use adapter_secrets::{AnyKeySource, FileSecretsStore};
 use adapter_signing::SshSignatures;
 use adapter_telemetry::OtelMetrics;
@@ -22,7 +22,7 @@ use application::certificates::Step;
 use application::configuration::ProblemCode;
 use application::configuration::{Overrides, load_settings};
 use application::content::Formats;
-use application::extensions::LoadedExtensions;
+use application::extensions::{EventBus, LoadedExtensions, subscriptions};
 use application::index::{IndexStore, RebuildError};
 use application::repository::SecretCredentials;
 use application::serving::{
@@ -31,8 +31,9 @@ use application::serving::{
 };
 use domain::certificate::CertificateFacts;
 use domain::configuration::{Environments, InstanceSettings};
-use domain::extension::{Capability, EXTENSIONS_DIRECTORY};
+use domain::extension::{Capability, EXTENSIONS_DIRECTORY, EventName};
 use domain::ingress::TrustedProxies;
+use domain::policy::ExtensionId;
 use domain::repository::{BranchUpdate, IntegrityReport};
 use domain::serving_way::{CertificateSource, ServingWay, WayProblem};
 use jiff::Timestamp;
@@ -55,6 +56,9 @@ type Index = <RedbIndex as IndexStore>::Index;
 
 /// The extensions of the site, ready to be invoked.
 type Extensions = LoadedExtensions<PreparedModule>;
+
+/// What runs the extensions' handlers of events.
+type Bus = EventBus<WasmSandbox, MemoryStates, OtelMetrics>;
 
 /// The site as this server answers from it.
 type Site = ServedSite<Index, CommitMedia, MemoryItems, Markdown, OtelMetrics>;
@@ -106,7 +110,7 @@ struct Ready {
     /// What keeps the certificate, and what its first step did.
     keeper: Option<(Keeper, Step)>,
     /// The loaded extensions, which stay loaded for as long as the server runs.
-    extensions: Extensions,
+    events: Bus,
 }
 
 /// What is told once the site is served.
@@ -240,8 +244,21 @@ fn prepare(
         markup: Markdown,
         metrics: metrics.clone(),
     };
-    let told = (state, used, extensions_json(&extensions));
-    open(format, settings, site, (told, extensions), (store, keys))
+    let told = extensions_json(&extensions);
+    let events = EventBus::new(
+        WasmSandbox::default(),
+        MemoryStates::default(),
+        metrics.clone(),
+        extensions,
+        state.commit.clone(),
+    );
+    open(
+        format,
+        settings,
+        site,
+        ((state, used, told), events),
+        (store, keys),
+    )
 }
 
 /// Finds the way to serve `site`, with its certificate if it needs one, and listens.
@@ -249,7 +266,7 @@ fn open(
     format: ReportFormat,
     settings: &InstanceSettings,
     site: Site,
-    ((state, index, told), extensions): ((ServedState, IndexUse, Value), Extensions),
+    ((state, index, told), events): ((ServedState, IndexUse, Value), Bus),
     (store, keys): (FileSecretsStore, AnyKeySource),
 ) -> Result<Ready, ExitStatus> {
     let base_address = site.site.base_address();
@@ -309,7 +326,7 @@ fn open(
             extensions: told,
         },
         keeper,
-        extensions,
+        events,
     })
 }
 
@@ -361,8 +378,10 @@ fn serve(format: ReportFormat, ready: Ready, metrics: &OtelMetrics) -> ExitStatu
         trusted_proxies,
         announcement,
         keeper,
-        extensions,
+        events,
     } = ready;
+    // Before the first request is answered (specs/022-event-bus-phases research R10).
+    events.started();
     match keeper {
         None => announcement.tell(None),
         Some((keeper, first)) => {
@@ -386,10 +405,10 @@ fn serve(format: ReportFormat, ready: Ready, metrics: &OtelMetrics) -> ExitStatu
         Limits::default(),
         rules,
         Arc::new(site),
+        Arc::new(events),
         Timestamp::now,
         metrics.clone(),
     );
-    drop(extensions);
     if format == ReportFormat::Human {
         print(&stopped_line(stopped));
     }
@@ -452,6 +471,22 @@ fn warning_text(warning: &StartWarning) -> String {
             update.branch,
             refusal_text(update)
         ),
+        StartWarning::EventsLeftOut(left) => {
+            let events: Vec<_> = left.events.iter().map(|event| event.as_str()).collect();
+            let needed: BTreeSet<_> = left
+                .events
+                .iter()
+                .filter_map(|event| event.needs())
+                .collect();
+            let needed: Vec<_> = needed.iter().map(|one| format!("`{one}`")).collect();
+            format!(
+                "warning: the extension {} does not get {}, as the policy does not grant it {}; \
+                 `whisper validate` tells how to grant it\n",
+                left.extension,
+                events.join(", "),
+                needed.join(", ")
+            )
+        }
         StartWarning::Extension(package) => {
             let what = if package.place == EXTENSIONS_DIRECTORY {
                 "something in the folder extensions".to_owned()
@@ -477,6 +512,16 @@ fn warning_text(warning: &StartWarning) -> String {
     }
 }
 
+/// The events that `extension` of `found` was registered for, in their order.
+fn registered(found: &Extensions, extension: &ExtensionId) -> Vec<&'static str> {
+    let subscriptions = subscriptions(found);
+    let events = EventName::ALL.iter().copied();
+    events
+        .filter(|event| subscriptions.handlers(*event).contains(extension))
+        .map(EventName::as_str)
+        .collect()
+}
+
 /// The loaded extensions of `found`, if the site has any at all.
 fn extensions_line(found: &Extensions) -> Option<String> {
     let loaded: Vec<String> = found
@@ -486,8 +531,14 @@ fn extensions_line(found: &Extensions) -> Option<String> {
             let manifest = extension.package.manifest();
             let granted = extension.access.granted().iter();
             let granted: Vec<_> = granted.map(|one| format!(" {one}")).collect();
+            let events = registered(found, extension.id());
+            let events = if events.is_empty() {
+                String::new()
+            } else {
+                format!("; events {}", events.join(" "))
+            };
             format!(
-                "{} {} ({}){}",
+                "{} {} ({}){}{events}",
                 manifest.id(),
                 manifest.version,
                 manifest.kind,
@@ -519,6 +570,7 @@ fn extensions_json(found: &Extensions) -> Value {
                 "package": extension.package.fingerprint().to_string(),
                 "capabilities": names(extension.access.granted()),
                 "denied": names(extension.access.denied()),
+                "events": registered(found, extension.id()),
             })
         })
         .collect();

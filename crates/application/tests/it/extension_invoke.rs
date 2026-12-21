@@ -6,9 +6,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use application::extensions::{
-    Invocation, InvokePorts, Invoked, LoadPorts, LoadedExtension, invoke, load_installed,
+    Call, Invocation, InvokePorts, Invoked, LoadPorts, LoadedExtension, invoke, load_installed,
 };
-use domain::extension::{Ending, EntryPoint, Health};
+use domain::extension::{Ending, Health, InvocationLimits};
 use testkit::fakes::{FakeExtensionStates, FakeMetrics, FakePackageFiles, FakeSandbox};
 use testkit::packages::Package;
 
@@ -54,7 +54,12 @@ impl Server {
         };
         let now = Duration::from_secs(seconds);
         let extension = self.extensions.get(index).unwrap();
-        invoke(&ports, extension, EntryPoint::Start, now)
+        invoke(
+            &ports,
+            extension,
+            &Call::start(&InvocationLimits::STANDARD),
+            now,
+        )
     }
 
     /// How often the sandbox ran anything.

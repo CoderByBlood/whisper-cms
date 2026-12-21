@@ -7,6 +7,7 @@ use domain::extension::{FileList, FileRole, PackagePath};
 
 use super::check::{Watch, describe, describe_problems, module_problems};
 use super::contents::{at, read_contents};
+use super::requests::Wanted;
 use super::{CheckError, CheckPorts, ModuleReader, Operation, PackageFiles, PackageSeal};
 use crate::configuration::{ConfigurationFiles, Invalid, WriteError};
 use crate::repository::{SignatureVerifier, SignedContent};
@@ -98,13 +99,16 @@ where
 {
     let (mut contents, mut problems) = read_contents(ports.files, folder)?;
     let described = describe(ports.documents, &contents, folder);
-    let requests = described.requests.clone();
+    let wanted = Wanted {
+        requests: described.requests.clone(),
+        events: described.events.clone(),
+    };
     problems.extend(describe_problems(described, &contents, folder));
     let path = at(folder, PackagePath::MODULE);
     let module = contents
         .take_module()
         .and_then(|module| ports.modules.check(&[&module]).pop())
-        .map(|module| module_problems(&path, module, requests.as_ref()));
+        .map(|module| module_problems(&path, module, &wanted));
     problems.extend(module.into_iter().flatten());
     let list = contents
         .list()

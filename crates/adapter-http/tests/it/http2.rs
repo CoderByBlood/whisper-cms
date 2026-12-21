@@ -18,7 +18,7 @@ fn answers() -> FakeAnswers {
         permanent: true,
     };
     FakeAnswers::default()
-        .with("/", Answer::NoTheme)
+        .with("/", Answer::NoTheme { item: None })
         .with("/old", redirect)
         .with_file("/file", b"0123456789", MediaType::UNKNOWN)
         .with_file("/empty", b"", MediaType::UNKNOWN)

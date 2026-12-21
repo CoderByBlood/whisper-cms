@@ -62,10 +62,24 @@ route handler through the extension host;
 response events go to plugins;
 
 |Event Bus|
-:Emit typed request events;
+partition "Phase observe" {
+  :Take the facts of the request, its content,
+  and its answer, if any handler subscribes;
+}
+partition "Phase propose" {
+  :Emit request.received, content.resolved,
+  and response.answering, in this order;
+}
 
 |Plugins (sandbox)|
-:Handle request events within the execution budget;
+:Handle each event one after another, in the order
+of the extensions' names, each within an equal share
+of 40 million units and 50 ms;
+note right
+  Only listed headers pass; never cookies,
+  credentials, the visitor's address, or the body.
+  Today handlers only observe.
+end note
 
 |Core Services|
 :Query the content index for content,
@@ -92,7 +106,9 @@ metadata, and taxonomies;
 :Propose header or body changes;
 
 |Theme (sandbox)|
-:Decide which changes to apply;
+partition "Phase apply" {
+  :Decide which changes to apply;
+}
 
 |Web Server|
 :Wait until every handler finishes or exhausts its budget;
@@ -101,6 +117,19 @@ note right
   terminated and its proposals are discarded.
 end note
 :Write headers and body to the response stream;
+
+|Event Bus|
+partition "Phase finalize" {
+  :When the body is dropped, written to its end
+  or cut short, emit response.sent
+  on a blocking thread;
+}
+
+|Plugins (sandbox)|
+:Handle response.sent within a budget of its own;
+note right
+  The visitor does not wait for these handlers.
+end note
 stop
 
 floating note left

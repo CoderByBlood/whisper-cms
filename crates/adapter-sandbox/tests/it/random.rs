@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use adapter_sandbox::WasmSandbox;
-use application::extensions::Sandbox;
-use domain::extension::{Ending, EntryPoint, InvocationLimits};
+use application::extensions::{Call, Sandbox};
+use domain::extension::{Ending, InvocationLimits};
 use testkit::conformance::sandbox::log_access;
 use testkit::random_modules;
 
@@ -23,8 +23,8 @@ fn random_modules_stay_within_their_limits() {
     for seed in 0..200 {
         let module = sandbox.prepare(&random_modules::module(seed)).unwrap();
         let access = log_access(seed % 2 == 0);
-        let first = sandbox.run(&module, EntryPoint::Start, &access);
-        let second = sandbox.run(&module, EntryPoint::Start, &access);
+        let first = sandbox.run(&module, &Call::start(&limits), &access);
+        let second = sandbox.run(&module, &Call::start(&limits), &access);
         assert_eq!(first, second, "{seed}");
         assert!(first.work <= limits.work, "{seed}");
         assert!(first.lines.len() <= limits.lines, "{seed}");

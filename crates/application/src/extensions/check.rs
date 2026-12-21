@@ -5,14 +5,14 @@ use std::time::Instant;
 
 use domain::extension::{
     Digest, ExtensionKind, FileList, FileRole, HostInterface, Incompatible, Manifest, ModuleShape,
-    PackageFingerprint, PackagePath, Requests,
+    PackageFingerprint, PackagePath,
 };
 use domain::policy::{ExtensionId, KeyFingerprint, PolicySet, SigningKey};
 use tracing::Span;
 
 use super::contents::{Contents, at, changed, limit, read_contents, read_list};
 use super::manifest::{ManifestRead, read_manifest};
-use super::requests::misuses;
+use super::requests::{Wanted, handler, misuses};
 use super::{ModuleError, ModuleReader, PackageFiles};
 use crate::configuration::load::read_problems;
 use crate::configuration::walk::shown_up_to;
@@ -346,7 +346,7 @@ pub(super) struct Prepared {
     /// The module, if it could be read.
     pub(super) module: Option<Vec<u8>>,
     module_path: std::path::PathBuf,
-    requests: Option<Requests>,
+    wanted: Wanted,
     problems: Vec<Problem>,
     manifest: Option<Manifest>,
     files: Option<FileList>,
@@ -372,9 +372,8 @@ impl Prepared {
     ) -> Result<CheckedPackage, CheckError> {
         let checked = module.is_some();
         if let Some(module) = module {
-            let requests = self.requests.as_ref();
             self.problems
-                .extend(module_problems(&self.module_path, module, requests));
+                .extend(module_problems(&self.module_path, module, &self.wanted));
         }
         let whole = self
             .manifest
@@ -398,16 +397,24 @@ impl Prepared {
 /// The most characters of what is wrong with a module that are shown.
 const MODULE_REASON: usize = 300;
 
-/// The problems of the module at `path`, if checking it gave `module`, and the manifest has
-/// `requests`.
+/// The problems of the module at `path`, if checking it gave `module`, and the manifest asks for
+/// what is `wanted`.
 pub(super) fn module_problems(
     path: &Path,
     module: Result<ModuleShape, ModuleError>,
-    requests: Option<&Requests>,
+    wanted: &Wanted,
 ) -> Vec<Problem> {
     module.map_or_else(
         |error| vec![refused_module(path, &error)],
-        |shape| misuses(path, &shape, requests),
+        |shape| {
+            let handler = wanted
+                .events
+                .as_ref()
+                .and_then(|events| handler(path, &shape, events));
+            let mut problems = misuses(path, &shape, wanted.requests.as_ref());
+            problems.extend(handler);
+            problems
+        },
     )
 }
 
@@ -481,13 +488,16 @@ where
         ))
     }));
     let manifest = described.manifest.clone();
-    let requests = described.requests.clone();
+    let wanted = Wanted {
+        requests: described.requests.clone(),
+        events: described.events.clone(),
+    };
     problems.extend(describe_problems(described, &contents, folder));
     let signature = contents.bytes(FileRole::Signature).map(Digest::of);
     Ok(Prepared {
         module: contents.take_module(),
         module_path: at(folder, PackagePath::MODULE),
-        requests,
+        wanted,
         problems,
         manifest,
         files,

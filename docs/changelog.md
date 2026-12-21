@@ -197,6 +197,16 @@
   of policy file `grants`. `whisper extension install` and `validate` show the lines to add, and `whisper validate`
   tells where requests and grants differ. Earlier builds refuse a policy with such a file.
 - Modules with vector instructions or a start section are refused.
+- Events: a plugin lists the events it handles in `events` in its manifest, and WhisperCMS calls it for each. Requests
+  have `request.received`, `content.resolved`, `response.answering`, and `response.sent`, which need the new capability
+  `observe-requests`; the server has `system.started` and `system.stopping`. Events are only observed: no handler
+  changes an answer yet. The host interface is 0.3.0, with `whispercms_event` and `whispercms:events` `read`.
+- An event passes only a few listed headers, never cookies, credentials, the visitor's address, or the body. The
+  handlers of a request share 40 million units of work and 50 milliseconds, so they delay an answer by at most that.
+- A call that a phase does not allow returns -1, is counted, and is told in the log at most once a minute.
+- `whisper serve` names the events of each extension, and warns of those left out for want of `observe-requests`.
+  `whisper extension validate` and `install` list the events of a package. `whisper validate` reports the new
+  problems `unknown-event`, `duplicate-event`, `events-without-handler`, `handler-without-events`, and `theme-events`.
 
 ## v0.0.1
 

@@ -11,7 +11,7 @@ use domain::configuration::BaseAddress;
 use domain::ingress::{CorsRules, RateLimit, TrustedProxies};
 use domain::media::MediaType;
 use jiff::Timestamp;
-use testkit::fakes::{FakeAnswers, FakeMetrics};
+use testkit::fakes::{FakeAnswers, FakeMetrics, FakeRequestPhases};
 use testkit::http::Connection;
 use testkit::telemetry::{Captured, capture_process};
 use tracing::Level;
@@ -77,7 +77,14 @@ fn a_file_cut_short_and_a_connection_that_cannot_be_accepted_are_reported() {
     let running = {
         let answers = Arc::clone(&answers);
         std::thread::spawn(move || {
-            server.run(Limits::default(), rules(), answers, Timestamp::now, metrics)
+            server.run(
+                Limits::default(),
+                rules(),
+                answers,
+                Arc::new(FakeRequestPhases::default()),
+                Timestamp::now,
+                metrics,
+            )
         })
     };
     let mut connection = Connection::open(address).unwrap();
@@ -96,7 +103,14 @@ fn a_file_cut_short_and_a_connection_that_cannot_be_accepted_are_reported() {
     let server = Server::on(pretending(socket)).unwrap();
     let stopper = server.stopper();
     let running = std::thread::spawn(move || {
-        server.run(Limits::default(), rules(), answers, Timestamp::now, metrics)
+        server.run(
+            Limits::default(),
+            rules(),
+            answers,
+            Arc::new(FakeRequestPhases::default()),
+            Timestamp::now,
+            metrics,
+        )
     });
     // Something to read wakes the server, which then cannot accept it.
     let sender = UdpSocket::bind("127.0.0.1:0").unwrap();

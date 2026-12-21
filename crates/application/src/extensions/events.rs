@@ -1,0 +1,455 @@
+//! Dispatching events to the extensions that subscribe to them, and the phases of a request
+//! (specs/022-event-bus-phases research R7 to R10).
+
+use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
+
+use domain::extension::{Event, EventName, InvocationLimits, RequestBudget, Subscriptions};
+use domain::policy::ExtensionId;
+use domain::repository::CommitId;
+
+use super::{
+    Call, ExtensionStates, InvokePorts, Invoked, LoadedExtension, LoadedExtensions, Sandbox, invoke,
+};
+use crate::serving::FoundItem;
+use crate::telemetry::catalogue::{EXTENSION_DISPATCH_DURATION, EXTENSION_HANDLED};
+use crate::telemetry::{Label, Metrics};
+
+/// The subscriptions of `extensions`: the events that each lists in its manifest, without those of
+/// requests when it is not granted what they need.
+#[must_use]
+pub fn subscriptions<L>(extensions: &LoadedExtensions<L>) -> Subscriptions {
+    let events: Vec<_> = extensions
+        .loaded
+        .iter()
+        .map(|one| (one.id(), received(one)))
+        .collect();
+    Subscriptions::new(events.iter().map(|(id, events)| (*id, events)))
+}
+
+/// The events that `extension` receives.
+fn received<L>(extension: &LoadedExtension<L>) -> BTreeSet<EventName> {
+    let (received, _) = sorted(extension);
+    received
+}
+
+/// The events that `extension` subscribes to: those it receives, and those it is not granted what
+/// they need for.
+fn sorted<L>(extension: &LoadedExtension<L>) -> (BTreeSet<EventName>, Vec<EventName>) {
+    let granted = extension.access.granted();
+    let manifest = extension.package.manifest();
+    let events = manifest.events.iter().copied();
+    let (received, left_out): (BTreeSet<_>, BTreeSet<_>) =
+        events.partition(|event| event.needs().is_none_or(|needed| granted.contains(&needed)));
+    (received, left_out.into_iter().collect())
+}
+
+/// The subscriptions of a loaded extension that it does not get, as the policy does not grant
+/// what they need: an optional `observe-requests` (specs/022-event-bus-phases US4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftOut {
+    /// The extension.
+    pub extension: ExtensionId,
+    /// The events it subscribes to and does not get, in their order.
+    pub events: Vec<EventName>,
+}
+
+/// The subscriptions of `extensions` that are left out, in the order of the extensions' names.
+#[must_use]
+pub fn subscriptions_left_out<L>(extensions: &LoadedExtensions<L>) -> Vec<LeftOut> {
+    let loaded = extensions.loaded.iter();
+    loaded
+        .filter_map(|one| {
+            let (_, events) = sorted(one);
+            (!events.is_empty()).then(|| LeftOut {
+                extension: one.id().clone(),
+                events,
+            })
+        })
+        .collect()
+}
+
+/// What a visitor asked for, as it arrived.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequestFacts {
+    /// Its method, such as `GET`.
+    pub method: String,
+    /// Its path, as it was sent.
+    pub path: String,
+    /// Its query, without the `?`.
+    pub query: Option<String>,
+    /// Its headers, in their order, with their names in lower case. Only some are passed on.
+    pub headers: Vec<(String, Vec<u8>)>,
+}
+
+/// What a visitor is answered, before it is sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnswerFacts {
+    /// Its status.
+    pub status: u16,
+    /// Its headers, in their order, with their names in lower case. Only some are passed on.
+    pub headers: Vec<(String, Vec<u8>)>,
+    /// The item that the request found, if any.
+    pub item: Option<FoundItem>,
+}
+
+/// What was sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SentFacts {
+    /// The status of the answer.
+    pub status: u16,
+    /// The bytes of the body that were written.
+    pub bytes: u64,
+    /// Whether the body was written to its end.
+    pub complete: bool,
+    /// The time from the request's admission to the end.
+    pub time: Duration,
+}
+
+/// A request that was observed.
+#[derive(Debug)]
+#[must_use]
+pub struct Observed<S>(S);
+
+/// A request whose handlers proposed what they would change.
+#[derive(Debug)]
+#[must_use]
+pub struct Proposed<S>(S);
+
+/// A request whose answer was applied.
+#[derive(Debug)]
+#[must_use]
+pub struct Applied<S>(S);
+
+/// The phases of every request that a server answers, in their order: `observe`, `propose`,
+/// `apply`, and after the answer was sent, `finalize`. Each phase can only be reached from the one
+/// before, once, as each gives what only the next one takes.
+///
+/// An implementation provides what happens in each phase; the phases themselves are given:
+///
+/// ```
+/// use application::extensions::{AnswerFacts, RequestFacts, RequestPhases, SentFacts};
+///
+/// struct Counted;
+///
+/// impl RequestPhases for Counted {
+///     type State = u8;
+///     fn observed(&self, _: impl FnOnce() -> (RequestFacts, AnswerFacts)) -> u8 {
+///         1
+///     }
+///     fn proposing(&self, state: &mut u8) {
+///         *state += 1;
+///     }
+///     fn applying(&self, state: &mut u8) {
+///         *state += 1;
+///     }
+///     fn finalizing(&self, state: u8, _: SentFacts) {
+///         assert_eq!(state, 3);
+///     }
+/// }
+///
+/// let phases = Counted;
+/// let sent = SentFacts { status: 200, bytes: 0, complete: true, time: Default::default() };
+/// let observed = phases.observe(|| unreachable!("not asked for"));
+/// phases.finalize(phases.apply(phases.propose(observed)), sent);
+/// ```
+///
+/// A phase cannot be skipped (specs/022-event-bus-phases FR-009):
+///
+/// ```compile_fail,E0308
+/// # use application::extensions::{AnswerFacts, RequestFacts, RequestPhases, SentFacts};
+/// # struct Counted;
+/// # impl RequestPhases for Counted {
+/// #     type State = u8;
+/// #     fn observed(&self, _: impl FnOnce() -> (RequestFacts, AnswerFacts)) -> u8 { 1 }
+/// #     fn proposing(&self, _: &mut u8) {}
+/// #     fn applying(&self, _: &mut u8) {}
+/// #     fn finalizing(&self, _: u8, _: SentFacts) {}
+/// # }
+/// let phases = Counted;
+/// let observed = phases.observe(|| unreachable!("not asked for"));
+/// let applied = phases.apply(observed);
+/// ```
+///
+/// nor made up:
+///
+/// ```compile_fail,E0423
+/// use application::extensions::Proposed;
+///
+/// let proposed = Proposed(1_u8);
+/// ```
+pub trait RequestPhases: Send + Sync + 'static {
+    /// What is kept of a request from one phase to the next.
+    type State: Send + 'static;
+
+    /// Whether the facts of requests are wanted at all. When they are not, a server need not
+    /// gather them.
+    fn observes(&self) -> bool {
+        true
+    }
+
+    /// Gathers the request and its answer, which `facts` gives if they are needed.
+    fn observed(&self, facts: impl FnOnce() -> (RequestFacts, AnswerFacts)) -> Self::State;
+
+    /// Runs the handlers that see the request before it is answered.
+    fn proposing(&self, state: &mut Self::State);
+
+    /// Applies what was proposed to the answer.
+    fn applying(&self, state: &mut Self::State);
+
+    /// Runs the handlers that see what was sent.
+    fn finalizing(&self, state: Self::State, sent: SentFacts);
+
+    /// The server takes no more requests and finishes those in progress. It is told once, on a
+    /// thread of its own that may block, and waits for this as for the requests.
+    fn closing(&self) {}
+
+    /// The phase `observe`.
+    fn observe(
+        &self,
+        facts: impl FnOnce() -> (RequestFacts, AnswerFacts),
+    ) -> Observed<Self::State> {
+        Observed(self.observed(facts))
+    }
+
+    /// The phase `propose`, after `observe`.
+    fn propose(&self, observed: Observed<Self::State>) -> Proposed<Self::State> {
+        let Observed(mut state) = observed;
+        self.proposing(&mut state);
+        Proposed(state)
+    }
+
+    /// The phase `apply`, after `propose`.
+    fn apply(&self, proposed: Proposed<Self::State>) -> Applied<Self::State> {
+        let Proposed(mut state) = proposed;
+        self.applying(&mut state);
+        Applied(state)
+    }
+
+    /// The phase `finalize`, after `apply`, when the answer was sent.
+    fn finalize(&self, applied: Applied<Self::State>, sent: SentFacts) {
+        let Applied(state) = applied;
+        self.finalizing(state, sent);
+    }
+}
+
+/// The events of one request that are to be dispatched before it is answered, in their order. Only
+/// the bus reads them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RequestEvents(Vec<Event>);
+
+/// `headers` as events take them.
+fn pairs(headers: &[(String, Vec<u8>)]) -> Vec<(&str, &[u8])> {
+    headers
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_slice()))
+        .collect()
+}
+
+/// Dispatches events to the extensions that subscribe to them: each handler in the order of the
+/// extensions' names, with its share of the budget.
+#[derive(Debug)]
+pub struct EventBus<S: Sandbox, T, M> {
+    sandbox: S,
+    states: T,
+    metrics: M,
+    extensions: LoadedExtensions<S::Module>,
+    subscriptions: Subscriptions,
+    /// The share of each handler of the events before an answer, and of `response.sent`.
+    shares: [(u64, Duration); 2],
+    began: Instant,
+    /// The served commit, which the system events carry.
+    commit: CommitId,
+}
+
+impl<S, T, M> EventBus<S, T, M>
+where
+    S: Sandbox,
+    T: ExtensionStates,
+    M: Metrics,
+{
+    /// A bus for `extensions` of the served `commit`, which runs them in `sandbox`, remembers how
+    /// they do in `states`, and counts in `metrics`.
+    pub fn new(
+        sandbox: S,
+        states: T,
+        metrics: M,
+        extensions: LoadedExtensions<S::Module>,
+        commit: CommitId,
+    ) -> Self {
+        let subscriptions = subscriptions(&extensions);
+        let (budget, limits) = (RequestBudget::STANDARD, InvocationLimits::STANDARD);
+        let sent = subscriptions.handlers(EventName::ResponseSent).len();
+        Self {
+            shares: [
+                budget.share(subscriptions.request_handlers(), &limits),
+                budget.share(sent, &limits),
+            ],
+            sandbox,
+            states,
+            metrics,
+            extensions,
+            subscriptions,
+            began: Instant::now(),
+            commit,
+        }
+    }
+
+    /// The sandbox that it runs extensions in.
+    pub const fn sandbox(&self) -> &S {
+        &self.sandbox
+    }
+
+    /// Where it counts.
+    pub const fn metrics(&self) -> &M {
+        &self.metrics
+    }
+
+    /// The extensions that it dispatches to.
+    pub const fn extensions(&self) -> &LoadedExtensions<S::Module> {
+        &self.extensions
+    }
+
+    /// Who subscribes to what.
+    pub const fn subscriptions(&self) -> &Subscriptions {
+        &self.subscriptions
+    }
+
+    /// Dispatches `system.started`.
+    pub fn started(&self) {
+        self.system(&Event::started(&self.commit));
+    }
+
+    /// Dispatches `system.stopping`.
+    pub fn stopping(&self) {
+        self.system(&Event::stopping(&self.commit));
+    }
+
+    /// Dispatches `event` of the system, each handler with the limits of an invocation.
+    fn system(&self, event: &Event) {
+        let limits = InvocationLimits::STANDARD;
+        self.dispatch(event, (limits.work, limits.time));
+    }
+
+    /// Runs the handlers of `event`, each with `share`.
+    fn dispatch(&self, event: &Event, (work, time): (u64, Duration)) {
+        let ports = InvokePorts {
+            sandbox: &self.sandbox,
+            states: &self.states,
+            metrics: &self.metrics,
+        };
+        let loaded = &self.extensions.loaded;
+        let name = event.name().as_str();
+        let handlers = self.subscriptions.handlers(event.name());
+        if handlers.is_empty() {
+            return;
+        }
+        let extensions = handlers.iter().filter_map(|id| {
+            let found = loaded.binary_search_by(|one| one.id().cmp(id));
+            found.ok().and_then(|at| loaded.get(at))
+        });
+        let span = tracing::info_span!(
+            "whisper.extension.dispatch",
+            event = name,
+            handlers = handlers.len()
+        );
+        let started = Instant::now();
+        span.in_scope(|| {
+            for extension in extensions {
+                let call = Call::event(event.clone(), work, time);
+                let outcome = match invoke(&ports, extension, &call, self.began.elapsed()) {
+                    Invoked::Completed => "completed",
+                    Invoked::Failed(_) => "failed",
+                    Invoked::Quarantined { .. } => "quarantined",
+                    Invoked::Busy => "busy",
+                };
+                if matches!(outcome, "quarantined" | "busy") {
+                    tracing::debug!(
+                        extension = %extension.id(),
+                        event = name,
+                        outcome,
+                        "a handler was skipped"
+                    );
+                }
+                let labels = [Label::new("event", name), Label::new("outcome", outcome)];
+                self.metrics.add(&EXTENSION_HANDLED, 1, &labels);
+            }
+        });
+        let took = started.elapsed().as_secs_f64();
+        let labels = [Label::new("event", name)];
+        self.metrics
+            .record(&EXTENSION_DISPATCH_DURATION, took, &labels);
+    }
+
+    /// Whether anyone subscribes to `event`.
+    fn heard(&self, event: EventName) -> bool {
+        !self.subscriptions.handlers(event).is_empty()
+    }
+}
+
+impl<S, T, M> RequestPhases for EventBus<S, T, M>
+where
+    S: Sandbox + 'static,
+    T: ExtensionStates + 'static,
+    M: Metrics + Send + Sync + 'static,
+{
+    type State = RequestEvents;
+
+    fn observes(&self) -> bool {
+        self.subscriptions.request_handlers() > 0
+    }
+
+    fn observed(&self, facts: impl FnOnce() -> (RequestFacts, AnswerFacts)) -> Self::State {
+        if !self.observes() {
+            return RequestEvents::default();
+        }
+        let (request, answer) = facts();
+        let received = self.heard(EventName::RequestReceived).then(|| {
+            Event::request(
+                &request.method,
+                &request.path,
+                request.query.as_deref(),
+                &pairs(&request.headers),
+            )
+        });
+        let resolved = answer
+            .item
+            .as_ref()
+            .filter(|_| self.heard(EventName::ContentResolved))
+            .map(|item| Event::content(&item.kind, &item.address));
+        let answering = self
+            .heard(EventName::ResponseAnswering)
+            .then(|| Event::answering(answer.status, &pairs(&answer.headers)));
+        RequestEvents(
+            [received, resolved, answering]
+                .into_iter()
+                .flatten()
+                .collect(),
+        )
+    }
+
+    fn proposing(&self, state: &mut Self::State) {
+        let [share, _] = self.shares;
+        for event in &state.0 {
+            self.dispatch(event, share);
+        }
+    }
+
+    fn applying(&self, _: &mut Self::State) {
+        // Nothing is applied in this version: handlers only observe (research R6).
+    }
+
+    fn closing(&self) {
+        self.stopping();
+    }
+
+    fn finalizing(&self, _: Self::State, sent: SentFacts) {
+        if !self.heard(EventName::ResponseSent) {
+            return;
+        }
+        let milliseconds = u64::try_from(sent.time.as_millis()).unwrap_or(u64::MAX);
+        let event = Event::sent(sent.status, sent.bytes, sent.complete, milliseconds);
+        let [_, share] = self.shares;
+        self.dispatch(&event, share);
+    }
+}

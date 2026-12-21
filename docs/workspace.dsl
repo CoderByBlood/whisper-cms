@@ -57,7 +57,7 @@ workspace {
                 # Core (kernel), trusted
                 group "Core: domain + application" {
                     CoreServices = component CoreServices "Domain and Application Services (domain + application crates: content, revisioning, change-proposal validation and policy decisions)" "Rust" "Component,Application"
-                    EventBus = component EventBus "Event Bus (typed request/content/response/system events, phase rules, and dispatch order; pure logic behind ports)" "Rust" "Component,Application"
+                    EventBus = component EventBus "Event Bus (application: implements RequestPhases; takes each request through observe, propose, apply, and finalize, and dispatches events to subscribed handlers in a fixed order within a shared budget)" "Rust" "Component,Application"
                 }
 
                 # Stateful runtime services: adapters behind application ports
@@ -92,8 +92,8 @@ workspace {
 
                 # Request path (no model interaction)
                 IngressController -> WebServer "Forwards validated HTTP traffic" "HTTP"
-                WebServer -> EventBus "Matches the theme route and emits request events"
-                EventBus -> ExtensionHost "Dispatches events to subscribed handlers"
+                WebServer -> EventBus "Takes each admitted request through its phases (RequestPhases, static dispatch); tells it of the stop"
+                EventBus -> ExtensionHost "Runs each subscribed handler with its event and its share of the budget (Sandbox port)"
                 ExtensionHost -> ThemeHandlers "Invokes route handlers (bounded); applies response proposals and takes render and write commands"
                 ExtensionHost -> PluginHandlers "Invokes event handlers (bounded); collects response proposals"
                 ExtensionHost -> TemplateEngine "Renders templates with the theme's context"
@@ -102,7 +102,7 @@ workspace {
                 CoreServices -> SignatureVerifier "Verifies the signatures of commits and extension packages"
                 CoreServices -> ModuleChecker "Checks the modules of extension packages"
                 CoreServices -> ExtensionHost "Hands over the modules of checked extension packages at startup, and tries each once"
-                CoreServices -> EventBus "Emits content and system events"
+                CoreServices -> EventBus "Hands over the loaded extensions and their subscriptions; emits system events"
                 CoreServices -> IndexAdapter "Updates and queries the content index"
                 CoreServices -> RenderedCache "Keeps and reuses rendered content"
                 CoreServices -> MarkupAdapter "Checks bodies and renders them as safe HTML"

@@ -7,7 +7,8 @@ use std::path::Path;
 
 use domain::configuration::InvalidValue;
 use domain::extension::{
-    Capability, EntryPoint, HostInterface, Misuse, ModuleShape, Need, Requests,
+    Capability, EntryPoint, EventName, ExtensionKind, HostInterface, Misuse, ModuleShape, Need,
+    Requests,
 };
 
 use crate::configuration::validate::{nested, not_a_table};
@@ -111,6 +112,146 @@ pub(crate) fn unknown_capability(
     .help(Some(help))
 }
 
+/// The events that the list `leaf` subscribes to, in a manifest of an extension of `kind` that
+/// requests `requests`, if these could be read (specs/022-event-bus-phases research R2).
+pub(super) fn events(
+    leaf: &Leaf<'_>,
+    kind: Option<ExtensionKind>,
+    requests: Option<&Requests>,
+) -> Result<BTreeSet<EventName>, Vec<Problem>> {
+    let Value::Array(elements) = &leaf.node.value else {
+        return Err(vec![leaf.wrong_type(&leaf.node.value)]);
+    };
+    let mut problems = Vec::new();
+    let mut events = BTreeSet::new();
+    for element in elements {
+        let Value::String(name) = &element.value else {
+            problems.push(leaf.wrong_type(&element.value).at(element.position));
+            continue;
+        };
+        match EventName::named(name) {
+            None => problems.push(unknown_event(leaf.file, element.position, name)),
+            Some(event) if !events.insert(event) => problems.push(
+                Problem::new(
+                    ProblemCode::DuplicateEvent,
+                    leaf.file,
+                    format!("the manifest subscribes to `{event}` twice"),
+                )
+                .at(element.position)
+                .setting("events")
+                .help(Some("delete one of them".to_owned())),
+            ),
+            Some(_) => {}
+        }
+    }
+    if kind == Some(ExtensionKind::Theme) && !elements.is_empty() {
+        problems.push(
+            Problem::new(
+                ProblemCode::ThemeEvents,
+                leaf.file,
+                "a theme subscribes to events, which only plugins do",
+            )
+            .at(leaf.node.position)
+            .setting("events")
+            .help(Some(
+                "delete `events`; a theme handles its routes instead, or make it a plugin"
+                    .to_owned(),
+            )),
+        );
+    }
+    let needed: BTreeSet<Capability> = events.iter().filter_map(|event| event.needs()).collect();
+    let unrequested = needed
+        .into_iter()
+        .filter(|capability| requests.is_some_and(|requests| !requests.contains_key(capability)));
+    for capability in unrequested {
+        let problem = Problem::new(
+            ProblemCode::CapabilityNotRequested,
+            leaf.file,
+            format!(
+                "the manifest subscribes to events of visitors' requests, which need the \
+                 capability `{capability}`, and does not request it"
+            ),
+        );
+        problems.push(
+            problem
+                .at(leaf.node.position)
+                .setting("events")
+                .help(Some(format!(
+                    "add this to extension.toml:\n\n[capabilities.{capability}]\nneed = \"required\""
+                ))),
+        );
+    }
+    if problems.is_empty() {
+        Ok(events)
+    } else {
+        Err(problems)
+    }
+}
+
+/// The problem that there is no event `name`, which `file` names at `position`.
+fn unknown_event(file: &Path, position: Position, name: &str) -> Problem {
+    let names = || EventName::ALL.iter().map(|one| one.as_str());
+    let all: Vec<String> = names().map(|name| format!("`{name}`")).collect();
+    let help = suggestion(name, names()).map_or_else(
+        || "update WhisperCMS if a later version has it, or delete it".to_owned(),
+        |name| format!("did you mean `{name}`?"),
+    );
+    Problem::new(
+        ProblemCode::UnknownEvent,
+        file,
+        format!("this version of WhisperCMS has no event `{}`", shown(name)),
+    )
+    .at(position)
+    .setting("events")
+    .expected(format!("one of {}", all.join(", ")))
+    .help(Some(help))
+}
+
+/// The problems of a module of `shape` whose manifest subscribes to `events`: a handler is exported
+/// when, and only when, it subscribes to any.
+pub(super) fn handler(
+    path: &Path,
+    shape: &ModuleShape,
+    events: &BTreeSet<EventName>,
+) -> Option<Problem> {
+    let export = EntryPoint::Event.export();
+    let exported = shape.exports.iter().any(|(name, _)| name == export);
+    match (events.is_empty(), exported) {
+        (false, false) => Some(
+            Problem::new(
+                ProblemCode::EventsWithoutHandler,
+                path,
+                format!("the manifest subscribes to events, and the module exports no `{export}`"),
+            )
+            .help(Some(format!(
+                "export the function `{export}` of type {}, or delete `events`",
+                EntryPoint::Event.signature()
+            ))),
+        ),
+        (true, true) => Some(
+            Problem::new(
+                ProblemCode::HandlerWithoutEvents,
+                path,
+                format!("the module exports `{export}`, and the manifest subscribes to no event"),
+            )
+            .help(Some(
+                "list the events it handles in `events` of extension.toml, or delete the export"
+                    .to_owned(),
+            )),
+        ),
+        _ => None,
+    }
+}
+
+/// What a manifest asks for, as far as it could be read: what a module is checked against.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Wanted {
+    /// The capabilities it requests.
+    pub(super) requests: Option<Requests>,
+    /// The events it subscribes to.
+    pub(super) events: Option<BTreeSet<EventName>>,
+}
+
 /// How the module at `path`, of `shape`, does not fit the host interface and the requests of its
 /// manifest, if these could be read.
 pub(super) fn misuses(
@@ -142,7 +283,7 @@ fn problem(path: &Path, misuse: &Misuse) -> Problem {
             let whole = format!("{module}.{name}");
             let known = HostInterface::FUNCTIONS
                 .iter()
-                .map(|one| format!("{}.{}", one.capability.import_module(), one.name));
+                .map(|one| format!("{}.{}", one.module, one.name));
             let help = like(&whole, "whispercms:", known.collect()).unwrap_or_else(|| {
                 "build the module without it, for example for the target \
                  `wasm32-unknown-unknown`; if a later host interface has it, update WhisperCMS"

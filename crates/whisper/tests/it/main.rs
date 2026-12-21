@@ -21,6 +21,8 @@ mod content_list;
 mod content_render;
 mod content_timing;
 mod diagnostics;
+mod events;
+mod events_timing;
 mod export;
 mod extension_damage;
 mod extension_install;

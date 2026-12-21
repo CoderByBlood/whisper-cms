@@ -109,7 +109,7 @@ impl FakeAnswers {
         self.script(path, Scripted::Panic)
     }
 
-    /// The same answers with [`Answer::NoTheme`] at `path`, once `gate` is open.
+    /// The same answers with [`Answer::NoTheme`] without an item at `path`, once `gate` is open.
     #[must_use]
     pub fn waiting(self, path: &str, gate: &Gate) -> Self {
         self.script(path, Scripted::Wait(gate.clone()))
@@ -148,7 +148,7 @@ impl Answers for FakeAnswers {
             }
             Some(Scripted::Wait(gate)) => {
                 gate.pass();
-                Ok(Answer::NoTheme)
+                Ok(Answer::NoTheme { item: None })
             }
         }
     }

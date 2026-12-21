@@ -13,9 +13,10 @@ use adapter_sandbox::{MemoryStates, WasmSandbox};
 use adapter_signing::SshSignatures;
 use adapter_wasm::WasmModules;
 use application::extensions::{
-    CheckPorts, InvokePorts, Invoked, LoadedExtension, Operation, Sandbox, check_package, invoke,
+    Call, CheckPorts, InvokePorts, Invoked, LoadedExtension, Operation, Sandbox, check_package,
+    invoke,
 };
-use domain::extension::{EntryPoint, InvocationLimits};
+use domain::extension::InvocationLimits;
 use testkit::attackers::attackers;
 use testkit::conformance::sandbox::log_access;
 use testkit::fakes::{FakeMetrics, FakePackageFiles};
@@ -66,7 +67,7 @@ fn a_million_random_modules_do_no_harm() {
                         let started = Instant::now();
                         let module = sandbox.prepare(&random_modules::module(seed)).unwrap();
                         let access = log_access(seed.is_multiple_of(2));
-                        let ended = sandbox.run(&module, EntryPoint::Start, &access);
+                        let ended = sandbox.run(&module, &Call::start(&limits), &access);
                         slowest = slowest.max(started.elapsed());
                         assert!(ended.work <= limits.work, "{seed}");
                         assert!(ended.lines.len() <= limits.lines, "{seed}");
@@ -104,7 +105,11 @@ fn no_attacker_runs_longer_than_it_may() {
         let module = sandbox.prepare(&attacker.module()).unwrap();
         let slowest = (0..20).map(|_| {
             let started = Instant::now();
-            sandbox.run(&module, EntryPoint::Start, &log_access(false));
+            sandbox.run(
+                &module,
+                &Call::start(&InvocationLimits::STANDARD),
+                &log_access(false),
+            );
             started.elapsed()
         });
         let slowest = slowest.max().unwrap();
@@ -134,7 +139,11 @@ fn visitors_are_answered_while_extensions_attack() {
                     if stopping.load(Ordering::SeqCst) {
                         return;
                     }
-                    sandbox.run(module, EntryPoint::Start, &log_access(true));
+                    sandbox.run(
+                        module,
+                        &Call::start(&InvocationLimits::STANDARD),
+                        &log_access(true),
+                    );
                     attacks.fetch_add(1, Ordering::SeqCst);
                 }
             });
@@ -209,7 +218,12 @@ fn an_invocation_that_does_nothing_takes_a_tenth_of_a_millisecond() {
     let mut times: Vec<_> = (0..1_000)
         .map(|_| {
             let started = Instant::now();
-            let result = invoke(&ports, &extension, EntryPoint::Start, Duration::ZERO);
+            let result = invoke(
+                &ports,
+                &extension,
+                &Call::start(&InvocationLimits::STANDARD),
+                Duration::ZERO,
+            );
             let elapsed = started.elapsed();
             assert_eq!(result, Invoked::Completed);
             elapsed

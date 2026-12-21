@@ -5,7 +5,7 @@ use std::io::{Read, Seek};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use domain::content::{ContentId, VisibleFrom};
+use domain::content::{ContentId, ContentKind, VisibleFrom};
 use domain::html::RenderedContent;
 use domain::media::{MediaPath, MediaType};
 use domain::repository::BlobId;
@@ -156,11 +156,23 @@ pub trait RenderedItems: Send + Sync {
     ) -> Result<(Arc<RenderedContent>, bool), E>;
 }
 
+/// An item that a request names (specs/022-event-bus-phases research R9).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoundItem {
+    /// Its kind.
+    pub kind: ContentKind,
+    /// Its canonical address below the base address, such as `/2026/hello/`.
+    pub address: String,
+}
+
 /// What a visitor gets at an address.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
     /// Something visitors see, which no theme can show yet.
-    NoTheme,
+    NoTheme {
+        /// The item, when it is one and not a listing or an archive.
+        item: Option<FoundItem>,
+    },
     /// Another address to ask at.
     Redirect {
         /// A path on this site, or the whole address of another, with the request's query when the

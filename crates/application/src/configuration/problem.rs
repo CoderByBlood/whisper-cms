@@ -184,6 +184,16 @@ pub enum ProblemCode {
     CapabilityNotGranted,
     /// An extension that failed when it was tried at the start.
     FailedStart,
+    /// An event that this version of WhisperCMS does not have (specs/022-event-bus-phases).
+    UnknownEvent,
+    /// An event that a manifest names twice.
+    DuplicateEvent,
+    /// A theme that subscribes to events, which only plugins do.
+    ThemeEvents,
+    /// A manifest that subscribes to events, and a module that exports no handler for them.
+    EventsWithoutHandler,
+    /// A module that exports a handler of events, and a manifest that subscribes to none.
+    HandlerWithoutEvents,
 }
 
 impl ProblemCode {
@@ -275,6 +285,11 @@ impl ProblemCode {
             Self::NoMemory => "no-memory",
             Self::CapabilityNotGranted => "capability-not-granted",
             Self::FailedStart => "failed-start",
+            Self::UnknownEvent => "unknown-event",
+            Self::DuplicateEvent => "duplicate-event",
+            Self::ThemeEvents => "theme-events",
+            Self::EventsWithoutHandler => "events-without-handler",
+            Self::HandlerWithoutEvents => "handler-without-events",
         }
     }
 }

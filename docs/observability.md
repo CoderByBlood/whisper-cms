@@ -118,13 +118,18 @@ install a subscriber, built by `adapter-telemetry`; libraries never set up outpu
   with a `whisper.server.start.step` (field `step`: `repository`, `integrity`, `configuration`, `extensions`, or `content`) for
   each step, and `whisper.http.request` (fields `method` and `outcome`, as the metric `whisper.http.requests`)
   around each request. `whisper.extension.invoke` (fields `extension`, its name, `entry`, `outcome`, as the metric
-  `whisper.extension.invocations`, and `work`, the units it did) around each invocation of an extension. None records an address, where a redirect leads, path, title, name, slug, field value, or
-  body.
+  `whisper.extension.invocations`, and `work`, the units it did) around each invocation of an extension.
+  `whisper.extension.dispatch` (fields `event`, its name, and `handlers`, how many subscribe to it) around the handlers of
+  each event, with their invocations in it. None records an address, where a redirect leads, path, title, name, slug,
+  field value, body, or anything of an event's data.
 - **Events** say what happened in a short lowercase sentence without a trailing full stop, with the
   details as fields: `tracing::warn!(attempt, "retrying the push")`.
 - **What an extension writes** is the field `text` of an event `an extension says`, with the extension's name in `extension`,
   and never the message of an event. Control characters in it are shown, not written, and only so many lines are
-  (docs/extensions.md).
+  (docs/extensions.md). A handler that is skipped, as its extension is in quarantine or there was no free place, is the
+  `debug` event `a handler was skipped` with `extension`, `event`, and `outcome`. A call that its phase does not allow is
+  the `warn` event `an extension made a call that its phase does not allow` with `extension`, `entry`, `call`, and
+  `times`, at most once a minute for each extension; it is counted every time.
 - **Levels:**
 
   | Level | Use it for |
@@ -168,11 +173,14 @@ for durations and sizes), or a `Gauge` (a current value).
 | `whisper.git.commits` | counter | `1` | `outcome`, `reason` | Commits whose signer was verified; `outcome` is `accepted` or `refused`, and `reason` is `none` or why it was refused, as `whisper pull --format json` names it (docs/usage.md). Each refusal also emits a `warn` event, `commit refused`, with the commit, identity, key fingerprint, reason, and path; never a signature, a key's comment, or a display name. |
 | `whisper.extension.checks` | counter | `1` | `operation`, `outcome`, `reason` | Extension packages checked; `operation` is `validate`, `seal`, `install`, or `load`, `outcome` is `accepted` or `refused`, and `reason` is `none` or the code of the first problem (docs/extensions.md). Each check runs in span `whisper.extension.check` with its `operation`, `folder`, `outcome`, and `reason`; never with what is in a file. |
 | `whisper.extension.check.duration` | histogram | `s` | `operation` | Time to check an extension package. Packages that are loaded share the check of their modules, so each time includes the wait for the others. |
-| `whisper.extension.invocations` | counter | `1` | `entry`, `outcome` | Invocations of extensions, the trial at the start among them; `entry` is `start`, and `outcome` is `completed`, `fault`, `out-of-work`, `out-of-time`, `busy` when there was no free place, or `quarantined` when the extension was not asked. Which extension it was is in the logs and in the span `whisper.extension.invoke`. |
+| `whisper.extension.invocations` | counter | `1` | `entry`, `outcome` | Invocations of extensions, the trial at the start among them; `entry` is `start` or `event`, and `outcome` is `completed`, `fault`, `out-of-work`, `out-of-time`, `busy` when there was no free place, or `quarantined` when the extension was not asked. Which extension it was is in the logs and in the span `whisper.extension.invoke`. |
 | `whisper.extension.invocation.duration` | histogram | `s` | `entry` | Time that an invocation of an extension took, with the wait for a free place. |
 | `whisper.extension.denials` | counter | `1` | `capability` | Calls of extensions that were denied, as the policy does not grant the capability. |
 | `whisper.extension.quarantines` | counter | `1` | `change` | Changes of quarantine; `change` is `began`, `extended`, or `ended`. |
 | `whisper.extension.lines` | counter | `1` | `outcome` | Lines of extensions for the log; `outcome` is `written` or `left-out`. |
+| `whisper.extension.out_of_phase` | counter | `1` | `call` | Calls of extensions that their phase does not allow, such as `events.read` in `whispercms_start`; the call gave `-1`. |
+| `whisper.extension.handled` | counter | `1` | `event`, `outcome` | Handlers that a dispatch of an event reached; `outcome` is `completed`, `failed`, `quarantined`, or `busy`. Their invocations are also counted in `whisper.extension.invocations` with `entry` `event`. |
+| `whisper.extension.dispatch.duration` | histogram | `s` | `event` | Time that the handlers of an event took together. |
 | `whisper.content.items` | counter | `1` | `kind`, `outcome` | Content items checked by `whisper validate`; `kind` is `post` or `page`, and `outcome` is `valid` or `invalid`. Recorded inside span `whisper.content.check`, whose `outcome` field is `valid` or `invalid`. Paths, titles, slugs, and authors are never labels. |
 | `whisper.index.items` | counter | `1` | `kind` | Items written to the content index by a rebuild; `kind` is `post` or `page`. Paths, titles, slugs, bodies, and commits are never labels or span fields. |
 | `whisper.index.rebuild.duration` | histogram | `s` | none | Time to rebuild the content index with `whisper rebuild-index`, recorded for each build. Recorded inside span `whisper.index.rebuild`, whose `outcome` field is `built`, `refused`, or `failed`. |

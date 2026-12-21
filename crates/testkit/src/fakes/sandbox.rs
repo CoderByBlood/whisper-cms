@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use application::extensions::{Invocation, Sandbox, SandboxError};
-use domain::extension::{Access, Capability, Ending, EntryPoint};
+use application::extensions::{Call, Invocation, Sandbox, SandboxError};
+use domain::extension::{Access, Capability, Ending};
 
 /// Runs nothing. It says of each module what it was told to, and records what it was asked. A
 /// module of which it was told nothing comes to its end at once.
@@ -21,6 +21,7 @@ struct State {
     results: BTreeMap<Vec<u8>, VecDeque<Invocation>>,
     prepared: Vec<Vec<u8>>,
     runs: Vec<(Vec<u8>, Access)>,
+    calls: Vec<Call>,
 }
 
 impl FakeSandbox {
@@ -52,6 +53,12 @@ impl FakeSandbox {
         self.lock().runs.clone()
     }
 
+    /// What was run of the modules, in order.
+    #[must_use]
+    pub fn calls(&self) -> Vec<Call> {
+        self.lock().calls.clone()
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -70,9 +77,10 @@ impl Sandbox for FakeSandbox {
         Ok(module.to_vec())
     }
 
-    fn run(&self, module: &Self::Module, _: EntryPoint, access: &Access) -> Invocation {
+    fn run(&self, module: &Self::Module, call: &Call, access: &Access) -> Invocation {
         let mut state = self.lock();
         state.runs.push((module.clone(), access.clone()));
+        state.calls.push(call.clone());
         let next = state.results.get_mut(module).and_then(|results| {
             let next = results.pop_front();
             if results.is_empty() {

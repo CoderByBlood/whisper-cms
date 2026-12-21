@@ -117,3 +117,30 @@ fn the_lines_grant_everything_and_say_what_can_be_left_out() {
          [grants.\"acme/a\"]\ncapabilities = [\"log\"]"
     );
 }
+
+/// specs/022-event-bus-phases US4: `observe-requests` is granted as `log` is, and an optional one
+/// says what the extension does without.
+#[test]
+fn observe_requests_is_reviewed_and_granted_as_any_capability() {
+    let observing = |id: &str, need| plugin(id).requesting(Capability::ObserveRequests, need);
+    let packages = [
+        observing("acme/a", Need::Required),
+        observing("acme/b", Need::Optional),
+    ];
+    let (problems, notices) = review(&packages, &granting(&[]));
+    assert_eq!(problems, [ProblemCode::CapabilityNotGranted]);
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].message.contains("method, path, query"));
+    let id = extension("acme/a");
+    let requests = BTreeMap::from([
+        (Capability::Log, Need::Required),
+        (Capability::ObserveRequests, Need::Optional),
+    ]);
+    let lines = grant_advice(&granting(&["acme/b"]), &id, &requests).unwrap();
+    assert_eq!(
+        lines.to_string(),
+        "add this to policy/grants.toml and commit it:\n\n\
+         # `observe-requests` is optional: the extension also runs without it.\n\
+         [grants.\"acme/a\"]\ncapabilities = [\"log\", \"observe-requests\"]"
+    );
+}

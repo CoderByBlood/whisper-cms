@@ -1,0 +1,490 @@
+//! The events that the host dispatches to extensions, and what each carries
+//! (specs/022-event-bus-phases research R1, R5).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::{self, Write as _};
+
+use super::{Capability, Phase};
+use crate::content::ContentKind;
+use crate::policy::ExtensionId;
+use crate::repository::CommitId;
+
+/// An event that extensions can subscribe to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum EventName {
+    /// A request passed ingress, and is not for the health address.
+    RequestReceived,
+    /// The request's address was resolved to an item that visitors see.
+    ContentResolved,
+    /// The response's status and headers are known, and nothing is written yet.
+    ResponseAnswering,
+    /// The response was written, or writing it ended.
+    ResponseSent,
+    /// The server is ready, and does not listen yet.
+    SystemStarted,
+    /// The server was asked to stop, and refuses new requests.
+    SystemStopping,
+}
+
+impl EventName {
+    /// Every event there is, in the order of their numbers.
+    pub const ALL: &'static [Self] = &[
+        Self::RequestReceived,
+        Self::ContentResolved,
+        Self::ResponseAnswering,
+        Self::ResponseSent,
+        Self::SystemStarted,
+        Self::SystemStopping,
+    ];
+
+    /// The name in manifests, reports, and metrics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::RequestReceived => "request.received",
+            Self::ContentResolved => "content.resolved",
+            Self::ResponseAnswering => "response.answering",
+            Self::ResponseSent => "response.sent",
+            Self::SystemStarted => "system.started",
+            Self::SystemStopping => "system.stopping",
+        }
+    }
+
+    /// The event named `name`.
+    ///
+    /// ```
+    /// use domain::extension::EventName;
+    ///
+    /// assert_eq!(EventName::named("request.received"), Some(EventName::RequestReceived));
+    /// assert_eq!(EventName::named("init"), None);
+    /// ```
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|one| one.as_str() == name)
+    }
+
+    /// The number that the host passes to `whispercms_event`: 1 to 6, in the order of [`Self::ALL`].
+    #[must_use]
+    pub const fn number(self) -> i32 {
+        match self {
+            Self::RequestReceived => 1,
+            Self::ContentResolved => 2,
+            Self::ResponseAnswering => 3,
+            Self::ResponseSent => 4,
+            Self::SystemStarted => 5,
+            Self::SystemStopping => 6,
+        }
+    }
+
+    /// Its family: `request`, `content`, `response`, or `system`.
+    #[must_use]
+    pub fn family(self) -> &'static str {
+        self.as_str().split('.').next().unwrap_or_default()
+    }
+
+    /// The capability that subscribing to it needs, if any: request-time events tell what visitors
+    /// ask for.
+    #[must_use]
+    pub const fn needs(self) -> Option<Capability> {
+        match self {
+            Self::RequestReceived
+            | Self::ContentResolved
+            | Self::ResponseAnswering
+            | Self::ResponseSent => Some(Capability::ObserveRequests),
+            Self::SystemStarted | Self::SystemStopping => None,
+        }
+    }
+
+    /// The phase in which its handlers run (research R6).
+    #[must_use]
+    pub const fn phase(self) -> Phase {
+        match self {
+            Self::RequestReceived | Self::ContentResolved | Self::ResponseAnswering => {
+                Phase::Propose
+            }
+            Self::ResponseSent => Phase::Finalize,
+            Self::SystemStarted | Self::SystemStopping => Phase::System,
+        }
+    }
+
+    /// Whether it is dispatched for a request, while a visitor may wait.
+    #[must_use]
+    pub const fn of_a_request(self) -> bool {
+        self.needs().is_some()
+    }
+
+    /// What it shows an extension, for the administrator who decides.
+    #[must_use]
+    pub const fn shows(self) -> &'static str {
+        match self {
+            Self::RequestReceived => {
+                "each visitor request: its method, path, query, and some of its headers"
+            }
+            Self::ContentResolved => "the kind and address of the item that a request asks for",
+            Self::ResponseAnswering => "the status and some headers of each response",
+            Self::ResponseSent => "the status and size of each response, and how long it took",
+            Self::SystemStarted => "that the server is ready, and the commit it serves",
+            Self::SystemStopping => "that the server stops, and the commit it served",
+        }
+    }
+}
+
+impl fmt::Display for EventName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// The most that an event may pass to an extension. Sizes are in bytes of its data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EventLimits;
+
+impl EventLimits {
+    /// All of an event's data.
+    pub const EVENT: usize = 16 << 10;
+    /// One value of it.
+    pub const VALUE: usize = 4 << 10;
+    /// What is kept for the names, the punctuation, and the list of what was cut.
+    const FRAME: usize = 1 << 10;
+}
+
+/// The request headers that an event passes, when the request has them, in this order. No other
+/// header is ever passed: not cookies, credentials, or anything that names the visitor's address.
+pub const REQUEST_HEADERS: [&str; 9] = [
+    "accept",
+    "accept-language",
+    "content-length",
+    "content-type",
+    "if-modified-since",
+    "if-none-match",
+    "origin",
+    "referer",
+    "user-agent",
+];
+
+/// The response headers that an event passes, when the response has them, in this order.
+pub const RESPONSE_HEADERS: [&str; 6] = [
+    "cache-control",
+    "content-length",
+    "content-type",
+    "etag",
+    "last-modified",
+    "location",
+];
+
+/// One event with its data: canonical JSON, the same bytes on every platform, at most
+/// [`EventLimits::EVENT`] long. Only the constructors make one, so nothing gets in that the rules
+/// leave out.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Event {
+    name: EventName,
+    data: String,
+    cut: Vec<String>,
+}
+
+impl Event {
+    /// [`EventName::RequestReceived`] for a request with `method`, `path`, `query`, and `headers`,
+    /// of which only those of [`REQUEST_HEADERS`] are passed, each the first time its name occurs,
+    /// whatever its case.
+    #[must_use]
+    pub fn request(
+        method: &str,
+        path: &str,
+        query: Option<&str>,
+        headers: &[(&str, &[u8])],
+    ) -> Self {
+        let mut data = Data::new();
+        data.text("method", method);
+        data.text("path", path);
+        match query {
+            Some(query) => data.text("query", query),
+            None => data.null("query"),
+        }
+        data.headers(&REQUEST_HEADERS, headers);
+        data.finish(EventName::RequestReceived)
+    }
+
+    /// [`EventName::ContentResolved`] for an item of `kind` at `address`.
+    #[must_use]
+    pub fn content(kind: &ContentKind, address: &str) -> Self {
+        let mut data = Data::new();
+        data.text("kind", kind.name());
+        data.text("address", address);
+        data.finish(EventName::ContentResolved)
+    }
+
+    /// [`EventName::ResponseAnswering`] for a response with `status` and `headers`, of which only those
+    /// of [`RESPONSE_HEADERS`] are passed.
+    #[must_use]
+    pub fn answering(status: u16, headers: &[(&str, &[u8])]) -> Self {
+        let mut data = Data::new();
+        data.number("status", u64::from(status));
+        data.headers(&RESPONSE_HEADERS, headers);
+        data.finish(EventName::ResponseAnswering)
+    }
+
+    /// [`EventName::ResponseSent`] for a response with `status` of which `bytes` of the body were
+    /// written, to the end when `complete`, `milliseconds` after the request was admitted.
+    #[must_use]
+    pub fn sent(status: u16, bytes: u64, complete: bool, milliseconds: u64) -> Self {
+        let mut data = Data::new();
+        data.number("status", u64::from(status));
+        data.number("bytes", bytes);
+        data.boolean("complete", complete);
+        data.number("milliseconds", milliseconds);
+        data.finish(EventName::ResponseSent)
+    }
+
+    /// [`EventName::SystemStarted`] of a server that serves `commit`.
+    #[must_use]
+    pub fn started(commit: &CommitId) -> Self {
+        Self::system(EventName::SystemStarted, commit)
+    }
+
+    /// [`EventName::SystemStopping`] of a server that served `commit`.
+    #[must_use]
+    pub fn stopping(commit: &CommitId) -> Self {
+        Self::system(EventName::SystemStopping, commit)
+    }
+
+    fn system(name: EventName, commit: &CommitId) -> Self {
+        // Nothing of a commit id is ever cut, so there is no list of what was.
+        Event {
+            name,
+            data: format!("{{\"commit\":\"{}\"}}", commit.as_str()),
+            cut: Vec::new(),
+        }
+    }
+
+    /// Which event it is.
+    #[must_use]
+    pub const fn name(&self) -> EventName {
+        self.name
+    }
+
+    /// Its data, as the extension reads it.
+    #[must_use]
+    pub fn data(&self) -> &str {
+        &self.data
+    }
+
+    /// The names of the values that were cut or changed, such as `path` or `headers.user-agent`.
+    #[must_use]
+    pub fn cut(&self) -> &[String] {
+        &self.cut
+    }
+}
+
+/// Makes the data of one event: an object whose values are added in the documented order.
+struct Data {
+    json: String,
+    /// The bytes left for values.
+    left: usize,
+    cut: Vec<String>,
+}
+
+impl Data {
+    fn new() -> Self {
+        Self {
+            json: String::from("{"),
+            left: EventLimits::EVENT - EventLimits::FRAME,
+            cut: Vec::new(),
+        }
+    }
+
+    fn key(&mut self, name: &str) {
+        if self.json.len() > 1 {
+            self.json.push(',');
+        }
+        let _ = write!(self.json, "\"{name}\":");
+    }
+
+    fn text(&mut self, name: &str, value: &str) {
+        self.key(name);
+        let room = self.left.min(EventLimits::VALUE);
+        let (quoted, whole) = quoted(value, room);
+        self.left = self.left.saturating_sub(quoted.len());
+        self.json.push_str(&quoted);
+        if !whole {
+            self.cut.push(name.to_owned());
+        }
+    }
+
+    fn null(&mut self, name: &str) {
+        self.key(name);
+        self.json.push_str("null");
+    }
+
+    fn number(&mut self, name: &str, value: u64) {
+        self.key(name);
+        let _ = write!(self.json, "{value}");
+    }
+
+    fn boolean(&mut self, name: &str, value: bool) {
+        self.key(name);
+        let _ = write!(self.json, "{value}");
+    }
+
+    /// The headers of `passed` that `headers` has, each the first time its name occurs.
+    fn headers(&mut self, passed: &[&str], headers: &[(&str, &[u8])]) {
+        self.key("headers");
+        self.json.push('{');
+        let mut first = true;
+        for name in passed {
+            let value = headers
+                .iter()
+                .find(|(one, _)| one.eq_ignore_ascii_case(name))
+                .map(|(_, value)| *value);
+            let Some(value) = value else { continue };
+            if !first {
+                self.json.push(',');
+            }
+            first = false;
+            let _ = write!(self.json, "\"{name}\":");
+            let (text, changed) = visible(value);
+            let room = self.left.min(EventLimits::VALUE);
+            let (quoted, whole) = quoted(&text, room);
+            self.left = self.left.saturating_sub(quoted.len());
+            self.json.push_str(&quoted);
+            if changed || !whole {
+                self.cut.push(format!("headers.{name}"));
+            }
+        }
+        self.json.push('}');
+    }
+
+    fn finish(mut self, name: EventName) -> Event {
+        self.key("cut");
+        self.json.push('[');
+        let names: Vec<String> = self.cut.iter().map(|one| format!("\"{one}\"")).collect();
+        self.json.push_str(&names.join(","));
+        self.json.push_str("]}");
+        Event {
+            name,
+            data: self.json,
+            cut: self.cut,
+        }
+    }
+}
+
+/// `value` as a JSON string of at most `room` bytes, quotes included, and whether all of it is in
+/// it. It is cut at a character.
+fn quoted(value: &str, room: usize) -> (String, bool) {
+    let mut out = String::from("\"");
+    let mut whole = true;
+    for character in value.chars() {
+        let escaped = escape(character);
+        if out.len() + escaped.len() + 1 > room {
+            whole = false;
+            break;
+        }
+        out.push_str(&escaped);
+    }
+    out.push('"');
+    (out, whole)
+}
+
+/// `character` as JSON writes it inside a string.
+fn escape(character: char) -> String {
+    match character {
+        '"' => "\\\"".to_owned(),
+        '\\' => "\\\\".to_owned(),
+        '\n' => "\\n".to_owned(),
+        '\r' => "\\r".to_owned(),
+        '\t' => "\\t".to_owned(),
+        control if u32::from(control) < 0x20 => format!("\\u{:04x}", u32::from(control)),
+        other => other.to_string(),
+    }
+}
+
+/// `value` with every byte that is not visible ASCII or a space replaced by U+FFFD, and whether any
+/// was.
+fn visible(value: &[u8]) -> (String, bool) {
+    let shown = |byte: &u8| byte.is_ascii_graphic() || *byte == b' ' || *byte == b'\t';
+    let changed = !value.iter().all(shown);
+    let text = value
+        .iter()
+        .map(|byte| {
+            if shown(byte) {
+                char::from(*byte)
+            } else {
+                char::REPLACEMENT_CHARACTER
+            }
+        })
+        .collect();
+    (text, changed)
+}
+
+/// Which extensions receive each event, registered once when a server starts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Subscriptions {
+    by_event: BTreeMap<EventName, Vec<ExtensionId>>,
+}
+
+impl Subscriptions {
+    /// The subscriptions of `extensions`, each with the events it receives. Each event's
+    /// extensions are kept in the order of their full names, each once.
+    #[must_use]
+    pub fn new<'a>(
+        extensions: impl IntoIterator<Item = (&'a ExtensionId, &'a BTreeSet<EventName>)>,
+    ) -> Self {
+        let mut by_event: BTreeMap<EventName, BTreeSet<ExtensionId>> = BTreeMap::new();
+        for (id, events) in extensions {
+            for event in events {
+                by_event.entry(*event).or_default().insert(id.clone());
+            }
+        }
+        let by_event = by_event
+            .into_iter()
+            .map(|(event, ids)| (event, ids.into_iter().collect()))
+            .collect();
+        Self { by_event }
+    }
+
+    /// The extensions that receive `event`, in the order they are invoked.
+    #[must_use]
+    pub fn handlers(&self, event: EventName) -> &[ExtensionId] {
+        self.by_event.get(&event).map_or(&[], Vec::as_slice)
+    }
+
+    /// How many handlers a request has before its response is written: those of
+    /// `request.received`, `content.resolved`, and `response.answering`.
+    #[must_use]
+    pub fn request_handlers(&self) -> usize {
+        [
+            EventName::RequestReceived,
+            EventName::ContentResolved,
+            EventName::ResponseAnswering,
+        ]
+        .into_iter()
+        .map(|event| self.handlers(event).len())
+        .sum()
+    }
+
+    /// Whether nothing is subscribed to any event of a request.
+    #[must_use]
+    pub fn none_for_requests(&self) -> bool {
+        EventName::ALL
+            .iter()
+            .filter(|event| event.of_a_request())
+            .all(|event| self.handlers(*event).is_empty())
+    }
+
+    /// Whether nothing is subscribed at all.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.by_event.is_empty()
+    }
+
+    /// One line for each event and its extensions, for fingerprints.
+    #[must_use]
+    pub fn text(&self) -> String {
+        self.by_event
+            .iter()
+            .fold(String::new(), |mut text, (event, ids)| {
+                let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
+                let _ = writeln!(text, "{event} {}", ids.join(" "));
+                text
+            })
+    }
+}

@@ -15,7 +15,7 @@ const ORIGIN: &str = "Origin: https://app.example.com";
 const ASKS: &str = "Access-Control-Request-Method: GET";
 
 fn site() -> Running {
-    Running::new(FakeAnswers::default().with("/", Answer::NoTheme))
+    Running::new(FakeAnswers::default().with("/", Answer::NoTheme { item: None }))
 }
 
 /// The request line `line` with `headers`.

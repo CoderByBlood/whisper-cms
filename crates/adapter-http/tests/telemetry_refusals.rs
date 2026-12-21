@@ -12,7 +12,7 @@ use application::telemetry::MetricKind;
 use domain::configuration::BaseAddress;
 use domain::ingress::{CorsRule, CorsRules, Origin, RateLimit, TrustedProxies};
 use jiff::Timestamp;
-use testkit::fakes::{FakeAnswers, FakeMetrics};
+use testkit::fakes::{FakeAnswers, FakeMetrics, FakeRequestPhases};
 use testkit::http::{Connection, ask};
 use testkit::telemetry::capture_process;
 use tracing::Level;
@@ -44,8 +44,16 @@ fn served(rules: IngressRules, metrics: &'static FakeMetrics, visits: impl FnOnc
         ..Limits::default()
     };
     let answers = Arc::new(FakeAnswers::default());
-    let running =
-        std::thread::spawn(move || server.run(limits, rules, answers, Timestamp::now, metrics));
+    let running = std::thread::spawn(move || {
+        server.run(
+            limits,
+            rules,
+            answers,
+            Arc::new(FakeRequestPhases::default()),
+            Timestamp::now,
+            metrics,
+        )
+    });
     visits(address);
     stopper.stop();
     assert_eq!(running.join().unwrap().closed, 0);

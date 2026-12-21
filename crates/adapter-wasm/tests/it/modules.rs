@@ -5,8 +5,8 @@ use application::extensions::{ModuleError, ModuleReader};
 use domain::extension::{Import, Item, ModuleShape};
 use testkit::conformance::module_reader::{Samples, check};
 use testkit::packages::modules::{
-    component, function_type, functions, list, module, number, section, text, types, writing,
-    writing_shape,
+    component, echoing, echoing_shape, function_type, functions, list, module, number, section,
+    text, types, writing, writing_shape,
 };
 
 /// What is found in `module`.
@@ -36,6 +36,8 @@ fn the_adapter_conforms() {
     let samples = Samples {
         valid: &writing(1, "hello"),
         shape: writing_shape(),
+        handler: &echoing(1),
+        handler_shape: echoing_shape(),
         component: &component(),
         invalid: b"\0asm\x01\0\0",
         complex: &types(10_001),

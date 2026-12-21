@@ -56,6 +56,20 @@ fn that_it_is_slow_is_said_once_a_minute() {
     assert_eq!([first, second, third, fourth], [true, false, false, true]);
 }
 
+#[test]
+fn a_call_out_of_phase_is_said_once_a_minute_apart_from_slowness() {
+    let (voice, first) = Voice::default().out_of_phase(at(10));
+    let (voice, slow) = voice.slow(at(11));
+    let (voice, second) = voice.out_of_phase(at(69));
+    let (voice, _) = voice.allow(at(69), 1, false);
+    let (voice, third) = voice.out_of_phase(at(69));
+    let (_, fourth) = voice.out_of_phase(at(70));
+    assert_eq!(
+        [first, slow, second, third, fourth],
+        [true, true, false, false, true]
+    );
+}
+
 proptest! {
     #[test]
     fn no_minute_that_began_has_more(

@@ -12,6 +12,7 @@ mod content_types;
 mod content_values;
 mod cors_rules;
 mod extension_access;
+mod extension_events;
 mod extension_files;
 mod extension_health;
 mod extension_manifest;

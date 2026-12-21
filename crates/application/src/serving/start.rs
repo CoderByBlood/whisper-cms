@@ -16,8 +16,8 @@ use tracing::Span;
 use crate::configuration::{ConfigurationFiles, Invalid, load_site, load_site_at};
 use crate::content::{Formats, FrontMatter, SiteRules};
 use crate::extensions::{
-    CheckPorts, CommitPackages, LoadPorts, LoadedExtensions, ModuleReader, RefusedPackage, Sandbox,
-    load_installed,
+    CheckPorts, CommitPackages, LeftOut, LoadPorts, LoadedExtensions, ModuleReader, RefusedPackage,
+    Sandbox, load_installed, subscriptions_left_out,
 };
 use crate::index::{
     CommitContent, ContentIndex, IndexBuild, IndexError, IndexStore, RebuildError, index_commit,
@@ -83,6 +83,9 @@ pub enum StartWarning {
     Refused(Box<BranchUpdate>),
     /// An installed extension is not loaded.
     Extension(RefusedPackage),
+    /// A loaded extension does not get some of the events it subscribes to, as the policy does not
+    /// grant what they need (specs/022-event-bus-phases US4).
+    EventsLeftOut(LeftOut),
 }
 
 /// What an observer is told, as it happens.
@@ -237,6 +240,9 @@ where
             observer(StartStep::Warning(&StartWarning::Extension(
                 package.clone(),
             )));
+        }
+        for left_out in subscriptions_left_out(&extensions) {
+            observer(StartStep::Warning(&StartWarning::EventsLeftOut(left_out)));
         }
         let (index, index_use) = step_span("content").in_scope(|| {
             open_index(ports, &repository, &served.commit, &site, &policy)

@@ -99,7 +99,7 @@ Quality
 | ID | Scenario | Response / Mechanism |
 | --- | -------- | -------------------- |
 | **P-01** | Site receives 100 concurrent visitors. | Async non-blocking handlers maintain < 50 ms p95 latency. |
-| **P-02** | Plugin emits heavy computation. | It is stopped after 20 million units of work or 100 ms (AD-078); while extensions attack, 95 % of requests are answered in under 50 ms (timing test). |
+| **P-02** | Plugin emits heavy computation. | It is stopped after 20 million units of work or 100 ms (AD-078), or sooner when it handles a request's event and its share of the request's budget is used up (AD-081); while extensions attack, 95 % of requests are answered in under 50 ms (timing test). |
 | **P-03** | Idle instance with no traffic. | Memory footprint < 50 MB without extensions, and at most 1.5 times its module and 100 KB more for each loaded one of ordinary code; CPU near 0 %. |
 | **P-04** | Large content rebuild (10 000 pages). | Batched content-index updates + incremental Git commits complete within 60 s. |
 | **P-05** | Agent task is slow, or the model endpoint is unavailable, while the site serves traffic. | No request waits on the task; p95 latency stays < 50 ms; task ends within its budget and the failure is logged. |
@@ -115,6 +115,7 @@ Quality
 | **P-15** | A million visitors with different addresses each send a request. | The server's memory grows by at most 16 MB (the same timing test; AD-069). |
 | **P-16** | 50 visitors at a time read a site of 10,000 posts over HTTPS, with HTTP/1.1 or HTTP/2. | 95 % of answers take under 50 ms, and an idle server takes under 50 MB (the timing test of HTTPS). |
 | **P-17** | A visitor attacks over HTTP/2: rapid cancelling, endless headers, floods of frames, or unread answers. | The others' answers still take under 50 ms for 95 %, and memory grows by at most 16 MB (the same timing test; AD-071). |
+| **P-18** | 20 plugins handle every request's events. | Handlers that use all they may delay an answer by at most 50 ms, the budget of a request; handlers that do nothing add at most 2 ms; without subscriptions, events cost under 2 % (AD-081; the timing test `events_timing` and the benchmark `extensions/dispatch`). |
 
 ### 10.4.3 User Experience Scenarios
 | ID | Scenario | Response / Mechanism |

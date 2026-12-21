@@ -5,8 +5,8 @@
 use std::time::Duration;
 
 use adapter_sandbox::WasmSandbox;
-use application::extensions::{Invocation, Sandbox};
-use domain::extension::{Ending, EntryPoint, InvocationLimits};
+use application::extensions::{Call, Invocation, Sandbox};
+use domain::extension::{Ending, InvocationLimits};
 use testkit::conformance::sandbox::log_access;
 use testkit::packages::modules;
 
@@ -29,7 +29,7 @@ pub fn module(fields: &str) -> Vec<u8> {
 pub fn run_within(limits: InvocationLimits, module: &[u8]) -> Invocation {
     let sandbox = WasmSandbox::new(limits);
     let module = sandbox.prepare(module).unwrap();
-    sandbox.run(&module, EntryPoint::Start, &log_access(true))
+    sandbox.run(&module, &Call::start(&limits), &log_access(true))
 }
 
 /// What running the module of `fields` gives.

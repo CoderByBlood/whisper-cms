@@ -11,6 +11,7 @@ pub struct Voice {
     written: usize,
     said_left_out: bool,
     said_slow: Option<Duration>,
+    said_out_of_phase: Option<Duration>,
 }
 
 /// How much of what an invocation wants to write goes to the log.
@@ -37,6 +38,7 @@ impl Voice {
             Self {
                 began: Some(now),
                 said_slow: self.said_slow,
+                said_out_of_phase: self.said_out_of_phase,
                 ..Self::default()
             }
         } else {
@@ -62,14 +64,29 @@ impl Voice {
     /// Whether the log is to say at `now` that the extension is slow, which it does once in a minute.
     #[must_use = "the returned voice has to replace this one"]
     pub fn slow(self, now: Duration) -> (Self, bool) {
-        let recently = |then| now.saturating_sub(then) < Self::MINUTE;
-        if self.said_slow.is_some_and(recently) {
-            return (self, false);
-        }
+        let (said_slow, say) = Self::once_a_minute(self.said_slow, now);
+        (Self { said_slow, ..self }, say)
+    }
+
+    /// Whether the log is to say at `now` that the extension made a call that its phase does not
+    /// allow, which it does once in a minute (specs/022-event-bus-phases research R11).
+    #[must_use = "the returned voice has to replace this one"]
+    pub fn out_of_phase(self, now: Duration) -> (Self, bool) {
+        let (said_out_of_phase, say) = Self::once_a_minute(self.said_out_of_phase, now);
         let next = Self {
-            said_slow: Some(now),
+            said_out_of_phase,
             ..self
         };
-        (next, true)
+        (next, say)
+    }
+
+    /// When something last said at `said` was last said after `now`, and whether it is said now.
+    fn once_a_minute(said: Option<Duration>, now: Duration) -> (Option<Duration>, bool) {
+        let recently = |then| now.saturating_sub(then) < Self::MINUTE;
+        if said.is_some_and(recently) {
+            (said, false)
+        } else {
+            (Some(now), true)
+        }
     }
 }

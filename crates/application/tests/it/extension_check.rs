@@ -319,17 +319,17 @@ fn a_module_that_is_not_accepted_is_refused_for_that() {
 #[test]
 fn what_another_host_interface_needs_is_refused_with_who_must_be_updated() {
     for (range, help) in [
-        ("^0.3", "update WhisperCMS"),
+        ("^0.4", "update WhisperCMS"),
         ("<0.1.0", "newer version of the extension"),
     ] {
-        let package = signed(plugin().manifest_with("^0.2", range));
+        let package = signed(plugin().manifest_with("^0.3", range));
         let found = problems(Shop::with(&package).check(None, None));
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].code, ProblemCode::IncompatibleHost);
         assert_eq!(found[0].position.map(|at| at.line), Some(5));
         let message = &found[0].message;
         assert!(
-            message.contains(range) && message.contains("0.2.0"),
+            message.contains(range) && message.contains("0.3.0"),
             "{message}"
         );
         assert!(
@@ -354,7 +354,7 @@ fn a_package_in_the_folder_of_another_is_refused() {
 
 #[test]
 fn every_problem_is_reported_at_once_and_the_first_check_gives_the_reason() {
-    let package = signed(plugin().manifest_with("^0.2", "^7"))
+    let package = signed(plugin().manifest_with("^0.3", "^7"))
         .with("assets/a.css", b"")
         .with("module.wasm", b"other")
         .with("files.sha256.sig", b"none");
@@ -376,7 +376,7 @@ fn every_problem_is_reported_at_once_and_the_first_check_gives_the_reason() {
     let package = signed(
         plugin()
             .manifest_with("1.2.0", "one")
-            .manifest_with("^0.2", "^7"),
+            .manifest_with("^0.3", "^7"),
     );
     let error = Shop::with(&package).check(None, None).unwrap_err();
     assert_eq!(error.code(), ProblemCode::InvalidValue);
@@ -607,7 +607,7 @@ const REQUEST: &str = "[capabilities.log]\nneed = \"optional\"\n";
 
 /// A plugin whose manifest ends with `more`.
 fn requesting(more: &str) -> Package {
-    let end = "host_interface = \"^0.2\"\n";
+    let end = "host_interface = \"^0.3\"\n";
     plugin().manifest_with(end, &format!("{end}{more}"))
 }
 
@@ -730,4 +730,84 @@ fn what_is_missing_is_not_told_when_the_requests_cannot_be_read() {
         codes(other),
         [ProblemCode::UnknownCapability, ProblemCode::UnknownImport]
     );
+}
+
+/// specs/022-event-bus-phases research R2: a plugin that handles `events`, and requests `log`.
+fn handling(events: &[&str]) -> Package {
+    plugin()
+        .subscribing(events)
+        .requesting(Capability::Log, domain::extension::Need::Required)
+}
+
+#[test]
+fn a_handler_is_exported_when_and_only_when_events_are_listed() {
+    assert!(
+        Shop::with(&signed(handling(&["system.started"])))
+            .check(None, None)
+            .is_ok()
+    );
+    let listed = requesting("events = [\"system.started\"]\n");
+    assert_eq!(
+        refused(&signed(listed)),
+        one("module.wasm", ProblemCode::EventsWithoutHandler)
+    );
+    let exported = plugin()
+        .with(PackagePath::MODULE, &modules::echoing(1))
+        .requesting(Capability::Log, domain::extension::Need::Required);
+    let found = problems(Shop::with(&signed(exported)).check(None, None));
+    assert_eq!(
+        found.iter().map(place).collect::<Vec<_>>(),
+        one("module.wasm", ProblemCode::HandlerWithoutEvents)
+    );
+    assert!(
+        found[0]
+            .help
+            .as_deref()
+            .unwrap_or_default()
+            .contains("`events`")
+    );
+}
+
+#[test]
+fn events_of_requests_need_observe_requests_and_those_of_the_system_do_not() {
+    let package = handling(&["system.stopping", "response.sent", "request.received"]);
+    let found = problems(Shop::with(&signed(package)).check(None, None));
+    assert_eq!(
+        found.iter().map(place).collect::<Vec<_>>(),
+        one("extension.toml", ProblemCode::CapabilityNotRequested)
+    );
+    assert_eq!(found[0].setting.as_deref(), Some("events"));
+    let help = found[0].help.clone().unwrap_or_default();
+    assert!(
+        help.ends_with("[capabilities.observe-requests]\nneed = \"required\""),
+        "{help}"
+    );
+    let asked = handling(&["request.received"]).requesting(
+        Capability::ObserveRequests,
+        domain::extension::Need::Optional,
+    );
+    assert!(Shop::with(&signed(asked)).check(None, None).is_ok());
+}
+
+#[test]
+fn every_problem_of_events_is_reported_at_once() {
+    // A theme, an unknown event, and a module without a handler: the events cannot be read, so the
+    // module is not compared with them. The problems of the whole list come before those of its
+    // elements.
+    let package = theme().manifest_with(
+        "host_interface = \"^0.3\"\n",
+        "host_interface = \"^0.3\"\nevents = [\"request.received\", \"nothing\", \"request.received\"]\n",
+    );
+    let found = refused(&signed(package));
+    let codes: Vec<_> = found.iter().map(|(_, code)| *code).collect();
+    assert_eq!(
+        codes,
+        [
+            ProblemCode::ThemeEvents,
+            ProblemCode::CapabilityNotRequested,
+            ProblemCode::UnknownEvent,
+            ProblemCode::DuplicateEvent,
+        ]
+    );
+    assert!(found.iter().all(|(file, _)| file == "extension.toml"));
 }

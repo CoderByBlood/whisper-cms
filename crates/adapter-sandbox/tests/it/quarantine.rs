@@ -10,9 +10,9 @@ use std::time::Duration;
 
 use adapter_sandbox::{MemoryStates, WasmSandbox};
 use application::extensions::{
-    CheckPorts, InvokePorts, Invoked, LoadPorts, LoadedExtensions, invoke, load_installed,
+    Call, CheckPorts, InvokePorts, Invoked, LoadPorts, LoadedExtensions, invoke, load_installed,
 };
-use domain::extension::{EntryPoint, Health};
+use domain::extension::Health;
 use domain::policy::{AdminIdentity, DisplayName, ExtensionId, IdentityName, PolicySet, Publisher};
 use testkit::fakes::{
     FakeConfigurationFiles, FakeMetrics, FakeModuleReader, FakePackageFiles, FakeSignatures,
@@ -90,16 +90,18 @@ fn an_extension_that_always_fails_is_invoked_ten_times_in_an_hour_and_others_go_
             thread::scope(|scope| {
                 for _ in 0..4 {
                     scope.spawn(|| {
-                        let result = invoke(&ports, &good, EntryPoint::Start, now);
+                        let result = invoke(&ports, &good, &Call::start(&PATIENT), now);
                         assert_eq!(result, Invoked::Completed);
-                        if let Invoked::Failed(_) = invoke(&ports, &bad, EntryPoint::Start, now) {
+                        if let Invoked::Failed(_) =
+                            invoke(&ports, &bad, &Call::start(&PATIENT), now)
+                        {
                             failed.fetch_add(1, Ordering::SeqCst);
                         }
                     });
                 }
             });
         }
-        if let Invoked::Failed(_) = invoke(&ports, &bad, EntryPoint::Start, now) {
+        if let Invoked::Failed(_) = invoke(&ports, &bad, &Call::start(&PATIENT), now) {
             failed.fetch_add(1, Ordering::SeqCst);
         }
     }

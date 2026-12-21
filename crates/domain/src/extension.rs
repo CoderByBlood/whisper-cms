@@ -1,27 +1,32 @@
 //! Extension packages as checked values: the names of their files, the list that is signed, the
 //! manifest, and the versions that decide whether an extension can run
 //! (specs/020-extension-packages/data-model.md); and the rules for running them: capabilities, the
-//! host interface, limits, and quarantine (specs/021-extension-sandbox-host/data-model.md).
+//! host interface, limits, and quarantine (specs/021-extension-sandbox-host/data-model.md); and the
+//! events, phases, and budgets of requests (specs/022-event-bus-phases/data-model.md).
 
 mod access;
 mod capability;
+mod events;
 mod health;
 mod interface;
 mod limits;
 mod list;
 mod manifest;
 mod path;
+mod phase;
 mod version;
 mod voice;
 
 pub use access::Access;
 pub use capability::{Capability, Need, Requests};
+pub use events::{Event, EventLimits, EventName, REQUEST_HEADERS, RESPONSE_HEADERS, Subscriptions};
 pub use health::{Admission, Health, QuarantineChange};
 pub use interface::{EntryPoint, HostFunction, Import, Item, Misuse, ModuleShape};
 pub use limits::{Ending, InvocationLimits};
 pub use list::{Digest, FileList, FileListError, PackageFingerprint};
 pub use manifest::{ExtensionKind, HomePage, Manifest, ShownText, installed_at};
 pub use path::{FileRole, PackagePath};
+pub use phase::{HostCall, Phase, RequestBudget};
 pub use version::{ExtensionVersion, HostInterface, HostRequirement, Incompatible};
 pub use voice::{Allowance, Voice};
 

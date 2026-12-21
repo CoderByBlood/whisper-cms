@@ -35,7 +35,7 @@ fn an_error_or_a_panic_ends_one_request_without_saying_why() {
             .with("/missing", missing)
             .with_cut_file("/cut", b"0123", 3, MediaType::UNKNOWN)
             .with("/misdirected", misdirected)
-            .with("/", Answer::NoTheme),
+            .with("/", Answer::NoTheme { item: None }),
     );
     let mut references = Vec::new();
     for path in ["/damaged", "/panic", "/missing", "/cut", "/misdirected"] {
@@ -65,7 +65,7 @@ fn a_file_that_ends_too_early_ends_the_connection() {
     let site = Running::new(
         FakeAnswers::default()
             .with_cut_file("/cut", &file, 150_000, MediaType::UNKNOWN)
-            .with("/", Answer::NoTheme),
+            .with("/", Answer::NoTheme { item: None }),
     );
     let mut connection = site.asking("/cut");
     assert_eq!(connection.head().unwrap().status, 200);

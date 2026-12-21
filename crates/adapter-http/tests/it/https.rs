@@ -26,7 +26,7 @@ const YEAR: Option<&str> = Some("max-age=31536000");
 
 fn answers() -> FakeAnswers {
     FakeAnswers::default()
-        .with("/", Answer::NoTheme)
+        .with("/", Answer::NoTheme { item: None })
         .with_file("/file", b"0123456789", MediaType::UNKNOWN)
         .failing("/failing")
 }

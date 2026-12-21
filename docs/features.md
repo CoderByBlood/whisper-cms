@@ -38,11 +38,14 @@ Each feature carries one status line, which is the only record of its progress:
 | `**Status:** In progress — specs/0NN-short-name/` | Its branch and spec folder exist; the SDD cycle is under way. |
 | `**Status:** Implemented — specs/0NN-short-name/` | Merged with every applicable merge gate passing. |
 
-The next feature to build is the first one that is not Implemented. Each feature's branch and spec
-folder use its number from this file (feature 14 → `014-short-name`), so the two always match.
+The next feature to build is the first one in this file that is not Implemented. Features are built
+in the order they are listed. A feature added later takes the next free number and is placed where
+it belongs, so a number can be out of sequence: feature 81 comes after 26. Each feature's branch and
+spec folder use its number from this file (feature 14 → `014-short-name`), so the two always match.
 The status is updated in the feature's own pull request, so it merges together with the feature.
-It is set to Implemented before the pull request is pushed, once every task is done and every gate
-passes locally; the required CI checks must then pass before the pull request merges, so the status
+It is set to Implemented before the pull request is pushed, once every task is done and the fast
+local checks pass (*Local check* in `docs/engineering-standards.md`); the required CI checks, which
+run every merge gate on every platform, must then pass before the pull request merges, so the status
 reaches `main` only with CI's confirmation. A failing check is fixed on the same branch.
 Within a feature, `specs/0NN-short-name/progress.md` records each finished SDD step and the user's
 approvals of the spec and plan. Run `/next-feature` to start the next feature, or to resume one
@@ -292,7 +295,7 @@ Implement the extension host as a runtime adapter behind application ports:
 
 ### 22. Event bus and request phases
 
-**Status:** Planned
+**Status:** Implemented — specs/022-event-bus-phases/
 
 Implement typed request, content, response, and system events. Request handling runs four
 deterministic phases: observe, propose, apply, finalize. Subscriptions come from manifests and
@@ -330,9 +333,22 @@ the site, selected in site configuration. Adds the theme API to the SDK. *(IX)*
 
 Let plugins subscribe to events and return typed response proposals, such as status suggestions,
 header additions, and transform descriptors (for example, "insert this snippet before `</head>`").
-The theme accepts or discards them and applies the accepted ones through host services. Development
-mode adds trace headers and a dry-run mode for tuning plugins. This is the safe equivalent of
-WordPress filter and action hooks. *(IX)*
+The theme accepts or discards them and applies the accepted ones through host services. The
+administrator can set the order in which plugins' handlers run in site configuration; plugins not
+named keep the order of their full names. Development mode adds trace headers and a dry-run mode
+for tuning plugins. This is the safe equivalent of WordPress filter and action hooks. *(IX)*
+
+### 81. Plugin events
+
+**Status:** Planned
+
+Let plugins define events of their own for other plugins: each declares its event types and their
+typed data in its manifest, and emits them as commands. The host dispatches an emitted event after
+the current dispatch ends, never inside it, and only one level deep: a handler of a plugin event
+cannot emit another. Dispatches stay within the request's budget and in a fixed order. A plugin
+that subscribes to another's events names it, and is validated against its manifest. Adds plugin
+events to the SDK. This is the safe equivalent of the custom hooks that plugins such as WooCommerce
+offer each other. *(IX, XI)*
 
 ### 27. Plugin endpoints
 
@@ -819,6 +835,10 @@ Cross-site orchestration is out of scope.
 | Widgets, sidebars | 35 |
 | Shortcodes, blocks, patterns | 36 |
 | Plugins, actions, and filters | 20, 21, 22, 26 |
+| Action hooks of core, including `shutdown` at the end of each request | 22 |
+| Hook priorities | 22 (the order of full names), 26 (an order set by the administrator) |
+| Custom hooks that plugins define for each other | 81 |
+| Removing another plugin's hooks (`remove_action`) | **Not provided.** One extension cannot change another (IX); the administrator removes it or withdraws its grant |
 | Plugin REST routes, webhooks | 27 |
 | HTTP API for plugins (`wp_remote_*`) | 28 |
 | Plugin data (options, custom tables) | 29, 60 |

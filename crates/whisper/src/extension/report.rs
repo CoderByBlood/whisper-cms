@@ -7,7 +7,7 @@ use std::path::Path;
 
 use application::configuration::Invalid;
 use application::extensions::{CheckError, CheckedPackage, PlaceError, Trust, grant_advice};
-use domain::extension::{HomePage, HostInterface, ShownText};
+use domain::extension::{Capability, HomePage, HostInterface, ShownText};
 use domain::policy::PolicySet;
 use serde_json::{Value, json};
 
@@ -190,7 +190,26 @@ pub fn description(package: &CheckedPackage, policy: Option<&PolicySet>) -> Stri
         text.push_str("  none\n");
     }
     text.push_str(&capabilities(package, policy));
+    text.push_str(&events(package));
     text
+}
+
+/// The events that `package` subscribes to, what each shows it, and what each needs
+/// (specs/022-event-bus-phases contracts/whisper-cli.md). Nothing for one that subscribes to none.
+pub fn events(package: &CheckedPackage) -> String {
+    let events = &package.manifest().events;
+    let width = events.iter().map(|event| event.as_str().len()).max();
+    width.map_or_else(String::new, |width| {
+        events
+            .iter()
+            .fold("events\n".to_owned(), |mut text, event| {
+                let needs = event.needs().map(|needed| format!("  needs {needed}"));
+                let (name, shows) = (event.as_str(), event.shows());
+                let needs = needs.unwrap_or_default();
+                let _ = writeln!(text, "  {name:<width$}  {shows}{needs}");
+                text
+            })
+    })
 }
 
 /// What `package` requests, whether the site grants it by `policy`, and what would grant the rest.
@@ -272,5 +291,10 @@ pub fn extension_json(package: &CheckedPackage, policy: Option<&PolicySet>) -> V
         "trusted": (package.trust() == Trust::Trusted).then_some(true),
         "capabilities": capabilities,
         "grant": grant,
+        "events": manifest.events.iter().map(|event| json!({
+            "name": event.as_str(),
+            "shows": event.shows(),
+            "needs": event.needs().map(Capability::as_str),
+        })).collect::<Vec<_>>(),
     })
 }

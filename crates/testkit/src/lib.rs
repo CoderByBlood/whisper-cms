@@ -16,5 +16,6 @@ pub mod http;
 pub mod http2;
 pub mod packages;
 pub mod random_modules;
+pub mod random_requests;
 pub mod resolution;
 pub mod telemetry;

@@ -4,11 +4,11 @@
 use std::fmt;
 use std::time::Instant;
 
-use application::extensions::{Invocation, Sandbox, SandboxError};
-use domain::extension::{Access, Ending, EntryPoint, InvocationLimits};
+use application::extensions::{Call, Invocation, Sandbox, SandboxError};
+use domain::extension::{Access, Ending, InvocationLimits};
 use wasmi::{
     CompilationMode, Config, CustomFuelCosts, Engine, Error, Func, Linker, Module, OperatorCost,
-    Store, TypedResumableCall,
+    Store, TypedResumableCall, WasmParams,
 };
 
 use crate::host::{Host, link};
@@ -68,18 +68,20 @@ impl Sandbox for WasmSandbox {
             .map(|module| PreparedModule { engine, module })
     }
 
-    fn run(&self, module: &Self::Module, entry: EntryPoint, access: &Access) -> Invocation {
-        let deadline = Instant::now() + self.limits.time;
+    fn run(&self, module: &Self::Module, call: &Call, access: &Access) -> Invocation {
+        let deadline = Instant::now() + call.time.min(self.limits.time);
         let Some(_place) = self.places.take(deadline) else {
             return Invocation::ended(Ending::Busy);
         };
+        let budget = call.work.min(self.limits.work);
         let mut run = Run {
-            store: Store::new(&module.engine, Host::new(self.limits)),
+            store: Store::new(&module.engine, Host::new(self.limits, call)),
             limits: self.limits,
-            rest: self.limits.work,
+            budget,
+            rest: budget,
             deadline,
         };
-        let ending = run.play(module, entry, access);
+        let ending = run.play(module, call, access);
         let work = run.work();
         let host = run.store.into_data();
         Invocation {
@@ -88,6 +90,7 @@ impl Sandbox for WasmSandbox {
             lines: host.lines,
             lines_left_out: host.lines_left_out,
             denied: host.denied,
+            out_of_phase: host.out_of_phase,
         }
     }
 }
@@ -128,14 +131,16 @@ fn config(limits: &InvocationLimits) -> Config {
 struct Run {
     store: Store<Host>,
     limits: InvocationLimits,
+    /// The work that the call may do.
+    budget: u64,
     /// The work that the store has not got yet.
     rest: u64,
     deadline: Instant,
 }
 
 impl Run {
-    /// Makes an instance of `module` and calls `entry`, if it has that.
-    fn play(&mut self, module: &PreparedModule, entry: EntryPoint, access: &Access) -> Ending {
+    /// Makes an instance of `module` and calls the entry point of `call`, if it has that.
+    fn play(&mut self, module: &PreparedModule, call: &Call, access: &Access) -> Ending {
         self.store.limiter(|host| host);
         let mut linker = Linker::new(&module.engine);
         link(&mut linker, access);
@@ -150,22 +155,26 @@ impl Run {
             return Ending::OutOfWork;
         }
         self.rest -= set_up;
-        let Some(function) = instance.get_func(&self.store, entry.export()) else {
+        let Some(function) = instance.get_func(&self.store, call.entry.export()) else {
             return Ending::Completed;
         };
         let first = self.limits.portion.min(self.rest);
         self.rest -= first;
         self.give(first);
-        self.call(function)
+        match call.event {
+            Some(_) => self.call(function, call.arguments()),
+            None => self.call(function, ()),
+        }
     }
 
-    /// Calls `function`, and lets it work in portions until it ends or may not go on.
-    fn call(&mut self, function: Func) -> Ending {
-        let function = match function.typed::<(), ()>(&self.store) {
+    /// Calls `function` with `arguments`, and lets it work in portions until it ends or may not go
+    /// on.
+    fn call<P: WasmParams>(&mut self, function: Func, arguments: P) -> Ending {
+        let function = match function.typed::<P, ()>(&self.store) {
             Ok(function) => function,
             Err(error) => return ending(&error),
         };
-        let mut call = function.call_resumable(&mut self.store, ());
+        let mut call = function.call_resumable(&mut self.store, arguments);
         loop {
             let paused = match call {
                 Ok(TypedResumableCall::OutOfFuel(paused)) => paused,
@@ -210,8 +219,8 @@ impl Run {
 
     /// The work that was done.
     fn work(&self) -> u64 {
-        let used = self.limits.work - self.rest - self.left() + self.store.data().debt;
-        used.min(self.limits.work)
+        let used = self.budget - self.rest - self.left() + self.store.data().debt;
+        used.min(self.budget)
     }
 }
 

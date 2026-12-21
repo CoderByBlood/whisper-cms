@@ -83,7 +83,7 @@ pub fn told_with(site: &Site, env: &[(&str, &str)]) -> (String, String) {
 }
 
 /// The codes of every problem that `whisper validate` reports for the site of `shop`.
-fn codes(shop: &Shop) -> Vec<String> {
+pub fn codes(shop: &Shop) -> Vec<String> {
     let args = ["validate", "--site", "site/repository", "--format", "json"];
     let output = shop.whisper(&args, &[]);
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -174,11 +174,11 @@ fn without_the_publishers_key_none_is_loaded() {
 fn what_git_left_out_what_is_for_another_version_and_strangers_are_refused() {
     let left_out = gallery("1.2.0").without("assets/css/site.css");
     let later = Package::plugin("acme/later", "1.0.0")
-        .manifest_with("^0.2", "^0.3")
+        .manifest_with("^0.3", "^0.4")
         .signed(&acme())
         .unwrap();
     let earlier = Package::plugin("acme/earlier", "1.0.0")
-        .manifest_with("^0.2", "^0.0.9")
+        .manifest_with("^0.3", "^0.0.9")
         .signed(&acme())
         .unwrap();
     let site = site(&[
@@ -213,8 +213,8 @@ fn what_git_left_out_what_is_for_another_version_and_strangers_are_refused() {
     let (_, errors) = told(&site);
     let strangers = "warning: something in the folder extensions is not loaded: ";
     assert!(errors.starts_with(strangers), "{errors}");
-    assert!(errors.contains("host interface ^0.3"), "{errors}");
-    assert!(errors.contains("has 0.2.0"), "{errors}");
+    assert!(errors.contains("host interface ^0.4"), "{errors}");
+    assert!(errors.contains("has 0.3.0"), "{errors}");
 }
 
 #[test]

@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use super::{Capability, HostInterface, Requests};
+use super::{Capability, HostCall, HostInterface, Requests};
 
 /// What an import or an export of a module is.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -56,8 +56,12 @@ impl ModuleShape {
 /// A function that extensions can call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HostFunction {
-    /// The capability that it takes, whose module it is imported from.
-    pub capability: Capability,
+    /// Which call it is.
+    pub call: HostCall,
+    /// The module that it is imported from.
+    pub module: &'static str,
+    /// The capability that it takes, if any. One without is allowed only in some phases.
+    pub capability: Option<Capability>,
     /// Its name.
     pub name: &'static str,
     /// Its type, such as `(i32, i32) -> (i32)`.
@@ -69,17 +73,20 @@ pub struct HostFunction {
 pub enum EntryPoint {
     /// Once for each start of a server, before it listens.
     Start,
+    /// For each event that the extension subscribes to (specs/022-event-bus-phases research R4).
+    Event,
 }
 
 impl EntryPoint {
     /// Every entry point there is.
-    pub const ALL: &'static [Self] = &[Self::Start];
+    pub const ALL: &'static [Self] = &[Self::Start, Self::Event];
 
     /// The name of the function that the module exports for it.
     #[must_use]
     pub const fn export(self) -> &'static str {
         match self {
             Self::Start => "whispercms_start",
+            Self::Event => "whispercms_event",
         }
     }
 
@@ -88,6 +95,7 @@ impl EntryPoint {
     pub const fn signature(self) -> &'static str {
         match self {
             Self::Start => "() -> ()",
+            Self::Event => "(i32, i32) -> ()",
         }
     }
 
@@ -96,6 +104,7 @@ impl EntryPoint {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Start => "start",
+            Self::Event => "event",
         }
     }
 }
@@ -136,11 +145,22 @@ pub enum Misuse {
 impl HostInterface {
     /// The functions that extensions can call. Each reads or writes the memory that the module
     /// exports as [`Self::MEMORY`].
-    pub const FUNCTIONS: &'static [HostFunction] = &[HostFunction {
-        capability: Capability::Log,
-        name: "write",
-        signature: "(i32, i32, i32) -> (i32)",
-    }];
+    pub const FUNCTIONS: &'static [HostFunction] = &[
+        HostFunction {
+            call: HostCall::LogWrite,
+            module: "whispercms:log",
+            capability: Some(Capability::Log),
+            name: "write",
+            signature: "(i32, i32, i32) -> (i32)",
+        },
+        HostFunction {
+            call: HostCall::EventsRead,
+            module: "whispercms:events",
+            capability: None,
+            name: "read",
+            signature: "(i32, i32) -> (i32)",
+        },
+    ];
 
     /// The name under which a module exports its memory.
     pub const MEMORY: &'static str = "memory";
@@ -155,8 +175,7 @@ impl HostInterface {
     pub fn misuses(shape: &ModuleShape, requests: &Requests) -> BTreeSet<Misuse> {
         let imports = shape.imports.iter().flat_map(|import| {
             let known = Self::FUNCTIONS.iter().find(|function| {
-                (function.capability.import_module(), function.name)
-                    == (import.module.as_str(), import.name.as_str())
+                (function.module, function.name) == (import.module.as_str(), import.name.as_str())
             });
             let Some(function) = known else {
                 return vec![Misuse::UnknownImport {
@@ -164,9 +183,10 @@ impl HostInterface {
                     name: import.name.clone(),
                 }];
             };
-            let capability = function.capability;
-            let unrequested = (!requests.contains_key(&capability))
-                .then_some(Misuse::NotRequested { capability });
+            let unrequested = function
+                .capability
+                .filter(|capability| !requests.contains_key(capability))
+                .map(|capability| Misuse::NotRequested { capability });
             let name = format!("{}.{}", import.module, import.name);
             wrong_type(&name, function.signature, &import.item)
                 .into_iter()

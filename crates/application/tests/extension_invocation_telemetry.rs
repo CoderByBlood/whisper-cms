@@ -8,9 +8,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use application::extensions::{
-    Invocation, InvokePorts, LineLevel, LoadPorts, LoadedExtension, LogLine, invoke, load_installed,
+    Call, Invocation, InvokePorts, LineLevel, LoadPorts, LoadedExtension, LogLine, invoke,
+    load_installed,
 };
-use domain::extension::{Capability, Ending, EntryPoint, Need, Voice};
+use domain::extension::{Capability, Ending, InvocationLimits, Need, Voice};
 use testkit::fakes::{FakeExtensionStates, FakeMetrics, FakePackageFiles, FakeSandbox};
 use testkit::packages::Package;
 use testkit::telemetry::{Captured, CapturedEvent, capture};
@@ -60,7 +61,12 @@ fn invoking(result: Invocation, seconds: &[u64]) -> Captured {
         };
         for second in seconds {
             let now = Duration::from_secs(*second);
-            invoke(&ports, &extension, EntryPoint::Start, now);
+            invoke(
+                &ports,
+                &extension,
+                &Call::start(&InvocationLimits::STANDARD),
+                now,
+            );
         }
     });
     captured.metrics = metrics.recorded();
@@ -299,7 +305,12 @@ fn the_end_of_a_quarantine_is_told() {
         };
         for second in [1, 1, 1, 1, 1, 62] {
             let now = Duration::from_secs(second);
-            invoke(&ports, &extension, EntryPoint::Start, now);
+            invoke(
+                &ports,
+                &extension,
+                &Call::start(&InvocationLimits::STANDARD),
+                now,
+            );
         }
     });
     let ended = events(&captured, "is out of quarantine");

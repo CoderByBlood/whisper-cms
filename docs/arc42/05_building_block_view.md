@@ -18,7 +18,7 @@ WhisperCMS
 ├── Core (kernel)                    trusted; pure logic and ports only
 │    ├── Domain                      entities, value objects, domain rules
 │    ├── Application services        use cases, change-proposal handling, ports
-│    └── Event bus                   typed events, phase rules, dispatch order
+│    └── Event bus                   typed events, request phases, dispatch order and budgets
 ├── Runtime adapters                 trusted; implement application ports
 │    ├── Extension host
 │    │    ├── Package validator      signature, manifest, capabilities
@@ -53,7 +53,7 @@ WhisperCMS
 | **Runtime Adapters** | Stateful runtime services implementing application ports: the extension host, the template engine, and the agent runtime. |
 | **Extension Host** | Runtime adapter, `adapter-sandbox`, that runs the extensions whose packages `application` has checked (AD-073): WebAssembly execution, capability enforcement, execution budgets, and the host services offered to extensions. It decides nothing: `application` says what an extension may use and when it is left alone. |
 | **Extensions** | Untrusted, publisher-signed plugins and themes, delivered as WebAssembly modules. An extension that declares agents is an agentic extension. |
-| **Event Bus** | Pure core logic defining typed events and commands, phase rules, and dispatch order; the extension host executes the handlers it selects. |
+| **Event Bus** | `EventBus` in `application`: it takes each request through its phases and dispatches events to the handlers that subscribe to them, in a fixed order and within a budget, through the `Sandbox` port. The events, their data, the phases, and the shares of the budget are pure rules in `domain` (AD-081). |
 | **Server Runtime** | Web-facing delivery process (ingress controller and web server) that routes page requests to theme handlers and plugin endpoint routes to plugin handlers, serves content, and dispatches events to plugins. |
 | **Admin Client Runtime** | Local-first native application on macOS, Windows, Linux, Android, iOS, and iPadOS, used for authoring, configuration, extension management, change-proposal review, and site publishing. It meets WCAG 2.2 AA and its UI is localizable, including right-to-left layouts. |
 | **CLI Interface** | Command-line control surface for setup, migration, and maintenance operations. |
@@ -69,8 +69,8 @@ The building blocks map onto concentric circles of crates. Source-code dependenc
 | Circle | Crates | Contains |
 | ------ | ------ | -------- |
 | **Domain** | `domain` | Entities, value objects, and domain rules. Pure; no I/O, async runtime, framework, or storage-engine crates. |
-| **Application** | `application` | Use cases and the ports they need, e.g. `ContentRepository`, `IndexStore`, `ProposalQueue`, `Clock`, plus the pure event-bus rules. |
-| **Adapters** | `adapter-telemetry`, `adapter-config`, `adapter-git`, `adapter-policy`, `adapter-secrets`, `adapter-signing`, `adapter-wasm`, `adapter-sandbox`, `adapter-index`, `adapter-markup`, `adapter-cache`, `adapter-ops`, `adapter-http`, `adapter-acme`, `adapter-models`, … | One crate per external concern, each implementing application ports. Runtime adapters (extension host, template engine, agent runtime) are adapter crates too; the model gateway and policy engine are outbound adapters. `adapter-telemetry` builds the diagnostics subscriber, implements the `Metrics` port with OpenTelemetry, and exports over OTLP (AD-043). `adapter-config` reads and writes the configuration files in TOML, and reads and writes content front matter in TOML and a strict subset of YAML through the `FrontMatter` port and lists and reads content files through the `ContentFiles` port (AD-050); it also reads package folders and writes their lists through `PackageFiles` and `PackageSeal`; and `adapter-git` creates, clones, pulls, verifies, and reads site repositories with `gix`, writing the working copy itself (AD-044, AD-045, AD-048). `adapter-policy` implements the `PolicyEngine` port with Cedar (AD-046). `adapter-markup` implements the `ContentMarkup` port: it turns a body into safe HTML with `comrak` and `ammonia`, and reports what in a body is not permitted (AD-060). `adapter-http` is the web server: its ingress controller admits or refuses each request (AD-068), and it asks the `Answers` trait of `application::serving` what each admitted address answers (AD-065). `adapter-cache` implements the `RenderedItems` port, which keeps rendered content in memory (AD-066), and `adapter-git` also implements `MediaFiles`, the media of the served commit, and `PackagePlace`, which puts an extension package in the working copy. `adapter-wasm` implements the `ModuleReader` port with `wasmparser`: it says whether a module is valid and within the limits, and cannot run one (AD-076). `adapter-secrets` implements the `SecretsStore` and `KeySource` ports: each instance's sealed secrets file and the platform, file, or variable that supplies its key (AD-047). No other adapter may depend on it, so only a binary can give a component access to secrets. |
+| **Application** | `application` | Use cases and the ports they need, e.g. `ContentRepository`, `IndexStore`, `ProposalQueue`, `Clock`, `Sandbox`, plus the event bus and the trait `RequestPhases`. |
+| **Adapters** | `adapter-telemetry`, `adapter-config`, `adapter-git`, `adapter-policy`, `adapter-secrets`, `adapter-signing`, `adapter-wasm`, `adapter-sandbox`, `adapter-index`, `adapter-markup`, `adapter-cache`, `adapter-ops`, `adapter-http`, `adapter-acme`, `adapter-models`, … | One crate per external concern, each implementing application ports. Runtime adapters (extension host, template engine, agent runtime) are adapter crates too; the model gateway and policy engine are outbound adapters. `adapter-telemetry` builds the diagnostics subscriber, implements the `Metrics` port with OpenTelemetry, and exports over OTLP (AD-043). `adapter-config` reads and writes the configuration files in TOML, and reads and writes content front matter in TOML and a strict subset of YAML through the `FrontMatter` port and lists and reads content files through the `ContentFiles` port (AD-050); it also reads package folders and writes their lists through `PackageFiles` and `PackageSeal`; and `adapter-git` creates, clones, pulls, verifies, and reads site repositories with `gix`, writing the working copy itself (AD-044, AD-045, AD-048). `adapter-policy` implements the `PolicyEngine` port with Cedar (AD-046). `adapter-markup` implements the `ContentMarkup` port: it turns a body into safe HTML with `comrak` and `ammonia`, and reports what in a body is not permitted (AD-060). `adapter-http` is the web server: its ingress controller admits or refuses each request (AD-068), and it asks the `Answers` trait of `application::serving` what each admitted address answers (AD-065), and takes each request through the phases of `RequestPhases`, which it is generic over (AD-081). `adapter-cache` implements the `RenderedItems` port, which keeps rendered content in memory (AD-066), and `adapter-git` also implements `MediaFiles`, the media of the served commit, and `PackagePlace`, which puts an extension package in the working copy. `adapter-wasm` implements the `ModuleReader` port with `wasmparser`: it says whether a module is valid and within the limits, and cannot run one (AD-076). `adapter-secrets` implements the `SecretsStore` and `KeySource` ports: each instance's sealed secrets file and the platform, file, or variable that supplies its key (AD-047). No other adapter may depend on it, so only a binary can give a component access to secrets. |
 | **Binaries** | server, admin clients, CLI | Composition roots that choose and wire concrete adapters. |
 | **Test kit** | `testkit` | In-memory fakes of the ports and their conformance suites. Depends on `domain` and `application`; other crates use it only as a dev-dependency, so it is never part of a shipped binary (AD-035). |
 | **Development tooling** | `xtask` | The local guardrails behind `cargo xtask check` (AD-041). Outside the circles: it depends on no workspace crate, and no crate may depend on it, so it is never part of a shipped binary. |
@@ -101,7 +101,7 @@ Defines core concepts:
 ### **Application Services**
 Implements:
 - Content modeling, revisioning, and validation.
-- Event dispatch rules: subscription registry, phase rules, and dispatch order. Handlers are executed by the extension host, not by the core.
+- Event dispatch: subscriptions, phases, dispatch order, and budgets. The event bus asks the extension host, through the `Sandbox` port, to run each handler; the core runs no extension code itself.
 - Change-proposal handling: validation, a decision through the policy-engine port, recording, and application.
 - Coordination between Git, the content index, the operational store, and the extension data store, with no cross-store transactions.
 - The ports implemented by the runtime adapters: extension execution, template rendering, and agent scheduling.
@@ -154,7 +154,7 @@ The server's components are shown in views drawn from the same model, one per ru
 | **Theme Handlers** | Theme code, running in the sandbox, that owns page routes and request handling (GET, POST, etc., including form submissions), applies response proposals, and controls presentation. It may turn validated visitor input into change proposals. |
 | **Plugin Handlers** | Plugin code, running in the sandbox, that reacts to events with response proposals, serves the plugin's own endpoint routes (for example webhooks and callbacks), and may submit change proposals. |
 | **Agents** | Agent code of agentic extensions, running in the sandbox as agent tasks and never on the request path. |
-| **Event Bus** | Pure core logic: typed events and commands, phase rules, and dispatch order. The extension host executes the handlers. |
+| **Event Bus** | `EventBus` in `application`: takes each request through the phases observe, propose, apply, and finalize, and runs the handlers of each event, in the order of the extensions' names and within a shared budget. The extension host runs them. |
 | **Core Services** | Domain and application services: content, revisioning, change-proposal validation, and policy decisions. |
 | **Extension Host** | Runtime adapter: verifies package signatures, validates manifests, manages the sandbox lifecycle, enforces capabilities and execution budgets, and serves the capability-gated host services. |
 | **Agent Runtime** | Runtime adapter that schedules and supervises agent tasks outside the request path. |
@@ -169,10 +169,10 @@ The server's components are shown in views drawn from the same model, one per ru
 
 ### **Runtime Flow (from delivery diagram)**
 1. Request arrives → Ingress validates → Theme page route matched.
-2. Theme dispatches request events to plugins.
+2. Theme dispatches request events to plugins. Today the web server observes every admitted request, and the handlers of `request.received`, `content.resolved`, and `response.answering` run before the answer is sent (AD-081).
 3. Plugins return response proposals, such as metadata enrichment or response modifications.
 4. Theme renders via templates; validated visitor input (for example a form submission) may become a change proposal.
-5. Response written to stream → Plugin processing finalized.
+5. Response written to stream → Plugin processing finalized: the handlers of `response.sent` run when the body is dropped, written to its end or cut short.
 
 A request to a plugin endpoint route passes the same ingress validation and is handled by that plugin under the same budgets. No step in this flow performs or waits for a model interaction. Agent tasks run outside it (see 5.5).
 
@@ -209,17 +209,17 @@ A request to a plugin endpoint route passes the same ingress validation and is h
 | Component | Description |
 | --------- | ----------- |
 | **Extension Host** | Runtime adapter that manages extension loading, sandbox lifecycle, host services, and communication. |
-| **Package Validator** | The use case `check_package` in `application::extensions`, not part of the host (AD-073). On install and on every load it checks a package's files, the list of their digests, the publisher's signature over the list, the trust that the policy gives the key, the manifest, the host interface it requires, and the module. An unsigned or mismatched package is not loaded. Capabilities, event subscriptions, routes, and agents join the manifest with the features that bring them; until then a manifest that names them is refused. |
+| **Package Validator** | The use case `check_package` in `application::extensions`, not part of the host (AD-073). On install and on every load it checks a package's files, the list of their digests, the publisher's signature over the list, the trust that the policy gives the key, the manifest, the host interface it requires, and the module. An unsigned or mismatched package is not loaded. Capabilities and event subscriptions are part of the manifest; routes, configuration, and agents join it with the features that bring them, and until then a manifest that names them is refused. |
 | **WebAssembly Sandbox** | Executes extension modules with isolated memory, bounded resources, and only the host interfaces their capabilities allow. |
-| **Event Interface** | Exposes structured event types: request, content, response, and system. |
+| **Event Interface** | Six events: `request.received`, `content.resolved`, `response.answering`, `response.sent`, `system.started`, and `system.stopping`. A handler reads the data of its event as canonical JSON through the host call `read` (AD-082). |
 | **Theme Adapter** | Bridges theme commands (HTTP handlers) to templates and the response. |
-| **Plugin Adapter** | Delivers events to plugin handlers, collects their response proposals, and invokes their endpoint routes. |
+| **Plugin Adapter** | Delivers events to plugin handlers, collects their response proposals, and invokes their endpoint routes. Today the event bus delivers events, and handlers only observe them. |
 | **Agent Runtime** | Runtime adapter that schedules and supervises agent tasks outside the request path. |
 | **Model Gateway** | Outbound adapter (`adapter-models`); the only route from an agent to a model; applies capability, policy, credential, and usage controls. |
 
 ### Extension Package
 An extension is delivered as a package, a folder (AD-074) containing:
-- a **manifest**, `extension.toml`, describing its type, version, and the host interface it requires, the capabilities it requests, and later its configuration schema, event subscriptions, page or endpoint routes, and any agents;
+- a **manifest**, `extension.toml`, describing its type, version, and the host interface it requires, the capabilities it requests, the events it subscribes to, and later its configuration schema, page or endpoint routes, and any agents;
 - a **WebAssembly module**, `module.wasm`, containing all of its executable logic;
 - for themes, **templates and static assets**, in `templates/` and `assets/`;
 - the **list** of every file with its SHA-256, `files.sha256`, whose own SHA-256 is the package's fingerprint;
@@ -271,13 +271,15 @@ Themes may also set the response status and headers and control the final respon
 Bulk and streaming work stays in the host. Extensions exchange small typed values and descriptors with the host instead of whole bodies, which keeps the cost of crossing the sandbox boundary low.
 
 ### Phases of Request Handling
-Each request passes through four conceptual phases:
-1. Observe — The host publishes typed request and content events.
-2. Propose — Plugins handle those events in their sandboxes and return response proposals.
-3. Apply — The Theme reads the aggregated response proposals, resolves order and conflicts, and applies them through host services.
-4. Finalize — The response stream is written and all request-scoped state is discarded.
+Each request passes through four phases, each once and in this order (AD-081):
+1. Observe — The web server gathers the request, its content, and its answer, and the event bus makes their events.
+2. Propose — Plugins handle `request.received`, `content.resolved`, and `response.answering` in their sandboxes and, later, return response proposals.
+3. Apply — The Theme reads the aggregated response proposals, resolves order and conflicts, and applies them through host services. Today there is nothing to apply.
+4. Finalize — After the body is written to its end or cut short, plugins handle `response.sent`, and all request-scoped state is discarded.
 
-Handlers run only in their appropriate phase; invoking actions out of phase yields a clear error, ensuring predictable ordering and preventing feedback loops.
+The phases are types in `application`: the trait `RequestPhases` gives `Observed`, `Proposed`, and `Applied`, each of which only the next phase takes, so a phase cannot be skipped or repeated, and the compiler says so. `adapter-http` is generic over the trait, with no `dyn`, and gathers the facts of a request only if someone observes them. `system.started` and `system.stopping` run in a phase of their own, outside requests.
+
+Each phase allows some host calls: `read` in propose, finalize, and system; `write` in those and at start. A call that is not allowed returns −1 and does nothing; it is counted and logged at most once a minute for each extension. A handler cannot cause another event, so there is no feedback loop.
 
 ### Change Proposals
 No extension code — plugin, theme, or agent — has direct write access to content, configuration, data stores, or Git. The only way extension code changes anything that persists is by submitting a **change proposal** to the core. A change proposal is distinct from a response proposal, which affects only the response being served and never persists.
@@ -322,17 +324,20 @@ Extension code therefore runs in one of two contexts:
 ### Execution Budgets
 Every invocation runs under host-enforced limits on work, memory, and execution time. Work is counted in units, so the same invocation ends in the same place on every machine; the limit in time is there for machines that are too slow (AD-078). Limits for request-path handlers are set once at the host level and apply uniformly to all extensions, which avoids extension-specific quota systems. Agent tasks run under separate budgets that also cover model usage.
 
+The handlers of one request share a budget of 40 million units and 50 ms before its answer is sent, in equal, fixed shares, each at most what one invocation may take; those of `response.sent` have a budget of the same size of their own, and those of system events the limits of one invocation (AD-081). A share that is not used, because its extension is in quarantine or no place is free, goes to no one.
+
 ### Capability Manifests
-Today there is one capability, `log`. In the manifest, an extension requests each as `required` or `optional`; the policy of the site grants them by name in files of the kind `grants`; and an extension has only what is in both (AD-079). Without a required one it is not loaded; without an optional one it runs, and each use is denied, counted, and logged.
+Today there are two capabilities: `log`, and `observe-requests`, which lets an extension receive the events of visitors' requests (AD-083). In the manifest, an extension requests each as `required` or `optional`; the policy of the site grants them by name in files of the kind `grants`; and an extension has only what is in both (AD-079). Without a required one it is not loaded; without an optional one it runs, and each use is denied, counted, and logged.
 
 Every extension declares a Capability Manifest specifying which events it may observe and which host interfaces it may call. The manifest is checked at load time, and only the granted host interfaces are made available to that extension’s module. Capabilities are additive but not hierarchical — Themes require response-writing capabilities, whereas Plugins may be restricted to read and response-proposal capabilities. No capability grants a direct persistent write; persistent changes are always change proposals. Endpoint routes, per-extension data storage, and outbound network access are separate capabilities. Model access is a separate capability that must be declared per agent and granted explicitly.
 
 ### Host Services for Extensions
-The extension host offers these services to extension code, each only with the corresponding granted capability. The first one, writing to the site's log, is there today:
+The extension host offers these services to extension code, each only with the corresponding granted capability. The first two, writing to the site's log and reading the event being handled, are there today:
 
 | Service | Description |
 | ------- | ----------- |
 | **Log** | Lines for the site's log, with the extension's name; limited in length and number, and shown without effect on a terminal. |
+| **Events** | The data of the event being handled, as canonical JSON of at most 16 KiB, copied into the module's memory by `read` (AD-082). Only listed headers pass, and never cookies, credentials, the visitor's address, or the body (AD-083). |
 | **Content queries** | Read access to content and metadata in the content index. |
 | **Change-proposal submission** | The only write path for extension code (see Change Proposals). |
 | **Extension data storage** | Host-provided per-extension storage in the extension data store, an authoritative store under the same rules as the operational store. Writes happen only through change proposals decided by policy. |

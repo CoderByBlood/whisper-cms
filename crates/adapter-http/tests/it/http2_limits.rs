@@ -21,7 +21,7 @@ fn site(limits: Limits) -> Encrypted {
 
 /// A site that has `answers` too.
 fn site_with(limits: Limits, answers: FakeAnswers) -> Encrypted {
-    let answers = answers.with("/", Answer::NoTheme).with_file(
+    let answers = answers.with("/", Answer::NoTheme { item: None }).with_file(
         "/large",
         &vec![7; 400_000],
         MediaType::UNKNOWN,

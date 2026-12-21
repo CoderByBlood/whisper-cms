@@ -264,7 +264,8 @@
         "package",
         "trusted",
         "capabilities",
-        "grant"
+        "grant",
+        "events"
       ],
       "additionalProperties": false,
       "properties": {
@@ -357,6 +358,39 @@
         },
         "grant": {
           "description": "The lines that grant it everything it requests, for a file of the policy with `kind = \"grants\"`: its whole entry. `null` when nothing is missing or no site was named.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "events": {
+          "description": "The events it subscribes to, in their order (docs/extensions.md, Events). Empty for one that subscribes to none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/event"
+          }
+        }
+      }
+    },
+    "event": {
+      "type": "object",
+      "required": [
+        "name",
+        "shows",
+        "needs"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "The event, such as `request.received`.",
+          "type": "string"
+        },
+        "shows": {
+          "description": "What it shows the extension.",
+          "type": "string"
+        },
+        "needs": {
+          "description": "The capability that it needs, such as `observe-requests`; `null` when it needs none.",
           "type": [
             "string",
             "null"

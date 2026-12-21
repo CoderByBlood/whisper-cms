@@ -25,7 +25,7 @@ fn site(proxies: &[&str]) -> Running {
     Running::by(
         rules,
         one,
-        FakeAnswers::default().with("/", Answer::NoTheme),
+        FakeAnswers::default().with("/", Answer::NoTheme { item: None }),
     )
 }
 

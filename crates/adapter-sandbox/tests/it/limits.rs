@@ -6,8 +6,8 @@ use std::thread;
 use std::time::Duration;
 
 use adapter_sandbox::{PreparedModule, WasmSandbox};
-use application::extensions::{Invocation, Sandbox};
-use domain::extension::{Ending, EntryPoint, InvocationLimits};
+use application::extensions::{Call, Invocation, Sandbox};
+use domain::extension::{Ending, InvocationLimits};
 use testkit::attackers::attackers;
 use testkit::conformance::sandbox::{Samples, log_access};
 
@@ -67,7 +67,7 @@ fn portions_change_nothing_about_the_work() {
 fn the_first_call_does_the_same_work_as_later_ones() {
     let sandbox = WasmSandbox::new(PATIENT);
     let module = sandbox.prepare(&module(BUSY)).unwrap();
-    let once = || sandbox.run(&module, EntryPoint::Start, &log_access(true));
+    let once = || sandbox.run(&module, &Call::start(&PATIENT), &log_access(true));
     let first = once();
     assert_eq!([once(), once()], [first.clone(), first]);
 }
@@ -235,7 +235,8 @@ fn only_so_many_run_at_once_and_one_more_waits_for_its_time() {
     let sandbox = WasmSandbox::new(limits);
     let endless = sandbox.prepare(&samples.endless).unwrap();
     let silent = sandbox.prepare(&samples.silent).unwrap();
-    let run = |module: &PreparedModule| sandbox.run(module, EntryPoint::Start, &log_access(true));
+    let run =
+        |module: &PreparedModule| sandbox.run(module, &Call::start(&limits), &log_access(true));
     let (sender, results) = mpsc::channel();
     let begin = Barrier::new(4);
     thread::scope(|scope| {
@@ -272,7 +273,11 @@ fn a_server_stops_every_attacker_within_its_limits() {
     let sandbox = WasmSandbox::default();
     for attacker in attackers() {
         let module = sandbox.prepare(&attacker.module()).unwrap();
-        let result = sandbox.run(&module, EntryPoint::Start, &log_access(true));
+        let result = sandbox.run(
+            &module,
+            &Call::start(&InvocationLimits::STANDARD),
+            &log_access(true),
+        );
         assert!(result.work <= InvocationLimits::STANDARD.work);
         assert!(result.lines.len() <= InvocationLimits::STANDARD.lines);
     }

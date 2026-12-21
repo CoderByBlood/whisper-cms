@@ -26,6 +26,7 @@ mod content_validate;
 mod extension_check;
 mod extension_commit;
 mod extension_docs;
+mod extension_events;
 mod extension_install;
 mod extension_installed;
 mod extension_invoke;

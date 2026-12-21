@@ -29,7 +29,9 @@ impl Terminal {
     pub fn run(directory: &Path, args: &[&str], env: &[(&str, &str)]) -> Self {
         let size = PtySize {
             rows: 24,
-            cols: 200,
+            // Wide enough for a line of the log with the data of an event: the console of Windows
+            // breaks longer lines, and repeats a character where it does.
+            cols: 1_000,
             pixel_width: 0,
             pixel_height: 0,
         };

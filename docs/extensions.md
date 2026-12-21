@@ -58,6 +58,7 @@ a capability only if both say so, and there is no grant for every extension.
 | Capability | What it allows |
 | ---------- | -------------- |
 | `log` | write lines to the site's log |
+| `observe-requests` | receive the method, path, query, and some headers of each visitor request |
 
 ```toml
 [capabilities.log]
@@ -67,6 +68,10 @@ need = "required"
 `need` is `required` if the extension cannot do without it: it is not loaded until it is granted. It
 is `optional` if it can: the extension is loaded, and each use is denied, counted, and told in the log.
 The module must not use a capability that the manifest does not request.
+
+`observe-requests` is no function to call: it decides whether the extension receives the
+[events](#events) of visitors' requests. Without it, an extension that requires it is not loaded, and
+one that requests it as optional receives only the events of the system.
 
 `whisper validate` also tells of grants and requests that do not match. These notices are no problems:
 
@@ -168,7 +173,7 @@ schema = 1
 id = "acme/gallery"
 version = "1.2.0"
 kind = "plugin"
-host_interface = "^0.2"
+host_interface = "^0.3"
 
 name = "Gallery"
 description = "Shows pictures in a grid."
@@ -182,25 +187,30 @@ homepage = "https://acme.example/gallery"
 | `id` | string | yes | — | The publisher and the extension's name, as `publisher/name`. |
 | `version` | string | yes | — | The extension's version, a semantic version such as `1.2.0`. |
 | `kind` | string | yes | — | What the extension is: `plugin` or `theme`. |
-| `host_interface` | string | yes | — | The versions of the host interface it works with, such as `^0.2`. |
+| `host_interface` | string | yes | — | The versions of the host interface it works with, such as `^0.3`. |
 | `name` | string | no | — | The extension's name for people, at most 200 characters. |
 | `description` | string | no | — | What it does, on one line of at most 500 characters. |
 | `license` | string | no | — | Its licence, such as `Apache-2.0`, at most 100 characters. |
 | `homepage` | string | no | — | Where to read more: an `https` or `http` address without credentials. |
 | `capabilities` | table | no | — | The capabilities it requests, each a `[capabilities.<name>]` table. |
+| `events` | array of strings | no | — | The events it subscribes to, such as `["request.received"]`; plugins only. |
 
 The name before the `/` in `id` is the publisher's name in the site's policy. It and the
 extension's name are also names of folders, so the rules for files' names hold for them too.
 
 A capability is requested as [above](#capabilities), with the setting `need`.
 
-Any other setting is refused. `events`, `routes`, `configuration`, and `agents` are refused
-with `not-supported-yet`: later versions of WhisperCMS will support them.
+`events` lists the [events](#events) that the extension handles, each once. A theme has none.
+Because TOML puts every setting after a table into that table, write `events` before the first
+`[capabilities.<name>]`.
+
+Any other setting is refused. `routes`, `configuration`, and `agents` are refused with
+`not-supported-yet`: later versions of WhisperCMS will support them.
 
 ### The host interface
 
 The **host interface** is what WhisperCMS offers to modules. It has a version of its own, which is
-`0.2.0` in this version. `host_interface` is a range as Cargo writes it: `^0.2` accepts every `0.2`
+`0.3.0` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
 version, and `>=1.2, <1.5` those between. An extension whose range does not include the version of
 the running WhisperCMS is refused with `incompatible-host`, which says which of the two to update.
 
@@ -213,7 +223,7 @@ and exports that do not fit the host interface.
 
 ## The host interface for modules
 
-This is all of version 0.2.0.
+This is all of version 0.3.0.
 
 ### What WhisperCMS calls
 
@@ -222,6 +232,7 @@ A module may export these functions. Any other export whose name begins with `wh
 | Export | Type | When it is called |
 | ------ | ---- | ----------------- |
 | `whispercms_start` | `() -> ()` | Once when a server starts, before it answers. If it fails, the extension is not loaded. |
+| `whispercms_event` | `(i32, i32) -> ()` | For each [event](#events) that the manifest subscribes to. A module has it when, and only when, `events` lists any. |
 
 ### What a module can call
 
@@ -230,6 +241,7 @@ Any other import is refused. A module that imports one of these also exports its
 | Module | Function | Type | Capability |
 | ------ | -------- | ---- | ---------- |
 | `whispercms:log` | `write` | `(i32, i32, i32) -> (i32)` | `log` |
+| `whispercms:events` | `read` | `(i32, i32) -> (i32)` | — |
 
 `write(level, address, length)` writes a line to the site's log, with the extension's name. `level` is
 0 for debug, 1 for information, 2 for a warning, and 3 for an error. `address` and `length` say where
@@ -241,6 +253,94 @@ the line is in the module's memory, as UTF-8. It returns:
 
 Another level, bytes outside the memory, and bytes that are not UTF-8 are a fault, which ends the
 invocation. Control characters in a line are shown in the log, and have no effect there.
+
+`read(address, capacity)` copies the data of the event being handled to `address` in the module's
+memory, if `capacity` is at least its length, and returns its length either way, so that a module can
+ask again with more room. It returns `-1` when there is no event to read, as in `whispercms_start`.
+Bytes outside the memory are a fault. Like `write`, it costs 100 units and 1 more for each 32 bytes.
+
+A call that is not allowed where it is made returns `-1` and does nothing. It is counted, and told in
+the log at most once a minute for each extension. The table of [phases](#phases) says which calls are
+allowed where.
+
+### Events
+
+An **event** is something that happens in WhisperCMS. A plugin lists the events that it handles in
+`events`, and WhisperCMS calls `whispercms_event(event, length)` for each: `event` is the number of the
+event, and `length` the length of its data, which `read` gives.
+
+| Number | Event | When | Capability |
+| ------ | ----- | ---- | ---------- |
+| 1 | `request.received` | A visitor's request has arrived, before it is answered. | `observe-requests` |
+| 2 | `content.resolved` | The request's address was found to be a post, a page, or an item of a declared type. | `observe-requests` |
+| 3 | `response.answering` | The answer is ready, before it is sent. | `observe-requests` |
+| 4 | `response.sent` | The answer was sent, or the visitor went away. | `observe-requests` |
+| 5 | `system.started` | The server has started, before it listens. | — |
+| 6 | `system.stopping` | The server was told to stop, before it closes. | — |
+
+In this version events are only observed: what a handler does changes no answer. Handlers that
+change answers come with later versions of the host interface.
+
+### The data of an event
+
+The data is JSON in UTF-8, without spaces, with the keys in the order below:
+
+| Event | Data |
+| ----- | ---- |
+| `request.received` | `method`, `path`, `query` (or `null`), `headers`, `cut` |
+| `content.resolved` | `kind` (`post`, `page`, or the name of a declared type), `address`, `cut` |
+| `response.answering` | `status`, `headers`, `cut` |
+| `response.sent` | `status`, `bytes` (of the body that was sent), `complete` (whether it was sent to its end), `milliseconds` (from the request to the end), `cut` |
+| `system.started`, `system.stopping` | `commit` (the commit that the site is served from) |
+
+For example:
+
+```json
+{"method":"GET","path":"/blog/","query":"page=2","headers":{"accept":"text/html","user-agent":"Browser/1.0"},"cut":[]}
+```
+
+`headers` has these headers, when the request or the answer has them, with names in lower case and in
+this order. No other header is ever passed, and neither is the visitor's address, a cookie, a
+password, or the body.
+
+| Of | Headers |
+| -- | ------- |
+| A request | `accept`, `accept-language`, `content-length`, `content-type`, `if-modified-since`, `if-none-match`, `origin`, `referer`, `user-agent` |
+| An answer | `cache-control`, `content-length`, `content-type`, `etag`, `last-modified`, `location` |
+
+The data of an event has at most 16 KiB, and each value at most 4 KiB. A longer value is cut at a
+character, and so are the values that would make the data longer. A header's bytes other than visible
+ASCII, spaces, and tabs are replaced by `�`. `cut` names each value that was cut or changed, such as
+`["path","headers.user-agent"]`.
+
+### Phases
+
+A request goes through **phases** in this order, each once. A handler runs in one phase, and can call
+only what that phase allows:
+
+| Phase | What runs | Calls allowed |
+| ----- | --------- | ------------- |
+| start | `whispercms_start` | `write` |
+| observe | WhisperCMS gathers the request, finds its content, and works out the answer | — |
+| propose | handlers of `request.received`, `content.resolved`, and `response.answering`, in this order | `write`, `read` |
+| apply | WhisperCMS applies the answer; handlers that change it come later | — |
+| finalize | handlers of `response.sent`, after the answer was sent | `write`, `read` |
+| system | handlers of `system.started` and `system.stopping` | `write`, `read` |
+
+The handlers of one event run one after another, in the order of the extensions' full names. A handler
+cannot cause another event.
+
+### Budgets
+
+The handlers of `request.received`, `content.resolved`, and `response.answering` share a budget of
+40,000,000 units of work and 50 milliseconds for each request. Each handler gets an equal share, and at
+most what an invocation may take: with 4 handlers, each gets 10,000,000 units and 12.5 milliseconds. The
+handlers of `response.sent` have a budget of the same size of their own, and handlers of the system's
+events get what an invocation may take. A handler that does not run, because its extension is in
+quarantine or no place is free, leaves its share unused.
+
+A handler that fails, or runs out of its share, counts as a failure towards
+[quarantine](#quarantine). The answer is not affected.
 
 ### An example
 
@@ -269,9 +369,37 @@ schema = 1
 id = "acme/hello"
 version = "1.0.0"
 kind = "plugin"
-host_interface = "^0.2"
+host_interface = "^0.3"
 
 [capabilities.log]
+need = "required"
+```
+
+This one writes the data of each visitor's request to the log, as JSON. Its manifest lists the event
+and requests what it needs:
+
+```wat
+(module
+  (import "whispercms:log" "write" (func $write (param i32 i32 i32) (result i32)))
+  (import "whispercms:events" "read" (func $read (param i32 i32) (result i32)))
+  (memory (export "memory") 1)
+  (func (export "whispercms_event") (param $event i32) (param $length i32)
+    (drop (call $read (i32.const 0) (i32.const 16384)))
+    (drop (call $write (i32.const 1) (i32.const 0) (local.get $length)))))
+```
+
+```toml
+schema = 1
+id = "acme/requests"
+version = "1.0.0"
+kind = "plugin"
+host_interface = "^0.3"
+events = ["request.received"]
+
+[capabilities.log]
+need = "required"
+
+[capabilities.observe-requests]
 need = "required"
 ```
 
@@ -348,9 +476,14 @@ A package is refused with every problem that can be found, each with its file an
 | `memory-too-large` | The module's memory begins larger than an invocation may have. | Lower the memory that it begins with. |
 | `too-complex` | Checking the module would take too long. | Make it smaller, or split very large functions. |
 | `unknown-capability` | The manifest or the policy names a capability that does not exist. | Correct its name, or update WhisperCMS. |
+| `unknown-event` | The manifest subscribes to an event that does not exist. | Correct its name, or update WhisperCMS. |
+| `duplicate-event` | The manifest lists an event twice. | Delete one of them. |
+| `theme-events` | A theme subscribes to events. | Delete `events`, or make it a plugin. |
+| `events-without-handler` | The manifest subscribes to events, and the module does not export `whispercms_event`. | Export it, or delete `events`. |
+| `handler-without-events` | The module exports `whispercms_event`, and the manifest subscribes to no event. | List the events in `events`, or delete the export. |
 | `unknown-import` | The module imports what the host interface does not have. | Build it without that import. |
 | `wrong-import-type` | The module imports a function with another type than it has. | Declare it as the table of functions says. |
-| `capability-not-requested` | The module uses a capability that its manifest does not request. | Add the lines that are shown to the manifest. |
+| `capability-not-requested` | The module uses a capability that its manifest does not request, or the manifest subscribes to events that need one. | Add the lines that are shown to the manifest. |
 | `unknown-entry-point` | The module exports a name that begins with `whispercms_` and is never called. | Correct the name, or choose another. |
 | `no-memory` | The module calls functions that read its memory, and does not export it. | Export the memory as `memory`. |
 | `capability-not-granted` | The policy does not grant the extension what it requires. | Add the lines that are shown to the policy, if you want to allow it. |
