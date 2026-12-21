@@ -93,13 +93,14 @@ pub fn site_with(packages: &[(String, Package)], grants: &[(String, &[&str])]) -
     site
 }
 
-/// Serves `site`, asks for each of `requests` (a path and headers) and waits until each is sent,
-/// then stops the server and gives what it showed.
+/// Serves `site`, asks for each of `requests` (a path and headers) and waits until the server showed
+/// `sent` once for each, then stops the server and gives what it showed.
 pub fn served(site: &Site, requests: &[(&str, &[&str])], sent: &str) -> String {
     let (mut terminal, address) = serving(site);
-    for (path, headers) in requests {
+    for (index, (path, headers)) in requests.iter().enumerate() {
         ask(address, "GET", path, headers).unwrap();
-        terminal.wait_for(sent);
+        // The handlers of `response.sent` run after the answer, which does not wait for them.
+        terminal.wait_for_times(sent, index + 1);
     }
     terminal.type_keys(CTRL_C);
     let (succeeded, shown) = terminal.finish();
@@ -146,7 +147,7 @@ fn a_handler_per_event_hears_each_in_its_phase_and_what_was_cut() {
         let shown = served(
             &site,
             &[("/about/", &[]), ("/about/", &[long.as_str()])],
-            "response.sent",
+            "text=\"response.sent ",
         );
         let said = said_by(&shown, "fixtures/each");
         let status = said
