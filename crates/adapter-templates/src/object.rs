@@ -21,6 +21,11 @@ impl Html {
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The HTML as text, shared.
+    pub(crate) fn shared(&self) -> Arc<str> {
+        Arc::clone(&self.0)
+    }
 }
 
 impl Object for Html {

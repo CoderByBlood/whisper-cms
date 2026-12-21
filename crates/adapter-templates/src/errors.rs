@@ -63,6 +63,11 @@ impl io::Write for Page {
         Ok(bytes.len())
     }
 
+    /// The engine writes whole pieces of text, so there is nothing to retry.
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.write(bytes).map(drop)
+    }
+
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }

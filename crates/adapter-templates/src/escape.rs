@@ -81,68 +81,63 @@ pub(crate) fn format(
     written.map_err(Error::from)
 }
 
-/// How an output that is not in text is written.
-#[derive(Clone, Copy, Debug)]
-enum How {
-    /// With entities.
-    Entities,
-    /// Percent-encoded for a later part of an address.
-    Percent,
-    /// As [`INVALID`]: an address with a scheme that is not allowed.
-    Invalid,
-}
+/// The characters that percent-encoding keeps, besides ASCII letters and digits.
+const KEPT: &[u8] = b"-._~/";
 
-/// An output that an escaper has checked for its place, which [`format`] writes straight into the
-/// page as `how` says, so that nothing is copied for it.
+/// An output that is percent-encoded for a later part of an address, which [`format`] writes
+/// straight into the page, so that nothing is copied for it.
 #[derive(Debug)]
-struct Escaped {
-    value: Value,
-    how: How,
-}
+struct Escaped(Value);
 
 impl Escaped {
     fn write(&self, out: &mut impl fmt::Write) -> fmt::Result {
-        match self.how {
-            How::Entities => escape_into(out, &text(&self.value)),
-            How::Percent => percent_into(out, &text(&self.value), b"-._~/"),
-            How::Invalid => out.write_str(INVALID),
-        }
+        percent_into(out, &text(&self.0), KEPT)
     }
 }
 
 /// Only the formatter reads it: the escaper is the last step of its output.
 impl Object for Escaped {}
 
-/// `value`, to be written as `how` says, charging the work of its text.
-fn escaped(state: &State<'_, '_>, value: &Value, length: usize, how: How) -> Result<Value, Error> {
-    charge(state, length).map(|()| {
-        Value::from_object(Escaped {
-            value: value.clone(),
-            how,
-        })
-    })
+/// What `value` is written as when it is escaped with entities: itself, which the formatter
+/// escapes, or for cleaned HTML its text, so that nothing is allocated for it.
+fn entities(value: &Value) -> Value {
+    value
+        .downcast_object_ref::<Html>()
+        .map_or_else(|| value.clone(), |html| Value::from(html.shared()))
 }
 
 /// In RCDATA, inside `<svg>` or `<math>`, and in quoted attributes: escaped.
 fn rcdata(state: &State<'_, '_>, value: &Value) -> Result<Value, Error> {
-    escaped(state, value, text(value).len(), How::Entities)
+    charge(state, text(value).len()).map(|()| entities(value))
 }
 
 /// At the start of an address: refused unless its scheme is allowed, then escaped.
 fn url_start(state: &State<'_, '_>, value: &Value) -> Result<Value, Error> {
     let address = text(value);
-    let how = if allowed(&address) {
-        How::Entities
-    } else {
-        How::Invalid
-    };
-    escaped(state, value, address.len(), how)
+    charge(state, address.len()).map(|()| {
+        if allowed(&address) {
+            entities(value)
+        } else {
+            Value::from(INVALID)
+        }
+    })
 }
 
 /// Later in an address: everything but letters, digits, `-`, `.`, `_`, `~`, and `/` percent-encoded,
 /// so that a value cannot begin a scheme.
 fn url_part(state: &State<'_, '_>, value: &Value) -> Result<Value, Error> {
-    escaped(state, value, text(value).len(), How::Percent)
+    let part = text(value);
+    // A part that percent-encoding keeps as it is needs no entities either.
+    let kept = part
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || KEPT.contains(&byte));
+    charge(state, part.len()).map(|()| {
+        if kept {
+            entities(value)
+        } else {
+            Value::from_object(Escaped(value.clone()))
+        }
+    })
 }
 
 /// In `srcset`: each address is checked as at the start.
@@ -156,8 +151,13 @@ fn srcset(state: &State<'_, '_>, value: &Value) -> Result<Value, Error> {
         allowed(address)
             && descriptor_valid(descriptor.trim_matches(|c: char| c.is_ascii_whitespace()))
     });
-    let how = if valid { How::Entities } else { How::Invalid };
-    escaped(state, value, set.len(), how)
+    charge(state, set.len()).map(|()| {
+        if valid {
+            entities(value)
+        } else {
+            Value::from(INVALID)
+        }
+    })
 }
 
 /// Whether a descriptor of `srcset` is nothing, or a number followed by `w` or `x`.

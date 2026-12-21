@@ -102,7 +102,7 @@ fn median(mut times: Vec<Duration>) -> Duration {
 }
 
 /// Research R14: the engine renders the post page in about three times what the same page written
-/// by hand in Rust, with the same escapers, takes (VIII.4). The target is 3x, measured at 3.0x; the
+/// by hand in Rust, with the same escapers, takes (VIII.4). The target is 3x, measured at 2.85x; the
 /// test allows 3.5x, so that the noise of a machine does not fail it.
 #[test]
 fn a_post_page_costs_about_three_times_one_written_by_hand() {

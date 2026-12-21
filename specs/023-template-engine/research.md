@@ -261,18 +261,21 @@ The engine is a zero-sized value. A theme's minijinja environment exists only fo
 that a site without a theme compiles nothing.
 
 The benchmark `templates/render` compares the SC-002 page with a hand-written Rust function that builds the same string with the
-same escapers (`templates/by-hand`). The target is 3×, as the evidence for VIII.4. It is measured at 3.0× (about 6.2 µs against
-2.1 µs on an Apple M-series machine), and the timing test `a_post_page_costs_about_three_times_one_written_by_hand` allows 3.5×,
+same escapers (`templates/by-hand`). The target is 3×, as the evidence for VIII.4. It is measured at 2.85× (about 5.8 µs against
+2.05 µs on an Apple M-series machine; 3.7× on CI's Linux runner before the last two changes below), and the timing test `a_post_page_costs_about_three_times_one_written_by_hand` allows 3.5×,
 so that a machine's noise does not fail it (approved by the user on 2026-12-21).
 
-Reaching it took four changes, found by profiling:
+Reaching it took five changes, found by profiling:
 
 - **The context is read where it is.** `domain::template::Value` shares its text, lists, fields, and HTML through `Arc`, so the
   adapter shows it to minijinja as lazy objects; only the root's own fields are converted, once for each rendering (R4).
 - **Text is escaped by minijinja's formatter**, straight into the page, so outputs in text need no filter. The other places keep
-  their `__` filters, which return a small marker that the formatter writes, so nothing is copied for them.
+  their `__` filters. Where the formatter would write the same text, a filter returns the value itself (cleaned HTML as its
+  text), so nothing is allocated for it; only a part of an address that needs percent-encoding gets a small marker that the
+  formatter writes.
 - **The page is kept as bytes** and checked as UTF-8 once, when it ends; it grows by at least 8 KiB within its limit.
 - **Addresses' schemes are checked without allocating.**
+- **The page takes each piece of text whole**, without `io::Write`'s loop for partial writes.
 
 The rest is minijinja's interpreter: the same page in plain minijinja, with a prepared context and no escaping, takes about 2.3×.
 
@@ -305,7 +308,8 @@ Each was found while building or testing, is covered by tests, and keeps every r
 - **minijinja's `debug` feature** is on: without it, errors have no span, and a failed rendering could not name its column.
 - **Escaping in text is minijinja's formatter**, not a `__text` filter (R3, R14): it writes cleaned HTML and what the other escapers
   made unchanged, and escapes everything else, so it is also the backstop for any output that reaches it unescaped. The other
-  escapers return a small marker that the formatter writes, instead of a new string.
+  escapers return the value itself where the formatter's escaping is theirs, and a small marker otherwise, instead of a new
+  string.
 - **The context is read where it is** (R4): `domain::template::Value` shares its parts through `Arc`, and the adapter shows it to
   minijinja as lazy objects. Cleaned HTML is an object of the adapter, not a safe string.
 - **A field of a number is missing**, not `wrong-kind` (R5): minijinja's `Chainable` undefined treats every lookup alike. A loop over
