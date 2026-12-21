@@ -5,8 +5,11 @@ use std::time::{Duration, Instant};
 
 use crate::extensions::Shop;
 use crate::sdk::{LANGUAGES, build, fixture, test_report, tests_project};
-use crate::serve_timing::SLACK;
 use crate::site::arg;
+
+/// How much longer a build with debug assertions may take: this runs on every platform, unlike
+/// `serve_timing`, which has the same.
+const SLACK: u32 = if cfg!(debug_assertions) { 10 } else { 1 };
 
 const FOREVER: &str = r#"format = 1
 
