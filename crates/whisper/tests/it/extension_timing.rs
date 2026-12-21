@@ -160,8 +160,15 @@ fn the_largest_package_is_validated_in_two_seconds_and_little_memory() {
     for number in 0..5 {
         package = package.with(&format!("assets/{number}.bin"), &asset);
     }
-    for number in 0..1_900 {
-        package = package.with(&format!("templates/{number}.html"), b"<p>text</p>\n");
+    // As many templates as a theme may have, with its own `post`, and the other files small assets.
+    for number in 0..999 {
+        package = package.with(
+            &format!("templates/{number}.html"),
+            b"<p>{{ post.title }}</p>\n",
+        );
+    }
+    for number in 0..901 {
+        package = package.with(&format!("assets/small/{number}.txt"), b"text\n");
     }
     let folder = shop.offer("gallery", &package.signed(&acme()).unwrap());
     let started = Instant::now();

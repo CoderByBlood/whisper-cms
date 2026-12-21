@@ -45,23 +45,22 @@ pub(crate) fn text(value: &Value) -> Cow<'_, str> {
 
 /// Writes `text` to `out` with `&`, `<`, `>`, `"`, and `'` as entities.
 fn escape_into(out: &mut impl fmt::Write, text: &str) -> fmt::Result {
-    text.split_inclusive(['&', '<', '>', '"', '\''])
-        .try_for_each(|piece| {
-            let mut before = piece.chars();
-            let entity = match before.next_back() {
-                Some('&') => "&amp;",
-                Some('<') => "&lt;",
-                Some('>') => "&gt;",
-                Some('"') => "&quot;",
-                Some('\'') => "&#39;",
-                _ => {
-                    before = piece.chars();
-                    ""
-                }
-            };
-            out.write_str(before.as_str())
-                .and_then(|()| out.write_str(entity))
-        })
+    let mut written = Ok(());
+    let mut rest = text;
+    while let (Ok(()), Some(at)) = (written, rest.find(['&', '<', '>', '"', '\''])) {
+        let (before, after) = rest.split_at(at);
+        let mut characters = after.chars();
+        let entity = match characters.next() {
+            Some('&') => "&amp;",
+            Some('<') => "&lt;",
+            Some('>') => "&gt;",
+            Some('"') => "&quot;",
+            _ => "&#39;",
+        };
+        written = out.write_str(before).and_then(|()| out.write_str(entity));
+        rest = characters.as_str();
+    }
+    written.and_then(|()| out.write_str(rest))
 }
 
 /// Writes an output: cleaned HTML, and what an escaper made, unchanged; anything else, which is
@@ -203,26 +202,30 @@ fn hex(nibble: u8) -> char {
 
 /// Writes `text` to `out` with every byte but ASCII letters, digits, and those in `kept` as `%XX`.
 fn percent_into(out: &mut impl fmt::Write, text: &str, kept: &[u8]) -> fmt::Result {
-    let encoded = |character: char| {
-        !u8::try_from(character)
-            .is_ok_and(|byte| byte.is_ascii_alphanumeric() || kept.contains(&byte))
-    };
-    text.split_inclusive(encoded).try_for_each(|piece| {
-        let mut before = piece.chars();
-        let (plain, last) = match before.next_back() {
-            Some(character) if encoded(character) => (before.as_str(), Some(character)),
-            _ => (piece, None),
-        };
+    let mut written = Ok(());
+    let mut rest = text;
+    while let (Ok(()), Some(at)) = (
+        written,
+        rest.bytes()
+            .position(|byte| !byte.is_ascii_alphanumeric() && !kept.contains(&byte)),
+    ) {
+        let (before, after) = rest.split_at(at);
+        let mut characters = after.chars();
         let mut bytes = [0; 4];
-        let utf8 = last.map_or("", |character| &*character.encode_utf8(&mut bytes));
-        out.write_str(plain).and_then(|()| {
-            utf8.bytes().try_for_each(|byte| {
+        let encoded = characters
+            .next()
+            .unwrap_or_default()
+            .encode_utf8(&mut bytes);
+        written = out.write_str(before).and_then(|()| {
+            encoded.bytes().try_for_each(|byte| {
                 out.write_char('%')
                     .and_then(|()| out.write_char(hex(byte >> 4)))
                     .and_then(|()| out.write_char(hex(byte & 15)))
             })
-        })
-    })
+        });
+        rest = characters.as_str();
+    }
+    written.and_then(|()| out.write_str(rest))
 }
 
 /// `text` with every byte but ASCII letters, digits, and those in `kept` as `%XX`.
