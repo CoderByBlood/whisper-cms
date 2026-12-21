@@ -56,3 +56,8 @@ Desktop.ini
 *.log
 *.tmp
 *.temp
+
+# --- The AssemblyScript SDK's fixtures and the SDK fixtures' build output ---
+node_modules/
+/crates/whisper/tests/fixtures/sdk/**/target/
+/crates/whisper/tests/fixtures/sdk/**/package/

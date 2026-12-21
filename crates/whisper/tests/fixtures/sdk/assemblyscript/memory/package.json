@@ -1,0 +1,12 @@
+{
+  "name": "memory",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Takes more memory than it may.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/memory",
+    "name": "Memory",
+    "optional": []
+  }
+}

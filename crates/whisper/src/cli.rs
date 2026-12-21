@@ -124,6 +124,9 @@ impl Command {
             Self::Extension(ExtensionCommand::Validate(_)) => "extension-validate",
             Self::Extension(ExtensionCommand::Seal(_)) => "extension-seal",
             Self::Extension(ExtensionCommand::Install(_)) => "extension-install",
+            Self::Extension(ExtensionCommand::Build(_)) => "extension-build",
+            Self::Extension(ExtensionCommand::Test(_)) => "extension-test",
+            Self::Extension(ExtensionCommand::New(_)) => "extension-new",
             Self::Theme(ThemeCommand::Render(_)) => "theme-render",
             Self::Serve(_) => "serve",
             Self::SelfTest(_) => "self-test",
@@ -395,6 +398,87 @@ pub enum ExtensionCommand {
     /// Installs a package in the working copy of a site, if the site's policy trusts its publisher.
     /// Commits nothing.
     Install(ExtensionInstallArgs),
+    /// Builds a plugin project in Rust or AssemblyScript into its package folder: its module, and
+    /// the manifest that the module's use of the host gives. Never seals or signs
+    /// (docs/extensions.md, *Build*).
+    Build(ExtensionBuildArgs),
+    /// Runs test files against a built plugin, as a server would run it: no site, server,
+    /// network, or key is touched (docs/extensions.md, *Test*).
+    Test(ExtensionTestArgs),
+    /// Writes a new plugin project, in Rust or AssemblyScript, that builds, tests, and runs
+    /// unchanged. Nothing is written unless all of it is.
+    New(ExtensionNewArgs),
+}
+
+/// The languages of `extension new`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum StarterLanguage {
+    /// Rust, built with Cargo.
+    Rust,
+    /// AssemblyScript, built with its compiler on Node.js.
+    Assemblyscript,
+}
+
+/// Options of `extension new`.
+#[derive(Args)]
+pub struct ExtensionNewArgs {
+    /// The folder to write the project in, which must not exist or must be empty.
+    #[arg(value_name = "FOLDER")]
+    pub folder: PathBuf,
+
+    /// The plugin's identity, `publisher/name`.
+    #[arg(long, value_name = "PUBLISHER/NAME")]
+    pub id: String,
+
+    /// The language of the project.
+    #[arg(long, value_name = "LANGUAGE")]
+    pub language: StarterLanguage,
+
+    /// Where the project gets the SDK: a checkout of WhisperCMS, or `git:<tag or commit>` of its
+    /// repository. The tag of this version of `whisper` if not given.
+    #[arg(long, value_name = "SOURCE")]
+    pub sdk: Option<String>,
+
+    /// How to write the report.
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    pub format: ReportFormat,
+}
+
+/// Options of `extension test`.
+#[derive(Args)]
+pub struct ExtensionTestArgs {
+    /// The folder of the project.
+    #[arg(value_name = "PROJECT", default_value = ".")]
+    pub project: PathBuf,
+
+    /// The test files; `tests/*.toml` in the project's folder if none are given, and `-` reads
+    /// one from standard input.
+    #[arg(value_name = "FILE")]
+    pub files: Vec<PathBuf>,
+
+    /// The built package; `package` in the project's folder if not given.
+    #[arg(long, value_name = "FOLDER")]
+    pub package: Option<PathBuf>,
+
+    /// How to write the report.
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    pub format: ReportFormat,
+}
+
+/// Options of `extension build`.
+#[derive(Args)]
+pub struct ExtensionBuildArgs {
+    /// The folder of the project.
+    #[arg(value_name = "PROJECT", default_value = ".")]
+    pub project: PathBuf,
+
+    /// The package folder to write; `package` in the project's folder if not given.
+    #[arg(long, value_name = "FOLDER")]
+    pub out: Option<PathBuf>,
+
+    /// How to write the report.
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    pub format: ReportFormat,
 }
 
 /// Options of `extension validate`.

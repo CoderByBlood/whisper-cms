@@ -1,0 +1,11 @@
+{
+  "name": "whispercms-sdk-fixtures",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The AssemblyScript fixture plugins of the SDK's tests; every folder below resolves its packages here",
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "@whispercms/sdk": "file:../../../../../..",
+    "assemblyscript": "0.28.21"
+  }
+}

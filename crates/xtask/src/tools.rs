@@ -1,10 +1,24 @@
 //! The guardrails that run external tools (research R3, R7, R12).
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::report::{Finding, GuardrailName, Outcome};
 use crate::runner::{ToolOutput, ToolRunner};
+use crate::settings::read_targets;
+
+/// The AssemblyScript SDK's sources: a workspace with them builds AssemblyScript plugins, which
+/// needs Node.js (specs/024-extension-sdk research R19).
+const ASSEMBLYSCRIPT_SDK: &str = "sdk/assemblyscript";
+/// The npm project of the AssemblyScript fixture plugins, which the `tests` guardrail installs and
+/// the `audit` guardrail checks when its lock file exists.
+const SDK_FIXTURES: &str = "crates/whisper/tests/fixtures/sdk/assemblyscript";
+/// The oldest Node.js that runs the AssemblyScript compiler for the SDK.
+const NODE_MINIMUM: Version = Version(24, 0, 0);
+/// The target of Rust plugins; the toolchain guardrail checks it is installed when it is pinned.
+const WASM_TARGET: &str = "wasm32-unknown-unknown";
+/// `npm` as a process is started on this platform: on Windows it is a `.cmd` script.
+const NPM: &str = if cfg!(windows) { "npm.cmd" } else { "npm" };
 
 /// A Cargo subcommand installed separately, with the oldest version the guardrails accept.
 struct CargoTool {
@@ -106,18 +120,32 @@ impl std::fmt::Display for Version {
     }
 }
 
-/// `toolchain`: the active `rustc` is the release pinned in `rust-toolchain.toml`.
+/// `toolchain`: the active `rustc` is the release pinned in `rust-toolchain.toml`; with the SDKs,
+/// Node.js 24 or later and the pinned WebAssembly target are installed too.
 pub(crate) fn toolchain<R: ToolRunner>(root: &Path, runner: &R) -> Outcome {
+    Outcome::from_findings(
+        [
+            rustc_finding(root, runner),
+            node_finding(root, runner),
+            wasm_target_finding(root, runner),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
+    )
+}
+
+fn rustc_finding<R: ToolRunner>(root: &Path, runner: &R) -> Option<Finding> {
     let rule = "toolchain: pinned release";
     let pinned = match pinned_toolchain(root) {
         Ok(version) => version,
-        Err(message) => return Outcome::failed(Finding::new(rule, "rust-toolchain.toml", message)),
+        Err(message) => return Some(Finding::new(rule, "rust-toolchain.toml", message)),
     };
     match runner.run("rustc", &["--version"], root) {
-        Err(error) => Outcome::failed(Finding::new(rule, "rustc --version", error.to_string())),
+        Err(error) => Some(Finding::new(rule, "rustc --version", error.to_string())),
         Ok(output) => match first_line_token(&output.stdout, 1).and_then(Version::parse) {
-            Some(active) if active == pinned => Outcome::Passed,
-            _ => Outcome::failed(Finding::new(
+            Some(active) if active == pinned => None,
+            _ => Some(Finding::new(
                 rule,
                 "rustc --version",
                 format!(
@@ -128,6 +156,56 @@ pub(crate) fn toolchain<R: ToolRunner>(root: &Path, runner: &R) -> Outcome {
             )),
         },
     }
+}
+
+/// Node.js, which runs the AssemblyScript compiler, when the workspace has the AssemblyScript SDK.
+fn node_finding<R: ToolRunner>(root: &Path, runner: &R) -> Option<Finding> {
+    if !root.join(ASSEMBLYSCRIPT_SDK).is_dir() {
+        return None;
+    }
+    let (rule, command) = ("toolchain: node", "node --version");
+    let install = format!(
+        "install Node.js {} or later from https://nodejs.org",
+        NODE_MINIMUM.0
+    );
+    match runner.run("node", &["--version"], root) {
+        Err(error) => Some(Finding::new(rule, command, format!("{error}; {install}"))),
+        Ok(output) => match first_version(&output.stdout) {
+            Some(version) if version >= NODE_MINIMUM => None,
+            Some(version) => Some(Finding::new(
+                rule,
+                command,
+                format!("Node.js {version} is too old for the AssemblyScript SDK; {install}"),
+            )),
+            None => Some(Finding::new(
+                rule,
+                command,
+                format!("could not read the version from `{}`", output.combined()),
+            )),
+        },
+    }
+}
+
+/// The WebAssembly target of plugins, when `rust-toolchain.toml` pins it.
+fn wasm_target_finding<R: ToolRunner>(root: &Path, runner: &R) -> Option<Finding> {
+    let rule = "toolchain: wasm target";
+    read_targets(root, rule)
+        .ok()?
+        .iter()
+        .any(|target| target == WASM_TARGET)
+        .then(|| runner.run("rustup", &["target", "list", "--installed"], root))
+        .and_then(|installed| {
+            let install = format!("install it with `rustup target add {WASM_TARGET}`");
+            match installed {
+                Ok(output) if output.stdout.lines().any(|line| line.trim() == WASM_TARGET) => None,
+                Ok(_) => Some(format!(
+                    "the target `{WASM_TARGET}` that plugins are built for is not installed; \
+                     {install}"
+                )),
+                Err(error) => Some(format!("{error}; {install}")),
+            }
+        })
+        .map(|message| Finding::new(rule, "rustup target list --installed", message))
 }
 
 fn pinned_toolchain(root: &Path) -> Result<Version, String> {
@@ -165,14 +243,44 @@ pub(crate) fn clippy<R: ToolRunner>(root: &Path, runner: &R) -> Outcome {
     )
 }
 
-/// `tests`: every test but the timing tests, instrumented for the `coverage` guardrail.
+/// `tests`: every test but the timing tests, instrumented for the `coverage` guardrail, after
+/// installing the packages of the AssemblyScript fixtures.
 pub(crate) fn tests<R: ToolRunner>(root: &Path, runner: &R) -> Outcome {
     let tools = [&LLVM_COV, &NEXTEST];
     run_tests(root, runner, GuardrailName::Tests, &tools, &TEST_ARGS)
 }
 
+/// The folder of the AssemblyScript fixtures, when it has a lock file.
+fn sdk_fixtures(root: &Path) -> Option<PathBuf> {
+    let folder = root.join(SDK_FIXTURES);
+    folder.join("package-lock.json").is_file().then_some(folder)
+}
+
+/// Runs `npm <args>` in the AssemblyScript fixtures, when there are any: a finding unless it
+/// succeeds.
+fn npm<R: ToolRunner>(
+    root: &Path,
+    runner: &R,
+    name: GuardrailName,
+    args: &[&str],
+) -> Option<Finding> {
+    // Without `?`, so that every instantiation has the same regions.
+    sdk_fixtures(root).and_then(|folder| {
+        let command = format!("{NPM} {}", args.join(" "));
+        match runner.run(NPM, args, &folder) {
+            Err(error) => Some(Finding::new(name.as_str(), command, error.to_string())),
+            Ok(output) if output.success() => None,
+            Ok(output) => Some(Finding::new(
+                name.as_str(),
+                command,
+                failure_message(&output),
+            )),
+        }
+    })
+}
+
 /// `timing`: the timing tests, one at a time in a release build, where their bounds are the
-/// specifications' own.
+/// specifications' own. Like `tests`, it first installs the packages of the AssemblyScript fixtures.
 pub(crate) fn timing<R: ToolRunner>(root: &Path, runner: &R) -> Outcome {
     run_tests(
         root,
@@ -186,8 +294,8 @@ pub(crate) fn timing<R: ToolRunner>(root: &Path, runner: &R) -> Outcome {
 /// How `cargo nextest` starts the line of a test that passed.
 const PASSED_TEST: &str = "PASS [";
 
-/// Runs tests through `cargo nextest`: a pass reports the slowest of them, and a failure leaves
-/// out the tests that passed.
+/// Runs tests through `cargo nextest`, after installing the packages of the AssemblyScript
+/// fixtures: a pass reports the slowest of them, and a failure leaves out the tests that passed.
 fn run_tests<R: ToolRunner>(
     root: &Path,
     runner: &R,
@@ -195,6 +303,9 @@ fn run_tests<R: ToolRunner>(
     tools: &[&CargoTool],
     args: &[&str],
 ) -> Outcome {
+    if let Some(finding) = npm(root, runner, name, &["ci", "--no-audit", "--no-fund"]) {
+        return Outcome::failed(finding);
+    }
     require_all(root, runner, name, tools)
         .map_or_else(|| attempt(root, runner, name, args), Err)
         .map_or_else(
@@ -287,15 +398,25 @@ pub(crate) fn deny<R: ToolRunner>(root: &Path, runner: &R) -> Outcome {
     ))
 }
 
-/// `audit`: known vulnerabilities.
+/// `audit`: known vulnerabilities, of the crates and of the AssemblyScript fixtures' packages.
 pub(crate) fn audit<R: ToolRunner>(root: &Path, runner: &R) -> Outcome {
-    advisory_outcome(run_with(
+    let crates = match advisory_outcome(run_with(
         root,
         runner,
         GuardrailName::Audit,
         &AUDIT,
         &["audit"],
-    ))
+    )) {
+        Outcome::Failed(findings) => findings.iter().cloned().collect(),
+        _ => Vec::new(),
+    };
+    let packages = npm(
+        root,
+        runner,
+        GuardrailName::Audit,
+        &["audit", "--audit-level=low"],
+    );
+    Outcome::from_findings(crates.into_iter().chain(packages).collect())
 }
 
 /// Explains a failure caused by an advisory database that could not be fetched.

@@ -1,0 +1,12 @@
+{
+  "name": "forever",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Never ends handling a request.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/forever",
+    "name": "Forever",
+    "optional": []
+  }
+}

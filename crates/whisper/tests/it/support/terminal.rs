@@ -91,11 +91,17 @@ impl Terminal {
 
     /// Waits until the terminal shows `wanted`, and gives everything it has shown.
     pub fn wait_for(&mut self, wanted: &str) -> String {
-        while !plain(&self.seen).contains(wanted) {
+        self.wait_for_times(wanted, 1)
+    }
+
+    /// Waits until the terminal has shown `wanted` as many as `times` times since it began, and gives
+    /// everything it has shown.
+    pub fn wait_for_times(&mut self, wanted: &str, times: usize) -> String {
+        while plain(&self.seen).matches(wanted).count() < times {
             let bytes = self.received.recv_timeout(Duration::from_secs(60));
             assert!(
                 bytes.is_ok(),
-                "no {wanted:?}; the terminal showed {:?}",
+                "no {wanted:?} {times} times; the terminal showed {:?}",
                 text(&self.seen)
             );
             self.seen.extend(bytes.unwrap());

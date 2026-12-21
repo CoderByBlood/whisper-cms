@@ -1,0 +1,444 @@
+//! Testing a plugin as a server runs it (specs/024-extension-sdk research R12, FR-015).
+
+#![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use application::configuration::ProblemCode;
+use application::extensions::{
+    CheckError, Invocation, LineLevel, LogLine, TrialLoadPorts, TrialPackage, TrialPorts,
+    TrialReport, load_trial, run_trial,
+};
+use domain::extension::trial::{
+    Difference, Expectation, Inputs, Level, Line, Outcome, Step, StepResult, TestFile, Trial,
+};
+use domain::extension::{
+    Capability, Ending, EventName, Health, HostCall, InvocationLimits, Item, ModuleShape, Need,
+    RequestBudget,
+};
+use testkit::fakes::{
+    FakeConfigurationFiles, FakeExtensionStates, FakeMetrics, FakeModuleReader, FakePackageFiles,
+    FakeSandbox,
+};
+use testkit::packages::{Package, modules};
+
+use crate::support::packages::{module, places, signed};
+
+const FOLDER: &str = "/p";
+
+/// A handler of events that writes to the log, with or without a start.
+fn shape(starts: bool) -> ModuleShape {
+    let mut shape = modules::echoing_shape();
+    if starts {
+        let start = Item::Function("() -> ()".to_owned());
+        shape.exports.push(("whispercms_start".to_owned(), start));
+    }
+    shape
+}
+
+/// The plugin `acme/hello`, which handles requests and the start of a server, may write to the log
+/// and must observe requests, with `module`.
+fn hello(module: &[u8]) -> Package {
+    Package::plugin("acme/hello", "1.0.0")
+        .subscribing(&["request.received", "system.started"])
+        .requesting(Capability::Log, Need::Optional)
+        .requesting(Capability::ObserveRequests, Need::Required)
+        .with("module.wasm", module)
+}
+
+/// What loading and running reads and uses.
+struct Bench {
+    files: FakePackageFiles,
+    documents: FakeConfigurationFiles,
+    modules: FakeModuleReader,
+    sandbox: FakeSandbox,
+    metrics: FakeMetrics,
+}
+
+impl Bench {
+    /// With `package` in [`FOLDER`], whose modules are `starter` (with a start) and `handler`
+    /// (without), and whose runs give what `sandbox` says.
+    fn new(package: &Package, sandbox: FakeSandbox) -> Self {
+        Self::reading(
+            package.add_to(FakePackageFiles::default(), Path::new(FOLDER)),
+            sandbox,
+        )
+    }
+
+    fn reading(files: FakePackageFiles, sandbox: FakeSandbox) -> Self {
+        Self {
+            files,
+            documents: FakeConfigurationFiles::default().with_flat_documents(),
+            modules: FakeModuleReader::default()
+                .shaping(&module("starter"), shape(true))
+                .shaping(&module("handler"), shape(false)),
+            sandbox,
+            metrics: FakeMetrics::default(),
+        }
+    }
+
+    fn load(&self) -> Result<TrialPackage<Vec<u8>>, CheckError> {
+        let ports = TrialLoadPorts {
+            files: &self.files,
+            documents: &self.documents,
+            modules: &self.modules,
+            sandbox: &self.sandbox,
+        };
+        load_trial(&ports, Path::new(FOLDER))
+    }
+
+    fn run(&self, tests: Vec<Trial>) -> Vec<TrialReport> {
+        let package = self.load().unwrap();
+        let ports = TrialPorts {
+            sandbox: &self.sandbox,
+            states: FakeExtensionStates::default,
+            metrics: &self.metrics,
+        };
+        run_trial(&ports, &package, &TestFile { tests })
+    }
+}
+
+fn step(name: EventName, expect: Expectation) -> Step {
+    Step {
+        inputs: Inputs::defaults(name),
+        expect,
+    }
+}
+
+fn trial(name: &str, steps: Vec<Step>) -> Trial {
+    Trial {
+        name: name.to_owned(),
+        steps,
+        ..Trial::default()
+    }
+}
+
+/// The outcome of each step of `report`, the start first.
+fn outcomes(report: &TrialReport) -> Vec<(usize, Outcome)> {
+    report
+        .steps
+        .iter()
+        .map(|step| (step.step, step.result.outcome))
+        .collect()
+}
+
+#[test]
+fn a_built_package_loads_without_a_list_or_a_signature() {
+    let bench = Bench::new(&hello(&module("starter")), FakeSandbox::default());
+    let package = bench.load().unwrap();
+    assert_eq!(package.manifest().id().to_string(), "acme/hello");
+    assert!(package.starts());
+    assert_eq!(bench.sandbox.prepared(), [module("starter")]);
+    let handler = Bench::new(&hello(&module("handler")), FakeSandbox::default());
+    assert!(!handler.load().unwrap().starts());
+}
+
+#[test]
+fn a_sealed_package_loads_as_it_is() {
+    let sealed = signed(hello(&module("handler")));
+    assert!(sealed.files().contains_key("files.sha256"));
+    let bench = Bench::new(&sealed, FakeSandbox::default());
+    assert!(bench.load().is_ok());
+}
+
+#[test]
+fn a_package_without_its_files_is_not_found() {
+    let empty = Bench::reading(FakePackageFiles::default(), FakeSandbox::default());
+    assert!(matches!(empty.load(), Err(CheckError::NotFound)));
+    let no_module = hello(&module("handler")).without("module.wasm");
+    let bench = Bench::new(&no_module, FakeSandbox::default());
+    assert!(matches!(bench.load(), Err(CheckError::NotFound)));
+}
+
+#[test]
+fn what_a_server_refuses_is_refused() {
+    let unreadable = FakePackageFiles::default()
+        .with_unreadable(&Path::new(FOLDER).join("extension.toml"), "denied");
+    let bench = Bench::reading(unreadable, FakeSandbox::default());
+    let code = |bench: &Bench| {
+        places(bench.load())
+            .into_iter()
+            .map(|(_, code)| code)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(code(&bench), [ProblemCode::Unreadable]);
+    let wrong = hello(&module("handler")).manifest_with("kind = \"plugin\"", "kind = \"tool\"");
+    assert_eq!(
+        code(&Bench::new(&wrong, FakeSandbox::default())),
+        [ProblemCode::InvalidValue]
+    );
+    // A module that cannot handle the events that its manifest subscribes to.
+    let silent = hello(&modules::small());
+    assert_eq!(
+        code(&Bench::new(&silent, FakeSandbox::default())),
+        [ProblemCode::EventsWithoutHandler]
+    );
+    let later = hello(&module("handler"))
+        .manifest_with("host_interface = \"^0.3\"", "host_interface = \"^9\"");
+    assert_eq!(
+        code(&Bench::new(&later, FakeSandbox::default())),
+        [ProblemCode::IncompatibleHost]
+    );
+    let refusing = FakeSandbox::default().refusing(&module("handler"), "no");
+    assert_eq!(
+        code(&Bench::new(&hello(&module("handler")), refusing)),
+        [ProblemCode::FailedStart]
+    );
+}
+
+#[test]
+fn a_required_capability_that_is_not_granted_leaves_the_plugin_out() {
+    let bench = Bench::new(&hello(&module("starter")), FakeSandbox::default());
+    let denied = Trial {
+        grants: Some(BTreeSet::from([Capability::Log])),
+        ..trial(
+            "denied",
+            vec![step(EventName::RequestReceived, Expectation::default())],
+        )
+    };
+    let reports = bench.run(vec![denied]);
+    assert_eq!(
+        outcomes(&reports[0]),
+        [(0, Outcome::NotLoaded), (1, Outcome::NotLoaded)]
+    );
+    assert_eq!(bench.sandbox.runs(), []);
+}
+
+#[test]
+fn a_failing_start_leaves_the_plugin_out() {
+    let fault = Ending::Fault {
+        reason: "panicked: boom".to_owned(),
+    };
+    let sandbox = FakeSandbox::default().running(&module("starter"), [Invocation::ended(fault)]);
+    let bench = Bench::new(&hello(&module("starter")), sandbox);
+    let expect_start = Expectation {
+        outcome: Some(Outcome::Fault),
+        fault: Some("boom".to_owned()),
+        ..Expectation::default()
+    };
+    let failing = Trial {
+        start: Some(expect_start),
+        ..trial(
+            "start",
+            vec![step(EventName::SystemStarted, Expectation::default())],
+        )
+    };
+    let reports = bench.run(vec![failing]);
+    assert_eq!(
+        outcomes(&reports[0]),
+        [(0, Outcome::Fault), (1, Outcome::NotLoaded)]
+    );
+    assert!(reports[0].passed());
+    assert_eq!(reports[0].steps[0].send, None);
+    assert_eq!(
+        reports[0].steps[0].result.fault.as_deref(),
+        Some("panicked: boom")
+    );
+    assert_eq!(bench.sandbox.runs().len(), 1);
+}
+
+#[test]
+fn an_event_that_is_not_subscribed_does_not_run() {
+    let bench = Bench::new(&hello(&module("handler")), FakeSandbox::default());
+    let expect = Expectation {
+        outcome: Some(Outcome::NotSubscribed),
+        ..Expectation::default()
+    };
+    let reports = bench.run(vec![trial(
+        "stopping",
+        vec![step(EventName::SystemStopping, expect)],
+    )]);
+    assert_eq!(outcomes(&reports[0]), [(1, Outcome::NotSubscribed)]);
+    assert!(reports[0].passed());
+    // Only the start ran, as on a server; a module without one does nothing in it.
+    assert_eq!(bench.sandbox.runs().len(), 1);
+}
+
+#[test]
+fn repeated_failures_quarantine_the_plugin_and_each_test_starts_afresh() {
+    let fault = Invocation::ended(Ending::Fault {
+        reason: "x".to_owned(),
+    });
+    let mut results = vec![Invocation::ended(Ending::Completed)];
+    results.extend(std::iter::repeat_n(fault, Health::FAILURES));
+    results.push(Invocation::ended(Ending::Completed));
+    let sandbox = FakeSandbox::default().running(&module("handler"), results);
+    let bench = Bench::new(&hello(&module("handler")), sandbox);
+    let steps = (0..=Health::FAILURES)
+        .map(|_| step(EventName::RequestReceived, Expectation::default()))
+        .collect();
+    let again = trial(
+        "again",
+        vec![step(EventName::RequestReceived, Expectation::default())],
+    );
+    let reports = bench.run(vec![trial("failing", steps), again]);
+    let last = outcomes(&reports[0]).last().copied();
+    assert_eq!(last, Some((Health::FAILURES + 1, Outcome::Quarantined)));
+    assert_eq!(outcomes(&reports[1]), [(1, Outcome::Completed)]);
+}
+
+#[test]
+fn request_events_get_the_share_of_one_plugin_and_system_events_an_invocation() {
+    let bench = Bench::new(&hello(&module("handler")), FakeSandbox::default());
+    bench.run(vec![trial(
+        "budgets",
+        vec![
+            step(EventName::RequestReceived, Expectation::default()),
+            step(EventName::SystemStarted, Expectation::default()),
+        ],
+    )]);
+    let limits = InvocationLimits::STANDARD;
+    let budgets: Vec<_> = bench
+        .sandbox
+        .calls()
+        .iter()
+        .map(|call| {
+            (
+                call.event.as_ref().map(domain::extension::Event::name),
+                call.work,
+                call.time,
+            )
+        })
+        .collect();
+    let (work, time) = RequestBudget::STANDARD.share(1, &limits);
+    assert_eq!(
+        budgets,
+        [
+            (None, limits.work, limits.time),
+            (Some(EventName::RequestReceived), work, time),
+            (Some(EventName::SystemStarted), limits.work, limits.time),
+        ]
+    );
+    let sent = bench.sandbox.calls()[1].event.clone();
+    assert_eq!(
+        sent,
+        Some(Inputs::defaults(EventName::RequestReceived).event())
+    );
+}
+
+#[test]
+fn what_an_invocation_gave_is_compared_with_what_the_step_expects() {
+    let line = |level, text: &str| LogLine {
+        level,
+        text: text.to_owned(),
+    };
+    let gave = Invocation {
+        ending: Ending::OutOfTime,
+        work: 9,
+        lines: vec![
+            line(LineLevel::Debug, "d"),
+            line(LineLevel::Info, "i"),
+            line(LineLevel::Warning, "w"),
+            line(LineLevel::Error, "e"),
+        ],
+        lines_left_out: 2,
+        denied: [(Capability::ObserveRequests, 1)].into(),
+        out_of_phase: [(HostCall::EventsRead, 1)].into(),
+    };
+    // The start, which a server runs first, comes to its end.
+    let started = Invocation::ended(Ending::Completed);
+    let sandbox = FakeSandbox::default().running(&module("handler"), [started, gave]);
+    let bench = Bench::new(&hello(&module("handler")), sandbox);
+    let lines = |levels: &[(Level, &str)]| {
+        levels
+            .iter()
+            .map(|(level, text)| Line {
+                level: *level,
+                text: (*text).to_owned(),
+            })
+            .collect::<Vec<_>>()
+    };
+    let found = lines(&[
+        (Level::Debug, "d"),
+        (Level::Info, "i"),
+        (Level::Warning, "w"),
+        (Level::Error, "e"),
+    ]);
+    let expect = Expectation {
+        outcome: Some(Outcome::OverBudget),
+        lines: Some(found.clone()),
+        lines_left_out: Some(2),
+        denied: Some([(Capability::ObserveRequests, 1)].into()),
+        out_of_phase: Some([(HostCall::EventsRead, 2)].into()),
+        ..Expectation::default()
+    };
+    let reports = bench.run(vec![trial(
+        "observed",
+        vec![step(EventName::RequestReceived, expect)],
+    )]);
+    let report = &reports[0].steps[0];
+    assert_eq!(
+        report.result,
+        StepResult {
+            outcome: Outcome::OutOfTime,
+            fault: None,
+            lines: found,
+            lines_left_out: 2,
+            denied: [(Capability::ObserveRequests, 1)].into(),
+            out_of_phase: [(HostCall::EventsRead, 1)].into(),
+            work: 9,
+        }
+    );
+    assert_eq!(
+        report.differences,
+        [Difference {
+            field: "out-of-phase.events.read".to_owned(),
+            expected: "2".to_owned(),
+            found: "1".to_owned(),
+        }]
+    );
+    assert!(!reports[0].passed());
+}
+
+#[test]
+fn an_optional_capability_that_is_not_granted_is_denied() {
+    let wrote = Invocation {
+        lines: vec![LogLine {
+            level: LineLevel::Info,
+            text: "/".to_owned(),
+        }],
+        ..Invocation::ended(Ending::Completed)
+    };
+    let sandbox = FakeSandbox::default().running(&module("handler"), [wrote]);
+    let bench = Bench::new(&hello(&module("handler")), sandbox);
+    let expect = Expectation {
+        denied: Some([(Capability::Log, 1)].into()),
+        lines: Some(Vec::new()),
+        ..Expectation::default()
+    };
+    let not_granted = Trial {
+        grants: Some(BTreeSet::from([Capability::ObserveRequests])),
+        ..trial(
+            "quiet",
+            vec![step(EventName::RequestReceived, expect.clone())],
+        )
+    };
+    let granted = trial("loud", vec![step(EventName::RequestReceived, expect)]);
+    let reports = bench.run(vec![not_granted, granted]);
+    assert!(reports[0].passed(), "{reports:?}");
+    assert!(!reports[1].passed());
+}
+
+#[test]
+fn a_start_is_expected_only_of_a_module_that_has_one() {
+    let bench = Bench::new(&hello(&module("handler")), FakeSandbox::default());
+    let expecting = Trial {
+        start: Some(Expectation::default()),
+        ..trial("start", Vec::new())
+    };
+    let reports = bench.run(vec![expecting, trial("none", Vec::new())]);
+    assert_eq!(
+        reports[0].steps[0].differences,
+        [Difference {
+            field: "start".to_owned(),
+            expected: "a module that exports `whispercms_start`".to_owned(),
+            found: "a module without it".to_owned(),
+        }]
+    );
+    assert_eq!(reports[1].steps, []);
+    let starter = Bench::new(&hello(&module("starter")), FakeSandbox::default());
+    let reports = starter.run(vec![trial("plain", Vec::new())]);
+    assert_eq!(outcomes(&reports[0]), [(0, Outcome::Completed)]);
+    assert!(reports[0].passed());
+}

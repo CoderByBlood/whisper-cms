@@ -1,0 +1,307 @@
+//! Running tests, every builder, and the reports.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
+use std::process::Command;
+
+use serde_json::Value;
+use whispercms_test::{
+    Difference, Error, Expect, Level, Line, Outcome, Plugin, Report, Step, StepResult, Test,
+    Whisper,
+};
+
+use crate::support::{built, whisper};
+
+const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+fn run(test: &Test) -> Report {
+    match test.run() {
+        Ok(report) => report,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+#[test]
+fn a_test_that_holds_passes() {
+    let plugin = built("rust", "hello");
+    let expect = Expect::outcome(Outcome::Completed)
+        .line(Level::Info, "/hello")
+        .lines_left_out(0)
+        .denied("log", 0)
+        .out_of_phase("events.read", 0);
+    let request = Step::request("GET", "/hello")
+        .query("a=1")
+        .header("user-agent", "test")
+        .expect(expect);
+    let report = run(&plugin.test("logs the path").send(request));
+    assert!(report.passed(), "{}", report.human());
+    report.assert_passed();
+    assert_eq!(report.human(), "  ok    logs the path\n");
+    assert_eq!(report.name(), "logs the path");
+    let [step] = report.steps() else {
+        panic!("{:?}", report.steps());
+    };
+    assert_eq!((step.step, step.send.as_str()), (1, "request.received"));
+    assert_eq!(
+        step.lines,
+        [Line {
+            level: Level::Info,
+            text: "/hello".to_owned()
+        }]
+    );
+    assert!(step.work > 0);
+}
+
+#[test]
+fn grants_decide_whether_the_plugin_is_loaded() {
+    let plugin = built("rust", "hello");
+    let not_loaded = || Step::request("GET", "/").expect(Expect::outcome(Outcome::NotLoaded));
+    for test in [
+        plugin.test("nothing").grant_nothing().send(not_loaded()),
+        plugin
+            .test("not the log")
+            .grant("observe-requests")
+            .send(not_loaded()),
+    ] {
+        run(&test).assert_passed();
+    }
+    let both = plugin
+        .test("both")
+        .grant("log")
+        .grant("observe-requests")
+        .send(Step::request("GET", "/").expect(Expect::outcome(Outcome::Completed)));
+    run(&both).assert_passed();
+}
+
+#[test]
+fn a_failing_test_panics_with_the_report_for_people() {
+    let plugin = built("rust", "panics");
+    // The compiler writes the path of the file as the platform that builds the plugin does.
+    let file = Path::new("panics").join("src").join("lib.rs");
+    let said = format!("panicked at {}:6: no handler for /x", file.display());
+    let report = run(&plugin
+        .test("fails")
+        .send(Step::request("GET", "/x").expect(Expect::outcome(Outcome::Completed).no_lines())));
+    assert!(!report.passed());
+    let step = &report.steps()[0];
+    assert_eq!(step.outcome, Outcome::Fault);
+    assert!(
+        step.fault
+            .as_deref()
+            .unwrap_or_default()
+            .contains("unreachable")
+    );
+    assert_eq!(
+        step.lines,
+        [Line {
+            level: Level::Error,
+            text: said.clone(),
+        }]
+    );
+    let panicked = catch_unwind(AssertUnwindSafe(|| report.assert_passed())).unwrap_err();
+    let message = panicked
+        .downcast_ref::<String>()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        message.starts_with("the test failed:\n  FAIL  fails\n"),
+        "{message}"
+    );
+    assert!(
+        message.contains(
+            "        step 1 (request.received) outcome: expected completed, found fault\n"
+        ),
+        "{message}"
+    );
+    let faults = plugin.test("faults").send(
+        Step::request("GET", "/x").expect(
+            Expect::nothing()
+                .and_outcome(Outcome::Fault)
+                .fault("unreachable")
+                .line(Level::Error, &said),
+        ),
+    );
+    run(&faults).assert_passed();
+}
+
+#[test]
+fn every_event_can_be_sent() {
+    let plugin = built("rust", "hello");
+    let not_subscribed = || Expect::outcome(Outcome::NotSubscribed);
+    let test = plugin
+        .test("every event")
+        .send(Step::content("page", "/about/").expect(not_subscribed()))
+        .send(
+            Step::answering(404)
+                .header("content-type", "text/html")
+                .expect(not_subscribed()),
+        )
+        .send(
+            Step::sent(200, 5)
+                .complete(false)
+                .milliseconds(3)
+                .expect(not_subscribed()),
+        )
+        .send(Step::started(COMMIT).expect(not_subscribed()))
+        .send(Step::stopping(COMMIT).expect(not_subscribed()));
+    let report = run(&test);
+    report.assert_passed();
+    let sent: Vec<&str> = report
+        .steps()
+        .iter()
+        .map(|step| step.send.as_str())
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            "content.resolved",
+            "response.answering",
+            "response.sent",
+            "system.started",
+            "system.stopping",
+        ]
+    );
+}
+
+#[test]
+fn the_start_is_reported_first() {
+    let plugin = built("rust", "start");
+    let report = run(&plugin.test("starts").start(Expect::outcome(Outcome::Fault)));
+    assert!(!report.passed());
+    assert_eq!(report.steps()[0].send, "start");
+    assert_eq!(
+        report.steps()[0].differences,
+        [Difference {
+            field: "outcome".to_owned(),
+            expected: "fault".to_owned(),
+            found: "completed".to_owned(),
+        }]
+    );
+    assert!(
+        report
+            .human()
+            .contains("        start outcome: expected fault, found completed\n")
+    );
+    let ready = plugin
+        .test("ready")
+        .start(Expect::outcome(Outcome::Completed).line(Level::Info, "ready"));
+    run(&ready).assert_passed();
+}
+
+#[test]
+fn a_runaway_handler_is_over_budget() {
+    let plugin = built("rust", "forever");
+    let test = plugin
+        .test("forever")
+        .send(Step::request("GET", "/").expect(Expect::outcome(Outcome::OverBudget)));
+    run(&test).assert_passed();
+}
+
+#[test]
+fn what_whisper_refuses_is_a_failure_with_its_output() {
+    let plugin = built("rust", "hello");
+    let refused = plugin.test("bad commit").send(Step::started("abc")).run();
+    let Err(Error::Failed { status, output }) = refused else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(status, Some(65));
+    assert!(
+        output.contains("`commit` must be a full commit id"),
+        "{output}"
+    );
+    let unbuilt = Plugin::at_with(whisper(), "/nowhere/package")
+        .test("t")
+        .run();
+    let Err(Error::Failed { status, output }) = unbuilt else {
+        panic!("{unbuilt:?}");
+    };
+    assert_eq!(status, Some(66));
+    assert!(output.contains("build it first"), "{output}");
+}
+
+#[test]
+fn a_report_that_is_not_one_cannot_be_read() {
+    // `git` is on every machine that builds WhisperCMS, and has no command `extension`: it ends
+    // with the status 1 and writes no report.
+    let git = Plugin::at_with(Whisper::at("git"), "/nowhere/package");
+    let error = git.test("t").run().unwrap_err();
+    assert!(matches!(error, Error::Unreadable { .. }), "{error:?}");
+}
+
+#[test]
+fn every_value_is_written_as_test_files_write_it() {
+    let plugin = Plugin::at_with(whisper(), "/p");
+    let outcomes = [
+        Outcome::Completed,
+        Outcome::Fault,
+        Outcome::OutOfWork,
+        Outcome::OutOfTime,
+        Outcome::OverBudget,
+        Outcome::Busy,
+        Outcome::NotLoaded,
+        Outcome::NotSubscribed,
+        Outcome::Quarantined,
+    ];
+    let all = outcomes.iter().fold(plugin.test("all"), |test, outcome| {
+        test.send(Step::request("GET", "/").expect(Expect::outcome(*outcome)))
+    });
+    let text = all.to_file();
+    for outcome in outcomes {
+        assert!(text.contains(&format!("outcome = \"{}\"", outcome.as_str())));
+    }
+    let lines = [Level::Debug, Level::Info, Level::Warning, Level::Error]
+        .into_iter()
+        .fold(Expect::nothing(), |expect, level| {
+            expect.line(level, level.as_str())
+        });
+    let text = plugin.test("lines").start(lines).to_file();
+    assert!(text.contains(
+        "start = { lines = [{ level = \"debug\", text = \"debug\" }, { level = \"info\", text = \
+         \"info\" }, { level = \"warning\", text = \"warning\" }, { level = \"error\", text = \
+         \"error\" }] }"
+    ), "{text}");
+}
+
+#[test]
+fn a_name_with_any_characters_comes_back_as_it_was() {
+    let plugin = built("rust", "hello");
+    let name = "say \"hi\" \\ to\nall\r\tof\u{1}them ✓";
+    let report = run(&plugin.test(name).send(Step::request("GET", "/")));
+    assert_eq!(report.name(), name);
+    // A key that cannot be bare is quoted.
+    let text = plugin
+        .test("t")
+        .send(Step::request("GET", "/").header("x y", "1"))
+        .to_file();
+    assert!(text.contains("headers = { \"x y\" = \"1\" }"), "{text}");
+}
+
+#[test]
+fn a_test_written_here_gives_what_the_same_test_as_a_file_gives() {
+    let plugin = built("rust", "hello");
+    let test = plugin
+        .test("both ways")
+        .grant("log")
+        .grant("observe-requests")
+        .send(Step::request("GET", "/hello").expect(Expect::outcome(Outcome::Completed)));
+    let report = run(&test);
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("both.toml");
+    std::fs::write(&file, test.to_file()).unwrap();
+    let package = plugin.package();
+    let output = Command::new(whisper().program())
+        .arg("extension")
+        .arg("test")
+        .arg(package)
+        .arg(&file)
+        .arg("--package")
+        .arg(package)
+        .args(["--format", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let steps: Vec<StepResult> =
+        serde_json::from_value(json["files"][0]["tests"][0]["steps"].clone()).unwrap();
+    assert_eq!(report.steps(), steps);
+}

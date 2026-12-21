@@ -145,18 +145,23 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Extension Package** | A folder with everything an extension consists of: manifest, module, a theme's templates and assets, the list of the files with their SHA-256, and the signature over that list (AD-074). |
 | **Package Fingerprint** | The SHA-256 of a package's list of files, written `sha256:<hex>`. It identifies the package with all its contents. |
 | **Package Signature** | The publisher's signature over an extension package's list of files, verified on install and on every load; an unsigned or mismatched package is not loaded. |
+| **Package Folder** | The folder that `whisper extension build` writes a plugin's package to, `package/` in its project by default: `extension.toml` and `module.wasm`, and, once sealed and signed, the list of files and the signature. It belongs to the build, which removes a seal that no longer matches (AD-088). |
 | **Publisher** | Who makes and signs extensions. Their name begins the names of their extensions, `publisher/name`, and the policy of a site says which publishers it trusts, with their keys (AD-075). |
 | **Manifest** | A metadata file describing an extension's type, version, required host interface, capabilities, event subscriptions, page or endpoint routes, and agents. |
 | **Event** | Something that happens in WhisperCMS and that plugins may handle: `request.received`, `content.resolved`, `response.answering`, `response.sent`, `system.started`, or `system.stopping`. Its data is canonical JSON (AD-082). |
 | **Event Bus** | `EventBus` in `application`: takes each request through its phases and dispatches each event to its handlers, in order and within a budget; the extension host runs them. |
 | **Event Type** | One of the standardized event categories: Request, Content, Response, or System. |
 | **Subscription** | An event that an extension lists in `events` in its manifest. One to an event of requests is kept only with `observe-requests` (AD-083). |
-| **Handler** | Extension code invoked by the host for an event (plugins) or a route (themes). For an event it is the export `whispercms_event`. |
+| **Handler** | Extension code invoked by the host for an event (plugins) or a route (themes). For an event the host calls the export `whispercms_event`; with the SDK, a handler is an ordinary function of the author's that takes its event's data as a typed value, registered by event name with `plugin!` in Rust, or exported under its event's name in AssemblyScript. |
 | **Phase** | One of the steps of a request, each once and in this order: observe, propose, apply, finalize; and start and system outside requests. Each allows some host calls (AD-081). |
 | **Dispatch** | Running the handlers of one event, one after another in the order of the extensions' names, each within its share of the budget. |
 | **Response Proposal** | A suggestion a plugin makes for the response being served, such as a status, header, or transform. The theme accepts or discards it; it never persists. |
 | **Change Proposal** | A request to change content, configuration, or stored data, submitted to the core by extension code — a plugin, a theme handling visitor input, or an agent. The core validates and records it in the operational store, and the policy engine decides it. |
 | **Approval Policy** | A declarative rule, versioned in Git and created or changed only by humans, by which the policy engine decides change proposals: apply automatically, require human approval, or reject. A change proposal that no policy covers requires human approval. Every decision is recorded with the policy or person that made it. |
+| **SDK** | The extension SDK: the library and tools an author writes, tests, and packages a plugin with. The guest libraries are `whispercms` for Rust and `@whispercms/sdk` for AssemblyScript, with the same events and commands; the tools are `whisper extension new`, `build`, and `test` (AD-087). |
+| **Harness** | `whisper extension test`: it runs a built plugin through the server's own package check, sandbox, invocation, and budgets, with the grants each test gives, and compares what happened with what is expected. Rust tests reach it through `whispercms-test` (AD-089). |
+| **Test File** | A TOML file, the same for every language, that describes tests of a plugin without code: the grants, the events to send with their inputs, and the outcomes, lines, and denials expected. |
+| **Starter** | The new, ready-to-build plugin project in Rust or AssemblyScript that `whisper extension new` writes: a handler that logs each request's path, and a test file that expects it. |
 
 ## 12.5 Agents and Models
 

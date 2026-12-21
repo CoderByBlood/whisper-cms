@@ -1,0 +1,18 @@
+[package]
+name = "two"
+version = "0.1.0"
+edition = "2024"
+description = "Logs requests, and the start of the server."
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+whispercms.workspace = true
+
+[package.metadata.whispercms]
+id = "fixtures/two"
+name = "Two"
+optional = []

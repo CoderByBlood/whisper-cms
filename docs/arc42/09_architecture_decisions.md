@@ -99,6 +99,10 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-084 | Themes' templates are in a language the host owns and the manifest names; `jinja` is rendered by `minijinja` behind a guard of our own | Themes are written in a familiar language, and a second language can come later without changing themes |
 | AD-085 | Escaping is chosen when compiling, by the place of each output; places without a safe escaper are refused | No value can add markup or script, and only HTML the host cleaned is shown unescaped |
 | AD-086 | Templates are compiled in the package check, and a loaded theme keeps them for the life of the server | Validate, install, and serve decide alike, and nothing is compiled while visitors wait |
+| AD-087 | One SDK per language, Rust and AssemblyScript to begin with; the build, the manifest, and the harness are `whisper`'s | Authors write typed handlers in a language they know, and one implementation builds and tests every language |
+| AD-088 | A plugin's manifest is generated from its handlers, its module's imports, and its project's settings | A plugin never subscribes to or requests less or more than its code uses |
+| AD-089 | The harness is the server's own check, sandbox, invocation, and budget path, with language-neutral test files | A plugin behaves in a test as it does on a server, in either language |
+| AD-090 | The SDKs are used from the repository by Git address until the first release | Authors can start now, and nothing is published before it is ready |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -1573,3 +1577,74 @@ Checking a theme's package compiles its templates, after its files have matched 
 **Consequences:**  
 - A site without a theme compiles nothing and holds no engine.  
 - Templates change only with a new package, so nothing is recompiled while serving.
+
+## 9.88 AD-087 — One SDK per Language; the Build, the Manifest, and the Harness Are `whisper`'s
+**Context:**  
+Without an SDK a plugin is written against raw WebAssembly imports and exports, with memory addresses, event numbers, and JSON, which only an expert can do and every author would get wrong in a different way (TD-45). WordPress reaches many developers who write JavaScript and PHP, not Rust. Whatever an SDK offers, it must not widen what an extension can do.
+
+**Decision:**  
+Authors get one SDK per language, with the same events and commands: the crate `whispercms` for Rust, with `whispercms-test` for its tests, and the package `@whispercms/sdk` for AssemblyScript, a language with the syntax of TypeScript. Each holds only what has to run inside a module or an author's test: typed event data, typed commands, handler registration, and the dispatcher. Starting, building, and testing a plugin are `whisper extension new`, `build`, and `test`, for every language, with use cases in `application` and the new adapter `adapter-toolchain`. The SDKs have a role of their own, `sdk`, outside the circles: they depend on no workspace crate, and none depends on them.
+
+**Rationale:**  
+- One build and one harness cannot disagree between languages, and reuse the host's own checks.  
+- AssemblyScript compiles to small modules that need nothing the host does not offer, and reaches authors who know TypeScript.  
+- `Host` is a trait implemented by a zero-sized type, so a command compiles to the import call.  
+- The SDK depends on no host crate, so a module carries nothing of WhisperCMS; tests against the host's tables keep it in step instead (R-29).  
+- Rejected: a build tool in each language, a Cargo subcommand and an npm script (two manifest generators that could disagree, and neither could reuse the host's checks); the SDK depending on `domain` for the names of events (its dependencies in every module).
+
+**Consequences:**  
+- Every extension-facing feature adds its API to both SDKs; the parity tests fail until it does.  
+- The bridge of the Rust SDK is `unsafe`, as only FFI reaches imports; it is the smallest module that can hold it, on the allowlist, and runs only in WebAssembly (TD-51).  
+- Building AssemblyScript needs Node.js 24 and AssemblyScript 0.28 on the author's computer and in CI; neither is linked into WhisperCMS.
+
+## 9.89 AD-088 — A Plugin's Manifest Is Generated
+**Context:**  
+A manifest written by hand drifts from its code: a handler that never runs because its event is missing, or a plugin that is refused because it uses what it did not request. What a module requests is decided by its imports, which the host checks at load anyway.
+
+**Decision:**  
+`whisper extension build` writes `extension.toml`: its events from the handlers (the custom section `whispercms-sdk` that `plugin!` writes, or the AssemblyScript exports), its host interface from the SDK, its capabilities from the module's imports, plus `observe-requests` when a handled event needs it, and its identity, version, name, description, licence, and home page from the project's settings. A capability is `optional` when the settings say so, and `required` otherwise; a setting that names a capability the module does not use stops the build. The manifest is written in a fixed order, then parsed and checked by the code of `whisper extension validate`, and the module is checked by the host's `ModuleReader`. The build writes only `extension.toml` and `module.wasm`, removes a stale seal, and never seals or signs.
+
+**Rationale:**  
+- The build cannot accept what a site would refuse, and refuses it with the same problem codes.  
+- Need is the author's decision, not a fact of the code, so it belongs in the settings, the same in both languages.  
+- Rejected: marking a capability optional in code (different syntax in each language for one flag); probing the module at build time to learn its handlers (a new count in the sandbox, where the section and the exports are static facts).
+
+**Consequences:**  
+- Every SDK plugin requests `log`, through which both SDKs write their failure messages.  
+- The same sources give the same manifest on every platform; a Rust module is the same only on one platform (TD-52).  
+- A new project's first build writes its `Cargo.lock`, as `--locked` is passed only when one exists; later builds keep to it.
+
+## 9.90 AD-089 — The Harness Is the Server's Own Path, With Language-Neutral Test Files
+**Context:**  
+An author must see what a plugin does before it reaches a site: which handlers run, what they log, what they are denied, and when they run out of their budget. A fake host that imitates the server would have to be kept in step with it, and would differ in exactly the cases that matter.
+
+**Decision:**  
+`whisper extension test` checks the built package as a server does, but for its list of files and its signature, and runs each test with the server's grants decision, sandbox, invocation path, quarantine, and budgets, with one plugin and the grants the test gives. Events are made by the host's own constructors. `invoke_observed` returns what the sandbox gave beside what `invoke` returns, and the server keeps calling `invoke`. Tests are TOML files, the same for every language; `whispercms-test` writes a Rust test as such a file and runs the same command. The plugin's warning and error lines go to standard error through the CLI's telemetry, as a server writes them.
+
+**Rationale:**  
+- A plugin behaves alike in the harness and on a server by construction, and tests run the same plugins both ways to show it.  
+- Test files give the inputs that a server takes from a request, not raw JSON, so they cannot describe data no host would send.  
+- `over-budget` lets a test of a runaway handler give the same result on every machine.  
+- The Rust library composes no adapters, so it is not a composition root outside the binaries, and builds in seconds.  
+- Rejected: a separate fake host (two implementations to keep in step); linking the harness into authors' tests (the sandbox, `application`, and their dependencies in every plugin's tests).
+
+**Consequences:**  
+- The harness runs unsigned packages, but only in `whisper extension test`, on the author's computer; `serve` and `install` still require the publisher's signature.  
+- A test needs a built package and `whisper` on the author's computer.  
+- Needs no site, server, network, or key.
+
+## 9.91 AD-090 — The SDKs Are Used From the Repository Until the First Release
+**Context:**  
+Authors need the SDKs before WhisperCMS has a release. Publishing to a registry commits to names and versions that the first release should decide. npm cannot install a package from a subfolder of a Git repository.
+
+**Decision:**  
+Until the first release, the SDKs are used from the repository by its Git address, at a tag or commit: Cargo finds `whispercms` in the workspace; npm installs `@whispercms/sdk` from the repository, whose root `package.json` is that of the package, `private`, with `index.ts` and `entry.ts` re-exporting the sources in `sdk/assemblyscript/assembly/`. `whisper extension new` uses the tag of its own version, or a local checkout with `--sdk PATH`. Nothing is published to a registry.
+
+**Rationale:**  
+- One repository and one version for the host and both SDKs, so they cannot drift.  
+- `"private": true` forbids publishing by mistake.  
+- Rejected: a separate repository or branch for the AssemblyScript SDK (publishing outside the repository, and a copy that could drift); copying the SDK into each project (authors would edit it, and could not upgrade).
+
+**Consequences:**  
+- The repository's root is an npm package without dependencies of its own, so it needs no `node_modules`.  
+- The first release adds tags and registry publishing.

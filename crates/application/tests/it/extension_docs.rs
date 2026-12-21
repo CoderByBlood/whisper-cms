@@ -1,11 +1,13 @@
 //! docs/extensions.md documents every setting of a manifest as the schema has it, every limit, and
 //! every way in which a package can be refused with what to do (specs/020-extension-packages FR-008,
-//! SC-004).
+//! SC-004); and the SDK with examples that are the files the tests build and run
+//! (specs/024-extension-sdk FR-024, research R22).
 
 use std::collections::BTreeSet;
 
 use application::configuration::{Field, ProblemCode};
 use application::extensions::{MANIFEST_SCHEMA, NoticeCode, RESERVED_MANIFEST_SETTINGS};
+use domain::extension::project::{Language, Setting};
 use domain::extension::{
     Capability, EntryPoint, EventLimits, EventName, Health, HostCall, HostInterface,
     InvocationLimits, ModuleLimits, PackageLimits, PackagePath, Phase, REQUEST_HEADERS,
@@ -481,4 +483,121 @@ fn the_limits_of_templates_are_those_that_are_applied() {
             "{name}"
         );
     }
+}
+
+/// The root of the workspace, where the paths of the documentation's files begin.
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+
+/// The code blocks of the documentation: the file that each is taken from, if a line
+/// `<!-- file: PATH -->` comes before it, its language, and its text.
+fn code_blocks() -> Vec<(Option<&'static str>, &'static str, String)> {
+    let mut blocks = Vec::new();
+    let mut lines = DOCS.lines().peekable();
+    let mut file = None;
+    while let Some(line) = lines.next() {
+        if let Some(path) = line
+            .strip_prefix("<!-- file: ")
+            .and_then(|rest| rest.strip_suffix(" -->"))
+        {
+            file = Some(path);
+            continue;
+        }
+        if let Some(language) = line.strip_prefix("```") {
+            let mut text = String::new();
+            for inner in lines.by_ref().take_while(|inner| *inner != "```") {
+                text.push_str(inner);
+                text.push('\n');
+            }
+            blocks.push((file.take(), language, text));
+            continue;
+        }
+        file = None;
+    }
+    blocks
+}
+
+#[test]
+fn every_example_taken_from_a_file_is_that_file_byte_for_byte() {
+    let blocks = code_blocks();
+    let files: Vec<&str> = blocks.iter().filter_map(|(file, _, _)| *file).collect();
+    assert_eq!(
+        files,
+        [
+            "crates/whisper/tests/fixtures/sdk/rust/hello/src/lib.rs",
+            "crates/whisper/tests/fixtures/sdk/assemblyscript/hello/assembly/index.ts",
+            "crates/whisper/starters/rust/tests/hello.toml",
+            "crates/whisper/starters/rust/tests/hello.rs",
+        ]
+    );
+    for (file, _, text) in blocks.iter().filter(|(file, _, _)| file.is_some()) {
+        let path = format!("{ROOT}/{}", file.unwrap());
+        let wanted = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(*text, wanted, "{path}");
+    }
+    // Nothing builds an example of AssemblyScript but the tests that build its file.
+    for (file, language, text) in &blocks {
+        assert!(language != &"ts" || file.is_some(), "{text}");
+    }
+}
+
+#[test]
+fn the_settings_of_a_project_are_where_the_build_reads_them() {
+    let expected: Vec<Vec<String>> = Setting::ALL
+        .iter()
+        .map(|setting| {
+            let mut row = vec![format!("`{}`", setting.manifest_field())];
+            row.extend(
+                Language::ALL
+                    .iter()
+                    .map(|language| format!("`{}`", setting.source(*language))),
+            );
+            row
+        })
+        .collect();
+    assert_eq!(rows("\n### The settings of a project\n"), expected);
+}
+
+#[test]
+fn each_event_has_its_data_and_handler_in_both_languages() {
+    let camel = |name: &str| {
+        let mut words = name.split('.');
+        let first = words.next().unwrap_or_default().to_owned();
+        words.fold(first, |mut camel, word| {
+            let mut letters = word.chars();
+            camel.extend(letters.next().map(|first| first.to_ascii_uppercase()));
+            camel.extend(letters);
+            camel
+        })
+    };
+    let pascal = |name: &str| {
+        let camel = camel(name);
+        let mut letters = camel.chars();
+        letters
+            .next()
+            .map(|first| first.to_ascii_uppercase())
+            .into_iter()
+            .chain(letters)
+            .collect::<String>()
+    };
+    let start = ["—", "—", "`start`", "—", "`start`"]
+        .map(str::to_owned)
+        .to_vec();
+    let expected: Vec<Vec<String>> = std::iter::once(start)
+        .chain(EventName::ALL.iter().map(|event| {
+            let name = event.as_str();
+            vec![
+                format!("`{name}`"),
+                format!("`{}`", pascal(name)),
+                format!("`{}`", name.replace('.', "_")),
+                format!("`{}`", pascal(name)),
+                format!("`{}`", camel(name)),
+            ]
+        }))
+        .collect();
+    // The table of commands follows in the same section.
+    let documented: Vec<Vec<&str>> = rows("\n### Handle events\n")
+        .into_iter()
+        .take(expected.len())
+        .collect();
+    assert_eq!(documented, expected);
 }

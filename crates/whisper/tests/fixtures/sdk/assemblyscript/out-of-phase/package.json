@@ -1,0 +1,12 @@
+{
+  "name": "out-of-phase",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Reads an event where there is none.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/out-of-phase",
+    "name": "Out of phase",
+    "optional": []
+  }
+}

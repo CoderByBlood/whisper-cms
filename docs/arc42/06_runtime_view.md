@@ -10,6 +10,7 @@ Runtime behavior falls into four categories:
 2. **Server Content Delivery Flow** – user-facing request handling and theme rendering.
 3. **Admin Client Flow** – authoring, configuration, extension management, change-proposal review, and publishing, on desktop and mobile.
 4. **Agent Task Flow** – agent work run by the agent runtime, outside the request/response cycle.
+5. **Extension Development Flow** – building and testing a plugin on an author's computer, outside any site or server.
 
 Flows are described by role. Technology selections are recorded in sections 04 and 09.
 The flow diagrams are generated from PlantUML sources in `docs/flows/`; change the source and run `cargo make generate-diagrams` rather than editing the SVGs.
@@ -369,7 +370,47 @@ The `whisper secret` commands find the instance and load its configuration as `w
   6. Record the `whisper.secrets.operation` span and the `whisper.secrets.operations` counter, with the environment and name but never the value.
 - **Re-keying (`whisper secret rekey`):** with the platform source, a new key is saved beside the current one as a pending entry, the store is re-sealed under it, and only then is the pending key made current. If the re-key is interrupted, the next command that opens the store finds that the pending key opens it and finishes the re-key. With `--new-key-file`, the store is re-sealed under the key in that file, and the operator then points the settings or variable at it. Either way the old key no longer opens the store.
 
-## 6.9 Summary
+## 6.9 Extension Development Flow
+**Summary:** An author builds a plugin into a package folder and tests it against the server's own checks and sandbox, on their own computer. No site, server, network, or key is used.
+
+### **Actors**
+- **Author**
+- **`whisper`** (the CLI: `extension new`, `build`, and `test`)
+- **Compilers** (`cargo`, or Node.js with AssemblyScript and Binaryen)
+- **Module Checker** and **WebAssembly Sandbox** (the host's own)
+
+### **Sequence**
+
+![Building and Testing a Plugin](../diagrams/WhisperCMS-Flow-Extension-Build.svg)
+
+1. **Start**
+   - `whisper extension new FOLDER --id publisher/name --language rust|assemblyscript` writes a starter: the project's settings, a handler of `request.received` that logs the path, a test file, a README, and `.gitignore`. A folder that exists and is not empty, or an invalid identity, writes nothing.
+   - The starter's SDK is the repository at the tag of this version of `whisper`, or a local checkout with `--sdk PATH` (AD-090).
+
+2. **Build** (`whisper extension build`, in the span `whisper.extension.build`)
+   - The language comes from the project: Rust with a `Cargo.toml`, AssemblyScript with a `package.json`. Both, or neither, is refused.
+   - The settings are read: the identity, name, and optional capabilities from `[package.metadata.whispercms]` or the `"whispercms"` object, and the version, description, licence, and home page from the package itself. Each is checked as the manifest checks it.
+   - The project is compiled through the `Toolchain` port. Rust is built with `cargo build --release --lib --target wasm32-unknown-unknown`, with `--locked` only when the project has a `Cargo.lock`, so a new project's first build writes one and later builds keep to it; flags from the environment and compiler wrappers are left out. AssemblyScript is compiled twice: once to find the handlers among its exports, then with generated entry points; Binaryen then runs its initializer at build time, so the module has no start section, which the host refuses. The compiler's own output is shown as it came.
+   - The module is checked with the host's `ModuleReader` and the host interface's rules, so the build refuses what a site would, with the same reason.
+   - The manifest is composed (AD-088): its events from the handlers, its capabilities from the module's imports, plus `observe-requests` for events of requests, each `required` unless the settings name it optional. It is written in a fixed order, then parsed and checked as `whisper extension validate` does.
+   - `extension.toml` and `module.wasm` are written to the package folder, `package/` by default. A list of files and a signature there are removed, as they no longer match; any other file stops the build. It never seals or signs.
+
+3. **Test** (`whisper extension test`, in the span `whisper.extension.test`; or `cargo test` with `whispercms-test`, which runs the same command)
+   - The package is checked as a server checks it, but for its list of files and its signature, and every test file is read and compared with the manifest. A refusal stops everything before anything runs.
+   - Each test starts from a fresh state: its grants, decided by `Access::decide` as a server decides them, a new quarantine record, and `whispercms_start`, when the module exports it.
+   - Each step's event is made by the host's own constructors and runs through the invocation path of a server, within the budget a server with this one plugin would give. The plugin's warning and error lines go to standard error, as a server writes them.
+   - What happened is compared with what the step expects, and only what it expects. Every difference is shown with its file, test, step, and field. The exit status is 0 when everything holds, and 1 when a test fails.
+
+4. **Publish**
+   - The author seals and signs the package folder, and `whisper extension validate` and `install` check it as any other package.
+
+**Key Properties:**
+- The harness is the server's own path with one plugin and chosen grants, so a plugin behaves alike in a test and on a server (AD-089).
+- The harness runs unsigned packages only in `whisper extension test`; `serve` and `install` still require the publisher's signature.
+- The same sources give the same manifest on every platform, and the same module on every build of one platform (TD-52).
+- A test file gives the same result on every platform when it expects `over-budget` of a runaway handler.
+
+## 6.10 Summary
 **Summary:** WhisperCMS runtime flows are deterministic, observable, and safe.
 
 - **Startup Flow:** Deterministic initialization, signer and signature verification, and safe registration; content updates re-ingested, configuration updates applied by blue-green swap.
@@ -377,6 +418,7 @@ The `whisper secret` commands find the instance and load its configuration as `w
 - **Admin Client Flow:** Local-first authoring, configuration, extension management, and change-proposal review through the review branch on desktop and mobile.
 - **Extension Flow:** Typed, sandboxed event execution with bounded cost.
 - **Agent Task Flow:** Agent work and model interaction, outside the request/response cycle, with change proposals decided by policy.
+- **Extension Development Flow:** Plugins built with a generated manifest, and tested through the server's own checks and sandbox.
 
 **Result:**
 A runtime architecture in which request handling stays predictable and verifiable, and agent work cannot affect response time.

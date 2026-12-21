@@ -78,8 +78,8 @@ impl ConfigFile {
 }
 
 /// The files the source guardrails read: every `.rs` file and `Cargo.toml` under `crates/`
-/// (except build output and the test fixtures, which are other workspaces), plus the root's
-/// configuration files.
+/// (except build output, the test fixtures, and the starters' templates, which are other
+/// projects), plus the root's configuration files.
 pub(crate) struct WorkspaceFiles {
     pub sources: Vec<SourceFile>,
     pub config_files: Vec<ConfigFile>,
@@ -178,11 +178,15 @@ fn is_rust(path: &str) -> bool {
     Path::new(path).extension().is_some_and(|e| e == "rs")
 }
 
-/// Build output and the test fixtures, which are separate workspaces.
+/// Build output, the test fixtures, and the templates of `whisper extension new`
+/// (specs/024-extension-sdk/research.md R15), which are other projects.
 fn is_skipped_dir(relative: &str) -> bool {
     let parts: Vec<&str> = relative.split('/').collect();
     parts.last() == Some(&"target")
-        || matches!(parts.as_slice(), ["crates", _, "tests", "fixtures"])
+        || matches!(
+            parts.as_slice(),
+            ["crates", _, "tests", "fixtures"] | ["crates", "whisper", "starters"]
+        )
 }
 
 /// `path` relative to `root`, which every path read here is under, with `/` separators.
@@ -195,7 +199,7 @@ fn relative_path(root: &Path, path: &Path) -> String {
         .join("/")
 }
 
-fn read_error(path: &str, error: &io::Error) -> Finding {
+pub(crate) fn read_error(path: &str, error: &io::Error) -> Finding {
     Finding::new(
         "workspace: unreadable file",
         path,

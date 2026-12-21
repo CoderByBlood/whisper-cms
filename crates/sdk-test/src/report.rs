@@ -1,0 +1,217 @@
+//! What `whisper extension test` reported.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use serde::Deserialize;
+
+use crate::process::Error;
+
+/// How a step came out, or what it is expected to (contracts/test-file.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Outcome {
+    /// It came to its end.
+    Completed,
+    /// It did something that WebAssembly or the host interface does not allow.
+    Fault,
+    /// It reached the limit of its work.
+    OutOfWork,
+    /// It reached the limit of its time.
+    OutOfTime,
+    /// Either limit. Only expected, never reported, so that a test gives the same result on every
+    /// machine.
+    OverBudget,
+    /// There was no free place for it.
+    Busy,
+    /// The plugin was not loaded: a required capability is not granted, or its start failed.
+    NotLoaded,
+    /// The manifest does not subscribe to the event.
+    NotSubscribed,
+    /// It is in quarantine.
+    Quarantined,
+}
+
+impl Outcome {
+    /// The name in test files.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Fault => "fault",
+            Self::OutOfWork => "out-of-work",
+            Self::OutOfTime => "out-of-time",
+            Self::OverBudget => "over-budget",
+            Self::Busy => "busy",
+            Self::NotLoaded => "not-loaded",
+            Self::NotSubscribed => "not-subscribed",
+            Self::Quarantined => "quarantined",
+        }
+    }
+}
+
+/// How much a line matters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    /// For the plugin's developers.
+    Debug,
+    /// What happens.
+    Info,
+    /// What should be looked at.
+    Warning,
+    /// What went wrong.
+    Error,
+}
+
+impl Level {
+    /// The name in test files.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Debug => "debug",
+            Self::Info => "info",
+            Self::Warning => "warning",
+            Self::Error => "error",
+        }
+    }
+}
+
+/// A line that the plugin wrote.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Line {
+    /// How much it matters.
+    pub level: Level,
+    /// What it says.
+    pub text: String,
+}
+
+/// Something that a step gave other than expected.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Difference {
+    /// What, such as `outcome` or `denied.log`.
+    pub field: String,
+    /// What was expected.
+    pub expected: String,
+    /// What was found.
+    pub found: String,
+}
+
+/// What came of one step: the start, or an event.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct StepResult {
+    /// 0 for the start, then the step's number from 1.
+    pub step: u32,
+    /// The event sent, or `start`.
+    pub send: String,
+    /// How it came out.
+    pub outcome: Outcome,
+    /// The reason of a fault.
+    pub fault: Option<String>,
+    /// The units of work that it did.
+    pub work: u64,
+    /// The lines that it wrote.
+    pub lines: Vec<Line>,
+    /// How many more it wanted to write than it may.
+    pub lines_left_out: u64,
+    /// How often it was denied each capability.
+    pub denied: BTreeMap<String, u64>,
+    /// How often it made each host call that its phase does not allow.
+    pub out_of_phase: BTreeMap<String, u64>,
+    /// What differs from what it expects.
+    pub differences: Vec<Difference>,
+}
+
+/// What came of a test.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Report {
+    name: String,
+    passed: bool,
+    steps: Vec<StepResult>,
+}
+
+/// A report of `whisper extension test` on one test: one file with one test.
+#[derive(Deserialize)]
+struct Tested {
+    files: [TestedFile; 1],
+}
+
+#[derive(Deserialize)]
+struct TestedFile {
+    tests: [TestedTest; 1],
+}
+
+#[derive(Deserialize)]
+struct TestedTest {
+    name: String,
+    passed: bool,
+    steps: Vec<StepResult>,
+}
+
+impl Report {
+    /// The report of the one test that `json`, the JSON report of `whisper extension test`, has.
+    pub(crate) fn of(json: &[u8]) -> Result<Self, Error> {
+        serde_json::from_slice::<Tested>(json)
+            .map(
+                |Tested {
+                     files: [TestedFile { tests: [test] }],
+                 }| Self {
+                    name: test.name,
+                    passed: test.passed,
+                    steps: test.steps,
+                },
+            )
+            .map_err(|error| Error::Unreadable {
+                reason: error.to_string(),
+            })
+    }
+
+    /// The test's name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Whether every expectation held.
+    #[must_use]
+    pub const fn passed(&self) -> bool {
+        self.passed
+    }
+
+    /// The steps: the start first, for a module that has one.
+    #[must_use]
+    pub fn steps(&self) -> &[StepResult] {
+        &self.steps
+    }
+
+    /// The report for people, as `whisper extension test` writes it.
+    #[must_use]
+    pub fn human(&self) -> String {
+        let mark = if self.passed { "ok  " } else { "FAIL" };
+        let mut text = format!("  {mark}  {}\n", self.name);
+        for step in &self.steps {
+            let name = if step.step == 0 {
+                "start".to_owned()
+            } else {
+                format!("step {} ({})", step.step, step.send)
+            };
+            for difference in &step.differences {
+                let _ = writeln!(
+                    text,
+                    "        {name} {}: expected {}, found {}",
+                    difference.field, difference.expected, difference.found
+                );
+            }
+        }
+        text
+    }
+
+    /// Panics with the report for people unless every expectation held: for `#[test]`.
+    ///
+    /// # Panics
+    ///
+    /// When the test failed.
+    pub fn assert_passed(&self) {
+        assert!(self.passed, "the test failed:\n{}", self.human());
+    }
+}

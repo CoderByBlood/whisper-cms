@@ -1,6 +1,7 @@
 # Pinned toolchain (AD-034). Change only in its own pull request that passes every merge gate.
 # The targets are the mobile platforms the admin-client crates must build for (Principle XVIII.5);
-# the `mobile` guardrail builds for each of them. iPadOS uses the iOS targets.
+# the `mobile` guardrail builds for each of them. iPadOS uses the iOS targets. `wasm32-unknown-unknown`
+# is the target of extension plugins built with the Rust SDK (specs/024-extension-sdk/research.md R2).
 [toolchain]
 channel = "1.100.1"
 components = ["rustfmt", "clippy", "llvm-tools-preview"]
@@ -10,5 +11,6 @@ targets = [
     "aarch64-apple-ios",
     "aarch64-apple-ios-sim",
     "x86_64-apple-ios",
+    "wasm32-unknown-unknown",
 ]
 profile = "minimal"

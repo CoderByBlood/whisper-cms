@@ -5,7 +5,10 @@ use std::fmt;
 
 use url::Url;
 
-use super::{EXTENSIONS_DIRECTORY, EventName, ExtensionVersion, HostRequirement, Requests, path};
+use super::{
+    EXTENSIONS_DIRECTORY, EventName, ExtensionVersion, HostRequirement, MANIFEST_SCHEMA, Requests,
+    path,
+};
 use crate::configuration::{InvalidValue, text};
 use crate::policy::ExtensionId;
 use crate::repository::RepositoryPath;
@@ -212,4 +215,89 @@ impl Manifest {
     pub const fn place(&self) -> &RepositoryPath {
         &self.place
     }
+
+    /// The manifest as `extension.toml` has it, in a fixed order: the settings of
+    /// [`MANIFEST_SCHEMA`] in the order of the schema, those that are not set left out, and then
+    /// each capability's table in the order of the names (specs/024-extension-sdk/data-model.md).
+    ///
+    /// ```
+    /// use domain::extension::{ExtensionKind, ExtensionVersion, HostRequirement, Manifest};
+    /// use domain::policy::ExtensionId;
+    ///
+    /// let manifest = Manifest::new(
+    ///     ExtensionId::parse("acme/hello")?,
+    ///     ExtensionVersion::parse("0.1.0")?,
+    ///     ExtensionKind::Plugin,
+    ///     HostRequirement::parse("^0.3")?,
+    /// )?;
+    /// assert_eq!(
+    ///     manifest.to_toml(),
+    ///     "schema = 1\nid = \"acme/hello\"\nversion = \"0.1.0\"\nkind = \"plugin\"\n\
+    ///      host_interface = \"^0.3\"\n"
+    /// );
+    /// # Ok::<(), domain::configuration::InvalidValue>(())
+    /// ```
+    #[must_use]
+    pub fn to_toml(&self) -> String {
+        let texts = [
+            ("name", &self.name),
+            ("description", &self.description),
+            ("license", &self.license),
+        ];
+        let events: Vec<String> = self
+            .events
+            .iter()
+            .map(|event| quoted(event.as_str()))
+            .collect();
+        let lines = [
+            ("id", Some(quoted(&self.id.to_string()))),
+            ("version", Some(quoted(&self.version.to_string()))),
+            ("kind", Some(quoted(self.kind.as_str()))),
+            ("host_interface", Some(quoted(&self.host.to_string()))),
+        ]
+        .into_iter()
+        .chain(texts.map(|(key, text)| (key, text.as_ref().map(|text| quoted(text.as_str())))))
+        .chain([
+            (
+                "homepage",
+                self.homepage.as_ref().map(|page| quoted(page.as_str())),
+            ),
+            (
+                "events",
+                (!events.is_empty()).then(|| format!("[{}]", events.join(", "))),
+            ),
+            (
+                "template_language",
+                self.template_language
+                    .map(|language| quoted(language.as_str())),
+            ),
+        ]);
+        let settings =
+            lines.filter_map(|(key, value)| value.map(|value| format!("{key} = {value}\n")));
+        let tables = self.capabilities.iter().map(|(capability, need)| {
+            format!(
+                "\n[capabilities.{capability}]\nneed = {}\n",
+                quoted(need.as_str())
+            )
+        });
+        std::iter::once(format!("schema = {MANIFEST_SCHEMA}\n"))
+            .chain(settings)
+            .chain(tables)
+            .collect()
+    }
+}
+
+/// `text` as a basic string of TOML. No value of a manifest has a control character, which is all
+/// that a basic string cannot hold but for these two.
+fn quoted(text: &str) -> String {
+    let mut quoted = String::with_capacity(text.len() + 2);
+    quoted.push('"');
+    for character in text.chars() {
+        if matches!(character, '"' | '\\') {
+            quoted.push('\\');
+        }
+        quoted.push(character);
+    }
+    quoted.push('"');
+    quoted
 }

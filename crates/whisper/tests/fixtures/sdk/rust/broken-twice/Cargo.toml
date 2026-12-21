@@ -1,0 +1,18 @@
+[package]
+name = "broken-twice"
+version = "0.1.0"
+edition = "2024"
+description = "Has two handlers for one event."
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+whispercms.workspace = true
+
+[package.metadata.whispercms]
+id = "fixtures/broken-twice"
+name = "Broken twice"
+optional = []

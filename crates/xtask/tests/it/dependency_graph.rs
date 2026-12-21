@@ -84,6 +84,35 @@ fn each_disallowed_edge_is_reported_with_its_kind() -> Result<(), String> {
     Ok(())
 }
 
+/// The guest SDKs run inside plugins and authors' tests, never in WhisperCMS: they depend on no
+/// workspace crate, testkit included, and no workspace crate depends on them
+/// (specs/024-extension-sdk/plan.md, Constitution Check row 3).
+#[test]
+fn the_sdk_crates_stand_apart_from_the_workspace() -> Result<(), String> {
+    assert_eq!(
+        findings("sdk-depends-on-workspace")?,
+        vec![
+            edge("whispercms -> domain (normal dependency)"),
+            edge("whispercms-test -> testkit (dev dependency)"),
+        ]
+    );
+    assert_eq!(
+        findings("binary-depends-on-sdk")?,
+        vec![edge("whisper -> whispercms (normal dependency)")]
+    );
+    let banned = parse_banned_list(BANNED_CORE_CRATES).map_err(|f| format!("{f:?}"))?;
+    let message = dependency_graph_findings(&metadata("sdk-depends-on-workspace", &[])?, &banned)
+        .into_iter()
+        .map(|f| f.message)
+        .next()
+        .unwrap_or_default();
+    assert!(
+        message.contains("may include only: no workspace crate"),
+        "{message}"
+    );
+    Ok(())
+}
+
 /// FR-016 of feature 06: an extension host is an adapter, so it can never reach the secrets
 /// adapter; only the binary composes the two (specs/006-secrets-store research R8).
 #[test]

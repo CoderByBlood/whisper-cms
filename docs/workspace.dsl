@@ -6,6 +6,7 @@ workspace {
         admin = person Admin "Configures site, manages extensions, reviews proposals, publishes changes" "Person,Admin"
         author = person Author "Creates and edits content locally on desktop or mobile" "Person,Author"
         visitor = person Visitor "Browses published site content" "Person,Visitor"
+        extensionAuthor = person ExtensionAuthor "Writes, builds, and tests plugins with the extension SDK on their own computer" "Person,ExtensionAuthor"
 
         # Core System
         WhisperCMS = softwareSystem WhisperCMS "Rust-based content engine that hosts untrusted extensions in WebAssembly sandboxes, with Git as the system-of-record" "WhisperCMS,System" {
@@ -88,6 +89,7 @@ workspace {
                     ModuleChecker = component ModuleChecker "Module Checker (adapter-wasm; says whether a WebAssembly module is valid and within the limits; runs nothing)" "Rust" "Component,Adapter,Outbound,Security"
                     CertificateAuthorityAdapter = component CertificateAuthorityAdapter "Certificate Authority Adapter (adapter-acme; orders and renews certificates)" "Rust" "Component,Adapter,Outbound,Security"
                     ModelGateway = component ModelGateway "Model Gateway (adapter-models; the only route to a model; never a dependency of request-path crates)" "Rust" "Component,Adapter,Outbound,Security"
+                    ToolchainAdapter = component ToolchainAdapter "Toolchain Adapter (adapter-toolchain: compiles a plugin project with cargo, or Node.js with AssemblyScript and Binaryen, and writes its package folder; used only by whisper extension build)" "Rust" "Component,Adapter,Outbound"
                 }
 
                 # Request path (no model interaction)
@@ -102,7 +104,7 @@ workspace {
                 CoreServices -> SignatureVerifier "Verifies the signatures of commits and extension packages"
                 CoreServices -> ModuleChecker "Checks the modules of extension packages"
                 CoreServices -> TemplateEngine "Compiles a theme's templates when its package is checked (TemplateEngine port)"
-                CoreServices -> ExtensionHost "Hands over the modules of checked extension packages at startup, and tries each once"
+                CoreServices -> ExtensionHost "Hands over the modules of checked extension packages at startup, and tries each once; runs a built plugin's tests with the server's budgets (harness)"
                 CoreServices -> EventBus "Hands over the loaded extensions and their subscriptions; emits system events"
                 CoreServices -> IndexAdapter "Updates and queries the content index"
                 CoreServices -> RenderedCache "Keeps and reuses rendered content"
@@ -119,6 +121,9 @@ workspace {
                 CoreServices -> IngressController "Puts a certificate in use"
                 CoreServices -> Secrets "Keeps the automatic certificate"
 
+                # Extension development (on an author's computer; no site, server, network, or key)
+                CoreServices -> ToolchainAdapter "Compiles a plugin project and writes its package folder (Toolchain and PackageFolder ports)"
+
                 # Agent tasks (outside the request path)
                 EventBus -> AgentRuntime "Delivers agent triggers from outside the request path"
                 AgentRuntime -> ExtensionHost "Schedules agent tasks to run in the extension's sandbox"
@@ -128,6 +133,9 @@ workspace {
                 ModelGateway -> PolicyEngine "Checks model capability and policy"
                 ModelGateway -> Secrets "Obtains model credentials"
             }
+
+            # ===== Extension development =====
+            ExtensionSDK = container ExtensionSDK "Extension SDK: guest libraries compiled into plugin modules (whispercms for Rust, @whispercms/sdk for AssemblyScript) and whispercms-test for authors' Rust tests; never linked into WhisperCMS" "Rust, AssemblyScript" "Container,SDK"
 
             # Internal data stores (modeled as containers); engines are chosen per store in feature plans
             ContentIndex = container ContentIndex "Derived store: structured content, metadata, and search indexes; rebuildable from Git, never backed up" "Embedded store" "Container,Database,Derived"
@@ -153,12 +161,17 @@ workspace {
         ExternalServices = softwareSystem ExternalServices "Services that extensions are granted to call: media, email, spam checks, embed providers (optional)" "External,System,Optional"
         CertificateAuthority = softwareSystem CertificateAuthority "Gives certificates for the site's host names, by default Let's Encrypt (optional)" "External,System,Optional"
         ModelEndpoint = softwareSystem ModelEndpoint "AI model used by the agents of agentic extensions (optional)" "External,System,Model,Optional"
+        Compilers = softwareSystem Compilers "The author's compilers: cargo for wasm32-unknown-unknown, or Node.js with AssemblyScript and Binaryen" "External,System"
 
         # People ↔ Systems
         admin -> AdminClient "Configures site, manages extensions, reviews proposals" "Local UI"
         admin -> CLI "Sets up and maintains server instances" "Command line"
         author -> AdminClient "Creates and edits content" "Local UI"
         visitor -> IngressController "Requests pages and assets" "HTTPS"
+        extensionAuthor -> ExtensionSDK "Writes plugin handlers with" "Rust or AssemblyScript"
+        extensionAuthor -> CLI "Starts, builds, and tests plugins" "whisper extension new, build, test"
+        ExtensionSDK -> CLI "Runs whisper extension build and test for Rust tests (whispercms-test)" "Process"
+        PluginHandlers -> ExtensionSDK "Are written with the SDK's typed events and commands, compiled into the module"
 
         # Systems ↔ External Systems
         AdminClient -> GitRepo "Commit & push environment branches; review change proposals on the review branch" "Git"
@@ -168,6 +181,7 @@ workspace {
         CertificateAuthorityAdapter -> CertificateAuthority "Orders certificates" "HTTPS (ACME)" "Optional"
         CertificateAuthority -> IngressController "Checks proofs" "HTTPS/HTTP" "Optional"
         ModelGateway -> ModelEndpoint "Sends model requests for agent tasks; never from the request path" "" "Optional"
+        ToolchainAdapter -> Compilers "Runs in the plugin's project" "Process"
 
         deploymentEnvironment Server {
 
@@ -252,8 +266,9 @@ workspace {
         }
 
         # Component views (Clean Architecture with hexagonal ports)
-        # The server's components are shown in three small views drawn from the same model:
-        # the request path (arc42 6.3), the agent path (arc42 6.6), and CLI operations (arc42 5.8).
+        # The server's components are shown in four small views drawn from the same model:
+        # the request path (arc42 6.3), the agent path (arc42 6.6), CLI operations (arc42 5.8),
+        # and extension development (arc42 5.9 and 6.9).
         component Server WhisperCMS-Component-Server-RequestPath {
             include visitor
             include IngressController WebServer
@@ -286,6 +301,14 @@ workspace {
             exclude "IngressController -> WebServer"
             autolayout lr
             title "WhisperCMS - Server - Operations (CLI setup and maintenance)"
+        }
+
+        component Server WhisperCMS-Component-Server-ExtensionDevelopment {
+            include extensionAuthor ExtensionSDK CLI CoreServices
+            include ToolchainAdapter Compilers ModuleChecker ExtensionHost PluginHandlers
+            exclude "ExtensionHost -> CoreServices"
+            autolayout lr
+            title "WhisperCMS - Server - Extension Development (building and testing a plugin)"
         }
 
         component AdminClient WhisperCMS-Component-AdminClient {

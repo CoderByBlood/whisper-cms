@@ -1,0 +1,21 @@
+[package]
+name = "hello"
+version = "0.1.0"
+edition = "2024"
+description = "Logs the path of each request."
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+whispercms.workspace = true
+
+[dev-dependencies]
+whispercms-test.workspace = true
+
+[package.metadata.whispercms]
+id = "fixtures/hello"
+name = "Hello"
+optional = []

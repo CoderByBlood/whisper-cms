@@ -1,0 +1,70 @@
+@startuml WhisperCMS-Flow-Extension-Build
+!include _style.iuml
+title WhisperCMS - Building and Testing a Plugin (arc42 6.9)
+
+|Author|
+start
+:Write handlers with the SDK, in Rust or AssemblyScript
+(""whisper extension new"" writes a starter);
+:Run ""whisper extension build"";
+
+|whisper|
+:Find the language: ""Cargo.toml"" or ""package.json"";
+:Read the project's settings: identity, version,
+descriptions, and the capabilities it can do without;
+
+|Compilers|
+:Compile the module: ""cargo"" for ""wasm32-unknown-unknown"",
+or AssemblyScript and Binaryen through Node.js;
+
+|whisper|
+:Read the handled events and the host interface
+from the module, and check it as the host does;
+:Write the manifest: events from the handlers,
+capabilities from the imports, need from the settings;
+:Check the manifest as ""whisper extension validate"" does;
+
+if (Is the project, the module, or the manifest refused?) then (yes)
+  :Say why, with the manifest's problem code;
+  |Author|
+  stop
+else (no)
+  |whisper|
+  :Write ""extension.toml"" and ""module.wasm"" to the
+  package folder, and remove a seal that no longer matches;
+endif
+
+|Author|
+:Run ""whisper extension test"", or ""cargo test""
+with ""whispercms-test"", which runs the same command;
+
+|whisper|
+:Check the package as a server does,
+but for its list of files and its signature;
+:Read every test file, and refuse
+one that does not fit the manifest;
+
+repeat
+  :Give the test's grants, and start
+  from a fresh state and quarantine record;
+
+  |Sandbox|
+  :Run ""whispercms_start"", then each step's event, made by the
+  host's own constructors, within the budget a server gives;
+
+  |whisper|
+  :Compare each outcome, line, and denial
+  with what the step expects;
+repeat while (Is there another test?) is (yes) not (no)
+
+if (Did every expectation hold?) then (yes)
+  :Exit with 0;
+else (no)
+  :Show every difference, and exit with 1;
+endif
+
+|Author|
+:Seal, sign, validate, and install
+the package as any other;
+stop
+@enduml

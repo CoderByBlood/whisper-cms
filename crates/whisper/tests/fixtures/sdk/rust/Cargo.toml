@@ -1,0 +1,25 @@
+# The Rust fixture plugins of the SDK's tests: one workspace, outside the repository's own, built for
+# `wasm32-unknown-unknown` by `whisper extension build` (specs/024-extension-sdk/research.md R19).
+# The projects named `broken-*` must fail to compile.
+[workspace]
+members = [
+    "hello",
+    "each",
+    "two",
+    "optional",
+    "none",
+    "start",
+    "forever",
+    "memory",
+    "panics",
+    "out-of-phase",
+    "parity",
+    "broken-unknown-event",
+    "broken-wrong-data",
+    "broken-twice",
+]
+resolver = "3"
+
+[workspace.dependencies]
+whispercms = { path = "../../../../../sdk" }
+whispercms-test = { path = "../../../../../sdk-test" }

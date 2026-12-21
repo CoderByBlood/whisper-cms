@@ -1,5 +1,6 @@
 //! The `mobile` guardrail: the crates used by admin clients build for every mobile target pinned
-//! in `rust-toolchain.toml` (Principle XVIII.5, research R5).
+//! in `rust-toolchain.toml` (Principle XVIII.5, research R5). Other pinned targets, such as the
+//! WebAssembly target of plugins (specs/024-extension-sdk/research.md R2), are not built here.
 
 use std::path::Path;
 
@@ -19,13 +20,24 @@ pub(crate) fn guardrail<R: ToolRunner>(root: &Path, runner: &R) -> Outcome {
     }
 }
 
+/// Whether a target triple is an Android or iOS platform; iPadOS uses the iOS targets.
+fn is_mobile(target: &str) -> bool {
+    target
+        .split('-')
+        .any(|part| part.starts_with("android") || part == "ios")
+}
+
 /// One build per target, or the outcome when nothing can be built.
 fn plan(root: &Path) -> Result<Vec<Planned>, Outcome> {
     let settings = read_settings(root, SETTINGS_RULE).map_err(Outcome::failed)?;
-    let targets = read_targets(root, SETTINGS_RULE).map_err(Outcome::failed)?;
+    let targets: Vec<String> = read_targets(root, SETTINGS_RULE)
+        .map_err(Outcome::failed)?
+        .into_iter()
+        .filter(|target| is_mobile(target))
+        .collect();
     if targets.is_empty() {
         return Err(Outcome::NotApplicable(
-            "rust-toolchain.toml lists no targets".to_owned(),
+            "rust-toolchain.toml lists no mobile targets (Android or iOS)".to_owned(),
         ));
     }
     if settings.admin_client_crates.is_empty() {

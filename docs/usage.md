@@ -492,8 +492,9 @@ when it has none and `rules` holding only the rules it declares. A refusal is th
 ## Extensions
 
 What extensions and packages are, how to make and publish one, and every problem with what to do about it
-are in [Extensions](extensions.md). With `--format json`, the three commands print one document, as
-`docs/schemas/extension-report.schema.json` describes.
+are in [Extensions](extensions.md), and how to write a plugin in [Write a plugin](extensions.md#write-a-plugin).
+With `--format json`, each command prints one document, as `docs/schemas/extension-report.schema.json`
+describes, or `docs/schemas/extension-test.schema.json` for `whisper extension test`.
 
 ### `whisper extension install <FOLDER> [--replace] [--site REPOSITORY] [--format human|json]`
 
@@ -552,7 +553,7 @@ A problem of a template is reported with its file, line, and column, and what to
 For publishers: checks a package that is not signed yet, writes the list of its files, `files.sha256`, and shows
 the line that signs it. It never reads a private key. A signature that no longer fits is removed.
 
-### Exit statuses of these commands
+### Exit statuses of `install`, `validate`, and `seal`
 
 | Status | Meaning |
 | ------ | ------- |
@@ -563,6 +564,129 @@ the line that signs it. It never reads a private key. A signature that no longer
 | 73 | The list or the working copy cannot be written. |
 | 75 | Another install is running. |
 | 78 | The site's settings or policy are invalid. |
+
+### `whisper extension new <FOLDER> --id PUBLISHER/NAME --language rust|assemblyscript [--sdk SOURCE] [--format human|json]`
+
+For authors: writes a new plugin project in `FOLDER`, which must not exist or must be empty. The plugin logs
+the path of each request, and the project has a test file, a `README.md` with the next commands, and a
+`.gitignore`; in Rust, also a test in Rust. [Start a project](extensions.md#start-a-project) describes it.
+
+```text
+$ whisper extension new hello --id acme/hello --language rust
+wrote the plugin acme/hello, in Rust, in /home/ana/hello:
+  Cargo.toml
+  src/lib.rs
+  tests/hello.toml
+  tests/hello.rs
+  README.md
+  .gitignore
+next:
+  cd /home/ana/hello
+  whisper extension build
+  whisper extension test
+  whisper extension seal package
+  ssh-keygen -Y sign -f ~/.ssh/your-key -n whispercms-extension package/files.sha256
+  whisper extension validate package
+  whisper extension install package --site path/to/site
+```
+
+`--id` is the plugin's identity, `publisher/name`. `--sdk` says where the project gets the SDK: a folder that
+holds a checkout of WhisperCMS, or `git:<tag-or-commit>` of its repository. Without it, the project uses the
+tag of this version of `whisper`, such as `git:v0.1.0`. Cargo or npm fetches the SDK when the project is first
+built. All of the project is written, or nothing: when a file cannot be written, nothing of it is left.
+
+With `--format json`, the report's `outcome` is `written`, with the `folder`, `id`, `language`, and `files`. A
+refusal's `reason` is `invalid-value`, `not-empty`, or `cannot-write`.
+
+| Status | Meaning |
+| ------ | ------- |
+| 0 | Written. |
+| 2 | Bad options: an identity that is not `publisher/name`, an unknown language, or `git:` without a tag or commit. |
+| 73 | The folder is not empty, or the project cannot be written. Nothing is written. |
+
+### `whisper extension build [PROJECT] [--out FOLDER] [--format human|json]`
+
+For authors: compiles the plugin project in `PROJECT`, the current folder without one, with `cargo` or with the
+AssemblyScript compiler, and writes its package folder: `extension.toml` and `module.wasm` in `PROJECT/package`,
+or in `--out`. The manifest comes from the project's settings and from what the module uses, as
+[Build](extensions.md#build) and [The settings of a project](extensions.md#the-settings-of-a-project) describe.
+The package is checked as every site will check it; it is not sealed or signed.
+
+```text
+$ whisper extension build
+built /home/ana/hello/package
+acme/hello 0.1.0, a plugin in rust
+module     66882 bytes
+capabilities
+  log  required  write lines to the site's log
+  observe-requests  required  receive the method, path, query, and some headers of each visitor request
+events
+  request.received  each visitor request: its method, path, query, and some of its headers  needs observe-requests
+
+It is not sealed or signed. Seal it, sign its list of files as sealing shows, and check it:
+
+  whisper extension seal /home/ana/hello/package
+  whisper extension validate /home/ana/hello/package
+```
+
+When the compiler stops, its output is shown as it gave it. A package folder that already holds other files than
+a build writes is refused; a list of files and a signature that no longer fit are removed. A missing compiler is
+named, with how to install it, such as Rust, its target `wasm32-unknown-unknown`, Node.js, or the project's
+packages with `npm install`.
+
+With `--format json`, the report's `outcome` is `built`, with the `package` folder, the `manifest`, and
+`module_bytes`. A refusal's `reason` is the code of the project's first problem, as for
+[`whisper extension validate`](extensions.md#problems), or `not-found`, `unreadable`, `no-project`, `missing-tool`,
+`compile-failed`, `refused`, `occupied`, or `io`.
+
+| Status | Meaning |
+| ------ | ------- |
+| 0 | Built. |
+| 2 | Bad options. |
+| 65 | The project or its module is refused: the compiler stopped, the settings have problems, the folder has both or neither of `Cargo.toml` and `package.json`, an export is no event, the host would refuse the module, or `optional` names a capability that the module does not use. |
+| 66 | The project's folder does not exist or cannot be read. |
+| 69 | A compiler is missing. |
+| 73 | The package folder holds other files, or cannot be written. |
+
+### `whisper extension test [PROJECT] [FILE...] [--package FOLDER] [--format human|json]`
+
+For authors: runs test files against the built package of the project in `PROJECT`, the current folder without
+one, as a server would run it: the same sandbox, capabilities, budgets, and quarantine. No site, server, network,
+or key is touched, and the package need not be signed. The package is `PROJECT/package`, or `--package`. Without
+`FILE`, the tests are every `tests/*.toml` of the project, in the order of their names; `-` reads one from
+standard input. [Test](extensions.md#test) describes test files.
+
+```text
+$ whisper extension test
+tests/hello.toml
+  ok    logs the path of each request
+1 test, 0 failed
+```
+
+A failed test is marked `FAIL`, with each difference under it, named by its step and event:
+
+```text
+tests/hello.toml
+  FAIL  logs the path of each request
+        step 1 (request.received) lines: expected [info "/bye"], found [info "/hello"]
+1 test, 1 failed
+```
+
+Each test starts afresh, with its own grants, quarantine, and start. The lines that the plugin writes at
+`warning` or `error` are also written to standard error, as a server writes them. A test file that is refused,
+such as for an unknown key, is reported with its file, line, and column, and no test runs.
+
+With `--format json`, the report's `outcome` is `passed` or `failed`, with `passed` and the results of each step of
+each test in `files`. A refusal's `reason` is `not-built`, `no-tests`, `unreadable-test-file`, `invalid-test-file`,
+`not-found`, `unreadable`, or the code of the package's first problem.
+
+| Status | Meaning |
+| ------ | ------- |
+| 0 | Every test passed. |
+| 1 | A test failed. |
+| 2 | Bad options. |
+| 65 | Nothing ran: the package is refused, or a test file is refused or cannot be read. |
+| 66 | Nothing ran: the project's folder or a test file does not exist, there is no built package, or there are no test files. |
 
 ### `whisper theme render <FOLDER> <TEMPLATE> [--context FILE] [--time-zone ZONE] [--format human|json]`
 

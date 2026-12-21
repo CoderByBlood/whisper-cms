@@ -1,12 +1,14 @@
 //! Contract tests for versions, compatibility, and the values of a manifest
-//! (specs/020-extension-packages/data-model.md).
+//! (specs/020-extension-packages/data-model.md), and how a manifest is written
+//! (specs/024-extension-sdk/data-model.md).
 
 use domain::configuration::InvalidValue;
 use domain::extension::{
-    ExtensionKind, ExtensionVersion, HomePage, HostInterface, HostRequirement, Incompatible,
-    Manifest, ShownText, installed_at,
+    Capability, EventName, ExtensionKind, ExtensionVersion, HomePage, HostInterface,
+    HostRequirement, Incompatible, Manifest, Need, ShownText, installed_at,
 };
 use domain::policy::ExtensionId;
+use domain::template::TemplateLanguage;
 
 type TestResult = Result<(), InvalidValue>;
 
@@ -178,5 +180,57 @@ fn a_package_belongs_in_a_folder_of_its_publisher() -> TestResult {
             "{text}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_manifest_is_written_in_the_order_of_its_schema() -> TestResult {
+    let mut plugin = Manifest::new(
+        ExtensionId::parse("acme/hello")?,
+        ExtensionVersion::parse("1.2.0-rc.1+build.5")?,
+        ExtensionKind::Plugin,
+        HostRequirement::parse(">=0.3, <0.5")?,
+    )?;
+    plugin.name = Some(ShownText::new("The \"Hello\" plugin", ShownText::NAME)?);
+    plugin.description = Some(ShownText::new(r"Says C:\hello, in ünïcode.", 500)?);
+    plugin.license = Some(ShownText::new("Apache-2.0", ShownText::LICENSE)?);
+    plugin.homepage = Some(HomePage::parse("https://example.com/hello?a=\"b\"")?);
+    plugin.events = [EventName::SystemStopping, EventName::RequestReceived].into();
+    plugin.capabilities = [
+        (Capability::ObserveRequests, Need::Optional),
+        (Capability::Log, Need::Required),
+    ]
+    .into();
+    assert_eq!(
+        plugin.to_toml(),
+        "schema = 1\n\
+         id = \"acme/hello\"\n\
+         version = \"1.2.0-rc.1+build.5\"\n\
+         kind = \"plugin\"\n\
+         host_interface = \">=0.3, <0.5\"\n\
+         name = \"The \\\"Hello\\\" plugin\"\n\
+         description = \"Says C:\\\\hello, in ünïcode.\"\n\
+         license = \"Apache-2.0\"\n\
+         homepage = \"https://example.com/hello?a=%22b%22\"\n\
+         events = [\"request.received\", \"system.stopping\"]\n\
+         \n\
+         [capabilities.log]\n\
+         need = \"required\"\n\
+         \n\
+         [capabilities.observe-requests]\n\
+         need = \"optional\"\n"
+    );
+    let mut theme = Manifest::new(
+        ExtensionId::parse("acme/look")?,
+        ExtensionVersion::parse("2.0.0")?,
+        ExtensionKind::Theme,
+        HostRequirement::parse("^0.3")?,
+    )?;
+    theme.template_language = Some(TemplateLanguage::Jinja);
+    assert_eq!(
+        theme.to_toml(),
+        "schema = 1\nid = \"acme/look\"\nversion = \"2.0.0\"\nkind = \"theme\"\n\
+         host_interface = \"^0.3\"\ntemplate_language = \"jinja\"\n"
+    );
     Ok(())
 }

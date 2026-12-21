@@ -10,6 +10,7 @@ pub mod certificate_use;
 pub mod configuration_files;
 pub mod content_files;
 pub mod extension_states;
+pub mod folder;
 pub mod front_matter;
 pub mod index_store;
 pub mod key_source;
@@ -28,6 +29,7 @@ pub mod sandbox;
 pub mod secrets_store;
 pub mod signature_verifier;
 pub mod template_engine;
+pub mod toolchain;
 
 /// `Ok` when every check holds, else a message naming the port and each check that failed.
 fn verdict<'a>(

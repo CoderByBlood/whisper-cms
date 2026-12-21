@@ -26,6 +26,9 @@ fn bounded(text: &str) -> Result<&str, InvalidValue> {
 pub struct ExtensionVersion(Version);
 
 impl ExtensionVersion {
+    /// `0.0.0`, which stands in until a value is known.
+    pub(super) const UNSET: Self = Self(Version::new(0, 0, 0));
+
     /// Reads a version.
     ///
     /// # Errors
@@ -84,6 +87,9 @@ pub enum Incompatible {
 pub struct HostRequirement(VersionReq);
 
 impl HostRequirement {
+    /// Every version, which stands in until the range is known.
+    pub(super) const ANY: Self = Self(VersionReq::STAR);
+
     /// Reads a range.
     ///
     /// # Errors

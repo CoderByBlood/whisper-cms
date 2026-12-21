@@ -6,8 +6,10 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use application::configuration::Invalid;
-use application::extensions::{CheckError, CheckedPackage, PlaceError, Trust, grant_advice};
-use domain::extension::{Capability, HomePage, HostInterface, ShownText};
+use application::extensions::{
+    CheckError, CheckedPackage, PlaceError, Trust, first_problem, grant_advice,
+};
+use domain::extension::{Capability, HomePage, HostInterface, Manifest, ShownText};
 use domain::policy::PolicySet;
 use domain::template::{TemplateLanguage, TemplateName};
 use serde_json::{Value, json};
@@ -53,6 +55,18 @@ impl Refusal {
             reason,
             message: invalid.summary(subject),
             invalid: Some((invalid, subject)),
+        }
+    }
+
+    /// The project has problems, each with its code.
+    pub fn invalid_project(invalid: Invalid) -> Self {
+        let reason =
+            first_problem(&invalid).map_or("invalid-value", |problem| problem.code.as_str());
+        Self {
+            status: ExitStatus::InvalidInput,
+            reason,
+            message: invalid.summary("the project"),
+            invalid: Some((invalid, "the project")),
         }
     }
 
@@ -207,7 +221,12 @@ pub fn description(package: &CheckedPackage, policy: Option<&PolicySet>) -> Stri
 /// The events that `package` subscribes to, what each shows it, and what each needs
 /// (specs/022-event-bus-phases contracts/whisper-cli.md). Nothing for one that subscribes to none.
 pub fn events(package: &CheckedPackage) -> String {
-    let events = &package.manifest().events;
+    events_of(package.manifest())
+}
+
+/// The events that `manifest` subscribes to, as [`events`] shows them.
+pub fn events_of(manifest: &Manifest) -> String {
+    let events = &manifest.events;
     let width = events.iter().map(|event| event.as_str().len()).max();
     width.map_or_else(String::new, |width| {
         events

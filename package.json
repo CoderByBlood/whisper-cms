@@ -1,0 +1,23 @@
+{
+  "name": "@whispercms/sdk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The WhisperCMS extension SDK for AssemblyScript: typed events, typed host commands, and handlers named after their events",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CoderByBlood/whisper-cms.git"
+  },
+  "files": [
+    "index.ts",
+    "entry.ts",
+    "sdk/assemblyscript/assembly/"
+  ],
+  "peerDependencies": {
+    "assemblyscript": "0.28.x"
+  },
+  "whispercms": {
+    "hostInterface": "^0.3",
+    "entryVersion": 1
+  }
+}

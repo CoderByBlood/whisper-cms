@@ -14,7 +14,8 @@ same rule is fine, dropping the check is not. Decisions recorded here are explai
   `rustfmt`, `clippy`, and `llvm-tools-preview` components, and the mobile targets the
   admin-client crates must build for: `aarch64-linux-android`, `x86_64-linux-android`,
   `aarch64-apple-ios`, `aarch64-apple-ios-sim`, and `x86_64-apple-ios` (iPadOS uses the iOS
-  targets). rustup installs them automatically with the toolchain.
+  targets). It also pins `wasm32-unknown-unknown`, the target of plugins built with the Rust SDK
+  (specs/024-extension-sdk research R2). rustup installs them automatically with the toolchain.
 - Edition 2024. The minimum supported Rust version (`rust-version` in the workspace manifest)
   equals the pinned release.
 - The pin changes only in its own pull request, which passes every merge gate on the new release.
@@ -29,6 +30,11 @@ same rule is fine, dropping the check is not. Decisions recorded here are explai
   `cargo install --locked cargo-nextest cargo-llvm-cov cargo-deny cargo-audit`. CI installs exact
   versions: `cargo-nextest` 0.9.111, `cargo-llvm-cov` 0.9.4, `cargo-deny` 0.22.3, `cargo-audit` 0.23.0, and, for the weekly
   mutation run, `cargo-mutants` 27.1.0.
+- Tools of the extension SDKs' build, never part of WhisperCMS (specs/024-extension-sdk research R19): Node.js 24 or later
+  with npm, which runs the AssemblyScript compiler, and AssemblyScript `0.28.21` with the Binaryen it installs, exact in
+  the lock file of `crates/whisper/tests/fixtures/sdk/assemblyscript/`. CI installs Node.js 24 with `actions/setup-node`.
+  The `toolchain` guardrail checks for Node.js when `sdk/assemblyscript/` exists, and for the `wasm32-unknown-unknown`
+  target when `rust-toolchain.toml` pins it.
 
 ## Local check
 
@@ -50,14 +56,17 @@ when a change could affect speed on a platform that CI does not time.
 
 - `mobile` builds the library of each crate in `admin-client-crates` (`[workspace.metadata.xtask]`
   in the root `Cargo.toml`, currently `domain`, `application`, `adapter-config`, `adapter-secrets`, `adapter-signing`,
-  `adapter-index`, `adapter-markup`, `adapter-wasm`, `adapter-sandbox`, and `adapter-templates`) for every target pinned in
-  `rust-toolchain.toml`. Libraries are not linked, so no Android or Apple SDK is needed and it
+  `adapter-index`, `adapter-markup`, `adapter-wasm`, `adapter-sandbox`, and `adapter-templates`) for every Android and iOS
+  target pinned in `rust-toolchain.toml`; other pinned targets, such as `wasm32-unknown-unknown`, are not mobile platforms. Libraries are not linked, so no Android or Apple SDK is needed and it
   runs on every desktop platform. `adapter-policy` is not in the list yet: whether `cedar-policy`
   builds for every mobile target is checked by feature 41, which adds it (TD-15).
   `adapter-secrets` builds for Android, but has no platform key source there until feature 41
   (TD-16).
 - `tests` needs the programs `git` and `ssh-keygen` (OpenSSH 8.1 or later), with which publishers sign extension
   packages; macOS, Windows, and most Linux distributions have both.
+- `tests` and `timing` first run `npm ci` in `crates/whisper/tests/fixtures/sdk/assemblyscript/`, which installs the
+  AssemblyScript compiler for the SDK's fixtures, so no test pays for it; the tests build the fixture plugins themselves.
+  `audit` also runs `npm audit --audit-level=low` there.
 - `benchmarks` compares what the benchmarks cost with the commit the branch started from (below). It
   runs on Linux with Valgrind 3.22 or later (`sudo apt-get install valgrind`) and is not applicable on
   macOS and Windows, where a Linux container or CI answers it.
@@ -80,6 +89,7 @@ when a change could affect speed on a platform that CI does not time.
 | Binaries | Composition roots | `domain`, `application`, `adapter-*` |
 | `testkit` | Port fakes and conformance suites | `domain`, `application` |
 | `xtask` | Development tooling (`cargo xtask check`), outside the circles | No workspace crate |
+| `whispercms`, `whispercms-test` (`crates/sdk`, `crates/sdk-test`) | The guest SDK for Rust plugins and its test library, outside the circles: they run inside plugins and authors' tests, never in WhisperCMS | No workspace crate, `testkit` included; no workspace crate may depend on them |
 
 `testkit` is a dev-dependency only: any crate MAY list it under `[dev-dependencies]`, and no crate
 MAY list it under `[dependencies]` or `[build-dependencies]`. No crate MAY depend on `xtask`.
@@ -146,7 +156,9 @@ stay out of extensions' reach (feature 06, FR-016).
 ## Lints (AD-036)
 
 The workspace manifest declares the lint table, and every crate inherits it with
-`[lints] workspace = true`.
+`[lints] workspace = true`, except a crate with an `[[unsafe]]` allowlist entry: an inherited
+`forbid` cannot be lowered, so such a crate copies the table into its own `[lints]` with
+`unsafe_code = "deny"` and every other lint unchanged (today only `crates/sdk`).
 
 | Lint | Level | Rule |
 | ---- | ----- | ---- |
@@ -262,7 +274,8 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   packages (AD-076): keep it so when `wasmparser` is updated, and run the timing tests of `extension_timing`.
   `domain` reads versions with `semver`.
 - **Extension sandbox:** only `adapter-sandbox` runs WebAssembly, with `wasmi` (default features off; without `simd`, where
-  its latest flaw was); it is banned from the core. **These versions move together:** `wasmparser` is the version that
+  its latest flaw was); it is banned from the core. The tests of `whisper` also have it, as a dev-dependency only, to run the
+  SDK's parity plugins with imports of their own (specs/024-extension-sdk FR-005). **These versions move together:** `wasmparser` is the version that
   `wasmi` uses, so that what is checked is what is run, and `wasm-smith` and `wat`, which only `testkit` uses, belong to the same
   release; `cargo deny` fails on a second version. An update of `wasmi` can change the units that work is counted in: the
   fixed results in the tests of `adapter-sandbox` show it, and then it is a change of the host interface. The functions that extensions can

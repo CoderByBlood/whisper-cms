@@ -9,6 +9,7 @@
 //! and nowhere else: in a [`Sandbox`], with what its [`LoadedExtension::access`] allows
 //! (specs/021-extension-sandbox-host).
 
+mod build;
 mod check;
 mod commit;
 mod contents;
@@ -23,10 +24,15 @@ pub(crate) mod requests;
 mod review;
 mod sandbox;
 mod seal;
+pub mod starter;
 mod templates;
+mod toolchain;
+mod trial;
 
+pub use build::{BuildError, BuildPorts, BuildReport, build};
 pub use check::{
     CheckError, CheckPorts, CheckedPackage, Operation, Trust, check_package, first_problem,
+    parse_manifest,
 };
 pub use commit::CommitPackages;
 pub use events::{
@@ -35,11 +41,12 @@ pub use events::{
 };
 pub use install::{InstallError, InstallOutcome, Installation, Installed, install_package};
 pub use installed::{InstalledExtensions, RefusedPackage, check_installed};
-pub use invoke::{InvokePorts, Invoked, invoke};
+pub use invoke::{InvokePorts, Invoked, invoke, invoke_observed};
 pub use load::{LoadPorts, LoadedExtension, LoadedExtensions, load_installed};
 pub use manifest::{MANIFEST_SCHEMA, RESERVED_MANIFEST_SETTINGS};
 pub use ports::{
-    Entries, ModuleError, ModuleReader, PackageFiles, PackagePlace, PackageSeal, PlaceError,
+    Entries, FolderError, ModuleError, ModuleReader, PackageFiles, PackageFolder, PackagePlace,
+    PackageSeal, PlaceError,
 };
 pub use requests::CAPABILITY_SCHEMA;
 pub use review::{GrantAdvice, Notice, NoticeCode, grant_advice, review_grants};
@@ -47,3 +54,8 @@ pub use sandbox::{
     Call, ExtensionState, ExtensionStates, Invocation, LineLevel, LogLine, Sandbox, SandboxError,
 };
 pub use seal::{SealError, SealOutcome, Sealed, seal_package, try_templates};
+pub use toolchain::{RawSettings, Toolchain, ToolchainError};
+pub use trial::{
+    StepReport, TrialLoadPorts, TrialPackage, TrialPorts, TrialReport, load as load_trial,
+    run as run_trial,
+};

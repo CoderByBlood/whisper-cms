@@ -39,6 +39,7 @@ The guiding philosophy: *extensibility without risk, and power without compromis
 4. **Developer Experience (DX):** Explicit, typed APIs with safe extension points.
    - Proven crates over hand-written infrastructure.
    - Tests verify contracts (public traits and signatures), so implementations can be refactored freely.
+   - Extension authors start from the extension SDK: typed handlers, a manifest generated from the code, and a local test harness, in Rust or AssemblyScript (AD-087).
 
 > **Cross-cutting rule:** Zero-Cost Abstractions — no generalization or layer is accepted if it adds runtime, memory, or security cost beyond a direct implementation.
 
@@ -114,6 +115,12 @@ Boundaries are strictly enforced:
 - Extension packages are signed by their publisher and verified on install and on every load.
 - Capabilities such as outbound network access, per-extension data storage, and media providers are offered as host services behind explicit grants; features such as email and media handling are therefore extensions, not core functions.
 - A theme's templates are written in a template language that the host owns and the manifest names (`jinja`), and rendered by the host's template engine, never by the theme's module (AD-084). Every output is escaped for its place in the HTML, and places where no escaping is safe are refused when the theme is checked (AD-085).
+
+Authors enter through the **extension SDK**, one per language, Rust and AssemblyScript to begin with, with the same events and commands (AD-087):
+- A plugin is ordinary functions with typed data, one for each event it handles, registered by name; no author handles memory addresses, event numbers, or JSON, and no handler can be registered for an event that does not exist.
+- `whisper extension new`, `build`, and `test` start, build, and test a plugin in either language. The build writes the manifest from the code: its events from the handlers, its capabilities from the module's imports (AD-088). The harness runs the plugin through the server's own check, sandbox, invocation, and budgets, with test files that do not depend on the language (AD-089).
+- The SDK runs inside the plugin's sandbox and gets no capability that the host interface does not give. The build never signs; a plugin built with the SDK is checked, signed, and granted like any other.
+- Until the first release, the SDKs are used from the repository by its Git address (AD-090).
 
 ## 4.6 Data and Persistence Strategy
 **Summary:** Git is the version-controlled system-of-record for content and configuration; classified embedded stores provide fast local reads and operational state.

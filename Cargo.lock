@@ -190,6 +190,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "adapter-toolchain"
+version = "0.1.0"
+dependencies = [
+ "application",
+ "domain",
+ "serde_json",
+ "tempfile",
+ "testkit",
+ "thiserror 2.0.21",
+ "wasmparser",
+]
+
+[[package]]
 name = "adapter-wasm"
 version = "0.1.0"
 dependencies = [
@@ -5874,6 +5887,7 @@ dependencies = [
  "adapter-signing",
  "adapter-telemetry",
  "adapter-templates",
+ "adapter-toolchain",
  "adapter-wasm",
  "application",
  "clap",
@@ -5887,7 +5901,26 @@ dependencies = [
  "testkit",
  "thiserror 2.0.21",
  "tracing",
+ "wasmi",
  "zeroize",
+]
+
+[[package]]
+name = "whispercms"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "whispercms-test"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

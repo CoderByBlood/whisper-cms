@@ -103,6 +103,35 @@ fn each_allowlisted_crate_runs_once_under_the_pinned_nightly() -> Result<(), Str
     Ok(())
 }
 
+/// The allowlist names a crate by its folder under `crates/`; Miri is given that crate's package
+/// name, which may differ (`crates/sdk` is the package `whispercms`).
+#[test]
+fn a_crate_is_run_by_the_package_name_of_its_folder() -> Result<(), String> {
+    let root = temp_workspace(
+        "miri-package-name",
+        &[
+            (
+                "allowlist.toml",
+                b"[[unsafe]]\ncrate = \"sdk\"\nmodule = \"wasm\"\nreason = \"FFI\"\nplan = \"plan.md\"\n",
+            ),
+            ("plan.md", b"# plan\n"),
+            ("Cargo.toml", MANIFEST),
+            (
+                "crates/sdk/Cargo.toml",
+                b"[package]\nname = \"whispercms\"\nversion = \"0.1.0\"\n",
+            ),
+        ],
+    )?;
+    let runner = Recorder::new(true, &[]);
+    let report = check(&root, &[GuardrailName::Miri], &runner);
+    assert_eq!(miri(&report), Some(&Outcome::Passed), "{}", report.render());
+    assert_eq!(
+        runner.calls.borrow().last().cloned(),
+        Some("cargo +nightly-2026-12-14 miri test --locked -p whispercms".to_owned())
+    );
+    Ok(())
+}
+
 #[test]
 fn undefined_behavior_fails_naming_the_crate_with_miris_report() -> Result<(), String> {
     let root = workspace("miri-ub", MANIFEST)?;

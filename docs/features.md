@@ -312,9 +312,9 @@ automatic output escaping. *(VIII, IX)*
 
 ### 24. Extension SDK
 
-**Status:** Planned
+**Status:** Implemented — specs/024-extension-sdk/
 
-Publish the guest SDK that extension authors use, starting with Rust: the typed events and
+Publish the guest SDK that extension authors use, starting with Rust and AssemblyScript: the typed events and
 commands, ergonomic handler registration, manifest generation, a local test harness that runs an
 extension against a fake host, and a plugin starter template. Each later extension-facing feature
 adds its API to the SDK. This is the WordPress plugin developer experience, without global hooks.

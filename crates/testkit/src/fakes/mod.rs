@@ -10,6 +10,7 @@ mod certificate_use;
 mod configuration_files;
 mod content_files;
 mod extension_states;
+mod folder;
 mod front_matter;
 mod index_store;
 mod key_source;
@@ -29,6 +30,7 @@ mod sandbox;
 mod secrets_store;
 mod signatures;
 mod templates;
+mod toolchain;
 
 pub use answers::{FakeAnswers, Gate};
 pub use certificate_authority::{Asked, FakeCertificateAuthority};
@@ -40,6 +42,7 @@ pub use configuration_files::{
 };
 pub use content_files::FakeContentFiles;
 pub use extension_states::FakeExtensionStates;
+pub use folder::MemoryFolder;
 pub use front_matter::FakeFrontMatter;
 pub use index_store::{FakeIndex, FakeIndexStore, FakeRebuild};
 pub use key_source::FakeKeySource;
@@ -59,3 +62,4 @@ pub use sandbox::FakeSandbox;
 pub use secrets_store::FakeSecretsStore;
 pub use signatures::FakeSignatures;
 pub use templates::{FakeCompiled, FakeTemplates};
+pub use toolchain::{FakeProject, FakeToolchain};

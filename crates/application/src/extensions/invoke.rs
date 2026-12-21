@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use domain::extension::{Ending, EntryPoint, InvocationLimits, Manifest, QuarantineChange};
+use domain::extension::{Access, Ending, EntryPoint, InvocationLimits, Manifest, QuarantineChange};
 use domain::policy::ExtensionId;
 
 use super::{
@@ -59,7 +59,55 @@ where
     T: ExtensionStates,
     M: Metrics,
 {
-    let id = extension.id();
+    invoke_observed(ports, extension, call, now).0
+}
+
+/// As [`invoke`], and also what the sandbox gave, when it was asked to run the extension: the
+/// harness compares it with what a test expects (specs/024-extension-sdk research R12).
+pub fn invoke_observed<S, T, M, C>(
+    ports: &InvokePorts<'_, S, T, M>,
+    extension: &LoadedExtension<S::Module, C>,
+    call: &Call,
+    now: Duration,
+) -> (Invoked, Option<Invocation>)
+where
+    S: Sandbox,
+    T: ExtensionStates,
+    M: Metrics,
+{
+    let unsealed = Unsealed {
+        manifest: extension.package.manifest(),
+        module: &extension.module,
+        access: &extension.access,
+    };
+    invoke_unsealed(ports, &unsealed, call, now)
+}
+
+/// An extension as invoking it needs it, sealed or not: the harness tests packages that are built
+/// but not sealed.
+#[derive(Debug)]
+pub(super) struct Unsealed<'a, L> {
+    /// What it is.
+    pub(super) manifest: &'a Manifest,
+    /// Its module, ready to run.
+    pub(super) module: &'a L,
+    /// What it may use.
+    pub(super) access: &'a Access,
+}
+
+/// As [`invoke_observed`], for `extension` sealed or not.
+pub(super) fn invoke_unsealed<S, T, M>(
+    ports: &InvokePorts<'_, S, T, M>,
+    extension: &Unsealed<'_, S::Module>,
+    call: &Call,
+    now: Duration,
+) -> (Invoked, Option<Invocation>)
+where
+    S: Sandbox,
+    T: ExtensionStates,
+    M: Metrics,
+{
+    let id = extension.manifest.id();
     let entry = call.entry;
     let span = tracing::info_span!(
         "whisper.extension.invoke",
@@ -78,13 +126,11 @@ where
             Err(until) => {
                 span.record("outcome", QUARANTINED);
                 count(ports.metrics, entry, QUARANTINED, None);
-                return Invoked::Quarantined { until };
+                return (Invoked::Quarantined { until }, None);
             }
         };
         let started = Instant::now();
-        let result = ports
-            .sandbox
-            .run(&extension.module, call, &extension.access);
+        let result = ports.sandbox.run(extension.module, call, extension.access);
         let time = started.elapsed();
         let end = now + time;
         span.record("outcome", result.ending.as_str());
@@ -98,18 +144,14 @@ where
         told.write(ports.metrics, id, entry, &result);
         count(ports.metrics, entry, result.ending.as_str(), Some(time));
         if let Some(change) = change {
-            tell_change(
-                ports.metrics,
-                extension.package.manifest(),
-                change,
-                &result.ending,
-            );
+            tell_change(ports.metrics, extension.manifest, change, &result.ending);
         }
-        match result.ending {
+        let invoked = match &result.ending {
             Ending::Completed => Invoked::Completed,
             Ending::Busy => Invoked::Busy,
-            failure => Invoked::Failed(failure),
-        }
+            failure => Invoked::Failed(failure.clone()),
+        };
+        (invoked, Some(result))
     })
 }
 

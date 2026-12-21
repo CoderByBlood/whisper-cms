@@ -1,0 +1,18 @@
+[package]
+name = "out-of-phase"
+version = "0.1.0"
+edition = "2024"
+description = "Reads an event where there is none."
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+whispercms.workspace = true
+
+[package.metadata.whispercms]
+id = "fixtures/out-of-phase"
+name = "Out of phase"
+optional = []

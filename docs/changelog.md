@@ -219,6 +219,27 @@
 - A benchmark may state a bound: at most so many times the instructions of another benchmark. `benchmarks (linux)` fails
   when a bound does not hold, whatever the base costs; rendering a page is bound at four times the page written by hand.
 
+- Extension SDK: plugins can be written in Rust, with the crate `whispercms`, or in AssemblyScript, with the package
+  `@whispercms/sdk`, both from WhisperCMS's repository. Each has every event and command of host interface 0.3.0 with
+  typed data: a handler is an ordinary function registered for its event, and an unknown event, the wrong data for an
+  event, or two handlers for one event fail the build. Nothing of memory addresses, lengths, or JSON is left to the
+  author. The Rust SDK needs Rust 1.100 and the target `wasm32-unknown-unknown`; the AssemblyScript one, Node.js 24.
+- `whisper extension new` writes a new plugin project in either language, with a handler, a test file, and the next
+  commands; it refuses a folder that is not empty and an invalid identity, and writes nothing then.
+- `whisper extension build` compiles a project and writes its package folder: the module, and a manifest whose events
+  and capabilities come from what the module does, and whose identity, version, and other settings come from
+  `Cargo.toml` or `package.json`. It checks the package as a site would, and never seals or signs. A missing compiler
+  exits with status 69.
+- `whisper extension test` runs test files, written in TOML, against a built package as a server would run it: the
+  same sandbox, capabilities, budgets, and quarantine, without a site, a server, the network, or a key. A test sends
+  events, chooses the grants, and says what each event must give: the outcome, the lines logged, the calls denied, and
+  more. A failed test shows each difference and exits with status 1. The plugin's warnings and errors are logged as a
+  server logs them.
+- The crate `whispercms-test` runs the same tests from Rust, so `cargo test` runs them.
+- `docs/extensions.md` now starts with writing a plugin, in both languages, and describes test files.
+  `docs/schemas/extension-test.schema.json` describes the JSON of `whisper extension test`, and
+  `docs/schemas/extension-report.schema.json` that of `new` and `build`.
+
 ## v0.0.1
 
 - Initial Version

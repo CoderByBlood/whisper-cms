@@ -570,3 +570,171 @@ fn findings_from_guardrails_carry_rule_location_and_message() {
         ("rule", "location", "message")
     );
 }
+
+/// A workspace that builds plugins in both SDK languages (specs/024-extension-sdk research R19):
+/// the AssemblyScript SDK, its fixtures' lock file, and the WebAssembly target in the pin.
+fn sdk_workspace(name: &str) -> Result<std::path::PathBuf, String> {
+    temp_workspace(
+        name,
+        &[
+            (
+                "rust-toolchain.toml",
+                b"[toolchain]\nchannel = \"1.100.1\"\ntargets = [\"wasm32-unknown-unknown\"]\n",
+            ),
+            ("sdk/assemblyscript/assembly/index.ts", b"\n"),
+            (
+                "crates/whisper/tests/fixtures/sdk/assemblyscript/package-lock.json",
+                b"{}\n",
+            ),
+        ],
+    )
+}
+
+/// The SDK's tools are present: Node.js 24 and the WebAssembly target.
+fn sdk_healthy(program: &str, args: &[&str]) -> Result<ToolOutput, ToolError> {
+    match (program, args) {
+        ("node", ["--version"]) => output(0, "v24.11.0\n", ""),
+        ("rustup", ["target", "list", "--installed"]) => {
+            output(0, "aarch64-apple-darwin\nwasm32-unknown-unknown\n", "")
+        }
+        _ => healthy(program, args),
+    }
+}
+
+/// `npm` as `Command` finds it on this platform.
+const NPM: &str = if cfg!(windows) { "npm.cmd" } else { "npm" };
+
+#[test]
+fn the_toolchain_guardrail_needs_node_and_the_wasm_target_for_the_sdks() -> Result<(), String> {
+    fn old_node(program: &str, args: &[&str]) -> Result<ToolOutput, ToolError> {
+        match (program, args) {
+            ("node", ["--version"]) => output(0, "v22.4.0\n", ""),
+            ("rustup", _) => output(0, "aarch64-apple-darwin\n", ""),
+            _ => healthy(program, args),
+        }
+    }
+    fn no_node(program: &str, args: &[&str]) -> Result<ToolOutput, ToolError> {
+        match program {
+            "node" => Err(ToolError::NotFound {
+                program: "node".into(),
+            }),
+            "rustup" => Err(ToolError::NotFound {
+                program: "rustup".into(),
+            }),
+            _ => healthy(program, args),
+        }
+    }
+    let root = sdk_workspace("toolchain-sdk")?;
+    let report = check(&root, &[GuardrailName::Toolchain], &FakeRunner(sdk_healthy));
+    assert!(report.passed(), "{}", report.render());
+
+    let report = check(&root, &[GuardrailName::Toolchain], &FakeRunner(old_node));
+    let text = messages(outcome_of(&report, GuardrailName::Toolchain));
+    assert!(
+        text.contains("toolchain: node|node --version|") && text.contains("22.4.0"),
+        "{text}"
+    );
+    assert!(text.contains("24"), "{text}");
+    assert!(
+        text.contains("rustup target add wasm32-unknown-unknown"),
+        "{text}"
+    );
+
+    let report = check(&root, &[GuardrailName::Toolchain], &FakeRunner(no_node));
+    let text = messages(outcome_of(&report, GuardrailName::Toolchain));
+    assert!(text.contains("https://nodejs.org"), "{text}");
+    assert!(text.contains("rustup"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn a_node_version_that_cannot_be_read_is_a_toolchain_failure() -> Result<(), String> {
+    fn odd_node(program: &str, args: &[&str]) -> Result<ToolOutput, ToolError> {
+        match (program, args) {
+            ("node", _) => output(0, "node\n", ""),
+            _ => sdk_healthy(program, args),
+        }
+    }
+    let root = sdk_workspace("toolchain-odd-node")?;
+    let report = check(&root, &[GuardrailName::Toolchain], &FakeRunner(odd_node));
+    let text = messages(outcome_of(&report, GuardrailName::Toolchain));
+    assert!(text.contains("could not read"), "{text}");
+    Ok(())
+}
+
+/// The `tests` guardrail installs the AssemblyScript fixtures' packages before the tests, and
+/// `audit` checks them, in the fixtures' folder.
+struct Calls(std::cell::RefCell<Vec<String>>, bool);
+
+impl ToolRunner for Calls {
+    fn run(&self, program: &str, args: &[&str], dir: &Path) -> Result<ToolOutput, ToolError> {
+        let folder = dir
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        self.0
+            .borrow_mut()
+            .push(format!("{folder}: {program} {}", args.join(" ")));
+        match (self.1, program, args.first()) {
+            (true, NPM, Some(&"ci")) => output(1, "", "npm error code E404"),
+            (true, NPM, _) => Err(ToolError::NotFound {
+                program: NPM.into(),
+            }),
+            _ => sdk_healthy(program, args),
+        }
+    }
+}
+
+#[test]
+fn the_sdk_fixtures_are_installed_before_the_tests_and_audited() -> Result<(), String> {
+    let root = sdk_workspace("tests-sdk")?;
+    let runner = Calls(std::cell::RefCell::default(), false);
+    let report = check(
+        &root,
+        &[GuardrailName::Tests, GuardrailName::Audit],
+        &runner,
+    );
+    assert!(report.passed(), "{}", report.render());
+    let calls = runner.0.borrow().clone();
+    let install = format!("assemblyscript: {NPM} ci --no-audit --no-fund");
+    let audit = format!("assemblyscript: {NPM} audit --audit-level=low");
+    let position = |wanted: &str| calls.iter().position(|call| call == wanted);
+    let tests = calls
+        .iter()
+        .position(|call| call.contains("nextest --workspace"));
+    assert!(
+        position(&install).is_some() && position(&install) < tests,
+        "{calls:?}"
+    );
+    assert!(position(&audit).is_some(), "{calls:?}");
+    let timing = Calls(std::cell::RefCell::default(), false);
+    assert!(check(&root, &[GuardrailName::Timing], &timing).passed());
+    assert_eq!(
+        timing.0.borrow().first(),
+        Some(&install),
+        "{:?}",
+        timing.0.borrow()
+    );
+
+    let failing = Calls(std::cell::RefCell::default(), true);
+    let report = check(
+        &root,
+        &[GuardrailName::Tests, GuardrailName::Audit],
+        &failing,
+    );
+    let tests = messages(outcome_of(&report, GuardrailName::Tests));
+    assert!(
+        tests.contains(&format!("{NPM} ci")) && tests.contains("E404"),
+        "{tests}"
+    );
+    assert!(
+        !failing
+            .0
+            .borrow()
+            .iter()
+            .any(|call| call.contains("nextest --workspace")),
+        "tests ran without their fixtures"
+    );
+    let audit = messages(outcome_of(&report, GuardrailName::Audit));
+    assert!(audit.contains(&format!("{NPM} audit")), "{audit}");
+    Ok(())
+}
