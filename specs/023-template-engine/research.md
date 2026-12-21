@@ -261,9 +261,14 @@ The engine is a zero-sized value. A theme's minijinja environment exists only fo
 that a site without a theme compiles nothing.
 
 The benchmark `templates/render` compares the SC-002 page with a hand-written Rust function that builds the same string with the
-same escapers (`templates/by-hand`). The target is 3×, as the evidence for VIII.4. It is measured at 2.85× (about 5.8 µs against
-2.05 µs on an Apple M-series machine; 3.7× on CI's Linux runner before the last two changes below), and the timing test `a_post_page_costs_about_three_times_one_written_by_hand` allows 3.5×,
-so that a machine's noise does not fail it (approved by the user on 2026-12-21).
+same escapers (`templates/by-hand`), as the evidence for VIII.4. SC-008 bounds it at 4× the instructions (changed by the user on
+2026-12-21, from a target of 3× checked by time): `templates/render` states that bound, and the gate `benchmarks (linux)` fails
+when Valgrind counts more. It is measured at 3.0× (125 thousand instructions against 41 thousand); in time, 2.85× on an Apple
+M-series machine and 3.7× to 4.5× on CI's Linux runners.
+
+The bound is on instructions, not time, because the ratio of times depends on the machine: on Linux runners it moved from 3.7× to
+4.5× between runs of the same commit, as the page written by hand took from 2.0 µs to 4.0 µs. A count of instructions is the
+same on every run (AD-063).
 
 Reaching it took five changes, found by profiling:
 

@@ -14,7 +14,7 @@ use application::templates::{TemplateEngine, TemplateSource};
 use domain::configuration::TimeZoneName;
 use domain::template::{RenderReason, TemplateLanguage, TemplateName, Value};
 
-use testkit::blog::{BLOG, Theme, by_hand, post};
+use testkit::blog::{BLOG, Theme, post};
 
 use crate::escaping::random_templates_add_nothing_and_read_back;
 
@@ -85,46 +85,6 @@ fn a_post_page_renders_within_a_millisecond_with_a_hundredth_of_the_work() {
     assert!(
         hundred.is_ok_and(|length| length > 100 * page.len() / 2),
         "{hundred:?}"
-    );
-}
-
-/// The time that `work` takes.
-fn timed(work: impl FnOnce()) -> Duration {
-    let started = Instant::now();
-    work();
-    started.elapsed()
-}
-
-/// The median of `times`.
-fn median(mut times: Vec<Duration>) -> Duration {
-    times.sort_unstable();
-    times.get(times.len() / 2).copied().unwrap_or_default()
-}
-
-/// Research R14: the engine renders the post page in about three times what the same page written
-/// by hand in Rust, with the same escapers, takes (VIII.4). The target is 3x, measured at 2.85x; the
-/// test allows 3.5x, so that the noise of a machine does not fail it.
-#[test]
-fn a_post_page_costs_about_three_times_one_written_by_hand() {
-    let templates = compiled(BLOG);
-    let context = post();
-    assert_eq!(render(&templates, "post", &context).unwrap(), by_hand());
-    // Warmed up, then measured in turns, so that both meet the same state of the machine.
-    let (engine, hand): (Vec<_>, Vec<_>) = (0..6_000)
-        .map(|_| {
-            let engine = timed(|| {
-                render(&templates, "post", &context).unwrap();
-            });
-            let hand = timed(|| assert_ne!(by_hand(), ""));
-            (engine, hand)
-        })
-        .skip(1_000)
-        .unzip();
-    let (engine, hand) = (median(engine), median(hand));
-    println!("a post page: {engine:?} by the engine, {hand:?} by hand");
-    assert!(
-        engine * 2 <= hand * 7 * SLACK,
-        "{engine:?} against {hand:?}"
     );
 }
 

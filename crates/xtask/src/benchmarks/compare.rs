@@ -102,6 +102,43 @@ fn rise(base: u64, now: u64) -> f64 {
     (now - base) * 100.0 / base
 }
 
+/// How many times `of` `cost` is.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "counts of instructions are far below 2^53, where every integer is exact"
+)]
+fn times(cost: u64, of: u64) -> f64 {
+    cost as f64 / of as f64
+}
+
+/// A benchmark that has a bound, and what it costs now as a number of times what the other one
+/// costs.
+#[derive(Clone, Debug, PartialEq)]
+struct Bounded {
+    name: String,
+    of: String,
+    /// The most it may be.
+    times: f64,
+    /// What it is.
+    found: f64,
+}
+
+impl Bounded {
+    fn holds(&self) -> bool {
+        self.found <= self.times
+    }
+
+    fn text(&self) -> String {
+        let Self {
+            name,
+            of,
+            times,
+            found,
+        } = self;
+        format!("{name} costs {found:.2} times {of}; at most {times} is allowed\n")
+    }
+}
+
 /// The benchmarks of a change beside those of its base.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Comparison {
@@ -111,11 +148,14 @@ pub struct Comparison {
     rows: Vec<Row>,
     /// The benchmarks with an explanation they do not need.
     unneeded: Vec<String>,
+    /// The bounds of the benchmarks measured with the one they name, in the order described.
+    bounds: Vec<Bounded>,
 }
 
 /// Compares the measurements `now` with those at `base`, the commit `commit`, where
 /// `descriptions` are those of the change and `explanations` the ones it adds. Without a
-/// `commit`, `base` is empty and the comparison only holds the costs.
+/// `commit`, `base` is empty and the comparison only holds the costs. Each bound is checked against
+/// the costs now, when both benchmarks were measured.
 ///
 /// # Errors
 ///
@@ -162,10 +202,24 @@ pub fn compare(
         .filter(|row| explanations.iter().any(|entry| entry.benchmark == row.name))
         .map(|row| row.name.clone())
         .collect();
+    let bounds: Vec<Bounded> = descriptions
+        .iter()
+        .filter_map(|description| {
+            let bound = description.at_most.as_ref()?;
+            let (cost, of) = now.get(&description.name).zip(now.get(&bound.of))?;
+            Some(Bounded {
+                name: description.name.clone(),
+                of: bound.of.clone(),
+                times: bound.times,
+                found: times(cost.cost, of.cost),
+            })
+        })
+        .collect();
     Ok(Comparison {
         commit: commit.map(short),
         rows,
         unneeded,
+        bounds,
     })
 }
 
@@ -238,10 +292,10 @@ fn row(
 }
 
 impl Comparison {
-    /// Whether no benchmark fails.
+    /// Whether no benchmark fails, and every bound holds.
     #[must_use]
     pub fn passed(&self) -> bool {
-        self.rows.iter().all(|row| row.verdict.passes())
+        self.rows.iter().all(|row| row.verdict.passes()) && self.bounds.iter().all(Bounded::holds)
     }
 
     /// Each benchmark's name and verdict, in order of name.
@@ -251,11 +305,23 @@ impl Comparison {
             .map(|row| (row.name.as_str(), &row.verdict))
     }
 
-    /// The report: a table, then what to do about each benchmark that fails.
+    /// The report: a table, each bound, then what to do about each benchmark that fails.
     #[must_use]
     pub fn render(&self) -> String {
+        let bounds: String = self.bounds.iter().map(Bounded::text).collect();
+        let broken =
+            self.bounds
+                .iter()
+                .filter(|bound| !bound.holds())
+                .fold(String::new(), |text, bound| {
+                    text + &format!(
+                        "\n{} is over its bound. See it again, on Linux, with: \
+                     cargo xtask benchmarks --base HEAD {} {}\n",
+                        bound.name, bound.name, bound.of
+                    )
+                });
         match &self.commit {
-            None => self.costs(),
+            None => format!("{}{bounds}{broken}", self.costs()),
             Some(commit) => {
                 let advice: String = self
                     .rows
@@ -266,7 +332,10 @@ impl Comparison {
                 let unneeded = self.unneeded.iter().fold(String::new(), |text, name| {
                     text + &format!("the explanation for {name} is not needed\n")
                 });
-                format!("base {commit}\n{}{unneeded}{advice}", self.table())
+                format!(
+                    "base {commit}\n{}{bounds}{unneeded}{advice}{broken}",
+                    self.table()
+                )
             }
         }
     }

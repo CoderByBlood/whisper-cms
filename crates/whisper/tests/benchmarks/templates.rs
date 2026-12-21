@@ -1,6 +1,6 @@
 //! Rendering a theme's template: the post page of an ordinary blog, and the same page written by
-//! hand in Rust with the same escapers, which it is compared with
-//! (specs/023-template-engine research R14).
+//! hand in Rust with the same escapers, which it may cost at most four times
+//! (specs/023-template-engine SC-008, research R14).
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -18,6 +18,7 @@ pub const BENCHMARKS: &[Benchmark] = &[
         name: "templates/render",
         rounds: 4_000,
         tolerance: None,
+        at_most: Some((4.0, "templates/by-hand")),
         site: None,
         work: |_, rounds| render(rounds),
     },
@@ -25,6 +26,7 @@ pub const BENCHMARKS: &[Benchmark] = &[
         name: "templates/by-hand",
         rounds: 12_000,
         tolerance: None,
+        at_most: None,
         site: None,
         work: |_, rounds| written(rounds),
     },

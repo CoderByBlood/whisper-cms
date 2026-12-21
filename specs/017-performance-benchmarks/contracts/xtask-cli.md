@@ -8,7 +8,7 @@ it (research R4).
 - **PASS**, with the table below. When `HEAD` is the base and nothing is changed, the costs alone.
 - **N/A** except on Linux: "instructions are counted with Valgrind, on Linux only; run it in a Linux container
   or see the check `benchmarks (linux)`". Never PASS there.
-- **FAIL** when a verdict fails (data-model.md); when the explanations or descriptions are invalid; when a
+- **FAIL** when a verdict fails or a bound does not hold (data-model.md); when the explanations or descriptions are invalid; when a
   benchmark fails or does under 40 million instructions; when the base cannot be found, built, or measured; when
   Valgrind is missing or older than 3.22, with `sudo apt-get install valgrind`.
 
@@ -22,7 +22,9 @@ ingestion/rebuild-index                5,953,511  6,548,900  +10.0 %     310.00 
 policy/allowed                            19,045     19,050   +0.0 %       4.10 µs    4.10 µs  unchanged
 ```
 
-A failure adds, for each benchmark that fails, what to do:
+Each bound measured adds a line after the table, such as
+`templates/render costs 3.01 times templates/by-hand; at most 4 is allowed`. A failure adds, for each benchmark that
+fails, what to do; for a bound that does not hold, how to count it again with `cargo xtask benchmarks --base HEAD`:
 
 ```text
 ingestion/rebuild-index costs 10.0 % more; at most 5 % is allowed.

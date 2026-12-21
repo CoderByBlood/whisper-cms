@@ -61,8 +61,8 @@ request path), and the binary `whisper`.
 **Performance Goals**:
 - A typical post page renders in ≤ 1 ms at p95 (SC-002), and 100 templates compile in ≤ 100 ms (SC-003).
 - A template that exhausts its work stops within 100 ms (SC-004).
-- Rendering takes about 3× a hand-written function that builds the same page: the target is 3×, measured at 2.85×, and the
-  timing test allows 3.5× (R14).
+- Rendering takes at most 4× the instructions of a hand-written function that builds the same page (SC-008): measured at
+  3.0×, and checked by the benchmarks on Linux, which count instructions (R14).
 
 **Constraints**: the limits of research R6. No context value is ever logged.
 

@@ -9,6 +9,7 @@
 | `name` | text | `group/name`: lowercase letters, digits, and `-`; unique |
 | `rounds` | integer | 1 or more; enough for 40 million instructions |
 | `tolerance` | optional percent and reason | absent means 5; at most 10; the reason is not empty |
+| `at_most` | optional number of times and benchmark | a number over 0, and another benchmark; added by feature 23 |
 | `site` | optional | the site it reads, which a test runner's run prepares for it |
 | `work` | function | sets up from the prepared folder, then does the work `rounds` times and checks each result |
 
@@ -25,7 +26,8 @@ With 0 rounds `work` does the same set-up and nothing else.
 
 **BenchmarkDescription**: `name`, `rounds`, `tolerance` (percent, default 5), parsed from the program's
 description. Refused: a name twice, a name of another form, rounds of 0, a tolerance over 10, and one other
-than 5 without a reason.
+than 5 without a reason. `at_most` (`times`, `of`), when there is one: refused unless `times` is a number over 0
+and `of` names another described benchmark.
 
 **Measurement**
 
@@ -63,4 +65,6 @@ The tolerance is the change's. `rise = (cost now / cost at base − 1) × 100`, 
 A new `allow` entry whose benchmark is not over its tolerance passes, with a note that it is not needed.
 
 **Comparison**: the base commit, and each benchmark with both measurements and its verdict, sorted by name.
-It fails when any verdict fails.
+It fails when any verdict fails, and when a bound does not hold: a benchmark with `at_most` that costs now more than
+`times` times what `of` costs now, both measured in the run. A bound whose benchmarks were not both measured is not
+checked.

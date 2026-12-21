@@ -20,6 +20,16 @@ pub struct Tolerance {
     pub reason: String,
 }
 
+/// The most a benchmark may cost, as a number of times what another one costs: a bound that holds
+/// whatever the base costs.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Bound {
+    /// How many times: a number over 0.
+    pub times: f64,
+    /// The other benchmark, which is described too.
+    pub of: String,
+}
+
 /// A benchmark, as the program describes it.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct BenchmarkDescription {
@@ -29,6 +39,9 @@ pub struct BenchmarkDescription {
     pub rounds: u32,
     /// Its tolerance, if it is not the usual one.
     pub tolerance: Option<Tolerance>,
+    /// Its bound, if it has one.
+    #[serde(default)]
+    pub at_most: Option<Bound>,
 }
 
 impl BenchmarkDescription {
@@ -45,25 +58,47 @@ impl BenchmarkDescription {
 ///
 /// # Errors
 ///
-/// A message naming the benchmark when one breaks a rule of its fields or is described twice, and
-/// when `json` is not a description.
+/// A message naming the benchmark when one breaks a rule of its fields, is described twice, or has
+/// a bound that does not name another described benchmark, and when `json` is not a description.
 pub fn parse_descriptions(json: &str) -> Result<Vec<BenchmarkDescription>, String> {
     let descriptions: Vec<BenchmarkDescription> = serde_json::from_str(json).map_err(|error| {
         format!("the description of the benchmarks is not the JSON of the contract: {error}")
     })?;
     let mut names = BTreeSet::new();
-    descriptions
+    let problem = descriptions
         .iter()
         .find_map(|description| {
             let name = &description.name;
-            if names.insert(name) {
+            if names.insert(name.as_str()) {
                 broken(description)
             } else {
                 Some(format!("the benchmark `{name}` is described twice"))
             }
         })
-        .map_or(Ok(()), Err)
-        .map(|()| descriptions)
+        .or_else(|| unbound(&descriptions, &names));
+    problem.map_or(Ok(descriptions), Err)
+}
+
+/// The first bound of `descriptions` that is not a number of times over 0 of another benchmark of
+/// `names`, if any.
+fn unbound(descriptions: &[BenchmarkDescription], names: &BTreeSet<&str>) -> Option<String> {
+    descriptions.iter().find_map(|description| {
+        let name = &description.name;
+        description.at_most.as_ref().and_then(|bound| {
+            let of = &bound.of;
+            if !(bound.times.is_finite() && bound.times > 0.0) {
+                Some(format!(
+                    "the bound of the benchmark `{name}` must be a number of times over 0"
+                ))
+            } else if of == name || !names.contains(of.as_str()) {
+                Some(format!(
+                    "the bound of the benchmark `{name}` must name another benchmark, not `{of}`"
+                ))
+            } else {
+                None
+            }
+        })
+    })
 }
 
 /// The rule `description` breaks, if any.

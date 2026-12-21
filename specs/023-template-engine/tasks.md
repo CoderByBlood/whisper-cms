@@ -168,7 +168,7 @@ Every phase writes its contract tests before the implementation they cover.
 
 ## Phase 8: Polish & Cross-Cutting
 
-- [X] T023 [P] Add the benchmark `templates/render` to `crates/whisper/tests/benchmarks/templates.rs`: the SC-002 page against a hand-written function with the same escapers (`templates/by-hand`), and the timing test that compares them: a target of 3×, asserted at 3.5× (research R14).
+- [X] T023 [P] Add the benchmark `templates/render` to `crates/whisper/tests/benchmarks/templates.rs`: the SC-002 page against a hand-written function with the same escapers (`templates/by-hand`), which it may cost at most 4× in instructions (SC-008, research R14; first a timing test of 3×, asserted at 3.5×, replaced on 2026-12-21 by the bound that the benchmarks' gate checks).
 - [X] T024 [P] Update arc42 per the plan's row 22: `docs/arc42/04–06, 08–12` (AD-084 to AD-086, R-28, TD-48 to TD-50); `docs/flows/WhisperCMS-Flow-Server-Startup.puml`; `docs/workspace.dsl`; regenerate and check the diagrams.
 - [X] T025 [P] Update `docs/usage.md` (`theme render`, the templates section of reports) and `docs/changelog.md`.
 - [X] T026 Follow `quickstart.md` by hand and record anything that differs.

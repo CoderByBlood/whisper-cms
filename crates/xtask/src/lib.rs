@@ -30,7 +30,7 @@ use std::time::Instant;
 
 pub use allowlist::{Allowlist, DynEntry, UnsafeEntry, allowlist_findings, parse_allowlist};
 pub use benchmarks::{
-    Allowance, BenchmarkDescription, BenchmarksError, Comparison, Explanation, Measurement,
+    Allowance, BenchmarkDescription, BenchmarksError, Bound, Comparison, Explanation, Measurement,
     Tolerance, Verdict, benchmarks_command, benchmarks_guardrail, compare, instructions,
     new_explanations, parse_descriptions, parse_explanations,
 };

@@ -216,6 +216,8 @@
   A page is at most 8 MiB, and its work is counted, so a template cannot run forever. See `docs/templates.md`.
 - `whisper theme render` renders a theme's template with a context from a JSON or TOML file, for theme authors.
 - `whisper extension validate` and `install` name the language of a theme's templates and how many there are.
+- A benchmark may state a bound: at most so many times the instructions of another benchmark. `benchmarks (linux)` fails
+  when a bound does not hold, whatever the base costs; rendering a page is bound at four times the page written by hand.
 
 ## v0.0.1
 

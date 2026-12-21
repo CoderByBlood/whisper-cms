@@ -275,6 +275,8 @@ escaped and how, the limits, and a complete example of a small theme's templates
 - **SC-006**: Every mistake of the documented kinds is reported with its file, line, and column, all at once, and no template that
   compiles ever fails to render because of a reference to another template.
 - **SC-007**: A site without a theme starts and serves with no template engine in memory.
+- **SC-008**: Rendering the SC-002 page takes at most four times the instructions that the same page written by hand in Rust, with
+  the same escapers, takes, so that templates' cost stays close to code's (VIII.4).
 
 ## Constitution Alignment *(mandatory)*
 

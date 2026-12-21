@@ -7,7 +7,7 @@ grows: an option is never removed or given another meaning.
 | --------- | ------ |
 | `--list --format terse` | `<name>: test` per benchmark, then per test of this contract (`contract/...`); with `--ignored`, nothing |
 | none, or `[FILTER...]` with any of `--exact`, `--nocapture` | prepares a temporary folder, runs, a benchmark for one round, what is listed by a name that holds a filter, or is one with `--exact`, and prints `ok` or the failure; filters that name none are no error, since a test runner gives them to every program |
-| `--describe` | JSON: `[{"name", "rounds", "tolerance"?: {"percent", "reason"}}]` |
+| `--describe` | JSON: `[{"name", "rounds", "tolerance"?: {"percent", "reason"}, "at_most"?: {"times", "of"}}]` |
 | `--prepare DIR` | makes the sites and their indexes in DIR; a benchmark's later runs read them |
 | `--work DIR NAME ROUNDS` | sets up, does the work ROUNDS times (0 is allowed), prints nothing |
 | `--time DIR [NAME...]` | JSON: `[{"name", "nanoseconds"}]`, per round, the median of five |

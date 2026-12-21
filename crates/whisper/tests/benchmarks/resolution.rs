@@ -17,6 +17,7 @@ pub const BENCHMARKS: &[Benchmark] = &[
         name: "resolution/item",
         rounds: 1_000,
         tolerance: None,
+        at_most: None,
         site: Some(Which::Full),
         work: |folder, rounds| {
             // Posts that have not moved.
@@ -31,6 +32,7 @@ pub const BENCHMARKS: &[Benchmark] = &[
         name: "resolution/archive",
         rounds: 1_500,
         tolerance: None,
+        at_most: None,
         site: Some(Which::Full),
         work: |folder, rounds| {
             let requests = (0..15).map(|at| format!("/category/c{}/d{}/", at % 5, at % 3));
@@ -49,6 +51,7 @@ pub const BENCHMARKS: &[Benchmark] = &[
         name: "resolution/redirect",
         rounds: 1_000,
         tolerance: None,
+        at_most: None,
         site: Some(Which::Full),
         work: |folder, rounds| {
             let requests: Vec<_> = (0..MOVED).step_by(2).map(post).collect();
@@ -67,6 +70,7 @@ pub const BENCHMARKS: &[Benchmark] = &[
         name: "resolution/not-found",
         rounds: 1_000,
         tolerance: None,
+        at_most: None,
         site: Some(Which::Full),
         work: |folder, rounds| {
             let requests = (0..100).map(|at| format!("/2026/01/01/nothing-{at}/"));

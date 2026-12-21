@@ -119,6 +119,9 @@ stay out of extensions' reach (feature 06, FR-016).
   number on a busy machine as on an idle one. No numbers are kept in the repository.
   - A benchmark fails when it takes over 5 % more instructions than at the base. One whose cost varies
     for a good reason may state another tolerance, with that reason, of at most 10 %.
+  - A benchmark may also state a bound: at most so many times the instructions of another benchmark of
+    the same run, such as `templates/render` at 4× `templates/by-hand`. It fails when the bound does not
+    hold, whatever the base costs.
   - A rise that is worth it is explained by an entry in `benchmark-explanations.toml`, which the failure
     prints ready to fill in. Only entries the change itself adds count, so the reviewer sees each; the
     ones already merged may be deleted. Removing a benchmark needs an entry too.

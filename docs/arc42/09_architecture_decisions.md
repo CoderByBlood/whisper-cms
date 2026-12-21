@@ -1540,7 +1540,7 @@ The manifest's `template_language` names the language of a theme's templates; th
 **Consequences:**  
 - `minijinja` has one principal maintainer (TD-50), and its updates must pass the conformance suite and the documentation's checked-in bytes.  
 - A mistake in the guard could let something through that the engine runs (R-28).  
-- A page renders in about three times what the same page written by hand in Rust takes.
+- A page renders in at most four times the instructions that the same page written by hand in Rust takes (3.0× when measured).
 
 ## 9.86 AD-085 — Escaping Is Chosen When Compiling, by Place
 **Context:**  
