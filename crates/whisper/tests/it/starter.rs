@@ -70,10 +70,12 @@ fn what_is_refused_writes_nothing() {
     let full = report(&new("full", "acme/p", &rust), 73);
     assert_eq!(full["reason"], "not-empty");
     assert_eq!(listing(&work.join("full")), ["notes.txt"]);
-    let below_a_file = report(&new("file/p", "acme/p", &rust), 73);
-    assert_eq!(below_a_file["reason"], "cannot-write");
-    let message = below_a_file["message"].as_str().unwrap();
-    assert!(message.contains("nothing of it is left"), "{message}");
+    for folder in ["file", "file/p"] {
+        let refused = report(&new(folder, "acme/p", &rust), 73);
+        assert_eq!(refused["reason"], "cannot-write", "{folder}");
+        let message = refused["message"].as_str().unwrap();
+        assert!(message.contains("nothing of it is left"), "{message}");
+    }
     assert_eq!(listing(&work), before);
 }
 

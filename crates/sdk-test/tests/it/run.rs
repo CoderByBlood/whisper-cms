@@ -1,6 +1,7 @@
 //! Running tests, every builder, and the reports.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 use std::process::Command;
 
 use serde_json::Value;
@@ -75,6 +76,9 @@ fn grants_decide_whether_the_plugin_is_loaded() {
 #[test]
 fn a_failing_test_panics_with_the_report_for_people() {
     let plugin = built("rust", "panics");
+    // The compiler writes the path of the file as the platform that builds the plugin does.
+    let file = Path::new("panics").join("src").join("lib.rs");
+    let said = format!("panicked at {}:6: no handler for /x", file.display());
     let report = run(&plugin
         .test("fails")
         .send(Step::request("GET", "/x").expect(Expect::outcome(Outcome::Completed).no_lines())));
@@ -91,7 +95,7 @@ fn a_failing_test_panics_with_the_report_for_people() {
         step.lines,
         [Line {
             level: Level::Error,
-            text: "panicked at panics/src/lib.rs:6: no handler for /x".to_owned(),
+            text: said.clone(),
         }]
     );
     let panicked = catch_unwind(AssertUnwindSafe(|| report.assert_passed())).unwrap_err();
@@ -114,10 +118,7 @@ fn a_failing_test_panics_with_the_report_for_people() {
             Expect::nothing()
                 .and_outcome(Outcome::Fault)
                 .fault("unreachable")
-                .line(
-                    Level::Error,
-                    "panicked at panics/src/lib.rs:6: no handler for /x",
-                ),
+                .line(Level::Error, &said),
         ),
     );
     run(&faults).assert_passed();

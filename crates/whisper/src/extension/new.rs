@@ -215,8 +215,10 @@ fn free(folder: &Path) -> io::Result<()> {
         Ok(mut entries) => entries.next().map_or(Ok(()), |_| {
             Err(io::Error::from(io::ErrorKind::DirectoryNotEmpty))
         }),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
+        // One arm, not two: below a file, only some platforms say anything but "not found".
+        Err(error) => Some(error)
+            .filter(|error| error.kind() != io::ErrorKind::NotFound)
+            .map_or(Ok(()), Err),
     }
 }
 
