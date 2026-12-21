@@ -1,4 +1,4 @@
-//! What `Folders` says when the file system refuses.
+//! What `Folders` says when the file system refuses, and which files of others it accepts.
 
 use std::fs;
 use std::path::Path;
@@ -61,5 +61,43 @@ fn a_folder_that_cannot_be_made_or_written_is_named() -> Result<(), String> {
         Some(list),
         "a folder where the list is"
     );
+    Ok(())
+}
+
+#[test]
+fn temporary_files_of_another_build_are_no_reason_to_refuse() -> Result<(), String> {
+    let root = scratch()?;
+    // One that is running, and one that was killed.
+    let theirs = [".module.wasm-83517-1.tmp", ".extension.toml-7-0.tmp"];
+    write(root.path(), &theirs.map(|name| (name, "a part")))?;
+    let written = Folders.replace(root.path(), &package()?);
+    assert_eq!(written, Ok(()));
+    for name in theirs {
+        assert!(root.path().join(name).is_file(), "{name} is not ours");
+    }
+    Ok(())
+}
+
+#[test]
+fn files_that_only_look_like_temporary_ones_are_refused() -> Result<(), String> {
+    for name in [
+        "module.wasm-1-1.tmp",
+        ".module.wasm",
+        ".module.wasm.tmp",
+        ".module.wasm-1.tmp",
+        ".module.wasm-1-.tmp",
+        ".module.wasm-1-x.tmp",
+        ".module.wasm-1-1.bak",
+        ".notes.txt-1-1.tmp",
+    ] {
+        let root = scratch()?;
+        write(root.path(), &[(name, "mine")])?;
+        let written = Folders.replace(root.path(), &package()?);
+        let occupied = FolderError::Occupied {
+            folder: root.path().to_path_buf(),
+            files: vec![name.to_owned()],
+        };
+        assert_eq!(written, Err(occupied), "{name}");
+    }
     Ok(())
 }

@@ -20,6 +20,7 @@ use hyper::header::{CONNECTION, HeaderMap, HeaderValue};
 use hyper::{Request, Response, Version};
 use jiff::Timestamp;
 use tokio::runtime::Handle;
+use tokio::sync::Semaphore;
 use tokio::task::spawn_blocking;
 
 use crate::budget::Asking;
@@ -40,7 +41,12 @@ pub(crate) struct Site<A, P, C, M> {
     asked: Asked,
     pub(crate) ingress: Ingress,
     references: References,
+    /// Each request has a permit until it is finalized.
+    unfinished: Arc<Semaphore>,
 }
+
+/// More requests than can be unfinished at the same moment.
+const REQUESTS: u32 = u32::MAX >> 3;
 
 impl<A, P, C, M> Site<A, P, C, M> {
     pub(crate) fn new(
@@ -62,7 +68,14 @@ impl<A, P, C, M> Site<A, P, C, M> {
                 process: RandomState::new().build_hasher().finish() >> 32,
                 next: AtomicU64::new(1),
             },
+            // As many as every platform allows: a semaphore holds an eighth of a `usize`.
+            unfinished: Arc::new(Semaphore::new(REQUESTS as usize)),
         }
+    }
+
+    /// Returns once every request that was answered is finalized. Call it when no more can come.
+    pub(crate) async fn finalized(&self) {
+        let _ = self.unfinished.acquire_many(REQUESTS).await;
     }
 }
 
@@ -185,6 +198,7 @@ where
 {
     let started = Instant::now();
     let Visit { site, port, peer } = visit;
+    let unfinished = Arc::clone(&site.unfinished).try_acquire_owned().ok();
     let Decided {
         way,
         has_body,
@@ -262,6 +276,7 @@ where
         status: answer.status().as_u16(),
         started,
         runtime: Handle::current(),
+        unfinished,
     });
     Ok(answer.map(|content| AnswerBody::new(content, share, asking, finish)))
 }

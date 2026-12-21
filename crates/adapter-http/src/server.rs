@@ -358,8 +358,8 @@ fn addresses(listeners: &[(TcpListener, Port)]) -> io::Result<(SocketAddr, Optio
 }
 
 /// Serves each connection in its own task until the server is `asked` to stop, then tells the
-/// phases of requests that it closes and waits for them and the connections still open. Gives how
-/// many connections it stopped waiting for.
+/// phases of requests that it closes, and waits for them, the connections still open, and the
+/// requests that are not yet finalized. Gives how many connections it stopped waiting for.
 async fn accept<A, P, C, M>(
     listeners: Vec<(TcpListener, Port)>,
     limits: Limits,
@@ -397,6 +397,8 @@ where
     let closing = spawn_blocking(move || phases.closing());
     let finished = async {
         let _ = open.acquire_many(u32::from(limits.connections)).await;
+        // No connection is left that could bring another request.
+        site.finalized().await;
         let _ = closing.await;
     };
     tokio::select! {

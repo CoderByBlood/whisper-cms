@@ -20,7 +20,7 @@ enum Scripted {
     Wait(Gate),
 }
 
-/// Holds back the answers that wait for it until it is opened.
+/// Holds back the answers, or the requests to finalize, that wait for it until it is opened.
 #[derive(Clone, Debug, Default)]
 pub struct Gate(Arc<(Mutex<(usize, bool)>, Condvar)>);
 
@@ -44,7 +44,8 @@ impl Gate {
         drop(waited.unwrap_or_else(PoisonError::into_inner));
     }
 
-    fn pass(&self) {
+    /// Waits here until the gate is open.
+    pub(super) fn pass(&self) {
         let mut state = self.state();
         state.0 += 1;
         self.0.1.notify_all();

@@ -204,6 +204,8 @@
 - An event passes only a few listed headers, never cookies, credentials, the visitor's address, or the body. The
   handlers of a request share 40 million units of work and 50 milliseconds, so they delay an answer by at most that.
 - A call that a phase does not allow returns -1, is counted, and is told in the log at most once a minute.
+- A server that stops waits for the handlers of `response.sent` too, within the 30 seconds that requests get. Before,
+  those of the last answers could be left out.
 - `whisper serve` names the events of each extension, and warns of those left out for want of `observe-requests`.
   `whisper extension validate` and `install` list the events of a package. `whisper validate` reports the new
   problems `unknown-event`, `duplicate-event`, `events-without-handler`, `handler-without-events`, and `theme-events`.

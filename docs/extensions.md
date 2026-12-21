@@ -522,6 +522,10 @@ event, and `length` the length of its data, which `read` gives.
 | 5 | `system.started` | The server has started, before it listens. | — |
 | 6 | `system.stopping` | The server was told to stop, before it closes. | — |
 
+A server that stops gives requests, and the handlers of `response.sent` and `system.stopping`, up to
+30 seconds together. They run side by side, so the last `response.sent` can come after
+`system.stopping`.
+
 In this version events are only observed: what a handler does changes no answer. Handlers that
 change answers come with later versions of the host interface.
 
