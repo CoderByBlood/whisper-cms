@@ -630,7 +630,7 @@ It is not sealed or signed. Seal it, sign its list of files as sealing shows, an
 ```
 
 When the compiler stops, its output is shown as it gave it. A package folder that already holds other files than
-a build writes is refused; a list of files and a signature that no longer fit are removed. A missing compiler is
+a build writes is refused, but not for the temporary files of another build; a list of files and a signature that no longer fit are removed. A missing compiler is
 named, with how to install it, such as Rust, its target `wasm32-unknown-unknown`, Node.js, or the project's
 packages with `npm install`.
 

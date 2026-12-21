@@ -6,7 +6,7 @@ use std::path::Path;
 use application::extensions::{FolderError, PackageFolder};
 use domain::extension::PackagePath;
 
-use crate::run::replace_file;
+use crate::run::{is_temporary, replace_file};
 
 /// Writes package folders on the file system: each file through a temporary file in the same
 /// folder, so that no file is ever half written.
@@ -37,7 +37,12 @@ impl PackageFolder for Folders {
                 let mut others: Vec<String> = entries
                     .flatten()
                     .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                    .filter(|name| !OURS.contains(&name.as_str()))
+                    // Another build may be writing the same folder, or was killed while it did.
+                    .filter(|name| {
+                        !OURS
+                            .iter()
+                            .any(|our| name == our || is_temporary(name, our))
+                    })
                     .collect();
                 others.sort();
                 if others.is_empty() {

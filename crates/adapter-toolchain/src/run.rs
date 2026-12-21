@@ -56,6 +56,18 @@ pub fn unique(stem: &str, extension: &str) -> String {
     format!("{stem}-{}-{next}.{extension}", std::process::id())
 }
 
+/// Whether [`replace_file`] of any process, running or killed, may have made the file `name` to
+/// replace the file `replaced` beside it.
+pub fn is_temporary(name: &str, replaced: &str) -> bool {
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    name.strip_prefix('.')
+        .and_then(|name| name.strip_prefix(replaced))
+        .and_then(|name| name.strip_prefix('-'))
+        .and_then(|name| name.strip_suffix(".tmp"))
+        .and_then(|numbers| numbers.split_once('-'))
+        .is_some_and(|(process, number)| is_number(process) && is_number(number))
+}
+
 /// Writes `bytes` to `path` through a temporary file next to it, so that nothing ever reads a
 /// part of them.
 ///
