@@ -8,7 +8,7 @@
 )]
 
 use std::fs;
-use std::path::Path;
+use std::path::PathBuf;
 
 use serde_json::{Value, json};
 use testkit::packages::Package;
@@ -38,6 +38,13 @@ fn theme(post: &str) -> Sandbox {
         .write(&sandbox.work().join("theme"))
         .unwrap();
     sandbox
+}
+
+/// The folder of the theme as the command names it: without links, and on Windows without
+/// short names such as `RUNNER~1` or the `\\?\` prefix.
+fn folder(sandbox: &Sandbox) -> PathBuf {
+    let resolved = sandbox.work().join("theme").canonicalize().unwrap();
+    PathBuf::from(arg(&resolved).trim_start_matches(r"\\?\"))
 }
 
 /// Writes `text` to the file `name` in the working directory.
@@ -130,9 +137,7 @@ fn problems_of_the_theme_are_told_with_file_line_and_column() {
         errors.starts_with("error[template-unsafe-place]: "),
         "{errors}"
     );
-    let file = Path::new(&arg(&sandbox.work().join("theme")))
-        .join("templates")
-        .join("post.html");
+    let file = folder(&sandbox).join("templates").join("post.html");
     assert!(
         errors.contains(&format!("  --> {}:1:9\n", file.display())),
         "{errors}"
@@ -199,9 +204,7 @@ fn a_rendering_that_fails_is_told_with_its_place() {
     let args = ["theme", "broken", "--context", "context.json"];
     let (output, errors) = render(&sandbox, &args, 1);
     assert_eq!(output, "");
-    let file = Path::new(&arg(&sandbox.work().join("theme")))
-        .join("templates")
-        .join("broken.html");
+    let file = folder(&sandbox).join("templates").join("broken.html");
     assert_eq!(
         errors,
         format!(

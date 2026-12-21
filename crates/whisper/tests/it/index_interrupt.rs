@@ -19,8 +19,9 @@ use application::index::{IndexSnapshot, IndexStore, snapshot};
 use process::command;
 use site_repository::{KEY, ONE, Site, assert_status};
 
-/// How many posts the new commit holds: enough that a rebuild takes a while to kill.
-const POSTS: usize = 1_500;
+/// How many posts the new commit holds: enough that a rebuild takes a while to kill, and few
+/// enough that the test stays well within two minutes on Windows with coverage.
+const POSTS: usize = 1_000;
 
 /// How many points of a rebuild to kill it at.
 const POINTS: u32 = 12;

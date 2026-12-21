@@ -720,12 +720,13 @@ fn problems<E: TemplateEngine>(
                     .into_iter()
                     .map(|problem| {
                         let helped = problem.help.as_deref().is_some_and(|help| !help.is_empty());
-                        let file = problem.file.to_string_lossy();
-                        let name = file
-                            .strip_prefix("templates/")
-                            .and_then(|name| name.strip_suffix(".html"))
+                        // The template whose file it is, compared as paths, which have `\` on
+                        // Windows.
+                        let name = names
+                            .iter()
+                            .find(|(_, file, _)| *file == problem.file)
                             .filter(|_| helped)
-                            .unwrap_or("(no help, or another file)")
+                            .map_or("(no help, or another file)", |(name, _, _)| name.as_str())
                             .to_owned();
                         (problem.code, name, problem.line, problem.column)
                     })
