@@ -67,7 +67,7 @@ Quality
 |  | Keep model access under administrator control. | 100 % of model capabilities granted only after explicit confirmation. | Automated UI tests + manifest audit. |
 |  | Make administration accessible. | Admin clients and the default theme meet WCAG 2.2 AA. | Automated accessibility checks + manual audit with assistive technologies. |
 |  | Localize administration. | Admin client UI fully localizable, including right-to-left layouts; extension SDK supports translatable strings. Multilingual content remains out of core scope. | Automated UI tests in a right-to-left locale + pseudo-localization. |
-| **DX** | Provide type-safe extension API. | 0 runtime panics caused by plugin API misuse. | Compile-time checks + integration tests. |
+| **DX** | Provide type-safe extension API. | 0 runtime panics caused by plugin API misuse. | Compile-time checks in both SDKs (misuse is a compile error or a typed result) + integration tests of built plugins. |
 |  | Support fast feedback loop. | `cargo test` completes in < 60 s on dev hardware. | CI metrics. |
 |  | Verify every line through contracts. | 100 % line, region, and function coverage reached only through contract tests; no exclusions. | Merged CI coverage across the platform matrix + scheduled mutation testing. |
 |  | Keep code idiomatic and total. | 0 Clippy findings under `all` and `pedantic`; 0 `unwrap`/`expect`/`panic!` in non-test code. | Workspace lint table in CI. |
@@ -141,6 +141,8 @@ Quality
 | **D-04** | Third-party plugin crashes. | Core logs failure, quarantines plugin, continues serving unaffected requests. |
 | **D-05** | Developer adds an agent to an extension. | Agent declared in the manifest; validated and registered at startup; scheduled by the host; each task traced. |
 | **D-06** | Developer rewrites an adapter's internals without changing its port. | Contract tests and the port conformance suite pass unchanged; no test edits needed. |
+| **D-07** | An author starts a plugin in Rust or AssemblyScript and builds it. | `whisper extension new` writes a starter that, unchanged, builds, passes its test, and, sealed and signed, is loaded by a server, on macOS, Windows, and Linux, with a module of at most 256 KiB. A handler of an event that does not exist, or with the data of another event, is a compile error that names it. The manifest lists exactly the events and capabilities the code uses (AD-087, AD-088; the starter tests, built twice and compared). |
+| **D-08** | An author tests a plugin before it reaches a site. | `whisper extension test` runs test files through the server's own check, sandbox, invocation, and budgets, with no site, server, network, or key. For every way a server stops or denies an invocation, it reports the same outcome as the server; a test file gives the same result on every platform; reading and handling a 16 KiB event costs at most 10 % of an invocation's work in either SDK (AD-089; the harness-against-server and parity tests). |
 
 ## 10.5 Quality Assurance Strategies
 **Summary:** Quality attributes are ensured through continuous verification.

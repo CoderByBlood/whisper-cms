@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "whisper extension validate, seal, and install --format json",
-  "description": "What the `whisper extension` commands report with `--format json` (specs/020-extension-packages contracts/whisper-cli.md, specs/021-extension-sandbox-host contracts/whisper-cli.md). `outcome` says which of the reports it is.",
+  "title": "whisper extension validate, seal, install, build, and new --format json",
+  "description": "What the `whisper extension` commands report with `--format json` (specs/020-extension-packages contracts/whisper-cli.md, specs/021-extension-sandbox-host contracts/whisper-cli.md, specs/024-extension-sdk contracts/whisper-cli.md). `outcome` says which of the reports it is.",
   "oneOf": [
     {
       "$ref": "#/$defs/valid"
@@ -11,6 +11,12 @@
     },
     {
       "$ref": "#/$defs/installed"
+    },
+    {
+      "$ref": "#/$defs/built"
+    },
+    {
+      "$ref": "#/$defs/written"
     },
     {
       "$ref": "#/$defs/refused"
@@ -128,6 +134,105 @@
       },
       "description": "`whisper extension install`: the package is installed."
     },
+    "built": {
+      "type": "object",
+      "required": [
+        "format",
+        "outcome",
+        "package",
+        "manifest",
+        "module_bytes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "const": 1
+        },
+        "outcome": {
+          "const": "built"
+        },
+        "package": {
+          "description": "The package folder that was written.",
+          "type": "string"
+        },
+        "manifest": {
+          "description": "The manifest that was written, from the module and the project's settings.",
+          "type": "object",
+          "required": [
+            "id",
+            "version",
+            "kind",
+            "requires_host_interface",
+            "name",
+            "description",
+            "license",
+            "homepage",
+            "capabilities",
+            "events"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "plugin"
+            },
+            "requires_host_interface": {
+              "description": "The versions of the host interface that the SDK works with.",
+              "type": "string"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "license": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "homepage": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "capabilities": {
+              "description": "What the module uses; `granted` is always `null`, since no site is named.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/capability"
+              }
+            },
+            "events": {
+              "description": "The events that the module has handlers for.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/event"
+              }
+            }
+          }
+        },
+        "module_bytes": {
+          "description": "The size of `module.wasm`, in bytes.",
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "description": "`whisper extension build`: the package folder holds the manifest and the module, and is not sealed."
+    },
     "refused": {
       "type": "object",
       "required": [
@@ -146,7 +251,7 @@
           "const": "refused"
         },
         "reason": {
-          "description": "Why: the first problem of the package in the order of the checks, such as `unknown-publisher`, or one of `not-found`, `unreadable`, `no-settings`, `no-site`, `invalid-settings`, `invalid-policy`, `already-installed`, `inside-site`, `busy`, and `unwritable`.",
+          "description": "Why: the first problem of the package in the order of the checks, such as `unknown-publisher`, or one of `not-found`, `unreadable`, `no-settings`, `no-site`, `invalid-settings`, `invalid-policy`, `already-installed`, `inside-site`, `busy`, and `unwritable`; for `extension new`, `invalid-value`, `not-empty`, or `cannot-write`; for `extension build`, `no-project`, `missing-tool`, `compile-failed`, `refused`, `occupied`, or `io`.",
           "type": "string"
         },
         "message": {
@@ -458,6 +563,48 @@
             "boolean",
             "null"
           ]
+        }
+      }
+    },
+    "written": {
+      "description": "`whisper extension new` wrote a project (specs/024-extension-sdk/contracts/whisper-cli.md).",
+      "type": "object",
+      "required": [
+        "format",
+        "outcome",
+        "folder",
+        "id",
+        "language",
+        "files"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "const": 1
+        },
+        "outcome": {
+          "const": "written"
+        },
+        "folder": {
+          "description": "The project's folder.",
+          "type": "string"
+        },
+        "id": {
+          "description": "The plugin's identity, `publisher/name`.",
+          "type": "string"
+        },
+        "language": {
+          "enum": [
+            "rust",
+            "assemblyscript"
+          ]
+        },
+        "files": {
+          "description": "The files written, relative to the folder, with `/` between folders.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     }

@@ -1,0 +1,13 @@
+[package]
+name = "whisper"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+whispercms = { path = "../sdk" }
+application = { path = "../application" }
+adapter-a = { path = "../adapter-a" }
+
+[dev-dependencies]
+testkit = { path = "../testkit" }

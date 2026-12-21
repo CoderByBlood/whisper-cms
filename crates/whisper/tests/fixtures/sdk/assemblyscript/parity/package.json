@@ -1,0 +1,12 @@
+{
+  "name": "parity",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Handles every event, uses every command, and logs each value it receives.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/parity",
+    "name": "Parity",
+    "optional": []
+  }
+}

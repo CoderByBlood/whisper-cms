@@ -1,0 +1,119 @@
+//! The table of handlers, and the dispatcher that calls them (specs/024-extension-sdk
+//! data-model.md, *Handler registration*).
+
+use crate::host::read_event;
+use crate::{
+    ContentResolved, Event, Host, RequestReceived, ResponseAnswering, ResponseSent, SystemStarted,
+    SystemStopping,
+};
+
+/// A handler of the event `E`, given the host `H`.
+pub type Handler<E, H> = fn(&E, &H);
+
+/// The handlers of a plugin: one for each event that it handles, and its start. Only
+/// [`plugin!`](crate::plugin) makes one.
+///
+/// ```
+/// use whispercms::{Handlers, Recorder};
+///
+/// let none: Handlers<Recorder> = Handlers::NONE;
+/// assert!(none.request_received.is_none() && none.start.is_none());
+/// ```
+#[derive(Debug)]
+pub struct Handlers<H> {
+    /// Called once when a server starts, before it listens.
+    pub start: Option<fn(&H)>,
+    /// `request.received`.
+    pub request_received: Option<Handler<RequestReceived, H>>,
+    /// `content.resolved`.
+    pub content_resolved: Option<Handler<ContentResolved, H>>,
+    /// `response.answering`.
+    pub response_answering: Option<Handler<ResponseAnswering, H>>,
+    /// `response.sent`.
+    pub response_sent: Option<Handler<ResponseSent, H>>,
+    /// `system.started`.
+    pub system_started: Option<Handler<SystemStarted, H>>,
+    /// `system.stopping`.
+    pub system_stopping: Option<Handler<SystemStopping, H>>,
+}
+
+impl<H> Handlers<H> {
+    /// No handler at all.
+    pub const NONE: Self = Self {
+        start: None,
+        request_received: None,
+        content_resolved: None,
+        response_answering: None,
+        response_sent: None,
+        system_started: None,
+        system_stopping: None,
+    };
+}
+
+/// That handling an event failed, and the reason was written to the log. The export traps.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Failed;
+
+/// Calls the handler of the event numbered `event`, whose data has `length` bytes: an event without
+/// a handler makes no call to the host; another is read and decoded first. Only the exports of
+/// [`plugin!`](crate::plugin) call it.
+///
+/// # Errors
+///
+/// [`Failed`], after writing the reason at the error level, when the event cannot be read.
+#[doc(hidden)]
+pub fn dispatch<H: Host>(
+    host: &H,
+    event: i32,
+    length: i32,
+    handlers: &Handlers<H>,
+) -> Result<(), Failed> {
+    let capacity = usize::try_from(length).unwrap_or(0);
+    match event {
+        RequestReceived::NUMBER => run(host, capacity, handlers.request_received),
+        ContentResolved::NUMBER => run(host, capacity, handlers.content_resolved),
+        ResponseAnswering::NUMBER => run(host, capacity, handlers.response_answering),
+        ResponseSent::NUMBER => run(host, capacity, handlers.response_sent),
+        SystemStarted::NUMBER => run(host, capacity, handlers.system_started),
+        SystemStopping::NUMBER => run(host, capacity, handlers.system_stopping),
+        _ => Ok(()),
+    }
+}
+
+/// Calls the handler of start, if there is one. Only the exports of [`plugin!`](crate::plugin)
+/// call it.
+#[doc(hidden)]
+pub fn start<H: Host>(host: &H, handlers: &Handlers<H>) {
+    if let Some(start) = handlers.start {
+        start(host);
+    }
+}
+
+fn run<E: Event, H: Host>(
+    host: &H,
+    capacity: usize,
+    handler: Option<Handler<E, H>>,
+) -> Result<(), Failed> {
+    let Some(handler) = handler else {
+        return Ok(());
+    };
+    match read_event::<E, H>(host, capacity) {
+        Ok(event) => {
+            handler(&event, host);
+            Ok(())
+        }
+        Err(error) => {
+            // The invocation ends now, whether or not the line was taken.
+            let _ = host.error(&format!("`{}` could not be handled: {error}", E::NAME));
+            Err(Failed)
+        }
+    }
+}
+
+/// The line that a panic writes at the error level (research R9).
+#[doc(hidden)]
+#[must_use]
+pub fn panic_line(file: &str, line: u32, message: &str) -> String {
+    format!("panicked at {file}:{line}: {message}")
+}

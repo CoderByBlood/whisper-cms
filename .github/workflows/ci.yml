@@ -48,6 +48,11 @@ jobs:
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest@0.9.111,cargo-llvm-cov@0.9.4,cargo-deny@0.22.3,cargo-audit@0.23.0
+      # Node.js runs the AssemblyScript compiler for the SDK's fixtures and starter
+      # (specs/024-extension-sdk research R19).
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
       - name: Install the Miri toolchain when allowlist.toml has [[unsafe]] entries
         shell: bash
         run: |
@@ -97,6 +102,9 @@ jobs:
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest@0.9.111
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
       - name: cargo xtask check --only timing
         run: cargo xtask check --only timing
 

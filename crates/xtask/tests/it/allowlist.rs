@@ -356,6 +356,11 @@ fn the_guardrail_reads_the_allowlist_and_every_source_under_crates() -> Result<(
                 "crates/domain/target/debug/x.rs",
                 b"type B = Box<dyn Fn()>;\n",
             ),
+            // The templates of `whisper extension new`: text that becomes another project.
+            (
+                "crates/whisper/starters/rust/src/lib.rs",
+                b"type B = Box<dyn Fn()>;\n",
+            ),
         ],
     )?;
     assert_eq!(guardrail(&clean), Outcome::Passed);

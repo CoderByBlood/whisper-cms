@@ -34,6 +34,7 @@ WhisperCMS
 │    └── Model gateway               the only route from an agent to a model
 ├── Binaries                         composition roots: server, admin clients, CLI
 ├── Test kit                         port fakes and conformance suites; tests only
+├── Extension SDKs                   guest libraries for authors; never part of WhisperCMS
 ├── Infrastructure
 │    ├── Git                         system-of-record, including the review branch
 │    ├── Content index               derived, rebuildable from Git
@@ -70,9 +71,10 @@ The building blocks map onto concentric circles of crates. Source-code dependenc
 | ------ | ------ | -------- |
 | **Domain** | `domain` | Entities, value objects, and domain rules. Pure; no I/O, async runtime, framework, or storage-engine crates. |
 | **Application** | `application` | Use cases and the ports they need, e.g. `ContentRepository`, `IndexStore`, `ProposalQueue`, `Clock`, `Sandbox`, plus the event bus and the trait `RequestPhases`. |
-| **Adapters** | `adapter-telemetry`, `adapter-config`, `adapter-git`, `adapter-policy`, `adapter-secrets`, `adapter-signing`, `adapter-wasm`, `adapter-sandbox`, `adapter-index`, `adapter-markup`, `adapter-templates`, `adapter-cache`, `adapter-ops`, `adapter-http`, `adapter-acme`, `adapter-models`, … | One crate per external concern, each implementing application ports. Runtime adapters (extension host, template engine, agent runtime) are adapter crates too; the model gateway and policy engine are outbound adapters. `adapter-telemetry` builds the diagnostics subscriber, implements the `Metrics` port with OpenTelemetry, and exports over OTLP (AD-043). `adapter-config` reads and writes the configuration files in TOML, and reads and writes content front matter in TOML and a strict subset of YAML through the `FrontMatter` port and lists and reads content files through the `ContentFiles` port (AD-050); it also reads package folders and writes their lists through `PackageFiles` and `PackageSeal`; and `adapter-git` creates, clones, pulls, verifies, and reads site repositories with `gix`, writing the working copy itself (AD-044, AD-045, AD-048). `adapter-policy` implements the `PolicyEngine` port with Cedar (AD-046). `adapter-markup` implements the `ContentMarkup` port: it turns a body into safe HTML with `comrak` and `ammonia`, and reports what in a body is not permitted (AD-060). `adapter-http` is the web server: its ingress controller admits or refuses each request (AD-068), and it asks the `Answers` trait of `application::serving` what each admitted address answers (AD-065), and takes each request through the phases of `RequestPhases`, which it is generic over (AD-081). `adapter-cache` implements the `RenderedItems` port, which keeps rendered content in memory (AD-066), and `adapter-git` also implements `MediaFiles`, the media of the served commit, and `PackagePlace`, which puts an extension package in the working copy. `adapter-wasm` implements the `ModuleReader` port with `wasmparser`: it says whether a module is valid and within the limits, and cannot run one (AD-076). `adapter-templates` implements the `TemplateEngine` port: its guard lexes and parses each `jinja` template, refuses what is not listed, gives every output the escaper of its place with an HTML state machine, and hands the result to `minijinja`, which only it may use (AD-084, AD-085). `adapter-config` also reads a TOML context for `whisper theme render`. `adapter-secrets` implements the `SecretsStore` and `KeySource` ports: each instance's sealed secrets file and the platform, file, or variable that supplies its key (AD-047). No other adapter may depend on it, so only a binary can give a component access to secrets. |
+| **Adapters** | `adapter-telemetry`, `adapter-config`, `adapter-git`, `adapter-policy`, `adapter-secrets`, `adapter-signing`, `adapter-wasm`, `adapter-sandbox`, `adapter-index`, `adapter-markup`, `adapter-templates`, `adapter-cache`, `adapter-ops`, `adapter-http`, `adapter-acme`, `adapter-toolchain`, `adapter-models`, … | One crate per external concern, each implementing application ports. Runtime adapters (extension host, template engine, agent runtime) are adapter crates too; the model gateway and policy engine are outbound adapters. `adapter-telemetry` builds the diagnostics subscriber, implements the `Metrics` port with OpenTelemetry, and exports over OTLP (AD-043). `adapter-config` reads and writes the configuration files in TOML, and reads and writes content front matter in TOML and a strict subset of YAML through the `FrontMatter` port and lists and reads content files through the `ContentFiles` port (AD-050); it also reads package folders and writes their lists through `PackageFiles` and `PackageSeal`; and `adapter-git` creates, clones, pulls, verifies, and reads site repositories with `gix`, writing the working copy itself (AD-044, AD-045, AD-048). `adapter-policy` implements the `PolicyEngine` port with Cedar (AD-046). `adapter-markup` implements the `ContentMarkup` port: it turns a body into safe HTML with `comrak` and `ammonia`, and reports what in a body is not permitted (AD-060). `adapter-http` is the web server: its ingress controller admits or refuses each request (AD-068), and it asks the `Answers` trait of `application::serving` what each admitted address answers (AD-065), and takes each request through the phases of `RequestPhases`, which it is generic over (AD-081). `adapter-cache` implements the `RenderedItems` port, which keeps rendered content in memory (AD-066), and `adapter-git` also implements `MediaFiles`, the media of the served commit, and `PackagePlace`, which puts an extension package in the working copy. `adapter-wasm` implements the `ModuleReader` port with `wasmparser`: it says whether a module is valid and within the limits, and cannot run one (AD-076). `adapter-templates` implements the `TemplateEngine` port: its guard lexes and parses each `jinja` template, refuses what is not listed, gives every output the escaper of its place with an HTML state machine, and hands the result to `minijinja`, which only it may use (AD-084, AD-085). `adapter-config` also reads a TOML context for `whisper theme render`, and test files for `whisper extension test` (AD-089). `adapter-toolchain` implements the `Toolchain` port with `Compilers`, which runs `cargo`, or Node.js with AssemblyScript and Binaryen, in an author's plugin project, and the `PackageFolder` port with `Folders`, which writes a package folder (AD-088). `adapter-secrets` implements the `SecretsStore` and `KeySource` ports: each instance's sealed secrets file and the platform, file, or variable that supplies its key (AD-047). No other adapter may depend on it, so only a binary can give a component access to secrets. |
 | **Binaries** | server, admin clients, CLI | Composition roots that choose and wire concrete adapters. |
 | **Test kit** | `testkit` | In-memory fakes of the ports and their conformance suites. Depends on `domain` and `application`; other crates use it only as a dev-dependency, so it is never part of a shipped binary (AD-035). |
+| **Extension SDKs** | `sdk` (`whispercms`), `sdk-test` (`whispercms-test`), and the AssemblyScript package `@whispercms/sdk` | The guest SDKs that authors build plugins with, and the test library of the Rust one (AD-087). Outside the circles, in a role of their own, `sdk`: they depend on no workspace crate, and no workspace crate may depend on them, so the server never links guest code. The only `unsafe` is `sdk`'s bridge to the host interface, which runs only in WebAssembly (5.9). |
 | **Development tooling** | `xtask` | The local guardrails behind `cargo xtask check` (AD-041). Outside the circles: it depends on no workspace crate, and no crate may depend on it, so it is never part of a shipped binary. |
 
 Request-path use cases take no model-gateway port, and the host interface offered to request-path handlers has no model operation, so no request can reach a model. The build checks this (AD-067).
@@ -227,7 +229,7 @@ An extension is delivered as a package, a folder (AD-074) containing:
 
 The same use case checks a package for `whisper extension validate`, `seal`, and `install`, for `whisper validate`, and at every start. Only it can make a `CheckedPackage`, which later code must have to load anything, and which gives each file only if it still has the digest that was checked. The reference is [docs/extensions.md](../extensions.md).
 
-How modules are built and which source languages are supported is not specified here.
+A module may be built from any language that compiles to WebAssembly and follows the host interface. The extension SDK supports Rust and AssemblyScript, and `whisper` builds and tests plugins in either (5.9).
 
 ### Isolation by WebAssembly
 The WebAssembly sandbox is the isolation boundary for all extension code.
@@ -362,7 +364,8 @@ On a server, extensions are verified, loaded, and registered at startup; a new o
 
 ### Developer Experience
 Extension authors work against a clean, predictable interface:
-- Typed events and commands instead of global hooks
+- Typed events and commands instead of global hooks, through the extension SDK in Rust or AssemblyScript (5.9)
+- A manifest generated from the code, and a local test harness that runs a plugin as a server would
 - Efficient analysis through host services that return small typed values
 - Safe participation via response proposals and change proposals
 - Agents that are declared in the manifest and scheduled by the host
@@ -418,6 +421,7 @@ Changes produced by extension code, including agents and themes handling visitor
 | **Git Operations** | Clone, pull, commit, and sync actions. |
 | **Content Scanner** | Parses raw files into structured data for the content index; `whisper rebuild-index` checks the content of the checked-out commit, read from Git objects rather than the working copy, and recreates the index from it (AD-051). |
 | **Plugin/Theme Manager** | `whisper extension validate`, `seal`, and `install` check, prepare, and install extension packages, including their publisher signatures. An install changes only the working copy; the signed commit brings it to servers. |
+| **Extension Development** | `whisper extension new`, `build`, and `test` start, build, and test a plugin project on an author's computer, without a site, a server, or a key (5.9). |
 | **Server Control** | Starts and stops web and ingress services. |
 | **Secret Commands** | `whisper secret set`, `list`, `remove`, `rekey`, and `new-key` manage the instance's secrets store through the secrets use cases; no command prints a value. |
 
@@ -426,7 +430,27 @@ The operations view shows how CLI commands reach the rest of the server. The CLI
 ![WhisperCMS Server Operations](../diagrams/structurizr-WhisperCMS-Component-Server-Operations.svg)
 ![WhisperCMS Server Operations Key](../diagrams/structurizr-WhisperCMS-Component-Server-Operations-key.svg)
 
-## 5.9 Summary
+## 5.9 Extension SDK and Tooling
+**Summary:** Authors write plugins with a guest SDK in Rust or AssemblyScript; `whisper` starts, builds, and tests them for every language, through the host's own checks and sandbox.
+
+The SDKs hold only what has to run inside a module, or inside an author's tests. Everything else is `whisper`'s, so one implementation serves both languages and any later one (AD-087).
+
+![WhisperCMS Extension Development](../diagrams/structurizr-WhisperCMS-Component-Server-ExtensionDevelopment.svg)
+![WhisperCMS Extension Development Key](../diagrams/structurizr-WhisperCMS-Component-Server-ExtensionDevelopment-key.svg)
+
+| Element | Description |
+| ------- | ----------- |
+| **Rust SDK** | The crate `whispercms` in `crates/sdk`: one type per event of host interface 0.3.0, read from its canonical JSON; the trait `Host` for the commands, with typed results; the macro `plugin!`, which registers handlers by event name, writes the entry points, and writes the custom section `whispercms-sdk`, which names the handled events; and `Recorder`, a host for native tests. `Host` is used through generics and implemented by a zero-sized type, so a command compiles to the import call. Its only `unsafe` is the bridge to the host's imports in `wasm.rs`, which runs only in WebAssembly, behind a safe API, on the allowlist. |
+| **AssemblyScript SDK** | The package `@whispercms/sdk`, from `sdk/assemblyscript/assembly/`, with the same events and commands. Handlers are exports of the entry file named after their events, and the build generates the entry points from them. Its reader of JSON is written for the SDK, as no maintained library works without a compiler transform. Its `package.json` is the repository's root, so that npm can install it by Git address (AD-090). |
+| **Rust Test Library** | The crate `whispercms-test` in `crates/sdk-test`, for an author's native tests: it runs `whisper extension build`, writes a test as a test file, runs `whisper extension test` with it, and gives typed results. It links no adapter: it finds `whisper` through the variable `WHISPER` or the `PATH`. |
+| **Starter** | `whisper extension new` writes a plugin project in either language from templates in `crates/whisper/starters/`, filled by the use case `starter` of `application`: a handler of `request.received` that logs the path, and a test file that expects that line. |
+| **Build** | The use case `build` of `application`, for `whisper extension build`. It reads the project's settings and compiles it through the `Toolchain` port, checks the module with the host's `ModuleReader`, composes the manifest with `domain::extension::project`, checks it as validation does, and writes `extension.toml` and `module.wasm` through the `PackageFolder` port. It never seals or signs (AD-088). |
+| **Harness** | The use case `trial` of `application`, for `whisper extension test`: the package check, the sandbox, the invocation path of `invoke`, quarantine, and the budgets of a server, with one plugin and the grants each test gives. A built package is tested unsigned, and only here: `serve` and `install` still require the publisher's signature. Test files are read by `adapter-config` and modelled in `domain::extension::trial`; outcomes are compared with `Expectation::compare` (AD-089). |
+| **Toolchain Adapter** | `adapter-toolchain`: `Compilers` implements `Toolchain`, and runs programs only in the project's folder and its target folder; `Folders` implements `PackageFolder`, and writes each file through a temporary file. It is used only by `whisper extension build`, never on the request path. |
+
+`testkit` has a fake and a conformance suite of each new port: `FakeToolchain` and `MemoryFolder`. The SDKs are checked against the host's own tables of events and functions, so an event or command added to the host interface without them fails the checks (R-29).
+
+## 5.10 Summary
 **Summary:** The building block view defines WhisperCMS as a layered, event-driven, and sandboxed CMS engine.
 
 - **Core Layer**: Domain logic, application services, and the event bus rules — pure logic behind ports.
@@ -434,6 +458,7 @@ The operations view shows how CLI commands reach the rest of the server. The CLI
 - **Server Layer**: Ingress, routing, and web delivery.
 - **Admin Client Layer**: Local-first administration and authoring on desktop and mobile, with Git synchronization.
 - **Extension Layer**: Plugins and themes isolated in WebAssembly sandboxes, some of them agentic.
+- **Extension SDK**: Guest SDKs in Rust and AssemblyScript, and `whisper`'s starter, build, and harness for every language.
 - **Persistence Layer**: Git plus classified embedded stores ensuring traceability and speed.
 - **Security Layer**: Policy engine, secrets management, sandbox enforcement, signature verification, and the model gateway.
 

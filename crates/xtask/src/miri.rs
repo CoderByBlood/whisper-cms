@@ -28,7 +28,7 @@ fn plan(root: &Path) -> Result<(String, Vec<Planned>), Outcome> {
     let crates: BTreeSet<String> = allowlist
         .unsafe_entries
         .into_iter()
-        .map(|entry| entry.crate_name)
+        .map(|entry| package_name(root, entry.crate_name))
         .collect();
     if crates.is_empty() {
         return Err(Outcome::NotApplicable(
@@ -87,6 +87,23 @@ fn outcome(toolchain: &str, ran: Vec<Ran>) -> Outcome {
 }
 
 /// `nightly-YYYY-MM-DD`.
+/// The package name of the crate in `crates/<folder>`, which `cargo -p` needs; the allowlist names
+/// the folder. A folder without a readable `Cargo.toml` package name is taken as the package name.
+fn package_name(root: &Path, folder: String) -> String {
+    #[derive(serde::Deserialize)]
+    struct Manifest {
+        package: Package,
+    }
+    #[derive(serde::Deserialize)]
+    struct Package {
+        name: String,
+    }
+    std::fs::read_to_string(root.join("crates").join(&folder).join("Cargo.toml"))
+        .ok()
+        .and_then(|text| toml::from_str::<Manifest>(&text).ok())
+        .map_or(folder, |manifest| manifest.package.name)
+}
+
 fn is_dated_nightly(name: &str) -> bool {
     name.strip_prefix("nightly-").is_some_and(|date| {
         date.len() == 10

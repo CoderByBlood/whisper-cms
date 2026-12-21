@@ -10,3 +10,9 @@ trait_object = "dyn fmt::Debug"
 reason = "tracing's `Visit::record_debug` passes field values as `&dyn Debug`; the trait fixes this signature, so implementing it needs the trait object"
 plan = "specs/003-observability-errors/plan.md"
 
+
+[[unsafe]]
+crate = "sdk"
+module = "wasm"
+reason = "A plugin calls the host's functions, which are WebAssembly imports reachable only through FFI (`unsafe extern` and two calls)"
+plan = "specs/024-extension-sdk/plan.md"

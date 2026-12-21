@@ -1,0 +1,23 @@
+[package]
+name = "adapter-toolchain"
+description = "WhisperCMS toolchain adapter: builds plugin projects with cargo or the AssemblyScript compiler, and writes package folders"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+application = { path = "../application" }
+domain = { path = "../domain" }
+serde_json.workspace = true
+thiserror.workspace = true
+wasmparser.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+testkit = { path = "../testkit" }
+
+[lints]
+workspace = true

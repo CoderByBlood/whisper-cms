@@ -617,17 +617,37 @@ pub(super) fn describe(
     contents: &Contents,
     folder: &Path,
 ) -> ManifestRead {
-    let path = at(folder, PackagePath::MANIFEST);
-    let Some(bytes) = contents.bytes(FileRole::Manifest) else {
-        return ManifestRead::default();
-    };
-    match documents.parse(&path, bytes) {
+    contents
+        .bytes(FileRole::Manifest)
+        .map_or_else(ManifestRead::default, |bytes| {
+            read_bytes(documents, &at(folder, PackagePath::MANIFEST), bytes)
+        })
+}
+
+/// The manifest `bytes`, read from `path`, as far as they can be read.
+fn read_bytes(documents: &impl ConfigurationFiles, path: &Path, bytes: &[u8]) -> ManifestRead {
+    match documents.parse(path, bytes) {
         Ok(file) => read_manifest(&file),
         Err(error) => ManifestRead {
-            problems: read_problems(&path, error),
+            problems: read_problems(path, error),
             ..ManifestRead::default()
         },
     }
+}
+
+/// Reads the manifest `bytes` of `path` as the check of packages reads `extension.toml`: its
+/// schema, and every value. What it says is not compared with a package.
+///
+/// # Errors
+///
+/// [`Invalid`] with every problem of the manifest.
+pub fn parse_manifest(
+    documents: &impl ConfigurationFiles,
+    path: &Path,
+    bytes: &[u8],
+) -> Result<Manifest, Invalid> {
+    let read = read_bytes(documents, path, bytes);
+    read.manifest.ok_or_else(|| Invalid::new(read.problems))
 }
 
 /// The problems of the manifest, and of what it says.

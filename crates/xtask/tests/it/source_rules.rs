@@ -4,7 +4,8 @@
 use crate::temp;
 
 use xtask::{
-    ConfigFile, GuardrailName, Outcome, ProcessRunner, SourceFile, check, source_rule_findings,
+    ConfigFile, GuardrailName, Outcome, ProcessRunner, SourceFile, assemblyscript_findings, check,
+    source_rule_findings,
 };
 
 use temp::temp_workspace;
@@ -465,4 +466,183 @@ fn writing_to_an_explicit_writer_is_not_a_finding() {
         source_findings("crates/domain/src/lib.rs", text),
         Vec::new()
     );
+}
+
+/// The AssemblyScript SDK (specs/024-extension-sdk research R17): every export has a documentation
+/// comment, and every name that plugins can use is named in a fixture plugin.
+fn sdk_findings(sdk: &[(&str, &str)], fixtures: &[&str]) -> Vec<(String, String)> {
+    let sdk: Vec<ConfigFile> = sdk
+        .iter()
+        .map(|(name, text)| ConfigFile::new(format!("sdk/assemblyscript/assembly/{name}"), *text))
+        .collect();
+    let fixtures: Vec<ConfigFile> = fixtures
+        .iter()
+        .map(|text| {
+            ConfigFile::new(
+                "crates/whisper/tests/fixtures/sdk/assemblyscript/a/assembly/index.ts",
+                *text,
+            )
+        })
+        .collect();
+    assemblyscript_findings(&sdk, &fixtures)
+        .into_iter()
+        .map(|f| (f.rule, f.location))
+        .collect()
+}
+
+const DOCUMENTED: &str = "\
+/** A. */
+export const A: i32 = 1;
+
+/**
+ * B,
+ * over lines.
+ */
+// @ts-ignore: decorator
+@inline
+export function b(): void {}
+
+/** The namespace. */
+export namespace c {
+  /** Its member. */
+  export function d(): void {}
+  /** Another. */
+  export let e: string | null = null;
+}
+
+/** A declared function. */
+// @ts-ignore: decorator
+@external(\"m\", \"f\")
+export declare function f(): i32;
+
+/** A class. */
+export class G {}
+
+/** An enum. */
+export enum H { I }
+";
+
+#[test]
+fn every_documented_export_of_the_assemblyscript_sdk_passes() {
+    let index = "/** The interface. */\nexport const VERSION: string = \"1\";\nexport { A, b } from \"./a\";\nexport {\n  c,\n  G as Gee,\n} from \"./a\";\n";
+    let fixture = "import { A, b, c, Gee, VERSION } from \"@whispercms/sdk\";\nc.d(); c.e;\n";
+    assert_eq!(
+        sdk_findings(&[("a.ts", DOCUMENTED), ("index.ts", index)], &[fixture]),
+        Vec::new()
+    );
+}
+
+#[test]
+fn an_export_without_a_documentation_comment_is_a_finding_with_its_line() {
+    let cases = [
+        ("export const A = 1;\n", 1),
+        (
+            "// A line comment is not documentation.\nexport function b(): void {}\n",
+            2,
+        ),
+        ("/* Nor is a plain block. */\nexport class C {}\n", 2),
+        ("/** Spaced. */\n\nexport enum D { E }\n", 3),
+        (
+            "/** N. */\nexport namespace n {\n  export function f(): void {}\n}\n",
+            3,
+        ),
+        (
+            "// @ts-ignore: decorator\n@external(\"m\", \"f\")\nexport declare function f(): i32;\n",
+            3,
+        ),
+        ("x;\n */\nexport let g = 1;\n", 3),
+    ];
+    for (text, line) in cases {
+        assert_eq!(
+            // Only the namespace's member is one that plugins can use, and this names it.
+            sdk_findings(&[("a.ts", text)], &["f"]),
+            vec![finding(
+                "undocumented AssemblyScript export",
+                &format!("sdk/assemblyscript/assembly/a.ts:{line}")
+            )],
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_name_that_plugins_can_use_and_no_fixture_names_is_a_finding() {
+    let index = "/** V. */\nexport const VERSION: string = \"1\";\nexport { A, b } from \"./a\";\nexport {\n  c,\n  G as Gee,\n} from \"./a\";\n";
+    // Part of a longer word is not the name; what only the SDK uses is not checked.
+    let fixture = "import { VERSIONS, Gee } from \"@whispercms/sdk\";\nAb; bc; c.dd; e_;\n";
+    let found = sdk_findings(&[("a.ts", DOCUMENTED), ("index.ts", index)], &[fixture]);
+    let rule = "AssemblyScript export in no fixture";
+    assert_eq!(
+        found,
+        vec![
+            finding(rule, "sdk/assemblyscript/assembly/a.ts:15"),
+            finding(rule, "sdk/assemblyscript/assembly/a.ts:17"),
+            finding(rule, "sdk/assemblyscript/assembly/index.ts:2"),
+            finding(rule, "sdk/assemblyscript/assembly/index.ts:3"),
+            finding(rule, "sdk/assemblyscript/assembly/index.ts:3"),
+        ]
+    );
+}
+
+#[test]
+fn the_guardrail_reads_the_assemblyscript_sdk_and_its_fixtures() -> Result<(), String> {
+    let fixtures = "crates/whisper/tests/fixtures/sdk/assemblyscript";
+    let index: &[u8] = b"/** V. */\nexport const VERSION = 1;\n";
+    let used = format!("{fixtures}/used/assembly/index.ts");
+    let ignored = [
+        (
+            format!("{fixtures}/node_modules/assembly/index.ts"),
+            b"VERSION" as &[u8],
+        ),
+        (format!("{fixtures}/package.json"), b"VERSION"),
+        (format!("{fixtures}/other/assembly/notes.md"), b"VERSION"),
+        (format!("{fixtures}/bare/package.json"), b"{}"),
+        (
+            "sdk/assemblyscript/assembly/README.md".to_owned(),
+            b"export const X = 1;",
+        ),
+    ];
+    let mut files: Vec<(&str, &[u8])> = vec![
+        ("crates/x/src/lib.rs", b"//! x\n"),
+        ("sdk/assemblyscript/assembly/index.ts", index),
+    ];
+    files.extend(ignored.iter().map(|(path, text)| (path.as_str(), *text)));
+    let unused = temp_workspace("source-rules-as-unused", &files)?;
+    let text = match guardrail(&unused) {
+        Outcome::Failed(findings) => findings
+            .iter()
+            .map(|f| format!("{} {}", f.rule, f.location))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        other => format!("not a failure: {other:?}"),
+    };
+    assert_eq!(
+        text,
+        "source-rules: AssemblyScript export in no fixture sdk/assemblyscript/assembly/index.ts:2"
+    );
+    files.push((used.as_str(), b"VERSION;\n"));
+    let passing = temp_workspace("source-rules-as-used", &files)?;
+    assert_eq!(guardrail(&passing), Outcome::Passed);
+    let without = temp_workspace(
+        "source-rules-as-none",
+        &[("crates/x/src/lib.rs", b"//! x\n")],
+    )?;
+    assert_eq!(guardrail(&without), Outcome::Passed);
+    files.push(("sdk/assemblyscript/assembly/bad.ts", b"\xff"));
+    let unreadable = temp_workspace("source-rules-as-unreadable", &files)?;
+    let outcome = guardrail(&unreadable);
+    let Outcome::Failed(findings) = &outcome else {
+        panic!("expected a failure, got {outcome:?}");
+    };
+    assert_eq!(
+        findings
+            .iter()
+            .map(|f| (f.rule.as_str(), f.location.as_str()))
+            .collect::<Vec<_>>(),
+        [(
+            "workspace: unreadable file",
+            "sdk/assemblyscript/assembly/bad.ts"
+        )]
+    );
+    Ok(())
 }

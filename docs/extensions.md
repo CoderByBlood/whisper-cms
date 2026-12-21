@@ -5,10 +5,248 @@ site. Each comes as a **package**: a folder with a manifest, a WebAssembly modul
 templates and assets. Its **publisher** signs it, and a site accepts only packages signed by
 publishers that its policy trusts.
 
-This version of WhisperCMS checks, installs, and loads packages, and runs their modules in a sandbox
-when a server starts. It checks and compiles themes' [templates](templates.md), and
-`whisper theme render` renders them for their authors. Nothing calls extensions for a visitor yet,
-and visitors are not shown templates or assets yet.
+This version of WhisperCMS checks, installs, and loads packages, and runs their modules in a sandbox:
+plugins handle the [events](#events) of the server and of each request, which they observe and do not
+change yet. It checks and compiles themes' [templates](templates.md), and `whisper theme render`
+renders them for their authors; visitors are not shown templates or assets yet.
+
+Plugins are written in Rust or in AssemblyScript with the SDK, which `whisper` builds, tests, and
+packages: [Write a plugin](#write-a-plugin). The [host interface](#the-host-interface-for-modules)
+that the SDK uses is documented in full for other languages.
+
+## Write a plugin
+
+The SDK has the same events and commands in both languages. `whisper extension build` compiles a
+project, writes its manifest from what the module does, and checks the package as every site will.
+`whisper extension test` runs it as a server would: the same sandbox, capabilities, budgets, and
+quarantine, with events that test files describe.
+
+### Start a project
+
+```sh
+whisper extension new hello --id acme/hello --language rust
+```
+
+This writes the folder `hello` with a plugin that logs the path of each request, a test file, a
+`README.md` with the next commands, and a `.gitignore`; for Rust, also a test in Rust. Use
+`--language assemblyscript` for AssemblyScript. The publisher's name, `acme`, is yours: it is the one
+that sites trust ([Use an extension](#use-an-extension)).
+
+The project depends on the SDK of the same version as `whisper`, from WhisperCMS's repository. With
+`--sdk git:<tag-or-commit>` it uses another version, and with `--sdk <folder>` a checkout of WhisperCMS.
+A folder that exists and is not empty is refused, and nothing is written. The commands are described in
+[usage](usage.md#extensions).
+
+To build it, Rust needs version 1.100 or later, with the target `wasm32-unknown-unknown` (`rustup
+target add wasm32-unknown-unknown`). AssemblyScript needs Node.js; run `npm install` once in the project, which
+installs the compiler and the SDK.
+
+### Handle events
+
+In Rust, a handler is a function of the event's data and the host, and `plugin!` names the handler of
+each event:
+
+<!-- file: crates/whisper/tests/fixtures/sdk/rust/hello/src/lib.rs -->
+```rust
+//! Logs the path of each request.
+
+use whispercms::{Host, RequestReceived};
+
+fn on_request(request: &RequestReceived, host: &impl Host) {
+    let _ = host.info(&request.path);
+}
+
+whispercms::plugin! {
+    request_received: on_request,
+}
+```
+
+In AssemblyScript, `assembly/index.ts` exports a function named after each event that it handles, and
+nothing else:
+
+<!-- file: crates/whisper/tests/fixtures/sdk/assemblyscript/hello/assembly/index.ts -->
+```ts
+// Logs the path of each request.
+
+import { RequestReceived, log } from "@whispercms/sdk";
+
+export function requestReceived(request: RequestReceived): void {
+  log.info(request.path);
+}
+```
+
+| Event | Rust: data | Rust: `plugin!` | AssemblyScript: data | AssemblyScript: export |
+| ----- | ---------- | --------------- | -------------------- | ---------------------- |
+| — | — | `start` | — | `start` |
+| `request.received` | `RequestReceived` | `request_received` | `RequestReceived` | `requestReceived` |
+| `content.resolved` | `ContentResolved` | `content_resolved` | `ContentResolved` | `contentResolved` |
+| `response.answering` | `ResponseAnswering` | `response_answering` | `ResponseAnswering` | `responseAnswering` |
+| `response.sent` | `ResponseSent` | `response_sent` | `ResponseSent` | `responseSent` |
+| `system.started` | `SystemStarted` | `system_started` | `SystemStarted` | `systemStarted` |
+| `system.stopping` | `SystemStopping` | `system_stopping` | `SystemStopping` | `systemStopping` |
+
+`start` runs once when a server starts, before it listens, and gets no event. The data has the values
+of [the data of an event](#the-data-of-an-event), with their names in each language's style
+(`content_length` and `contentLength`), a header that the request or the answer does not have as
+`None` or `null`, and `was_cut(name)` or `wasCut(name)`, which says whether the host cut a value. Values
+that the SDK does not know are ignored, so a plugin keeps working when later versions of the host
+interface add some.
+
+What a handler can do:
+
+| Command | Rust (`host`) | AssemblyScript |
+| ------- | ------------- | -------------- |
+| Write a line to the site's log | `debug`, `info`, `warning`, `error(text)`, or `log(level, text)`: `Result<(), LogError>` | `log.debug`, `log.info`, `log.warning`, `log.error(text)`, or `log.write(level, text)`: `Logged` |
+| Read the event again | `event::<E>()`: `Result<E, ReadError>` | `events.read<E>()`, or `events.readWith<E>(capacity)`: `E` or `null`, and `events.lastError` |
+
+A line that the host does not take, because the site does not grant `log`
+(`LogError::Denied`, `Logged.Denied`) or the invocation wrote as many as it may (`LogError::OverLimit`,
+`Logged.OverLimit`), is not an error that a handler has to stop for. Reading an event fails when there
+is none, as in `start` (`ReadError::OutOfPhase`, or `"out of phase"`).
+
+A panic in Rust, and a `throw` or a failed `assert` in AssemblyScript, writes its message to the log as
+an error, and the invocation ends with a fault, which counts towards [quarantine](#quarantine). So does
+data that the SDK cannot read, with the reason. In Rust, handlers are ordinary functions, so the
+crate's own unit tests can call them with `whispercms::Recorder`, a host that keeps the lines written.
+
+The SDK keeps what is `unsafe` to itself: the functions that a module exports need it, and `plugin!`
+allows it for them alone. A plugin's crate may therefore `deny` the lint `unsafe_code`, as the new
+project does, but not `forbid` it, which nothing can lower.
+
+### The settings of a project
+
+`whisper extension build` writes the [manifest](#the-manifest) from the project's settings and from the
+module. A Rust project has its settings in `Cargo.toml`, and an AssemblyScript project in
+`package.json`:
+
+| Manifest | Rust: `Cargo.toml` | AssemblyScript: `package.json` |
+| -------- | ------------------ | ------------------------------ |
+| `id` | `package.metadata.whispercms.id` | `whispercms.id` |
+| `version` | `package.version` | `version` |
+| `name` | `package.metadata.whispercms.name` | `whispercms.name` |
+| `description` | `package.description` | `description` |
+| `license` | `package.license` | `license` |
+| `homepage` | `package.homepage` | `homepage` |
+| `capabilities` | `package.metadata.whispercms.optional` | `whispercms.optional` |
+
+The manifest subscribes to the events that the module handles, and requests what the module uses: `log`
+for the log, and `observe-requests` when it handles the events of requests. Each is `required`, unless
+`optional` names it, and then the plugin runs without it where it is not granted. `host_interface` is
+the SDK's. `optional` naming a capability that the module does not use is refused.
+
+### Build
+
+```sh
+whisper extension build
+```
+
+This compiles the project in the current folder, or in the folder named, with `cargo` or with the
+AssemblyScript compiler, and writes `package/extension.toml` and `package/module.wasm`; `--out` names
+another folder. A module that the host would refuse is refused here, with the same problem. Building the
+same project again with the same compiler gives the same bytes. The compiler's messages are shown as it
+gave them.
+
+### Test
+
+A test file describes the events to send, what the site grants, and what each must give:
+
+<!-- file: crates/whisper/starters/rust/tests/hello.toml -->
+```toml
+# Run with `whisper extension build`, then `whisper extension test`. Each test sends events to the
+# plugin as a server would, and says what each must give.
+format = 1
+
+[[test]]
+name = "logs the path of each request"
+
+[[test.step]]
+send = "request.received"
+path = "/hello"
+expect = { outcome = "completed", lines = [{ level = "info", text = "/hello" }] }
+```
+
+```sh
+whisper extension test
+```
+
+This runs every file `tests/*.toml` of the project, in the order of their names, against the package
+in `package/`; it can also be given files, or `-` for standard input. Each test starts as a server does:
+it checks and loads the package, grants what the site would, and runs `start`. Then it sends each step's
+event as a server would build it, and compares what happened with what the step expects:
+
+```text
+tests/hello.toml
+  ok    logs the path of each request
+1 test, 0 failed
+```
+
+A failed test names its file, its step, and each difference, and the exit status is 1. The package is
+not signed for this: `whisper extension test` runs it only here, never for a site.
+
+| Key | Type | Default | Meaning |
+| --- | ---- | ------- | ------- |
+| `format` | integer | required | `1`. |
+| `[[test]]` `name` | string | required | The test's name, unique in the file. |
+| `grants` | array of capabilities | what the manifest requests | What the site grants. |
+| `[test.start]` | expectations | none | What `start` must give, when the plugin has one. |
+| `[[test.step]]` `send` | event | required | The event to send, such as `request.received`. |
+| `method`, `path`, `query`, `headers` | text, text, text, table of texts | `"GET"`, `"/"`, none, none | The request, for `request.received`. Only the headers that the host passes reach the plugin. |
+| `kind`, `address` | text, text | `"post"`, `"/"` | The content, for `content.resolved`: `post`, `page`, or a declared type. |
+| `status`, `headers` | integer, table of texts | `200`, none | The answer, for `response.answering`. |
+| `status`, `bytes`, `complete`, `milliseconds` | integer, integer, boolean, integer | `200`, `0`, `true`, `0` | What was sent, for `response.sent`. |
+| `commit` | text | 40 zeroes | The commit, for `system.started` and `system.stopping`. |
+| `expect.outcome` | text | any | `completed`, `fault`, `out-of-work`, `out-of-time`, `over-budget`, `busy`, `not-loaded`, `not-subscribed`, or `quarantined`. |
+| `expect.fault` | text | any | Text that the reason of a fault contains. |
+| `expect.lines` | array of `{ level, text }` | any | Every line written, in order. |
+| `expect.lines-left-out` | integer | any | The lines over the limit. |
+| `expect.denied` | table of capabilities to integers | any | The calls denied for each capability; those not named, none. |
+| `expect.out-of-phase` | table of calls to integers | any | The calls made where the phase does not allow them, `log.write` or `events.read`; those not named, none. |
+
+An expectation that is not given is not compared. A key that is not in the table, or does not belong to
+the step's event, a value of the wrong type, and two tests with the same name are refused before anything
+runs, with the file, the line, and the column. A handler that runs on and on is stopped by its budget,
+which is counted in units of work, or by its time, which depends on the computer: expect `over-budget`,
+which is either, for the same result everywhere.
+
+A Rust project can write the same tests in Rust with the crate `whispercms-test`, which builds the plugin
+and runs `whisper extension test` on it, so `cargo test` runs them:
+
+<!-- file: crates/whisper/starters/rust/tests/hello.rs -->
+```rust
+//! The same test in Rust, run by `cargo test`: it builds the plugin with `whisper extension build`
+//! and runs it with `whisper extension test`. It runs the `whisper` that the environment variable
+//! `WHISPER` names, or else the one on the `PATH`.
+
+use whispercms_test::{Expect, Level, Outcome, Plugin, Step};
+
+#[test]
+fn logs_the_path_of_each_request() {
+    let plugin = Plugin::build(env!("CARGO_MANIFEST_DIR")).unwrap();
+    plugin
+        .test("logs the path of each request")
+        .send(
+            Step::request("GET", "/hello")
+                .expect(Expect::outcome(Outcome::Completed).line(Level::Info, "/hello")),
+        )
+        .run()
+        .unwrap()
+        .assert_passed();
+}
+```
+
+It runs the `whisper` that the environment variable `WHISPER` names, or else the one on the `PATH`.
+
+### Publish
+
+Seal and sign the package, check it, and install it in a site, as [Publish an
+extension](#publish-an-extension) describes:
+
+```sh
+whisper extension seal package
+ssh-keygen -Y sign -f ~/.ssh/your-key -n whispercms-extension package/files.sha256
+whisper extension validate package
+whisper extension install package --site path/to/site
+```
 
 ## What a signature does not say
 
@@ -228,7 +466,8 @@ and exports that do not fit the host interface.
 
 ## The host interface for modules
 
-This is all of version 0.3.0.
+This is all of version 0.3.0. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
+reference for a module written in another language.
 
 ### What WhisperCMS calls
 
@@ -408,8 +647,8 @@ need = "required"
 need = "required"
 ```
 
-Then seal, sign, and check it as described below. Any language that produces a core module can be used,
-such as Rust with the target `wasm32-unknown-unknown`.
+Then seal, sign, and check it as described below. Any language that produces a core module can be used;
+for Rust and AssemblyScript, [the SDK](#write-a-plugin) writes the module and the manifest.
 
 ## Publish an extension
 

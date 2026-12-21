@@ -1,0 +1,18 @@
+[package]
+name = "each"
+version = "0.1.0"
+edition = "2024"
+description = "Logs one value of each event, and what the host cut of it."
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+whispercms.workspace = true
+
+[package.metadata.whispercms]
+id = "fixtures/each"
+name = "Each"
+optional = []

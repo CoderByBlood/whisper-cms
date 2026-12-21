@@ -1,0 +1,12 @@
+{
+  "name": "top-level",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Calls the host where nothing may.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/top-level",
+    "name": "Top level",
+    "optional": []
+  }
+}

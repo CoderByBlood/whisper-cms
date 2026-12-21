@@ -1,0 +1,18 @@
+[package]
+name = "broken-unknown-event"
+version = "0.1.0"
+edition = "2024"
+description = "Names an event that does not exist."
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+whispercms.workspace = true
+
+[package.metadata.whispercms]
+id = "fixtures/broken-unknown-event"
+name = "Broken unknown event"
+optional = []

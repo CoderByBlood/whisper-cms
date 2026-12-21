@@ -1,0 +1,202 @@
+//! The commands of host interface 0.3.0 and their results (docs/extensions.md, *Functions*).
+
+use std::fmt;
+
+use crate::Event;
+
+/// How much a line of the log matters.
+///
+/// ```
+/// use whispercms::Level;
+///
+/// assert_eq!(Level::Warning.code(), 2);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Level {
+    /// For the plugin's developers.
+    Debug,
+    /// What happens.
+    Info,
+    /// What should be looked at.
+    Warning,
+    /// What went wrong.
+    Error,
+}
+
+impl Level {
+    /// The number that `whispercms:log.write` takes for it.
+    #[must_use]
+    pub const fn code(self) -> i32 {
+        match self {
+            Self::Debug => 0,
+            Self::Info => 1,
+            Self::Warning => 2,
+            Self::Error => 3,
+        }
+    }
+}
+
+/// Why a line was not written.
+///
+/// ```
+/// use whispercms::LogError;
+///
+/// assert_eq!(LogError::Denied.to_string(), "the site does not grant `log`");
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LogError {
+    /// The site does not grant the capability `log`.
+    Denied,
+    /// The invocation wrote as many lines as it may.
+    OverLimit,
+}
+
+impl fmt::Display for LogError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Denied => "the site does not grant `log`",
+            Self::OverLimit => "the invocation wrote as many lines as it may",
+        })
+    }
+}
+
+impl std::error::Error for LogError {}
+
+/// Why the event was not read.
+///
+/// ```
+/// use whispercms::ReadError;
+///
+/// let error = ReadError::Malformed { reason: "path is missing".to_owned() };
+/// assert_eq!(error.to_string(), "the event's data is malformed: path is missing");
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ReadError {
+    /// There is no event to read where it was asked, as in `start`.
+    OutOfPhase,
+    /// The data is not what this version of the SDK knows.
+    Malformed {
+        /// Which value, and what is wrong with it, such as `path is missing`.
+        reason: String,
+    },
+}
+
+impl fmt::Display for ReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OutOfPhase => f.write_str("there is no event to read here"),
+            Self::Malformed { reason } => write!(f, "the event's data is malformed: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for ReadError {}
+
+/// What a plugin can ask of the host. A handler is given one, and in a native test it is a
+/// [`Recorder`](crate::Recorder).
+///
+/// ```
+/// use whispercms::{Host, Level, LogError};
+///
+/// /// Takes every line, and has no event.
+/// struct Quiet;
+///
+/// impl Host for Quiet {
+///     fn write(&self, _: Level, _: &str) -> i32 {
+///         0
+///     }
+///     fn read(&self, _: &mut [u8]) -> i32 {
+///         -1
+///     }
+/// }
+///
+/// assert_eq!(Quiet.info("hello"), Ok(()));
+/// assert_eq!(Quiet.event::<whispercms::SystemStarted>(), Err(whispercms::ReadError::OutOfPhase));
+/// ```
+pub trait Host {
+    /// `whispercms:log.write`: writes `text` at `level`, and returns `0` when the line was taken
+    /// (one over 1,000 bytes is cut), `1` when the site does not grant `log`, and `2` when the
+    /// invocation wrote as many lines as it may.
+    fn write(&self, level: Level, text: &str) -> i32;
+
+    /// `whispercms:events.read`: copies the data of the event being handled into `into`, if it is
+    /// large enough, and returns its length either way; `-1` when there is no event to read.
+    fn read(&self, into: &mut [u8]) -> i32;
+
+    /// Writes `text` to the site's log at `level`, with the plugin's name.
+    ///
+    /// # Errors
+    ///
+    /// [`LogError`], when the line was not written.
+    fn log(&self, level: Level, text: &str) -> Result<(), LogError> {
+        match self.write(level, text) {
+            0 => Ok(()),
+            1 => Err(LogError::Denied),
+            _ => Err(LogError::OverLimit),
+        }
+    }
+
+    /// Writes `text` at [`Level::Debug`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Host::log`].
+    fn debug(&self, text: &str) -> Result<(), LogError> {
+        self.log(Level::Debug, text)
+    }
+
+    /// Writes `text` at [`Level::Info`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Host::log`].
+    fn info(&self, text: &str) -> Result<(), LogError> {
+        self.log(Level::Info, text)
+    }
+
+    /// Writes `text` at [`Level::Warning`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Host::log`].
+    fn warning(&self, text: &str) -> Result<(), LogError> {
+        self.log(Level::Warning, text)
+    }
+
+    /// Writes `text` at [`Level::Error`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Host::log`].
+    fn error(&self, text: &str) -> Result<(), LogError> {
+        self.log(Level::Error, text)
+    }
+
+    /// The data of the event being handled, as `E`. The dispatcher reads it before it calls a
+    /// handler, which gets it as its first argument.
+    ///
+    /// # Errors
+    ///
+    /// [`ReadError::OutOfPhase`] when there is no event here, and [`ReadError::Malformed`] when
+    /// its data is not an `E`.
+    fn event<E: Event>(&self) -> Result<E, ReadError> {
+        read_event(self, 0)
+    }
+}
+
+/// Reads the event's data into a buffer of `capacity` bytes, and again into one of its length when
+/// that is not enough, and decodes it.
+pub(crate) fn read_event<E: Event, H: Host + ?Sized>(
+    host: &H,
+    capacity: usize,
+) -> Result<E, ReadError> {
+    let mut data = vec![0; capacity];
+    let length = usize::try_from(host.read(&mut data)).or(Err(ReadError::OutOfPhase))?;
+    if length > data.len() {
+        data.resize(length, 0);
+        // The same event, in the same phase, has the same length.
+        let _: i32 = host.read(&mut data);
+    }
+    data.truncate(length);
+    E::from_json(&data)
+}

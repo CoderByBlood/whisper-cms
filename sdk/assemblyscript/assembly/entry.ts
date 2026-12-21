@@ -1,0 +1,112 @@
+/**
+ * What the entry that `whisper extension build` generates uses: the table of handlers, the
+ * dispatcher, and `abort` (specs/024-extension-sdk research R5, R9). Not for plugins.
+ */
+
+import {
+  ContentResolved,
+  RequestReceived,
+  ResponseAnswering,
+  ResponseSent,
+  SystemStarted,
+  SystemStopping,
+  events,
+} from "./events";
+import { log } from "./log";
+
+/** The version of the generated entry that this SDK works with. */
+export const ENTRY_VERSION: i32 = 1;
+
+/** The handlers of a plugin: one for each event that it handles, and its start. */
+export class Handlers {
+  /** Called once when a server starts, before it listens. */
+  start: (() => void) | null = null;
+  /** `request.received`. */
+  requestReceived: ((event: RequestReceived) => void) | null = null;
+  /** `content.resolved`. */
+  contentResolved: ((event: ContentResolved) => void) | null = null;
+  /** `response.answering`. */
+  responseAnswering: ((event: ResponseAnswering) => void) | null = null;
+  /** `response.sent`. */
+  responseSent: ((event: ResponseSent) => void) | null = null;
+  /** `system.started`. */
+  systemStarted: ((event: SystemStarted) => void) | null = null;
+  /** `system.stopping`. */
+  systemStopping: ((event: SystemStopping) => void) | null = null;
+}
+
+/** Writes why `name` could not be handled at the error level, and traps. */
+function fail(name: string): void {
+  const reason = events.lastError;
+  log.error("`" + name + "` could not be handled: " + (reason == null ? "" : reason));
+  unreachable();
+}
+
+/**
+ * Calls the handler of the event numbered `event`, whose data has `length` bytes. An event
+ * without a handler makes no call to the host; one that cannot be read is written to the log, and
+ * the invocation traps.
+ */
+export function dispatch(event: i32, length: i32, handlers: Handlers): void {
+  if (event == RequestReceived.NUMBER) {
+    const handler = handlers.requestReceived;
+    if (handler == null) return;
+    const data = events.readWith<RequestReceived>(length);
+    if (data == null) return fail(RequestReceived.NAME);
+    handler(data);
+  } else if (event == ContentResolved.NUMBER) {
+    const handler = handlers.contentResolved;
+    if (handler == null) return;
+    const data = events.readWith<ContentResolved>(length);
+    if (data == null) return fail(ContentResolved.NAME);
+    handler(data);
+  } else if (event == ResponseAnswering.NUMBER) {
+    const handler = handlers.responseAnswering;
+    if (handler == null) return;
+    const data = events.readWith<ResponseAnswering>(length);
+    if (data == null) return fail(ResponseAnswering.NAME);
+    handler(data);
+  } else if (event == ResponseSent.NUMBER) {
+    const handler = handlers.responseSent;
+    if (handler == null) return;
+    const data = events.readWith<ResponseSent>(length);
+    if (data == null) return fail(ResponseSent.NAME);
+    handler(data);
+  } else if (event == SystemStarted.NUMBER) {
+    const handler = handlers.systemStarted;
+    if (handler == null) return;
+    const data = events.readWith<SystemStarted>(length);
+    if (data == null) return fail(SystemStarted.NAME);
+    handler(data);
+  } else if (event == SystemStopping.NUMBER) {
+    const handler = handlers.systemStopping;
+    if (handler == null) return;
+    const data = events.readWith<SystemStopping>(length);
+    if (data == null) return fail(SystemStopping.NAME);
+    handler(data);
+  }
+}
+
+/** Calls the handler of start, if there is one. */
+export function start(handlers: Handlers): void {
+  const handler = handlers.start;
+  if (handler != null) handler();
+}
+
+/**
+ * Writes an abort, a failed `assert`, or a `throw` as `<message> at <file>:<line>` at the error
+ * level, and traps (research R9). The build passes it to the compiler as `--use abort=…`.
+ */
+export function abort(
+  message: string | null,
+  fileName: string | null,
+  lineNumber: u32,
+  // The column is left out of the line, as Rust's panics leave it out.
+  columnNumber: u32,
+): void {
+  const text = (message == null ? "aborted" : message) +
+    " at " + (fileName == null ? "<unknown>" : fileName) +
+    ":" + lineNumber.toString();
+  log.error(text);
+  unreachable();
+}

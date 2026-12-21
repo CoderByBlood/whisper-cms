@@ -47,5 +47,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "whispercms"
+version = "0.1.0"
+
+[[package]]
+name = "whispercms-test"
+version = "0.1.0"
+
+[[package]]
 name = "xtask"
 version = "0.1.0"

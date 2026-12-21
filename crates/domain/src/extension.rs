@@ -2,7 +2,8 @@
 //! manifest, and the versions that decide whether an extension can run
 //! (specs/020-extension-packages/data-model.md); and the rules for running them: capabilities, the
 //! host interface, limits, and quarantine (specs/021-extension-sandbox-host/data-model.md); and the
-//! events, phases, and budgets of requests (specs/022-event-bus-phases/data-model.md).
+//! events, phases, and budgets of requests (specs/022-event-bus-phases/data-model.md); and the
+//! projects that plugins are built from, and the tests of plugins (specs/024-extension-sdk/data-model.md).
 
 mod access;
 mod capability;
@@ -14,6 +15,9 @@ mod list;
 mod manifest;
 mod path;
 mod phase;
+pub mod project;
+pub mod starter;
+pub mod trial;
 mod version;
 mod voice;
 

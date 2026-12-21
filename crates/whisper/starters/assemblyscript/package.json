@@ -1,0 +1,20 @@
+{
+  "name": "{{package}}",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Logs the path of each request.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "build": "whisper extension build",
+    "test": "whisper extension build && whisper extension test"
+  },
+  "devDependencies": {
+    "@whispercms/sdk": {{sdk}},
+    "assemblyscript": "0.28.21"
+  },
+  "whispercms": {
+    "id": "{{id}}",
+    "name": "{{name}}",
+    "optional": []
+  }
+}

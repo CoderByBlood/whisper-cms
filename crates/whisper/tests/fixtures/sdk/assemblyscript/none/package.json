@@ -1,0 +1,12 @@
+{
+  "name": "none",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Handles nothing.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/none",
+    "name": "None",
+    "optional": []
+  }
+}

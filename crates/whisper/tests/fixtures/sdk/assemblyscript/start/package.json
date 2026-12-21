@@ -1,0 +1,12 @@
+{
+  "name": "start",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Logs when the server starts.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/start",
+    "name": "Start",
+    "optional": []
+  }
+}

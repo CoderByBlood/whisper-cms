@@ -1,7 +1,8 @@
 [workspace]
 members = ["crates/*"]
-# Fixture workspaces used by xtask's tests are separate workspaces, not members of this one.
-exclude = ["crates/xtask/tests/fixtures"]
+# Fixture workspaces used by xtask's tests and the SDK's fixture plugins are separate workspaces,
+# not members of this one.
+exclude = ["crates/xtask/tests/fixtures", "crates/whisper/tests/fixtures/sdk"]
 resolver = "3"
 
 [workspace.package]

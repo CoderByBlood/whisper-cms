@@ -101,6 +101,57 @@ fn every_target_is_built_once_with_every_admin_client_crate() -> Result<(), Stri
     Ok(())
 }
 
+/// The WebAssembly target that plugins are built for is pinned in the same file, but it is not a
+/// mobile platform (specs/024-extension-sdk/research.md R2).
+#[test]
+fn targets_that_are_not_android_or_ios_are_not_built() -> Result<(), String> {
+    let root = temp_workspace(
+        "mobile-wasm",
+        &[
+            ("Cargo.toml", MANIFEST),
+            (
+                "rust-toolchain.toml",
+                b"[toolchain]\ntargets = [\"aarch64-apple-ios\", \"wasm32-unknown-unknown\"]\n",
+            ),
+        ],
+    )?;
+    let runner = Recorder::new(&[]);
+    let report = check(&root, &[GuardrailName::Mobile], &runner);
+    assert_eq!(
+        mobile(&report),
+        Some(&Outcome::Passed),
+        "{}",
+        report.render()
+    );
+    assert_eq!(
+        runner.calls.borrow().clone(),
+        vec!["cargo build --lib --locked --target aarch64-apple-ios -p domain -p application"]
+    );
+    Ok(())
+}
+
+/// Only non-mobile targets: there is nothing for the guardrail to build.
+#[test]
+fn without_mobile_targets_the_guardrail_is_not_applicable() -> Result<(), String> {
+    let root = temp_workspace(
+        "mobile-only-wasm",
+        &[
+            ("Cargo.toml", MANIFEST),
+            (
+                "rust-toolchain.toml",
+                b"[toolchain]\ntargets = [\"wasm32-unknown-unknown\"]\n",
+            ),
+        ],
+    )?;
+    let report = check(&root, &[GuardrailName::Mobile], &Recorder::new(&[]));
+    assert!(
+        matches!(mobile(&report), Some(Outcome::NotApplicable(reason)) if reason.contains("mobile")),
+        "{}",
+        report.render()
+    );
+    Ok(())
+}
+
 #[test]
 fn a_failing_target_is_named_with_the_compiler_output() -> Result<(), String> {
     let root = temp_workspace(

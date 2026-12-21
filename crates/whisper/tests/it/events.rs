@@ -41,7 +41,7 @@ use crate::site_repository::{KEY, ONE, Site, site_toml};
 use crate::terminal::Terminal;
 
 /// Ctrl+C as a terminal sends it.
-const CTRL_C: &str = "\u{3}";
+pub const CTRL_C: &str = "\u{3}";
 
 /// Every event there is.
 pub const EVENTS: [&str; 6] = [
@@ -95,7 +95,7 @@ pub fn listened(packages: &[(&str, &Package)]) -> Site {
 }
 
 /// `whisper serve` of `site` in a terminal, which writes what is logged, and its address.
-fn serving(site: &Site) -> (Terminal, SocketAddr) {
+pub fn serving(site: &Site) -> (Terminal, SocketAddr) {
     let home = site.work.join("home").display().to_string();
     let args = [
         "serve",
@@ -123,7 +123,7 @@ fn said(shown: &str) -> Vec<String> {
 }
 
 /// The same, each with the extension that said it.
-fn by_whom(shown: &str) -> Vec<(String, String)> {
+pub fn by_whom(shown: &str) -> Vec<(String, String)> {
     shown
         .split("an extension says extension=")
         .skip(1)

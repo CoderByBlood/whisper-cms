@@ -6,7 +6,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use application::extensions::{
-    Call, Invocation, InvokePorts, Invoked, LoadPorts, LoadedExtension, invoke, load_installed,
+    Call, Invocation, InvokePorts, Invoked, LoadPorts, LoadedExtension, invoke, invoke_observed,
+    load_installed,
 };
 use domain::extension::{Ending, Health, InvocationLimits};
 use testkit::fakes::{FakeExtensionStates, FakeMetrics, FakePackageFiles, FakeSandbox};
@@ -60,6 +61,18 @@ impl Server {
             &Call::start(&InvocationLimits::STANDARD),
             now,
         )
+    }
+
+    /// As [`Server::invoke`], with what the sandbox gave.
+    fn observe(&self, index: usize, seconds: u64) -> (Invoked, Option<Invocation>) {
+        let ports = InvokePorts {
+            sandbox: &self.sandbox,
+            states: &self.states,
+            metrics: &self.metrics,
+        };
+        let extension = self.extensions.get(index).unwrap();
+        let call = Call::start(&InvocationLimits::STANDARD);
+        invoke_observed(&ports, extension, &call, Duration::from_secs(seconds))
     }
 
     /// How often the sandbox ran anything.
@@ -154,4 +167,28 @@ fn busy_is_neither_a_failure_nor_a_trial() {
     server.rest();
     assert_eq!(server.invoke(0, 71), Invoked::Busy);
     assert_eq!(server.invoke(0, 72), Invoked::Completed);
+}
+
+#[test]
+fn observing_gives_what_the_sandbox_gave_exactly_when_it_ran() {
+    let failures = (0..Health::FAILURES).map(|_| Ending::OutOfWork);
+    let endings: Vec<_> = [Ending::Completed, Ending::Busy]
+        .into_iter()
+        .chain(failures)
+        .collect();
+    let server = Server::new(&endings);
+    for ending in endings {
+        let (invoked, ran) = server.observe(0, 1);
+        assert_eq!(ran, Some(Invocation::ended(ending.clone())));
+        let expected = match ending {
+            Ending::Completed => Invoked::Completed,
+            Ending::Busy => Invoked::Busy,
+            failure => Invoked::Failed(failure),
+        };
+        assert_eq!(invoked, expected);
+    }
+    let runs = server.runs();
+    let (invoked, ran) = server.observe(0, 2);
+    assert_eq!((until(&invoked), ran), (Some(61), None));
+    assert_eq!(server.runs(), runs);
 }

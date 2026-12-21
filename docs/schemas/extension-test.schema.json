@@ -1,0 +1,242 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "whisper extension test report",
+  "description": "What `whisper extension test --format json` reports (specs/024-extension-sdk contracts/whisper-cli.md and contracts/test-file.md). `outcome` says which of the reports it is.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/tested"
+    },
+    {
+      "$ref": "#/$defs/refused"
+    }
+  ],
+  "$defs": {
+    "tested": {
+      "type": "object",
+      "required": [
+        "format",
+        "outcome",
+        "passed",
+        "files"
+      ],
+      "additionalProperties": false,
+      "description": "The tests ran: `passed` when every expectation held (exit status 0), `failed` otherwise (exit status 1).",
+      "properties": {
+        "format": {
+          "const": 1
+        },
+        "outcome": {
+          "enum": [
+            "passed",
+            "failed"
+          ]
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "file",
+              "tests"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "file": {
+                "description": "The test file as it was named, relative to the project for those found in `tests/`, or `standard input`.",
+                "type": "string"
+              },
+              "tests": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "name",
+                    "passed",
+                    "steps"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "passed": {
+                      "type": "boolean"
+                    },
+                    "steps": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/step"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "step": {
+      "type": "object",
+      "required": [
+        "step",
+        "send",
+        "outcome",
+        "fault",
+        "work",
+        "lines",
+        "lines_left_out",
+        "denied",
+        "out_of_phase",
+        "differences"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "step": {
+          "description": "0 for the start, then the step's number from 1.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "send": {
+          "description": "The event sent, or `start`.",
+          "enum": [
+            "start",
+            "request.received",
+            "content.resolved",
+            "response.answering",
+            "response.sent",
+            "system.started",
+            "system.stopping"
+          ]
+        },
+        "outcome": {
+          "enum": [
+            "completed",
+            "fault",
+            "out-of-work",
+            "out-of-time",
+            "busy",
+            "not-loaded",
+            "not-subscribed",
+            "quarantined"
+          ]
+        },
+        "fault": {
+          "description": "The reason of a fault.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "work": {
+          "description": "The units of work that the invocation did.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "level",
+              "text"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "level": {
+                "enum": [
+                  "debug",
+                  "info",
+                  "warning",
+                  "error"
+                ]
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "lines_left_out": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "denied": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": "How often each capability was denied."
+        },
+        "out_of_phase": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": "How often each host call was made out of its phase."
+        },
+        "differences": {
+          "description": "What the step gave other than it expects; empty when it passed.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "field",
+              "expected",
+              "found"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "type": "string"
+              },
+              "expected": {
+                "type": "string"
+              },
+              "found": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "refused": {
+      "type": "object",
+      "required": [
+        "format",
+        "outcome",
+        "reason",
+        "message",
+        "files"
+      ],
+      "additionalProperties": false,
+      "description": "Nothing ran.",
+      "properties": {
+        "format": {
+          "const": 1
+        },
+        "outcome": {
+          "const": "refused"
+        },
+        "reason": {
+          "description": "`not-built`, `no-tests`, `unreadable-test-file`, `invalid-test-file`, `not-found`, `unreadable`, or the code of the package's first problem, such as `incompatible-host`.",
+          "type": "string"
+        },
+        "message": {
+          "description": "Why, for people; for `invalid-test-file`, every problem as `file:line:column: problem`, one per line.",
+          "type": "string"
+        },
+        "files": {
+          "description": "The package's files with problems, as `whisper extension validate` reports them; empty when the reason is none of the package.",
+          "type": "array"
+        }
+      }
+    }
+  }
+}

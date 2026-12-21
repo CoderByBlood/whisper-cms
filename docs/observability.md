@@ -44,12 +44,12 @@ changes meaning once released; a new kind of failure uses an existing status or 
 | Status | Meaning |
 | ------ | ------- |
 | 0 | Success. |
-| 1 | Failure: an internal or otherwise unclassified error. |
-| 2 | Usage error: invalid options, arguments, or settings values. |
-| 65 | Invalid input data (`EX_DATAERR`), such as a pull that refuses a rewritten branch, an unsound repository, or an extension package that is refused. |
-| 66 | An input does not exist (`EX_NOINPUT`): `whisper integrity` or `whisper rebuild-index` finds no site repository, or there is no folder for `whisper extension`. |
-| 69 | An external resource is unavailable (`EX_UNAVAILABLE`), such as a remote to clone from, or the address `whisper serve` should listen on. |
-| 73 | A file or directory could not be created (`EX_CANTCREAT`), as when `whisper serve` cannot write its folder for media, `whisper init` meets a non-empty directory or an existing settings file, the content index's folder cannot be created, or `whisper extension` cannot write the list or the working copy. |
+| 1 | Failure: an internal or otherwise unclassified error, or a test of `whisper extension test` that failed. |
+| 2 | Usage error: invalid options, arguments, or settings values, such as an identity for `whisper extension new` that is not `publisher/name`. |
+| 65 | Invalid input data (`EX_DATAERR`), such as a pull that refuses a rewritten branch, an unsound repository, an extension package that is refused, a plugin project that `whisper extension build` refuses or cannot compile, or a test file that `whisper extension test` refuses. |
+| 66 | An input does not exist (`EX_NOINPUT`): `whisper integrity` or `whisper rebuild-index` finds no site repository, there is no folder for `whisper extension`, or `whisper extension test` finds no built package or no test files. |
+| 69 | An external resource is unavailable (`EX_UNAVAILABLE`), such as a remote to clone from, the address `whisper serve` should listen on, or a compiler that `whisper extension build` needs. |
+| 73 | A file or directory could not be created (`EX_CANTCREAT`), as when `whisper serve` cannot write its folder for media, `whisper init` or `whisper extension new` meets a non-empty directory, `whisper init` an existing settings file, `whisper extension new` cannot write the project, the content index's folder cannot be created, `whisper extension` cannot write the list or the working copy, or `whisper extension build` cannot write the package folder or finds other files in it. |
 | 75 | Try again later (`EX_TEMPFAIL`): another WhisperCMS process has the content index open, or is installing an extension. |
 | 77 | Permission denied (`EX_NOPERM`): the protection key does not open the secrets store, or a Git remote refuses the credentials. |
 | 78 | Invalid configuration (`EX_CONFIG`). |
@@ -121,8 +121,14 @@ install a subscriber, built by `adapter-telemetry`; libraries never set up outpu
   `whisper.extension.invocations`, and `work`, the units it did) around each invocation of an extension.
   `whisper.extension.dispatch` (fields `event`, its name, and `handlers`, how many subscribe to it) around the handlers of
   each event, with their invocations in it. `whisper.template.render` (fields `theme`, `template`, and `outcome` and
-  `reason`, as the metric `whisper.template.renderings`) around each rendering of a template. None records an address, where a redirect leads, path, title, name, slug,
-  field value, body, or anything of an event's data.
+  `reason`, as the metric `whisper.template.renderings`) around each rendering of a template.
+  `whisper.extension.build` (fields `language`, `rust` or `assemblyscript`; `outcome`, `built` or
+  `refused`; and `reason`, `none`, `no-project`, `missing-tool`, `compile-failed`, `refused`,
+  `occupied`, `io`, or the code of the first problem) around `whisper extension build`.
+  `whisper.extension.test` (fields `extension`, its name; `tests`, how many ran; and `failed`, how
+  many did not pass) around the tests of `whisper extension test`, with the invocations of each in
+  it. None records an address, where a redirect leads, path, title, name, slug, field value, body,
+  or anything of an event's data.
 - **Events** say what happened in a short lowercase sentence without a trailing full stop, with the
   details as fields: `tracing::warn!(attempt, "retrying the push")`.
 - **What an extension writes** is the field `text` of an event `an extension says`, with the extension's name in `extension`,

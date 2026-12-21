@@ -1,0 +1,18 @@
+[package]
+name = "parity"
+version = "0.1.0"
+edition = "2024"
+description = "Handles every event, uses every command, and logs each value it receives."
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+whispercms.workspace = true
+
+[package.metadata.whispercms]
+id = "fixtures/parity"
+name = "Parity"
+optional = []

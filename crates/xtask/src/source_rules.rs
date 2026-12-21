@@ -1,6 +1,9 @@
 //! The `source-rules` guardrail: no test modules in `src/`, no target-specific code in the core,
-//! no coverage exclusions (research R5), and no way from the request path to a model.
+//! no coverage exclusions (research R5), no way from the request path to a model, and an
+//! `AssemblyScript` SDK whose every export is documented and reached by its fixture plugins
+//! (specs/024-extension-sdk research R17).
 
+use std::fs;
 use std::path::Path;
 
 use proc_macro2::{TokenStream, TokenTree};
@@ -12,7 +15,7 @@ use crate::report::{Finding, Outcome};
 use crate::request_path::{
     read_request_path, request_path_source_findings, unmatched_request_path_names,
 };
-use crate::workspace::{ConfigFile, SourceFile, is_workflow, read_workspace};
+use crate::workspace::{ConfigFile, SourceFile, is_workflow, read_error, read_workspace};
 
 const CORE_CRATES: [&str; 2] = ["domain", "application"];
 const TARGET_IDENTS: [&str; 2] = ["unix", "windows"];
@@ -335,6 +338,194 @@ fn is_pinned(value: &str) -> bool {
         })
 }
 
+/// Where the `AssemblyScript` SDK's sources are.
+const ASSEMBLYSCRIPT_SDK: &str = "sdk/assemblyscript/assembly";
+/// Where its fixture plugins are, each with its sources in `assembly/`.
+const ASSEMBLYSCRIPT_FIXTURES: &str = "crates/whisper/tests/fixtures/sdk/assemblyscript";
+/// The file whose exports are what plugins use.
+const ASSEMBLYSCRIPT_INDEX: &str = "index.ts";
+/// The words that can come before the name in a declaration that is exported.
+const DECLARATIONS: [&str; 7] = [
+    "declare ",
+    "const ",
+    "let ",
+    "function ",
+    "class ",
+    "enum ",
+    "namespace ",
+];
+
+/// What no coverage tool measures in the `AssemblyScript` SDK, checked instead (research R17).
+/// Every export in `sdk` (its sources) has a documentation comment, `/** … */`, above it and its
+/// decorators. Every name that plugins can use is named in one of `fixtures` (the sources of its
+/// fixture plugins), as a whole word: the exports of `index.ts`, and the members of the namespaces
+/// of every source.
+#[must_use]
+pub fn assemblyscript_findings(sdk: &[ConfigFile], fixtures: &[ConfigFile]) -> Vec<Finding> {
+    sdk.iter()
+        .flat_map(|file| {
+            let lines: Vec<&str> = file.text.lines().collect();
+            let index = file.path.rsplit('/').next() == Some(ASSEMBLYSCRIPT_INDEX);
+            let at = |line: usize| format!("{}:{}", file.path, line + 1);
+            let undocumented = lines
+                .iter()
+                .enumerate()
+                .filter(|(number, line)| declared(line).is_some() && !documented(&lines, *number))
+                .map(|(number, _)| {
+                    Finding::new(
+                        "source-rules: undocumented AssemblyScript export",
+                        at(number),
+                        "every export of the AssemblyScript SDK has a documentation comment, \
+                         `/** … */` (specs/024-extension-sdk research R17)",
+                    )
+                })
+                .collect::<Vec<_>>();
+            let unnamed = usable(&lines, index)
+                .into_iter()
+                .filter(|(_, name)| !fixtures.iter().any(|fixture| names(&fixture.text, name)))
+                .map(|(number, name)| {
+                    Finding::new(
+                        "source-rules: AssemblyScript export in no fixture",
+                        at(number),
+                        format!(
+                            "`{name}` is named in no fixture plugin under {ASSEMBLYSCRIPT_FIXTURES}; \
+                             use it in one, so that the tests reach it (specs/024-extension-sdk \
+                             research R17)"
+                        ),
+                    )
+                })
+                .collect::<Vec<_>>();
+            undocumented.into_iter().chain(unnamed)
+        })
+        .collect()
+}
+
+/// The name that `line` exports, if it is a declaration that is exported, and not a list.
+fn declared(line: &str) -> Option<&str> {
+    let rest = line.trim_start().strip_prefix("export ")?;
+    if rest.starts_with('{') {
+        return None;
+    }
+    let rest = rest.strip_prefix("declare ").unwrap_or(rest);
+    let rest = DECLARATIONS
+        .iter()
+        .find_map(|word| rest.strip_prefix(word))
+        .unwrap_or(rest);
+    let end = rest.find(|c: char| !is_identifier(c)).unwrap_or(rest.len());
+    Some(&rest[..end])
+}
+
+/// Whether the declaration on line `number` of `lines` has a documentation comment above it and its
+/// decorators.
+fn documented(lines: &[&str], number: usize) -> bool {
+    let mut above = lines
+        .iter()
+        .take(number)
+        .rev()
+        .map(|line| line.trim())
+        .skip_while(|line| line.starts_with('@') || line.starts_with("// @ts-ignore"));
+    above
+        .next()
+        .filter(|end| end.ends_with("*/"))
+        .and_then(|end| {
+            std::iter::once(end)
+                .chain(above)
+                .find(|line| line.contains("/*"))
+        })
+        .is_some_and(|start| start.starts_with("/**"))
+}
+
+/// The names that plugins can use in a source, each with its line: in `index.ts`, its exports, and
+/// in every source, the members of its namespaces, which are indented.
+fn usable(lines: &[&str], index: bool) -> Vec<(usize, String)> {
+    let mut found = Vec::new();
+    let mut listing = false;
+    for (number, line) in lines.iter().enumerate() {
+        let indented = line.starts_with(char::is_whitespace);
+        if listing || (index && line.starts_with("export {")) {
+            let list = line.strip_prefix("export {").unwrap_or(line);
+            let list = list.split('}').next().unwrap_or_default();
+            found.extend(
+                list.split(',')
+                    .filter_map(|item| item.split_whitespace().last())
+                    .map(|name| (number, name.to_owned())),
+            );
+            listing = !line.contains('}');
+        } else if let Some(name) = declared(line).filter(|_| index || indented) {
+            found.push((number, name.to_owned()));
+        }
+    }
+    found
+}
+
+/// Whether `text` has `name` as a whole word.
+fn names(text: &str, name: &str) -> bool {
+    text.match_indices(name).any(|(at, _)| {
+        let before = text.get(..at).and_then(|text| text.chars().next_back());
+        let after = text
+            .get(at + name.len()..)
+            .and_then(|text| text.chars().next());
+        !before.is_some_and(is_identifier) && !after.is_some_and(is_identifier)
+    })
+}
+
+fn is_identifier(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
+}
+
+/// The TypeScript sources in `folder` under `root`, in the order of their names; none when there is
+/// no such folder.
+fn typescript(root: &Path, folder: &str) -> Vec<Result<ConfigFile, Finding>> {
+    let mut paths: Vec<_> = fs::read_dir(root.join(folder))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "ts"))
+        .collect();
+    paths.sort();
+    paths
+        .into_iter()
+        .map(|path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let relative = format!("{folder}/{name}");
+            fs::read_to_string(&path)
+                .map(|text| ConfigFile::new(relative.clone(), text))
+                .map_err(|error| read_error(&relative, &error))
+        })
+        .collect()
+}
+
+/// The findings of [`assemblyscript_findings`] for the workspace at `root`, or why its sources
+/// cannot be read.
+fn assemblyscript_guardrail(root: &Path) -> Vec<Finding> {
+    let mut folders: Vec<String> = fs::read_dir(root.join(ASSEMBLYSCRIPT_FIXTURES))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name != "node_modules")
+        .map(|name| format!("{ASSEMBLYSCRIPT_FIXTURES}/{name}/assembly"))
+        .collect();
+    folders.sort();
+    let sdk = typescript(root, ASSEMBLYSCRIPT_SDK);
+    let fixtures = folders.iter().flat_map(|folder| typescript(root, folder));
+    let (read, unreadable): (Vec<_>, Vec<_>) = sdk.into_iter().partition(Result::is_ok);
+    let (fixtures, unreadable_fixtures): (Vec<_>, Vec<_>) = fixtures.partition(Result::is_ok);
+    let errors: Vec<Finding> = unreadable
+        .into_iter()
+        .chain(unreadable_fixtures)
+        .filter_map(Result::err)
+        .collect();
+    if errors.is_empty() {
+        let sdk: Vec<ConfigFile> = read.into_iter().flatten().collect();
+        let fixtures: Vec<ConfigFile> = fixtures.into_iter().flatten().collect();
+        assemblyscript_findings(&sdk, &fixtures)
+    } else {
+        errors
+    }
+}
+
 /// The `source-rules` guardrail.
 pub(crate) fn guardrail(root: &Path) -> Outcome {
     let read = read_request_path(root).and_then(|path| Ok((path, read_workspace(root)?)));
@@ -350,6 +541,7 @@ pub(crate) fn guardrail(root: &Path) -> Outcome {
                     .into_iter()
                     .chain(request_path_source_findings(&files.sources, &path))
                     .chain(unmatched)
+                    .chain(assemblyscript_guardrail(root))
                     .collect(),
             )
         }

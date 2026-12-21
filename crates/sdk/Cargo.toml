@@ -1,0 +1,37 @@
+[package]
+name = "whispercms"
+description = "The WhisperCMS extension SDK for Rust: typed events, typed host commands, and handler registration for plugins compiled to WebAssembly"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+# The workspace lint table, except that `unsafe_code` is `deny`: this crate has the reviewed
+# `[[unsafe]]` modules `wasm` and `plugin` (allowlist.toml), and an inherited `forbid` cannot be
+# lowered (docs/engineering-standards.md, *Lints*). Keep the rest equal to `[workspace.lints]`.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "deny"
+warnings = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "deny"
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"

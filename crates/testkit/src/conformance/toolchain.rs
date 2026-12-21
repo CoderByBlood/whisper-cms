@@ -1,0 +1,101 @@
+//! The conformance suite of the `Toolchain` port.
+
+use std::collections::BTreeSet;
+use std::mem::discriminant;
+use std::path::Path;
+
+use application::extensions::{RawSettings, Toolchain, ToolchainError};
+use domain::extension::project::Language;
+use domain::extension::{EventName, HostInterface};
+
+use super::verdict;
+
+/// The projects that the suite looks at.
+#[derive(Clone, Copy, Debug)]
+pub struct Projects<'a> {
+    /// A folder where nothing is.
+    pub missing: &'a Path,
+    /// A project with both a `Cargo.toml` and a `package.json`.
+    pub both: &'a Path,
+    /// A folder with neither.
+    pub neither: &'a Path,
+    /// A plugin of the SDK that compiles.
+    pub good: &'a Path,
+    /// Its language.
+    pub language: Language,
+    /// Its settings.
+    pub settings: &'a RawSettings,
+    /// The events that it handles.
+    pub handled: &'a BTreeSet<EventName>,
+}
+
+/// Checks that `toolchain` tells no project from one of the wrong shape, and the language,
+/// settings, and module of a good one; the module handles `projects.handled` and works with this
+/// version of the host interface.
+///
+/// # Errors
+///
+/// A message naming each part of the contract that does not hold.
+pub fn check(toolchain: &impl Toolchain, projects: &Projects<'_>) -> Result<(), String> {
+    // Compared without a `match`, so that every implementation runs the same code here.
+    let refusal = discriminant(&ToolchainError::Refused {
+        reason: String::new(),
+    });
+    let refused = |path| {
+        toolchain
+            .language(path)
+            .err()
+            .map(|error| discriminant(&error))
+            == Some(refusal)
+    };
+    let missing = toolchain.language(projects.missing)
+        == Err(ToolchainError::NoProject {
+            project: projects.missing.to_path_buf(),
+        });
+    let language = toolchain.language(projects.good) == Ok(projects.language);
+    let settings = toolchain
+        .settings(projects.good, projects.language)
+        .as_ref()
+        == Ok(projects.settings);
+    let built = toolchain.compile(projects.good, projects.language);
+    let module = built
+        .as_ref()
+        .is_ok_and(|built| built.module.starts_with(b"\0asm"));
+    let handled = built
+        .as_ref()
+        .is_ok_and(|built| &built.handled == projects.handled);
+    let host = built
+        .as_ref()
+        .is_ok_and(|built| built.host_interface.check(&HostInterface::CURRENT).is_ok());
+    verdict(
+        "Toolchain",
+        [
+            (missing, "a folder without a project must give `NoProject`"),
+            (
+                refused(projects.both),
+                "a project with both manifests must be refused",
+            ),
+            (
+                refused(projects.neither),
+                "a folder with neither manifest must be refused",
+            ),
+            (
+                language,
+                "the language of a project must be told by its manifest",
+            ),
+            (
+                settings,
+                "the settings must be read as the project has them",
+            ),
+            (module, "compiling must give a module"),
+            (
+                handled,
+                "the module must handle the events that the project handles",
+            ),
+            (
+                host,
+                "the module must work with this version of the host interface",
+            ),
+        ],
+    )
+}

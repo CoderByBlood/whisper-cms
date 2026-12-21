@@ -22,6 +22,7 @@ adapter-secrets = { path = "../adapter-secrets" }
 adapter-signing = { path = "../adapter-signing" }
 adapter-telemetry = { path = "../adapter-telemetry" }
 adapter-templates = { path = "../adapter-templates" }
+adapter-toolchain = { path = "../adapter-toolchain" }
 adapter-wasm = { path = "../adapter-wasm" }
 application = { path = "../application" }
 clap = { workspace = true, features = ["env"] }
@@ -38,6 +39,8 @@ portable-pty.workspace = true
 rustls.workspace = true
 tempfile.workspace = true
 testkit = { path = "../testkit" }
+# Runs the parity fixtures with imports of the tests' own (specs/024-extension-sdk FR-005).
+wasmi.workspace = true
 
 # The benchmarks (specs/017-performance-benchmarks): a program of their own, so that the gate can run
 # one of them alone. It answers what test runners ask.

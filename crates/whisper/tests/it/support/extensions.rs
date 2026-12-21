@@ -154,6 +154,8 @@ pub fn check_report(report: &Value) {
         "valid" => "valid",
         "refused" => "refused",
         "installed" | "replaced" | "unchanged" => "installed",
+        "built" => "built",
+        "written" => "written",
         _ => "sealed",
     };
     conforms(&schema, &schema["$defs"][part], report, "$");

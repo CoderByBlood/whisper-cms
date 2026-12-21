@@ -1,0 +1,57 @@
+//! The WhisperCMS extension SDK for Rust: the typed events and commands of host interface 0.3.0,
+//! and [`plugin!`], which registers a plugin's handlers (specs/024-extension-sdk).
+//!
+//! A plugin is a library crate of type `cdylib`, built for `wasm32-unknown-unknown` by
+//! `whisper extension build`, which also writes its manifest from the module:
+//!
+//! ```
+//! use whispercms::{Host, RequestReceived};
+//!
+//! fn on_request(request: &RequestReceived, host: &impl Host) {
+//!     let _ = host.info(&format!("{} {}", request.method, request.path));
+//! }
+//!
+//! whispercms::plugin! {
+//!     request_received: on_request,
+//! }
+//! ```
+//!
+//! Handlers are ordinary functions, so a native test calls them with a [`Recorder`]. An author's
+//! crate may `deny(unsafe_code)`, and may not `forbid` it: the exports of `plugin!` need
+//! `#[unsafe(no_mangle)]`, which they allow for themselves.
+
+mod dispatch;
+mod events;
+mod host;
+mod plugin;
+#[cfg(not(target_arch = "wasm32"))]
+mod recorder;
+mod section;
+#[cfg(target_arch = "wasm32")]
+mod wasm;
+
+pub use dispatch::{Handler, Handlers};
+pub use events::{
+    ContentResolved, Event, RequestHeaders, RequestReceived, ResponseAnswering, ResponseHeaders,
+    ResponseSent, SystemStarted, SystemStopping,
+};
+pub use host::{Host, Level, LogError, ReadError};
+#[cfg(not(target_arch = "wasm32"))]
+pub use recorder::Recorder;
+
+/// The versions of the host interface that this SDK works with, which becomes the manifest's
+/// `host_interface`.
+///
+/// ```
+/// assert_eq!(whispercms::HOST_INTERFACE, "^0.3");
+/// ```
+pub const HOST_INTERFACE: &str = "^0.3";
+
+/// What the expansion of [`plugin!`] calls. Not for plugins.
+#[doc(hidden)]
+pub mod __private {
+    pub use crate::dispatch::{Failed, dispatch, panic_line, start};
+    pub use crate::section::{section, section_len};
+    #[cfg(target_arch = "wasm32")]
+    pub use crate::wasm::{Wasm, event_export, start_export};
+}

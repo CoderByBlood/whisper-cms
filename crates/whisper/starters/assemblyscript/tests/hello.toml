@@ -1,0 +1,11 @@
+# Run with `whisper extension build`, then `whisper extension test`. Each test sends events to the
+# plugin as a server would, and says what each must give.
+format = 1
+
+[[test]]
+name = "logs the path of each request"
+
+[[test.step]]
+send = "request.received"
+path = "/hello"
+expect = { outcome = "completed", lines = [{ level = "info", text = "/hello" }] }

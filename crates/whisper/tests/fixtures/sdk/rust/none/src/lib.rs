@@ -1,0 +1,3 @@
+//! Handles nothing.
+
+whispercms::plugin! {}

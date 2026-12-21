@@ -1,0 +1,12 @@
+{
+  "name": "each",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Logs one value of each event, and what the host cut of it.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/each",
+    "name": "Each",
+    "optional": []
+  }
+}

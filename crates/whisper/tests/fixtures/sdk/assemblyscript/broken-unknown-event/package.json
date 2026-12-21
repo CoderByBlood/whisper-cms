@@ -1,0 +1,12 @@
+{
+  "name": "broken-unknown-event",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Names an event that does not exist.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/broken-unknown-event",
+    "name": "Broken unknown event",
+    "optional": []
+  }
+}

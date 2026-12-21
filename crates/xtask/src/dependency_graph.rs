@@ -170,6 +170,9 @@ enum Role {
     Binary,
     Testkit,
     Xtask,
+    /// The guest SDKs, `whispercms` and `whispercms-test`: they run inside plugins and authors'
+    /// tests, never in WhisperCMS (specs/024-extension-sdk/plan.md, Constitution Check row 3).
+    Sdk,
 }
 
 impl Role {
@@ -179,6 +182,7 @@ impl Role {
             "application" => Some(Self::Application),
             "testkit" => Some(Self::Testkit),
             "xtask" => Some(Self::Xtask),
+            "whispercms" | "whispercms-test" => Some(Self::Sdk),
             _ if name.starts_with("adapter-") => Some(Self::Adapter),
             _ if is_binary => Some(Self::Binary),
             _ => None,
@@ -186,15 +190,15 @@ impl Role {
     }
 
     /// The roles a crate of this role may depend on with an edge of `kind`: dev-dependencies may
-    /// also use `testkit`, which no other edge may.
+    /// also use `testkit`, which no other edge may. The SDKs may use no workspace crate at all.
     fn allowed(self, kind: DependencyKind) -> Vec<Self> {
         let normal: &[Self] = match self {
-            Self::Domain | Self::Xtask => &[],
+            Self::Domain | Self::Xtask | Self::Sdk => &[],
             Self::Application => &[Self::Domain],
             Self::Adapter | Self::Testkit => &[Self::Domain, Self::Application],
             Self::Binary => &[Self::Domain, Self::Application, Self::Adapter],
         };
-        let dev: &[Self] = if kind == DependencyKind::Development {
+        let dev: &[Self] = if kind == DependencyKind::Development && self != Self::Sdk {
             &[Self::Testkit]
         } else {
             &[]
@@ -246,7 +250,8 @@ pub fn dependency_graph_findings(metadata: &Metadata, banned: &BannedList) -> Ve
                 "dependency-graph: crate outside the layout",
                 (*name).to_owned(),
                 "every workspace crate must be domain, application, testkit, xtask, an adapter-* \
-                 library, or a binary (docs/engineering-standards.md, layout table)",
+                 library, a binary, or a guest SDK (whispercms, whispercms-test) \
+                 (docs/engineering-standards.md, layout table)",
             )
         });
     let roles_ref = &roles;

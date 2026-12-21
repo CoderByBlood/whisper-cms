@@ -1,9 +1,13 @@
-//! The `whisper extension` commands: check, seal, and install extension packages
-//! (specs/020-extension-packages/contracts/whisper-cli.md).
+//! The `whisper extension` commands: build plugin projects, and check, seal, and install extension
+//! packages (specs/020-extension-packages/contracts/whisper-cli.md,
+//! specs/024-extension-sdk/contracts/whisper-cli.md).
 
+mod build;
 mod install;
+mod new;
 mod report;
 mod seal;
+mod test;
 mod validate;
 
 use std::io;
@@ -44,6 +48,14 @@ pub fn run(command: &ExtensionCommand, metrics: &impl Metrics) -> ExitStatus {
         ExtensionCommand::Validate(args) => finish(args.format, validate::run(args, metrics)),
         ExtensionCommand::Seal(args) => finish(args.format, seal::run(args, metrics)),
         ExtensionCommand::Install(args) => finish(args.format, install::run(args, metrics)),
+        ExtensionCommand::Build(args) => finish(args.format, build::run(args)),
+        ExtensionCommand::New(args) => finish(args.format, new::run(args)),
+        ExtensionCommand::Test(args) => {
+            let result = test::run(args, metrics);
+            let failed = result.as_ref().is_ok_and(|done| done.outcome == "failed");
+            let status = finish(args.format, result);
+            if failed { ExitStatus::Failure } else { status }
+        }
     }
 }
 

@@ -1,0 +1,12 @@
+{
+  "name": "throws",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Throws on every request.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/throws",
+    "name": "Throws",
+    "optional": []
+  }
+}

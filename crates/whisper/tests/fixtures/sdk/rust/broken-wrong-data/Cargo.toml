@@ -1,0 +1,18 @@
+[package]
+name = "broken-wrong-data"
+version = "0.1.0"
+edition = "2024"
+description = "Handles an event with another event's data."
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+whispercms.workspace = true
+
+[package.metadata.whispercms]
+id = "fixtures/broken-wrong-data"
+name = "Broken wrong data"
+optional = []

@@ -233,7 +233,7 @@ fn try_once<S: Sandbox, T>(
 }
 
 /// The problem that the extension at `folder` cannot be started.
-fn failed_start(folder: &Path, what: &str) -> Problem {
+pub(super) fn failed_start(folder: &Path, what: &str) -> Problem {
     // What ended it may quote the module.
     let what = shown_up_to(what, 300);
     Problem::new(

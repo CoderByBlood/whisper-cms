@@ -1,0 +1,542 @@
+//! The test files of plugins (specs/024-extension-sdk/contracts/test-file.md): TOML read into a
+//! [`TestFile`], with every problem at its line and column.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use application::configuration::{Key, Node, Position, Value};
+use domain::content::{ContentKind, TypeSlug};
+use domain::extension::trial::{Expectation, Inputs, Level, Line, Outcome, Step, TestFile, Trial};
+use domain::extension::{Capability, EventName, HostCall, Manifest};
+use domain::repository::CommitId;
+
+use crate::parse::parse;
+
+/// What is wrong with a test file, and where.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TestFileProblem {
+    /// Where.
+    pub position: Position,
+    /// What, for people.
+    pub message: String,
+}
+
+impl fmt::Display for TestFileProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Position { line, column } = self.position;
+        write!(f, "{line}:{column}: {}", self.message)
+    }
+}
+
+/// Reads `text` as a test file of the plugin that `manifest` describes.
+///
+/// # Errors
+///
+/// Every problem of the file, in the order of their positions: what is not TOML, a key that is
+/// not in contracts/test-file.md or not valid for its step's event, a value of the wrong type or
+/// out of its range, a `format` other than 1, two tests of the same name, an unknown event, and a
+/// grant that the manifest does not request.
+pub fn test_file(text: &str, manifest: &Manifest) -> Result<TestFile, Vec<TestFileProblem>> {
+    let root = parse(text).map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|(position, message)| TestFileProblem { position, message })
+            .collect::<Vec<_>>()
+    })?;
+    let mut reader = Reader {
+        manifest,
+        problems: Vec::new(),
+    };
+    let file = reader.file(&root);
+    let mut problems = reader.problems;
+    if problems.is_empty() {
+        Ok(file)
+    } else {
+        problems.sort_by_key(|problem| problem.position);
+        Err(problems)
+    }
+}
+
+/// The keys of a file, a test, and an expectation.
+const FILE_KEYS: [&str; 2] = ["format", "test"];
+const TEST_KEYS: [&str; 4] = ["name", "grants", "start", "step"];
+const EXPECT_KEYS: [&str; 6] = [
+    "outcome",
+    "fault",
+    "lines",
+    "lines-left-out",
+    "denied",
+    "out-of-phase",
+];
+
+/// The inputs of `event`.
+const fn inputs_of(event: EventName) -> &'static [&'static str] {
+    match event {
+        EventName::RequestReceived => &["method", "path", "query", "headers"],
+        EventName::ContentResolved => &["kind", "address"],
+        EventName::ResponseAnswering => &["status", "headers"],
+        EventName::ResponseSent => &["status", "bytes", "complete", "milliseconds"],
+        EventName::SystemStarted | EventName::SystemStopping => &["commit"],
+    }
+}
+
+/// The entries of `node`'s table, if it has them.
+fn get<'n>(entries: &'n [(Key, Node)], name: &str) -> Option<&'n Node> {
+    entries
+        .iter()
+        .find(|(key, _)| key.name == name)
+        .map(|(_, node)| node)
+}
+
+/// `names` as a list for people: `a, b, and c`, or `nothing`.
+fn listed(names: &[&str]) -> String {
+    match names {
+        [] => "nothing".to_owned(),
+        [one] => format!("`{one}`"),
+        [rest @ .., last] => {
+            let rest: Vec<String> = rest.iter().map(|one| format!("`{one}`")).collect();
+            format!("{}, and `{last}`", rest.join(", "))
+        }
+    }
+}
+
+/// Reads a file, noting every problem.
+struct Reader<'m> {
+    manifest: &'m Manifest,
+    problems: Vec<TestFileProblem>,
+}
+
+impl Reader<'_> {
+    fn problem(&mut self, position: Position, message: String) {
+        self.problems.push(TestFileProblem { position, message });
+    }
+
+    /// The value of `name` in `entries`, noting `missing` at `at` when there is none.
+    fn required<'n>(
+        &mut self,
+        entries: &'n [(Key, Node)],
+        name: &str,
+        at: Position,
+        missing: &str,
+    ) -> Option<&'n Node> {
+        let found = get(entries, name);
+        if found.is_none() {
+            self.problem(at, missing.to_owned());
+        }
+        found
+    }
+
+    /// The entries of `node`, which must be a table: `what` names it.
+    fn table<'n>(&mut self, node: &'n Node, what: &str) -> &'n [(Key, Node)] {
+        if let Value::Table(entries) = &node.value {
+            entries
+        } else {
+            let kind = node.value.kind();
+            self.problem(node.position, format!("{what} must be a table, not {kind}"));
+            &[]
+        }
+    }
+
+    /// The items of `node`, which must be an array: `what` names it.
+    fn array<'n>(&mut self, node: &'n Node, what: &str) -> &'n [Node] {
+        if let Value::Array(items) = &node.value {
+            items
+        } else {
+            let kind = node.value.kind();
+            self.problem(
+                node.position,
+                format!("{what} must be an array, not {kind}"),
+            );
+            &[]
+        }
+    }
+
+    /// Notes each key of `entries` that is not one of `keys`: `what` names the table.
+    fn keys(&mut self, entries: &[(Key, Node)], keys: &[&str], what: &str) {
+        for (key, _) in entries {
+            if !keys.contains(&key.name.as_str()) {
+                let message = format!(
+                    "`{}` is not a key of {what}; its keys are {}",
+                    key.name,
+                    listed(keys)
+                );
+                self.problem(key.position, message);
+            }
+        }
+    }
+
+    fn string(&mut self, node: &Node, what: &str) -> Option<String> {
+        if let Value::String(text) = &node.value {
+            Some(text.clone())
+        } else {
+            let kind = node.value.kind();
+            self.problem(
+                node.position,
+                format!("{what} must be a string, not {kind}"),
+            );
+            None
+        }
+    }
+
+    fn boolean(&mut self, node: &Node, what: &str) -> Option<bool> {
+        if let Value::Boolean(value) = node.value {
+            Some(value)
+        } else {
+            let kind = node.value.kind();
+            self.problem(
+                node.position,
+                format!("{what} must be a boolean, not {kind}"),
+            );
+            None
+        }
+    }
+
+    /// The integer of `node`, which must be from `least` to `most`.
+    fn integer(&mut self, node: &Node, what: &str, least: i64, most: i64) -> Option<i64> {
+        let Value::Integer(value) = node.value else {
+            let kind = node.value.kind();
+            self.problem(
+                node.position,
+                format!("{what} must be an integer, not {kind}"),
+            );
+            return None;
+        };
+        if (least..=most).contains(&value) {
+            Some(value)
+        } else {
+            let range = if most == i64::MAX {
+                format!("at least {least}")
+            } else {
+                format!("from {least} to {most}")
+            };
+            self.problem(
+                node.position,
+                format!("{what} must be {range}, not {value}"),
+            );
+            None
+        }
+    }
+
+    /// A count, which is never negative.
+    fn count(&mut self, node: &Node, what: &str) -> Option<u64> {
+        self.integer(node, what, 0, i64::MAX)
+            .and_then(|value| u64::try_from(value).ok())
+    }
+
+    /// A name of `names`, as `name` gives it.
+    fn named<T>(
+        &mut self,
+        node: &Node,
+        what: &str,
+        names: &[&str],
+        name: impl Fn(&str) -> Option<T>,
+    ) -> Option<T> {
+        let text = self.string(node, what)?;
+        let found = name(&text);
+        if found.is_none() {
+            let message = format!("{what} cannot be `{text}`; it is one of {}", listed(names));
+            self.problem(node.position, message);
+        }
+        found
+    }
+
+    fn file(&mut self, root: &Node) -> TestFile {
+        let entries = self.table(root, "the file");
+        self.keys(entries, &FILE_KEYS, "the file");
+        match get(entries, "format") {
+            Some(node) => {
+                let most = TestFile::FORMAT;
+                self.integer(node, "`format`", most, most);
+            }
+            None => self.problem(root.position, "the file must say `format = 1`".to_owned()),
+        }
+        let Some(tests) = get(entries, "test") else {
+            let message = "the file has no tests; add one with `[[test]]`".to_owned();
+            self.problem(root.position, message);
+            return TestFile { tests: Vec::new() };
+        };
+        let items = self.array(tests, "`test`");
+        let mut names = BTreeSet::new();
+        let tests = items
+            .iter()
+            .map(|item| {
+                let trial = self.trial(item);
+                if !names.insert(trial.name.clone()) {
+                    let message = format!("two tests are named `{}`", trial.name);
+                    self.problem(item.position, message);
+                }
+                trial
+            })
+            .collect();
+        TestFile { tests }
+    }
+
+    fn trial(&mut self, node: &Node) -> Trial {
+        let entries = self.table(node, "a test");
+        self.keys(entries, &TEST_KEYS, "a test");
+        let missing = "a test must have a `name`";
+        let name = self
+            .required(entries, "name", node.position, missing)
+            .map_or_else(String::new, |name| {
+                let text = self.string(name, "`name`").unwrap_or_default();
+                if text.trim().is_empty() {
+                    self.problem(name.position, "`name` must not be empty".to_owned());
+                }
+                text
+            });
+        let grants = get(entries, "grants").map(|grants| self.grants(grants));
+        let start = get(entries, "start").map(|start| self.expectation(start, "`start`"));
+        let steps = get(entries, "step").map_or_else(Vec::new, |steps| {
+            let items = self.array(steps, "`step`");
+            items.iter().map(|item| self.step(item)).collect()
+        });
+        Trial {
+            name,
+            grants,
+            start,
+            steps,
+        }
+    }
+
+    fn grants(&mut self, node: &Node) -> BTreeSet<Capability> {
+        let names: Vec<&str> = Capability::ALL.iter().map(|one| one.as_str()).collect();
+        let requested: Vec<&str> = self
+            .manifest
+            .capabilities
+            .keys()
+            .map(|one| one.as_str())
+            .collect();
+        let items = self.array(node, "`grants`");
+        items
+            .iter()
+            .filter_map(|item| {
+                let capability = self.named(item, "a grant", &names, Capability::named)?;
+                if requested.contains(&capability.as_str()) {
+                    Some(capability)
+                } else {
+                    let message = format!(
+                        "the manifest does not request `{capability}`, so it cannot be granted; \
+                         it requests {}",
+                        listed(&requested)
+                    );
+                    self.problem(item.position, message);
+                    None
+                }
+            })
+            .collect()
+    }
+
+    fn step(&mut self, node: &Node) -> Step {
+        let entries = self.table(node, "a step");
+        let names: Vec<&str> = EventName::ALL.iter().map(|one| one.as_str()).collect();
+        let missing = "a step must name the event it sends with `send`";
+        let event = self
+            .required(entries, "send", node.position, missing)
+            .and_then(|send| self.named(send, "`send`", &names, EventName::named));
+        let name = event.unwrap_or(EventName::RequestReceived);
+        let inputs = inputs_of(name);
+        // The inputs of an unknown event are not checked again.
+        let all: Vec<&str> = EventName::ALL
+            .iter()
+            .flat_map(|one| inputs_of(*one).iter().copied())
+            .collect();
+        let allowed: Vec<&str> = ["send", "expect"]
+            .into_iter()
+            .chain(if event.is_some() {
+                inputs.to_vec()
+            } else {
+                all
+            })
+            .collect();
+        let what = event.map_or_else(
+            || "a step".to_owned(),
+            |name| format!("a `{}` step", name.as_str()),
+        );
+        self.keys(entries, &allowed, &what);
+        let expect = get(entries, "expect").map_or_else(Expectation::default, |expect| {
+            self.expectation(expect, "`expect`")
+        });
+        Step {
+            inputs: self.inputs(name, entries),
+            expect,
+        }
+    }
+
+    /// The inputs of `event` that `entries` give, the others as their defaults.
+    fn inputs(&mut self, event: EventName, entries: &[(Key, Node)]) -> Inputs {
+        let mut inputs = Inputs::defaults(event);
+        for (key, node) in entries {
+            let what = format!("`{}`", key.name);
+            match (&mut inputs, key.name.as_str()) {
+                (Inputs::Request { method, .. }, "method") => {
+                    *method = self.string(node, &what).unwrap_or_default();
+                }
+                (Inputs::Request { path, .. }, "path") => {
+                    *path = self.string(node, &what).unwrap_or_default();
+                }
+                (Inputs::Request { query, .. }, "query") => *query = self.string(node, &what),
+                (
+                    Inputs::Request { headers, .. } | Inputs::Answering { headers, .. },
+                    "headers",
+                ) => *headers = self.headers(node),
+                (Inputs::Content { kind, .. }, "kind") => {
+                    *kind = self.kind(node).unwrap_or(ContentKind::Post);
+                }
+                (Inputs::Content { address, .. }, "address") => {
+                    *address = self.string(node, &what).unwrap_or_default();
+                }
+                (Inputs::Answering { status, .. } | Inputs::Sent { status, .. }, "status") => {
+                    *status = self.status(node);
+                }
+                (Inputs::Sent { bytes, .. }, "bytes") => {
+                    *bytes = self.count(node, &what).unwrap_or_default();
+                }
+                (Inputs::Sent { complete, .. }, "complete") => {
+                    *complete = self.boolean(node, &what).unwrap_or_default();
+                }
+                (Inputs::Sent { milliseconds, .. }, "milliseconds") => {
+                    *milliseconds = self.count(node, &what).unwrap_or_default();
+                }
+                (Inputs::Started { commit } | Inputs::Stopping { commit }, "commit") => {
+                    if let Some(found) = self.commit(node) {
+                        *commit = found;
+                    }
+                }
+                // `send` and `expect`, and the keys that were refused.
+                _ => {}
+            }
+        }
+        inputs
+    }
+
+    fn headers(&mut self, node: &Node) -> BTreeMap<String, String> {
+        let entries = self.table(node, "`headers`");
+        entries
+            .iter()
+            .filter_map(|(key, value)| {
+                let what = format!("the header `{}`", key.name);
+                let value = self.string(value, &what)?;
+                Some((key.name.to_ascii_lowercase(), value))
+            })
+            .collect()
+    }
+
+    fn kind(&mut self, node: &Node) -> Option<ContentKind> {
+        let text = self.string(node, "`kind`")?;
+        let kind = match text.as_str() {
+            "post" => Some(ContentKind::Post),
+            "page" => Some(ContentKind::Page),
+            slug => TypeSlug::new(slug).ok().map(ContentKind::Custom),
+        };
+        if kind.is_none() {
+            let message =
+                format!("`kind` must be `post`, `page`, or a content type's slug, not `{text}`");
+            self.problem(node.position, message);
+        }
+        kind
+    }
+
+    fn status(&mut self, node: &Node) -> u16 {
+        self.integer(node, "`status`", 100, 599)
+            .and_then(|status| u16::try_from(status).ok())
+            .unwrap_or(Inputs::STATUS)
+    }
+
+    fn commit(&mut self, node: &Node) -> Option<CommitId> {
+        let text = self.string(node, "`commit`")?;
+        let commit = CommitId::parse(&text).ok();
+        if commit.is_none() {
+            let message =
+                format!("`commit` must be a full commit id of 40 hexadecimal digits, not `{text}`");
+            self.problem(node.position, message);
+        }
+        commit
+    }
+
+    fn expectation(&mut self, node: &Node, what: &str) -> Expectation {
+        let entries = self.table(node, what);
+        self.keys(entries, &EXPECT_KEYS, what);
+        let outcomes: Vec<&str> = Outcome::ALL.iter().map(|one| one.as_str()).collect();
+        let outcome = get(entries, "outcome")
+            .and_then(|node| self.named(node, "`outcome`", &outcomes, Outcome::named));
+        let fault = get(entries, "fault").and_then(|fault| {
+            let text = self.string(fault, "`fault`");
+            if outcome.is_some_and(|outcome| outcome != Outcome::Fault) {
+                let message = "`fault` is only for `outcome = \"fault\"`".to_owned();
+                self.problem(fault.position, message);
+            }
+            text
+        });
+        let lines = get(entries, "lines").map(|lines| {
+            let items = self.array(lines, "`lines`");
+            items.iter().filter_map(|item| self.line(item)).collect()
+        });
+        let lines_left_out =
+            get(entries, "lines-left-out").and_then(|node| self.count(node, "`lines-left-out`"));
+        let capabilities: Vec<&str> = Capability::ALL.iter().map(|one| one.as_str()).collect();
+        let denied = get(entries, "denied")
+            .map(|node| self.counts(node, "`denied`", &capabilities, Capability::named));
+        let calls: Vec<&str> = HostCall::ALL.iter().map(|one| one.as_str()).collect();
+        let call = |name: &str| {
+            HostCall::ALL
+                .iter()
+                .copied()
+                .find(|one| one.as_str() == name)
+        };
+        let out_of_phase = get(entries, "out-of-phase")
+            .map(|node| self.counts(node, "`out-of-phase`", &calls, call));
+        Expectation {
+            outcome,
+            fault,
+            lines,
+            lines_left_out,
+            denied,
+            out_of_phase,
+        }
+    }
+
+    fn line(&mut self, node: &Node) -> Option<Line> {
+        let entries = self.table(node, "a line");
+        self.keys(entries, &["level", "text"], "a line");
+        let levels: Vec<&str> = Level::ALL.iter().map(|one| one.as_str()).collect();
+        let level = self
+            .required(
+                entries,
+                "level",
+                node.position,
+                "a line must have a `level`",
+            )
+            .and_then(|level| self.named(level, "`level`", &levels, Level::named));
+        let text = self
+            .required(entries, "text", node.position, "a line must have a `text`")
+            .and_then(|text| self.string(text, "`text`"));
+        level.zip(text).map(|(level, text)| Line { level, text })
+    }
+
+    /// A table of `names`, each with a count.
+    fn counts<K: Ord>(
+        &mut self,
+        node: &Node,
+        what: &str,
+        names: &[&str],
+        name: impl Fn(&str) -> Option<K>,
+    ) -> BTreeMap<K, u64> {
+        let entries = self.table(node, what);
+        entries
+            .iter()
+            .filter_map(|(key, value)| {
+                let found = name(&key.name);
+                if found.is_none() {
+                    let message = format!(
+                        "`{}` is not a key of {what}; its keys are {}",
+                        key.name,
+                        listed(names)
+                    );
+                    self.problem(key.position, message);
+                }
+                let count = self.count(value, &format!("`{}`", key.name));
+                found.zip(count)
+            })
+            .collect()
+    }
+}
