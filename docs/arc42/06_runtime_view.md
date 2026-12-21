@@ -93,7 +93,7 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 - The secrets store is not opened during startup. It is opened when a trusted component first needs a secret, such as the Git remote's token, so an instance with no secrets needs no protection key. The commands that manage secrets are described in 6.8.
 
 ### **Stopping**
-Ctrl+C, or the system's request to end, closes the listener, so new visitors are refused, and gives requests in progress up to 30 seconds. At the same moment the handlers of `system.stopping` run, once, on a thread that may block, and the server waits for them as for the requests, within the same 30 seconds. A second one ends the wait. A signal before the server listens ends the process at once: every store is replaced in one transaction, and a clone is made beside its place and renamed, so the next start finds nothing half-made.
+Ctrl+C, or the system's request to end, closes the listener, so new visitors are refused, and gives requests in progress up to 30 seconds. At the same moment the handlers of `system.stopping` run, once, on a thread that may block, and the server waits for them as for the requests, within the same 30 seconds. It also waits, within that time, for the handlers of `response.sent` of every request that was answered. A second one ends the wait. A signal before the server listens ends the process at once: every store is replaced in one transaction, and a clone is made beside its place and renamed, so the next start finds nothing half-made.
 
 ### **Updates While Running**
 Today a server serves the commit it started on until it is restarted (AD-064). With live updates (features 39 and 40), a running server pulls new commits and verifies their signers as in step 2 before applying them:
@@ -169,7 +169,7 @@ Until themes (feature 25), step 2 ends the flow: `whisper serve` answers the hea
    - Waits for all plugin event processing to finish or exhaust its budget.
    - The web server writes headers and body to the response stream.
    - Returns finalized response to the user.
-   - *Finalize* runs when the body is dropped, written to its end or cut short because the visitor went away: on a blocking thread, the handlers of `response.sent` get the status, the bytes sent, whether they were all sent, and the time, within a budget of their own. The visitor does not wait for them.
+   - *Finalize* runs when the body is dropped, written to its end or cut short because the visitor went away: on a blocking thread, the handlers of `response.sent` get the status, the bytes sent, whether they were all sent, and the time, within a budget of their own. The visitor does not wait for them; a server that stops does (6.2).
 
 **Key Safeguards:**
 - Extension execution isolated from core logic in WebAssembly sandboxes.

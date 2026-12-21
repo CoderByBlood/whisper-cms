@@ -11,6 +11,7 @@ use std::time::Instant;
 use application::extensions::{Applied, RequestPhases, SentFacts};
 use hyper::body::{Body, Bytes, Frame, SizeHint};
 use tokio::runtime::Handle;
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::task::{JoinHandle, spawn_blocking};
 
 use crate::budget::Asking;
@@ -136,6 +137,8 @@ pub(crate) struct Finish<P: RequestPhases> {
     pub(crate) started: Instant,
     /// The runtime that runs the phase.
     pub(crate) runtime: Handle,
+    /// Held until the phase has run, so that a server that stops waits for it.
+    pub(crate) unfinished: Option<OwnedSemaphorePermit>,
 }
 
 impl<F, P: RequestPhases> AnswerBody<F, P> {
@@ -164,7 +167,7 @@ impl<F, P: RequestPhases> AnswerBody<F, P> {
 }
 
 /// When the connection is done with the body, whether it was sent to its end or not, the request is
-/// finalized on a blocking thread, so that nobody waits for it.
+/// finalized on a blocking thread, so that nobody waits for it but a server that stops.
 impl<F, P: RequestPhases> Drop for AnswerBody<F, P> {
     fn drop(&mut self) {
         if let Some(finish) = self.finish.take() {
@@ -178,9 +181,13 @@ impl<F, P: RequestPhases> Drop for AnswerBody<F, P> {
                 phases,
                 applied,
                 runtime,
+                unfinished,
                 ..
             } = finish;
-            drop(runtime.spawn_blocking(move || phases.finalize(applied, sent)));
+            drop(runtime.spawn_blocking(move || {
+                let _unfinished = unfinished;
+                phases.finalize(applied, sent);
+            }));
         }
     }
 }

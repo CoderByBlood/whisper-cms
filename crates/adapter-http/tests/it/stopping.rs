@@ -85,6 +85,47 @@ fn after_the_time_to_finish_the_rest_is_closed_and_counted() {
 }
 
 #[test]
+fn requests_that_were_answered_are_finalized_before_the_server_ends() {
+    let gate = Gate::default();
+    let site = Running::new(FakeAnswers::default());
+    site.phases.hold(&gate);
+    assert_eq!(site.get("/").status, 404);
+    gate.reached(1);
+    stop(&site);
+    let phases = Arc::clone(&site.phases);
+    let opening = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        gate.open();
+    });
+    assert_eq!(site.stopped().closed, 0);
+    let finalized = |one: &Driven| matches!(one, Driven::Finalized(..));
+    assert!(phases.driven().iter().any(finalized));
+    opening.join().unwrap();
+}
+
+#[test]
+fn requests_that_are_not_finalized_in_the_time_to_finish_are_not_waited_for() {
+    let gate = Gate::default();
+    let finishing = Duration::from_millis(300);
+    let site = Running::within(
+        Limits {
+            finishing,
+            ..limits()
+        },
+        FakeAnswers::default(),
+    );
+    site.phases.hold(&gate);
+    assert_eq!(site.get("/").status, 404);
+    gate.reached(1);
+    let started = Instant::now();
+    site.stopper.stop();
+    // Their connections had ended.
+    assert_eq!(site.stopped().closed, 0);
+    assert!(started.elapsed() >= finishing);
+    gate.open();
+}
+
+#[test]
 fn a_second_stop_does_not_wait() {
     let gate = Gate::default();
     let site = Running::new(FakeAnswers::default().waiting("/slow", &gate));

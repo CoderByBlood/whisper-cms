@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use application::extensions::{AnswerFacts, RequestFacts, RequestPhases, SentFacts};
 
+use super::Gate;
+
 /// One phase that a request was driven through. Requests are numbered from 0, in the order in which
 /// they were observed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +35,8 @@ pub struct FakeRequestPhases {
     // inspect them afterwards. A `Mutex` keeps the fake `Sync`.
     driven: Mutex<Vec<Driven>>,
     finalized: Condvar,
+    /// What requests wait for before they are finalized.
+    gate: Mutex<Option<Gate>>,
 }
 
 impl FakeRequestPhases {
@@ -56,6 +60,11 @@ impl FakeRequestPhases {
             .wait_timeout_while(self.lock(), within, finalized);
         let (driven, _) = waited.unwrap_or_else(PoisonError::into_inner);
         driven.clone()
+    }
+
+    /// From now on, requests wait for `gate` before they are finalized.
+    pub fn hold(&self, gate: &Gate) {
+        *self.gate.lock().unwrap_or_else(PoisonError::into_inner) = Some(gate.clone());
     }
 
     fn lock(&self) -> MutexGuard<'_, Vec<Driven>> {
@@ -86,6 +95,14 @@ impl RequestPhases for FakeRequestPhases {
     }
 
     fn finalizing(&self, state: usize, sent: SentFacts) {
+        let gate = self
+            .gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(gate) = gate {
+            gate.pass();
+        }
         self.lock().push(Driven::Finalized(state, sent));
         self.finalized.notify_all();
     }
