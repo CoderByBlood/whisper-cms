@@ -144,6 +144,20 @@ fn only_the_folder_is_written_and_the_sdk_is_this_version_by_default() {
 /// `npm` as each platform names it.
 const NPM: &str = if cfg!(windows) { "npm.cmd" } else { "npm" };
 
+/// Gives the project at `folder` a lock file with the registry's packages of the fixture plugins.
+/// `npm ci` of the `tests` guardrail keeps their archives, but not the registry's lists of versions,
+/// which npm asks for where there is no lock file. npm adds the SDK to it by itself.
+fn lock(folder: &Path) {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sdk/assemblyscript");
+    let text = fs::read_to_string(fixtures.join("package-lock.json")).unwrap();
+    let mut lock: serde_json::Value = serde_json::from_str(&text).unwrap();
+    lock["packages"]
+        .as_object_mut()
+        .unwrap()
+        .retain(|name, package| name.starts_with("node_modules/") && package["link"] != true);
+    fs::write(folder.join("package-lock.json"), lock.to_string()).unwrap();
+}
+
 /// Writes a project of `language` named `fixtures/starter-<language>` beside the site, and
 /// installs what it needs, without the network.
 fn project(shop: &Shop, language: &str) -> PathBuf {
@@ -162,6 +176,7 @@ fn project(shop: &Shop, language: &str) -> PathBuf {
     ];
     shop.run(&args, 0);
     if language == "assemblyscript" {
+        lock(&folder);
         let installed = Command::new(NPM)
             .args(["install", "--offline", "--no-audit", "--no-fund"])
             .current_dir(&folder)
