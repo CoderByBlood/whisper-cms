@@ -1,6 +1,6 @@
 # Crates that must never be reachable from `domain` or `application` through normal or build
 # dependencies (Principle I, FR-006). Categories: async-runtime, io, framework, storage-engine, git,
-# wasm-runtime, telemetry-backend, policy-engine, markup, model-client. Add a crate with a pull request; the
+# wasm-runtime, telemetry-backend, policy-engine, markup, template-engine, model-client. Add a crate with a pull request; the
 # dependency-graph guardrail reads this file.
 
 [[crate]]
@@ -131,6 +131,11 @@ category = "telemetry-backend"
 [[crate]]
 name = "cedar-policy"
 category = "policy-engine"
+
+# Theme templates are rendered only by `adapter-templates` (feature 23, AD-084).
+[[crate]]
+name = "minijinja"
+category = "template-engine"
 
 # Markdown and HTML are read only by `adapter-markup` (feature 16, AD-060).
 [[crate]]

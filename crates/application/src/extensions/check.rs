@@ -13,6 +13,7 @@ use tracing::Span;
 use super::contents::{Contents, at, changed, limit, read_contents, read_list};
 use super::manifest::{ManifestRead, read_manifest};
 use super::requests::{Wanted, handler, misuses};
+use super::templates::compile_templates;
 use super::{ModuleError, ModuleReader, PackageFiles};
 use crate::configuration::load::read_problems;
 use crate::configuration::walk::shown_up_to;
@@ -20,10 +21,11 @@ use crate::configuration::{ConfigurationFiles, Invalid, Position, Problem, Probl
 use crate::repository::{SignatureVerifier, SignedContent};
 use crate::telemetry::catalogue::{EXTENSION_CHECK_DURATION, EXTENSION_CHECKS};
 use crate::telemetry::{Label, Metrics};
+use crate::templates::TemplateEngine;
 
 /// What checking a package needs.
 #[derive(Debug)]
-pub struct CheckPorts<'a, F, D, V, W, M> {
+pub struct CheckPorts<'a, F, D, V, W, M, E> {
     /// Reads the packages.
     pub files: &'a F,
     /// Parses their manifests.
@@ -34,6 +36,8 @@ pub struct CheckPorts<'a, F, D, V, W, M> {
     pub modules: &'a W,
     /// Where checks are counted.
     pub metrics: &'a M,
+    /// Compiles the templates of themes.
+    pub templates: &'a E,
 }
 
 /// What a package is checked for.
@@ -113,9 +117,22 @@ const BEFORE_MANIFEST: [ProblemCode; 15] = [
 ];
 
 /// The problems after those of the manifest, in the order of the checks.
-const AFTER_MANIFEST: [ProblemCode; 15] = [
+const AFTER_MANIFEST: [ProblemCode; 28] = [
     ProblemCode::WrongPlace,
     ProblemCode::IncompatibleHost,
+    ProblemCode::TemplateNotHtml,
+    ProblemCode::TemplateTooMany,
+    ProblemCode::TemplateTooLarge,
+    ProblemCode::TemplateEncoding,
+    ProblemCode::TemplateSyntax,
+    ProblemCode::TemplateUnknownTag,
+    ProblemCode::TemplateUnsafeOutput,
+    ProblemCode::TemplateMissing,
+    ProblemCode::TemplateCircle,
+    ProblemCode::TemplateTooDeep,
+    ProblemCode::TemplateBlockTwice,
+    ProblemCode::TemplateUnsafePlace,
+    ProblemCode::TemplateBranches,
     ProblemCode::ModuleIsComponent,
     ProblemCode::BadModule,
     ProblemCode::StartSection,
@@ -265,8 +282,8 @@ impl CheckedPackage {
 /// # Errors
 ///
 /// [`CheckError`]; a package is refused with every problem that can be found.
-pub fn check_package<F, D, V, W, M>(
-    ports: &CheckPorts<'_, F, D, V, W, M>,
+pub fn check_package<F, D, V, W, M, E>(
+    ports: &CheckPorts<'_, F, D, V, W, M, E>,
     folder: &Path,
     expected: Option<&ExtensionId>,
     publishers: Option<&PolicySet>,
@@ -278,6 +295,7 @@ where
     V: SignatureVerifier,
     W: ModuleReader,
     M: Metrics,
+    E: TemplateEngine,
 {
     let watch = Watch::start(operation, folder);
     let result = watch.span.in_scope(|| {
@@ -340,11 +358,14 @@ impl Watch {
     }
 }
 
-/// A package that was checked but for its module, whose bytes are still there.
+/// A package that was checked but for its module, whose bytes are still there, with the compiled
+/// templates `T` of a theme.
 #[derive(Debug)]
-pub(super) struct Prepared {
+pub(super) struct Prepared<T> {
     /// The module, if it could be read.
     pub(super) module: Option<Vec<u8>>,
+    /// The compiled templates of a theme that has them.
+    pub(super) templates: Option<T>,
     module_path: std::path::PathBuf,
     wanted: Wanted,
     problems: Vec<Problem>,
@@ -355,7 +376,7 @@ pub(super) struct Prepared {
     size: u64,
 }
 
-impl Prepared {
+impl<T> Prepared<T> {
     /// Checks the module with `modules`, and concludes.
     pub(super) fn finish(self, modules: &impl ModuleReader) -> Result<CheckedPackage, CheckError> {
         let found = self
@@ -452,16 +473,17 @@ fn refused_module(path: &Path, error: &ModuleError) -> Problem {
 }
 
 /// Checks everything of the package at `folder` but its module.
-pub(super) fn prepare<F, D, V, W, M>(
-    ports: &CheckPorts<'_, F, D, V, W, M>,
+pub(super) fn prepare<F, D, V, W, M, E>(
+    ports: &CheckPorts<'_, F, D, V, W, M, E>,
     folder: &Path,
     expected: Option<&ExtensionId>,
     publishers: Option<&PolicySet>,
-) -> Result<Prepared, CheckError>
+) -> Result<Prepared<E::Templates>, CheckError>
 where
     F: PackageFiles,
     D: ConfigurationFiles,
     V: SignatureVerifier,
+    E: TemplateEngine,
 {
     let (mut contents, mut problems) = read_contents(ports.files, folder)?;
     let files = listed(&contents, folder, &mut problems);
@@ -493,9 +515,13 @@ where
         events: described.events.clone(),
     };
     problems.extend(describe_problems(described, &contents, folder));
+    let (templates, found) =
+        compile_templates(ports.templates, manifest.as_ref(), &contents, folder);
+    problems.extend(found);
     let signature = contents.bytes(FileRole::Signature).map(Digest::of);
     Ok(Prepared {
         module: contents.take_module(),
+        templates,
         module_path: at(folder, PackagePath::MODULE),
         wanted,
         problems,

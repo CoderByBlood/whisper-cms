@@ -203,12 +203,14 @@ fn an_invocation_that_does_nothing_takes_a_tenth_of_a_millisecond() {
         verifier: &SshSignatures,
         modules: &WasmModules::default(),
         metrics: &FakeMetrics::default(),
+        templates: &adapter_templates::Templates,
     };
     let sandbox = WasmSandbox::default();
     let extension = LoadedExtension {
         package: check_package(&ports, folder, None, None, Operation::Validate).unwrap(),
         access: log_access(true),
         module: sandbox.prepare(&nothing).unwrap(),
+        templates: None::<()>,
     };
     let ports = InvokePorts {
         sandbox: &sandbox,

@@ -543,7 +543,9 @@ events
 ```
 
 The list `events` is there only when the plugin subscribes to any. It says what each event shows the plugin, and
-the capability that it needs, if any.
+the capability that it needs, if any. For a theme with [templates](templates.md), a line after `files` names their
+language and how many there are, such as `templates  jinja, 12 templates`, and the JSON report lists their names.
+A problem of a template is reported with its file, line, and column, and what to do, as every other problem is.
 
 ### `whisper extension seal <FOLDER> [--format human|json]`
 
@@ -561,6 +563,35 @@ the line that signs it. It never reads a private key. A signature that no longer
 | 73 | The list or the working copy cannot be written. |
 | 75 | Another install is running. |
 | 78 | The site's settings or policy are invalid. |
+
+### `whisper theme render <FOLDER> <TEMPLATE> [--context FILE] [--time-zone ZONE] [--format human|json]`
+
+For theme authors: renders the template `TEMPLATE` of the theme in `FOLDER`, such as `post` or `parts/nav`, and
+prints the page. The folder need not be signed or installed; nothing is written, and the theme's module is not run.
+
+```text
+$ whisper theme render plain post --context context.toml --time-zone Europe/Lisbon
+<!DOCTYPE html>
+<html lang="en">
+…
+```
+
+The context holds the values that the template shows: JSON, or TOML when the file's name ends in `.toml`. A value
+written as `{"$html": "…"}` is HTML, cleaned as the body of a post is. Without `--context`, the template has no
+values. `--time-zone` is the zone that the `date` filter shows dates in, a name such as `Europe/Lisbon`; it is
+`UTC` without one. [Templates](templates.md) describes the language and has a small theme to try.
+
+When the theme's templates or the context have problems, every one is reported with its file, line, and column,
+and nothing is rendered. When the rendering stops, its reason is reported with the template, line, and column
+where it stopped: `too-large`, `too-much-work`, `wrong-kind`, or `no-template`. With `--format json`, it prints one
+document, as `docs/schemas/theme-render.schema.json` describes.
+
+| Status | Meaning |
+| ------ | ------- |
+| 0 | Rendered. |
+| 1 | The theme or the context has problems, or the rendering stopped. |
+| 2 | Bad options: an unknown time zone, or a name that is no template's. |
+| 66 | The folder or the context file does not exist or cannot be read. |
 
 ## Addresses
 

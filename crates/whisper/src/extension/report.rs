@@ -9,6 +9,7 @@ use application::configuration::Invalid;
 use application::extensions::{CheckError, CheckedPackage, PlaceError, Trust, grant_advice};
 use domain::extension::{Capability, HomePage, HostInterface, ShownText};
 use domain::policy::PolicySet;
+use domain::template::{TemplateLanguage, TemplateName};
 use serde_json::{Value, json};
 
 use crate::cli::ReportFormat;
@@ -166,23 +167,32 @@ pub fn description(package: &CheckedPackage, policy: Option<&PolicySet>) -> Stri
         ),
         Trust::NotChecked => "not checked, like grants; name a site with --site".to_owned(),
     };
-    for (label, value) in [
-        (
+    let templates = templates(package).map(|(language, names)| {
+        let count = match names.len() {
+            1 => "1 template".to_owned(),
+            count => format!("{count} templates"),
+        };
+        ("templates", format!("{language}, {count}"))
+    });
+    let lines = [
+        Some((
             "requires",
             format!(
                 "host interface {}; this version of WhisperCMS has {}",
                 manifest.host,
                 HostInterface::CURRENT
             ),
-        ),
-        (
+        )),
+        Some((
             "files",
             format!("{}, {}", package.files().len(), size(package.size())),
-        ),
-        ("signed by", package.signer().to_string()),
-        ("package", package.fingerprint().to_string()),
-        ("trust", trust),
-    ] {
+        )),
+        templates,
+        Some(("signed by", package.signer().to_string())),
+        Some(("package", package.fingerprint().to_string())),
+        Some(("trust", trust)),
+    ];
+    for (label, value) in lines.into_iter().flatten() {
         let _ = writeln!(text, "{label:<11}{value}");
     }
     text.push_str("capabilities\n");
@@ -242,6 +252,21 @@ pub fn capabilities(package: &CheckedPackage, policy: Option<&PolicySet>) -> Str
     text
 }
 
+/// The language of the templates of `package`, and their names in order; `None` for a package
+/// without templates. A package that passed its check has compiled every template it has.
+fn templates(package: &CheckedPackage) -> Option<(TemplateLanguage, Vec<TemplateName>)> {
+    let mut names: Vec<_> = package
+        .files()
+        .iter()
+        .filter_map(|(path, _)| TemplateName::of(path))
+        .collect();
+    names.sort();
+    let language = package.manifest().template_language;
+    language
+        .filter(|_| !names.is_empty())
+        .map(|language| (language, names))
+}
+
 /// `bytes` in the unit that suits it, with one decimal.
 fn size(bytes: u64) -> String {
     let (unit, name) = if bytes < 1_000_000 {
@@ -291,6 +316,10 @@ pub fn extension_json(package: &CheckedPackage, policy: Option<&PolicySet>) -> V
         "trusted": (package.trust() == Trust::Trusted).then_some(true),
         "capabilities": capabilities,
         "grant": grant,
+        "templates": templates(package).map(|(language, names)| json!({
+            "language": language.as_str(),
+            "names": names.iter().map(TemplateName::as_str).collect::<Vec<_>>(),
+        })),
         "events": manifest.events.iter().map(|event| json!({
             "name": event.as_str(),
             "shows": event.shows(),

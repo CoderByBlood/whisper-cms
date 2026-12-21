@@ -36,6 +36,8 @@ pub enum Category {
     PolicyEngine,
     /// A Markdown or HTML library: only `adapter-markup` reads markup (feature 16, AD-060).
     Markup,
+    /// A template engine: only `adapter-templates` renders theme templates (feature 23, AD-084).
+    TemplateEngine,
     /// A client or engine for AI models: never reachable from the request path (feature 18,
     /// AD-067).
     ModelClient,
@@ -43,7 +45,7 @@ pub enum Category {
 
 impl Category {
     /// Every category.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::AsyncRuntime,
         Self::Io,
         Self::Framework,
@@ -53,6 +55,7 @@ impl Category {
         Self::TelemetryBackend,
         Self::PolicyEngine,
         Self::Markup,
+        Self::TemplateEngine,
         Self::ModelClient,
     ];
 
@@ -69,6 +72,7 @@ impl Category {
             Self::TelemetryBackend => "telemetry-backend",
             Self::PolicyEngine => "policy-engine",
             Self::Markup => "markup",
+            Self::TemplateEngine => "template-engine",
             Self::ModelClient => "model-client",
         }
     }

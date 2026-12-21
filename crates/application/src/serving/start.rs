@@ -29,11 +29,12 @@ use crate::repository::{
     check_integrity, environment_head, open_or_clone, pull, verify_environments,
 };
 use crate::telemetry::Metrics;
+use crate::templates::TemplateEngine;
 use crate::visibility::same_site;
 
 /// What starting needs.
 #[derive(Debug)]
-pub struct StartPorts<'a, R, S, F, E, P, K, W, X, I, M> {
+pub struct StartPorts<'a, R, S, F, E, P, K, W, X, I, M, Y> {
     /// Opens and clones the site's repository.
     pub repositories: &'a R,
     /// Verifies the signatures of commits and extensions.
@@ -52,6 +53,8 @@ pub struct StartPorts<'a, R, S, F, E, P, K, W, X, I, M> {
     pub store: &'a I,
     /// Where operations are counted.
     pub metrics: &'a M,
+    /// Compiles the templates of themes.
+    pub templates: &'a Y,
 }
 
 /// What a server serves, for as long as it runs.
@@ -90,7 +93,7 @@ pub enum StartWarning {
 
 /// What an observer is told, as it happens.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum StartStep<'a, L> {
+pub enum StartStep<'a, L, T = ()> {
     /// The repository is there, up to date, and its commits are verified.
     Repository {
         /// The environment to be served.
@@ -106,7 +109,7 @@ pub enum StartStep<'a, L> {
     Configuration,
     /// Every installed extension of the commit is loaded or refused. Each that is refused is also
     /// told of as a warning.
-    Extensions(&'a LoadedExtensions<L>),
+    Extensions(&'a LoadedExtensions<L, T>),
     /// The content is valid and indexed.
     Content {
         /// What the index holds.
@@ -162,10 +165,10 @@ impl StartError {
     }
 }
 
-/// A site ready to be served: `I` is its open index, `C` its policy as the engine compiled it, and
-/// `L` a module as the sandbox prepared it.
+/// A site ready to be served: `I` is its open index, `C` its policy as the engine compiled it, `L` a
+/// module as the sandbox prepared it, and `T` the compiled templates of a theme.
 #[derive(Debug)]
-pub struct Started<I, C, L> {
+pub struct Started<I, C, L, T = ()> {
     /// The index of the served commit.
     pub index: I,
     /// The configuration of the served commit.
@@ -173,14 +176,18 @@ pub struct Started<I, C, L> {
     /// The policy of the served commit.
     pub policy: LoadedPolicy<C>,
     /// The extensions of the served commit, each checked completely and tried once.
-    pub extensions: LoadedExtensions<L>,
+    pub extensions: LoadedExtensions<L, T>,
     /// What is served.
     pub state: ServedState,
 }
 
-/// What [`start`] gives with the ports `I`, `E`, and `X`.
-pub type Ready<I, E, X> =
-    Started<<I as IndexStore>::Index, <E as PolicyEngine>::Compiled, <X as Sandbox>::Module>;
+/// What [`start`] gives with the ports `I`, `E`, `X`, and `Y`.
+pub type Ready<I, E, X, Y> = Started<
+    <I as IndexStore>::Index,
+    <E as PolicyEngine>::Compiled,
+    <X as Sandbox>::Module,
+    <Y as TemplateEngine>::Templates,
+>;
 
 /// Prepares the site of `settings` to be served, in this order, telling `observer` of each step once
 /// it is done: gets the repository, cloned or brought up to date with the configured remote, and
@@ -195,12 +202,12 @@ pub type Ready<I, E, X> =
 /// # Errors
 ///
 /// [`StartError`], of the first step that fails.
-pub fn start<R, S, F, E, P, K, W, X, I, M, C>(
-    ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M>,
+pub fn start<R, S, F, E, P, K, W, X, I, M, Y, C>(
+    ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M, Y>,
     settings: &InstanceSettings,
     credentials: impl Fn(Option<&Environments>) -> C,
-    mut observer: impl FnMut(StartStep<'_, X::Module>),
-) -> Result<Ready<I, E, X>, StartError>
+    mut observer: impl FnMut(StartStep<'_, X::Module, Y::Templates>),
+) -> Result<Ready<I, E, X, Y>, StartError>
 where
     R: SiteRepositories,
     S: SignatureVerifier,
@@ -212,6 +219,7 @@ where
     X: Sandbox,
     I: IndexStore,
     M: Metrics,
+    Y: TemplateEngine,
     C: RemoteCredentials,
 {
     let span = start_span();
@@ -300,11 +308,11 @@ struct Served {
 
 /// The repository, cloned or brought up to date, with every environment's commits verified; the
 /// site's environments; and what is to be served.
-fn get_repository<R, S, F, E, P, K, W, X, I, M, C>(
-    ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M>,
+fn get_repository<R, S, F, E, P, K, W, X, I, M, Y, C>(
+    ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M, Y>,
     settings: &InstanceSettings,
     credentials: impl Fn(Option<&Environments>) -> C,
-    observer: &mut impl FnMut(StartStep<'_, X::Module>),
+    observer: &mut impl FnMut(StartStep<'_, X::Module, Y::Templates>),
 ) -> Result<(R::Repository, Environments, Served), StartError>
 where
     R: SiteRepositories,
@@ -313,6 +321,7 @@ where
     E: PolicyEngine,
     X: Sandbox,
     M: Metrics,
+    Y: TemplateEngine,
     C: RemoteCredentials,
 {
     let trusted = settings.trusted_commit().ok_or(GitError::NoTrustedCommit)?;
@@ -440,8 +449,8 @@ fn sound(report: IntegrityReport) -> Result<(), StartError> {
 type Settled<C> = (SiteConfiguration, Fingerprint, LoadedPolicy<C>);
 
 /// The configuration and the policy of `commit`, whatever the working copy holds.
-fn load_settled<R, S, F, E, P, K, W, X, I, M>(
-    ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M>,
+fn load_settled<R, S, F, E, P, K, W, X, I, M, Y>(
+    ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M, Y>,
     repository: &impl SiteRepository,
     commit: &CommitId,
 ) -> Result<Settled<E::Compiled>, StartError>
@@ -459,18 +468,19 @@ where
 
 /// The installed extensions of `commit`, loaded as its `policy` says, whatever the working copy
 /// holds.
-fn load_extensions<R, S, F, E, P, K, W, X, I, M, C>(
-    ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M>,
+fn load_extensions<R, S, F, E, P, K, W, X, I, M, Y, C>(
+    ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M, Y>,
     repository: &impl SiteRepository,
     commit: &CommitId,
     policy: &LoadedPolicy<C>,
-) -> Result<LoadedExtensions<X::Module>, GitError>
+) -> Result<LoadedExtensions<X::Module, Y::Templates>, GitError>
 where
     S: SignatureVerifier,
     F: ConfigurationFiles,
     W: ModuleReader,
     X: Sandbox,
     M: Metrics,
+    Y: TemplateEngine,
 {
     let packages = CommitPackages::new(repository, commit.clone());
     let installed = load_installed(
@@ -481,6 +491,7 @@ where
                 verifier: ports.verifier,
                 modules: ports.modules,
                 metrics: ports.metrics,
+                templates: ports.templates,
             },
             sandbox: ports.sandbox,
         },
@@ -491,8 +502,8 @@ where
 }
 
 /// The index of `commit` with the settings of `site`: the one there is, or a new one.
-fn open_index<R, S, F, E, P, K, W, X, I, M>(
-    ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M>,
+fn open_index<R, S, F, E, P, K, W, X, I, M, Y>(
+    ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M, Y>,
     repository: &impl SiteRepository,
     commit: &CommitId,
     site: &SiteConfiguration,

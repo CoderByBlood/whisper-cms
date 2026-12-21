@@ -50,7 +50,7 @@ when a change could affect speed on a platform that CI does not time.
 
 - `mobile` builds the library of each crate in `admin-client-crates` (`[workspace.metadata.xtask]`
   in the root `Cargo.toml`, currently `domain`, `application`, `adapter-config`, `adapter-secrets`, `adapter-signing`,
-  `adapter-index`, `adapter-markup`, `adapter-wasm`, and `adapter-sandbox`) for every target pinned in
+  `adapter-index`, `adapter-markup`, `adapter-wasm`, `adapter-sandbox`, and `adapter-templates`) for every target pinned in
   `rust-toolchain.toml`. Libraries are not linked, so no Android or Apple SDK is needed and it
   runs on every desktop platform. `adapter-policy` is not in the list yet: whether `cedar-policy`
   builds for every mobile target is checked by feature 41, which adds it (TD-15).
@@ -303,6 +303,14 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   have one principal maintainer each, and `entities` (build time only), `caseless`, and `maplit`
   below them are finished crates that no longer see releases. Permitted HTML is in
   [content.md](content.md).
+- **Templates:** only `adapter-templates` renders theme templates, with `minijinja` (default features off, with
+  `multi_template`, `fuel`, `std_collections`, and `debug`, which gives the spans of errors, so a rendering that stops
+  names its line and column); it is banned from the core (AD-084). A theme's templates reach it
+  only through the guard of `adapter-templates`, which refuses what the language does not allow and escapes every
+  output for its place; no template is ever evaluated around it. `minijinja` is pinned to one minor release
+  (`~3.1`): an update must pass the conformance suite of `TemplateEngine` and render the examples of
+  [templates.md](templates.md) to their checked-in bytes, since its output is what sites publish. Its single principal
+  maintainer is an approved exception to the maintenance rule (TD-50).
 - **Advisory ignores:** each `ignore` entry in `deny.toml` gives a reason that ends with its expiry
   date; reviewers reject an entry without one.
 

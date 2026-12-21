@@ -28,6 +28,7 @@ mod request_phases;
 mod sandbox;
 mod secrets_store;
 mod signatures;
+mod templates;
 
 pub use answers::{FakeAnswers, Gate};
 pub use certificate_authority::{Asked, FakeCertificateAuthority};
@@ -57,3 +58,4 @@ pub use request_phases::{Driven, FakeRequestPhases};
 pub use sandbox::FakeSandbox;
 pub use secrets_store::FakeSecretsStore;
 pub use signatures::FakeSignatures;
+pub use templates::{FakeCompiled, FakeTemplates};

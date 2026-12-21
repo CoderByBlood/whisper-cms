@@ -127,6 +127,14 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Extension** | External module extending or modifying system behavior — either a Plugin (behavior) or Theme (presentation). Delivered as a publisher-signed package containing a WebAssembly module and a manifest. |
 | **Plugin** | An extension that changes behavior by answering structured events with response proposals, and that may declare endpoint routes of its own. Plugins do not write page responses or modify presentation. |
 | **Theme** | An extension that owns the site's page routes, request handling (including form submissions), and presentation. It may turn validated visitor input into change proposals but never writes directly. |
+| **Template** | A file of a theme in `templates/`, HTML with places for values, named by its path without `.html`, such as `parts/nav` (AD-084). |
+| **Template Language** | The language of a theme's templates, which its manifest names in `template_language` and the host renders; this version has `jinja`. |
+| **Context** | The values a template is rendered with: text, numbers, true or false, lists, fields, and cleaned HTML. |
+| **Layout** | A template with blocks that other templates build on with `{% extends %}`, such as the page around every post. |
+| **Block** | A named part of a layout that a template fills, `{% block name %}`. |
+| **Partial** | A template that others include, such as a menu, `{% include "parts/nav" %}`. |
+| **Escaper** | What makes a value safe for its place in HTML: entities in text and attributes, a scheme check and percent-encoding in addresses (AD-085). |
+| **Template Guard** | The host's check of every template before the engine compiles it: it refuses what is not listed, and gives each output the escaper of its place. |
 | **Endpoint Route** | A route a plugin declares outside the theme's page routes, for example a webhook or callback; registered at startup. |
 | **Extension Host** | The runtime adapter managing package verification, sandbox lifecycle, capability enforcement, host services, and communication with extensions. |
 | **Capability** | The right to use one part of what the host interface offers (e.g., writing to the log, and later outbound network, extension data storage, or model access). An extension has it only if its manifest requests it and the policy grants it (AD-079). |

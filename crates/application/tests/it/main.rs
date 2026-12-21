@@ -77,6 +77,7 @@ mod serving_start;
 mod taxonomy_config;
 mod taxonomy_list;
 mod telemetry;
+mod templates;
 mod term_files;
 mod type_config;
 mod type_list;

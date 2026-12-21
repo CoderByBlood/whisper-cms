@@ -6,6 +6,7 @@
 
 pub mod acme;
 pub mod attackers;
+pub mod blog;
 pub mod certificates;
 pub mod collector;
 pub mod conformance;
@@ -17,5 +18,6 @@ pub mod http2;
 pub mod packages;
 pub mod random_modules;
 pub mod random_requests;
+pub mod random_templates;
 pub mod resolution;
 pub mod telemetry;

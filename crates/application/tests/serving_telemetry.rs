@@ -61,6 +61,7 @@ fn a_start_records_its_outcome_and_a_span_for_each_step() {
                     sandbox: &FakeSandbox::default(),
                     store: &FakeIndexStore::default(),
                     metrics,
+                    templates: &testkit::fakes::FakeTemplates::default(),
                 },
                 &settings,
                 |_| FakeCredentials::default(),

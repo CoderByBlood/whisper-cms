@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use adapter_config::{PackageFolder, TomlFiles};
 use adapter_signing::SshSignatures;
+use adapter_templates::Templates;
 use adapter_wasm::WasmModules;
 use application::extensions::CheckPorts;
 use application::telemetry::Metrics;
@@ -21,7 +22,8 @@ use crate::instance::current_directory;
 use crate::report::ExitStatus;
 
 /// What checks packages in folders.
-pub type Ports<'a, M> = CheckPorts<'a, PackageFolder, TomlFiles, SshSignatures, WasmModules, M>;
+pub type Ports<'a, M> =
+    CheckPorts<'a, PackageFolder, TomlFiles, SshSignatures, WasmModules, M, Templates>;
 
 /// What checks packages in folders, with `modules` for their modules, counting the checks in
 /// `metrics`.
@@ -32,6 +34,7 @@ pub const fn ports<'a, M: Metrics>(modules: &'a WasmModules, metrics: &'a M) -> 
         verifier: &SshSignatures,
         modules,
         metrics,
+        templates: &Templates,
     }
 }
 
@@ -45,7 +48,7 @@ pub fn run(command: &ExtensionCommand, metrics: &impl Metrics) -> ExitStatus {
 }
 
 /// The folder that `path` names, as an absolute path without links.
-fn resolved(path: &Path) -> io::Result<PathBuf> {
+pub fn resolved(path: &Path) -> io::Result<PathBuf> {
     current_directory().join(path).canonicalize().map(plain)
 }
 

@@ -14,6 +14,7 @@ mod rendering;
 mod resolution;
 mod serving;
 mod sites;
+mod templates;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -50,6 +51,7 @@ fn benchmarks() -> Vec<Benchmark> {
         serving::BENCHMARKS,
         policy::BENCHMARKS,
         extensions::BENCHMARKS,
+        templates::BENCHMARKS,
     ]
     .concat()
 }

@@ -12,7 +12,7 @@ use crate::configuration::walk::shown_up_to;
 use crate::configuration::{Invalid, Position, Problem, ProblemCode, ReadError};
 use crate::content::{ContentEntry, EntryKind};
 
-/// What was found in a package folder. The contents of templates and assets are not kept.
+/// What was found in a package folder. The contents of assets are not kept.
 #[derive(Debug, Default)]
 pub(super) struct Contents {
     /// Every entry whose name a package's file can have, also those that cannot be used.
@@ -21,6 +21,8 @@ pub(super) struct Contents {
     digests: BTreeMap<PackagePath, Digest>,
     /// The manifest, the module, the list, and the signature, as far as they were read.
     kept: BTreeMap<FileRole, Vec<u8>>,
+    /// The templates that were read, by path.
+    templates: BTreeMap<PackagePath, Vec<u8>>,
     /// The bytes of the files that have a digest.
     pub(super) size: u64,
 }
@@ -34,6 +36,11 @@ impl Contents {
     /// Takes the bytes of the module away, if it was read.
     pub(super) fn take_module(&mut self) -> Option<Vec<u8>> {
         self.kept.remove(&FileRole::Module)
+    }
+
+    /// The templates that were read, in the order of their paths.
+    pub(super) const fn templates(&self) -> &BTreeMap<PackagePath, Vec<u8>> {
+        &self.templates
     }
 
     /// Whether there is an entry at `path`, usable or not.
@@ -313,8 +320,14 @@ impl Contents {
                     self.size += bytes.len() as u64;
                     self.digests.insert(path.clone(), Digest::of(&bytes));
                 }
-                if !matches!(role, FileRole::Template | FileRole::Asset) {
-                    self.kept.insert(role, bytes);
+                match role {
+                    FileRole::Template => {
+                        self.templates.insert(path.clone(), bytes);
+                    }
+                    FileRole::Asset => {}
+                    role => {
+                        self.kept.insert(role, bytes);
+                    }
                 }
                 Ok(())
             }

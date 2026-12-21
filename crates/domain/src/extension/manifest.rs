@@ -9,6 +9,7 @@ use super::{EXTENSIONS_DIRECTORY, EventName, ExtensionVersion, HostRequirement, 
 use crate::configuration::{InvalidValue, text};
 use crate::policy::ExtensionId;
 use crate::repository::RepositoryPath;
+use crate::template::TemplateLanguage;
 
 /// What an extension is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -168,6 +169,8 @@ pub struct Manifest {
     pub capabilities: Requests,
     /// The events it subscribes to.
     pub events: BTreeSet<EventName>,
+    /// The language its templates are written in; themes only (feature 23).
+    pub template_language: Option<TemplateLanguage>,
 }
 
 impl Manifest {
@@ -194,6 +197,7 @@ impl Manifest {
             homepage: None,
             capabilities: Requests::new(),
             events: BTreeSet::new(),
+            template_language: None,
         })
     }
 

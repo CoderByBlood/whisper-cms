@@ -19,6 +19,7 @@ use crate::configuration::{
 use crate::content::{ContentEntry, EntryKind};
 use crate::repository::SignatureVerifier;
 use crate::telemetry::Metrics;
+use crate::templates::TemplateEngine;
 
 /// The most files, and folders, that all installed packages may have together.
 const MOST: usize = 50 * PackageLimits::FILES;
@@ -77,8 +78,8 @@ pub struct InstalledExtensions {
 /// Modules are checked several at a time, in portions that keep to the limits of
 /// [`ModuleReader::check`].
 #[must_use]
-pub fn check_installed<F, D, V, W, M>(
-    ports: &CheckPorts<'_, F, D, V, W, M>,
+pub fn check_installed<F, D, V, W, M, T>(
+    ports: &CheckPorts<'_, F, D, V, W, M, T>,
     top: &Path,
     publishers: Option<&PolicySet>,
 ) -> InstalledExtensions
@@ -88,6 +89,7 @@ where
     V: SignatureVerifier,
     W: ModuleReader,
     M: Metrics,
+    T: TemplateEngine,
 {
     let mut loaded = Vec::new();
     let refused = each_portion(ports, top, publishers, |candidates| {
@@ -96,7 +98,7 @@ where
             let checked = candidate.checked;
             candidate.watch.stop(ports.metrics, checked.as_ref().err());
             match checked {
-                Ok((package, _)) => loaded.push(package),
+                Ok((package, _, _)) => loaded.push(package),
                 Err(error) => refused.push(RefusedPackage::of(candidate.place, error)),
             }
         }
@@ -106,25 +108,25 @@ where
 }
 
 /// A folder where a package must be.
-pub(super) struct Candidate {
+pub(super) struct Candidate<T> {
     /// Where it is in the site repository.
     pub(super) place: String,
     /// Where it was read.
     pub(super) folder: PathBuf,
     /// Its check, which the one who gets it stops.
     pub(super) watch: Watch,
-    /// The package with the bytes of its module, if it passed.
-    pub(super) checked: Result<(CheckedPackage, Vec<u8>), CheckError>,
+    /// The package with the bytes of its module and its compiled templates, if it passed.
+    pub(super) checked: Result<(CheckedPackage, Vec<u8>, Option<T>), CheckError>,
 }
 
 /// Checks every package below `top`, and gives them to `judge` in portions and in the order of their
 /// folders. Gives what is refused: what is among the packages and is none, and after it what `judge`
 /// gives.
-pub(super) fn each_portion<F, D, V, W, M>(
-    ports: &CheckPorts<'_, F, D, V, W, M>,
+pub(super) fn each_portion<F, D, V, W, M, T>(
+    ports: &CheckPorts<'_, F, D, V, W, M, T>,
     top: &Path,
     publishers: Option<&PolicySet>,
-    mut judge: impl FnMut(Vec<Candidate>) -> Vec<RefusedPackage>,
+    mut judge: impl FnMut(Vec<Candidate<T::Templates>>) -> Vec<RefusedPackage>,
 ) -> Vec<RefusedPackage>
 where
     F: PackageFiles,
@@ -132,6 +134,7 @@ where
     V: SignatureVerifier,
     W: ModuleReader,
     M: Metrics,
+    T: TemplateEngine,
 {
     let entries = match ports.files.entries(top, MOST) {
         Ok(entries) if entries.complete => entries.found,
@@ -173,31 +176,44 @@ where
 }
 
 /// The bytes of the module that waits to be checked.
-fn size(prepared: &Prepared) -> usize {
+fn size<T>(prepared: &Prepared<T>) -> usize {
     prepared.module.as_ref().map_or(0, Vec::len)
 }
 
 /// Packages whose modules are checked together.
-#[derive(Default)]
-struct Waiting {
-    packages: Vec<(String, PathBuf, Watch, Result<Prepared, CheckError>)>,
+/// A package that waits for its module to be checked: its place, its folder, its watch, and what
+/// was found.
+type Held<T> = (String, PathBuf, Watch, Result<Prepared<T>, CheckError>);
+
+struct Waiting<T> {
+    packages: Vec<Held<T>>,
     bytes: usize,
 }
 
-impl Waiting {
+impl<T> Default for Waiting<T> {
+    fn default() -> Self {
+        Self {
+            packages: Vec::new(),
+            bytes: 0,
+        }
+    }
+}
+
+impl<T> Waiting<T> {
     /// Checks the modules, and gives each package.
-    fn check(self, modules: &impl ModuleReader) -> Vec<Candidate> {
+    fn check(self, modules: &impl ModuleReader) -> Vec<Candidate<T>> {
         let waiting: Vec<&[u8]> = self
             .packages
             .iter()
             .filter_map(|(_, _, _, prepared)| prepared.as_ref().ok()?.module.as_deref())
             .collect();
         let mut found = modules.check(&waiting).into_iter();
-        let mut conclude = |mut prepared: Prepared| {
+        let mut conclude = |mut prepared: Prepared<T>| {
             let module = prepared.module.take();
+            let templates = prepared.templates.take();
             let found = module.as_ref().and_then(|_| found.next());
             let package = prepared.conclude(found)?;
-            Ok((package, module.unwrap_or_default()))
+            Ok((package, module.unwrap_or_default(), templates))
         };
         self.packages
             .into_iter()

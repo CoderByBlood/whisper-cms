@@ -109,12 +109,14 @@ fn dispatch(rounds: u32) -> Result<Duration, String> {
             verifier: &SshSignatures,
             modules: &WasmModules::default(),
             metrics: &Discarded,
+            templates: &adapter_templates::Templates,
         };
         let package = check_package(&ports, folder, None, None, Operation::Validate);
         Ok(LoadedExtension {
             package: package.map_err(text)?,
             access: access.clone(),
             module: sandbox.prepare(&module).map_err(text)?,
+            templates: None::<()>,
         })
     });
     let extensions = LoadedExtensions {
@@ -191,12 +193,14 @@ fn invocations(rounds: u32) -> Result<Duration, String> {
         verifier: &SshSignatures,
         modules: &WasmModules::default(),
         metrics: &Discarded,
+        templates: &adapter_templates::Templates,
     };
     let sandbox = WasmSandbox::default();
     let extension = LoadedExtension {
         package: check_package(&ports, folder, None, None, Operation::Validate).map_err(text)?,
         access: log_access(true),
         module: sandbox.prepare(&module).map_err(text)?,
+        templates: None::<()>,
     };
     let ports = InvokePorts {
         sandbox: &sandbox,
@@ -228,6 +232,7 @@ fn check(rounds: u32) -> Result<Duration, String> {
         verifier: &SshSignatures,
         modules: &WasmModules::default(),
         metrics: &Discarded,
+        templates: &adapter_templates::Templates,
     };
     timed(rounds, |_| {
         let checked = check_package(&ports, folder, None, None, Operation::Validate);

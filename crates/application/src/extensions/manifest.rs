@@ -9,10 +9,11 @@ use domain::extension::{
     ShownText, installed_at,
 };
 use domain::policy::ExtensionId;
+use domain::template::TemplateLanguage;
 
 use super::requests::{events, requests};
-use crate::configuration::walk::{Layer, Leaf, Walk, take};
-use crate::configuration::{Field, FieldKind, Position, Problem, SourceFile};
+use crate::configuration::walk::{Layer, Leaf, Walk, shown, suggestion, take};
+use crate::configuration::{Field, FieldKind, Position, Problem, ProblemCode, SourceFile};
 
 /// The settings of a manifest. `docs/extensions.md` has the same table, which a test compares.
 pub const MANIFEST_SCHEMA: &[Field] = &[
@@ -93,6 +94,13 @@ pub const MANIFEST_SCHEMA: &[Field] = &[
         default: None,
         summary: "The events it subscribes to, such as `[\"request.received\"]`; plugins only.",
     },
+    Field {
+        name: "template_language",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The language of its templates, `jinja`; themes with templates only.",
+    },
 ];
 
 /// Settings that later versions of WhisperCMS will support. A manifest that has one is refused, as
@@ -171,6 +179,11 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
         })),
         &mut problems,
     );
+    let template_language = take(
+        walk.leaf("template_language")
+            .map(|leaf| template_language(leaf, kind)),
+        &mut problems,
+    );
     let place = |setting| walk.leaf(setting).map(|leaf| leaf.node.position);
     let required = id
         .clone()
@@ -186,6 +199,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
             manifest.homepage = homepage;
             manifest.capabilities = capabilities.clone().unwrap_or_default();
             manifest.events = events.clone().unwrap_or_default();
+            manifest.template_language = template_language;
             manifest
         });
     ManifestRead {
@@ -196,6 +210,43 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
         requests: capabilities,
         events,
         problems,
+    }
+}
+
+/// The language of a theme's templates: one this version offers, and never in a plugin
+/// (research R16 of specs/023-template-engine).
+fn template_language(
+    leaf: &Leaf<'_>,
+    kind: Option<ExtensionKind>,
+) -> Result<TemplateLanguage, Vec<Problem>> {
+    let name = leaf.string()?;
+    let names = || TemplateLanguage::ALL.iter().map(|one| one.as_str());
+    let all: Vec<String> = names().map(|name| format!("`{name}`")).collect();
+    let problem = |message: String, help: String| {
+        vec![
+            Problem::new(ProblemCode::TemplateLanguage, leaf.file, message)
+                .at(leaf.node.position)
+                .setting("template_language")
+                .expected(format!("one of {}", all.join(", ")))
+                .help(Some(help)),
+        ]
+    };
+    match (TemplateLanguage::named(name), kind) {
+        (_, Some(ExtensionKind::Plugin)) => Err(problem(
+            "a plugin names a template language, which only themes have".to_owned(),
+            "delete `template_language`, or make it a theme".to_owned(),
+        )),
+        (Some(language), _) => Ok(language),
+        (None, _) => Err(problem(
+            format!(
+                "this version of WhisperCMS has no template language `{}`",
+                shown(name)
+            ),
+            suggestion(name, names()).map_or_else(
+                || "update WhisperCMS if a later version has it, or write the templates in one this version has".to_owned(),
+                |name| format!("did you mean `{name}`?"),
+            ),
+        )),
     }
 }
 

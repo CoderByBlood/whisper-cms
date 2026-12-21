@@ -48,6 +48,7 @@ fn a_good_package_is_described_with_and_without_a_site() {
         "acme/gallery 1.2.0, a theme by acme\n\
          requires   host interface ^0.3; this version of WhisperCMS has 0.3.0\n\
          files      4, {}.{} KB\n\
+         templates  jinja, 1 template\n\
          signed by  {}\n\
          package    {}\n",
         tenths / 10,
@@ -78,7 +79,7 @@ fn a_good_package_is_described_with_and_without_a_site() {
             "requires_host_interface": "^0.3", "host_interface": "0.3.0", "files": 4,
             "size": size, "signer": acme().key().fingerprint().to_string(),
             "package": fingerprint(&package), "trusted": true, "capabilities": [], "grant": null,
-            "events": [],
+            "templates": { "language": "jinja", "names": ["post"] }, "events": [],
         }
     });
     assert_eq!(report, expected);

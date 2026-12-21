@@ -44,13 +44,13 @@ partition "3. Configuration validation" {
   endif
 }
 
-partition "4. Extension check and trial\n(adapter-signing, adapter-wasm, adapter-sandbox)" {
+partition "4. Extension check and trial\n(adapter-signing, adapter-wasm, adapter-templates, adapter-sandbox)" {
   while (Another extension package in the commit?) is (yes)
-    if (Files, publisher signature, manifest,\nhost interface, and module are valid?) then (yes)
+    if (Files, publisher signature, manifest, host interface,\nmodule, and a theme's templates are valid?) then (yes)
       if (Policy grants what it requires?) then (yes)
         :Prepare the module;
         if (Entry point start succeeds\nin the sandbox, or there is none?) then (yes)
-          :Keep it for registration;
+          :Keep it, with a theme's compiled templates, for registration;
         else (no)
           :Warn with the reason; leave it out;
         endif

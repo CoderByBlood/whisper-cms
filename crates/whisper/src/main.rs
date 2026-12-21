@@ -18,6 +18,7 @@ mod secret;
 mod self_test;
 mod serve;
 mod taxonomy_list;
+mod theme_render;
 mod type_list;
 mod validate;
 
@@ -35,7 +36,7 @@ use clap::Parser;
 
 use crate::cli::{
     AddressCommand, Cli, Command, ContentCommand, PolicyCommand, RedirectCommand, TaxonomyCommand,
-    TypeCommand,
+    ThemeCommand, TypeCommand,
 };
 use crate::report::ExitStatus;
 
@@ -132,6 +133,7 @@ fn execute(command: &Command, metrics: &OtelMetrics) -> ExitStatus {
         Command::Address(AddressCommand::Resolve(args)) => address_resolve::run(args, metrics),
         Command::Redirect(RedirectCommand::List(args)) => redirect_list::run(args, metrics),
         Command::Extension(command) => extension::run(command, metrics),
+        Command::Theme(ThemeCommand::Render(args)) => theme_render::run(args, metrics),
         Command::Serve(args) => serve::run(args, metrics),
         Command::SelfTest(args) => match self_test::run(args) {
             Ok(()) => {

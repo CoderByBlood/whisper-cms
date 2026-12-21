@@ -1,0 +1,335 @@
+//! WhisperCMS template adapter: compiles and renders theme templates, escaping every value for its
+//! place (specs/023-template-engine).
+//!
+//! A guard reads each template before `minijinja` does: it refuses what the language does not offer,
+//! walks the HTML as a browser would, and gives every output the escaper of its place. The engine
+//! then compiles the rewritten templates, with its own HTML escaping on, so that an output the guard
+//! did not escape would still be escaped.
+
+mod analyse;
+mod environment;
+mod errors;
+mod escape;
+mod filters;
+mod graph;
+mod html;
+mod lex;
+mod object;
+mod parse;
+mod rewrite;
+
+use std::collections::BTreeMap;
+use std::io;
+use std::path::PathBuf;
+
+use application::configuration::ProblemCode;
+use application::templates::{TemplateEngine, TemplateProblem, TemplateSource};
+use domain::configuration::TimeZoneName;
+use domain::template::{
+    RenderFailure, RenderReason, TemplateLanguage, TemplateLimits, TemplateName, Value,
+};
+use minijinja::Environment;
+
+use crate::analyse::{Analysis, analyse};
+use crate::graph::{Edge, Links, graph};
+use crate::html::State;
+use crate::parse::{Found, Node, parse};
+use crate::rewrite::{Additions, position, rewrite};
+
+/// The text of each template and what the guard added to it, by name.
+type Sources = BTreeMap<String, (TemplateName, String, Additions)>;
+
+/// The template engine: the guard in front of `minijinja`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Templates;
+
+/// A theme's compiled templates.
+pub struct Compiled {
+    environment: Environment<'static>,
+    names: Vec<TemplateName>,
+    /// The text of each template and what the guard added to it, by name.
+    sources: Sources,
+}
+
+/// Shows the names of the templates.
+impl std::fmt::Debug for Compiled {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Compiled")
+            .field("names", &self.names)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One template while it is checked.
+struct Checked<'s> {
+    name: &'s TemplateName,
+    file: PathBuf,
+    text: &'s str,
+    nodes: Vec<Node<'s>>,
+    found: Vec<Found>,
+    analysis: Option<Analysis>,
+}
+
+impl TemplateEngine for Templates {
+    type Templates = Compiled;
+
+    fn compile(
+        &self,
+        language: TemplateLanguage,
+        sources: &[TemplateSource<'_>],
+    ) -> Result<Compiled, Vec<TemplateProblem>> {
+        let TemplateLanguage::Jinja = language;
+        if let Some(beyond) = sources.get(TemplateLimits::TEMPLATES) {
+            return Err(vec![whole(
+                ProblemCode::TemplateTooMany,
+                beyond,
+                format!(
+                    "the theme has {} templates, more than {}",
+                    sources.len(),
+                    TemplateLimits::TEMPLATES
+                ),
+            )]);
+        }
+        let mut problems = Vec::new();
+        let mut checked: Vec<Checked<'_>> = Vec::new();
+        for source in sources {
+            match read(source) {
+                Ok(item) => checked.push(item),
+                Err(problem) => problems.push(problem),
+            }
+        }
+        links(&mut checked);
+        let mut environment = environment::environment();
+        let mut compiled = BTreeMap::new();
+        for item in &mut checked {
+            let mut text_problems = std::mem::take(&mut item.found);
+            text_problems.sort_by_key(|found| found.at);
+            if text_problems.is_empty() {
+                let escapers = item
+                    .analysis
+                    .as_ref()
+                    .map_or_else(BTreeMap::new, |analysis| analysis.escapers.clone());
+                let (rewritten, additions) = rewrite(item.text, &item.nodes, &escapers);
+                match environment.add_template_owned(item.name.as_str().to_owned(), rewritten) {
+                    Ok(()) => {
+                        compiled.insert(
+                            item.name.as_str().to_owned(),
+                            (item.name.clone(), item.text.to_owned(), additions),
+                        );
+                    }
+                    Err(error) => {
+                        let at = additions.original(error.range().map_or(0, |range| range.start));
+                        text_problems.push(Found::new(
+                            ProblemCode::TemplateSyntax,
+                            at,
+                            format!(
+                                "the template cannot be read: {}",
+                                error.detail().unwrap_or_default()
+                            ),
+                            parse::SYNTAX,
+                        ));
+                    }
+                }
+            }
+            problems.extend(text_problems.into_iter().map(|found| problem(item, found)));
+        }
+        if problems.is_empty() {
+            Ok(Compiled {
+                environment,
+                names: compiled.values().map(|(name, _, _)| name.clone()).collect(),
+                sources: compiled,
+            })
+        } else {
+            Err(problems)
+        }
+    }
+
+    fn render(
+        &self,
+        templates: &Compiled,
+        name: &TemplateName,
+        context: &Value,
+        time_zone: &TimeZoneName,
+        out: &mut String,
+    ) -> Result<(), RenderFailure> {
+        let template = templates
+            .environment
+            .get_template(name.as_str())
+            .map_err(|_| RenderFailure {
+                reason: RenderReason::NoTemplate,
+                template: name.clone(),
+                line: 0,
+                column: 0,
+            })?;
+        let mut page = errors::Page::after(out);
+        let rendered =
+            template.render_captured_to(object::root(context, time_zone.zone()), &mut page);
+        let over = page.over;
+        io::Write::flush(&mut page).unwrap_or_default();
+        page.end(out);
+        rendered
+            .map(drop)
+            .map_err(|error| errors::failure(&templates.sources, name, &error, over))
+    }
+
+    fn names<'t>(&self, templates: &'t Compiled) -> impl Iterator<Item = &'t TemplateName> {
+        templates.names.iter()
+    }
+}
+
+/// A problem of a whole file.
+fn whole(code: ProblemCode, source: &TemplateSource<'_>, message: String) -> TemplateProblem {
+    TemplateProblem {
+        code,
+        file: source.file.to_path_buf(),
+        line: 0,
+        column: 0,
+        help: Some(
+            match code {
+                ProblemCode::TemplateTooMany => {
+                    "merge templates, or delete those the theme does not use"
+                }
+                ProblemCode::TemplateTooLarge => "move parts of the template into partials",
+                _ => "save the file as UTF-8",
+            }
+            .to_owned(),
+        ),
+        message,
+    }
+}
+
+fn problem(item: &Checked<'_>, found: Found) -> TemplateProblem {
+    let (line, column) = position(item.text, found.at);
+    TemplateProblem {
+        code: found.code,
+        file: item.file.clone(),
+        line,
+        column,
+        message: found.message,
+        help: found.help,
+    }
+}
+
+/// Reads one template into its tree, or the problem of its file.
+fn read<'s>(source: &TemplateSource<'s>) -> Result<Checked<'s>, TemplateProblem> {
+    if source.text.len() > usize::try_from(TemplateLimits::TEMPLATE).unwrap_or(usize::MAX) {
+        return Err(whole(
+            ProblemCode::TemplateTooLarge,
+            source,
+            format!(
+                "the template has {} bytes, more than {}",
+                source.text.len(),
+                TemplateLimits::TEMPLATE
+            ),
+        ));
+    }
+    let text = std::str::from_utf8(source.text).map_err(|_| {
+        whole(
+            ProblemCode::TemplateEncoding,
+            source,
+            "the template is not UTF-8".to_owned(),
+        )
+    })?;
+    let (nodes, found) = match lex::lex(text) {
+        Ok(items) => parse(items),
+        Err(error) => (
+            Vec::new(),
+            vec![Found::new(
+                ProblemCode::TemplateSyntax,
+                error.at,
+                error.message,
+                parse::SYNTAX,
+            )],
+        ),
+    };
+    Ok(Checked {
+        name: source.name,
+        file: source.file.to_path_buf(),
+        text,
+        nodes,
+        found,
+        analysis: None,
+    })
+}
+
+/// Checks the partials and layouts that the templates name, then walks each template's HTML, each
+/// layout before the templates that build on it.
+fn links(checked: &mut [Checked<'_>]) {
+    let names: Vec<&str> = checked.iter().map(|item| item.name.as_str()).collect();
+    let edges: Vec<Vec<Edge>> = checked.iter().map(|item| edges(&item.nodes)).collect();
+    let (found, links) = graph(&names, &edges);
+    for (index, found) in found {
+        checked
+            .get_mut(index)
+            .into_iter()
+            .zip([found])
+            .for_each(|(item, found)| item.found.push(found));
+    }
+    for index in 0..checked.len() {
+        walk(checked, &links, index);
+    }
+    for (item, link) in checked.iter_mut().zip(&links) {
+        let ends_in_text = item
+            .analysis
+            .as_ref()
+            .and_then(|analysis| analysis.end.as_ref())
+            .is_none_or(State::is_text);
+        if link.included && !ends_in_text {
+            item.found.push(Found::new(
+                ProblemCode::TemplateBranches,
+                item.text.len(),
+                "the partial ends inside a tag or an element, and is included where HTML text is",
+                "close every tag and element that the partial opens",
+            ));
+        }
+    }
+}
+
+/// Walks the HTML of template `index`, after its layout's.
+fn walk(checked: &mut [Checked<'_>], links: &[Links], index: usize) {
+    let link = links.get(index).cloned().unwrap_or_default();
+    let done = checked
+        .get(index)
+        .is_none_or(|item| item.analysis.is_some());
+    if done || link.broken {
+        return;
+    }
+    let layout = link.layout.and_then(|layout| {
+        walk(checked, links, layout);
+        checked
+            .get(layout)
+            .and_then(|item| item.analysis.as_ref())
+            .map(|analysis| analysis.blocks.clone())
+    });
+    checked.get_mut(index).into_iter().for_each(|item| {
+        let analysis = analyse(&item.nodes, layout.as_ref(), &mut item.found);
+        item.analysis = Some(analysis);
+    });
+}
+
+/// The partials and layout that `nodes` name.
+fn edges(nodes: &[Node<'_>]) -> Vec<Edge> {
+    let mut found = Vec::new();
+    for node in nodes {
+        match node {
+            Node::Include { at, name } | Node::Extends { at, name } => found.push(Edge {
+                at: *at,
+                target: name.clone(),
+                extends: matches!(node, Node::Extends { .. }),
+            }),
+            Node::If { branches, .. } => branches
+                .iter()
+                .for_each(|branch| found.extend(edges(branch))),
+            Node::For {
+                body, otherwise, ..
+            } => {
+                found.extend(edges(body));
+                found.extend(edges(otherwise.as_deref().unwrap_or_default()));
+            }
+            Node::With { body, .. } | Node::Block { body, .. } => found.extend(edges(body)),
+            Node::Text { .. } | Node::Output { .. } => {}
+        }
+    }
+    found
+}

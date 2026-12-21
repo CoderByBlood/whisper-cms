@@ -208,6 +208,15 @@
   `whisper extension validate` and `install` list the events of a package. `whisper validate` reports the new
   problems `unknown-event`, `duplicate-event`, `events-without-handler`, `handler-without-events`, and `theme-events`.
 
+- Templates: a theme's templates are written in `jinja`, the language of Jinja and Twig, which its manifest names in
+  the new setting `template_language`. Every value is escaped for its place in the HTML, values in scripts, styles,
+  event attributes, and unquoted attributes are refused, and only HTML that WhisperCMS cleaned is shown as it is.
+  Templates are compiled whenever a theme is checked: `whisper validate`, `extension validate`, and `install` report
+  their problems with file, line, and column, and `whisper serve` leaves out a theme whose templates do not compile.
+  A page is at most 8 MiB, and its work is counted, so a template cannot run forever. See `docs/templates.md`.
+- `whisper theme render` renders a theme's template with a context from a JSON or TOML file, for theme authors.
+- `whisper extension validate` and `install` name the language of a theme's templates and how many there are.
+
 ## v0.0.1
 
 - Initial Version

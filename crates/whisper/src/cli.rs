@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 use adapter_telemetry::{LogFilter, LogFormat};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use domain::configuration::EnvironmentName;
+use domain::configuration::{EnvironmentName, TimeZoneName};
+use domain::template::TemplateName;
 
 /// The command line: global diagnostic options and one command.
 #[derive(Parser)]
@@ -87,6 +88,9 @@ pub enum Command {
     /// Checks, seals, and installs extensions.
     #[command(subcommand)]
     Extension(ExtensionCommand),
+    /// Tries the templates of themes.
+    #[command(subcommand)]
+    Theme(ThemeCommand),
     /// Serves the site to its visitors over HTTP. First brings the repository up to date and
     /// verifies it, checks the site, and indexes its content; then listens until it is stopped with
     /// Ctrl+C or by the system.
@@ -120,6 +124,7 @@ impl Command {
             Self::Extension(ExtensionCommand::Validate(_)) => "extension-validate",
             Self::Extension(ExtensionCommand::Seal(_)) => "extension-seal",
             Self::Extension(ExtensionCommand::Install(_)) => "extension-install",
+            Self::Theme(ThemeCommand::Render(_)) => "theme-render",
             Self::Serve(_) => "serve",
             Self::SelfTest(_) => "self-test",
         }
@@ -471,6 +476,49 @@ pub struct InstanceArgs {
 /// An environment's name given as an option.
 fn environment(text: &str) -> Result<EnvironmentName, String> {
     EnvironmentName::new(text).map_err(|error| error.to_string())
+}
+
+/// The `theme` commands (specs/023-template-engine/contracts/whisper-cli.md).
+#[derive(Subcommand)]
+pub enum ThemeCommand {
+    /// Renders a template of the theme in a folder with a context, and prints the HTML. The folder
+    /// need not be signed; nothing is written, and its module is not run.
+    Render(ThemeRenderArgs),
+}
+
+/// Options of `theme render`.
+#[derive(Args)]
+pub struct ThemeRenderArgs {
+    /// The folder of the theme.
+    #[arg(value_name = "FOLDER")]
+    pub folder: PathBuf,
+
+    /// The template, such as `post` for `templates/post.html`.
+    #[arg(value_name = "TEMPLATE", value_parser = template_name)]
+    pub template: TemplateName,
+
+    /// The values the template shows: a JSON file, or TOML when its name ends in `.toml`
+    /// [default: none].
+    #[arg(long, value_name = "FILE")]
+    pub context: Option<PathBuf>,
+
+    /// The IANA time zone that dates are shown in.
+    #[arg(long, value_name = "ZONE", default_value = "UTC", value_parser = time_zone)]
+    pub time_zone: TimeZoneName,
+
+    /// How to write the report.
+    #[arg(long, value_name = "FORMAT", default_value = "human")]
+    pub format: ReportFormat,
+}
+
+/// Parses the name of a template.
+fn template_name(text: &str) -> Result<TemplateName, String> {
+    TemplateName::new(text).map_err(|error| error.to_string())
+}
+
+/// Parses a `--time-zone` value.
+fn time_zone(text: &str) -> Result<TimeZoneName, String> {
+    TimeZoneName::parse(text).map_err(|error| error.to_string())
 }
 
 /// Options of `serve` (specs/018-server-runtime/contracts/whisper-cli.md).

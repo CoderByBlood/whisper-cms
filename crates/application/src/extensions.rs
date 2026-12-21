@@ -23,6 +23,7 @@ pub(crate) mod requests;
 mod review;
 mod sandbox;
 mod seal;
+mod templates;
 
 pub use check::{
     CheckError, CheckPorts, CheckedPackage, Operation, Trust, check_package, first_problem,
@@ -45,4 +46,4 @@ pub use review::{GrantAdvice, Notice, NoticeCode, grant_advice, review_grants};
 pub use sandbox::{
     Call, ExtensionState, ExtensionStates, Invocation, LineLevel, LogLine, Sandbox, SandboxError,
 };
-pub use seal::{SealError, SealOutcome, Sealed, seal_package};
+pub use seal::{SealError, SealOutcome, Sealed, seal_package, try_templates};

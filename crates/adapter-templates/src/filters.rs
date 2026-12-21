@@ -1,0 +1,230 @@
+//! The filters, tests, and functions of templates (research R11, `domain::template::FILTERS`).
+
+use std::borrow::Cow;
+use std::sync::Arc;
+
+use domain::template::TemplateLimits;
+use minijinja::value::{Value, ValueKind};
+use minijinja::{Environment, Error, ErrorKind, State};
+
+use crate::escape::{charge, percent, text};
+use crate::object::{Html, Pair, ZONE, Zone};
+
+/// The most decimals that `number` shows.
+const DECIMALS: usize = 20;
+
+/// Adds the filters, tests, and `range` to `environment`.
+pub(crate) fn register(environment: &mut Environment<'_>) {
+    environment.add_filter("default", default);
+    environment.add_filter("length", length);
+    environment.add_filter("lower", |state: &State<'_, '_>, value: &Value| {
+        changed(state, value, str::to_lowercase)
+    });
+    environment.add_filter("upper", |state: &State<'_, '_>, value: &Value| {
+        changed(state, value, str::to_uppercase)
+    });
+    environment.add_filter("trim", |state: &State<'_, '_>, value: &Value| {
+        changed(state, value, |text| text.trim().to_owned())
+    });
+    environment.add_filter("truncate", truncate);
+    environment.add_filter("join", join);
+    environment.add_filter("first", |value: &Value| end(value, true));
+    environment.add_filter("last", |value: &Value| end(value, false));
+    environment.add_filter("items", items);
+    environment.add_filter("date", date);
+    environment.add_filter("number", number);
+    environment.add_filter("urlencode", |state: &State<'_, '_>, value: &Value| {
+        changed(state, value, |text| percent(text, b"-._~"))
+    });
+    environment.add_filter("escape", Value::clone);
+    environment.add_filter("e", Value::clone);
+    environment.add_test("defined", |value: &Value| !value.is_undefined());
+    environment.add_test("undefined", Value::is_undefined);
+    environment.add_test("none", Value::is_none);
+    environment.add_test("empty", empty);
+    environment.add_test("even", |value: &Value| {
+        value.as_i64().is_some_and(|number| number % 2 == 0)
+    });
+    environment.add_test("odd", |value: &Value| {
+        value.as_i64().is_some_and(|number| number % 2 != 0)
+    });
+    environment.add_test("in", within);
+    environment.add_function("range", range);
+}
+
+/// The error of a value of the wrong kind.
+fn wrong(what: &str) -> Error {
+    Error::new(
+        ErrorKind::InvalidOperation,
+        format!("{what} is not of the kind that this needs"),
+    )
+}
+
+/// The text of a value that has one: text, a number, true or false, cleaned HTML, or nothing.
+fn textual(value: &Value) -> Result<Cow<'_, str>, Error> {
+    match value.kind() {
+        ValueKind::Seq | ValueKind::Map | ValueKind::Iterable | ValueKind::Bytes => {
+            Err(wrong("a list or fields"))
+        }
+        ValueKind::Plain if value.downcast_object_ref::<Html>().is_none() => {
+            Err(wrong("this value"))
+        }
+        _ => Ok(text(value)),
+    }
+}
+
+/// Whether a value is missing, `none`, or empty.
+fn empty(value: &Value) -> bool {
+    value.is_undefined()
+        || value.is_none()
+        || value
+            .downcast_object_ref::<Html>()
+            .map_or(value.len() == Some(0), |html| html.as_str().is_empty())
+}
+
+fn default(value: Value, other: Value) -> Value {
+    if empty(&value) { other } else { value }
+}
+
+fn length(value: &Value) -> Result<Value, Error> {
+    let count = match value.downcast_object_ref::<Html>() {
+        Some(html) => Some(html.as_str().chars().count()),
+        None if value.is_undefined() || value.is_none() => Some(0),
+        None => value.len(),
+    };
+    count
+        .map(Value::from)
+        .ok_or_else(|| wrong("a number or true or false"))
+}
+
+fn changed(
+    state: &State<'_, '_>,
+    value: &Value,
+    change: impl Fn(&str) -> String,
+) -> Result<Value, Error> {
+    let changed = change(&textual(value)?);
+    charge(state, changed.len()).map(|()| Value::from(changed))
+}
+
+fn truncate(state: &State<'_, '_>, value: &Value, most: usize) -> Result<Value, Error> {
+    changed(state, value, |text| {
+        if text.chars().count() <= most {
+            text.to_owned()
+        } else {
+            let kept: String = text.chars().take(most.saturating_sub(1)).collect();
+            if most == 0 {
+                kept
+            } else {
+                format!("{kept}…")
+            }
+        }
+    })
+}
+
+/// The items of a list, or the characters of text; nothing for a missing value.
+fn items_of(value: &Value) -> Result<Vec<Value>, Error> {
+    if value.is_undefined() || value.is_none() {
+        return Ok(Vec::new());
+    }
+    match value.kind() {
+        ValueKind::Seq | ValueKind::Iterable | ValueKind::String => {
+            value.try_iter().map(Iterator::collect)
+        }
+        _ => Err(wrong("this value")),
+    }
+}
+
+fn join(state: &State<'_, '_>, value: &Value, between: Option<&str>) -> Result<Value, Error> {
+    let items = items_of(value)?;
+    let texts = items
+        .iter()
+        .map(|item| textual(item).map(Cow::into_owned))
+        .collect::<Result<Vec<_>, _>>()?;
+    let joined = texts.join(between.unwrap_or_default());
+    charge(state, joined.len() + 32 * texts.len()).map(|()| Value::from(joined))
+}
+
+fn end(value: &Value, first: bool) -> Result<Value, Error> {
+    let items = items_of(value)?;
+    let item = if first { items.first() } else { items.last() };
+    Ok(item.cloned().unwrap_or_default())
+}
+
+fn items(state: &State<'_, '_>, value: &Value) -> Result<Value, Error> {
+    if value.is_undefined() || value.is_none() {
+        return Ok(Value::from(Vec::<Value>::new()));
+    }
+    if value.kind() != ValueKind::Map {
+        return Err(wrong("a value that is not fields"));
+    }
+    let mut keys: Vec<Value> = value.try_iter().map_or_default(Iterator::collect);
+    keys.sort();
+    let pairs = keys
+        .into_iter()
+        .map(|key| {
+            let item = value.get_item(&key).unwrap_or_default();
+            Value::from_object(Pair(key, item))
+        })
+        .collect::<Vec<_>>();
+    charge(state, 64 * pairs.len()).map(|()| Value::from(pairs))
+}
+
+fn date(state: &State<'_, '_>, value: &Value, format: &str) -> Result<Value, Error> {
+    if value.is_undefined() || value.is_none() {
+        return Ok(Value::from(""));
+    }
+    let written = textual(value)?;
+    let moment: jiff::Timestamp = written
+        .parse()
+        .map_err(|_| wrong("a date that is not RFC 3339"))?;
+    let zone = state
+        .lookup(ZONE)
+        .and_then(|zone| zone.downcast_object::<Zone>())
+        .map_or(jiff::tz::TimeZone::UTC, |zone: Arc<Zone>| zone.0.clone());
+    let shown = jiff::fmt::strtime::format(format, &moment.to_zoned_datetime(zone))
+        .map_err(|_| wrong("a format of `date`"))?;
+    charge(state, shown.len()).map(|()| Value::from(shown))
+}
+
+fn number(state: &State<'_, '_>, value: &Value, decimals: Option<usize>) -> Result<Value, Error> {
+    if value.is_undefined() || value.is_none() {
+        return Ok(Value::from(""));
+    }
+    let decimals = decimals.unwrap_or_default();
+    if decimals > DECIMALS || !value.is_number() {
+        return Err(wrong("a value that is not a number, or too many decimals,"));
+    }
+    let shown = match value.as_i64() {
+        Some(whole) if value.is_integer() && decimals == 0 => whole.to_string(),
+        Some(whole) if value.is_integer() => format!("{whole}.{}", "0".repeat(decimals)),
+        _ => format!(
+            "{:.*}",
+            decimals,
+            f64::try_from(value.clone()).unwrap_or_default()
+        ),
+    };
+    charge(state, shown.len()).map(|()| Value::from(shown))
+}
+
+fn within(value: &Value, other: &Value) -> bool {
+    match (value.as_str(), other.as_str()) {
+        (Some(part), Some(whole)) => whole.contains(part),
+        _ => other
+            .try_iter()
+            .is_ok_and(|mut items| items.any(|item| item == *value)),
+    }
+}
+
+/// `range(n)` is 0 to `n` − 1, and `range(a, b)` is `a` to `b` − 1, of at most
+/// [`TemplateLimits::RANGE`] numbers.
+fn range(first: i64, second: Option<i64>) -> Result<Value, Error> {
+    let (start, stop) = second.map_or((0, first), |stop| (first, stop));
+    let count = stop.saturating_sub(start);
+    if count > i64::try_from(TemplateLimits::RANGE).unwrap_or(i64::MAX) {
+        return Err(Error::new(
+            ErrorKind::OutOfFuel,
+            "a range has more than 10,000 numbers",
+        ));
+    }
+    Ok(Value::from((start..stop).collect::<Vec<i64>>()))
+}

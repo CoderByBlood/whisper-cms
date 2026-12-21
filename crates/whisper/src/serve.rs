@@ -17,6 +17,7 @@ use adapter_sandbox::{MemoryStates, PreparedModule, WasmSandbox};
 use adapter_secrets::{AnyKeySource, FileSecretsStore};
 use adapter_signing::SshSignatures;
 use adapter_telemetry::OtelMetrics;
+use adapter_templates::{Compiled, Templates};
 use adapter_wasm::WasmModules;
 use application::certificates::Step;
 use application::configuration::ProblemCode;
@@ -55,10 +56,10 @@ const RENDERED_BYTES: usize = 32 * 1024 * 1024;
 type Index = <RedbIndex as IndexStore>::Index;
 
 /// The extensions of the site, ready to be invoked.
-type Extensions = LoadedExtensions<PreparedModule>;
+type Extensions = LoadedExtensions<PreparedModule, Compiled>;
 
 /// What runs the extensions' handlers of events.
-type Bus = EventBus<WasmSandbox, MemoryStates, OtelMetrics>;
+type Bus = EventBus<WasmSandbox, MemoryStates, OtelMetrics, Compiled>;
 
 /// The site as this server answers from it.
 type Site = ServedSite<Index, CommitMedia, MemoryItems, Markdown, OtelMetrics>;
@@ -208,6 +209,7 @@ fn prepare(
             sandbox: &WasmSandbox::default(),
             store: &RedbIndex::new(directory.index()),
             metrics,
+            templates: &Templates,
         },
         settings,
         |environments: Option<&Environments>| {
@@ -431,7 +433,7 @@ const fn index_word(index: IndexUse) -> &'static str {
 }
 
 /// Says that `step` is done, or what it warns of.
-fn tell(format: ReportFormat, step: &StartStep<'_, PreparedModule>) {
+fn tell(format: ReportFormat, step: &StartStep<'_, PreparedModule, Compiled>) {
     let line = match step {
         StartStep::Warning(warning) => {
             warn(&warning_text(warning));

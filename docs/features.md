@@ -304,7 +304,7 @@ a budget. This replaces WordPress actions and filters. *(IX, XI)*
 
 ### 23. Template engine
 
-**Status:** Planned
+**Status:** Implemented — specs/023-template-engine/
 
 Implement the template engine as a runtime adapter: templates are precompiled when a theme is
 loaded and rendered by the host with a context the theme supplies, with partials, layouts, and

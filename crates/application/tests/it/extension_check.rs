@@ -12,12 +12,15 @@ use std::path::Path;
 use application::configuration::{Problem, ProblemCode, ReadError};
 use application::extensions::{
     CheckError, CheckPorts, Entries, ModuleError, Operation, PackageFiles, Trust, check_package,
+    try_templates,
 };
+use application::templates::TemplateEngine;
 use domain::extension::{
-    Capability, Digest, FileList, Import, Item, ModuleShape, PackageLimits, PackagePath,
+    Capability, Digest, FileList, Import, Item, Manifest, ModuleShape, PackageLimits, PackagePath,
 };
 use domain::policy::{ExtensionId, SigningKey};
-use testkit::fakes::{FakePackageFiles, FakeSignatures};
+use domain::template::TemplateName;
+use testkit::fakes::{FakeCompiled, FakePackageFiles, FakeSignatures, FakeTemplates};
 use testkit::packages::{Package, modules};
 
 use ProblemCode::{
@@ -520,6 +523,7 @@ fn a_file_that_cannot_be_read_is_reported() {
         verifier: ports.verifier,
         modules: ports.modules,
         metrics: ports.metrics,
+        templates: ports.templates,
     };
     let checked = check_package(&ports, Path::new(FOLDER), None, None, Operation::Validate);
     let found = places(checked);
@@ -810,4 +814,172 @@ fn every_problem_of_events_is_reported_at_once() {
         ]
     );
     assert!(found.iter().all(|(file, _)| file == "extension.toml"));
+}
+
+/// The line that names the language of the templates of [`theme`].
+const LANGUAGE: &str = "template_language = \"jinja\"\n";
+
+#[test]
+fn a_theme_with_broken_templates_is_refused_with_all_their_problems_beside_the_others() {
+    let package = signed(theme().with("templates/notes.txt", b"x")).with("assets/new.js", b"");
+    let mut shop = Shop::with(&package);
+    let post = TemplateName::new("post").unwrap();
+    shop.templates = FakeTemplates::default().finding(&post, ProblemCode::TemplateSyntax, 2, 5);
+    let found = problems(shop.check(None, None));
+    let spots: Vec<_> = found
+        .iter()
+        .map(|problem| {
+            (
+                place(problem),
+                problem.position.map(|at| (at.line, at.column)),
+            )
+        })
+        .collect();
+    assert_eq!(
+        spots,
+        [
+            (("assets/new.js".to_owned(), UnlistedFile), None),
+            (
+                (
+                    "templates/notes.txt".to_owned(),
+                    ProblemCode::TemplateNotHtml
+                ),
+                None
+            ),
+            (
+                (
+                    "templates/post.html".to_owned(),
+                    ProblemCode::TemplateSyntax
+                ),
+                Some((2, 5))
+            ),
+        ]
+    );
+    assert!(found.iter().all(|problem| problem.help.is_some()));
+}
+
+#[test]
+fn a_theme_whose_templates_compile_is_still_refused_for_a_file_that_is_no_template() {
+    let package = signed(theme().with("templates/notes.txt", b"x"));
+    let found = problems(Shop::with(&package).check(None, None));
+    let spots: Vec<_> = found.iter().map(place).collect();
+    assert_eq!(
+        spots,
+        [(
+            "templates/notes.txt".to_owned(),
+            ProblemCode::TemplateNotHtml
+        )]
+    );
+}
+
+#[test]
+fn a_theme_compiles_its_templates_and_a_plugin_compiles_none() {
+    for (package, compiled) in [(theme(), vec![vec!["post"]]), (plugin(), Vec::new())] {
+        let shop = Shop::with(&signed(package));
+        assert!(shop.check(None, None).is_ok());
+        let names: Vec<Vec<String>> = shop
+            .templates
+            .compiled()
+            .iter()
+            .map(|names| names.iter().map(ToString::to_string).collect())
+            .collect();
+        assert_eq!(names, compiled);
+    }
+}
+
+#[test]
+fn a_theme_with_templates_names_their_language_and_only_a_theme_may() {
+    let unnamed = theme().manifest_with(LANGUAGE, "");
+    let found = problems(Shop::with(&signed(unnamed)).check(None, None));
+    assert_eq!(
+        found.iter().map(place).collect::<Vec<_>>(),
+        one("extension.toml", ProblemCode::TemplateLanguage)
+    );
+    assert_eq!(found[0].setting.as_deref(), Some("template_language"));
+    let help = found[0].help.as_deref().unwrap();
+    assert!(help.contains("`jinja`"), "{help}");
+    let unknown = theme().manifest_with("\"jinja\"", "\"liquid\"");
+    assert_eq!(
+        refused(&signed(unknown)),
+        one("extension.toml", ProblemCode::TemplateLanguage)
+    );
+    let plugin = plugin().manifest_with(
+        "kind = \"plugin\"\n",
+        &format!("kind = \"plugin\"\n{LANGUAGE}"),
+    );
+    assert_eq!(
+        refused(&signed(plugin)),
+        one("extension.toml", ProblemCode::TemplateLanguage)
+    );
+}
+
+#[test]
+fn a_theme_without_templates_needs_no_language() {
+    let bare = theme()
+        .without("templates/post.html")
+        .manifest_with(LANGUAGE, "");
+    assert!(Shop::with(&signed(bare)).check(None, None).is_ok());
+}
+
+/// `try_templates` of `package`, unsigned, with `templates` for the engine.
+fn tried(
+    package: &Package,
+    templates: FakeTemplates,
+) -> Result<(Manifest, Option<FakeCompiled>), CheckError> {
+    let mut shop = Shop::new(package.add_to(FakePackageFiles::default(), Path::new(FOLDER)));
+    shop.templates = templates;
+    try_templates(&shop.ports(), Path::new(FOLDER))
+}
+
+/// specs/023-template-engine US4: an unsigned folder is checked as before sealing, and its
+/// templates are compiled.
+#[test]
+fn templates_are_tried_in_a_folder_that_is_not_signed() {
+    let engine = FakeTemplates::default();
+    let (manifest, templates) = tried(&theme(), engine.clone()).unwrap();
+    assert_eq!(manifest.id().to_string(), "acme/plain");
+    let names: Vec<_> = templates
+        .iter()
+        .flat_map(|templates| engine.names(templates))
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(names, ["post"]);
+    let (manifest, templates) = tried(&plugin(), FakeTemplates::default()).unwrap();
+    assert_eq!(manifest.id().to_string(), "acme/gallery");
+    assert!(templates.is_none());
+    assert!(matches!(
+        tried(&signed(theme()), FakeTemplates::default()),
+        Ok((_, Some(_)))
+    ));
+}
+
+#[test]
+fn templates_that_do_not_compile_are_refused_with_every_other_problem() {
+    let post = TemplateName::new("post").unwrap();
+    let engine = FakeTemplates::default().finding(&post, ProblemCode::TemplateSyntax, 1, 4);
+    let package = theme()
+        .with("templates/notes.txt", b"")
+        .manifest_with("host_interface = \"^0.3\"", "host_interface = \"^9.0\"");
+    let found = places(tried(&package, engine));
+    assert_eq!(
+        found,
+        [
+            ("extension.toml".to_owned(), ProblemCode::IncompatibleHost),
+            (
+                "templates/notes.txt".to_owned(),
+                ProblemCode::TemplateNotHtml
+            ),
+            (
+                "templates/post.html".to_owned(),
+                ProblemCode::TemplateSyntax
+            ),
+        ]
+    );
+    let gone = tried(&theme().without("extension.toml"), FakeTemplates::default());
+    assert_eq!(places(gone), one("extension.toml", MissingFile));
+    let error = try_templates(
+        &Shop::new(FakePackageFiles::default()).ports(),
+        Path::new(FOLDER),
+    );
+    assert!(matches!(error, Err(CheckError::NotFound)), "{error:?}");
 }

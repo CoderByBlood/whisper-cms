@@ -24,28 +24,32 @@ use crate::configuration::walk::shown_up_to;
 use crate::configuration::{ConfigurationFiles, Invalid, Problem, ProblemCode};
 use crate::repository::SignatureVerifier;
 use crate::telemetry::Metrics;
+use crate::templates::TemplateEngine;
 
 /// What loading extensions needs.
 #[derive(Debug)]
-pub struct LoadPorts<'a, F, D, V, W, M, S> {
+pub struct LoadPorts<'a, F, D, V, W, M, T, S> {
     /// What checking them needs.
-    pub check: CheckPorts<'a, F, D, V, W, M>,
+    pub check: CheckPorts<'a, F, D, V, W, M, T>,
     /// Prepares and tries them.
     pub sandbox: &'a S,
 }
 
-/// An extension that may be invoked: `L` is its module as the sandbox prepared it.
+/// An extension that may be invoked: `L` is its module as the sandbox prepared it, and `T` the
+/// compiled templates of a theme.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LoadedExtension<L> {
+pub struct LoadedExtension<L, T = ()> {
     /// The package, which passed every check.
     pub package: CheckedPackage,
     /// What it may use.
     pub access: Access,
     /// The module of the package.
     pub module: L,
+    /// The compiled templates of a theme that has them.
+    pub templates: Option<T>,
 }
 
-impl<L> LoadedExtension<L> {
+impl<L, T> LoadedExtension<L, T> {
     /// The extension's name.
     #[must_use]
     pub const fn id(&self) -> &ExtensionId {
@@ -55,14 +59,14 @@ impl<L> LoadedExtension<L> {
 
 /// What a server made of the installed packages.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LoadedExtensions<L> {
+pub struct LoadedExtensions<L, T = ()> {
     /// Those that may be invoked, in the order of their names.
-    pub loaded: Vec<LoadedExtension<L>>,
+    pub loaded: Vec<LoadedExtension<L, T>>,
     /// Those that are not loaded, in the order of their folders, after anything that is no package.
     pub refused: Vec<RefusedPackage>,
 }
 
-impl<L> Default for LoadedExtensions<L> {
+impl<L, T> Default for LoadedExtensions<L, T> {
     fn default() -> Self {
         Self {
             loaded: Vec::new(),
@@ -71,7 +75,25 @@ impl<L> Default for LoadedExtensions<L> {
     }
 }
 
-impl<L> LoadedExtensions<L> {
+impl<L, T> LoadedExtensions<L, T> {
+    /// These extensions without their compiled templates, for what does not show pages.
+    #[must_use]
+    pub fn without_templates(self) -> LoadedExtensions<L> {
+        LoadedExtensions {
+            loaded: self
+                .loaded
+                .into_iter()
+                .map(|one| LoadedExtension {
+                    package: one.package,
+                    access: one.access,
+                    module: one.module,
+                    templates: None,
+                })
+                .collect(),
+            refused: self.refused,
+        }
+    }
+
     /// Identifies which packages are loaded with which capabilities, which are refused for what
     /// reason, and who subscribes to which events.
     #[must_use]
@@ -97,17 +119,18 @@ impl<L> LoadedExtensions<L> {
 /// A package that does not pass one of these steps is refused with the reason, and nothing more is
 /// done with it. Never fails because of a package. Several are tried at a time.
 #[must_use]
-pub fn load_installed<F, D, V, W, M, S>(
-    ports: &LoadPorts<'_, F, D, V, W, M, S>,
+pub fn load_installed<F, D, V, W, M, T, S>(
+    ports: &LoadPorts<'_, F, D, V, W, M, T, S>,
     top: &Path,
     policy: &PolicySet,
-) -> LoadedExtensions<S::Module>
+) -> LoadedExtensions<S::Module, T::Templates>
 where
     F: PackageFiles,
     D: ConfigurationFiles,
     V: SignatureVerifier,
     W: ModuleReader,
     M: Metrics,
+    T: TemplateEngine,
     S: Sandbox,
 {
     let metrics = ports.check.metrics;
@@ -120,8 +143,14 @@ where
                 watch,
                 checked,
             } = candidate;
-            let tried = checked.map(|(package, module)| {
-                try_once(ports.sandbox, &folder, policy, package, &module)
+            let tried = checked.map(|(package, module, templates)| {
+                try_once(
+                    ports.sandbox,
+                    &folder,
+                    policy,
+                    (package, templates),
+                    &module,
+                )
             });
             (place, watch, tried)
         });
@@ -148,21 +177,21 @@ fn names(access: &Access, between: &str) -> String {
 }
 
 /// What came of preparing and trying an extension.
-struct Tried<L> {
+struct Tried<L, T> {
     id: ExtensionId,
     /// The trial and how long it took, if it came to that.
     trial: Option<(Invocation, Duration)>,
-    result: Result<LoadedExtension<L>, CheckError>,
+    result: Result<LoadedExtension<L, T>, CheckError>,
 }
 
 /// Decides what `package` at `folder` may use, and prepares and tries its `module`.
-fn try_once<S: Sandbox>(
+fn try_once<S: Sandbox, T>(
     sandbox: &S,
     folder: &Path,
     policy: &PolicySet,
-    package: CheckedPackage,
+    (package, templates): (CheckedPackage, Option<T>),
     module: &[u8],
-) -> Tried<S::Module> {
+) -> Tried<S::Module, T> {
     let manifest = package.manifest();
     let id = manifest.id().clone();
     let requests = &manifest.capabilities;
@@ -198,6 +227,7 @@ fn try_once<S: Sandbox>(
             package,
             access,
             module,
+            templates,
         }),
     }
 }
@@ -217,9 +247,9 @@ fn failed_start(folder: &Path, what: &str) -> Problem {
     ))
 }
 
-impl<L> Tried<L> {
+impl<L, T> Tried<L, T> {
     /// Writes to the log and counts what happened, and gives the extension.
-    fn tell(self, metrics: &impl Metrics) -> Result<LoadedExtension<L>, CheckError> {
+    fn tell(self, metrics: &impl Metrics) -> Result<LoadedExtension<L, T>, CheckError> {
         if let Some((trial, time)) = self.trial {
             let (_, told) = Told::decide(ExtensionState::default(), Duration::ZERO, &trial, time);
             told.write(metrics, &self.id, EntryPoint::Start, &trial);

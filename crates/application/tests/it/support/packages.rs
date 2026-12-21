@@ -19,6 +19,7 @@ use domain::policy::{
 };
 use testkit::fakes::{
     FakeConfigurationFiles, FakeMetrics, FakeModuleReader, FakePackageFiles, FakeSignatures,
+    FakeTemplates,
 };
 use testkit::git::Signer;
 use testkit::packages::{Package, modules};
@@ -32,6 +33,7 @@ pub struct Shop {
     pub documents: FakeConfigurationFiles,
     pub modules: FakeModuleReader,
     pub metrics: FakeMetrics,
+    pub templates: FakeTemplates,
 }
 
 /// The ports of a [`Shop`].
@@ -42,6 +44,7 @@ pub type Ports<'a> = CheckPorts<
     FakeSignatures,
     FakeModuleReader,
     FakeMetrics,
+    FakeTemplates,
 >;
 
 impl Shop {
@@ -53,6 +56,7 @@ impl Shop {
             modules: FakeModuleReader::default()
                 .shaping(&modules::echoing(1), modules::echoing_shape()),
             metrics: FakeMetrics::default(),
+            templates: FakeTemplates::default(),
         }
     }
 
@@ -68,6 +72,7 @@ impl Shop {
             verifier: &FakeSignatures,
             modules: &self.modules,
             metrics: &self.metrics,
+            templates: &self.templates,
         }
     }
 

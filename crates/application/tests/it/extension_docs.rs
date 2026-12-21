@@ -11,6 +11,7 @@ use domain::extension::{
     InvocationLimits, ModuleLimits, PackageLimits, PackagePath, Phase, REQUEST_HEADERS,
     RESPONSE_HEADERS, RequestBudget, Voice,
 };
+use domain::template::{FILTERS, Filter, RenderReason, TESTS, TemplateLanguage, TemplateLimits};
 
 const DOCS: &str = include_str!("../../../../docs/extensions.md");
 
@@ -115,6 +116,7 @@ fn every_reason_to_refuse_a_package_is_documented_with_what_to_do() {
         ProblemCode::UnknownEvent,
         ProblemCode::DuplicateEvent,
         ProblemCode::ThemeEvents,
+        ProblemCode::TemplateLanguage,
         ProblemCode::EventsWithoutHandler,
         ProblemCode::HandlerWithoutEvents,
         ProblemCode::UnknownImport,
@@ -345,4 +347,138 @@ fn the_events_phases_and_budgets_are_documented_as_they_are() {
         time.as_secs_f64() * 1_000.0
     );
     assert!(DOCS.contains(&sentence), "{sentence}");
+}
+
+const TEMPLATES: &str = include_str!("../../../../docs/templates.md");
+
+/// The cells of each table row under the heading `section` of docs/templates.md, without the
+/// table's head.
+fn template_rows(section: &str) -> Vec<Vec<&'static str>> {
+    let after = TEMPLATES.split_once(section).map_or("", |(_, after)| after);
+    let table = after
+        .lines()
+        .skip_while(|line| !line.starts_with("| "))
+        .take_while(|line| line.starts_with("| "));
+    table
+        .skip(2)
+        .map(|line| line.trim_matches('|').split(" | ").map(str::trim).collect())
+        .collect()
+}
+
+#[test]
+fn the_filters_and_tests_of_templates_are_those_that_templates_have() {
+    let expected = |filter: &Filter| {
+        vec![
+            format!("`{}{}`", filter.name, filter.arguments),
+            filter.gives.to_owned(),
+        ]
+    };
+    let rows = |section| {
+        template_rows(section)
+            .into_iter()
+            .map(|row| row.into_iter().map(str::to_owned).collect::<Vec<_>>())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        rows("\n## Filters\n"),
+        FILTERS.iter().map(expected).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        rows("\n## Tests\n"),
+        TESTS.iter().map(expected).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn every_problem_of_templates_and_reason_a_rendering_stops_is_documented() {
+    let codes = [
+        ProblemCode::TemplateSyntax,
+        ProblemCode::TemplateUnknownTag,
+        ProblemCode::TemplateUnsafePlace,
+        ProblemCode::TemplateUnsafeOutput,
+        ProblemCode::TemplateBranches,
+        ProblemCode::TemplateMissing,
+        ProblemCode::TemplateCircle,
+        ProblemCode::TemplateBlockTwice,
+        ProblemCode::TemplateTooDeep,
+        ProblemCode::TemplateTooLarge,
+        ProblemCode::TemplateTooMany,
+        ProblemCode::TemplateEncoding,
+        ProblemCode::TemplateNotHtml,
+        ProblemCode::TemplateLanguage,
+    ];
+    let problems = template_rows("\n## Problems\n");
+    let named: Vec<_> = problems.iter().map(|row| row[0].to_owned()).collect();
+    let expected: Vec<_> = codes
+        .iter()
+        .map(|code| format!("`{}`", code.as_str()))
+        .collect();
+    assert_eq!(named, expected);
+    assert!(problems.iter().all(|row| row.len() == 3), "{problems:?}");
+    let reasons = [
+        RenderReason::TooLarge,
+        RenderReason::TooMuchWork,
+        RenderReason::WrongKind,
+        RenderReason::NoTemplate,
+    ];
+    let stops: Vec<_> = reasons
+        .iter()
+        .map(|reason| vec![format!("`{}`", reason.as_str()), reason.says().to_owned()])
+        .collect();
+    let rows = TEMPLATES
+        .split_once("A rendering that stops says why")
+        .map_or("", |(_, after)| after);
+    let documented: Vec<Vec<String>> = rows
+        .lines()
+        .skip_while(|line| !line.starts_with("| "))
+        .take_while(|line| line.starts_with("| "))
+        .skip(2)
+        .map(|line| {
+            line.trim_matches('|')
+                .split(" | ")
+                .map(|cell| cell.trim().to_owned())
+                .collect()
+        })
+        .collect();
+    assert_eq!(documented, stops);
+}
+
+#[test]
+fn the_limits_of_templates_are_those_that_are_applied() {
+    let limits = [
+        format!("{} MiB", TemplateLimits::TEMPLATE >> 20),
+        format!(
+            "{},{:03}",
+            TemplateLimits::TEMPLATES / 1000,
+            TemplateLimits::TEMPLATES % 1000
+        ),
+        TemplateLimits::NESTING.to_string(),
+        TemplateLimits::DEPTH.to_string(),
+        format!("{} MiB", TemplateLimits::OUTPUT >> 20),
+        format!(
+            "{},{:03},{:03} steps",
+            TemplateLimits::WORK / 1_000_000,
+            TemplateLimits::WORK / 1000 % 1000,
+            TemplateLimits::WORK % 1000
+        ),
+        format!(
+            "{},{:03}",
+            TemplateLimits::RANGE / 1000,
+            TemplateLimits::RANGE % 1000
+        ),
+    ];
+    let documented: Vec<_> = template_rows("\n## Limits\n")
+        .into_iter()
+        .map(|row| row[1].to_owned())
+        .collect();
+    assert_eq!(documented, limits);
+    let language = TemplateLanguage::ALL
+        .iter()
+        .map(|language| language.as_str());
+    for name in language {
+        assert!(
+            TEMPLATES.contains(&format!("`template_language = \"{name}\"`")),
+            "{name}"
+        );
+    }
 }

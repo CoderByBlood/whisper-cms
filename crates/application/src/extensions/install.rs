@@ -17,6 +17,7 @@ use crate::configuration::{ConfigurationFiles, Invalid};
 use crate::policy::{PolicyEngine, load_policy};
 use crate::repository::SignatureVerifier;
 use crate::telemetry::Metrics;
+use crate::templates::TemplateEngine;
 
 /// What is to be installed, and where.
 #[derive(Clone, Copy, Debug)]
@@ -97,8 +98,8 @@ pub enum InstallError {
 /// # Errors
 ///
 /// [`InstallError`].
-pub fn install_package<F, D, V, W, M, E, L>(
-    ports: &CheckPorts<'_, F, D, V, W, M>,
+pub fn install_package<F, D, V, W, M, E, L, T>(
+    ports: &CheckPorts<'_, F, D, V, W, M, T>,
     engine: &E,
     working_copy: &L,
     installation: Installation<'_>,
@@ -111,6 +112,7 @@ where
     M: Metrics,
     E: PolicyEngine,
     L: PackagePlace,
+    T: TemplateEngine,
 {
     let Installation {
         folder,
@@ -180,8 +182,8 @@ enum Present {
 }
 
 /// What is at `folder`, where `package` belongs. A version whose publisher's key has been withdrawn is a package.
-fn present<F, D, V, W, M>(
-    ports: &CheckPorts<'_, F, D, V, W, M>,
+fn present<F, D, V, W, M, T>(
+    ports: &CheckPorts<'_, F, D, V, W, M, T>,
     folder: &Path,
     package: &CheckedPackage,
     policy: &PolicySet,
@@ -191,6 +193,7 @@ where
     D: ConfigurationFiles,
     V: SignatureVerifier,
     W: ModuleReader,
+    T: TemplateEngine,
 {
     let id = package.manifest().id();
     let check = |policy| {
