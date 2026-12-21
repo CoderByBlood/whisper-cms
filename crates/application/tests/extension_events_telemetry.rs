@@ -127,8 +127,12 @@ fn key(values: &[&str]) -> Vec<String> {
 /// Nothing of the request is in `captured`.
 fn without_data(captured: &Captured) {
     let text = format!("{captured:?}");
-    for secret in [SECRET, "private", "Private"] {
-        assert!(!text.contains(secret), "{secret}: {text}");
+    // The message names which value got in, and never the value itself.
+    for (at, secret) in [SECRET, "private", "Private"].iter().enumerate() {
+        assert!(
+            !text.contains(secret),
+            "value {at} of the request is in the telemetry"
+        );
     }
 }
 
