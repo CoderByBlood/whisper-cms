@@ -48,9 +48,9 @@ pub enum Invoked {
 ///
 /// Runs in the span `whisper.extension.invoke`. Writes the extension's lines to the log with its
 /// name, and what it was denied, how it failed, and every change of its quarantine.
-pub fn invoke<S, T, M>(
+pub fn invoke<S, T, M, C>(
     ports: &InvokePorts<'_, S, T, M>,
-    extension: &LoadedExtension<S::Module>,
+    extension: &LoadedExtension<S::Module, C>,
     call: &Call,
     now: Duration,
 ) -> Invoked

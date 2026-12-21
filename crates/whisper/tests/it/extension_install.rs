@@ -309,6 +309,7 @@ pub fn no_change_is_installed(step: usize) {
         verifier: &SshSignatures,
         modules: &WasmModules::default(),
         metrics: &FakeMetrics::default(),
+        templates: &adapter_templates::Templates,
     };
     let installation = Installation {
         folder: &folder,

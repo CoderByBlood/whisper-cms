@@ -1,0 +1,410 @@
+//! The language at its edges, through the port: what the guard reads as minijinja does, what it
+//! refuses, the place it finds for each output, and what the filters give
+//! (specs/023-template-engine/contracts/template-languages.md).
+
+#![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+
+use std::path::PathBuf;
+
+use adapter_templates::Templates;
+use application::configuration::ProblemCode;
+use application::templates::{TemplateEngine, TemplateSource};
+use domain::configuration::TimeZoneName;
+use domain::html::RenderedContent;
+use domain::template::{CleanedHtml, Decimal, RenderReason, TemplateLanguage, TemplateName, Value};
+
+/// What a theme gives for its first template.
+#[derive(Debug, PartialEq, Eq)]
+enum Outcome {
+    /// The page.
+    Page(String),
+    /// The codes of the theme's problems, with each one's template, line, and column.
+    Problems(Vec<(ProblemCode, String, u32, u32)>),
+    /// Why and where the rendering stopped.
+    Stopped(RenderReason, String, u32, u32),
+}
+
+use Outcome::{Page, Problems, Stopped};
+
+/// What escaping `<"'&>` gives.
+const ESCAPED: &str = "&lt;&quot;&#39;&amp;&gt;";
+
+/// The values that the cases show.
+fn context() -> Value {
+    let html = CleanedHtml::from(RenderedContent {
+        html: "<b>cleaned</b>".to_owned(),
+        outline: Vec::new(),
+    });
+    let fields = Value::fields([("b", Value::Integer(2)), ("a", Value::text("one"))]);
+    Value::fields([
+        ("x", Value::text("<\"'&>")),
+        ("n", Value::Integer(7)),
+        ("half", Value::Decimal(Decimal::new(0.5).unwrap())),
+        ("xs", Value::list([Value::text("ab"), Value::text("cd")])),
+        (
+            "spaced",
+            Value::list([Value::text("a b"), Value::text("c")]),
+        ),
+        ("f", fields),
+        ("date", Value::text("2026-03-01T23:30:00Z")),
+        ("body", Value::Html(html)),
+        (
+            "huge",
+            Value::text(&format!("javascript:{}", "a".repeat(1 << 16))),
+        ),
+    ])
+}
+
+/// What the theme `templates` gives for its first template with `context`.
+fn theme_with(templates: &[(&str, &str)], context: &Value) -> Outcome {
+    let named: Vec<(TemplateName, PathBuf, &str)> = templates
+        .iter()
+        .map(|(name, text)| {
+            (
+                TemplateName::new(name).unwrap(),
+                PathBuf::from(format!("templates/{name}.html")),
+                *text,
+            )
+        })
+        .collect();
+    let sources: Vec<TemplateSource<'_>> = named
+        .iter()
+        .map(|(name, file, text)| TemplateSource {
+            name,
+            file,
+            text: text.as_bytes(),
+        })
+        .collect();
+    let compiled = match Templates.compile(TemplateLanguage::Jinja, &sources) {
+        Ok(compiled) => compiled,
+        Err(problems) => {
+            return Problems(
+                problems
+                    .iter()
+                    .map(|problem| {
+                        let file = problem.file.display().to_string();
+                        (problem.code, file, problem.line, problem.column)
+                    })
+                    .collect(),
+            );
+        }
+    };
+    let mut out = String::new();
+    let first = named.first().map(|(name, _, _)| name.clone());
+    let first = first.unwrap();
+    match Templates.render(&compiled, &first, context, &TimeZoneName::utc(), &mut out) {
+        Ok(()) => Page(out),
+        Err(failure) => Stopped(
+            failure.reason,
+            failure.template.as_str().to_owned(),
+            failure.line,
+            failure.column,
+        ),
+    }
+}
+
+/// What the template `text` gives with [`context`].
+fn page(text: &str) -> Outcome {
+    theme_with(&[("page", text)], &context())
+}
+
+/// The problems of the template `page`: each one's code, line, and column.
+fn problems(found: &[(ProblemCode, u32, u32)]) -> Outcome {
+    Problems(
+        found
+            .iter()
+            .map(|(code, line, column)| (*code, "templates/page.html".to_owned(), *line, *column))
+            .collect(),
+    )
+}
+
+/// Checks every case, and reports those that give something else.
+fn check(cases: &[(&str, Outcome)]) {
+    let wrong: Vec<String> = cases
+        .iter()
+        .filter_map(|(text, expected)| {
+            let gave = page(text);
+            (gave != *expected)
+                .then(|| format!("{text:?}\n  expected {expected:?}\n  gave     {gave:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+fn text(page: &str) -> Outcome {
+    Page(page.to_owned())
+}
+
+#[test]
+fn comments_whitespace_control_and_raw_text_are_read_as_minijinja_reads_them() {
+    use ProblemCode::TemplateSyntax as Syntax;
+    check(&[
+        ("a {# note #} b", text("a  b")),
+        ("a {#- note -#} b", text("ab")),
+        ("a {# not closed", problems(&[(Syntax, 1, 5)])),
+        ("a\n{%+ if true %}x{% endif %}", text("a\nx")),
+        (
+            "{%- raw -%}  {{ x }} {% if %}  {%- endraw -%} b",
+            text("{{ x }} {% if %}b"),
+        ),
+        ("{% raw %}{{ x }}", problems(&[(Syntax, 1, 10)])),
+        ("a {% if n", problems(&[(Syntax, 1, 3)])),
+    ]);
+}
+
+#[test]
+fn strings_and_numbers_are_read_as_minijinja_reads_them() {
+    use ProblemCode::TemplateSyntax as Syntax;
+    check(&[
+        ("{{ \"a\\\"b\" }} {{ 'it\\'s' }}", text("a&quot;b it&#39;s")),
+        ("{{ \"open }}", problems(&[(Syntax, 1, 4)])),
+        ("{{ x @ n }}", problems(&[(Syntax, 1, 6)])),
+        (
+            "{{ 1.5 }} {{ 0x1F }} {{ 0Xff }} {{ 0b101 }} {{ 0o17 }} {{ 1_000 }}",
+            text("1.5 31 255 5 15 1000"),
+        ),
+        (
+            "{{ 1e3 }} {{ 2.5e-1 }} {{ 1.e2 }}",
+            text("1000.0 0.25 100.0"),
+        ),
+        ("{{ xs.1.0 }}|{{ 1.real }}|", text("c||")),
+        ("{{ 1_ }}", problems(&[(Syntax, 1, 4)])),
+        ("{{ 0x }}", problems(&[(Syntax, 1, 4)])),
+        ("{{ 0b2 }}", problems(&[(Syntax, 1, 4)])),
+    ]);
+}
+
+#[test]
+fn tags_that_are_not_written_as_the_language_has_them_are_problems() {
+    use ProblemCode::{TemplateSyntax as Syntax, TemplateUnknownTag as Unknown};
+    let deep = format!("{}{}", "{% if n %}".repeat(65), "{% endif %}".repeat(65));
+    check(&[
+        ("{% %}", problems(&[(Syntax, 1, 1)])),
+        (
+            "{% macro m() %}{% %}{% if n %}{{ n }}{% endmacro %}ok",
+            problems(&[(Unknown, 1, 1)]),
+        ),
+        (&deep, problems(&[(Syntax, 1, 641)])),
+        (
+            "{% if n %}{% else n %}{% endif %}",
+            problems(&[(Syntax, 1, 11)]),
+        ),
+        (
+            "{% block a %}{% endblock b %}",
+            problems(&[(Syntax, 1, 14)]),
+        ),
+        ("{% if n %}{% endif n %}", problems(&[(Syntax, 1, 11)])),
+        (
+            "{% block a %}{% endblock a b %}",
+            problems(&[(Syntax, 1, 14)]),
+        ),
+        ("{% block %}{% endblock %}", problems(&[(Syntax, 1, 1)])),
+        ("{% for x %}{% endfor %}", problems(&[(Syntax, 1, 1)])),
+        ("{% for 1 in xs %}{% endfor %}", problems(&[(Syntax, 1, 1)])),
+        (
+            "{% with a = 1, b = xs %}{{ a }}{{ b|join }}{% endwith %}",
+            text("1abcd"),
+        ),
+        (
+            "{% with a.b = 1 %}{% endwith %}",
+            problems(&[(Syntax, 1, 1)]),
+        ),
+        ("{% with a %}{% endwith %}", problems(&[(Syntax, 1, 1)])),
+    ]);
+}
+
+#[test]
+fn expressions_that_the_language_does_not_offer_are_problems() {
+    use ProblemCode::{TemplateSyntax as Syntax, TemplateUnknownTag as Unknown};
+    check(&[
+        ("{{ n - n }}", problems(&[(Unknown, 1, 6)])),
+        ("{{ __x() }}", problems(&[(Unknown, 1, 4)])),
+        ("{{ super() ~ x }}", problems(&[(Unknown, 1, 9)])),
+        ("{{ \"a\"() }}", problems(&[(Unknown, 1, 7)])),
+        ("{{ x ~ (n) }}", Page(format!("{ESCAPED}7"))),
+        ("{{ x y }}", problems(&[(Syntax, 1, 6)])),
+    ]);
+}
+
+#[test]
+fn the_place_of_an_output_follows_the_html_around_it() {
+    use ProblemCode::TemplateUnsafePlace as Unsafe;
+    check(&[
+        ("<?x>{{ x }}", Page(format!("<?x>{ESCAPED}"))),
+        (
+            "</>{{ x }}</ p>{{ x }}",
+            Page(format!("</>{ESCAPED}</ p>{ESCAPED}")),
+        ),
+        ("<p a/>{{ x }}", Page(format!("<p a/>{ESCAPED}"))),
+        (
+            "<svg><![CDATA[ a ]]>{{ x }}</svg>",
+            Page(format!("<svg><![CDATA[ a ]]>{ESCAPED}</svg>")),
+        ),
+        (
+            "<svg><![CDATA[ {{ x }} ]]></svg>",
+            problems(&[(Unsafe, 1, 16)]),
+        ),
+        (
+            "<br/>{{ x }}<br />{{ x }}",
+            Page(format!("<br/>{ESCAPED}<br />{ESCAPED}")),
+        ),
+        (
+            "<p a=bc>{{ x }}<p a=b c>{{ x }}",
+            Page(format!("<p a=bc>{ESCAPED}<p a=b c>{ESCAPED}")),
+        ),
+        (
+            "<p a=\"b\"c=\"{{ x }}\">",
+            Page(format!("<p a=\"b\"c=\"{ESCAPED}\">")),
+        ),
+        (
+            "<script><<</script>{{ x }}",
+            Page(format!("<script><<</script>{ESCAPED}")),
+        ),
+        ("<plaintext>{{ x }}", problems(&[(Unsafe, 1, 12)])),
+        (
+            "<p class=\"a\"{% if n %} hidden{% endif %}>{{ x }}",
+            Page(format!("<p class=\"a\" hidden>{ESCAPED}")),
+        ),
+        (
+            "<a href=\"{% if n %}{{ x }}{% endif %}/{{ x }}\">",
+            Page(format!("<a href=\"{ESCAPED}/%3C%22%27%26%3E\">")),
+        ),
+        (
+            "<a href=\"{% if n %}{% else %}{{ x }}{% endif %}/{{ x }}\">",
+            Page("<a href=\"/%3C%22%27%26%3E\">".to_owned()),
+        ),
+        (
+            "<a href=\"{% for p in spaced %}{{ p }}{% endfor %}\">",
+            text("<a href=\"a%20bc\">"),
+        ),
+        (
+            "<a href=\"/{{ \"é ü\" }}\">",
+            text("<a href=\"/%C3%A9%20%C3%BC\">"),
+        ),
+        (
+            "<a href=\"{{ huge|truncate(11) }}\">",
+            text("<a href=\"javascript…\">"),
+        ),
+    ]);
+}
+
+#[test]
+fn blocks_and_layouts_that_do_not_fit_are_problems() {
+    use ProblemCode::{TemplateBranches as Branches, TemplateMissing as Missing};
+    check(&[(
+        "{% block a %}<p{% endblock %}>",
+        problems(&[(Branches, 1, 1)]),
+    )]);
+    let chain = theme_with(
+        &[
+            (
+                "post",
+                "{% extends \"base\" %}{% block a %}{{ x }}{% endblock %}",
+            ),
+            ("base", "{% extends \"gone\" %}"),
+        ],
+        &context(),
+    );
+    assert_eq!(
+        chain,
+        Problems(vec![(Missing, "templates/base.html".to_owned(), 1, 1)])
+    );
+}
+
+#[test]
+fn filters_and_tests_take_the_kinds_of_values_they_name() {
+    let wrong = |line, column| Stopped(RenderReason::WrongKind, "page".to_owned(), line, column);
+    check(&[
+        ("{{ xs|upper }}", wrong(1, 7)),
+        ("{{ f|upper }}", wrong(1, 6)),
+        ("{{ range|upper }}", wrong(1, 10)),
+        (
+            "{{ body|upper }}|{{ body|length }}",
+            text("&lt;B&gt;CLEANED&lt;/B&gt;|14"),
+        ),
+        ("{{ n|length }}", wrong(1, 6)),
+        ("{{ n|first }}", wrong(1, 6)),
+        ("{{ xs|date(\"%Y\") }}", wrong(1, 7)),
+        ("{{ gone|length }}|{{ range(2, 4)|join }}", text("0|23")),
+        (
+            "{{ x|default(\"d\") }}|{% if body is empty %}no{% else %}{{ body|default(\"d\") }}{% endif %}",
+            Page(format!("{ESCAPED}|<b>cleaned</b>")),
+        ),
+        (
+            "{{ \"ab\"|truncate(5) }}|{{ \"abc\"|truncate(0) }}|",
+            text("ab||"),
+        ),
+        (
+            "{{ gone|join }}|{{ gone|first }}|{{ gone|items|length }}|",
+            text("||0|"),
+        ),
+        ("{{ n|join }}", wrong(1, 6)),
+        ("{{ [xs, xs]|join }}", wrong(1, 13)),
+        ("{{ xs|items }}", wrong(1, 7)),
+        ("{{ date|date(\"%\") }}", wrong(1, 9)),
+        ("{{ gone|date(\"%Y\") }}|{{ gone|number }}|", text("||")),
+        ("{{ \"a\"|number }}", wrong(1, 8)),
+        ("{{ half|number(21) }}", wrong(1, 9)),
+        (
+            "{{ \"b\" is in \"abc\" }} {{ \"ab\" is in xs }} {{ 3 is in xs }}",
+            text("True True False"),
+        ),
+        (
+            "{{ \"b\" is in(\"abc\") }} {{ n is even() }} {{ n is not even() }}",
+            text("True False True"),
+        ),
+    ]);
+}
+
+#[test]
+fn the_values_of_a_context_behave_as_their_kinds() {
+    check(&[
+        ("{% if body %}shown{% endif %}", text("shown")),
+        ("{{ body ~ \"!\" }}", text("&lt;b&gt;cleaned&lt;/b&gt;!")),
+        ("{{ f|length }}", text("2")),
+        (
+            "{% for p in f|items %}{{ p|join(\"=\") }}{{ p.key }}{{ p.other }};{% endfor %}",
+            text("a=onea;b=2b;"),
+        ),
+    ]);
+    assert_eq!(
+        theme_with(&[("page", "[{{ x }}]")], &Value::text("not fields")),
+        text("[]"),
+        "a context that is not fields gives no names"
+    );
+}
+
+#[test]
+fn a_rendering_that_stops_is_told_where_in_the_file_it_stopped() {
+    // The guard adds `(` and `)|__url_start` to this output, and the escaper runs out of work: the
+    // place is the end of the output in the file, where the escaper was added, not a place in what
+    // the guard added.
+    let endless = "<ul>\n{% for i in range(10000) %}<li><a href=\"{{ huge }}\">{% endfor %}";
+    assert_eq!(
+        page(endless),
+        Stopped(RenderReason::TooMuchWork, "page".to_owned(), 2, 49)
+    );
+    let after = "<p title=\"{{ x }}\">\n{% for c in n %}{% endfor %}";
+    assert_eq!(
+        page(after),
+        Stopped(RenderReason::WrongKind, "page".to_owned(), 2, 13)
+    );
+    let before = "{% for c in n %}{% endfor %}\n<p title=\"{{ x }}\">";
+    assert_eq!(
+        page(before),
+        Stopped(RenderReason::WrongKind, "page".to_owned(), 1, 13)
+    );
+}
+
+#[test]
+fn compiled_templates_name_themselves_when_debugged() {
+    let name = TemplateName::new("page").unwrap();
+    let file = PathBuf::from("templates/page.html");
+    let sources = [TemplateSource {
+        name: &name,
+        file: &file,
+        text: b"x",
+    }];
+    let compiled = Templates.compile(TemplateLanguage::Jinja, &sources);
+    assert!(format!("{compiled:?}").contains("page"));
+}

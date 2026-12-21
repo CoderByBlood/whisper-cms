@@ -120,7 +120,8 @@ install a subscriber, built by `adapter-telemetry`; libraries never set up outpu
   around each request. `whisper.extension.invoke` (fields `extension`, its name, `entry`, `outcome`, as the metric
   `whisper.extension.invocations`, and `work`, the units it did) around each invocation of an extension.
   `whisper.extension.dispatch` (fields `event`, its name, and `handlers`, how many subscribe to it) around the handlers of
-  each event, with their invocations in it. None records an address, where a redirect leads, path, title, name, slug,
+  each event, with their invocations in it. `whisper.template.render` (fields `theme`, `template`, and `outcome` and
+  `reason`, as the metric `whisper.template.renderings`) around each rendering of a template. None records an address, where a redirect leads, path, title, name, slug,
   field value, body, or anything of an event's data.
 - **Events** say what happened in a short lowercase sentence without a trailing full stop, with the
   details as fields: `tracing::warn!(attempt, "retrying the push")`.
@@ -130,6 +131,9 @@ install a subscriber, built by `adapter-telemetry`; libraries never set up outpu
   `debug` event `a handler was skipped` with `extension`, `event`, and `outcome`. A call that its phase does not allow is
   the `warn` event `an extension made a call that its phase does not allow` with `extension`, `entry`, `call`, and
   `times`, at most once a minute for each extension; it is counted every time.
+- **A template that fails to render** is the `warn` event `a template failed to render` with `theme`, `template` (the
+  partial or layout where it failed), `line`, `column`, and `reason`, and never a value of what it was rendered with
+  (docs/templates.md).
 - **Levels:**
 
   | Level | Use it for |
@@ -192,6 +196,8 @@ for durations and sizes), or a `Gauge` (a current value).
 | `whisper.certificate.in_use` | gauge | `1` | `names`, `issuer` | 1 for the certificate in use, and 0 for those before it. Its labels are the certificate's own text, which every visitor is shown. The end is in the `info` event `a certificate is in use`. |
 | `whisper.certificate.attempts` | counter | `1` | `outcome` | Attempts of `whisper serve` to obtain a certificate by itself; `outcome` is `success`, `unreachable`, `timed_out`, `refused`, `unknown_account`, `unproved`, `no_way`, `invalid`, or `not_stored`. Each runs in span `whisper.certificate.attempt` with its `outcome`. One that failed emits a `warn` event, `no certificate was obtained`, with the `error` and when the `next` attempt is. A certificate that should have been renewed emits a `warn` event once a day, `the certificate was not renewed`, and in its last 7 days an `error` event, `the certificate was not renewed and ends soon`. Keys and the account are never recorded. |
 | `whisper.content.renders` | counter | `1` | `outcome` | Asks for an item's rendered content by `whisper serve`; `outcome` is `made`, or `reused` when what was kept in memory is still right. Which item is never recorded. Themes will be the first to ask (docs/features.md, feature 25). |
+| `whisper.template.renderings` | counter | `1` | `outcome`, `reason` | Renderings of a theme's templates; `outcome` is `rendered` or `failed`, and `reason` is `none` or why it failed: `no-template`, `wrong-kind`, `too-much-work`, or `too-large` (docs/templates.md). Which theme and template is in the logs and in the span `whisper.template.render`. |
+| `whisper.template.render.duration` | histogram | `s` | `outcome` | Time that a rendering of a template took. |
 
 ## Instrumenting a use case
 

@@ -9,6 +9,7 @@ mod location;
 mod package;
 mod parse;
 mod render;
+mod template_context;
 mod yaml;
 
 pub use content::ContentDirectory;
@@ -20,4 +21,5 @@ pub use parse::parse;
 pub use render::{
     render_identities, render_roles, render_settings, render_signers, render_site_configuration,
 };
+pub use template_context::template_context;
 pub use yaml::{MAX_YAML_DEPTH, parse_yaml};

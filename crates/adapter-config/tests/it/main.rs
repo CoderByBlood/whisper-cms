@@ -13,4 +13,5 @@ mod package;
 mod parse;
 mod policy_fingerprint;
 mod render;
+mod template_context;
 mod yaml;

@@ -254,6 +254,7 @@ fn the_result_is_the_same_from_a_commit() {
         verifier: ports.verifier,
         modules: ports.modules,
         metrics: ports.metrics,
+        templates: ports.templates,
     };
     let committed = check_installed(&ports, Path::new("extensions"), Some(&acme()));
     let folder = check(&shop, Some(&acme()));

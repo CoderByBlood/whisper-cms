@@ -21,6 +21,7 @@ adapter-sandbox = { path = "../adapter-sandbox" }
 adapter-secrets = { path = "../adapter-secrets" }
 adapter-signing = { path = "../adapter-signing" }
 adapter-telemetry = { path = "../adapter-telemetry" }
+adapter-templates = { path = "../adapter-templates" }
 adapter-wasm = { path = "../adapter-wasm" }
 application = { path = "../application" }
 clap = { workspace = true, features = ["env"] }

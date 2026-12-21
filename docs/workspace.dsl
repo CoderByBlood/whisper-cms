@@ -63,7 +63,7 @@ workspace {
                 # Stateful runtime services: adapters behind application ports
                 group "Runtime adapters" {
                     ExtensionHost = component ExtensionHost "Extension Host (adapter-sandbox: runs each invocation in a sandbox of its own, with only the granted capabilities and within its budget)" "Rust" "Component,Adapter,Runtime"
-                    TemplateEngine = component TemplateEngine "Template Engine (adapter crate; renders precompiled theme templates)" "Rust" "Component,Adapter,Runtime"
+                    TemplateEngine = component TemplateEngine "Template Engine (adapter-templates: a guard that escapes every output for its place, then minijinja; compiles themes' templates when their packages are checked and renders them within limits)" "Rust" "Component,Adapter,Runtime"
                     AgentRuntime = component AgentRuntime "Agent Runtime (adapter crate; schedules and supervises agent tasks outside the request path)" "Rust" "Component,Adapter,Runtime"
                 }
 
@@ -101,6 +101,7 @@ workspace {
                 ExtensionHost -> PolicyEngine "Checks capabilities and policies"
                 CoreServices -> SignatureVerifier "Verifies the signatures of commits and extension packages"
                 CoreServices -> ModuleChecker "Checks the modules of extension packages"
+                CoreServices -> TemplateEngine "Compiles a theme's templates when its package is checked (TemplateEngine port)"
                 CoreServices -> ExtensionHost "Hands over the modules of checked extension packages at startup, and tries each once"
                 CoreServices -> EventBus "Hands over the loaded extensions and their subscriptions; emits system events"
                 CoreServices -> IndexAdapter "Updates and queries the content index"

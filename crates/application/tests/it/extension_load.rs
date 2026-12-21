@@ -12,9 +12,11 @@ use application::extensions::{
     Call, Invocation, LoadPorts, LoadedExtensions, Sandbox, SandboxError, load_installed,
     subscriptions, subscriptions_left_out,
 };
+use application::templates::TemplateEngine;
 use domain::extension::{Access, Capability, Ending, EventName, Need};
 use domain::policy::{Grants, PolicySet};
-use testkit::fakes::{FakePackageFiles, FakeSandbox};
+use domain::template::TemplateName;
+use testkit::fakes::{FakeCompiled, FakePackageFiles, FakeSandbox, FakeTemplates};
 use testkit::packages::Package;
 
 use crate::support::packages::{Shop, all, extension, granting, module, policy, signed};
@@ -42,7 +44,7 @@ fn load<S: Sandbox>(shop: &Shop, sandbox: &S, policy: &PolicySet) -> LoadedExten
         check: shop.ports(),
         sandbox,
     };
-    load_installed(&ports, Path::new(TOP), policy)
+    load_installed(&ports, Path::new(TOP), policy).without_templates()
 }
 
 fn loaded<L>(found: &LoadedExtensions<L>) -> Vec<String> {
@@ -350,4 +352,101 @@ fn an_optional_observe_requests_that_is_not_granted_leaves_out_the_events_of_req
         left_out,
         [("acme/a".to_owned(), vec![EventName::RequestReceived])]
     );
+}
+
+fn theme(id: &str) -> Package {
+    Package::theme(id, "1.0.0")
+}
+
+/// The names of the templates that each loaded extension keeps, by its id.
+fn kept(
+    shop: &Shop,
+    found: &LoadedExtensions<Vec<u8>, FakeCompiled>,
+) -> Vec<(String, Vec<String>)> {
+    let loaded = found.loaded.iter();
+    loaded
+        .map(|one| {
+            let names = one
+                .templates
+                .iter()
+                .flat_map(|templates| shop.templates.names(templates));
+            (
+                one.id().to_string(),
+                names.map(ToString::to_string).collect(),
+            )
+        })
+        .collect()
+}
+
+/// specs/023-template-engine US2: compiled with the package check, and kept by the theme.
+#[test]
+fn a_loaded_theme_keeps_its_compiled_templates_and_a_plugin_has_none() {
+    let shop = installed(&[
+        ("acme/a", plugin("acme/a")),
+        ("acme/plain", theme("acme/plain")),
+    ]);
+    let ports = LoadPorts {
+        check: shop.ports(),
+        sandbox: &FakeSandbox::default(),
+    };
+    let found = load_installed(&ports, Path::new(TOP), &granting(&[]));
+    assert_eq!(
+        kept(&shop, &found),
+        [
+            ("acme/a".to_owned(), Vec::new()),
+            ("acme/plain".to_owned(), vec!["post".to_owned()]),
+        ]
+    );
+    assert!(found.loaded[0].templates.is_none());
+    assert_eq!(
+        found.clone().without_templates().fingerprint(),
+        found.fingerprint()
+    );
+}
+
+/// FR-014: a theme whose templates do not compile is refused like any other package.
+#[test]
+fn a_theme_whose_templates_do_not_compile_is_refused_and_the_others_load() {
+    let mut shop = installed(&[
+        ("acme/a", plugin("acme/a")),
+        ("acme/plain", theme("acme/plain")),
+    ]);
+    let post = TemplateName::new("post").unwrap();
+    shop.templates = FakeTemplates::default().finding(&post, ProblemCode::TemplateSyntax, 1, 9);
+    let found = load(&shop, &FakeSandbox::default(), &granting(&[]));
+    assert_eq!(loaded(&found), ["acme/a"]);
+    assert_eq!(
+        refused(&found),
+        [("extensions/acme/plain", ProblemCode::TemplateSyntax)]
+    );
+    let problem = problems(&found)[0];
+    assert_eq!(
+        problem.position.map(|at| (at.line, at.column)),
+        Some((1, 9))
+    );
+}
+
+/// SC-007: a site without a theme compiles no template.
+#[test]
+fn a_site_without_a_theme_compiles_nothing() {
+    let shop = installed(&[("acme/a", plugin("acme/a"))]);
+    let found = load(&shop, &FakeSandbox::default(), &granting(&[]));
+    assert_eq!(loaded(&found), ["acme/a"]);
+    assert_eq!(shop.templates.compiled(), Vec::<Vec<TemplateName>>::new());
+}
+
+/// FR-015: the fingerprint of the files stands for the templates, so changed templates change it,
+/// and the same files give it again.
+#[test]
+fn the_fingerprint_stands_for_the_templates() {
+    let changed = theme("acme/plain").with("templates/post.html", b"<h2>{{ title }}</h2>");
+    let fingerprint = |package: &Package| {
+        let shop = installed(&[("acme/plain", package.clone())]);
+        load(&shop, &FakeSandbox::default(), &granting(&[])).fingerprint()
+    };
+    assert_eq!(
+        fingerprint(&theme("acme/plain")),
+        fingerprint(&theme("acme/plain"))
+    );
+    assert_ne!(fingerprint(&theme("acme/plain")), fingerprint(&changed));
 }

@@ -1,0 +1,274 @@
+//! Walks a template's tree through the HTML, choosing the escaper of each output and finding the
+//! places where none is safe (research R3).
+
+use std::collections::BTreeMap;
+
+use application::configuration::ProblemCode;
+
+use crate::html::{Place, State};
+use crate::parse::{Found, Node};
+
+/// What the walk of one template found.
+#[derive(Debug, Default)]
+pub(crate) struct Analysis {
+    /// The escaper of each output, by the offset of its `{{`.
+    pub(crate) escapers: BTreeMap<usize, &'static str>,
+    /// Where each block begins, its layout's among them.
+    pub(crate) blocks: BTreeMap<String, State>,
+    /// Where the template ends.
+    pub(crate) end: Option<State>,
+}
+
+struct Walk<'a> {
+    analysis: Analysis,
+    found: &'a mut Vec<Found>,
+    /// The blocks of the layout, for a template that builds on one.
+    layout: Option<&'a BTreeMap<String, State>>,
+    /// Where each enclosing block begins.
+    within: Vec<State>,
+    /// The offset of each block of this template, by name.
+    own: BTreeMap<String, usize>,
+}
+
+/// Walks `nodes` from the text of a document; `layout` holds the blocks of the layout that the
+/// template builds on.
+pub(crate) fn analyse(
+    nodes: &[Node<'_>],
+    layout: Option<&BTreeMap<String, State>>,
+    found: &mut Vec<Found>,
+) -> Analysis {
+    let mut walk = Walk {
+        analysis: Analysis {
+            blocks: layout.cloned().unwrap_or_default(),
+            ..Analysis::default()
+        },
+        found,
+        layout,
+        within: Vec::new(),
+        own: BTreeMap::new(),
+    };
+    let mut end = walk.nodes(nodes, State::text());
+    end.normalize();
+    walk.analysis.end = Some(end);
+    walk.analysis
+}
+
+impl Walk<'_> {
+    /// Whether the walk is outside every block of a template that builds on a layout, where nothing
+    /// is shown.
+    fn outside(&self) -> bool {
+        self.layout.is_some() && self.within.is_empty()
+    }
+
+    fn problem(&mut self, code: ProblemCode, at: usize, message: &str, help: &str) {
+        self.found.push(Found::new(code, at, message, help));
+    }
+
+    fn nodes(&mut self, nodes: &[Node<'_>], mut state: State) -> State {
+        for node in nodes {
+            state = self.node(node, state);
+        }
+        state
+    }
+
+    fn node(&mut self, node: &Node<'_>, mut state: State) -> State {
+        if self.outside() {
+            let shown = match node {
+                Node::Text { text, .. } if text.trim().is_empty() => return state,
+                Node::Text { at, .. } | Node::Include { at, .. } => Some(*at),
+                Node::Output { delimited, .. } => Some(delimited.start),
+                _ => None,
+            };
+            if let Some(at) = shown {
+                self.problem(
+                    ProblemCode::TemplateSyntax,
+                    at,
+                    "a template that builds on a layout shows only its blocks, and this is outside them",
+                    "move it into a block, or delete it",
+                );
+                return state;
+            }
+        }
+        state.normalize();
+        match node {
+            Node::Text { text, .. } => {
+                state.feed(text);
+                state
+            }
+            Node::Output {
+                delimited,
+                exact_super,
+            } => {
+                self.output(delimited.start, *exact_super, &mut state);
+                state
+            }
+            Node::If {
+                at,
+                branches,
+                otherwise,
+            } => {
+                let mut ends: Vec<State> = branches
+                    .iter()
+                    .map(|branch| self.nodes(branch, state.clone()))
+                    .collect();
+                if !otherwise {
+                    ends.push(state.clone());
+                }
+                self.joined(
+                    &ends,
+                    *at,
+                    "the branches of this `if` end in different places of the HTML",
+                )
+                .unwrap_or(state)
+            }
+            Node::For {
+                at,
+                body,
+                otherwise,
+            } => self.repeat(*at, body, otherwise.as_deref(), state),
+            Node::With { at, body } => {
+                let end = self.nodes(body, state.clone());
+                self.joined(
+                    &[state.clone(), end],
+                    *at,
+                    "`{% with %}` ends in another place of the HTML than it begins",
+                )
+                .unwrap_or(state)
+            }
+            Node::Block { at, name, body } => {
+                self.block(*at, name, body, &state);
+                state
+            }
+            Node::Include { at, .. } => {
+                if !state.is_text() {
+                    self.problem(
+                        ProblemCode::TemplateUnsafePlace,
+                        *at,
+                        "a partial is included only where HTML text is, outside tags, `<svg>`, and `<math>`",
+                        "move the include out of the tag or element",
+                    );
+                }
+                state
+            }
+            Node::Extends { .. } => state,
+        }
+    }
+
+    fn output(&mut self, at: usize, exact_super: bool, state: &mut State) {
+        if exact_super {
+            let message = match self.within.last() {
+                _ if self.layout.is_none() => {
+                    Some("`super()` is used in a template that builds on no layout")
+                }
+                Some(begun) if begun != state => {
+                    Some("`super()` is used in another place of the HTML than its block begins")
+                }
+                _ => None,
+            };
+            if let Some(message) = message {
+                self.problem(
+                    ProblemCode::TemplateUnsafePlace,
+                    at,
+                    message,
+                    "write `{{ super() }}` directly inside its block",
+                );
+            }
+            return;
+        }
+        match state.place() {
+            Place::Text => {}
+            Place::Escaped(escaper) => {
+                self.analysis.escapers.insert(at, escaper);
+                state.after_output();
+            }
+            Place::Refused(message, help) => {
+                self.problem(ProblemCode::TemplateUnsafePlace, at, message, help);
+            }
+        }
+    }
+
+    /// The state that every way in `ends` leads to, or a problem.
+    fn joined(&mut self, ends: &[State], at: usize, message: &str) -> Option<State> {
+        let mut joined = ends.first().cloned();
+        for end in ends {
+            joined = joined.and_then(|state| state.join(end));
+        }
+        if joined.is_none() {
+            self.problem(
+                ProblemCode::TemplateBranches,
+                at,
+                message,
+                "close every tag, attribute, and element in the branch where it is opened",
+            );
+        }
+        joined
+    }
+
+    /// A loop, whose body may repeat, and what it shows when it has no items.
+    fn repeat(
+        &mut self,
+        at: usize,
+        body: &[Node<'_>],
+        otherwise: Option<&[Node<'_>]>,
+        state: State,
+    ) -> State {
+        let message = "the body of this `for` ends in another place of the HTML than it begins";
+        let before = self.found.len();
+        let end = self.nodes(body, state.clone());
+        let mut looped = self.joined(&[state.clone(), end], at, message);
+        if let Some(entry) = looped.clone().filter(|entry| *entry != state) {
+            self.found.truncate(before);
+            let end = self.nodes(body, entry.clone());
+            looped = self.joined(&[entry, end], at, message);
+        }
+        let Some(looped) = looped else {
+            return state;
+        };
+        let other =
+            otherwise.map_or_else(|| state.clone(), |nodes| self.nodes(nodes, state.clone()));
+        self.joined(&[looped, other], at, message).unwrap_or(state)
+    }
+
+    fn block(&mut self, at: usize, name: &str, body: &[Node<'_>], state: &State) {
+        if let Some(earlier) = self
+            .own
+            .insert(name.to_owned(), at)
+            .filter(|earlier| *earlier != at)
+        {
+            self.own.insert(name.to_owned(), earlier);
+            self.problem(
+                ProblemCode::TemplateBlockTwice,
+                at,
+                "this block is defined twice in the template",
+                "rename one of them",
+            );
+        }
+        let begin = if let Some(layout) = self.layout.filter(|_| self.within.is_empty()) {
+            if let Some(begin) = layout.get(name) {
+                begin.clone()
+            } else {
+                self.problem(
+                    ProblemCode::TemplateMissing,
+                    at,
+                    "the layout has no block of this name",
+                    "check the name of the block in the layout",
+                );
+                return;
+            }
+        } else {
+            state.clone()
+        };
+        self.analysis.blocks.insert(name.to_owned(), begin.clone());
+        self.within.push(begin.clone());
+        let end = self.nodes(body, begin.clone());
+        self.within.pop();
+        if begin.join(&end).as_ref() != Some(&begin) {
+            self.problem(
+                ProblemCode::TemplateBranches,
+                at,
+                "this block ends in another place of the HTML than it begins",
+                "close every tag, attribute, and element in the block where it is opened",
+            );
+        }
+    }
+}

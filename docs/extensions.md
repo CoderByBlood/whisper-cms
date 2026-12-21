@@ -6,8 +6,9 @@ templates and assets. Its **publisher** signs it, and a site accepts only packag
 publishers that its policy trusts.
 
 This version of WhisperCMS checks, installs, and loads packages, and runs their modules in a sandbox
-when a server starts. Nothing calls them for a visitor yet, and themes' templates and assets are not
-used yet.
+when a server starts. It checks and compiles themes' [templates](templates.md), and
+`whisper theme render` renders them for their authors. Nothing calls extensions for a visitor yet,
+and visitors are not shown templates or assets yet.
 
 ## What a signature does not say
 
@@ -194,6 +195,7 @@ homepage = "https://acme.example/gallery"
 | `homepage` | string | no | — | Where to read more: an `https` or `http` address without credentials. |
 | `capabilities` | table | no | — | The capabilities it requests, each a `[capabilities.<name>]` table. |
 | `events` | array of strings | no | — | The events it subscribes to, such as `["request.received"]`; plugins only. |
+| `template_language` | string | no | — | The language of its templates, `jinja`; themes with templates only. |
 
 The name before the `/` in `id` is the publisher's name in the site's policy. It and the
 extension's name are also names of folders, so the rules for files' names hold for them too.
@@ -203,6 +205,9 @@ A capability is requested as [above](#capabilities), with the setting `need`.
 `events` lists the [events](#events) that the extension handles, each once. A theme has none.
 Because TOML puts every setting after a table into that table, write `events` before the first
 `[capabilities.<name>]`.
+
+`template_language` names the language that a theme's templates are written in
+([Templates](templates.md)). A theme that has templates names one; a plugin has none.
 
 Any other setting is refused. `routes`, `configuration`, and `agents` are refused with
 `not-supported-yet`: later versions of WhisperCMS will support them.
@@ -479,6 +484,7 @@ A package is refused with every problem that can be found, each with its file an
 | `unknown-event` | The manifest subscribes to an event that does not exist. | Correct its name, or update WhisperCMS. |
 | `duplicate-event` | The manifest lists an event twice. | Delete one of them. |
 | `theme-events` | A theme subscribes to events. | Delete `events`, or make it a plugin. |
+| `template-language` | A theme has templates and names no language, or one that this version does not have; or a plugin names one. | Name `jinja`, or delete `template_language` from a plugin. |
 | `events-without-handler` | The manifest subscribes to events, and the module does not export `whispercms_event`. | Export it, or delete `events`. |
 | `handler-without-events` | The module exports `whispercms_event`, and the manifest subscribes to no event. | List the events in `events`, or delete the export. |
 | `unknown-import` | The module imports what the host interface does not have. | Build it without that import. |

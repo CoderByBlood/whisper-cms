@@ -53,6 +53,8 @@ mod serve_stop;
 mod serve_timing;
 mod signers_timing;
 mod taxonomy_list;
+mod templates;
+mod theme_render;
 mod type_list;
 mod validate;
 mod validate_content;

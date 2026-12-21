@@ -3,15 +3,17 @@
 
 use std::path::Path;
 
-use domain::extension::{FileList, FileRole, PackagePath};
+use domain::extension::{FileList, FileRole, Manifest, PackagePath};
 
 use super::check::{Watch, describe, describe_problems, module_problems};
-use super::contents::{at, read_contents};
+use super::contents::{Contents, at, read_contents};
 use super::requests::Wanted;
+use super::templates::compile_templates;
 use super::{CheckError, CheckPorts, ModuleReader, Operation, PackageFiles, PackageSeal};
-use crate::configuration::{ConfigurationFiles, Invalid, WriteError};
+use crate::configuration::{ConfigurationFiles, Invalid, Problem, WriteError};
 use crate::repository::{SignatureVerifier, SignedContent};
 use crate::telemetry::Metrics;
+use crate::templates::TemplateEngine;
 
 /// What sealing did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -52,8 +54,8 @@ pub enum SealError {
 /// # Errors
 ///
 /// [`SealError`].
-pub fn seal_package<F, D, V, W, M>(
-    ports: &CheckPorts<'_, F, D, V, W, M>,
+pub fn seal_package<F, D, V, W, M, T>(
+    ports: &CheckPorts<'_, F, D, V, W, M, T>,
     writer: &impl PackageSeal,
     folder: &Path,
 ) -> Result<Sealed, SealError>
@@ -86,19 +88,27 @@ enum Signature {
     None,
 }
 
-/// The list that the package at `folder` ought to have, and whether its signature fits that.
-fn check<F, D, V, W, M>(
-    ports: &CheckPorts<'_, F, D, V, W, M>,
+/// The package at `folder` before it is sealed: what it holds, its manifest, and every problem but
+/// those of its list and signature.
+struct Unsealed {
+    contents: Contents,
+    manifest: Option<Manifest>,
+    problems: Vec<Problem>,
+}
+
+/// Reads and checks the package at `folder` as it is before sealing.
+fn unsealed<F, D, V, W, M, T>(
+    ports: &CheckPorts<'_, F, D, V, W, M, T>,
     folder: &Path,
-) -> Result<(FileList, Signature), CheckError>
+) -> Result<Unsealed, CheckError>
 where
     F: PackageFiles,
     D: ConfigurationFiles,
-    V: SignatureVerifier,
     W: ModuleReader,
 {
     let (mut contents, mut problems) = read_contents(ports.files, folder)?;
     let described = describe(ports.documents, &contents, folder);
+    let manifest = described.manifest.clone();
     let wanted = Wanted {
         requests: described.requests.clone(),
         events: described.events.clone(),
@@ -110,6 +120,58 @@ where
         .and_then(|module| ports.modules.check(&[&module]).pop())
         .map(|module| module_problems(&path, module, &wanted));
     problems.extend(module.into_iter().flatten());
+    Ok(Unsealed {
+        contents,
+        manifest,
+        problems,
+    })
+}
+
+/// Checks the package at `folder` as [`seal_package`] does before signing, without needing a
+/// signature, and compiles its templates.
+///
+/// # Errors
+///
+/// [`CheckError`] with every problem, the templates' among them, or what kept the folder from being
+/// read.
+pub fn try_templates<F, D, V, W, M, T>(
+    ports: &CheckPorts<'_, F, D, V, W, M, T>,
+    folder: &Path,
+) -> Result<(Manifest, Option<T::Templates>), CheckError>
+where
+    F: PackageFiles,
+    D: ConfigurationFiles,
+    W: ModuleReader,
+    T: TemplateEngine,
+{
+    let Unsealed {
+        contents,
+        manifest,
+        mut problems,
+    } = unsealed(ports, folder)?;
+    let (templates, found) =
+        compile_templates(ports.templates, manifest.as_ref(), &contents, folder);
+    problems.extend(found);
+    match manifest.filter(|_| problems.is_empty()) {
+        Some(manifest) => Ok((manifest, templates)),
+        None => Err(CheckError::Refused(Invalid::new(problems))),
+    }
+}
+
+/// The list that the package at `folder` ought to have, and whether its signature fits that.
+fn check<F, D, V, W, M, T>(
+    ports: &CheckPorts<'_, F, D, V, W, M, T>,
+    folder: &Path,
+) -> Result<(FileList, Signature), CheckError>
+where
+    F: PackageFiles,
+    D: ConfigurationFiles,
+    V: SignatureVerifier,
+    W: ModuleReader,
+{
+    let Unsealed {
+        contents, problems, ..
+    } = unsealed(ports, folder)?;
     let list = contents
         .list()
         .ok()

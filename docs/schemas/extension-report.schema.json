@@ -265,6 +265,7 @@
         "trusted",
         "capabilities",
         "grant",
+        "templates",
         "events"
       ],
       "additionalProperties": false,
@@ -362,6 +363,34 @@
             "string",
             "null"
           ]
+        },
+        "templates": {
+          "description": "The language and the names of its templates (docs/templates.md); `null` for a package without templates.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "language",
+            "names"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "language": {
+              "description": "The language they are written in.",
+              "enum": [
+                "jinja"
+              ]
+            },
+            "names": {
+              "description": "Their names, in order: each file's path in `templates/` without `.html`.",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string"
+              }
+            }
+          }
         },
         "events": {
           "description": "The events it subscribes to, in their order (docs/extensions.md, Events). Empty for one that subscribes to none.",

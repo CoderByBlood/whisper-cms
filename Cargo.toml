@@ -69,6 +69,9 @@ redb = "5.0"
 comrak = { version = "1.4", default-features = false }
 ammonia = "4.2"
 html5ever = "0.40"
+# Templates (specs/023-template-engine/plan.md, Dependency Register). Pinned to one minor release: an
+# update must pass the conformance suite and the documentation's checked-in bytes (research R1).
+minijinja = { version = "~3.1", default-features = false, features = ["multi_template", "fuel", "std_collections", "debug"] }
 # Server runtime (specs/018-server-runtime/plan.md, Dependency Register).
 tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "net", "time", "signal", "sync", "macros"] }
 hyper = { version = "1.13", default-features = false, features = ["http1", "http2", "server"] }
@@ -94,7 +97,7 @@ wasm-smith = { version = "0.228", default-features = false, features = ["wasmpar
 # Settings read by `cargo xtask` (specs/002-ci-pipeline/data-model.md).
 [workspace.metadata.xtask]
 # Crates used by admin clients: built for every mobile target in rust-toolchain.toml.
-admin-client-crates = ["domain", "application", "adapter-config", "adapter-secrets", "adapter-signing", "adapter-index", "adapter-markup", "adapter-wasm", "adapter-sandbox"]
+admin-client-crates = ["domain", "application", "adapter-config", "adapter-secrets", "adapter-signing", "adapter-index", "adapter-markup", "adapter-wasm", "adapter-sandbox", "adapter-templates"]
 # The nightly that runs Miri on allowlisted `unsafe` crates; never used to build the product.
 miri-toolchain = "nightly-2026-12-14"
 

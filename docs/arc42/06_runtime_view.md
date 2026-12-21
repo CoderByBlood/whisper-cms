@@ -49,6 +49,7 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 
 4. **Extension Check**
    - Check every package in `extensions/<publisher>/<name>/` of the commit completely, as an install does: the digest of every file, the publisher's signature, the trust that the commit's policy gives the key, the manifest, the host interface, and the module (AD-073). Modules are checked four at a time, and only as many are held in memory as have 4 MiB together.
+   - Compile a theme's templates: each is checked by the guard, given the escaper of every output's place, and compiled; a theme with any problem in its templates is refused with all of them, each at its file, line, and column (AD-085, AD-086). The compiled templates are kept for the life of the server.
    - Decide what each may use: what its manifest requests and the policy grants (AD-079). Without something that it requires, it is refused.
    - Prepare its module, and call its entry point `whispercms_start` once, if it has one, in the sandbox and under the ordinary limits. If that fails, it is refused.
    - A package that is refused is left out and reported as a warning with its reason; the site is served without it.
@@ -155,7 +156,7 @@ Until themes (feature 25), step 2 ends the flow: `whisper serve` answers the hea
 5. **Rendering**
    - The item's body becomes safe HTML at the current moment (AD-060, AD-061): the body is read from the index; its Markdown becomes HTML; limits are checked, each link to a content file is replaced by the item's address or, when visitors do not see the item, by its text alone, and headings get their anchors; the sanitizer comes last. The result is the same for the same commit, item, and moment. `whisper content render` runs this step today. A server keeps the result in memory with the interval in which it is valid, and reuses it for every moment inside (AD-066).
    - The Theme supplies the rendering context (content + metadata).
-   - The host renders the associated precompiled template.
+   - The host renders the associated precompiled template (AD-084): every value is escaped for its place, cleaned HTML is shown as it is, and a rendering stops with a reason, template, line, and column when it would be larger than 8 MiB or do more work than its budget. `whisper theme render` runs this step today, with a context from a file.
    - The host applies accepted transforms to the HTML stream.
 
 6. **Event Dispatch (Response Stage)**

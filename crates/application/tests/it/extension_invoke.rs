@@ -35,7 +35,7 @@ impl Server {
             check: shop.ports(),
             sandbox: &FakeSandbox::default(),
         };
-        let found = load_installed(&ports, Path::new("/x"), &granting(&[]));
+        let found = load_installed(&ports, Path::new("/x"), &granting(&[])).without_templates();
         let results = endings.iter().cloned().map(Invocation::ended);
         Self {
             sandbox: FakeSandbox::default().running(&module("acme/a"), results),

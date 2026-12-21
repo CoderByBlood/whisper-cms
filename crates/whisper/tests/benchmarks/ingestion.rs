@@ -15,6 +15,7 @@ pub const BENCHMARKS: &[Benchmark] = &[
         name: "ingestion/check-content",
         rounds: 1,
         tolerance: None,
+        at_most: None,
         site: Some(Which::Plain),
         work: check,
     },
@@ -22,6 +23,7 @@ pub const BENCHMARKS: &[Benchmark] = &[
         name: "ingestion/rebuild-index",
         rounds: 1,
         tolerance: None,
+        at_most: None,
         site: Some(Which::Plain),
         work: |folder, rounds| {
             let posts = ITEMS + SPECIAL.len();
@@ -32,6 +34,7 @@ pub const BENCHMARKS: &[Benchmark] = &[
         name: "ingestion/rebuild-index-full",
         rounds: 1,
         tolerance: None,
+        at_most: None,
         site: Some(Which::Full),
         work: |folder, rounds| {
             // Each moved item has one address it had before.

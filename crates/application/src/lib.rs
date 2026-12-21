@@ -15,4 +15,5 @@ pub mod repository;
 pub mod secrets;
 pub mod serving;
 pub mod telemetry;
+pub mod templates;
 pub mod visibility;

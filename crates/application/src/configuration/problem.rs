@@ -194,11 +194,40 @@ pub enum ProblemCode {
     EventsWithoutHandler,
     /// A module that exports a handler of events, and a manifest that subscribes to none.
     HandlerWithoutEvents,
+    /// A template language that this version does not offer, one in a plugin, or none for a theme that has templates (specs/023-template-engine).
+    TemplateLanguage,
+    /// A template that cannot be read: a tag not closed, an expression that is not valid, or tags nested too deeply.
+    TemplateSyntax,
+    /// A tag, call, filter, or test that templates do not have, or must not use.
+    TemplateUnknownTag,
+    /// A value where no escaping is safe, such as inside `<script>` or an unquoted attribute.
+    TemplateUnsafePlace,
+    /// A template that asks for a value to be output without escaping.
+    TemplateUnsafeOutput,
+    /// Branches, loops, or blocks of a template that end in different places of the HTML.
+    TemplateBranches,
+    /// A partial, layout, or block of a layout that the theme does not have.
+    TemplateMissing,
+    /// Templates that include or build on each other in a circle.
+    TemplateCircle,
+    /// A block that a template defines twice.
+    TemplateBlockTwice,
+    /// Partials and layouts nested more deeply than templates may be.
+    TemplateTooDeep,
+    /// A template larger than a template may be.
+    TemplateTooLarge,
+    /// A theme with more templates than a theme may have.
+    TemplateTooMany,
+    /// A template that is not UTF-8.
+    TemplateEncoding,
+    /// A file in `templates/` whose name does not end in `.html`.
+    TemplateNotHtml,
 }
 
 impl ProblemCode {
     /// The code's name in reports, such as `unknown-setting`.
     #[must_use]
+    #[expect(clippy::too_many_lines, reason = "one line for each code")]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Syntax => "syntax",
@@ -290,6 +319,20 @@ impl ProblemCode {
             Self::ThemeEvents => "theme-events",
             Self::EventsWithoutHandler => "events-without-handler",
             Self::HandlerWithoutEvents => "handler-without-events",
+            Self::TemplateLanguage => "template-language",
+            Self::TemplateSyntax => "template-syntax",
+            Self::TemplateUnknownTag => "template-unknown-tag",
+            Self::TemplateUnsafePlace => "template-unsafe-place",
+            Self::TemplateUnsafeOutput => "template-unsafe-output",
+            Self::TemplateBranches => "template-branches",
+            Self::TemplateMissing => "template-missing",
+            Self::TemplateCircle => "template-circle",
+            Self::TemplateBlockTwice => "template-block-twice",
+            Self::TemplateTooDeep => "template-too-deep",
+            Self::TemplateTooLarge => "template-too-large",
+            Self::TemplateTooMany => "template-too-many",
+            Self::TemplateEncoding => "template-encoding",
+            Self::TemplateNotHtml => "template-not-html",
         }
     }
 }

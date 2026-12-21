@@ -248,7 +248,8 @@ impl TimeZoneName {
 
     /// The zone, from the bundled database; a name is only ever made from one the database
     /// knows.
-    pub(crate) fn zone(&self) -> jiff::tz::TimeZone {
+    #[must_use]
+    pub fn zone(&self) -> jiff::tz::TimeZone {
         jiff::tz::db()
             .get(&self.0)
             .unwrap_or(jiff::tz::TimeZone::UTC)

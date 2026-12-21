@@ -14,6 +14,7 @@ mod rendering;
 mod resolution;
 mod serving;
 mod sites;
+mod templates;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -34,6 +35,9 @@ struct Benchmark {
     rounds: u32,
     /// The rise accepted in percent, at most 10, and why it is not the usual 5.
     tolerance: Option<(f64, &'static str)>,
+    /// The most it may cost, as a number of times what another benchmark costs, and that
+    /// benchmark's name: a bound that holds whatever the base costs.
+    at_most: Option<(f64, &'static str)>,
     /// The site it reads.
     site: Option<Which>,
     /// Sets up from the prepared folder, then does the work that many times through [`timed`],
@@ -50,6 +54,7 @@ fn benchmarks() -> Vec<Benchmark> {
         serving::BENCHMARKS,
         policy::BENCHMARKS,
         extensions::BENCHMARKS,
+        templates::BENCHMARKS,
     ]
     .concat()
 }
@@ -153,6 +158,10 @@ fn describe() -> String {
         {
             let tolerance = serde_json::json!({ "percent": percent, "reason": reason });
             object.insert("tolerance".to_owned(), tolerance);
+        }
+        if let (Some((times, of)), Some(object)) = (benchmark.at_most, described.as_object_mut()) {
+            let bound = serde_json::json!({ "times": times, "of": of });
+            object.insert("at_most".to_owned(), bound);
         }
         described
     });

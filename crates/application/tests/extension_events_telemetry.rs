@@ -57,7 +57,7 @@ fn loaded(ids: &[&str]) -> LoadedExtensions<Vec<u8>> {
         check: shop.ports(),
         sandbox: &FakeSandbox::default(),
     };
-    load_installed(&ports, Path::new("/x"), &policy)
+    load_installed(&ports, Path::new("/x"), &policy).without_templates()
 }
 
 fn facts() -> (RequestFacts, AnswerFacts) {

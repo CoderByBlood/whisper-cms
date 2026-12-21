@@ -117,6 +117,16 @@ fn every_benchmark_is_registered_as_the_gate_needs_it() {
         }
         assert!(names.insert(name.clone()), "{name} is registered twice");
     }
+    // A bound names another benchmark, and is a number of times over 0.
+    for benchmark in described() {
+        if let Some(bound) = benchmark.get("at_most") {
+            let name = benchmark["name"].as_str().unwrap();
+            let times = bound["times"].as_f64().unwrap();
+            let of = bound["of"].as_str().unwrap();
+            assert!(times.is_finite() && times > 0.0, "{name}");
+            assert!(of != name && names.contains(of), "{name}");
+        }
+    }
 }
 
 fn work_and_times_come_from_a_prepared_folder() {

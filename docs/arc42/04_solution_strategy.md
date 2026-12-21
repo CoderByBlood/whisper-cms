@@ -81,7 +81,7 @@ Each store is owned by one adapter crate and reached only through ports, so the 
 ### **Server Runtime**
 1. Read local instance settings, then open or clone the Git repository, verify its integrity, and verify that every commit after the instance's trusted commit is validly signed by a signer its parent's policy authorizes for the paths it changes (AD-049).
 2. Load and validate the site configuration (once; a running instance never changes its configuration).
-3. Check every extension package, its publisher's signature first of all (AD-073), compare what it requests with what the policy grants, and try it once in the sandbox; one that fails is left out.
+3. Check every extension package, its publisher's signature first of all (AD-073), compile a theme's templates (AD-086), compare what it requests with what the policy grants, and try it once in the sandbox; one that fails is left out.
 4. Ingest content into the content index, then register the plugins and themes that passed.
 5. Mount theme page routes and plugin endpoint routes.
 6. Start ingress controller and web server.
@@ -113,6 +113,7 @@ Boundaries are strictly enforced:
 - Extensions communicate only via structured events and declared capabilities.
 - Extension packages are signed by their publisher and verified on install and on every load.
 - Capabilities such as outbound network access, per-extension data storage, and media providers are offered as host services behind explicit grants; features such as email and media handling are therefore extensions, not core functions.
+- A theme's templates are written in a template language that the host owns and the manifest names (`jinja`), and rendered by the host's template engine, never by the theme's module (AD-084). Every output is escaped for its place in the HTML, and places where no escaping is safe are refused when the theme is checked (AD-085).
 
 ## 4.6 Data and Persistence Strategy
 **Summary:** Git is the version-controlled system-of-record for content and configuration; classified embedded stores provide fast local reads and operational state.

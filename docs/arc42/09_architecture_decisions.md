@@ -96,6 +96,9 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-081 | A request runs in four phases that are types, and its handlers share a budget in equal, fixed shares | No phase can be skipped or repeated; 20 handlers delay an answer by at most 50 ms |
 | AD-082 | A handler reads its event as canonical JSON through one host call | Any language can read it, the bytes are the same everywhere, and the host writes only where it was asked |
 | AD-083 | Events of requests need `observe-requests` and pass only listed headers | An administrator decides who sees visitors' requests, and nobody sees cookies, credentials, or addresses |
+| AD-084 | Themes' templates are in a language the host owns and the manifest names; `jinja` is rendered by `minijinja` behind a guard of our own | Themes are written in a familiar language, and a second language can come later without changing themes |
+| AD-085 | Escaping is chosen when compiling, by the place of each output; places without a safe escaper are refused | No value can add markup or script, and only HTML the host cleaned is shown unescaped |
+| AD-086 | Templates are compiled in the package check, and a loaded theme keeps them for the life of the server | Validate, install, and serve decide alike, and nothing is compiled while visitors wait |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -1520,3 +1523,53 @@ A request says much about a visitor: their address, cookies, credentials, and wh
 - `referer` and `user-agent` still say something about a visitor (R-27).  
 - An extension that needs another header needs a new version of the host interface.  
 - A million random requests are tested: none passes anything outside the list.
+
+## 9.85 AD-084 — Themes' Templates Are in a Language the Host Owns
+**Context:**  
+A theme presents the site through templates. If themes brought their own engines, each would run untrusted code that writes HTML, and no host rule could say how values are escaped. Writing a new language would cost years of work that authors would then have to learn.
+
+**Decision:**  
+The manifest's `template_language` names the language of a theme's templates; this version has `jinja`, the language of Jinja and Twig. The host renders it with `minijinja`, pinned to one minor release in `adapter-templates`, behind a guard of our own that lexes and parses each template, refuses every tag, filter, and call that is not listed, and writes the escapers into its outputs before the engine compiles it. The port `TemplateEngine` hides the engine from the core.
+
+**Rationale:**  
+- Jinja and Twig are what most theme authors know, with layouts, blocks, and partials.  
+- `minijinja` counts work with fuel, so every machine stops a template at the same point.  
+- The guard keeps the language that themes may use small and the same across releases of the engine.  
+- Rejected: an engine in each theme's module (no host escaping, and much slower); our own engine now (the cost); Liquid as well (no work budget in its Rust engine; it can come later as a second language).
+
+**Consequences:**  
+- `minijinja` has one principal maintainer (TD-50), and its updates must pass the conformance suite and the documentation's checked-in bytes.  
+- A mistake in the guard could let something through that the engine runs (R-28).  
+- A page renders in at most four times the instructions that the same page written by hand in Rust takes (3.0× when measured).
+
+## 9.86 AD-085 — Escaping Is Chosen When Compiling, by Place
+**Context:**  
+A value is safe in one place of HTML and dangerous in another: text, an attribute, an address, a script. Escaping everything the same way either breaks pages or lets script through, and marking values as safe moves the danger to every author.
+
+**Decision:**  
+The guard walks each template with an HTML state machine, as browsers read HTML, and gives every output the escaper of its place: entities in text and quoted attributes; a scheme check for the start of an address (`http`, `https`, `mailto`, `tel`, or relative; anything else becomes `about:invalid#whisper`); percent-encoding later in an address; a check of each address in `srcset`. Outputs in `<script>`, `<style>`, comments, event attributes, `style`, unquoted attributes, and names are refused with help. Branches, loops, and blocks must end in the state where they begin. There is no `safe`: only HTML the host cleaned (`CleanedHtml`) is shown unescaped, and only in text.
+
+**Rationale:**  
+- This is the approach of Go's `html/template`, made smaller by refusing the places where escaping is hard to get right.  
+- Deciding when compiling costs nothing while rendering, and a template that cannot be made safe is refused before it is installed.  
+- Rejected: escaping the page after rendering (a template's markup and a value's can no longer be told apart); escaping JavaScript and CSS values (TD-48).
+
+**Consequences:**  
+- Themes put values for scripts in `data-` attributes.  
+- A million random templates with hostile values are rendered and read back by a browser-grade HTML parser in the tests: none adds anything.
+
+## 9.87 AD-086 — Templates Are Compiled in the Package Check
+**Context:**  
+A theme whose templates do not compile must be found before visitors see it, and validate, install, and serve must not disagree about a theme.
+
+**Decision:**  
+Checking a theme's package compiles its templates, after its files have matched their list and its manifest has been read; their problems join the package's other problems, each at its file, line, and column. Loading keeps the compiled templates in the loaded extension, and the server keeps them for its life, beside the extension's module. A theme whose templates do not compile is left out at the start with a warning, as any other refused package is.
+
+**Rationale:**  
+- One check gives one answer in every command.  
+- Compiling a theme of a hundred templates takes a few milliseconds, which a start can afford and a request cannot.  
+- Rejected: compiling on first use (a broken theme would be found by a visitor).
+
+**Consequences:**  
+- A site without a theme compiles nothing and holds no engine.  
+- Templates change only with a new package, so nothing is recompiled while serving.

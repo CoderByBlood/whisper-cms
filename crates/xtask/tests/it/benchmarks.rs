@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use xtask::{
-    Allowance, BenchmarkDescription, BenchmarksError, Comparison, Explanation, Measurement,
+    Allowance, BenchmarkDescription, BenchmarksError, Bound, Comparison, Explanation, Measurement,
     Outcome, Tolerance, ToolError, ToolOutput, ToolRunner, Verdict, benchmarks_command,
     benchmarks_guardrail, compare, instructions, new_explanations, parse_descriptions,
     parse_explanations,
@@ -24,6 +24,18 @@ fn description(name: &str, tolerance: Option<f64>) -> BenchmarkDescription {
             percent,
             reason: "It varies".to_owned(),
         }),
+        at_most: None,
+    }
+}
+
+/// The description of `name`, which may cost at most `times` times `of`.
+fn bounded(name: &str, times: f64, of: &str) -> BenchmarkDescription {
+    BenchmarkDescription {
+        at_most: Some(Bound {
+            times,
+            of: of.to_owned(),
+        }),
+        ..description(name, None)
     }
 }
 
@@ -55,6 +67,17 @@ fn descriptions_are_parsed() {
     assert_eq!(parsed, Ok(expected.clone()));
     let percent: Vec<f64> = expected.iter().map(BenchmarkDescription::percent).collect();
     assert_eq!(percent, [5.0, 10.0]);
+    let parsed = parse_descriptions(
+        r#"[{"name": "t/render", "rounds": 2, "at_most": {"times": 4, "of": "t/by-hand"}},
+            {"name": "t/by-hand", "rounds": 2}]"#,
+    );
+    assert_eq!(
+        parsed,
+        Ok(vec![
+            bounded("t/render", 4.0, "t/by-hand"),
+            description("t/by-hand", None)
+        ])
+    );
 }
 
 #[test]
@@ -83,6 +106,28 @@ fn a_description_that_breaks_a_rule_is_refused() {
         (
             r#"[{"name": "a/b", "rounds": 1, "tolerance": {"percent": 7, "reason": " "}}]"#,
             "reason",
+        ),
+        (
+            r#"[{"name": "a/b", "rounds": 1, "at_most": {"times": 0, "of": "a/c"}},
+                {"name": "a/c", "rounds": 1}]"#,
+            "the bound of the benchmark `a/b` must be a number of times over 0",
+        ),
+        (
+            r#"[{"name": "a/b", "rounds": 1, "at_most": {"times": -2, "of": "a/c"}},
+                {"name": "a/c", "rounds": 1}]"#,
+            "over 0",
+        ),
+        (
+            r#"[{"name": "a/b", "rounds": 1, "at_most": {"times": 4, "of": "a/b"}}]"#,
+            "the bound of the benchmark `a/b` must name another benchmark, not `a/b`",
+        ),
+        (
+            r#"[{"name": "a/b", "rounds": 1, "at_most": {"times": 4, "of": "a/c"}}]"#,
+            "not `a/c`",
+        ),
+        (
+            r#"[{"name": "a/b", "rounds": 1, "at_most": {"times": 4}}]"#,
+            "JSON",
         ),
     ] {
         let refused = parse_descriptions(json).err().unwrap_or_default();
@@ -393,6 +438,48 @@ a/b                  12  1.50 µs
 b/c               1,234  1.50 µs
 "
     );
+    Ok(())
+}
+
+#[test]
+fn a_bound_holds_whatever_the_base_costs() -> Result<(), Vec<String>> {
+    let described = [
+        bounded("t/render", 4.0, "t/by-hand"),
+        description("t/by-hand", None),
+    ];
+    for (cost, holds) in [(301, true), (400, true), (401, false)] {
+        let now = [measured("t/render", cost), measured("t/by-hand", 100)];
+        for (commit, base) in [(None, &[][..]), (Some("46c2ce6a1f0bcafe"), &now[..])] {
+            let comparison = compare(commit, base, &now, &described, &[])?;
+            assert_eq!(comparison.passed(), holds, "{cost}");
+            let report = comparison.render();
+            let line = format!(
+                "t/render costs {:.2} times t/by-hand; at most 4 is allowed\n",
+                f64::from(u32::try_from(cost).unwrap_or_default()) / 100.0
+            );
+            assert!(report.contains(&line), "{report}");
+            let advice = "\nt/render is over its bound. See it again, on Linux, with: \
+                          cargo xtask benchmarks --base HEAD t/render t/by-hand\n";
+            assert_eq!(report.contains(advice), !holds, "{report}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_bound_is_checked_only_when_both_benchmarks_are_measured() -> Result<(), Vec<String>> {
+    let described = [
+        bounded("t/render", 4.0, "t/by-hand"),
+        description("t/by-hand", None),
+    ];
+    for now in [
+        vec![measured("t/render", 900)],
+        vec![measured("t/by-hand", 100)],
+    ] {
+        let comparison = compare(None, &[], &now, &described, &[])?;
+        assert!(comparison.passed());
+        assert!(!comparison.render().contains("times"));
+    }
     Ok(())
 }
 

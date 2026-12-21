@@ -36,6 +36,7 @@ mod serving_way;
 mod signing_key;
 mod structure;
 mod taxonomy;
+mod template;
 mod term_set;
 mod verdict;
 mod visibility;

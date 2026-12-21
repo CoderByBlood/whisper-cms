@@ -60,10 +60,11 @@ fn loaded(
             verifier: &FakeSignatures,
             modules: &FakeModuleReader::default(),
             metrics: &FakeMetrics::default(),
+            templates: &testkit::fakes::FakeTemplates::default(),
         },
         sandbox,
     };
-    load_installed(&ports, Path::new("/x"), &policy)
+    load_installed(&ports, Path::new("/x"), &policy).without_templates()
 }
 
 #[test]

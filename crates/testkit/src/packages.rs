@@ -52,7 +52,11 @@ impl Package {
         Self::plugin(id, version)
             .with(
                 PackagePath::MANIFEST,
-                manifest(id, version, "theme").as_bytes(),
+                format!(
+                    "{}template_language = \"jinja\"\n",
+                    manifest(id, version, "theme")
+                )
+                .as_bytes(),
             )
             .with("templates/post.html", b"<h1>{{ title }}</h1>\r\n")
             .with("assets/css/site.css", b"body { margin: 0 }\n")

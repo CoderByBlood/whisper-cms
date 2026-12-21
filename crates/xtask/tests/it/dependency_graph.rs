@@ -219,7 +219,7 @@ fn the_shipped_banned_list_bans_every_telemetry_backend() -> Result<(), String> 
             "{name}"
         );
     }
-    assert_eq!(Category::ALL.len(), 10);
+    assert_eq!(Category::ALL.len(), 11);
     Ok(())
 }
 
@@ -249,6 +249,13 @@ fn the_shipped_banned_list_bans_the_markup_libraries() -> Result<(), String> {
 }
 
 #[test]
+fn the_shipped_banned_list_bans_the_template_engine() -> Result<(), String> {
+    let banned = parse_banned_list(BANNED_CORE_CRATES).map_err(|f| format!("{f:?}"))?;
+    assert_eq!(banned.category("minijinja"), Some(Category::TemplateEngine));
+    Ok(())
+}
+
+#[test]
 fn the_shipped_banned_list_is_valid() -> Result<(), String> {
     let banned = parse_banned_list(BANNED_CORE_CRATES).map_err(|f| format!("{f:?}"))?;
     assert_eq!(banned.category("tokio"), Some(Category::AsyncRuntime));
@@ -268,6 +275,7 @@ fn every_category_parses_and_keeps_its_name() -> Result<(), String> {
         "telemetry-backend",
         "policy-engine",
         "markup",
+        "template-engine",
         "model-client",
     ];
     let text = names.iter().fold(String::new(), |text, c| {

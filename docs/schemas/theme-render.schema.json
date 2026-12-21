@@ -1,0 +1,210 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "whisper theme render --format json",
+  "description": "A template of a theme rendered with a context, as `whisper theme render --format json` writes it (specs/023-template-engine contracts/whisper-cli.md): the page, the problems of the theme or the context, or why the rendering failed.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/rendered"
+    },
+    {
+      "$ref": "#/$defs/refused"
+    },
+    {
+      "$ref": "#/$defs/failed"
+    }
+  ],
+  "$defs": {
+    "rendered": {
+      "description": "The page.",
+      "type": "object",
+      "required": [
+        "format",
+        "outcome",
+        "html"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "const": 1
+        },
+        "outcome": {
+          "const": "rendered"
+        },
+        "html": {
+          "description": "The page, every value escaped for its place.",
+          "type": "string"
+        }
+      }
+    },
+    "refused": {
+      "description": "Nothing was rendered: the theme or the context has problems, or a folder or file cannot be read.",
+      "type": "object",
+      "required": [
+        "format",
+        "outcome",
+        "reason",
+        "message",
+        "files"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "const": 1
+        },
+        "outcome": {
+          "const": "refused"
+        },
+        "reason": {
+          "description": "The code of the first problem, such as `template-syntax`, or one of `not-found` and `unreadable`.",
+          "type": "string"
+        },
+        "message": {
+          "description": "Why, for people.",
+          "type": "string"
+        },
+        "files": {
+          "description": "The files with problems; empty when the reason is none of a file.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/file"
+          }
+        }
+      }
+    },
+    "failed": {
+      "description": "The rendering stopped.",
+      "type": "object",
+      "required": [
+        "format",
+        "outcome",
+        "failure"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "const": 1
+        },
+        "outcome": {
+          "const": "failed"
+        },
+        "failure": {
+          "type": "object",
+          "required": [
+            "reason",
+            "template",
+            "line",
+            "column"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "reason": {
+              "description": "Why (docs/templates.md).",
+              "enum": [
+                "too-large",
+                "too-much-work",
+                "wrong-kind",
+                "no-template"
+              ]
+            },
+            "template": {
+              "description": "The template where it stopped, such as `parts/nav`.",
+              "type": "string"
+            },
+            "line": {
+              "description": "The line, from 1; 0 when not known.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "column": {
+              "description": "The column in characters, from 1; 0 when not known.",
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "file": {
+      "type": "object",
+      "required": [
+        "path",
+        "problems",
+        "omitted"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "The file.",
+          "type": "string"
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/problem"
+          }
+        },
+        "omitted": {
+          "description": "How many more problems it has than are listed.",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "problem": {
+      "type": "object",
+      "required": [
+        "code",
+        "setting",
+        "line",
+        "column",
+        "message",
+        "expected",
+        "help"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "description": "What is wrong, such as `changed-file` (docs/extensions.md lists them).",
+          "type": "string"
+        },
+        "setting": {
+          "description": "The setting, if it is about one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "column": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "message": {
+          "description": "What is wrong, for people.",
+          "type": "string"
+        },
+        "expected": {
+          "description": "What was expected.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "help": {
+          "description": "What to do.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

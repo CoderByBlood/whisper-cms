@@ -215,7 +215,13 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 
 - **Packaging:** Each extension is a package containing a manifest, a WebAssembly module, and, for themes, templates and static assets, signed by its publisher. It is a folder, installed as it is in the site repository ([docs/extensions.md](../extensions.md)).
 
-- **Manifest-Driven:** Each extension declares the following. Today a manifest has the version, the required host interface, capabilities, and event subscriptions; the others come with the features that use them, and are refused until then:
+- **Templates:** A theme's templates are written in the template language its manifest names in `template_language`; this version has `jinja`, the language of Jinja and Twig, which the host renders with `minijinja` behind a guard of its own (AD-084, [docs/templates.md](../templates.md)).
+  - The guard accepts only the listed tags, filters, tests, and calls; layouts, partials, and blocks are named in quotes, so a theme is checked whole: missing templates, circles, and chains deeper than 32 are problems.
+  - Every output is escaped for its place, chosen when compiling by an HTML state machine: entities in text and quoted attributes; a scheme check at the start of an address and percent-encoding later in it; each address of `srcset`. Values inside scripts, styles, comments, event attributes, `style`, unquoted attributes, and names are refused. Branches, loops, and blocks end where they begin in the HTML. Templates cannot mark a value as safe: only HTML the host cleaned is shown as it is, and only in text (AD-085).
+  - Limits: 1 MiB a template, 1,000 templates, 64 nested tags, 32 nested layouts and partials, 8 MiB a page, and a work budget that is counted, not timed, so every machine stops a template at the same point.
+  - Templates are compiled when a package is checked, in validate, install, and serve alike, and a loaded theme keeps them for the life of the server (AD-086).
+
+- **Manifest-Driven:** Each extension declares the following. Today a manifest has the version, the required host interface, capabilities, event subscriptions, and, for a theme with templates, their language; the others come with the features that use them, and are refused until then:
   - Capabilities (filesystem, outbound network, config access, extension data storage, endpoint routes, model access).
   - Version compatibility and required host interfaces.
   - Configuration schema.
@@ -315,6 +321,7 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 - **Admin Localization:** The admin client UI is localizable, including right-to-left layouts, and the extension SDK supports translatable strings.
 - **Accessibility:** Admin clients and the default theme meet WCAG 2.2 AA.
 - **Storage:** Content stored in UTF-8, no locale-specific transformations.
+- **Templates:** The `date` filter of templates shows dates in the site's time zone, with month and day names in English for now (TD-49).
 - **Future Consideration:** Internationalization handled as a higher-level plugin capability.
 
 ## 8.14 Testing and Verification

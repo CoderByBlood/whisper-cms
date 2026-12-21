@@ -6,6 +6,7 @@ use application::extensions::{CAPABILITY_SCHEMA, MANIFEST_SCHEMA, RESERVED_MANIF
 use std::collections::BTreeSet;
 
 use domain::extension::{Capability, EventName, ExtensionKind, HomePage, Need, Requests};
+use domain::template::TemplateLanguage;
 use testkit::packages::Package;
 
 use crate::support::packages::{Shop, place, problems, signed};
@@ -309,4 +310,61 @@ fn a_theme_does_not_subscribe_to_events() {
         "host_interface = \"^0.3\"\nevents = []\n",
     );
     assert!(Shop::with(&signed(empty)).check(None, None).is_ok());
+}
+
+/// The problems of a theme whose manifest names the template language `more`.
+fn theme_with(more: &str) -> Vec<Problem> {
+    let theme = Package::theme("acme/plain", "1.0.0")
+        .manifest_with("template_language = \"jinja\"\n", more);
+    problems(Shop::with(&signed(theme)).check(None, None))
+}
+
+#[test]
+fn a_theme_names_the_language_of_its_templates() {
+    let theme = Package::theme("acme/plain", "1.0.0");
+    let checked = Shop::with(&signed(theme)).check(None, None).unwrap();
+    assert_eq!(
+        checked.manifest().template_language,
+        Some(TemplateLanguage::Jinja)
+    );
+    let plugin = Shop::with(&signed(Package::plugin("a/b", "1.0.0")))
+        .check(None, None)
+        .unwrap();
+    assert_eq!(plugin.manifest().template_language, None);
+}
+
+#[test]
+fn an_unknown_template_language_is_refused_with_the_ones_there_are() {
+    let found = theme_with("template_language = \"jinj\"\n");
+    let codes: Vec<_> = found.iter().map(|problem| problem.code).collect();
+    assert_eq!(codes, [ProblemCode::TemplateLanguage]);
+    assert_eq!(found[0].setting.as_deref(), Some("template_language"));
+    assert_eq!(found[0].expected.as_deref(), Some("one of `jinja`"));
+    assert_eq!(found[0].help.as_deref(), Some("did you mean `jinja`?"));
+    assert_eq!(found[0].position.map(|at| at.line), Some(6));
+    let far = theme_with("template_language = \"liquid\"\n");
+    assert!(
+        far[0]
+            .help
+            .as_deref()
+            .unwrap_or_default()
+            .contains("update WhisperCMS"),
+        "{far:?}"
+    );
+    let wrong = theme_with("template_language = 1\n");
+    let codes: Vec<_> = wrong.iter().map(|problem| problem.code).collect();
+    assert_eq!(codes, [ProblemCode::WrongType]);
+}
+
+#[test]
+fn a_plugin_names_no_template_language() {
+    for name in ["jinja", "liquid"] {
+        let found = refused(
+            "host_interface = \"^0.3\"\n",
+            &format!("host_interface = \"^0.3\"\ntemplate_language = \"{name}\"\n"),
+        );
+        let codes: Vec<_> = found.iter().map(|problem| problem.code).collect();
+        assert_eq!(codes, [ProblemCode::TemplateLanguage], "{name}");
+        assert!(found[0].message.contains("plugin"), "{}", found[0].message);
+    }
 }

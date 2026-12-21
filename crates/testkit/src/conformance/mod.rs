@@ -27,9 +27,13 @@ pub mod repository_initializer;
 pub mod sandbox;
 pub mod secrets_store;
 pub mod signature_verifier;
+pub mod template_engine;
 
 /// `Ok` when every check holds, else a message naming the port and each check that failed.
-fn verdict<const N: usize>(port: &str, checks: [(bool, &str); N]) -> Result<(), String> {
+fn verdict<'a>(
+    port: &str,
+    checks: impl IntoIterator<Item = (bool, &'a str)>,
+) -> Result<(), String> {
     let failed: Vec<&str> = checks
         .into_iter()
         .filter(|(held, _)| !held)

@@ -40,7 +40,7 @@ fn load(
             check: shop.ports(),
             sandbox: &sandbox,
         };
-        load_installed(&ports, Path::new("/x"), &granting(grants))
+        load_installed(&ports, Path::new("/x"), &granting(grants)).without_templates()
     });
     captured.metrics = shop.metrics.recorded();
     (found.loaded.into_iter().next(), captured)

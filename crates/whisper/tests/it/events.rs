@@ -333,6 +333,7 @@ fn three_plugins(sandbox: &Recording) -> LoadedExtensions<PreparedModule> {
                 verifier: &SshSignatures,
                 modules: &WasmModules::default(),
                 metrics: &FakeMetrics::default(),
+                templates: &adapter_templates::Templates,
             };
             let package = check_package(&ports, &folder, None, None, Operation::Validate).unwrap();
             let requests = package.manifest().capabilities.clone();
@@ -342,6 +343,7 @@ fn three_plugins(sandbox: &Recording) -> LoadedExtensions<PreparedModule> {
                 access: Access::decide(&requests, &grants).unwrap(),
                 package,
                 module,
+                templates: None::<()>,
             }
         })
         .collect();

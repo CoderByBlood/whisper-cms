@@ -90,6 +90,7 @@ pub fn check(package: &Package, signer: &Signer, number: u64) -> Duration {
             verifier: &SshSignatures,
             modules: &WasmModules::default(),
             metrics: &metrics,
+            templates: &adapter_templates::Templates,
         };
         let started = Instant::now();
         let folder = Path::new("/p");

@@ -20,7 +20,7 @@ use crate::runner::ToolRunner;
 use crate::tools::{Version, first_version};
 
 pub use compare::{Comparison, Measurement, Verdict, compare};
-pub use describe::{BenchmarkDescription, Tolerance, instructions, parse_descriptions};
+pub use describe::{BenchmarkDescription, Bound, Tolerance, instructions, parse_descriptions};
 pub use explain::{Allowance, Explanation, new_explanations, parse_explanations};
 
 use compare::EXPLANATIONS_FILE;
@@ -59,7 +59,7 @@ fn outcome(compared: Result<Comparison, BenchmarksError>) -> Outcome {
             Outcome::PassedWith(comparison.render().lines().map(str::to_owned).collect())
         }
         Ok(comparison) => Outcome::failed(Finding::new(
-            "benchmarks: unexplained regression",
+            "benchmarks: unexplained regression or broken bound",
             "cargo xtask benchmarks",
             comparison.render(),
         )),

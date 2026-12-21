@@ -11,6 +11,7 @@ crates = [
     "adapter-index",
     "adapter-git",
     "adapter-markup",
+    "adapter-templates",
 ]
 
 # Where a request's code starts. A root is a module or a whole crate, with everything below it.

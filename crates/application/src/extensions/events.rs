@@ -18,7 +18,7 @@ use crate::telemetry::{Label, Metrics};
 /// The subscriptions of `extensions`: the events that each lists in its manifest, without those of
 /// requests when it is not granted what they need.
 #[must_use]
-pub fn subscriptions<L>(extensions: &LoadedExtensions<L>) -> Subscriptions {
+pub fn subscriptions<L, C>(extensions: &LoadedExtensions<L, C>) -> Subscriptions {
     let events: Vec<_> = extensions
         .loaded
         .iter()
@@ -28,14 +28,14 @@ pub fn subscriptions<L>(extensions: &LoadedExtensions<L>) -> Subscriptions {
 }
 
 /// The events that `extension` receives.
-fn received<L>(extension: &LoadedExtension<L>) -> BTreeSet<EventName> {
+fn received<L, C>(extension: &LoadedExtension<L, C>) -> BTreeSet<EventName> {
     let (received, _) = sorted(extension);
     received
 }
 
 /// The events that `extension` subscribes to: those it receives, and those it is not granted what
 /// they need for.
-fn sorted<L>(extension: &LoadedExtension<L>) -> (BTreeSet<EventName>, Vec<EventName>) {
+fn sorted<L, C>(extension: &LoadedExtension<L, C>) -> (BTreeSet<EventName>, Vec<EventName>) {
     let granted = extension.access.granted();
     let manifest = extension.package.manifest();
     let events = manifest.events.iter().copied();
@@ -56,7 +56,7 @@ pub struct LeftOut {
 
 /// The subscriptions of `extensions` that are left out, in the order of the extensions' names.
 #[must_use]
-pub fn subscriptions_left_out<L>(extensions: &LoadedExtensions<L>) -> Vec<LeftOut> {
+pub fn subscriptions_left_out<L, C>(extensions: &LoadedExtensions<L, C>) -> Vec<LeftOut> {
     let loaded = extensions.loaded.iter();
     loaded
         .filter_map(|one| {
@@ -247,13 +247,14 @@ fn pairs(headers: &[(String, Vec<u8>)]) -> Vec<(&str, &[u8])> {
 }
 
 /// Dispatches events to the extensions that subscribe to them: each handler in the order of the
-/// extensions' names, with its share of the budget.
+/// extensions' names, with its share of the budget. `C` is the compiled templates of a theme, which
+/// the bus keeps with its extension for as long as it runs.
 #[derive(Debug)]
-pub struct EventBus<S: Sandbox, T, M> {
+pub struct EventBus<S: Sandbox, T, M, C = ()> {
     sandbox: S,
     states: T,
     metrics: M,
-    extensions: LoadedExtensions<S::Module>,
+    extensions: LoadedExtensions<S::Module, C>,
     subscriptions: Subscriptions,
     /// The share of each handler of the events before an answer, and of `response.sent`.
     shares: [(u64, Duration); 2],
@@ -262,7 +263,7 @@ pub struct EventBus<S: Sandbox, T, M> {
     commit: CommitId,
 }
 
-impl<S, T, M> EventBus<S, T, M>
+impl<S, T, M, C> EventBus<S, T, M, C>
 where
     S: Sandbox,
     T: ExtensionStates,
@@ -274,7 +275,7 @@ where
         sandbox: S,
         states: T,
         metrics: M,
-        extensions: LoadedExtensions<S::Module>,
+        extensions: LoadedExtensions<S::Module, C>,
         commit: CommitId,
     ) -> Self {
         let subscriptions = subscriptions(&extensions);
@@ -306,7 +307,7 @@ where
     }
 
     /// The extensions that it dispatches to.
-    pub const fn extensions(&self) -> &LoadedExtensions<S::Module> {
+    pub const fn extensions(&self) -> &LoadedExtensions<S::Module, C> {
         &self.extensions
     }
 
@@ -387,11 +388,12 @@ where
     }
 }
 
-impl<S, T, M> RequestPhases for EventBus<S, T, M>
+impl<S, T, M, C> RequestPhases for EventBus<S, T, M, C>
 where
     S: Sandbox + 'static,
     T: ExtensionStates + 'static,
     M: Metrics + Send + Sync + 'static,
+    C: Send + Sync + 'static,
 {
     type State = RequestEvents;
 

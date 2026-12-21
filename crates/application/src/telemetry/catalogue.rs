@@ -253,6 +253,23 @@ pub const CONTENT_RENDERS: Counter = Counter::new(
     &["outcome"],
 );
 
+/// Renderings of templates; `outcome` is `rendered` or `failed`, and `reason` is `none` or why it
+/// failed: `no-template`, `wrong-kind`, `too-much-work`, or `too-large`.
+pub const TEMPLATE_RENDERINGS: Counter = Counter::new(
+    "whisper.template.renderings",
+    Unit::Count,
+    "Renderings of templates.",
+    &["outcome", "reason"],
+);
+
+/// Time that a rendering of a template took; `outcome` as for [`TEMPLATE_RENDERINGS`].
+pub const TEMPLATE_RENDER_DURATION: Histogram = Histogram::new(
+    "whisper.template.render.duration",
+    Unit::Seconds,
+    "Time that a rendering of a template took.",
+    &["outcome"],
+);
+
 /// Every metric. A metric not listed here is not exported.
 pub const CATALOGUE: &[Metric] = &[
     COMMAND_DURATION.metric(),
@@ -284,6 +301,8 @@ pub const CATALOGUE: &[Metric] = &[
     CERTIFICATE_IN_USE.metric(),
     CERTIFICATE_ATTEMPTS.metric(),
     CONTENT_RENDERS.metric(),
+    TEMPLATE_RENDERINGS.metric(),
+    TEMPLATE_RENDER_DURATION.metric(),
 ];
 
 /// Name endings that repeat the unit, which the unit field already gives.

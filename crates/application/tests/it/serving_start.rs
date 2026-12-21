@@ -13,14 +13,16 @@ use application::repository::GitError;
 use application::serving::{
     IndexUse, StartError, StartPorts, StartStep, StartWarning, Started, start,
 };
+use application::templates::TemplateEngine;
 use domain::configuration::{
     EnvironmentName, InstanceSettings, RepositorySource, ServerSettings, SiteDirectory,
 };
 use domain::extension::{Capability, Ending, Need};
 use domain::repository::{EntryKind, RefusalReason};
+use domain::template::TemplateName;
 use testkit::fakes::{
-    FakeCommit, FakeCredentials, FakeFrontMatter, FakeIndex, FakeIndexStore, FakeMarkup,
-    FakeModuleReader, FakePolicyEngine, FakeSandbox, FakeSignatures,
+    FakeCommit, FakeCompiled, FakeCredentials, FakeFrontMatter, FakeIndex, FakeIndexStore,
+    FakeMarkup, FakeModuleReader, FakePolicyEngine, FakeSandbox, FakeSignatures, FakeTemplates,
 };
 use testkit::packages::{Package, modules};
 
@@ -45,6 +47,7 @@ struct Instance {
     store: FakeIndexStore,
     front_matter: FakeFrontMatter,
     sandbox: FakeSandbox,
+    templates: FakeTemplates,
     source: Option<RepositorySource>,
     environment: Option<&'static str>,
 }
@@ -66,7 +69,7 @@ fn installed(id: &str, package: &Package) -> FakeCommit {
         .signed_by(&signer("ana"))
 }
 
-type Ready = Started<FakeIndex, Vec<String>, Vec<u8>>;
+type Ready = Started<FakeIndex, Vec<String>, Vec<u8>, FakeCompiled>;
 type Outcome = Result<Ready, StartError>;
 
 impl Instance {
@@ -88,6 +91,7 @@ impl Instance {
             store: FakeIndexStore::default(),
             front_matter: FakeFrontMatter::default(),
             sandbox: FakeSandbox::default(),
+            templates: FakeTemplates::default(),
             source: Some(source()),
             environment: Some("production"),
         }
@@ -159,6 +163,7 @@ impl Instance {
                 sandbox: &self.sandbox,
                 store: &self.store,
                 metrics: &self.site.metrics,
+                templates: &self.templates,
             },
             settings,
             |_| FakeCredentials::default(),
@@ -181,7 +186,7 @@ impl Instance {
     }
 }
 
-fn shown(step: &StartStep<'_, Vec<u8>>) -> String {
+fn shown(step: &StartStep<'_, Vec<u8>, FakeCompiled>) -> String {
     match step {
         StartStep::Repository {
             environment,
@@ -616,4 +621,31 @@ fn an_extension_that_cannot_be_started_is_left_out() {
     let left = &extensions.loaded[0];
     assert_eq!(left.id().to_string(), "acme/c");
     assert!(left.access.denied().contains(&Capability::Log));
+}
+
+/// specs/023-template-engine FR-014: a theme whose templates do not compile is refused and told of,
+/// and the site is served without it; a good theme keeps its templates for as long as it is served.
+#[test]
+fn a_theme_whose_templates_do_not_compile_is_left_out() {
+    let mut instance = Instance::with_publisher();
+    let theme = Package::theme("acme/plain", "1.0.0").signed_for_fakes(&signer("acme"));
+    let _ = instance.site.main(installed("acme/plain", &theme));
+    let started = instance.started();
+    let names: Vec<_> = started.extensions.loaded[0]
+        .templates
+        .iter()
+        .flat_map(|templates| instance.templates.names(templates))
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(names, ["post"]);
+
+    let post = TemplateName::new("post").unwrap();
+    instance.templates = FakeTemplates::default().finding(&post, ProblemCode::TemplateSyntax, 1, 9);
+    let (started, told) = instance.start();
+    let extensions = started.unwrap().extensions;
+    assert_eq!(
+        told[3..5],
+        ["extensions 0 1", "extensions/acme/plain template-syntax"]
+    );
+    assert_eq!(extensions.refused[0].reason, ProblemCode::TemplateSyntax);
 }
