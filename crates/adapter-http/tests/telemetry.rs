@@ -11,7 +11,7 @@ use domain::configuration::BaseAddress;
 use domain::ingress::{CorsRules, RateLimit, TrustedProxies};
 use domain::media::MediaType;
 use jiff::Timestamp;
-use testkit::fakes::{FakeAnswers, FakeMetrics, Recorded};
+use testkit::fakes::{FakeAnswers, FakeMetrics, FakeRequestPhases, Recorded};
 use testkit::http::{Connection, ask, get};
 use testkit::telemetry::capture_process;
 use tracing::Level;
@@ -35,7 +35,7 @@ const REQUESTS: [(&str, &str, &[&str], &str); 13] = [
 
 fn answers() -> FakeAnswers {
     FakeAnswers::default()
-        .with("/secret-post", Answer::NoTheme)
+        .with("/secret-post", Answer::NoTheme { item: None })
         .with(
             "/secret-old",
             Answer::Redirect {
@@ -115,6 +115,7 @@ fn each_request_is_recorded_without_what_the_visitor_sent() {
             Limits::default(),
             rules(),
             Arc::new(answers()),
+            Arc::new(FakeRequestPhases::default()),
             Timestamp::now,
             metrics,
         )

@@ -32,7 +32,7 @@ fn raw(address: SocketAddr, text: &str) -> Reply {
 
 #[test]
 fn everyone_is_sent_to_the_same_address_of_the_site() {
-    let site = Encrypted::new(FakeAnswers::default().with("/", Answer::NoTheme));
+    let site = Encrypted::new(FakeAnswers::default().with("/", Answer::NoTheme { item: None }));
     for (target, host) in [
         ("/", "example.com"),
         ("/a/b?c=d&e", "example.com:80"),

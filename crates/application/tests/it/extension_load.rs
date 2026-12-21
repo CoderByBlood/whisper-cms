@@ -9,14 +9,15 @@ use std::time::Duration;
 
 use application::configuration::{Problem, ProblemCode};
 use application::extensions::{
-    Invocation, LoadPorts, LoadedExtensions, Sandbox, SandboxError, load_installed,
+    Call, Invocation, LoadPorts, LoadedExtensions, Sandbox, SandboxError, load_installed,
+    subscriptions, subscriptions_left_out,
 };
-use domain::extension::{Access, Capability, Ending, EntryPoint, Need};
-use domain::policy::PolicySet;
+use domain::extension::{Access, Capability, Ending, EventName, Need};
+use domain::policy::{Grants, PolicySet};
 use testkit::fakes::{FakePackageFiles, FakeSandbox};
 use testkit::packages::Package;
 
-use crate::support::packages::{Shop, all, granting, module, policy, signed};
+use crate::support::packages::{Shop, all, extension, granting, module, policy, signed};
 
 const TOP: &str = "/site/extensions";
 
@@ -223,7 +224,7 @@ impl Sandbox for Counting {
         Ok(module.to_vec())
     }
 
-    fn run(&self, _: &Self::Module, _: EntryPoint, _: &Access) -> Invocation {
+    fn run(&self, _: &Self::Module, _: &Call, _: &Access) -> Invocation {
         let present = self.present.fetch_add(1, Ordering::SeqCst) + 1;
         self.most.fetch_max(present, Ordering::SeqCst);
         thread::sleep(Duration::from_millis(5));
@@ -274,4 +275,79 @@ fn the_fingerprint_says_what_is_loaded_with_which_grants_and_why_others_are_not(
     // A grant that gives nothing changes nothing.
     let needless = load(&one(), &sandbox(), &granting(&["acme/a"]));
     assert_eq!(needless.fingerprint(), found[1].fingerprint());
+}
+
+/// A plugin `id` that subscribes to `request.received` and `system.started`, and requests
+/// `observe-requests` as `need` says.
+fn observing(id: &str, need: Need) -> Package {
+    plugin(id)
+        .subscribing(&["request.received", "system.started"])
+        .requesting(Capability::Log, Need::Required)
+        .requesting(Capability::ObserveRequests, need)
+}
+
+/// [`installed`], whose modules handle events.
+fn handling(packages: &[(&str, Package)]) -> Shop {
+    let mut shop = installed(packages);
+    for (id, _) in packages {
+        shop.modules = shop
+            .modules
+            .shaping(&module(id), testkit::packages::modules::echoing_shape());
+    }
+    shop
+}
+
+/// specs/022-event-bus-phases US4.
+#[test]
+fn a_required_observe_requests_that_is_not_granted_is_refused_with_the_lines_that_grant_it() {
+    let shop = handling(&[("acme/a", observing("acme/a", Need::Required))]);
+    let found = load(&shop, &FakeSandbox::default(), &granting(&["acme/a"]));
+    let problems = problems(&found);
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0].code, ProblemCode::CapabilityNotGranted);
+    assert_eq!(
+        problems[0].setting.as_deref(),
+        Some("capabilities.observe-requests")
+    );
+    assert!(problems[0].message.contains("method, path, query"));
+    let help = problems[0].help.as_deref().unwrap();
+    let lines = "[grants.\"acme/a\"]\ncapabilities = [\"log\", \"observe-requests\"]";
+    assert!(help.ends_with(lines), "{help}");
+    assert_eq!(subscriptions_left_out(&found), []);
+}
+
+#[test]
+fn an_optional_observe_requests_that_is_not_granted_leaves_out_the_events_of_requests() {
+    let shop = handling(&[
+        ("acme/a", observing("acme/a", Need::Optional)),
+        ("acme/b", observing("acme/b", Need::Optional)),
+    ]);
+    let grants = [
+        ("acme/a", vec![Capability::Log]),
+        ("acme/b", vec![Capability::Log, Capability::ObserveRequests]),
+    ];
+    let grants = grants.map(|(id, capabilities)| Grants::new(extension(id), capabilities).unwrap());
+    let policy = policy(&[("acme", &[1])])
+        .with_grants(grants.to_vec())
+        .unwrap();
+    let found = load(&shop, &FakeSandbox::default(), &policy);
+    assert_eq!(loaded(&found), ["acme/a", "acme/b"]);
+    let subscriptions = subscriptions(&found);
+    let of = |event| {
+        subscriptions
+            .handlers(event)
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(of(EventName::RequestReceived), ["acme/b"]);
+    assert_eq!(of(EventName::SystemStarted), ["acme/a", "acme/b"]);
+    let left_out: Vec<_> = subscriptions_left_out(&found)
+        .into_iter()
+        .map(|left| (left.extension.to_string(), left.events))
+        .collect();
+    assert_eq!(
+        left_out,
+        [("acme/a".to_owned(), vec![EventName::RequestReceived])]
+    );
 }

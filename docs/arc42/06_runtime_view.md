@@ -69,17 +69,18 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 6. **Extension Registration**
    - Take the Plugins and Themes that were loaded in step 4, and no others.
    - Register Plugin event subscriptions and endpoint routes, Theme page routes, and declared agents.
+   - The event bus is built from the loaded extensions: each subscription in a manifest, in the order of the extensions' names. A subscription to an event of requests is left out, with a warning, when the extension requests `observe-requests` as optional and is not granted it (AD-083).
 
 7. **Web Server Bootstrapping**
    - Mount Theme page routes and Plugin endpoint routes in the web server.
-   - Start the event bus and tracing layers.
+   - Start the event bus and tracing layers. The handlers of `system.started` run, each within the limits of one invocation, before the server announces that it is ready and answers anyone.
    - Bind network ports and start the ingress controller. This comes last: until then nothing listens, so a server that cannot start never answers.
 
-`whisper serve` runs this sequence today, but for registering extensions (step 6 and the routes of 7): it gets the repository, cloned or pulled; verifies every environment's commits; checks integrity; loads the configuration and the policy of the served commit; checks, prepares, and tries the extensions; opens the index, or rebuilds it when it is not of that commit; empties the folder media are delivered from; and listens (AD-064). Each step runs in a span and is reported, and the first that fails ends the start with the exit status of the command that checks the same thing. A remote that cannot be used is a warning when the repository is there: the site is served as it was last pulled. The report ends with the *state fingerprint*, over the environment, the commit, the configuration, the policy, the loaded extensions with what they are granted, and the content of the index, so two servers can show that they give the same answers.
+`whisper serve` runs this sequence today, but for registering routes and agents (steps 6 and 7): it gets the repository, cloned or pulled; verifies every environment's commits; checks integrity; loads the configuration and the policy of the served commit; checks, prepares, and tries the extensions; builds the event bus from their subscriptions; opens the index, or rebuilds it when it is not of that commit; empties the folder media are delivered from; and listens (AD-064). Each step runs in a span and is reported, and the first that fails ends the start with the exit status of the command that checks the same thing. A remote that cannot be used is a warning when the repository is there: the site is served as it was last pulled. The report ends with the *state fingerprint*, over the environment, the commit, the configuration, the policy, the loaded extensions with what they are granted, and the content of the index, so two servers can show that they give the same answers.
 
 8. **Ready State**
    - WhisperCMS listens for incoming requests.
-   - System guarantees that no extension is called for a visitor before the server is fully initialized.
+   - System guarantees that no extension is called for a visitor before the server is fully initialized: the only handlers that run before are those of `system.started`.
    - The agent runtime accepts agent tasks only from this point on.
 
 **Key Properties:**
@@ -90,7 +91,7 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 - The secrets store is not opened during startup. It is opened when a trusted component first needs a secret, such as the Git remote's token, so an instance with no secrets needs no protection key. The commands that manage secrets are described in 6.8.
 
 ### **Stopping**
-Ctrl+C, or the system's request to end, closes the listener, so new visitors are refused, and gives requests in progress up to 30 seconds. A second one ends the wait. A signal before the server listens ends the process at once: every store is replaced in one transaction, and a clone is made beside its place and renamed, so the next start finds nothing half-made.
+Ctrl+C, or the system's request to end, closes the listener, so new visitors are refused, and gives requests in progress up to 30 seconds. At the same moment the handlers of `system.stopping` run, once, on a thread that may block, and the server waits for them as for the requests, within the same 30 seconds. A second one ends the wait. A signal before the server listens ends the process at once: every store is replaced in one transaction, and a clone is made beside its place and renamed, so the next start finds nothing half-made.
 
 ### **Updates While Running**
 Today a server serves the commit it started on until it is restarted (AD-064). With live updates (features 39 and 40), a running server pulls new commits and verifies their signers as in step 2 before applying them:
@@ -141,6 +142,7 @@ Until themes (feature 25), step 2 ends the flow: `whisper serve` answers the hea
 3. **Event Dispatch (Request Stage)**
    - Event Bus emits typed request events.
    - Plugins subscribed to those events handle them in their sandboxes, under the host's execution budget.
+   - Today every admitted request is taken through the phases of `RequestPhases` (AD-081). In *observe*, the web server works out the answer and gives the event bus the facts of the request, its content, and its answer, but only when some handler subscribes; in *propose*, the handlers of `request.received`, `content.resolved`, and `response.answering` run, in this order, before the answer is sent. Their data passes only listed headers (AD-083). They share 40 million units and 50 ms in equal shares; what they do changes no answer yet.
 
 4. **Content Resolution**
    - The request's path is parsed and resolved against the content index at the current moment (AD-056): a malformed path is refused before any lookup; a trailing numbered page is split off; the rest is looked up by its folded key, or read as the shape of a date or author archive; the target is found only while visitors see it. A request written otherwise than the canonical address is redirected there. When visitors see nothing at the address, the redirect `site.toml` declares from it, or from the nearest address above it, applies; then what had the address in an earlier commit, if visitors see it; a chain is followed and answered with its last address (AD-059). Anything else is not found, a hidden item included. `whisper address resolve` runs this step today.
@@ -159,11 +161,13 @@ Until themes (feature 25), step 2 ends the flow: `whisper serve` answers the hea
 6. **Event Dispatch (Response Stage)**
    - Event Bus emits typed response events.
    - Plugins may return response proposals for header or body changes; the Theme decides which to apply.
+   - Today `response.answering` is handled in *propose*, and *apply* has nothing to apply: handlers that change answers come later.
 
 7. **Response Completion**
    - Waits for all plugin event processing to finish or exhaust its budget.
    - The web server writes headers and body to the response stream.
    - Returns finalized response to the user.
+   - *Finalize* runs when the body is dropped, written to its end or cut short because the visitor went away: on a blocking thread, the handlers of `response.sent` get the status, the bytes sent, whether they were all sent, and the time, within a budget of their own. The visitor does not wait for them.
 
 **Key Safeguards:**
 - Extension execution isolated from core logic in WebAssembly sandboxes.
@@ -243,9 +247,9 @@ Until themes (feature 25), step 2 ends the flow: `whisper serve` answers the hea
 
 ### **Sequence**
 1. The core emits a typed event (e.g., Request, Content, Response, System).
-2. The Event Bus rules determine the subscribed handlers and their order from the registrations made at startup.
-3. The extension host invokes each handler in its sandbox with bounded memory and execution time.
-4. The handler reads the event data and may call the host interfaces its capabilities allow.
+2. The Event Bus rules determine the subscribed handlers and their order from the registrations made at startup: one after another, in the order of the extensions' names (TD-47).
+3. The extension host invokes each handler in its sandbox with bounded memory and execution time: `whispercms_event(event, length)`, within its share of the budget (AD-081).
+4. The handler reads the event data with `read`, as canonical JSON (AD-082), and may call the host interfaces its capabilities and its phase allow.
 5. A Plugin handler returns response proposals; a Theme handler issues render and write commands. Either may submit change proposals, which the core decides through the policy engine (see 6.6, step 6).
 6. The host validates what the handler returns. Calls outside the granted capabilities are denied and logged.
 7. The core waits for the handlers of that stage to complete, or to exhaust their budget, before proceeding to the next stage.
@@ -255,7 +259,8 @@ Until themes (feature 25), step 2 ends the flow: `whisper serve` answers the hea
 - Supports local reasoning and verifiable event flow.
 - Phase rules prevent re-entrant dispatch and feedback loops.
 - A handler that exceeds its budget is terminated and its response proposals are discarded.
-- How one invocation runs, today for the entry point `whispercms_start` only, is this: ask whether the extension is in quarantine; wait for one of 16 places, within its time; make a new instance with only the functions of the host interface; run it in portions, looking at the clock between them; drop the instance; and then write its lines, count, and note the failure or success for the quarantine (AD-078, AD-080).
+- A handler that fails or runs out of its share counts towards quarantine; one whose extension is in quarantine, or that finds no free place, is skipped, and its share goes to no one. Each dispatch runs in the span `whisper.extension.dispatch`, and each handler is counted in `whisper.extension.handled` with its event and outcome.
+- How one invocation runs, for `whispercms_start` and for each handler, is this: ask whether the extension is in quarantine; wait for one of 16 places, within its time; make a new instance with only the functions of the host interface; run it in portions, looking at the clock between them; drop the instance; and then write its lines, count, and note the failure or success for the quarantine (AD-078, AD-080).
 - Handlers in this flow cannot reach the model gateway.
 
 ## 6.6 Agent Task Flow

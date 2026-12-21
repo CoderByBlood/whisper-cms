@@ -45,12 +45,13 @@ pub type Ports<'a> = CheckPorts<
 >;
 
 impl Shop {
-    /// With `files` to read.
+    /// With `files` to read. The modules know the shape of [`modules::echoing`].
     pub fn new(files: FakePackageFiles) -> Self {
         Self {
             files,
             documents: FakeConfigurationFiles::default().with_flat_documents(),
-            modules: FakeModuleReader::default(),
+            modules: FakeModuleReader::default()
+                .shaping(&modules::echoing(1), modules::echoing_shape()),
             metrics: FakeMetrics::default(),
         }
     }

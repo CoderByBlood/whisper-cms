@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use domain::address::{Malformed, RequestPath, Resolution};
+use domain::address::{Malformed, Paged, RequestPath, Resolution, Target};
 use domain::configuration::{BaseAddress, SiteConfiguration};
 use domain::content::ContentId;
 use domain::html::RenderedContent;
@@ -11,7 +11,9 @@ use domain::media::MediaPath;
 use domain::redirect::Destination;
 use jiff::Timestamp;
 
-use super::ports::{Answer, AnswerError, Answers, Kept, MediaFile, MediaFiles, RenderedItems};
+use super::ports::{
+    Answer, AnswerError, Answers, FoundItem, Kept, MediaFile, MediaFiles, RenderedItems,
+};
 use crate::configuration::redirects::site_path;
 use crate::content::SiteRules;
 use crate::index::ContentIndex;
@@ -141,7 +143,20 @@ where
 /// What visitors get for `resolution`, when they asked with `query` on a site at `base`.
 fn said(resolution: Resolution, query: Option<&str>, base: &BaseAddress) -> Answer {
     match resolution {
-        Resolution::Found { .. } => Answer::NoTheme,
+        Resolution::Found {
+            target:
+                Paged {
+                    target: Target::Item(id),
+                    ..
+                },
+            address,
+        } => Answer::NoTheme {
+            item: Some(FoundItem {
+                kind: id.kind(),
+                address: address.to_string(),
+            }),
+        },
+        Resolution::Found { .. } => Answer::NoTheme { item: None },
         Resolution::NotFound => Answer::NotFound,
         Resolution::Redirect { to, permanent, .. } => Answer::Redirect {
             location: location(&to, query, base),

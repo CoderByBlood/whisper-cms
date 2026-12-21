@@ -4,9 +4,9 @@
 
 use application::content::SiteRules;
 use application::index::IndexError;
-use application::serving::{Answer, AnswerError, Answers as _, MediaError};
+use application::serving::{Answer, AnswerError, Answers as _, FoundItem, MediaError};
 use application::visibility::resolve_address;
-use domain::address::{Address, RequestPath, Resolution};
+use domain::address::{Address, Paged, RequestPath, Resolution, Target};
 use domain::configuration::BaseAddress;
 use domain::content::ContentKind;
 use domain::redirect::{Declared, Destination, StoredRedirect};
@@ -91,9 +91,19 @@ fn a_redirect_keeps_the_query_unless_it_has_its_own() {
 fn a_site_below_a_path_answers_only_there() {
     let site = redirecting(&[("/blog/old/", "/blog/about/", true)], BLOG);
     assert_eq!(location(&site, "/blog/old/").0, "/blog/about/");
-    assert_eq!(ask(&site, "/blog/about/", LATE), Ok(Answer::NoTheme));
+    assert_eq!(ask(&site, "/blog/about/", LATE), Ok(page("/about/")));
     for outside in ["/about/", "/", "/blogs/about/"] {
         assert_eq!(ask(&site, outside, LATE), Ok(Answer::NotFound), "{outside}");
+    }
+}
+
+/// What visitors get at the page at `address`.
+fn page(address: &str) -> Answer {
+    Answer::NoTheme {
+        item: Some(FoundItem {
+            kind: ContentKind::Page,
+            address: address.to_owned(),
+        }),
     }
 }
 
@@ -115,8 +125,14 @@ fn an_item_is_seen_from_its_moment_on_and_before_it_as_if_there_were_none() {
         scheduled += 1;
         let before = from.checked_sub(SignedDuration::from_nanos(1)).unwrap();
         let address = address.to_string();
-        assert_eq!(ask(&site, &address, from), Ok(Answer::NoTheme), "{address}");
-        assert_eq!(ask(&site, &address, LATE), Ok(Answer::NoTheme));
+        let found = Answer::NoTheme {
+            item: Some(FoundItem {
+                kind: item.item.id().kind(),
+                address: address.clone(),
+            }),
+        };
+        assert_eq!(ask(&site, &address, from), Ok(found.clone()), "{address}");
+        assert_eq!(ask(&site, &address, LATE), Ok(found));
         assert_eq!(
             ask(&site, &address, before),
             ask(&site, "/no/such/", before)
@@ -207,7 +223,7 @@ fn a_media_file_is_found_before_anything_else_at_its_address() {
         "the site's media cannot be read: broken"
     );
     // Pages do not need the files.
-    assert_eq!(ask(&site, "/about/", LATE), Ok(Answer::NoTheme));
+    assert_eq!(ask(&site, "/about/", LATE), Ok(page("/about/")));
 }
 
 proptest! {
@@ -237,8 +253,20 @@ proptest! {
                     resolve_address(&store, commit, SiteRules::of(&served.site), path, moment).unwrap();
                 let answer = served.answer(path, None, moment).unwrap();
                 let agrees = match (&report.resolution, &answer) {
-                    (Resolution::Found { .. }, Answer::NoTheme)
-                    | (Resolution::NotFound, Answer::NotFound) => true,
+                    (Resolution::Found { target, address }, Answer::NoTheme { item }) => {
+                        let found = match target {
+                            Paged {
+                                target: Target::Item(id),
+                                ..
+                            } => Some(FoundItem {
+                                kind: id.kind(),
+                                address: address.to_string(),
+                            }),
+                            _ => None,
+                        };
+                        *item == found
+                    }
+                    (Resolution::NotFound, Answer::NotFound) => true,
                     (Resolution::NotFound, Answer::Malformed) => {
                         RequestPath::parse(path, base).is_err()
                     }

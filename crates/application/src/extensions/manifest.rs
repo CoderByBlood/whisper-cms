@@ -1,14 +1,16 @@
 //! Reading a manifest, `extension.toml`: its schema, and every problem at its place
 //! (specs/020-extension-packages/contracts/manifest.md).
 
+use std::collections::BTreeSet;
+
 use domain::configuration::{InvalidValue, SchemaVersion};
 use domain::extension::{
-    ExtensionKind, ExtensionVersion, HomePage, HostRequirement, Manifest, Requests, ShownText,
-    installed_at,
+    EventName, ExtensionKind, ExtensionVersion, HomePage, HostRequirement, Manifest, Requests,
+    ShownText, installed_at,
 };
 use domain::policy::ExtensionId;
 
-use super::requests::requests;
+use super::requests::{events, requests};
 use crate::configuration::walk::{Layer, Leaf, Walk, take};
 use crate::configuration::{Field, FieldKind, Position, Problem, SourceFile};
 
@@ -47,7 +49,7 @@ pub const MANIFEST_SCHEMA: &[Field] = &[
         kind: FieldKind::String,
         required: true,
         default: None,
-        summary: "The versions of the host interface it works with, such as `^0.2`.",
+        summary: "The versions of the host interface it works with, such as `^0.3`.",
     },
     Field {
         name: "name",
@@ -84,11 +86,18 @@ pub const MANIFEST_SCHEMA: &[Field] = &[
         default: None,
         summary: "The capabilities it requests, each a `[capabilities.<name>]` table.",
     },
+    Field {
+        name: "events",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: None,
+        summary: "The events it subscribes to, such as `[\"request.received\"]`; plugins only.",
+    },
 ];
 
 /// Settings that later versions of WhisperCMS will support. A manifest that has one is refused, as
 /// the extension would not work as its author meant.
-pub const RESERVED_MANIFEST_SETTINGS: &[&str] = &["events", "routes", "configuration", "agents"];
+pub const RESERVED_MANIFEST_SETTINGS: &[&str] = &["routes", "configuration", "agents"];
 
 /// What could be read of a manifest.
 #[derive(Debug, Default)]
@@ -103,6 +112,8 @@ pub(super) struct ManifestRead {
     pub(super) host: Option<(HostRequirement, Position)>,
     /// The capabilities it requests, unless a problem hides some.
     pub(super) requests: Option<Requests>,
+    /// The events it subscribes to, unless a problem hides some.
+    pub(super) events: Option<BTreeSet<EventName>>,
     /// Every problem.
     pub(super) problems: Vec<Problem>,
 }
@@ -154,6 +165,12 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
         ),
         &mut problems,
     );
+    let events = take(
+        Some(walk.leaf("events").map_or(Ok(BTreeSet::new()), |leaf| {
+            events(leaf, kind, capabilities.as_ref())
+        })),
+        &mut problems,
+    );
     let place = |setting| walk.leaf(setting).map(|leaf| leaf.node.position);
     let required = id
         .clone()
@@ -168,6 +185,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
             manifest.license = license;
             manifest.homepage = homepage;
             manifest.capabilities = capabilities.clone().unwrap_or_default();
+            manifest.events = events.clone().unwrap_or_default();
             manifest
         });
     ManifestRead {
@@ -176,6 +194,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
         kind,
         host: host.zip(place("host_interface")),
         requests: capabilities,
+        events,
         problems,
     }
 }

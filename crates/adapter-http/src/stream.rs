@@ -4,9 +4,13 @@
 use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll, ready};
+use std::time::Instant;
 
+use application::extensions::{Applied, RequestPhases, SentFacts};
 use hyper::body::{Body, Bytes, Frame, SizeHint};
+use tokio::runtime::Handle;
 use tokio::task::{JoinHandle, spawn_blocking};
 
 use crate::budget::Asking;
@@ -106,20 +110,42 @@ impl<F> Content<F> {
 }
 
 /// The body of an answer, and what its visitor holds until it is sent.
-pub(crate) struct AnswerBody<F> {
+pub(crate) struct AnswerBody<F, P: RequestPhases> {
     content: Content<F>,
     /// Given back when the answer is sent, or given up.
     _share: Option<Share>,
     /// The request, of a connection that counts them.
     asking: Option<Asking>,
+    /// What runs when the body is sent or given up.
+    finish: Option<Finish<P>>,
+    /// The bytes given to the connection.
+    written: u64,
+    /// Whether a file could not be read to its end.
+    cut_short: bool,
 }
 
-impl<F> AnswerBody<F> {
-    /// The body with `content`, which holds `share` until it is sent, in answer to `asking`.
+/// The phase of a request after its answer was sent, and what it needs.
+pub(crate) struct Finish<P: RequestPhases> {
+    /// The phases.
+    pub(crate) phases: Arc<P>,
+    /// The request, after `apply`.
+    pub(crate) applied: Applied<P::State>,
+    /// The status of the answer.
+    pub(crate) status: u16,
+    /// When the request was admitted.
+    pub(crate) started: Instant,
+    /// The runtime that runs the phase.
+    pub(crate) runtime: Handle,
+}
+
+impl<F, P: RequestPhases> AnswerBody<F, P> {
+    /// The body with `content`, which holds `share` until it is sent, in answer to `asking`, and
+    /// runs `finish` when it is sent or given up.
     pub(crate) fn new(
         content: Content<F>,
         share: Option<Share>,
         mut asking: Option<Asking>,
+        finish: Option<Finish<P>>,
     ) -> Self {
         if let Some(asking) = &mut asking {
             asking.sending();
@@ -130,12 +156,37 @@ impl<F> AnswerBody<F> {
             content,
             _share: share,
             asking,
+            finish,
+            written: 0,
+            cut_short: false,
+        }
+    }
+}
+
+/// When the connection is done with the body, whether it was sent to its end or not, the request is
+/// finalized on a blocking thread, so that nobody waits for it.
+impl<F, P: RequestPhases> Drop for AnswerBody<F, P> {
+    fn drop(&mut self) {
+        if let Some(finish) = self.finish.take() {
+            let sent = SentFacts {
+                status: finish.status,
+                bytes: self.written,
+                complete: !self.cut_short && self.content.left() == 0,
+                time: finish.started.elapsed(),
+            };
+            let Finish {
+                phases,
+                applied,
+                runtime,
+                ..
+            } = finish;
+            drop(runtime.spawn_blocking(move || phases.finalize(applied, sent)));
         }
     }
 }
 
 /// Nothing in it is ever pinned: a file is moved to the thread that reads it.
-impl<F> Unpin for AnswerBody<F> {}
+impl<F, P: RequestPhases> Unpin for AnswerBody<F, P> {}
 
 /// Reports a file that could not be read to its end because of `error`.
 fn file_cut_short(error: &io::Error) {
@@ -143,7 +194,7 @@ fn file_cut_short(error: &io::Error) {
     tracing::error!(error, "a file could not be read to its end");
 }
 
-impl<F: Read + Seek + Send + 'static> Body for AnswerBody<F> {
+impl<F: Read + Seek + Send + 'static, P: RequestPhases> Body for AnswerBody<F, P> {
     type Data = Bytes;
     type Error = io::Error;
 
@@ -158,9 +209,14 @@ impl<F: Read + Seek + Send + 'static> Body for AnswerBody<F> {
                 .map(Ok),
             Content::File(pieces) => ready!(pieces.poll(context)),
         };
-        if let Some(Err(error)) = &piece {
-            file_cut_short(error);
-        }
+        // A body is not asked for more after its end, so only a piece is counted.
+        let piece = piece.inspect(|piece| match piece {
+            Ok(bytes) => this.written += bytes.len() as u64,
+            Err(error) => {
+                this.cut_short = true;
+                file_cut_short(error);
+            }
+        });
         if let Some(asking) = &mut this.asking {
             asking.progress(this.content.left() == 0);
         }

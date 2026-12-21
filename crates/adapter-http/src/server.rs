@@ -6,6 +6,7 @@ use std::net::{SocketAddr, TcpListener as StdTcpListener};
 use std::sync::Arc;
 use std::time::Duration;
 
+use application::extensions::RequestPhases;
 use application::serving::Answers;
 use application::telemetry::Metrics;
 use domain::serving_way::{LoopbackAddress, SiteHosts};
@@ -13,6 +14,7 @@ use jiff::Timestamp;
 use tokio::net::TcpListener;
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::{Semaphore, watch};
+use tokio::task::spawn_blocking;
 use tokio::time::sleep;
 
 use crate::connection;
@@ -306,16 +308,18 @@ impl Server {
     /// progress, within `limits`. `answers` is asked only for requests that pass the checks of
     /// the ingress controller, which goes by `rules`, and not for the server's health; `clock` is
     /// read once for each of those.
-    pub fn run<A, C, M>(
+    pub fn run<A, P, C, M>(
         self,
         limits: Limits,
         rules: IngressRules,
         answers: Arc<A>,
+        phases: Arc<P>,
         clock: C,
         metrics: M,
     ) -> Stopped
     where
         A: Answers,
+        P: RequestPhases,
         C: Fn() -> Timestamp + Send + Sync + 'static,
         M: Metrics + Send + Sync + 'static,
     {
@@ -324,7 +328,7 @@ impl Server {
         if let Some(forgetting) = ingress.forgetting() {
             self.runtime.spawn(forgetting.every(limits.forgetting));
         }
-        let site = Site::new(answers, clock, metrics, asked.clone(), ingress);
+        let site = Site::new(answers, phases, clock, metrics, asked.clone(), ingress);
         self.runtime.spawn(stop_at(self.signals, self.stopper));
         let closed = self
             .runtime
@@ -353,16 +357,18 @@ fn addresses(listeners: &[(TcpListener, Port)]) -> io::Result<(SocketAddr, Optio
         .and_then(|site| addresses.next().transpose().map(|plain| (site, plain)))
 }
 
-/// Serves each connection in its own task until the server is `asked` to stop, then waits for
-/// those still open. Gives how many it stopped waiting for.
-async fn accept<A, C, M>(
+/// Serves each connection in its own task until the server is `asked` to stop, then tells the
+/// phases of requests that it closes and waits for them and the connections still open. Gives how
+/// many connections it stopped waiting for.
+async fn accept<A, P, C, M>(
     listeners: Vec<(TcpListener, Port)>,
     limits: Limits,
-    site: Arc<Site<A, C, M>>,
+    site: Arc<Site<A, P, C, M>>,
     mut asked: Asked,
 ) -> usize
 where
     A: Answers,
+    P: RequestPhases,
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
 {
@@ -387,9 +393,15 @@ where
         // From then on the system refuses new connections.
         let _ = port.await;
     }
+    let phases = Arc::clone(&site.phases);
+    let closing = spawn_blocking(move || phases.closing());
+    let finished = async {
+        let _ = open.acquire_many(u32::from(limits.connections)).await;
+        let _ = closing.await;
+    };
     tokio::select! {
         biased;
-        _ = open.acquire_many(u32::from(limits.connections)) => {}
+        () = finished => {}
         () = asked.times(2) => {}
         () = sleep(limits.finishing) => {}
     }
@@ -397,15 +409,16 @@ where
 }
 
 /// Serves the connections that come to one `port`, until the server is `asked` to stop.
-async fn accept_on<A, C, M>(
+async fn accept_on<A, P, C, M>(
     listener: TcpListener,
     port: Arc<Port>,
     limits: Limits,
-    site: Arc<Site<A, C, M>>,
+    site: Arc<Site<A, P, C, M>>,
     open: Arc<Semaphore>,
     mut asked: Asked,
 ) where
     A: Answers,
+    P: RequestPhases,
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
 {

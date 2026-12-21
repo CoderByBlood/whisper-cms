@@ -41,17 +41,19 @@ fn writing() -> ModuleShape {
 #[test]
 fn every_capability_has_its_own_name_and_import_module() {
     let names: BTreeSet<_> = Capability::ALL.iter().map(|one| one.as_str()).collect();
-    let modules: BTreeSet<_> = Capability::ALL
-        .iter()
-        .map(|one| one.import_module())
-        .collect();
     assert_eq!(names.len(), Capability::ALL.len());
-    assert_eq!(modules.len(), Capability::ALL.len());
     for one in Capability::ALL {
         assert_eq!(Capability::named(one.as_str()), Some(*one));
         assert_eq!(one.to_string(), one.as_str());
-        assert_eq!(one.import_module(), format!("whispercms:{one}"));
         assert!(one.allows().starts_with(char::is_lowercase));
+    }
+    assert_eq!(Capability::Log.import_module(), Some("whispercms:log"));
+    // It decides which events an extension receives, and is imported from nowhere.
+    assert_eq!(Capability::ObserveRequests.import_module(), None);
+    for function in HostInterface::FUNCTIONS {
+        if let Some(capability) = function.capability {
+            assert_eq!(capability.import_module(), Some(function.module));
+        }
     }
     for none in ["", "Log", "log ", "*", "whispercms:log"] {
         assert_eq!(Capability::named(none), None, "{none}");
@@ -170,6 +172,40 @@ fn every_misuse_of_a_module_is_found() {
             Misuse::NoMemory,
         ])
     );
+}
+
+#[test]
+fn reading_events_and_handling_them_need_no_capability() {
+    let shape = ModuleShape {
+        imports: vec![import(
+            "whispercms:events",
+            "read",
+            function("(i32, i32) -> (i32)"),
+        )],
+        exports: vec![
+            ("memory".to_owned(), Item::Memory),
+            ("whispercms_event".to_owned(), function("(i32, i32) -> ()")),
+        ],
+    };
+    assert_eq!(
+        HostInterface::misuses(&shape, &Requests::new()),
+        BTreeSet::new()
+    );
+    let wrong = ModuleShape {
+        imports: vec![import("whispercms:events", "read", function("() -> ()"))],
+        exports: vec![
+            ("memory".to_owned(), Item::Memory),
+            ("whispercms_event".to_owned(), function("() -> ()")),
+        ],
+    };
+    let names: Vec<_> = HostInterface::misuses(&wrong, &Requests::new())
+        .into_iter()
+        .map(|misuse| match misuse {
+            Misuse::WrongType { name, .. } => name,
+            other => format!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(names, ["whispercms:events.read", "whispercms_event"]);
 }
 
 #[test]

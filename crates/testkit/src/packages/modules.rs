@@ -110,6 +110,44 @@ pub fn writing_shape() -> ModuleShape {
     }
 }
 
+/// A module that handles every event: it reads the event's data into its memory, and writes it to
+/// the log with `level` as the host interface numbers it. When reading fails, so does the writing.
+#[must_use]
+pub fn echoing(level: i32) -> Vec<u8> {
+    text(&format!(
+        r#"(module
+            (import "whispercms:events" "read" (func $read (param i32 i32) (result i32)))
+            (import "whispercms:log" "write" (func $write (param i32 i32 i32) (result i32)))
+            (memory (export "memory") 1)
+            (func (export "whispercms_event") (param i32 i32)
+                (drop (call $write
+                    (i32.const {level})
+                    (i32.const 0)
+                    (call $read (i32.const 0) (i32.const 65536))))))"#
+    ))
+}
+
+/// What [`echoing`] imports and exports.
+#[must_use]
+pub fn echoing_shape() -> ModuleShape {
+    let function = |signature: &str| Item::Function(signature.to_owned());
+    let import = |module: &str, name: &str, signature: &str| Import {
+        module: module.to_owned(),
+        name: name.to_owned(),
+        item: function(signature),
+    };
+    ModuleShape {
+        imports: vec![
+            import("whispercms:events", "read", "(i32, i32) -> (i32)"),
+            import("whispercms:log", "write", "(i32, i32, i32) -> (i32)"),
+        ],
+        exports: vec![
+            ("memory".to_owned(), Item::Memory),
+            ("whispercms_event".to_owned(), function("(i32, i32) -> ()")),
+        ],
+    }
+}
+
 /// A small valid module.
 #[must_use]
 pub fn small() -> Vec<u8> {

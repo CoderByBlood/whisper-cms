@@ -12,6 +12,7 @@
 mod check;
 mod commit;
 mod contents;
+mod events;
 mod install;
 mod installed;
 mod invoke;
@@ -27,6 +28,10 @@ pub use check::{
     CheckError, CheckPorts, CheckedPackage, Operation, Trust, check_package, first_problem,
 };
 pub use commit::CommitPackages;
+pub use events::{
+    AnswerFacts, Applied, EventBus, LeftOut, Observed, Proposed, RequestEvents, RequestFacts,
+    RequestPhases, SentFacts, subscriptions, subscriptions_left_out,
+};
 pub use install::{InstallError, InstallOutcome, Installation, Installed, install_package};
 pub use installed::{InstalledExtensions, RefusedPackage, check_installed};
 pub use invoke::{InvokePorts, Invoked, invoke};
@@ -38,6 +43,6 @@ pub use ports::{
 pub use requests::CAPABILITY_SCHEMA;
 pub use review::{GrantAdvice, Notice, NoticeCode, grant_advice, review_grants};
 pub use sandbox::{
-    ExtensionState, ExtensionStates, Invocation, LineLevel, LogLine, Sandbox, SandboxError,
+    Call, ExtensionState, ExtensionStates, Invocation, LineLevel, LogLine, Sandbox, SandboxError,
 };
 pub use seal::{SealError, SealOutcome, Sealed, seal_package};

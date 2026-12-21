@@ -8,17 +8,20 @@ use std::fmt;
 pub enum Capability {
     /// To write lines to the site's log.
     Log,
+    /// To receive the events of visitors' requests (specs/022-event-bus-phases research R3).
+    ObserveRequests,
 }
 
 impl Capability {
     /// Every capability there is.
-    pub const ALL: &'static [Self] = &[Self::Log];
+    pub const ALL: &'static [Self] = &[Self::Log, Self::ObserveRequests];
 
     /// The name in manifests and in the policy.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Log => "log",
+            Self::ObserveRequests => "observe-requests",
         }
     }
 
@@ -35,11 +38,13 @@ impl Capability {
         Self::ALL.iter().copied().find(|one| one.as_str() == name)
     }
 
-    /// The module that an extension imports this part of the host interface from.
+    /// The module that an extension imports this part of the host interface from, if it is one.
+    /// `observe-requests` is none: it decides which events an extension receives.
     #[must_use]
-    pub const fn import_module(self) -> &'static str {
+    pub const fn import_module(self) -> Option<&'static str> {
         match self {
-            Self::Log => "whispercms:log",
+            Self::Log => Some("whispercms:log"),
+            Self::ObserveRequests => None,
         }
     }
 
@@ -48,6 +53,9 @@ impl Capability {
     pub const fn allows(self) -> &'static str {
         match self {
             Self::Log => "write lines to the site's log",
+            Self::ObserveRequests => {
+                "receive the method, path, query, and some headers of each visitor request"
+            }
         }
     }
 }

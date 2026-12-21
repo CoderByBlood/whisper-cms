@@ -7,8 +7,9 @@ use std::collections::BTreeSet;
 use application::configuration::{Field, ProblemCode};
 use application::extensions::{MANIFEST_SCHEMA, NoticeCode, RESERVED_MANIFEST_SETTINGS};
 use domain::extension::{
-    Capability, EntryPoint, Health, HostInterface, InvocationLimits, ModuleLimits, PackageLimits,
-    PackagePath, Voice,
+    Capability, EntryPoint, EventLimits, EventName, Health, HostCall, HostInterface,
+    InvocationLimits, ModuleLimits, PackageLimits, PackagePath, Phase, REQUEST_HEADERS,
+    RESPONSE_HEADERS, RequestBudget, Voice,
 };
 
 const DOCS: &str = include_str!("../../../../docs/extensions.md");
@@ -111,6 +112,11 @@ fn every_reason_to_refuse_a_package_is_documented_with_what_to_do() {
         ProblemCode::StartSection,
         ProblemCode::MemoryTooLarge,
         ProblemCode::UnknownCapability,
+        ProblemCode::UnknownEvent,
+        ProblemCode::DuplicateEvent,
+        ProblemCode::ThemeEvents,
+        ProblemCode::EventsWithoutHandler,
+        ProblemCode::HandlerWithoutEvents,
         ProblemCode::UnknownImport,
         ProblemCode::WrongImportType,
         ProblemCode::CapabilityNotRequested,
@@ -157,9 +163,11 @@ fn the_host_interface_is_documented_completely() {
     let functions = HostInterface::FUNCTIONS.iter();
     let functions: Vec<_> = functions
         .map(|one| {
-            let module = one.capability.import_module();
-            let parts = [module, one.name, one.signature, one.capability.as_str()];
-            parts.map(code).to_vec()
+            let capability = one
+                .capability
+                .map_or("—".to_owned(), |one| code(one.as_str()));
+            let parts = [one.module, one.name, one.signature].map(code);
+            [parts.to_vec(), vec![capability]].concat()
         })
         .collect();
     assert_eq!(rows("\n### What a module can call\n"), functions);
@@ -244,4 +252,97 @@ fn every_notice_is_documented() {
     let notices = NoticeCode::ALL.iter();
     let notices: BTreeSet<_> = notices.map(|code| format!("`{code}`")).collect();
     assert_eq!(documented, notices);
+}
+
+/// specs/022-event-bus-phases FR-001, FR-004, FR-009: the events, the headers they pass, the
+/// phases and what each allows, and the budgets are those that there are.
+#[test]
+fn the_events_phases_and_budgets_are_documented_as_they_are() {
+    let code = |text: &str| format!("`{text}`");
+    let events: Vec<_> = EventName::ALL
+        .iter()
+        .map(|one| {
+            let needs = one.needs().map_or("—".to_owned(), |one| code(one.as_str()));
+            (one.number().to_string(), code(one.as_str()), needs)
+        })
+        .collect();
+    let documented: Vec<_> = rows("\n### Events\n")
+        .into_iter()
+        .map(|row| {
+            let cell = |at: usize| (*row.get(at).unwrap()).to_owned();
+            (cell(0), cell(1), cell(3))
+        })
+        .collect();
+    assert_eq!(documented, events);
+
+    let headers = |names: &[&str]| names.iter().map(|one| code(one)).collect::<Vec<_>>();
+    let documented: Vec<_> = rows("\n### The data of an event\n")
+        .into_iter()
+        .filter(|row| row.first().is_some_and(|of| of.starts_with('A')))
+        .map(|row| {
+            row.get(1)
+                .unwrap()
+                .split(", ")
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(
+        documented,
+        [headers(&REQUEST_HEADERS), headers(&RESPONSE_HEADERS)]
+    );
+    let sizes = format!(
+        "at most {} KiB, and each value at most {} KiB",
+        EventLimits::EVENT >> 10,
+        EventLimits::VALUE >> 10
+    );
+    assert!(DOCS.contains(&sizes), "{sizes}");
+
+    let function = |call: HostCall| {
+        let name = HostInterface::FUNCTIONS
+            .iter()
+            .find(|one| {
+                format!(
+                    "{}.{}",
+                    one.module.trim_start_matches("whispercms:"),
+                    one.name
+                ) == call.as_str()
+            })
+            .map(|one| one.name);
+        code(name.unwrap())
+    };
+    let phases: Vec<_> = Phase::ALL
+        .iter()
+        .map(|phase| {
+            let calls = HostCall::ALL.iter().filter(|call| phase.allows(**call));
+            let calls: Vec<_> = calls.map(|call| function(*call)).collect();
+            let calls = if calls.is_empty() {
+                "—".to_owned()
+            } else {
+                calls.join(", ")
+            };
+            (phase.as_str().to_owned(), calls)
+        })
+        .collect();
+    let documented: Vec<_> = rows("\n### Phases\n")
+        .into_iter()
+        .map(|row| {
+            let (first, last) = (row.first().unwrap(), row.last().unwrap());
+            ((*first).to_owned(), (*last).to_owned())
+        })
+        .collect();
+    assert_eq!(documented, phases);
+
+    let budget = RequestBudget::STANDARD;
+    let (work, time) = budget.share(4, &InvocationLimits::STANDARD);
+    let sentence = format!(
+        "share a budget of\n{} units of work and {} milliseconds for each request. Each handler gets \
+         an equal share, and at\nmost what an invocation may take: with 4 handlers, each gets {} \
+         units and {} milliseconds.",
+        number(budget.work),
+        budget.time.as_millis(),
+        number(work),
+        time.as_secs_f64() * 1_000.0
+    );
+    assert!(DOCS.contains(&sentence), "{sentence}");
 }

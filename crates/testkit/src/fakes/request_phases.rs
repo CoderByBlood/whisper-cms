@@ -1,0 +1,96 @@
+//! The fake of the `RequestPhases` port.
+
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use application::extensions::{AnswerFacts, RequestFacts, RequestPhases, SentFacts};
+
+/// One phase that a request was driven through. Requests are numbered from 0, in the order in which
+/// they were observed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Driven {
+    /// The request was observed with what it asked and what it is answered.
+    Observed {
+        /// What it asked.
+        request: RequestFacts,
+        /// What it is answered.
+        answer: AnswerFacts,
+    },
+    /// Request number `0` was proposed.
+    Proposed(usize),
+    /// Request number `0` was applied.
+    Applied(usize),
+    /// Request number `0` was finalized after `1` was sent.
+    Finalized(usize, SentFacts),
+    /// The server closed.
+    Closing,
+}
+
+/// Records each phase that it is driven through, and always wants to know the facts.
+#[derive(Debug, Default)]
+pub struct FakeRequestPhases {
+    // Interior mutability: requests drive the phases through `&self` on many threads, and tests
+    // inspect them afterwards. A `Mutex` keeps the fake `Sync`.
+    driven: Mutex<Vec<Driven>>,
+    finalized: Condvar,
+}
+
+impl FakeRequestPhases {
+    /// Every phase so far, in order.
+    #[must_use]
+    pub fn driven(&self) -> Vec<Driven> {
+        self.lock().clone()
+    }
+
+    /// Every phase, once `count` requests were finalized or `within` has passed.
+    #[must_use]
+    pub fn after(&self, count: usize, within: Duration) -> Vec<Driven> {
+        let finalized = |driven: &mut Vec<Driven>| {
+            let done = driven
+                .iter()
+                .filter(|one| matches!(one, Driven::Finalized(..)));
+            done.count() < count
+        };
+        let waited = self
+            .finalized
+            .wait_timeout_while(self.lock(), within, finalized);
+        let (driven, _) = waited.unwrap_or_else(PoisonError::into_inner);
+        driven.clone()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<Driven>> {
+        self.driven.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl RequestPhases for FakeRequestPhases {
+    type State = usize;
+
+    fn observed(&self, facts: impl FnOnce() -> (RequestFacts, AnswerFacts)) -> usize {
+        let (request, answer) = facts();
+        let mut driven = self.lock();
+        let number = driven
+            .iter()
+            .filter(|one| matches!(one, Driven::Observed { .. }))
+            .count();
+        driven.push(Driven::Observed { request, answer });
+        number
+    }
+
+    fn proposing(&self, state: &mut usize) {
+        self.lock().push(Driven::Proposed(*state));
+    }
+
+    fn applying(&self, state: &mut usize) {
+        self.lock().push(Driven::Applied(*state));
+    }
+
+    fn finalizing(&self, state: usize, sent: SentFacts) {
+        self.lock().push(Driven::Finalized(state, sent));
+        self.finalized.notify_all();
+    }
+
+    fn closing(&self) {
+        self.lock().push(Driven::Closing);
+    }
+}

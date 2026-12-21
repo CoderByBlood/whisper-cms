@@ -96,7 +96,7 @@ fn a_range_that_excludes_the_host_says_who_has_to_be_updated() -> TestResult {
 
 #[test]
 fn the_host_interface_has_a_version_of_its_own() {
-    assert_eq!(HostInterface::CURRENT.to_string(), "0.2.0");
+    assert_eq!(HostInterface::CURRENT.to_string(), "0.3.0");
 }
 
 #[test]

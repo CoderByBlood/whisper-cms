@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
+use application::extensions::RequestPhases;
 use application::serving::Answers;
 use application::telemetry::Metrics;
 use hyper::server::conn::{http1, http2};
@@ -32,13 +33,14 @@ const WINDOW: u32 = 64 * 1024;
 
 /// Answers the requests of the connection `stream` until it is closed, or those in progress when the
 /// server is `asked` to stop.
-pub(crate) async fn serve<A, C, M>(
+pub(crate) async fn serve<A, P, C, M>(
     stream: TcpStream,
-    visit: Visit<A, C, M>,
+    visit: Visit<A, P, C, M>,
     limits: Limits,
     asked: Asked,
 ) where
     A: Answers,
+    P: RequestPhases,
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
 {
@@ -73,10 +75,15 @@ pub(crate) async fn serve<A, C, M>(
 }
 
 /// Speaks HTTP/1.1 over `stream`.
-async fn http1<S, A, C, M>(stream: S, visit: Visit<A, C, M>, limits: &Limits, mut asked: Asked)
-where
+async fn http1<S, A, P, C, M>(
+    stream: S,
+    visit: Visit<A, P, C, M>,
+    limits: &Limits,
+    mut asked: Asked,
+) where
     S: AsyncRead + AsyncWrite + Unpin + Send,
     A: Answers,
+    P: RequestPhases,
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
 {
@@ -110,15 +117,16 @@ fn closed_early(error: &hyper::Error, metrics: &impl Metrics) {
 }
 
 /// Speaks HTTP/2 over `stream`, within `budget`.
-async fn http2<S, A, C, M>(
+async fn http2<S, A, P, C, M>(
     stream: S,
-    visit: Visit<A, C, M>,
+    visit: Visit<A, P, C, M>,
     limits: &Limits,
     mut asked: Asked,
     budget: Arc<Budget>,
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     A: Answers,
+    P: RequestPhases,
     C: Fn() -> Timestamp + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
 {

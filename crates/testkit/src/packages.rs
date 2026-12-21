@@ -26,7 +26,7 @@ pub struct Package {
 pub fn manifest(id: &str, version: &str, kind: &str) -> String {
     format!(
         "schema = 1\nid = \"{id}\"\nversion = \"{version}\"\nkind = \"{kind}\"\n\
-         host_interface = \"^0.2\"\n"
+         host_interface = \"^0.3\"\n"
     )
 }
 
@@ -67,6 +67,16 @@ impl Package {
             need.as_str()
         );
         self.with(PackagePath::MANIFEST, text.as_bytes())
+    }
+
+    /// This package, whose manifest also subscribes to `events`, which are written as they are, and
+    /// whose module is [`modules::echoing`], at the level of information.
+    #[must_use]
+    pub fn subscribing(self, events: &[&str]) -> Self {
+        let listed: Vec<String> = events.iter().map(|event| format!("\"{event}\"")).collect();
+        let end = "host_interface = \"^0.3\"\n";
+        self.manifest_with(end, &format!("{end}events = [{}]\n", listed.join(", ")))
+            .with(PackagePath::MODULE, &modules::echoing(1))
     }
 
     /// This package with `bytes` as the file at `path`.
@@ -185,14 +195,21 @@ pub fn document(text: &str) -> Node {
             put(&mut top, &table, at(1), None);
         } else if let Some((key, value)) = text.split_once(" = ") {
             let column = u32::try_from(key.len() + 4).unwrap_or(u32::MAX);
-            let quoted = value.strip_prefix('"').and_then(|v| v.strip_suffix('"'));
-            let parsed = quoted.map_or_else(
-                || {
-                    value
-                        .parse()
-                        .map_or(Value::Boolean(value == "true"), Value::Integer)
+            let listed = value.strip_prefix('[').and_then(|v| v.strip_suffix(']'));
+            let parsed = listed.map_or_else(
+                || scalar(value),
+                |inner| {
+                    let mut next = column + 1;
+                    let mut nodes = Vec::new();
+                    for part in inner.split(", ").filter(|part| !part.is_empty()) {
+                        nodes.push(Node {
+                            position: at(next),
+                            value: scalar(part),
+                        });
+                        next += u32::try_from(part.len() + 2).unwrap_or(u32::MAX);
+                    }
+                    Value::Array(nodes)
                 },
-                |text| Value::String(text.to_owned()),
             );
             put(
                 &mut top,
@@ -206,6 +223,18 @@ pub fn document(text: &str) -> Node {
         position: Position::new(1, 1),
         value: Value::Table(top),
     }
+}
+
+/// The value that `text` writes: a quoted string, a whole number, or `true` or `false`.
+fn scalar(text: &str) -> Value {
+    let quoted = text.strip_prefix('"').and_then(|v| v.strip_suffix('"'));
+    quoted.map_or_else(
+        || {
+            text.parse()
+                .map_or(Value::Boolean(text == "true"), Value::Integer)
+        },
+        |text| Value::String(text.to_owned()),
+    )
 }
 
 /// The entry of `name` at `key_at` with `value` at `value_at`.

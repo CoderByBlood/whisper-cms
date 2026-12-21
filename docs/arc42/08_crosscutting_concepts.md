@@ -37,6 +37,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - The ingress controller validates every external request (rate limits, host, headers, sizes, CORS, method), with the limits and the CORS rules of the site configuration (AD-068).
   - Rejects unsafe input before it reaches web server routes: the routes take only a type that the ingress controller alone can make.
   - A visitor's address is kept in memory only, as long as their allowance is not full or a connection is open, and is never logged, measured, or shown (AD-069).
+  - What extensions learn of a request: only with `observe-requests`, and only the method, the path, the query, and listed headers. The data of an event has no cookie, credential, visitor's address, or body; it is at most 16 KiB, each value at most 4 KiB and cut at a character, and `cut` names what was cut (AD-082, AD-083). A million random requests are tested for it.
 
 - **Encryption:**
   - Nothing that visitors exchange with the server leaves the machine in plain text. The settings name one of four ways, and the type that the server is built from has no fifth (AD-070).
@@ -69,6 +70,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Async and Streaming I/O:** Non-blocking request handling and streaming transformations.
 - **Pay-for-What-You-Use:** Optional features compiled conditionally; unused modules incur no cost. With no agentic extension installed, the agent runtime and model gateway impose near-zero overhead.
 - **Limits for Extensions:** An invocation may take 20 million units of work, 100 ms, and 16 MiB of memory, and 16 run at once, so together they never take more than 256 MiB (AD-078). A loaded extension of ordinary code keeps about the size of its module in memory.
+- **Budget of a Request:** The handlers of a request's events share 40 million units and 50 ms before it is answered, in equal shares, so 20 handlers that use all they may delay an answer by at most 50 ms; `response.sent` has a budget of the same size of its own, after the answer (AD-081). A site without subscriptions to requests' events gathers nothing for them: it costs under 2 % (timing test `events_timing`, benchmark `extensions/dispatch`).
 - **Sandbox Boundary Cost:**
   - Modules are validated and prepared at startup, so per-request work is limited to running handlers.
   - Extensions exchange small typed values and descriptors with the host; bulk and streaming work stays in the host.
@@ -188,21 +190,21 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 ## 8.6 Eventing and Messaging
 **Summary:** Event-driven communication decouples core, plugins, and themes.
 
-- **Event Bus:** Core logic that defines typed events and commands, phase rules, and dispatch order. It is pure; the extension host, a runtime adapter, executes the handlers it selects.
-- **Event Types:** request, content, response, and system events.
+- **Event Bus:** `EventBus` in `application` takes every request through its phases and dispatches events to the handlers that subscribe to them; the extension host, a runtime adapter, runs them behind the `Sandbox` port. Names, data, phases, and shares of the budget are pure rules in `domain` (AD-081).
+- **Event Types:** request, content, response, and system events: `request.received`, `content.resolved`, `response.answering`, `response.sent`, `system.started`, and `system.stopping`. Their data is canonical JSON, the same for the same facts on every platform (AD-082).
 - **Dispatch Model:**
   - Core emits typed events.
-  - Extensions declare their subscriptions in their manifests; subscriptions are registered at startup.
+  - Extensions declare their subscriptions in their manifests (`events`); subscriptions are registered at startup. Those to requests' events need `observe-requests` (AD-083).
   - The extension host invokes each subscribed handler inside its sandbox.
   - Plugins answer with response proposals, which the theme accepts or discards and which never persist; themes answer with render and write commands. Either may submit change proposals.
 - **Two Execution Contexts:**
   - Request, content, and response events dispatched for a visitor request are handled on the request path.
   - Agent tasks are triggered by events and commands outside the request path.
 - **Safety:**
-  - Handler timeouts and resource limits enforced by the host.
-  - Event order deterministic; phase rules prevent re-entrant dispatch and feedback loops.
+  - Handler timeouts and resource limits enforced by the host; the handlers of a request share one budget (8.3).
+  - Event order deterministic: the handlers of an event run one after another, in the order of the extensions' names (TD-47). A handler cannot cause another event, and a host call not allowed in its phase returns −1.
 - **Transparency:**
-  - All events logged for observability via tracing.
+  - All events logged for observability via tracing: a span `whisper.extension.dispatch` for each dispatch, the counter `whisper.extension.handled` with the event and outcome, the histogram `whisper.extension.dispatch.duration`, and the counter `whisper.extension.out_of_phase`.
 
 ## 8.7 Extensibility and Plugins/Themes
 **Summary:** Extensibility is strictly bounded and declarative.
@@ -213,7 +215,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 
 - **Packaging:** Each extension is a package containing a manifest, a WebAssembly module, and, for themes, templates and static assets, signed by its publisher. It is a folder, installed as it is in the site repository ([docs/extensions.md](../extensions.md)).
 
-- **Manifest-Driven:** Each extension declares the following. Today a manifest has the version and the required host interface; the others come with the features that use them, and are refused until then:
+- **Manifest-Driven:** Each extension declares the following. Today a manifest has the version, the required host interface, capabilities, and event subscriptions; the others come with the features that use them, and are refused until then:
   - Capabilities (filesystem, outbound network, config access, extension data storage, endpoint routes, model access).
   - Version compatibility and required host interfaces.
   - Configuration schema.

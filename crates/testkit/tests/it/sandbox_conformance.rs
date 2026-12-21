@@ -3,33 +3,67 @@
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
+use std::collections::BTreeMap;
+
 use application::extensions::{
-    ExtensionState, ExtensionStates, Invocation, LineLevel, LogLine, Sandbox, SandboxError,
+    Call, ExtensionState, ExtensionStates, Invocation, LineLevel, LogLine, Sandbox, SandboxError,
 };
-use domain::extension::{Access, Ending, EntryPoint};
+use domain::extension::{Access, Ending, HostCall, InvocationLimits};
 use domain::policy::ExtensionId;
+use testkit::attackers::{Expected, hostile_handlers};
 use testkit::conformance::{extension_states, sandbox};
 use testkit::fakes::{FakeExtensionStates, FakeSandbox};
 
 /// A fake that knows the samples of the suite.
 fn fake() -> FakeSandbox {
     let samples = sandbox::Samples::default();
-    let hello = LogLine {
+    let line = |text: &str| LogLine {
         level: LineLevel::Info,
-        text: "hello".to_owned(),
+        text: text.to_owned(),
     };
     let fault = Ending::Fault {
         reason: "unreachable".to_owned(),
     };
-    FakeSandbox::default()
-        .refusing(&samples.broken, "it is no module")
+    let writing = |text: &str| Invocation {
+        lines: vec![line(text)],
+        ..Invocation::ended(Ending::Completed)
+    };
+    let [small, large] = sandbox::events();
+    let worked = |work| Invocation {
+        work,
+        ..Invocation::ended(Ending::Completed)
+    };
+    let more = (large.data().len() / 32) as u64;
+    let early = Invocation {
+        out_of_phase: BTreeMap::from([(HostCall::EventsRead, 1)]),
+        ..writing("out of phase")
+    };
+    let spinning = [Ending::OutOfWork, Ending::OutOfWork, Ending::OutOfTime];
+    let hostile = hostile_handlers()
+        .into_iter()
+        .fold(FakeSandbox::default(), |fake, one| {
+            let ending = match one.expected {
+                Expected::Fault(reason) => Ending::Fault {
+                    reason: reason.to_owned(),
+                },
+                Expected::Stopped => Ending::OutOfWork,
+                Expected::Completed => Ending::Completed,
+            };
+            fake.running(&one.module(), [Invocation::ended(ending)])
+        });
+    hostile
+        .running(&samples.echoing, [writing(small.data())])
+        .running(&samples.cramped, [writing("untouched")])
+        .running(&samples.outside, [Invocation::ended(fault.clone())])
+        .running(&samples.beyond, [Invocation::ended(fault.clone())])
+        .running(&samples.early, [early])
         .running(
-            &samples.writing,
-            [Invocation {
-                lines: vec![hello],
-                ..Invocation::ended(Ending::Completed)
-            }],
+            &samples.reader,
+            [worked(100), worked(100), worked(100 + more)],
         )
+        .running(&samples.spinning, spinning.map(Invocation::ended))
+        .refusing(&samples.broken, "it is no module")
+        .running(&samples.writing, [writing("hello")])
         .running(&samples.faulty, [Invocation::ended(fault)])
         .running(&samples.endless, [Invocation::ended(Ending::OutOfWork)])
 }
@@ -43,6 +77,11 @@ fn the_fake_sandbox_conforms() {
     assert!(prepared.contains(&samples.silent) && !prepared.contains(&samples.broken));
     let runs = fake.runs();
     assert!(runs.contains(&(samples.writing, sandbox::log_access(false))));
+    let calls = fake.calls();
+    assert_eq!(calls.len(), runs.len());
+    assert!(calls.contains(&Call::start(&InvocationLimits::STANDARD)));
+    let [small, _] = sandbox::events();
+    assert!(calls.iter().any(|call| call.event.as_ref() == Some(&small)));
     let error = fake.prepare(&samples.broken).unwrap_err();
     assert!(error.to_string().ends_with("it is no module"));
 }
@@ -53,8 +92,12 @@ fn the_fake_gives_its_results_in_order_and_the_last_one_again() {
     let fake = FakeSandbox::default().running(b"x", results);
     let module = fake.prepare(b"x").unwrap();
     let endings = [0; 3].map(|_| {
-        fake.run(&module, EntryPoint::Start, &Access::default())
-            .ending
+        fake.run(
+            &module,
+            &Call::start(&InvocationLimits::STANDARD),
+            &Access::default(),
+        )
+        .ending
     });
     assert_eq!(
         endings,
@@ -72,8 +115,8 @@ impl Sandbox for Wrong {
         self.1.prepare(module)
     }
 
-    fn run(&self, module: &Self::Module, entry: EntryPoint, access: &Access) -> Invocation {
-        let result = self.1.run(module, entry, access);
+    fn run(&self, module: &Self::Module, call: &Call, access: &Access) -> Invocation {
+        let result = self.1.run(module, call, access);
         let work = self.1.runs().len() as u64;
         self.0.clone().map_or(
             Invocation {
@@ -95,6 +138,13 @@ fn what_breaks_a_rule_does_not_conform() {
         "denied and counted",
         "end the invocation as one",
         "must not be accepted",
+        "whole data",
+        "copy nothing",
+        "outside the memory",
+        "at the start",
+        "for each 32 bytes",
+        "its own work",
+        "hostile handler",
     ] {
         assert!(error.contains(rule), "{rule}: {error}");
     }

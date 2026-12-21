@@ -20,9 +20,9 @@ fn redirect(location: &str, permanent: bool) -> Answer {
 fn site() -> Running {
     Running::new(
         FakeAnswers::default()
-            .with("/post/", Answer::NoTheme)
+            .with("/post/", Answer::NoTheme { item: None })
             .with("/bad", Answer::Malformed)
-            .with("//two", Answer::NoTheme)
+            .with("//two", Answer::NoTheme { item: None })
             .with("/old", redirect("/new/?a=1", true))
             .with("/now", redirect("https://example.org/caf\u{e9}", false)),
     )

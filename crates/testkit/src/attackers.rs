@@ -3,6 +3,8 @@
 //!
 //! All but a few pass the check of packages: they are valid, and fit the host interface.
 
+use domain::extension::EntryPoint;
+
 use crate::packages::modules;
 
 /// How running a hostile module must end.
@@ -283,6 +285,112 @@ pub fn attackers() -> Vec<Attacker> {
     ALL.iter()
         .map(|&(name, fields, expected)| Attacker {
             name,
+            fields,
+            expected,
+        })
+        .collect()
+}
+
+/// A handler of events that tries to do harm with the data of its event
+/// (specs/022-event-bus-phases research R7).
+#[derive(Clone, Copy, Debug)]
+pub struct HostileHandler {
+    /// What it tries.
+    pub name: &'static str,
+    /// Where the host calls it: `$run` is exported as that.
+    pub entry: EntryPoint,
+    /// The fields of the module, in text form, which can read events with `$read` and write to
+    /// the log with `$write`.
+    fields: &'static str,
+    /// How it must end.
+    pub expected: Expected,
+}
+
+impl HostileHandler {
+    /// The module.
+    #[must_use]
+    pub fn module(&self) -> Vec<u8> {
+        let export = match self.entry {
+            EntryPoint::Start => "whispercms_start",
+            EntryPoint::Event => "whispercms_event",
+        };
+        modules::text(&format!(
+            "(module \
+             (import \"whispercms:events\" \"read\" (func $read (param i32 i32) (result i32))) \
+             (import \"whispercms:log\" \"write\" \
+             (func $write (param i32 i32 i32) (result i32))) \
+             {} (export \"{export}\" (func $run)))",
+            self.fields
+        ))
+    }
+}
+
+/// What each hostile handler tries, where, its fields, and how it must end.
+const HANDLERS: &[(&str, EntryPoint, &str, Expected)] = &[
+    (
+        "reads an event when the server starts",
+        EntryPoint::Start,
+        "(memory (export \"memory\") 1)
+         (func $run
+            (if (i32.ne (call $read (i32.const 0) (i32.const 65536)) (i32.const -1))
+                (then unreachable)))",
+        Completed,
+    ),
+    (
+        "reads into room that wraps around",
+        EntryPoint::Event,
+        "(memory (export \"memory\") 1) (func $run (param i32 i32)
+            (drop (call $read (i32.const 16) (i32.const -1))))",
+        Fault(ADDRESS),
+    ),
+    (
+        "reads at the highest address",
+        EntryPoint::Event,
+        "(memory (export \"memory\") 1) (func $run (param i32 i32)
+            (drop (call $read (i32.const -1) (i32.const 1))))",
+        Fault(ADDRESS),
+    ),
+    (
+        "reads without a memory",
+        EntryPoint::Event,
+        "(func $run (param i32 i32) (drop (call $read (i32.const 0) (i32.const 0))))",
+        Fault("no memory"),
+    ),
+    (
+        "reads again and again",
+        EntryPoint::Event,
+        "(memory (export \"memory\") 1) (func $run (param i32 i32)
+            (loop (drop (call $read (i32.const 0) (i32.const 65536))) (br 0)))",
+        Stopped,
+    ),
+    (
+        "writes over what it read, and reads again",
+        EntryPoint::Event,
+        "(memory (export \"memory\") 1) (func $run (param $event i32) (param $length i32)
+            (drop (call $read (i32.const 0) (local.get $length)))
+            (memory.fill (i32.const 0) (i32.const 120) (local.get $length))
+            (drop (call $read (i32.const 0) (local.get $length)))
+            (if (i32.ne (i32.load8_u (i32.const 0)) (i32.const 123)) (then unreachable)))",
+        Completed,
+    ),
+    (
+        "grows its memory and reads past its new end",
+        EntryPoint::Event,
+        "(memory (export \"memory\") 1) (func $run (param i32 i32)
+            (drop (memory.grow (i32.const 1)))
+            (drop (call $read (i32.const 131000) (i32.const 1000))))",
+        Fault(ADDRESS),
+    ),
+];
+
+/// All hostile handlers.
+#[must_use]
+pub fn hostile_handlers() -> Vec<HostileHandler> {
+    HANDLERS
+        .iter()
+        .map(|&(name, entry, fields, expected)| HostileHandler {
+            name,
+            entry,
             fields,
             expected,
         })

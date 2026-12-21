@@ -18,12 +18,14 @@ the `git` program only for a repository at a local path.
 $ whisper serve
 repository  production  main  d0025bc40615
 integrity   no problems
-extensions  acme/gallery 1.2.0 (plugin) log
+extensions  acme/gallery 1.2.0 (plugin) log; events system.started
 index       reused, 1000 posts, 0 pages
 serving     http://127.0.0.1:8080/  fingerprint sha256:4be1…
 ```
 
-The line `extensions` is there only when the site has any. It names the loaded ones, and what each may use.
+The line `extensions` is there only when the site has any. It names the loaded ones, what each may use, and the
+[events](extensions.md#events) that each was registered for. A plugin that subscribes to events of requests but
+is not granted `observe-requests`, which it can do without, gets a warning that names the events it does not get.
 
 ### `whisper serve [--listen ADDRESS] [--environment NAME] [--format human|json]`
 
@@ -529,14 +531,19 @@ package is run.
 ```text
 $ whisper extension validate gallery
 acme/gallery 1.2.0, a plugin by acme
-requires   host interface ^0.2; this version of WhisperCMS has 0.2.0
+requires   host interface ^0.3; this version of WhisperCMS has 0.3.0
 files      14, 1.3 MB
 signed by  SHA256:OFQ/ueQbrVt02DGMQdRjRubNIMqML7xSQLKEWcTyb24
 package    sha256:7b1912ea579f9ec27edb35d5c1a535076c6384e569778d9f645cacd638c26633
 trust      not checked, like grants; name a site with --site
 capabilities
   log  required  write lines to the site's log
+events
+  system.started  that the server is ready, and the commit it serves
 ```
+
+The list `events` is there only when the plugin subscribes to any. It says what each event shows the plugin, and
+the capability that it needs, if any.
 
 ### `whisper extension seal <FOLDER> [--format human|json]`
 

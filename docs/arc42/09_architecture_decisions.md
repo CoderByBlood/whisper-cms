@@ -93,6 +93,9 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-078 | Work is counted in units, and time is a second limit | The same invocation ends in the same place on every machine, and never takes long |
 | AD-079 | A capability is requested in the manifest and granted by name in the policy | An extension never has more than both say; a new capability needs a new grant |
 | AD-080 | Quarantine begins with repeated failures and ends with a trial | One failure does not stop an extension, and a broken one costs next to nothing |
+| AD-081 | A request runs in four phases that are types, and its handlers share a budget in equal, fixed shares | No phase can be skipped or repeated; 20 handlers delay an answer by at most 50 ms |
+| AD-082 | A handler reads its event as canonical JSON through one host call | Any language can read it, the bytes are the same everywhere, and the host writes only where it was asked |
+| AD-083 | Events of requests need `observe-requests` and pass only listed headers | An administrator decides who sees visitors' requests, and nobody sees cookies, credentials, or addresses |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -1463,3 +1466,57 @@ Five failures within a minute begin a quarantine of a minute. Then one invocatio
 **Consequences:**  
 - Whether an extension runs depends on the moment, so it is told in the log as an error, and counted.  
 - A new start forgets the quarantine, and tries the extension once anyway.
+
+## 9.82 AD-081 — A Request Runs in Four Phases That Are Types, and Its Handlers Share a Budget
+**Context:**  
+Plugins see each request at fixed moments: when it arrives, when its content is found, before its answer is sent, and after. A phase that is skipped or run twice would let a handler see or change what it should not. Handlers on the request path cost time that every visitor waits for, and their number is not known in advance.
+
+**Decision:**  
+`application` has the trait `RequestPhases` with the phases `observe`, `propose`, `apply`, and `finalize`. Each gives a type, `Observed`, `Proposed`, or `Applied`, that only the next takes and nothing else can make, so the compiler refuses an order that skips or repeats one. `adapter-http` is generic over the trait, with no `dyn`; it gathers the facts of a request only when the trait `observes`, runs `finalize` on a blocking thread when the body is dropped, and calls `closing` once when it stops listening. `EventBus` implements it. The handlers of `request.received`, `content.resolved`, and `response.answering` share `RequestBudget::STANDARD`, 40 million units and 50 ms, in equal shares fixed by their number at startup, each at most what one invocation may take; those of `response.sent` have a budget of the same size of their own; system events get the limits of one invocation.
+
+**Rationale:**  
+- A mistake in the order is a compile error, not a test that might miss it.  
+- Static dispatch costs nothing when there is no subscription: a site without them costs under 2 % (timing test).  
+- Fixed shares do not depend on what other handlers did, so the same request is treated alike every time.  
+- Rejected: a pool that each handler draws from until it is empty (the last ones would go without, and the result would depend on the others); a budget for each handler alone (the delay of an answer would grow with the number of extensions).
+
+**Consequences:**  
+- 20 handlers that use all they may delay an answer by at most 50 ms (P-18), and 20 that do nothing by at most 2 ms.  
+- A share that is not used, because the extension is in quarantine or no place is free, is given to no one.  
+- With many handlers each gets little, and a heavy one fails and is quarantined sooner.  
+- The theme (feature 25) and proposals (feature 26) fill *apply*; today it does nothing.
+
+## 9.83 AD-082 — A Handler Reads Its Event as Canonical JSON Through One Host Call
+**Context:**  
+Extensions may be written in any language that compiles to WebAssembly. The host must not write into a module's memory where the module did not ask, and two servers must give extensions the same bytes for the same facts.
+
+**Decision:**  
+WhisperCMS calls `whispercms_event(event, length)`; the module calls `read(address, capacity)` of `whispercms:events`, which copies the data to its memory only if it fits and returns its length either way. This is host interface 0.3.0. The data is JSON without spaces, with keys in a fixed order, made by `Event` in `domain` with an encoder of its own. It is at most 16 KiB, and each value at most 4 KiB; longer values are cut at a character, and `cut` names them.
+
+**Rationale:**  
+- Every language reads JSON, and the documentation shows the data as it is.  
+- The limits apply to the very bytes that a module reads, and `domain` needs no new dependency.  
+- A module chooses where the data goes, so the host writes nowhere else.  
+- Rejected: a binary layout of our own (every author would write a reader); MessagePack or CBOR (a library in every module for little gain at 16 KiB).
+
+**Consequences:**  
+- A module that wants the data copies it once more than with shared memory.  
+- `milliseconds` of `response.sent` depends on the machine; all else is the same everywhere.  
+- The kit for writing extensions will read it for authors (TD-45).
+
+## 9.84 AD-083 — Events of Requests Need `observe-requests` and Pass Only Listed Headers
+**Context:**  
+A request says much about a visitor: their address, cookies, credentials, and what they read. An extension should learn of it only when the administrator agrees, and never what would let it act as the visitor.
+
+**Decision:**  
+`request.received`, `content.resolved`, `response.answering`, and `response.sent` need the capability `observe-requests`, which has no function: it decides whether the subscriptions are kept. Without it, an extension that requires it is not loaded; one that requests it as optional is loaded without those subscriptions, with a warning at the start. The data passes only the method, path, query, and listed headers: of a request `accept`, `accept-language`, `content-length`, `content-type`, `if-modified-since`, `if-none-match`, `origin`, `referer`, and `user-agent`; of an answer `cache-control`, `content-length`, `content-type`, `etag`, `last-modified`, and `location`. Never a cookie, credential, the visitor's address, or the body.
+
+**Rationale:**  
+- A list of what passes cannot leak a header that nobody thought of; a list of what is kept out could.  
+- The grant is a signed commit that can be reviewed, like every other (AD-079).  
+- Rejected: all headers but some (a new header would pass unseen); events of requests for every extension (an administrator would not see who reads them).
+
+**Consequences:**  
+- `referer` and `user-agent` still say something about a visitor (R-27).  
+- An extension that needs another header needs a new version of the host interface.  
+- A million random requests are tested: none passes anything outside the list.

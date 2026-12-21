@@ -12,6 +12,11 @@ pub struct Samples<'a> {
     pub valid: &'a [u8],
     /// What it imports and exports.
     pub shape: ModuleShape,
+    /// A valid module that handles events: it imports `whispercms:events` `read`, and exports
+    /// `whispercms_event` (specs/022-event-bus-phases research R4).
+    pub handler: &'a [u8],
+    /// What it imports and exports.
+    pub handler_shape: ModuleShape,
     /// A component.
     pub component: &'a [u8],
     /// Something that is no valid module.
@@ -38,6 +43,7 @@ pub fn check(reader: &impl ModuleReader, samples: &Samples<'_>) -> Result<(), St
         samples.large,
         samples.valid,
         samples.component,
+        samples.handler,
         samples.invalid,
         samples.valid,
     ];
@@ -49,6 +55,10 @@ pub fn check(reader: &impl ModuleReader, samples: &Samples<'_>) -> Result<(), St
             (
                 one(samples.valid) == [Ok(samples.shape.clone())],
                 "a valid module must pass, with what it imports and exports",
+            ),
+            (
+                one(samples.handler) == [Ok(samples.handler_shape.clone())],
+                "a module that handles events must pass, with what it imports and exports",
             ),
             (
                 one(samples.component) == [Err(ModuleError::Component)],

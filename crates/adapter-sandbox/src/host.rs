@@ -5,8 +5,8 @@
 
 use std::collections::BTreeMap;
 
-use application::extensions::{LineLevel, LogLine};
-use domain::extension::{Access, Capability, HostInterface, InvocationLimits};
+use application::extensions::{Call, LineLevel, LogLine};
+use domain::extension::{Access, Capability, HostCall, HostInterface, InvocationLimits, Phase};
 use wasmi::errors::LimiterError;
 use wasmi::{Caller, Error, Extern, Linker, ResourceLimiter};
 
@@ -14,6 +14,7 @@ use wasmi::{Caller, Error, Extern, Linker, ResourceLimiter};
 const DONE: i32 = 0;
 const DENIED: i32 = 1;
 const LEFT_OUT: i32 = 2;
+const OUT_OF_PHASE: i32 = -1;
 
 /// The work of a call to the host, and how many bytes that it handles are one unit more.
 const CALL: u64 = 100;
@@ -23,6 +24,9 @@ const BYTES: usize = 32;
 #[derive(Debug)]
 pub struct Host {
     limits: InvocationLimits,
+    phase: Phase,
+    /// The data of the event that is handled, if any.
+    event: Vec<u8>,
     memory: usize,
     table_entries: usize,
     /// Work of the host that the present portion did not cover.
@@ -33,19 +37,27 @@ pub struct Host {
     pub lines_left_out: u64,
     /// How often each capability was denied.
     pub denied: BTreeMap<Capability, u64>,
+    /// How often each call was made where it is not allowed.
+    pub out_of_phase: BTreeMap<HostCall, u64>,
 }
 
 impl Host {
-    /// That of an invocation within `limits`.
-    pub const fn new(limits: InvocationLimits) -> Self {
+    /// That of an invocation of `call` within `limits`.
+    pub fn new(limits: InvocationLimits, call: &Call) -> Self {
         Self {
             limits,
+            phase: call.phase(),
+            event: call
+                .event
+                .as_ref()
+                .map_or_default(|event| event.data().as_bytes().to_vec()),
             memory: 0,
             table_entries: 0,
             debt: 0,
             lines: Vec::new(),
             lines_left_out: 0,
             denied: BTreeMap::new(),
+            out_of_phase: BTreeMap::new(),
         }
     }
 
@@ -121,9 +133,13 @@ impl ResourceLimiter for Host {
     }
 }
 
-/// Offers the functions of every capability of `access` to a module: those that are denied are there
-/// and say so. Any other is missing, so that a module that imports it has no instance.
+/// Offers the functions of every capability of `access` to a module, and those that need none:
+/// those that are denied are there and say so. Any other is missing, so that a module that imports
+/// it has no instance. In this version a call to `write` is allowed in every phase in which a module
+/// runs.
 pub fn link(linker: &mut Linker<Host>, access: &Access) {
+    // It fails only for a name that is there already.
+    let _ = linker.func_wrap("whispercms:events", "read", read_event);
     let log = Capability::Log;
     let granted = access.granted().contains(&log);
     if granted || access.denied().contains(&log) {
@@ -134,8 +150,9 @@ pub fn link(linker: &mut Linker<Host>, access: &Access) {
                 Ok(deny(caller, log))
             }
         };
-        // It fails only for a name that is there already.
-        let _ = linker.func_wrap(log.import_module(), "write", write);
+        // As above. The capability has a module.
+        let module = log.import_module().unwrap_or_default();
+        let _ = linker.func_wrap(module, "write", write);
     }
 }
 
@@ -183,6 +200,37 @@ fn write_line(
         .and_then(|bytes| bytes.get(..read))
         .ok_or_else(|| Error::new("it gave the host an address outside its memory"))?;
     host.write(level, text, length)
+}
+
+/// `whispercms:events.read`.
+fn read_event(mut caller: Caller<'_, Host>, address: u32, capacity: u32) -> Result<i32, Error> {
+    if !caller.data().phase.allows(HostCall::EventsRead) {
+        charge(&mut caller, 0);
+        *caller
+            .data_mut()
+            .out_of_phase
+            .entry(HostCall::EventsRead)
+            .or_default() += 1;
+        return Ok(OUT_OF_PHASE);
+    }
+    let (address, capacity) = (address as usize, capacity as usize);
+    let length = caller.data().event.len();
+    let copied = if capacity >= length { length } else { 0 };
+    charge(&mut caller, copied);
+    let memory = caller
+        .get_export(HostInterface::MEMORY)
+        .and_then(Extern::into_memory)
+        .ok_or_else(|| Error::new("it has no memory that the host can write to"))?;
+    let (bytes, host) = memory.data_and_store_mut(&mut caller);
+    let room = bytes
+        .get_mut(address..)
+        .and_then(|bytes| bytes.get_mut(..capacity))
+        .ok_or_else(|| Error::new("it gave the host an address outside its memory"))?;
+    let event = host.event.get(..copied).unwrap_or_default();
+    room.iter_mut()
+        .zip(event)
+        .for_each(|(to, from)| *to = *from);
+    Ok(i32::try_from(length).unwrap_or(i32::MAX))
 }
 
 /// Counts a call to the host that reads `bytes` bytes as work of the extension. What the present

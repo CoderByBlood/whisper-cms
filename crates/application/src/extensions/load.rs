@@ -7,7 +7,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use domain::configuration::Fingerprint;
-use domain::extension::{Access, Ending, EntryPoint, ModuleLimits, Need, PackagePath};
+use domain::extension::{
+    Access, Ending, EntryPoint, InvocationLimits, ModuleLimits, Need, PackagePath,
+};
 use domain::policy::{ExtensionId, PolicySet};
 
 use super::contents::at;
@@ -15,8 +17,8 @@ use super::installed::{Candidate, each_portion};
 use super::invoke::{Told, count};
 use super::review::not_granted;
 use super::{
-    CheckError, CheckPorts, CheckedPackage, ExtensionState, Invocation, ModuleReader, PackageFiles,
-    RefusedPackage, Sandbox,
+    Call, CheckError, CheckPorts, CheckedPackage, ExtensionState, Invocation, ModuleReader,
+    PackageFiles, RefusedPackage, Sandbox,
 };
 use crate::configuration::walk::shown_up_to;
 use crate::configuration::{ConfigurationFiles, Invalid, Problem, ProblemCode};
@@ -70,8 +72,8 @@ impl<L> Default for LoadedExtensions<L> {
 }
 
 impl<L> LoadedExtensions<L> {
-    /// Identifies which packages are loaded with which capabilities, and which are refused for what
-    /// reason.
+    /// Identifies which packages are loaded with which capabilities, which are refused for what
+    /// reason, and who subscribes to which events.
     #[must_use]
     pub fn fingerprint(&self) -> Fingerprint {
         let loaded = self.loaded.iter().map(|one| {
@@ -82,7 +84,8 @@ impl<L> LoadedExtensions<L> {
             .refused
             .iter()
             .map(|package| format!("{} refused {}\n", package.place, package.reason));
-        let text: String = loaded.chain(refused).collect();
+        let mut text: String = loaded.chain(refused).collect();
+        text.push_str(&super::subscriptions(self).text());
         Fingerprint::of(text.as_bytes())
     }
 }
@@ -182,7 +185,7 @@ fn try_once<S: Sandbox>(
         }
     };
     let started = Instant::now();
-    let trial = sandbox.run(&module, EntryPoint::Start, &access);
+    let trial = sandbox.run(&module, &Call::start(&InvocationLimits::STANDARD), &access);
     let time = started.elapsed();
     if trial.ending != Ending::Completed {
         let what = format!("when it was tried, it {}", trial.ending);

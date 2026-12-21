@@ -114,9 +114,12 @@ fn the_fake_module_reader_conforms_and_others_do_not() {
     let complex = modules::types(20);
     let starting = modules::text("(module (func) (start 0))");
     let large = modules::text("(module (memory 257))");
+    let handler = modules::echoing(1);
     let samples = module_reader::Samples {
         valid: &valid,
         shape: modules::writing_shape(),
+        handler: &handler,
+        handler_shape: modules::echoing_shape(),
         component: &component,
         invalid: b"nothing",
         complex: &complex,
@@ -128,6 +131,7 @@ fn the_fake_module_reader_conforms_and_others_do_not() {
     };
     let fake = FakeModuleReader::default()
         .shaping(&valid, modules::writing_shape())
+        .shaping(&handler, modules::echoing_shape())
         .refusing(&complex, too_complex)
         .refusing(&starting, ModuleError::StartSection)
         .refusing(&large, ModuleError::MemoryTooLarge { pages: 257 });
@@ -145,6 +149,7 @@ fn the_fake_module_reader_conforms_and_others_do_not() {
     }
     let error = module_reader::check(&Same(Err(ModuleError::Component)), &samples).unwrap_err();
     assert!(error.contains("a valid module must pass"), "{error}");
+    assert!(error.contains("handles events"), "{error}");
 }
 
 /// Says that it sealed, and does nothing.

@@ -1,0 +1,487 @@
+//! The event bus: who subscribes to what, and which handlers each phase of a request runs, with
+//! what (specs/022-event-bus-phases US1, FR-005 to FR-008, FR-013 to FR-015).
+
+#![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+
+use std::cell::Cell;
+use std::path::Path;
+use std::time::Duration;
+
+use application::extensions::{
+    AnswerFacts, EventBus, Invocation, LoadPorts, LoadedExtensions, RequestFacts, RequestPhases,
+    SentFacts, load_installed, subscriptions,
+};
+use application::serving::FoundItem;
+use domain::content::ContentKind;
+use domain::extension::{Capability, Ending, EventName, Need};
+use domain::policy::{Grants, PolicySet};
+use domain::repository::CommitId;
+use testkit::fakes::{FakeExtensionStates, FakeMetrics, FakePackageFiles, FakeSandbox};
+use testkit::packages::{Package, modules};
+
+use crate::support::packages::{Shop, extension, module, policy, signed};
+
+/// A plugin `id` that subscribes to `events`, and requests `observe-requests` as `need` says.
+fn plugin(id: &str, events: &[&str], need: Need) -> Package {
+    Package::plugin(id, "1.0.0")
+        .subscribing(events)
+        .requesting(Capability::Log, Need::Required)
+        .requesting(Capability::ObserveRequests, need)
+        .with("module.wasm", &module(id))
+}
+
+/// A policy that grants `log` to every extension, and `observe-requests` to those of `observing`.
+fn grants(all: &[&str], observing: &[&str]) -> PolicySet {
+    let grants = all.iter().map(|id| {
+        let mut capabilities = vec![Capability::Log];
+        if observing.contains(id) {
+            capabilities.push(Capability::ObserveRequests);
+        }
+        Grants::new(extension(id), capabilities).unwrap()
+    });
+    policy(&[("acme", &[1])])
+        .with_grants(grants.collect())
+        .unwrap()
+}
+
+/// `packages`, loaded with `policy`; their modules are the bytes of their ids.
+fn load(packages: &[(&str, Package)], policy: &PolicySet) -> LoadedExtensions<Vec<u8>> {
+    let files = packages
+        .iter()
+        .fold(FakePackageFiles::default(), |files, (id, package)| {
+            signed(package.clone()).add_to(files, &Path::new("/x").join(id))
+        });
+    let mut shop = Shop::new(files);
+    for (id, _) in packages {
+        shop.modules = shop.modules.shaping(&module(id), modules::echoing_shape());
+    }
+    let ports = LoadPorts {
+        check: shop.ports(),
+        sandbox: &FakeSandbox::default(),
+    };
+    load_installed(&ports, Path::new("/x"), policy)
+}
+
+const IDS: [&str; 5] = ["acme/d", "acme/a", "acme/c", "acme/b", "acme/e"];
+
+/// Five plugins: `acme/c` does without `observe-requests`, and `acme/e` cannot.
+fn site() -> LoadedExtensions<Vec<u8>> {
+    let packages = [
+        plugin("acme/d", &["content.resolved"], Need::Required),
+        plugin(
+            "acme/a",
+            &["request.received", "response.answering", "response.sent"],
+            Need::Required,
+        ),
+        plugin(
+            "acme/c",
+            &["content.resolved", "system.stopping"],
+            Need::Optional,
+        ),
+        plugin(
+            "acme/b",
+            &["system.started", "request.received"],
+            Need::Optional,
+        ),
+        plugin("acme/e", &["request.received"], Need::Required),
+    ];
+    let packages: Vec<_> = IDS.into_iter().zip(packages).collect();
+    load(&packages, &grants(&IDS, &["acme/a", "acme/b", "acme/d"]))
+}
+
+fn names(ids: &[domain::policy::ExtensionId]) -> Vec<String> {
+    ids.iter().map(ToString::to_string).collect()
+}
+
+#[test]
+fn subscriptions_are_those_of_the_loaded_extensions_in_name_order() {
+    let found = site();
+    let refused: Vec<_> = found.refused.iter().map(|one| one.place.clone()).collect();
+    assert_eq!(refused, ["extensions/acme/e"]);
+    let subscriptions = subscriptions(&found);
+    let of = |event| names(subscriptions.handlers(event));
+    assert_eq!(of(EventName::RequestReceived), ["acme/a", "acme/b"]);
+    assert_eq!(of(EventName::ContentResolved), ["acme/d"]);
+    assert_eq!(of(EventName::ResponseAnswering), ["acme/a"]);
+    assert_eq!(of(EventName::ResponseSent), ["acme/a"]);
+    assert_eq!(of(EventName::SystemStarted), ["acme/b"]);
+    // Without `observe-requests`, `acme/c` gets only what needs nothing.
+    assert_eq!(of(EventName::SystemStopping), ["acme/c"]);
+    assert_eq!(subscriptions.request_handlers(), 4);
+}
+
+#[test]
+fn the_fingerprint_changes_with_the_subscriptions() {
+    let packages = |events: &[&str]| [("acme/a", plugin("acme/a", events, Need::Optional))];
+    let policy = grants(&["acme/a"], &["acme/a"]);
+    let one = load(&packages(&["system.started"]), &policy);
+    let other = load(&packages(&["system.stopping"]), &policy);
+    let without = load(&packages(&["request.received"]), &grants(&["acme/a"], &[]));
+    let with = load(&packages(&["request.received"]), &policy);
+    assert_ne!(one.fingerprint(), other.fingerprint());
+    assert_ne!(without.fingerprint(), with.fingerprint());
+    assert_eq!(
+        one.fingerprint(),
+        load(&packages(&["system.started"]), &policy).fingerprint()
+    );
+}
+
+fn bus(
+    found: LoadedExtensions<Vec<u8>>,
+) -> EventBus<FakeSandbox, FakeExtensionStates, FakeMetrics> {
+    EventBus::new(
+        FakeSandbox::default(),
+        FakeExtensionStates::default(),
+        FakeMetrics::default(),
+        found,
+        CommitId::parse(&"ab".repeat(20)).unwrap(),
+    )
+}
+
+/// What the bus ran: whose module, for which event, with which work and time.
+fn ran(
+    bus: &EventBus<FakeSandbox, FakeExtensionStates, FakeMetrics>,
+) -> Vec<(String, String, u64, Duration)> {
+    let runs = bus.sandbox().runs();
+    let calls = bus.sandbox().calls();
+    runs.iter()
+        .zip(calls)
+        .map(|((module, _), call)| {
+            let id = IDS
+                .iter()
+                .find(|id| self::module(id) == *module)
+                .unwrap_or(&"?");
+            let event = call.event.map_or("start", |event| event.name().as_str());
+            ((*id).to_owned(), event.to_owned(), call.work, call.time)
+        })
+        .collect()
+}
+
+fn facts(item: bool) -> (RequestFacts, AnswerFacts) {
+    let request = RequestFacts {
+        method: "GET".to_owned(),
+        path: "/2026/hello/".to_owned(),
+        query: Some("a=1".to_owned()),
+        headers: vec![
+            ("user-agent".to_owned(), b"Browser".to_vec()),
+            ("cookie".to_owned(), b"secret".to_vec()),
+        ],
+    };
+    let answer = AnswerFacts {
+        status: 200,
+        headers: vec![("content-type".to_owned(), b"text/html".to_vec())],
+        item: item.then(|| FoundItem {
+            kind: ContentKind::Post,
+            address: "/2026/hello/".to_owned(),
+        }),
+    };
+    (request, answer)
+}
+
+const SENT: SentFacts = SentFacts {
+    status: 200,
+    bytes: 1_234,
+    complete: true,
+    time: Duration::from_millis(7),
+};
+
+#[test]
+fn each_phase_runs_its_handlers_in_order_with_their_shares() {
+    let bus = bus(site());
+    assert!(bus.observes());
+    let observed = bus.observe(|| facts(true));
+    let proposed = bus.propose(observed);
+    let share = (10_000_000, Duration::from_micros(12_500));
+    let event = |id: &str, event: &str, (work, time): (u64, Duration)| {
+        (id.to_owned(), event.to_owned(), work, time)
+    };
+    assert_eq!(
+        ran(&bus),
+        [
+            event("acme/a", "request.received", share),
+            event("acme/b", "request.received", share),
+            event("acme/d", "content.resolved", share),
+            event("acme/a", "response.answering", share),
+        ]
+    );
+    let applied = bus.apply(proposed);
+    assert_eq!(ran(&bus).len(), 4, "nothing runs in apply");
+    bus.finalize(applied, SENT);
+    let all = ran(&bus);
+    assert_eq!(
+        all.last(),
+        Some(&event(
+            "acme/a",
+            "response.sent",
+            (20_000_000, Duration::from_millis(50))
+        ))
+    );
+    let calls = bus.sandbox().calls();
+    let data: Vec<_> = calls
+        .iter()
+        .filter_map(|call| call.event.as_ref())
+        .map(|event| event.data().to_owned())
+        .collect();
+    assert_eq!(
+        data,
+        [
+            r#"{"method":"GET","path":"/2026/hello/","query":"a=1","headers":{"user-agent":"Browser"},"cut":[]}"#,
+            r#"{"method":"GET","path":"/2026/hello/","query":"a=1","headers":{"user-agent":"Browser"},"cut":[]}"#,
+            r#"{"kind":"post","address":"/2026/hello/","cut":[]}"#,
+            r#"{"status":200,"headers":{"content-type":"text/html"},"cut":[]}"#,
+            r#"{"status":200,"bytes":1234,"complete":true,"milliseconds":7,"cut":[]}"#,
+        ]
+    );
+}
+
+#[test]
+fn content_is_resolved_only_for_a_found_item() {
+    let bus = bus(site());
+    let applied = bus.apply(bus.propose(bus.observe(|| facts(false))));
+    bus.finalize(
+        applied,
+        SentFacts {
+            complete: false,
+            ..SENT
+        },
+    );
+    let events: Vec<_> = ran(&bus)
+        .into_iter()
+        .map(|(id, event, ..)| format!("{id} {event}"))
+        .collect();
+    assert_eq!(
+        events,
+        [
+            "acme/a request.received",
+            "acme/b request.received",
+            "acme/a response.answering",
+            "acme/a response.sent",
+        ]
+    );
+}
+
+#[test]
+fn the_system_events_carry_the_commit_with_the_limits_of_an_invocation() {
+    let bus = bus(site());
+    bus.started();
+    // Told that the server closes, it stops.
+    bus.closing();
+    let limits = (20_000_000, Duration::from_millis(100));
+    let ran: Vec<_> = ran(&bus)
+        .into_iter()
+        .map(|(id, event, work, time)| (id, event, (work, time)))
+        .collect();
+    assert_eq!(
+        ran,
+        [
+            ("acme/b".to_owned(), "system.started".to_owned(), limits),
+            ("acme/c".to_owned(), "system.stopping".to_owned(), limits),
+        ]
+    );
+    let data = bus.sandbox().calls()[0].event.clone().unwrap();
+    assert_eq!(
+        data.data(),
+        format!("{{\"commit\":\"{}\"}}", "ab".repeat(20))
+    );
+}
+
+#[test]
+fn without_subscriptions_nothing_is_gathered_or_run() {
+    let found = load(
+        &[("acme/a", Package::plugin("acme/a", "1.0.0"))],
+        &grants(&["acme/a"], &[]),
+    );
+    assert_eq!(found.loaded.len(), 1);
+    let bus = bus(found);
+    assert!(bus.subscriptions().is_empty() && !bus.observes());
+    assert_eq!(bus.extensions().loaded.len(), 1);
+    let asked = Cell::new(false);
+    let observed = bus.observe(|| {
+        asked.set(true);
+        facts(true)
+    });
+    bus.finalize(bus.apply(bus.propose(observed)), SENT);
+    bus.started();
+    bus.closing();
+    assert!(!asked.get());
+    assert_eq!(bus.sandbox().runs().len(), 0);
+    assert_eq!(bus.metrics().recorded().len(), 0);
+}
+
+#[test]
+fn only_what_was_sent_is_heard_without_handlers_before_the_answer() {
+    let packages = [(
+        "acme/a",
+        plugin("acme/a", &["response.sent"], Need::Required),
+    )];
+    let bus = bus(load(&packages, &grants(&["acme/a"], &["acme/a"])));
+    let asked = Cell::new(false);
+    let observed = bus.observe(|| {
+        asked.set(true);
+        facts(true)
+    });
+    bus.finalize(bus.apply(bus.propose(observed)), SENT);
+    assert!(!asked.get());
+    let events: Vec<_> = ran(&bus).into_iter().map(|(_, event, ..)| event).collect();
+    assert_eq!(events, ["response.sent"]);
+}
+
+#[test]
+fn nothing_of_one_request_reaches_the_handlers_of_the_next() {
+    let bus = bus(site());
+    let first = bus.apply(bus.propose(bus.observe(|| facts(true))));
+    let second = bus.observe(|| {
+        let (mut request, mut answer) = facts(false);
+        request.path = "/other/".to_owned();
+        request.query = None;
+        request.headers.clear();
+        answer.status = 404;
+        answer.headers.clear();
+        (request, answer)
+    });
+    let second = bus.apply(bus.propose(second));
+    bus.finalize(first, SENT);
+    let before = bus.sandbox().calls().len();
+    bus.finalize(
+        second,
+        SentFacts {
+            status: 404,
+            ..SENT
+        },
+    );
+    let calls = bus.sandbox().calls();
+    let data: Vec<_> = calls
+        .iter()
+        .skip(4)
+        .filter_map(|call| call.event.as_ref())
+        .map(|event| event.data().to_owned())
+        .collect();
+    assert_eq!(before, 8);
+    assert_eq!(
+        data,
+        [
+            r#"{"method":"GET","path":"/other/","query":null,"headers":{},"cut":[]}"#,
+            r#"{"method":"GET","path":"/other/","query":null,"headers":{},"cut":[]}"#,
+            r#"{"status":404,"headers":{},"cut":[]}"#,
+            r#"{"status":200,"bytes":1234,"complete":true,"milliseconds":7,"cut":[]}"#,
+            r#"{"status":404,"bytes":1234,"complete":true,"milliseconds":7,"cut":[]}"#,
+        ]
+    );
+}
+
+/// A bus for `found` whose sandbox ends each run of the modules of `ending` as it says.
+fn ending_bus(
+    found: LoadedExtensions<Vec<u8>>,
+    ending: &[(&str, Ending)],
+) -> EventBus<FakeSandbox, FakeExtensionStates, FakeMetrics> {
+    let sandbox = ending
+        .iter()
+        .fold(FakeSandbox::default(), |sandbox, (id, ending)| {
+            sandbox.running(&module(id), [Invocation::ended(ending.clone())])
+        });
+    EventBus::new(
+        sandbox,
+        FakeExtensionStates::default(),
+        FakeMetrics::default(),
+        found,
+        CommitId::parse(&"ab".repeat(20)).unwrap(),
+    )
+}
+
+/// How often the bus counted an invocation of an event that ended as `outcome`.
+fn counted(bus: &EventBus<FakeSandbox, FakeExtensionStates, FakeMetrics>, outcome: &str) -> f64 {
+    bus.metrics()
+        .recorded()
+        .iter()
+        .filter(|one| one.name == "whisper.extension.invocations")
+        .filter(|one| one.labels.contains(&("entry", "event")))
+        .filter(|one| one.labels.contains(&("outcome", outcome)))
+        .map(|one| one.value)
+        .sum()
+}
+
+#[test]
+fn a_failing_handler_ends_only_its_call_and_then_is_left_out_without_its_share_going_to_others() {
+    let fault = Ending::Fault {
+        reason: "unreachable".to_owned(),
+    };
+    let bus = ending_bus(site(), &[("acme/a", fault)]);
+    for _ in 0..3 {
+        let applied = bus.apply(bus.propose(bus.observe(|| facts(true))));
+        bus.finalize(applied, SENT);
+    }
+    let ran: Vec<_> = ran(&bus)
+        .into_iter()
+        .map(|(id, event, work, time)| (format!("{id} {event}"), (work, time)))
+        .collect();
+    let share = (10_000_000, Duration::from_micros(12_500));
+    let request = |a: bool| {
+        let mut events = vec![];
+        if a {
+            events.push("acme/a request.received");
+        }
+        events.extend(["acme/b request.received", "acme/d content.resolved"]);
+        events
+    };
+    // The fifth failure, the last of the second request before its answer, puts `acme/a` in
+    // quarantine: it is not told what was sent, nor anything of the third request.
+    let expected: Vec<&str> = [
+        request(true),
+        vec!["acme/a response.answering", "acme/a response.sent"],
+        request(true),
+        vec!["acme/a response.answering"],
+        request(false),
+    ]
+    .concat();
+    let names: Vec<&str> = ran.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, expected);
+    assert!(
+        ran.iter()
+            .filter(|(name, _)| !name.ends_with("sent"))
+            .all(|(_, given)| *given == share)
+    );
+    assert_eq!(counted(&bus, "fault"), 5.0);
+    assert_eq!(counted(&bus, "quarantined"), 4.0);
+    assert_eq!(counted(&bus, "completed"), 6.0);
+}
+
+#[test]
+fn a_busy_handler_is_counted_and_not_held_against_it() {
+    let bus = ending_bus(site(), &[("acme/b", Ending::Busy)]);
+    for _ in 0..10 {
+        let applied = bus.apply(bus.propose(bus.observe(|| facts(false))));
+        bus.finalize(applied, SENT);
+    }
+    let b = ran(&bus)
+        .into_iter()
+        .filter(|(id, ..)| id == "acme/b")
+        .count();
+    assert_eq!(b, 10);
+    assert_eq!(counted(&bus, "busy"), 10.0);
+    assert_eq!(counted(&bus, "quarantined"), 0.0);
+}
+
+#[test]
+fn an_extension_in_quarantine_is_not_told_that_the_server_stops() {
+    let found = load(
+        &[(
+            "acme/x",
+            plugin(
+                "acme/x",
+                &["system.started", "system.stopping"],
+                Need::Optional,
+            ),
+        )],
+        &grants(&["acme/x"], &[]),
+    );
+    let fault = Ending::Fault {
+        reason: "unreachable".to_owned(),
+    };
+    let bus = ending_bus(found, &[("acme/x", fault)]);
+    for _ in 0..5 {
+        bus.started();
+    }
+    bus.closing();
+    assert_eq!(bus.sandbox().runs().len(), 5);
+    assert_eq!(counted(&bus, "quarantined"), 1.0);
+}

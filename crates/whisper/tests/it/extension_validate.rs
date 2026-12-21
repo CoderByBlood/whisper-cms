@@ -46,7 +46,7 @@ fn a_good_package_is_described_with_and_without_a_site() {
     let tenths = (size * 10).div_ceil(1000);
     let described = format!(
         "acme/gallery 1.2.0, a theme by acme\n\
-         requires   host interface ^0.2; this version of WhisperCMS has 0.2.0\n\
+         requires   host interface ^0.3; this version of WhisperCMS has 0.3.0\n\
          files      4, {}.{} KB\n\
          signed by  {}\n\
          package    {}\n",
@@ -75,9 +75,10 @@ fn a_good_package_is_described_with_and_without_a_site() {
         "format": 1, "outcome": "valid", "extension": {
             "id": "acme/gallery", "version": "1.2.0", "kind": "theme", "publisher": "acme",
             "name": null, "description": null, "license": null, "homepage": null,
-            "requires_host_interface": "^0.2", "host_interface": "0.2.0", "files": 4,
+            "requires_host_interface": "^0.3", "host_interface": "0.3.0", "files": 4,
             "size": size, "signer": acme().key().fingerprint().to_string(),
             "package": fingerprint(&package), "trusted": true, "capabilities": [], "grant": null,
+            "events": [],
         }
     });
     assert_eq!(report, expected);
@@ -238,14 +239,14 @@ fn every_mistake_is_reported_at_once_and_corrected_it_is_good() {
 #[test]
 fn a_package_for_another_host_interface_says_who_has_to_be_updated() {
     let shop = Shop::new();
-    for (range, who) in [("^0.3", "update WhisperCMS"), ("^0.0.9", "newer version")] {
+    for (range, who) in [("^0.4", "update WhisperCMS"), ("^0.0.9", "newer version")] {
         let package = Package::plugin("acme/gallery", "1.0.0")
-            .manifest_with("^0.2", range)
+            .manifest_with("^0.3", range)
             .signed(&acme())
             .unwrap();
         let folder = shop.offer("gallery", &package);
         let (_, errors) = shop.run(&["validate", &folder], 65);
-        for part in ["error[incompatible-host]", range, "0.2.0", who] {
+        for part in ["error[incompatible-host]", range, "0.3.0", who] {
             assert!(errors.contains(part), "{part} in {errors}");
         }
     }
@@ -352,8 +353,56 @@ fn one_package_is_the_same_on_every_platform() {
     assert_eq!(
         (extension["package"].as_str(), extension["signer"].as_str()),
         (
-            Some("sha256:10d3c9c0dab7d32e42e83008cd38de813cd3339ac4e2c4fe7ce8f286c45d77a9"),
+            Some("sha256:7066f6d1094802c44620e26f2881c5ed81d154e1794e6aa3348bafea20a67b71"),
             Some("SHA256:z/fSv0Z0RZS+Lccbc6ZoOWwt/fbj1VFJGSBKQbo4icE")
         )
+    );
+}
+
+/// specs/022-event-bus-phases contracts/whisper-cli.md: the events a plugin subscribes to, what each
+/// shows it, and what each needs.
+#[test]
+fn the_events_of_a_plugin_are_listed_with_what_they_show_and_need() {
+    let shop = Shop::new();
+    let package = Package::plugin("acme/stats", "1.0.0")
+        .subscribing(&["request.received", "system.started"])
+        .requesting(Capability::Log, Need::Required)
+        .requesting(Capability::ObserveRequests, Need::Optional);
+    let folder = shop.offer("stats", &package.signed(&acme()).unwrap());
+    let (report, _) = shop.run(&["validate", &folder], 0);
+    let events = "events\n  \
+                  request.received  each visitor request: its method, path, query, and some of its \
+                  headers  needs observe-requests\n  \
+                  system.started    that the server is ready, and the commit it serves\n";
+    assert!(report.ends_with(events), "{report}");
+    assert!(
+        report.contains("\n  observe-requests  optional  receive the method"),
+        "{report}"
+    );
+    let extension = shop.report(&["validate", &folder], 0)["extension"].clone();
+    assert_eq!(
+        extension["events"],
+        json!([
+            {
+                "name": "request.received",
+                "shows": "each visitor request: its method, path, query, and some of its headers",
+                "needs": "observe-requests"
+            },
+            {
+                "name": "system.started",
+                "shows": "that the server is ready, and the commit it serves",
+                "needs": null
+            }
+        ])
+    );
+    let plain = Package::plugin("acme/plain", "1.0.0")
+        .signed(&acme())
+        .unwrap();
+    let folder = shop.offer("plain", &plain);
+    let (report, _) = shop.run(&["validate", &folder], 0);
+    assert!(!report.contains("events"), "{report}");
+    assert_eq!(
+        shop.report(&["validate", &folder], 0)["extension"]["events"],
+        json!([])
     );
 }

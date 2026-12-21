@@ -18,7 +18,7 @@ use domain::serving_way::{HostName, LoopbackAddress, SiteHosts};
 use jiff::Timestamp;
 use rustls::ClientConfig;
 use testkit::certificates::TestAuthority;
-use testkit::fakes::{FakeAnswers, FakeMetrics};
+use testkit::fakes::{FakeAnswers, FakeMetrics, FakeRequestPhases};
 use testkit::http::{self, Connection, Reply};
 use testkit::http2::Http2;
 
@@ -133,6 +133,8 @@ pub struct Running {
     pub address: SocketAddr,
     pub stopper: Stopper,
     pub answers: Arc<FakeAnswers>,
+    /// The phases that each request was driven through.
+    pub phases: Arc<FakeRequestPhases>,
     /// How often the clock was read; each reading is a second later than the one before.
     pub readings: Arc<AtomicI64>,
     server: Option<JoinHandle<Stopped>>,
@@ -167,12 +169,16 @@ impl Running {
         let readings = Arc::new(AtomicI64::new(0));
         let (address, stopper) = (server.address(), server.stopper());
         let (asked, read) = (Arc::clone(&answers), Arc::clone(&readings));
+        let phases = Arc::new(FakeRequestPhases::default());
+        let driven = Arc::clone(&phases);
         let clock = move || Timestamp::from_second(read.fetch_add(1, Ordering::Relaxed)).unwrap();
-        let running = std::thread::spawn(move || server.run(limits, rules, asked, clock, metrics));
+        let running =
+            std::thread::spawn(move || server.run(limits, rules, asked, driven, clock, metrics));
         Self {
             address,
             stopper,
             answers,
+            phases,
             readings,
             server: Some(running),
         }

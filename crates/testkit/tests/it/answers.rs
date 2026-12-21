@@ -54,7 +54,10 @@ fn a_gate_holds_an_answer_back_until_it_opens() {
         gate.reached(1);
         assert!(!slow.is_finished());
         gate.open();
-        assert_eq!(slow.join().unwrap(), Ok(Answer::NoTheme));
+        assert_eq!(slow.join().unwrap(), Ok(Answer::NoTheme { item: None }));
     });
-    assert_eq!(answers.answer("/slow/", None, NOW), Ok(Answer::NoTheme));
+    assert_eq!(
+        answers.answer("/slow/", None, NOW),
+        Ok(Answer::NoTheme { item: None })
+    );
 }

@@ -1,11 +1,12 @@
 //! Contract tests of stopping (specs/018-server-runtime FR-023, research R11).
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use adapter_http::Limits;
 use application::serving::Answer;
 use domain::media::MediaType;
-use testkit::fakes::{FakeAnswers, Gate};
+use testkit::fakes::{Driven, FakeAnswers, Gate};
 use testkit::http::Connection;
 
 use crate::support::{Running, limits};
@@ -35,12 +36,19 @@ fn requests_in_progress_finish_and_new_connections_are_refused() {
     assert_eq!(reply.status, 503);
     assert_eq!(reply.header("connection"), Some("close"));
     assert_eq!(download.rest().unwrap().len(), large.len());
+    let phases = Arc::clone(&site.phases);
     assert_eq!(site.stopped().closed, 0);
+    // Told once that the server closes (specs/022-event-bus-phases research R10).
+    let closing = phases
+        .driven()
+        .into_iter()
+        .filter(|one| *one == Driven::Closing);
+    assert_eq!(closing.count(), 1);
 }
 
 #[test]
 fn connections_that_wait_for_a_request_do_not_hold_up_a_stop() {
-    let site = Running::new(FakeAnswers::default().with("/", Answer::NoTheme));
+    let site = Running::new(FakeAnswers::default().with("/", Answer::NoTheme { item: None }));
     let mut unused = Connection::open(site.address).unwrap();
     let mut used = site.asking("/");
     assert_eq!(used.answer().unwrap().status, 503);

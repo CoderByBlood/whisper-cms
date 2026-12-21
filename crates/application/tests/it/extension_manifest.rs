@@ -3,7 +3,9 @@
 
 use application::configuration::{Problem, ProblemCode};
 use application::extensions::{CAPABILITY_SCHEMA, MANIFEST_SCHEMA, RESERVED_MANIFEST_SETTINGS};
-use domain::extension::{Capability, ExtensionKind, HomePage, Need, Requests};
+use std::collections::BTreeSet;
+
+use domain::extension::{Capability, EventName, ExtensionKind, HomePage, Need, Requests};
 use testkit::packages::Package;
 
 use crate::support::packages::{Shop, place, problems, signed};
@@ -20,8 +22,8 @@ fn every_setting_is_read() {
                 license = \"Apache-2.0\"\nhomepage = \"https://acme.example/gallery\"\n\
                 [capabilities.log]\nneed = \"optional\"";
     let package = Package::plugin("acme/gallery", "1.2.0-rc.1").manifest_with(
-        "kind = \"plugin\"\nhost_interface = \"^0.2\"\n",
-        &format!("host_interface = \"^0.2\"\n{more}"),
+        "kind = \"plugin\"\nhost_interface = \"^0.3\"\n",
+        &format!("host_interface = \"^0.3\"\n{more}"),
     );
     let checked = Shop::with(&signed(package)).check(None, None).unwrap();
     let manifest = checked.manifest();
@@ -29,7 +31,7 @@ fn every_setting_is_read() {
     assert_eq!(manifest.place().as_str(), "extensions/acme/gallery");
     assert_eq!(manifest.version.to_string(), "1.2.0-rc.1");
     assert_eq!(manifest.kind, ExtensionKind::Theme);
-    assert_eq!(manifest.host.to_string(), "^0.2");
+    assert_eq!(manifest.host.to_string(), "^0.3");
     let texts = [&manifest.name, &manifest.description, &manifest.license]
         .map(|text| text.as_ref().map(|text| text.as_str().to_owned()));
     assert_eq!(
@@ -53,7 +55,7 @@ fn each_value_that_is_not_valid_is_reported_at_its_place() {
         ("id", 2, "acme/gallery", "acme/con"),
         ("version", 3, "1.2.0", "1.2"),
         ("kind", 4, "\"plugin\"", "\"widget\""),
-        ("host_interface", 5, "^0.2", "new"),
+        ("host_interface", 5, "^0.3", "new"),
         ("name", 4, "kind", "name = \"a\u{202e}b\"\nkind"),
         ("description", 4, "kind", "description = \"\"\nkind"),
         ("license", 4, "kind", "license = \"a\u{7}\"\nkind"),
@@ -136,7 +138,7 @@ fn what_is_no_document_is_refused() {
 
 /// The problems of a manifest with `more` at its end, from line 6 on.
 fn with(more: &str) -> Vec<Problem> {
-    let end = "host_interface = \"^0.2\"\n";
+    let end = "host_interface = \"^0.3\"\n";
     refused(end, &format!("{end}{more}"))
 }
 
@@ -227,4 +229,84 @@ fn a_request_that_is_wrong_is_shown_with_what_is_right() {
     assert!(help("[capabilities.log]\n").contains("need = \"required\""));
     let needs = CAPABILITY_SCHEMA.iter().map(|field| field.name);
     assert_eq!(needs.collect::<Vec<_>>(), ["need"]);
+}
+
+/// specs/022-event-bus-phases research R2: a plugin that subscribes to every event, and requests what
+/// they need.
+#[test]
+fn the_events_of_a_plugin_are_read() {
+    let names: Vec<&str> = EventName::ALL.iter().map(|event| event.as_str()).collect();
+    let package = Package::plugin("acme/gallery", "1.2.0")
+        .subscribing(&names)
+        .requesting(Capability::Log, Need::Required)
+        .requesting(Capability::ObserveRequests, Need::Optional);
+    let checked = Shop::with(&signed(package)).check(None, None).unwrap();
+    let events: Vec<_> = checked.manifest().events.iter().copied().collect();
+    assert_eq!(events, EventName::ALL);
+    let none = Shop::with(&signed(Package::plugin("a/b", "1.0.0")))
+        .check(None, None)
+        .unwrap();
+    assert_eq!(none.manifest().events, BTreeSet::new());
+}
+
+#[test]
+fn every_problem_of_the_events_is_reported_where_it_is() {
+    for (more, line, code) in [
+        ("events = \"system.started\"\n", 6, ProblemCode::WrongType),
+        (
+            "events = [\"system.started\", 1]\n",
+            6,
+            ProblemCode::WrongType,
+        ),
+        (
+            "events = [\"system.start\"]\n",
+            6,
+            ProblemCode::UnknownEvent,
+        ),
+        (
+            "events = [\"system.started\", \"system.started\"]\n",
+            6,
+            ProblemCode::DuplicateEvent,
+        ),
+    ] {
+        assert_eq!(found(more), [("events".to_owned(), line, code)], "{more}");
+    }
+    // Each element is reported where it is.
+    let columns = |more: &str| -> Vec<u32> {
+        let found = with(more).into_iter();
+        found
+            .filter_map(|p| p.position.map(|at| at.column))
+            .collect()
+    };
+    assert_eq!(columns("events = [\"system.started\", 1]\n"), [29]);
+    assert_eq!(columns("events = [\"a\", \"b\"]\n"), [11, 16]);
+    assert_eq!(columns("events = 1\n"), [10]);
+    let unknown = with("events = [\"request.recieved\", \"init\"]\n");
+    let helps: Vec<_> = unknown
+        .iter()
+        .map(|p| p.help.clone().unwrap_or_default())
+        .collect();
+    assert_eq!(helps[0], "did you mean `request.received`?");
+    assert!(helps[1].contains("update WhisperCMS"), "{}", helps[1]);
+    let expected = unknown[0].expected.clone().unwrap_or_default();
+    for event in EventName::ALL {
+        assert!(expected.contains(&format!("`{event}`")), "{expected}");
+    }
+}
+
+#[test]
+fn a_theme_does_not_subscribe_to_events() {
+    let theme = Package::theme("acme/plain", "1.0.0")
+        .subscribing(&["system.started"])
+        .requesting(Capability::Log, Need::Required);
+    let found = problems(Shop::with(&signed(theme)).check(None, None));
+    let codes: Vec<_> = found.iter().map(|problem| problem.code).collect();
+    assert_eq!(codes, [ProblemCode::ThemeEvents]);
+    assert_eq!(found[0].setting.as_deref(), Some("events"));
+    // An empty list says nothing.
+    let empty = Package::theme("acme/plain", "1.0.0").manifest_with(
+        "host_interface = \"^0.3\"\n",
+        "host_interface = \"^0.3\"\nevents = []\n",
+    );
+    assert!(Shop::with(&signed(empty)).check(None, None).is_ok());
 }

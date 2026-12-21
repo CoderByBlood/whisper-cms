@@ -32,7 +32,7 @@ fn sharing(base: &str, everyone: &str, named: &str) -> IngressRules {
 
 fn answers() -> FakeAnswers {
     FakeAnswers::default()
-        .with("/named/post/", Answer::NoTheme)
+        .with("/named/post/", Answer::NoTheme { item: None })
         .with("/named/bad/", Answer::Malformed)
         .with_file("/open/a.jpg", b"0123456789", MediaType::UNKNOWN)
         .with_file("/named/a.jpg", b"0123456789", MediaType::UNKNOWN)

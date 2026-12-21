@@ -13,6 +13,7 @@ use adapter_git::{CommitMedia, GixRepositories};
 use adapter_http::{IngressRules, Limits, Listening, Server};
 use adapter_index::RedbIndex;
 use adapter_markup::Markdown;
+use application::extensions::{AnswerFacts, RequestFacts, RequestPhases, SentFacts};
 use application::index::IndexStore;
 use application::repository::{SiteRepositories, SiteRepository};
 use application::serving::{Answer, Answers, ServedSite};
@@ -23,6 +24,25 @@ use testkit::http::Connection;
 
 use crate::sites::{ITEMS, MOMENT, MOVED, Site, Which};
 use crate::{Benchmark, Discarded, expect, text, timed};
+
+/// The phases of requests of a site without extensions.
+struct NoExtensions;
+
+impl RequestPhases for NoExtensions {
+    type State = ();
+
+    fn observes(&self) -> bool {
+        false
+    }
+
+    fn observed(&self, _: impl FnOnce() -> (RequestFacts, AnswerFacts)) {}
+
+    fn proposing(&self, (): &mut ()) {}
+
+    fn applying(&self, (): &mut ()) {}
+
+    fn finalizing(&self, (): (), _: SentFacts) {}
+}
 
 pub const BENCHMARKS: &[Benchmark] = &[
     Benchmark {
@@ -94,7 +114,7 @@ fn answer(folder: &Path, rounds: u32) -> Result<Duration, String> {
         let place = usize::try_from(round / 4 % half).map_err(text)?;
         let (request, right): (String, fn(&Answer) -> bool) = match round % 4 {
             0 => (post((MOVED + 2 * place) % ITEMS), |answer| {
-                *answer == Answer::NoTheme
+                matches!(answer, Answer::NoTheme { item: Some(_) })
             }),
             1 => (post(2 * place), |answer| {
                 matches!(answer, Answer::Redirect { .. })
@@ -142,7 +162,15 @@ fn request(folder: &Path, rounds: u32) -> Result<Duration, String> {
         base_address: site.site.base_address().clone(),
     };
     let running = thread::spawn(move || {
-        server.run(Limits::default(), rules, site, move || moment, &Discarded)
+        let phases = Arc::new(NoExtensions);
+        server.run(
+            Limits::default(),
+            rules,
+            site,
+            phases,
+            move || moment,
+            &Discarded,
+        )
     });
     let half = u32::try_from(MOVED / 2).map_err(text)?;
     let connection = RefCell::new(Connection::open(address).map_err(text)?);

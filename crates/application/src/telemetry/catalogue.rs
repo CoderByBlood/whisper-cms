@@ -93,7 +93,7 @@ pub const EXTENSION_CHECK_DURATION: Histogram = Histogram::new(
     &["operation"],
 );
 
-/// Invocations of extensions; `entry` is `start`, and `outcome` is `completed`, `fault`,
+/// Invocations of extensions; `entry` is `start` or `event`, and `outcome` is `completed`, `fault`,
 /// `out-of-work`, `out-of-time`, `busy`, or `quarantined`.
 pub const EXTENSION_INVOCATIONS: Counter = Counter::new(
     "whisper.extension.invocations",
@@ -117,6 +117,32 @@ pub const EXTENSION_DENIALS: Counter = Counter::new(
     Unit::Count,
     "Calls of extensions that were denied.",
     &["capability"],
+);
+
+/// Calls that the phase of an invocation does not allow, by the `call`, such as `events.read`
+/// (specs/022-event-bus-phases research R6).
+pub const EXTENSION_OUT_OF_PHASE: Counter = Counter::new(
+    "whisper.extension.out_of_phase",
+    Unit::Count,
+    "Calls of extensions that their phase does not allow.",
+    &["call"],
+);
+
+/// Handlers that a dispatch of an `event` reached; `outcome` is `completed`, `failed`,
+/// `quarantined`, or `busy` (specs/022-event-bus-phases research R11).
+pub const EXTENSION_HANDLED: Counter = Counter::new(
+    "whisper.extension.handled",
+    Unit::Count,
+    "Handlers of events that were run or skipped.",
+    &["event", "outcome"],
+);
+
+/// Time that the handlers of an `event` took together.
+pub const EXTENSION_DISPATCH_DURATION: Histogram = Histogram::new(
+    "whisper.extension.dispatch.duration",
+    Unit::Seconds,
+    "Time that the handlers of an event took together.",
+    &["event"],
 );
 
 /// Changes of quarantine; `change` is `began`, `extended`, or `ended`.
@@ -244,6 +270,9 @@ pub const CATALOGUE: &[Metric] = &[
     EXTENSION_DENIALS.metric(),
     EXTENSION_QUARANTINES.metric(),
     EXTENSION_LINES.metric(),
+    EXTENSION_OUT_OF_PHASE.metric(),
+    EXTENSION_HANDLED.metric(),
+    EXTENSION_DISPATCH_DURATION.metric(),
     CONTENT_ITEMS.metric(),
     INDEX_ITEMS.metric(),
     INDEX_REBUILD_DURATION.metric(),

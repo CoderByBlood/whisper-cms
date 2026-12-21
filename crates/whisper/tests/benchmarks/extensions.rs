@@ -2,7 +2,10 @@
 //! its manifest, and its module (specs/020-extension-packages). And invoking a loaded extension
 //! (specs/021-extension-sandbox-host).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use adapter_config::TomlFiles;
@@ -10,9 +13,17 @@ use adapter_sandbox::{MemoryStates, WasmSandbox};
 use adapter_signing::SshSignatures;
 use adapter_wasm::WasmModules;
 use application::extensions::{
-    CheckPorts, InvokePorts, Invoked, LoadedExtension, Operation, Sandbox, check_package, invoke,
+    AnswerFacts, Call, CheckPorts, EventBus, InvokePorts, Invoked, LoadedExtension,
+    LoadedExtensions, Operation, RequestFacts, RequestPhases, Sandbox, SentFacts, check_package,
+    invoke,
 };
-use domain::extension::{Capability, EntryPoint, Need};
+use application::serving::FoundItem;
+use application::telemetry::catalogue::EXTENSION_HANDLED;
+use application::telemetry::{Counter, Gauge, Histogram, Label, Metrics};
+use domain::certificate::CertificateFacts;
+use domain::content::ContentKind;
+use domain::extension::{Access, Capability, InvocationLimits, Need};
+use domain::repository::CommitId;
 use testkit::conformance::sandbox::log_access;
 use testkit::fakes::FakePackageFiles;
 use testkit::git::Signer;
@@ -35,7 +46,121 @@ pub const BENCHMARKS: &[Benchmark] = &[
         site: None,
         work: |_, rounds| invocations(rounds),
     },
+    Benchmark {
+        name: "extensions/dispatch",
+        rounds: 120,
+        tolerance: None,
+        site: None,
+        work: |_, rounds| dispatch(rounds),
+    },
 ];
+
+/// Handles every event, and does nothing with it.
+const IDLE: &str = r#"(module
+  (memory (export "memory") 1)
+  (func (export "whispercms_event") (param i32 i32)))"#;
+
+/// The events of a request that five idle handlers hear: four each.
+const HEARD: u64 = 5 * 4;
+
+/// Counts the handlers that completed.
+#[derive(Clone, Default)]
+struct Completed(Arc<AtomicU64>);
+
+impl Metrics for Completed {
+    fn add(&self, counter: &Counter, value: u64, labels: &[Label]) {
+        let completed = labels.iter().any(|label| label.value() == "completed");
+        if counter.name() == EXTENSION_HANDLED.name() && completed {
+            self.0.fetch_add(value, Ordering::Relaxed);
+        }
+    }
+    fn record(&self, _: &Histogram, _: f64, _: &[Label]) {}
+    fn set(&self, _: &Gauge, _: f64, _: &[Label]) {}
+    fn set_certificate(&self, _: &Gauge, _: f64, _: &CertificateFacts) {}
+}
+
+/// One request through every phase, with five idle handlers of each of its events, which must all
+/// complete (specs/022-event-bus-phases research R13).
+fn dispatch(rounds: u32) -> Result<Duration, String> {
+    let module = modules::text(IDLE);
+    let sandbox = WasmSandbox::default();
+    let requests = BTreeMap::from([(Capability::ObserveRequests, Need::Required)]);
+    let access =
+        Access::decide(&requests, &BTreeSet::from([Capability::ObserveRequests])).map_err(text)?;
+    let ids = ["acme/a", "acme/b", "acme/c", "acme/d", "acme/e"];
+    let loaded = ids.iter().map(|id| {
+        let folder = Path::new("/package");
+        // After the events, which come with a module of their own.
+        let package = Package::plugin(id, "1.0.0")
+            .subscribing(&[
+                "request.received",
+                "content.resolved",
+                "response.answering",
+                "response.sent",
+            ])
+            .with("module.wasm", &module)
+            .requesting(Capability::ObserveRequests, Need::Required)
+            .signed(&Signer::new(1)?)
+            .map_err(text)?;
+        let files = package.add_to(FakePackageFiles::default(), folder);
+        let ports = CheckPorts {
+            files: &files,
+            documents: &TomlFiles,
+            verifier: &SshSignatures,
+            modules: &WasmModules::default(),
+            metrics: &Discarded,
+        };
+        let package = check_package(&ports, folder, None, None, Operation::Validate);
+        Ok(LoadedExtension {
+            package: package.map_err(text)?,
+            access: access.clone(),
+            module: sandbox.prepare(&module).map_err(text)?,
+        })
+    });
+    let extensions = LoadedExtensions {
+        loaded: loaded.collect::<Result<_, String>>()?,
+        refused: Vec::new(),
+    };
+    let commit = CommitId::parse(&"a".repeat(40)).map_err(text)?;
+    let completed = Completed::default();
+    let bus = EventBus::new(
+        sandbox,
+        MemoryStates::default(),
+        completed.clone(),
+        extensions,
+        commit,
+    );
+    let item = FoundItem {
+        kind: ContentKind::Page,
+        address: "/about/".to_owned(),
+    };
+    let facts = || {
+        let request = RequestFacts {
+            method: "GET".to_owned(),
+            path: "/about/".to_owned(),
+            query: None,
+            headers: vec![("user-agent".to_owned(), b"bench".to_vec())],
+        };
+        let answer = AnswerFacts {
+            status: 200,
+            headers: vec![("content-type".to_owned(), b"text/html".to_vec())],
+            item: Some(item.clone()),
+        };
+        (request, answer)
+    };
+    let sent = SentFacts {
+        status: 200,
+        bytes: 1_000,
+        complete: true,
+        time: Duration::from_millis(1),
+    };
+    timed(rounds, |round| {
+        let applied = bus.apply(bus.propose(bus.observe(facts)));
+        bus.finalize(applied, sent);
+        let count = completed.0.load(Ordering::Relaxed);
+        expect(count == HEARD * u64::from(round + 1), count)
+    })
+}
 
 /// Adds numbers a thousand times, and writes a line.
 const WORKING: &str = r#"(module
@@ -79,7 +204,12 @@ fn invocations(rounds: u32) -> Result<Duration, String> {
         metrics: &Discarded,
     };
     timed(rounds, |_| {
-        let result = invoke(&ports, &extension, EntryPoint::Start, Duration::ZERO);
+        let result = invoke(
+            &ports,
+            &extension,
+            &Call::start(&InvocationLimits::STANDARD),
+            Duration::ZERO,
+        );
         expect(result == Invoked::Completed, result)
     })
 }

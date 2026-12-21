@@ -10,7 +10,8 @@ mod start;
 
 pub use answer::ServedSite;
 pub use ports::{
-    Answer, AnswerError, Answers, Kept, MediaError, MediaFile, MediaFiles, RenderedItems, Validity,
+    Answer, AnswerError, Answers, FoundItem, Kept, MediaError, MediaFile, MediaFiles,
+    RenderedItems, Validity,
 };
 pub use start::{
     IndexUse, Ready, ServedState, StartError, StartPorts, StartStep, StartWarning, Started, start,

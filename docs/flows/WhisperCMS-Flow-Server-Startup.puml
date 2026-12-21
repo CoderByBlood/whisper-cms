@@ -79,9 +79,15 @@ partition "5. Content ingestion (adapter-index)" {
 
 partition "6. Extension registration (extension host)" {
   while (Another loaded extension to register?) is (yes)
+    if (It subscribes to requests' events\nwithout observe-requests granted?) then (yes)
+      :Warn; leave those subscriptions out;
+    else (no)
+    endif
     :Register plugin event subscriptions,
     theme routes, and declared agents;
   endwhile (no)
+  :Build the event bus from the subscriptions,
+  in the order of the extensions' names;
   note right
     No extension is called for a visitor
     before the server is ready.
@@ -96,9 +102,25 @@ partition "7. Web server bootstrapping (adapter-http)" {
 }
 
 partition "8. Ready" {
+  :Dispatch system.started, each handler
+  within the limits of one invocation;
   :Report the state fingerprint;
   :Listen for incoming requests;
   :Agent runtime starts accepting agent tasks;
+}
+
+partition "Stopping" {
+  :Close the listener on the request to stop;
+  fork
+    :Let requests in progress finish;
+  fork again
+    :Dispatch system.stopping
+    on a blocking thread;
+  end fork
+  note right
+    The server waits for both
+    within the 30 seconds to finish.
+  end note
 }
 stop
 @enduml

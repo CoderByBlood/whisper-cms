@@ -15,7 +15,7 @@ use domain::ingress::{CorsRules, TrustedProxies};
 use domain::serving_way::{HostName, SiteHosts};
 use jiff::Timestamp;
 use testkit::certificates::TestAuthority;
-use testkit::fakes::{FakeAnswers, FakeMetrics};
+use testkit::fakes::{FakeAnswers, FakeMetrics, FakeRequestPhases};
 use testkit::http::{Connection, ask, network_address};
 use testkit::http2::{Frames, Http2, kind};
 use testkit::telemetry::capture_process;
@@ -41,8 +41,16 @@ fn served(
         base_address: BaseAddress::parse("https://secret.example/").unwrap(),
     };
     let answers = Arc::new(FakeAnswers::default());
-    let running =
-        std::thread::spawn(move || server.run(limits, rules, answers, Timestamp::now, metrics));
+    let running = std::thread::spawn(move || {
+        server.run(
+            limits,
+            rules,
+            answers,
+            Arc::new(FakeRequestPhases::default()),
+            Timestamp::now,
+            metrics,
+        )
+    });
     visits(address, plain);
     stopper.stop();
     assert_eq!(running.join().unwrap().closed, 0);

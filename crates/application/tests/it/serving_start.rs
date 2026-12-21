@@ -22,7 +22,7 @@ use testkit::fakes::{
     FakeCommit, FakeCredentials, FakeFrontMatter, FakeIndex, FakeIndexStore, FakeMarkup,
     FakeModuleReader, FakePolicyEngine, FakeSandbox, FakeSignatures,
 };
-use testkit::packages::Package;
+use testkit::packages::{Package, modules};
 
 use crate::signed::{Site, by, clone_path, key as signer, source};
 use crate::support::packages;
@@ -153,7 +153,9 @@ impl Instance {
                     front_matter: &self.front_matter,
                     markup: &FakeMarkup,
                 },
-                modules: &FakeModuleReader::default(),
+                // A module that handles events, which packages that subscribe to events have.
+                modules: &FakeModuleReader::default()
+                    .shaping(&modules::echoing(1), modules::echoing_shape()),
                 sandbox: &self.sandbox,
                 store: &self.store,
                 metrics: &self.site.metrics,
@@ -201,6 +203,10 @@ fn shown(step: &StartStep<'_, Vec<u8>>) -> String {
         }
         StartStep::Warning(StartWarning::Extension(package)) => {
             format!("{} {}", package.place, package.reason)
+        }
+        StartStep::Warning(StartWarning::EventsLeftOut(left)) => {
+            let events: Vec<_> = left.events.iter().map(|event| event.as_str()).collect();
+            format!("{} left out {}", left.extension, events.join(" "))
         }
     }
 }
@@ -561,6 +567,25 @@ fn what_is_loaded_and_why_not_changes_the_fingerprint_of_the_extensions() {
     ];
     let different: std::collections::HashSet<_> = states.iter().collect();
     assert_eq!(different.len(), states.len());
+}
+
+/// specs/022-event-bus-phases US4: a plugin that does without `observe-requests` is loaded without
+/// the events of requests, and the start tells which it does not get.
+#[test]
+fn subscriptions_that_are_not_granted_what_they_need_are_told_of() {
+    let instance = Instance::with_publisher();
+    let package = Package::plugin("acme/a", "1.0.0")
+        .subscribing(&["request.received", "system.started"])
+        .requesting(Capability::Log, Need::Optional)
+        .requesting(Capability::ObserveRequests, Need::Optional)
+        .signed_for_fakes(&signer("acme"));
+    let _ = instance.site.main(installed("acme/a", &package));
+    let (started, told) = instance.start();
+    assert_eq!(started.unwrap().extensions.loaded.len(), 1);
+    assert_eq!(
+        told[3..5],
+        ["extensions 1 0", "acme/a left out request.received"]
+    );
 }
 
 /// specs/021-extension-sandbox-host US1, US2: an extension that fails when it is tried, and one that

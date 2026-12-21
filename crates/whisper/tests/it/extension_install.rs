@@ -129,6 +129,23 @@ fn what_is_not_granted_is_told_and_keeps_nothing_from_being_installed() {
     assert!(!shop.site().join("policy/grants.toml").exists());
 }
 
+/// specs/022-event-bus-phases contracts/whisper-cli.md: what an installed plugin subscribes to.
+#[test]
+fn the_events_of_an_installed_plugin_are_listed() {
+    let shop = Shop::new();
+    let package = Package::plugin("acme/stats", "1.0.0")
+        .subscribing(&["system.stopping"])
+        .requesting(Capability::Log, Need::Optional)
+        .signed(&acme())
+        .unwrap();
+    let folder = shop.offer("stats", &package);
+    let (report, _) = shop.run(&install(&folder, &[]), 0);
+    let events = "events\n  system.stopping  that the server stops, and the commit it served\n";
+    assert!(report.ends_with(events), "{report}");
+    let report = shop.report(&install(&folder, &[]), 0);
+    assert_eq!(report["extension"]["events"][0]["name"], "system.stopping");
+}
+
 #[test]
 fn the_site_is_found_as_by_other_commands() {
     let shop = Shop::new();
@@ -215,14 +232,14 @@ fn an_unknown_publisher_comes_with_the_lines_that_would_trust_it() {
 #[test]
 fn a_package_of_another_host_interface_is_not_installed() {
     let shop = Shop::new();
-    for (range, who) in [("^0.3", "update WhisperCMS"), ("^0.0.9", "newer version")] {
+    for (range, who) in [("^0.4", "update WhisperCMS"), ("^0.0.9", "newer version")] {
         let package = Package::plugin("acme/gallery", "1.0.0")
-            .manifest_with("^0.2", range)
+            .manifest_with("^0.3", range)
             .signed(&acme())
             .unwrap();
         let folder = shop.offer("gallery", &package);
         let (_, errors) = shop.run(&install(&folder, &[]), 65);
-        for part in ["error[incompatible-host]", range, "0.2.0", who] {
+        for part in ["error[incompatible-host]", range, "0.3.0", who] {
             assert!(errors.contains(part), "{part} in {errors}");
         }
         assert!(!shop.installed().exists());
