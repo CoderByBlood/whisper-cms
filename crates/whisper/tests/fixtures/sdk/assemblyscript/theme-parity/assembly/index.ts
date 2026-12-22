@@ -219,7 +219,8 @@ export function ask(request: Request): Answer {
     const list = new Values()
       .add("a \"quoted\" \\ text")
       .add("two\nlines\x01")
-      .add("\u{1f600} é");
+      .add("\u{1f600} é")
+      .add(everywhere());
     const nothing: string | null = null;
     const values = new Fields()
       .set("text", "<b>")
@@ -240,6 +241,20 @@ export function ask(request: Request): Answer {
     said.say("what", "unknown");
   }
   return answer.with("said", said.lines);
+}
+
+// Characters that the SDK writes in another way, and those next to them, each after none to three others:
+// the SDK handles four at a time.
+function everywhere(): string {
+  const special = ["\"", "\\", "\x1f", " ", "!", "#", "[", "]", "~", "\x80", "é", "\u{1f600}"];
+  let text = "";
+  for (let index = 0; index < special.length; index++) {
+    for (let before = 0; before < 4; before++) {
+      while (text.length % 4 != before) text += "a";
+      text += special[index];
+    }
+  }
+  return text;
 }
 
 export function fallback(request: Request): Answer {

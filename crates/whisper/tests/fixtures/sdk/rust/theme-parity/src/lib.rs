@@ -186,6 +186,22 @@ fn show(request: &Request, site: &impl Site) -> Answer {
     answer.with("said", said.0)
 }
 
+/// Characters that an SDK writes in another way, and those next to them, each after none to three others:
+/// that of AssemblyScript handles four units of UTF-16 at a time.
+fn everywhere() -> String {
+    let special = "\"\\\u{1f} !#[]~\u{80}é\u{1f600}";
+    let mut text = String::new();
+    for one in special.chars() {
+        for before in 0..4 {
+            while text.encode_utf16().count() % 4 != before {
+                text.push('a');
+            }
+            text.push(one);
+        }
+    }
+    text
+}
+
 /// Does what the address says.
 fn ask(request: &Request, site: &impl Site) -> Answer {
     let mut said = Said::default();
@@ -232,7 +248,13 @@ fn ask(request: &Request, site: &impl Site) -> Answer {
             said.optional("refused", refused.map(|error| error.to_string()));
         }
         "values" => {
-            let list = vec!["a \"quoted\" \\ text", "two\nlines\u{1}", "\u{1f600} é"];
+            let everywhere = everywhere();
+            let list = vec![
+                "a \"quoted\" \\ text",
+                "two\nlines\u{1}",
+                "\u{1f600} é",
+                &everywhere,
+            ];
             answer = answer.with(
                 "values",
                 Shown {

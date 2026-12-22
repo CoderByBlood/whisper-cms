@@ -4,8 +4,9 @@
  * not, which the plugin is not told.
  */
 
-import { Fields, Values, quoted } from "./answer";
+import { Fields, Values } from "./answer";
 import { responsePropose, scriptPropose } from "./host";
+import { quoted, utf8 } from "./text";
 
 /**
  * What the host says to a proposal. One that is not taken is no failure, and the plugin may go on. A
@@ -189,7 +190,7 @@ function insertion(place: Place, when: When | null): Fields {
 
 /** Proposes `json`. */
 function send(json: string): Proposed {
-  const bytes = String.UTF8.encode(json);
+  const bytes = utf8(json);
   return <Proposed>responsePropose(changetype<usize>(bytes), bytes.byteLength);
 }
 
@@ -255,7 +256,7 @@ export namespace propose {
   export function script(place: Place, script: Script, when: When | null = null): Proposed {
     const fields = insertion(place, when);
     script.describe(fields);
-    const bytes = String.UTF8.encode(fields.json());
+    const bytes = utf8(fields.json());
     return <Proposed>scriptPropose(changetype<usize>(bytes), bytes.byteLength);
   }
 }

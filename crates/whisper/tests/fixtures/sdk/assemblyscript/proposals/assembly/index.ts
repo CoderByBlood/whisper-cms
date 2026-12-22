@@ -44,7 +44,7 @@ function refused(): void {
   tell("entry", propose.meta(Place.HeadEnd, "viewport", "width=1"));
   tell("markup", propose.html(Place.BodyEnd, "<iframe></iframe>"));
   tell("source", propose.script(Place.BodyEnd, new Script("https://other.example/s.js")));
-  tell("too large", propose.html(Place.BodyEnd, "a".repeat(16 * 1024 + 1)));
+  tell("too large", propose.html(Place.BodyEnd, "0123456789abcdef".repeat(1024) + "a"));
   let last = Proposed.Taken;
   for (let count = 0; count < 17; count++) last = propose.header("x-robots-tag", "noindex");
   tell("too many", last);

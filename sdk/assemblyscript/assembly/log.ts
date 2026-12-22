@@ -1,6 +1,7 @@
 /** Writing lines to the site's log: the command `whispercms:log.write`. */
 
 import { write as hostWrite } from "./host";
+import { utf8 } from "./text";
 
 /** How much a line matters. */
 export enum Level {
@@ -35,7 +36,7 @@ export function logged(code: i32): Logged {
 export namespace log {
   /** Writes `text` at `level`. */
   export function write(level: Level, text: string): Logged {
-    const bytes = String.UTF8.encode(text);
+    const bytes = utf8(text);
     return logged(hostWrite(<i32>level, changetype<usize>(bytes), bytes.byteLength));
   }
 
