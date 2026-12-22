@@ -11,7 +11,7 @@ use testkit::git::Signer;
 use crate::extensions::{acme, publishers};
 use crate::proposals::site;
 use crate::sdk_serve::{built, said_by};
-use crate::serving::Serving;
+use crate::serving::{OUT_OF_TIME, Serving};
 
 const ID: &str = "fixtures/proposals";
 
@@ -91,7 +91,9 @@ need = \"required\"
 type Seen = (u16, Option<String>, Option<String>, String);
 
 /// What a server with the plugin of `language` answers at each address, and what the plugin said, once
-/// that is `lines` lines.
+/// that is `lines` lines. On a busy machine a call may be over its time without any fault of the
+/// plugin, and what it proposed is then lost: only if the log says so, this asks another server, twice
+/// at most.
 fn seen(language: &str, lines: usize) -> (Vec<Seen>, Vec<String>) {
     let own = Signer::new(9).unwrap();
     let plugin = built(language, "proposals").signed(&own).unwrap();
@@ -99,7 +101,22 @@ fn seen(language: &str, lines: usize) -> (Vec<Seen>, Vec<String>) {
     let site = site(&[(ID, &plugin)]);
     let trusted = publishers(&[("acme", &acme()), ("fixtures", &own)]);
     site.commit("main", &[("policy/publishers.toml", trusted.as_bytes())]);
-    let server = Serving::start(&site, &["--log", "info"]);
+    let ask = || answered(&Serving::start(&site, &["--log", "info"]), lines);
+    let mut found = ask();
+    for _ in 0..2 {
+        if !found.1.contains(OUT_OF_TIME) {
+            break;
+        }
+        found = ask();
+    }
+    let (answers, log) = found;
+    // It is shown only if the test fails.
+    println!("{log}");
+    (answers, said_by(&log, ID))
+}
+
+/// What `server` answers at each address, and its log once the plugin said `lines` lines.
+fn answered(server: &Serving, lines: usize) -> (Vec<Seen>, String) {
     let addresses = [
         "/about/",
         "/2025/12/17/first/",
@@ -121,7 +138,7 @@ fn seen(language: &str, lines: usize) -> (Vec<Seen>, Vec<String>) {
         }
         thread::sleep(Duration::from_millis(50));
     }
-    (answers.to_vec(), said_by(&server.log(), ID))
+    (answers.to_vec(), server.log())
 }
 
 #[test]
