@@ -17,11 +17,38 @@ use tokio::task::{JoinHandle, spawn_blocking};
 use crate::budget::Asking;
 use crate::ingress::Share;
 
-/// The bytes of a file read at a time.
-pub(crate) const PIECE: usize = 64 * 1024;
+/// How many bytes of a file are read at a time: each piece is twice as large as the one before, up to
+/// the most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Sizes {
+    first: usize,
+    most: usize,
+}
 
-/// The same over HTTP/2, where one visitor can ask for many files at once and read none of them.
-pub(crate) const HTTP_2_PIECE: usize = 16 * 1024;
+/// The most bytes given at a time.
+const PIECE: usize = 64 * 1024;
+
+impl Sizes {
+    /// Over HTTP/1.1, where a connection carries one answer.
+    pub(crate) const HTTP_1: Self = Self {
+        first: PIECE,
+        most: PIECE,
+    };
+
+    /// Over HTTP/2, where one visitor can ask for many files at once and read none of them: more is
+    /// read only for those who read. Twice the most for each of the 200 answers that a visitor may
+    /// have (`Limits::visitor_unfinished`) is as much as over 100 connections of HTTP/1.1.
+    pub(crate) const HTTP_2: Self = Self {
+        first: 16 * 1024,
+        most: 32 * 1024,
+    };
+
+    /// Those from the next piece on.
+    fn next(self) -> Self {
+        let first = self.most.min(self.first * 2);
+        Self { first, ..self }
+    }
+}
 
 /// What an answer holds: bytes that are there, or those of the file `F`.
 pub(crate) enum Content<F> {
@@ -35,8 +62,8 @@ pub(crate) enum Content<F> {
 pub(crate) struct Pieces<F> {
     /// How much of it is not yet given.
     left: u64,
-    /// The bytes read at a time.
-    size: usize,
+    /// The bytes read at a time, from the next piece on.
+    sizes: Sizes,
     /// None: all were given, or reading failed.
     next: Option<Next<F>>,
 }
@@ -49,13 +76,13 @@ enum Next<F> {
 
 impl<F: Read + Seek + Send + 'static> Pieces<F> {
     /// The `bytes` of `file`, of which the first piece is read at once. Blocks.
-    pub(crate) fn read(mut file: F, bytes: &Range<u64>, size: usize) -> io::Result<Self> {
+    pub(crate) fn read(mut file: F, bytes: &Range<u64>, sizes: Sizes) -> io::Result<Self> {
         let left = bytes.end.saturating_sub(bytes.start);
         file.seek(SeekFrom::Start(bytes.start))
-            .and_then(|_| piece(file, left, size))
+            .and_then(|_| piece(file, left, sizes.first))
             .map(|(piece, file)| Self {
                 left,
-                size,
+                sizes: sizes.next(),
                 next: Some(Next::Read(piece, file)),
             })
     }
@@ -81,8 +108,9 @@ impl<F: Read + Seek + Send + 'static> Pieces<F> {
         };
         Poll::Ready(read.map(|(given, file)| {
             self.left = self.left.saturating_sub(given.len() as u64);
-            let (left, size) = (self.left, self.size);
+            let (left, size) = (self.left, self.sizes.first);
             if left > 0 {
+                self.sizes = self.sizes.next();
                 self.next = Some(Next::Reading(spawn_blocking(move || {
                     piece(file, left, size)
                 })));

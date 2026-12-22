@@ -29,7 +29,7 @@ use crate::media::deliver;
 use crate::page::{self, Room};
 use crate::pages::{self, Page};
 use crate::server::{Asked, Port};
-use crate::stream::{AnswerBody, Content, Finish, HTTP_2_PIECE, PIECE, Pieces};
+use crate::stream::{AnswerBody, Content, Finish, Pieces, Sizes};
 use crate::tls::Handshake;
 
 /// What every request is answered from.
@@ -245,9 +245,9 @@ where
             let (visiting, inside) = (Arc::clone(&site), span.clone());
             let headers = std::mem::take(request.headers_mut());
             let moment = (site.clock)();
-            let piece = if http2 { HTTP_2_PIECE } else { PIECE };
+            let sizes = if http2 { Sizes::HTTP_2 } else { Sizes::HTTP_1 };
             let answered = spawn_blocking(move || {
-                inside.in_scope(|| answer_and_observe(&visiting, &wanted, &headers, moment, piece))
+                inside.in_scope(|| answer_and_observe(&visiting, &wanted, &headers, moment, sizes))
             });
             let (reply, done) = answered.await.unwrap_or_else(|_| {
                 let page = span.in_scope(|| failed(&site.references, "answering it panicked"));
@@ -301,7 +301,7 @@ fn answer_and_observe<A, P, C, M>(
     wanted: &Admitted,
     headers: &HeaderMap,
     moment: Timestamp,
-    piece: usize,
+    sizes: Sizes,
 ) -> (Reply<A::File>, Option<Applied<P::State>>)
 where
     A: Answers,
@@ -317,7 +317,7 @@ where
         let made = finding
             .and_then(|finding| answers.answer(finding, asked, moment))
             .map_err(|error| error.to_string())
-            .and_then(|answer| reply(answers, &site.references, answer, wanted, piece));
+            .and_then(|answer| reply(answers, &site.references, answer, wanted, sizes));
         made.unwrap_or_else(|reason| {
             let page = failed(&site.references, &reason);
             (Outcome::Failed, page.map(Content::Ready))
@@ -373,7 +373,7 @@ fn reply<A: Answers>(
     references: &References,
     answer: Answer,
     asking: &Admitted,
-    piece: usize,
+    sizes: Sizes,
 ) -> Result<Reply<A::File>, String> {
     let ready = |outcome, page: Page| Ok((outcome, page.map(Content::Ready)));
     let (file, media_type, lasting) = match answer {
@@ -408,7 +408,7 @@ fn reply<A: Answers>(
         Some(bytes) if !asking.head_only() => answers
             .open(&file)
             .map_err(|error| error.to_string())
-            .and_then(|file| Pieces::read(file, &bytes, piece).map_err(|error| error.to_string()))
+            .and_then(|file| Pieces::read(file, &bytes, sizes).map_err(|error| error.to_string()))
             .map(Content::File)?,
         _ => Content::Ready(delivery.answer.body().clone()),
     };

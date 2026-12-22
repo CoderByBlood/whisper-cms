@@ -258,6 +258,7 @@ and send another. The health address is exempt, so a monitor may use the IP addr
 | Empty or tiny `DATA` | a budget, then closes | windows of 64 KiB, as no body is read |
 | Floods of `PING`, `SETTINGS`, `PRIORITY`, `WINDOW_UPDATE` | none for what is cheap to answer | bytes read without a purpose: 256 KiB, and 32 KiB for each request and 1/64 of what was sent; more closes |
 | Unread answers, window 0 | 400 KiB kept for each request | 16 KiB; closed when no answer makes progress for 30 s |
+| Answers read in part | the same | pieces of 16 KiB, then of 32 KiB for those who read; at most two for each answer (since feature 25: its research R21) |
 | Open and idle | none | closed after 15 s without a request in progress |
 
 The measures in the last column are kept in the connection's stream and in the answers' bodies, so they need nothing private of `hyper`. Their numbers are
@@ -274,7 +275,7 @@ Stopping: `graceful_shutdown` sends `GOAWAY`, and requests in progress are finis
 worker, by waiting in the visitor's own queue, so nobody else waits. A visitor whom a trusted proxy does not name is not limited, as with requests (FR-015). Answers begun and not yet wholly sent are at most 200 for each visitor; more wait.
 
 **Rationale**: with HTTP/2, 100 connections carry 10,000 requests. Without the first limit, one visitor fills all workers. Without the second, unread answers
-could hold far more than the 16 MB of SC-013: 200 × 16 KiB is 3 MB. Visitors over HTTP/1.1 cannot reach 200, as they have 100 connections.
+could hold far more than the 16 MB of SC-013: 200 × 16 KiB is 3 MB, and 12.8 MB if they read a part first. Visitors over HTTP/1.1 cannot reach 200, as they have 100 connections.
 
 ## R17. Certificates in use
 

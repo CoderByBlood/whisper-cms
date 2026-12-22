@@ -236,3 +236,23 @@ The benchmarks of rebuilding the index and of resolving addresses take as many i
 
 **Rejected**: a higher bound for an idle server (a small machine is the point of it); keeping nothing (each
 page would render its Markdown); only the first change (over HTTPS too close to the bound on CI).
+
+## R21. Files over HTTP/2
+
+With a page for each address, feature 19's test of 50 visitors over HTTP/2 took 51 to 65 ms for 95 % of
+answers on slow machines of CI, over the 50 ms of its SC-004. Most of the slowest answers are pictures: one of
+300 KB was read in 19 pieces of 16 KiB, each a task of its own for the blocking threads.
+
+**Decision**: the first piece stays 16 KiB, so an answer that nobody reads holds no more than before. Later pieces are
+32 KiB. Measured on Linux with four processors, 95 % of answers within:
+
+| | HTTP/1.1 | HTTP/2 |
+|-|----------|--------|
+| Before feature 25 | 2.1 ms | 8.9 ms |
+| Feature 25, pieces of 16 KiB | 5.3 ms | 11.1 ms |
+| Feature 25, up to 32 KiB | 5.4 ms | 8.9 ms |
+| Feature 25, up to 64 KiB | 5.4 ms | 8.1 ms |
+
+**Rejected**: up to 64 KiB. A visitor may have 200 answers that are not wholly sent, and two pieces of each in
+memory: 25.6 MB, over the 16 MB of feature 19's SC-013. With 32 KiB it is 12.8 MB, as over 100 connections of
+HTTP/1.1. A new attack in `https_timing`, which reads a part of each answer, adds 3.4 MB.
