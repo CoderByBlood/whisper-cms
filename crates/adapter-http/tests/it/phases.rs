@@ -129,6 +129,21 @@ fn every_answer_drives_each_phase_once_in_order() {
 }
 
 #[test]
+fn a_request_is_finalized_the_same_when_that_takes_no_time() {
+    let site = site();
+    site.phases.finalize_quickly();
+    for (number, target) in ["/post/", "/t", "/missing/"].into_iter().enumerate() {
+        let reply = site.ask("GET", target, &[]);
+        let (_, _, sent) = phases(&site, number);
+        assert_eq!(
+            (sent.status, sent.bytes, sent.complete),
+            (reply.status, reply.body.len() as u64, true),
+            "{target}"
+        );
+    }
+}
+
+#[test]
 fn heads_and_parts_report_the_bytes_that_were_written() {
     let site = site();
     let head = site.ask("HEAD", "/t", &[]);

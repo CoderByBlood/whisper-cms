@@ -350,6 +350,7 @@ fn only_what_was_sent_is_heard_without_handlers_before_the_answer() {
             answer()
         },
     );
+    assert!(bus.finalizes());
     bus.finalize(bus.apply(answered), SENT);
     assert!(!asked.get());
     let events: Vec<_> = ran(&bus).into_iter().map(|(_, event, ..)| event).collect();
@@ -515,4 +516,18 @@ fn an_extension_in_quarantine_is_not_told_that_the_server_stops() {
     bus.closing();
     assert_eq!(bus.sandbox().runs().len(), 5);
     assert_eq!(counted(&bus, "quarantined"), 1.0);
+}
+
+#[test]
+fn finalizing_takes_no_time_when_nobody_hears_what_was_sent() {
+    let packages = [(
+        "acme/a",
+        plugin("acme/a", &["request.received"], Need::Required),
+    )];
+    let bus = bus(load(&packages, &grants(&["acme/a"], &["acme/a"])));
+    assert!(!bus.finalizes());
+    let applied = up_to_sending(&bus, true);
+    let before = ran(&bus).len();
+    bus.finalize(applied, SENT);
+    assert_eq!(ran(&bus).len(), before);
 }

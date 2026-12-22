@@ -150,6 +150,9 @@ pub struct Applied<S>(S);
 ///     fn applying(&self, state: &mut u8) {
 ///         *state += 1;
 ///     }
+///     fn finalizes(&self) -> bool {
+///         false
+///     }
 ///     fn finalizing(&self, state: u8, _: SentFacts) {
 ///         assert_eq!(state, 4);
 ///     }
@@ -211,6 +214,10 @@ pub trait RequestPhases: Send + Sync + 'static {
 
     /// Runs the handlers that see what was sent.
     fn finalizing(&self, state: Self::State, sent: SentFacts);
+
+    /// Whether finalizing may take a while, because handlers run in it. If not, the server finalizes
+    /// where it is, without a thread that may block.
+    fn finalizes(&self) -> bool;
 
     /// The server takes no more requests and finishes those in progress. It is told once, on a
     /// thread of its own that may block, and waits for this as for the requests.
@@ -464,6 +471,10 @@ where
 
     fn closing(&self) {
         self.stopping();
+    }
+
+    fn finalizes(&self) -> bool {
+        self.heard(EventName::ResponseSent)
     }
 
     fn finalizing(&self, _: Self::State, sent: SentFacts) {

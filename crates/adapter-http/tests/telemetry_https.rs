@@ -17,7 +17,7 @@ use jiff::Timestamp;
 use testkit::certificates::TestAuthority;
 use testkit::fakes::{FakeAnswers, FakeMetrics, FakeRequestPhases};
 use testkit::http::{Connection, ask, network_address};
-use testkit::http2::{Frames, Http2, kind};
+use testkit::http2::{Frames, Http2, Windows, kind};
 use testkit::telemetry::capture_process;
 
 const HOST: &str = "secret.example";
@@ -117,7 +117,7 @@ fn visits(
             .unwrap();
         assert_eq!(connection.answer().unwrap().status, status);
     }
-    let browser = Http2::open(address, HOST, &http2).unwrap();
+    let browser = Http2::open(address, HOST, &http2, Windows::DEFAULT).unwrap();
     let reply = browser.ask("GET", "https://secret.example/secret", &[]);
     assert_eq!(reply.unwrap().status, 404);
 

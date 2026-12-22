@@ -1,5 +1,6 @@
 //! The fake of the `RequestPhases` port.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -40,6 +41,8 @@ pub struct FakeRequestPhases {
     finalized: Condvar,
     /// What requests wait for before they are finalized.
     gate: Mutex<Option<Gate>>,
+    /// Whether finalizing takes no time.
+    quick: AtomicBool,
 }
 
 impl FakeRequestPhases {
@@ -68,6 +71,11 @@ impl FakeRequestPhases {
     /// From now on, requests wait for `gate` before they are finalized.
     pub fn hold(&self, gate: &Gate) {
         *self.gate.lock().unwrap_or_else(PoisonError::into_inner) = Some(gate.clone());
+    }
+
+    /// From now on, finalizing takes no time, as when nobody hears what was sent.
+    pub fn finalize_quickly(&self) {
+        self.quick.store(true, Ordering::Relaxed);
     }
 
     fn lock(&self) -> MutexGuard<'_, Vec<Driven>> {
@@ -99,6 +107,10 @@ impl RequestPhases for FakeRequestPhases {
 
     fn applying(&self, state: &mut usize) {
         self.lock().push(Driven::Applied(*state));
+    }
+
+    fn finalizes(&self) -> bool {
+        !self.quick.load(Ordering::Relaxed)
     }
 
     fn finalizing(&self, state: usize, sent: SentFacts) {

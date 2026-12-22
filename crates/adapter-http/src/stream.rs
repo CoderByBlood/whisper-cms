@@ -195,7 +195,8 @@ impl<F, P: RequestPhases> AnswerBody<F, P> {
 }
 
 /// When the connection is done with the body, whether it was sent to its end or not, the request is
-/// finalized on a blocking thread, so that nobody waits for it but a server that stops.
+/// finalized on a blocking thread, so that nobody waits for it but a server that stops; or at once,
+/// if that takes no time.
 impl<F, P: RequestPhases> Drop for AnswerBody<F, P> {
     fn drop(&mut self) {
         if let Some(finish) = self.finish.take() {
@@ -212,6 +213,10 @@ impl<F, P: RequestPhases> Drop for AnswerBody<F, P> {
                 unfinished,
                 ..
             } = finish;
+            if !phases.finalizes() {
+                phases.finalize(applied, sent);
+                return;
+            }
             drop(runtime.spawn_blocking(move || {
                 let _unfinished = unfinished;
                 phases.finalize(applied, sent);

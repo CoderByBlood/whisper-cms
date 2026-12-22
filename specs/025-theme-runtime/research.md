@@ -256,3 +256,24 @@ answers on slow machines of CI, over the 50 ms of its SC-004. Most of the slowes
 **Rejected**: up to 64 KiB. A visitor may have 200 answers that are not wholly sent, and two pieces of each in
 memory: 25.6 MB, over the 16 MB of feature 19's SC-013. With 32 KiB it is 12.8 MB, as over 100 connections of
 HTTP/1.1. A new attack in `https_timing`, which reads a part of each answer, adds 3.4 MB.
+
+## R22. The rest of the time over HTTP/2
+
+With R21, a slow machine of CI still took 50.2 ms for 95 % of answers during one attack, and 47.0 ms before any.
+Measured on Linux with four processors, 95 % of answers over HTTP/2 within, each the median of nine rounds:
+
+| | HTTP/2 |
+|-|--------|
+| R21 | 9.4 ms |
+| Finalizing without a thread that may block, if nobody hears `response.sent` | 9.0 ms |
+| The test's client takes as much at once as a browser | 7.5 ms |
+
+**Decisions**:
+
+- `RequestPhases::finalizes` says whether handlers run in *finalize*. If none do, the server finalizes a request where it
+  is, instead of giving it to a blocking thread.
+- The visitors of `https_timing` take as much at once as browsers do. They said nothing about it, so the server had to wait
+  after each 64 KB until they read some. Chromium takes 6 MB of an answer and 15 MB of a connection
+  (`net/http/http_network_session.cc`), and Firefox 12 MB (`network.http.http2.pull-allowance`). The limit of 50 ms and the
+  attacks are the same as before. Visitors with small windows wait longer, which the test no longer shows. The tests of
+  `adapter-http` still use the small windows.

@@ -1712,7 +1712,7 @@ Pages show more than what is at their address: other posts of an author, the new
 AD-081 had plugins handle all events before an answer is sent, after it was worked out. With themes, working out the answer is the expensive part, and plugins are to add to what a page shows (feature 26).
 
 **Decision:**  
-`RequestPhases` has five phases: `observe`, `propose`, `answer`, `apply`, and `finalize`. In *propose*, `request.received` and `content.resolved` are handled. In *answer*, the theme's handler runs and the page is rendered, or the host answers itself; then `response.answering` is handled. The budget of the handlers, their shares, and their data stay as they were. The facts of an event are gathered through closures, only when a handler subscribes.
+`RequestPhases` has five phases: `observe`, `propose`, `answer`, `apply`, and `finalize`. In *propose*, `request.received` and `content.resolved` are handled. In *answer*, the theme's handler runs and the page is rendered, or the host answers itself; then `response.answering` is handled. The budget of the handlers, their shares, and their data stay as they were. The facts of an event are gathered through closures, only when a handler subscribes. When no handler hears `response.sent`, which `finalizes` tells, `finalize` runs at once instead of on a blocking thread.
 
 **Rationale:**  
 - An event tells of what is about to happen, and not of what is over.  

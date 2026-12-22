@@ -15,7 +15,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ClientConfig, ServerConfig, ServerConnection, StreamOwned};
 use testkit::certificates::TestAuthority;
 use testkit::http::Connection;
-use testkit::http2::{Frames, Http2, frame, kind};
+use testkit::http2::{Frames, Http2, Windows, frame, kind};
 
 const HOST: &str = "example.com";
 
@@ -58,14 +58,14 @@ fn saying(text: Vec<u8>) -> (SocketAddr, Arc<ClientConfig>) {
 #[test]
 fn a_server_that_cannot_be_reached_or_does_not_encrypt_is_an_error() {
     let (address, client) = saying(Vec::new());
-    assert!(Http2::open(address, "no name", &client).is_err());
+    assert!(Http2::open(address, "no name", &client, Windows::DEFAULT).is_err());
     let nobody = TcpListener::bind("127.0.0.1:0")
         .and_then(|listener| listener.local_addr())
         .unwrap();
-    assert!(Http2::open(nobody, HOST, &client).is_err());
+    assert!(Http2::open(nobody, HOST, &client, Windows::DEFAULT).is_err());
     let stranger = TestAuthority::new().unwrap();
     let stranger = stranger.client(rustls::ALL_VERSIONS, &["h2"]).unwrap();
-    assert!(Http2::open(address, HOST, &stranger).is_err());
+    assert!(Http2::open(address, HOST, &stranger, Windows::DEFAULT).is_err());
     // What was agreed on is known of encrypted connections only.
     let encrypted = Connection::encrypted(address, HOST, &client).unwrap();
     assert!(encrypted.session().is_some());
@@ -82,7 +82,7 @@ fn an_answer_that_breaks_off_is_an_error() {
     ]
     .concat();
     let (address, client) = saying(begun);
-    let browser = Http2::open(address, HOST, &client).unwrap();
+    let browser = Http2::open(address, HOST, &client, Windows::DEFAULT).unwrap();
     assert!(browser.ask("GET", "https://example.com/", &[]).is_err());
     // The connection is gone.
     assert!(browser.ask("GET", "https://example.com/", &[]).is_err());
@@ -91,7 +91,7 @@ fn an_answer_that_breaks_off_is_an_error() {
 #[test]
 fn a_request_that_cannot_be_sent_is_an_error() {
     let (address, client) = saying(frame(kind::SETTINGS, 0, 0, &[]));
-    let browser = Http2::open(address, HOST, &client).unwrap();
+    let browser = Http2::open(address, HOST, &client, Windows::DEFAULT).unwrap();
     for wrong in ["a b", "/without/a/host"] {
         assert!(browser.ask("GET", wrong, &[]).is_err(), "{wrong}");
     }

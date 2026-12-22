@@ -14,7 +14,7 @@ use rustls::ClientConfig;
 use testkit::acme::AcmeServer;
 use testkit::certificates::TestAuthority;
 use testkit::http::Connection;
-use testkit::http2::{Frames, Http2, frame, head, kind};
+use testkit::http2::{Frames, Http2, Windows, frame, head, kind};
 
 use crate::serve_automatic::Scene;
 use crate::serve_https::{BASE, visit};
@@ -68,7 +68,13 @@ impl Encrypted {
 
     /// How `visitor` asks with HTTP/2.
     fn http2(&self, visitor: usize) -> impl Ask + use<> {
-        let browser = Http2::open(self.server.address, HOST, &self.client("h2")).unwrap();
+        let browser = Http2::open(
+            self.server.address,
+            HOST,
+            &self.client("h2"),
+            Windows::BROWSER,
+        )
+        .unwrap();
         move |target: &str| {
             let from = address(visitor).to_string();
             let address = format!("https://{HOST}{target}");

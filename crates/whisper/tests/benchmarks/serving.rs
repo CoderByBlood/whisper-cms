@@ -43,6 +43,10 @@ impl RequestPhases for NoExtensions {
 
     fn applying(&self, (): &mut ()) {}
 
+    fn finalizes(&self) -> bool {
+        false
+    }
+
     fn finalizing(&self, (): (), _: SentFacts) {}
 }
 
