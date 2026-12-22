@@ -3,20 +3,30 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-/// The right to use one part of the host interface.
+/// The right to use one part of the host interface. They are in the order of their names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Capability {
+    /// To propose scripts from granted addresses. It takes [`Self::ProposeResponses`] too.
+    AddScripts,
     /// To write lines to the site's log.
     Log,
     /// To receive the events of visitors' requests (specs/022-event-bus-phases research R3).
     ObserveRequests,
+    /// To propose changes to answers, for plugins (specs/026-plugin-response-proposals FR-002).
+    ProposeResponses,
     /// To ask for published content, for themes (specs/025-theme-runtime research R7).
     ReadContent,
 }
 
 impl Capability {
     /// Every capability there is.
-    pub const ALL: &'static [Self] = &[Self::Log, Self::ObserveRequests, Self::ReadContent];
+    pub const ALL: &'static [Self] = &[
+        Self::AddScripts,
+        Self::Log,
+        Self::ObserveRequests,
+        Self::ProposeResponses,
+        Self::ReadContent,
+    ];
 
     /// The name in manifests and in the policy.
     #[must_use]
@@ -25,6 +35,8 @@ impl Capability {
             Self::Log => "log",
             Self::ObserveRequests => "observe-requests",
             Self::ReadContent => "read-content",
+            Self::ProposeResponses => "propose-responses",
+            Self::AddScripts => "add-scripts",
         }
     }
 
@@ -49,6 +61,8 @@ impl Capability {
             Self::Log => Some("whispercms:log"),
             Self::ObserveRequests => None,
             Self::ReadContent => Some("whispercms:content"),
+            Self::ProposeResponses => Some("whispercms:response"),
+            Self::AddScripts => Some("whispercms:script"),
         }
     }
 
@@ -61,6 +75,14 @@ impl Capability {
                 "receive the method, path, query, and some headers of each visitor request"
             }
             Self::ReadContent => "read all published content of the site",
+            Self::ProposeResponses => {
+                "suggest changes to pages: a status, a redirect, headers, how long pages are kept, \
+                 and HTML"
+            }
+            Self::AddScripts => {
+                "add scripts to pages; it, and whoever controls the scripts' addresses, can change \
+                 what visitors see and read what they enter on the page"
+            }
         }
     }
 }

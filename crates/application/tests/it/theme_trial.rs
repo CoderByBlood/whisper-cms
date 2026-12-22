@@ -16,10 +16,12 @@ use domain::extension::trial::{
     Trial,
 };
 use domain::extension::{Capability, Ending, EventName, Health, Need};
+use domain::policy::ExtensionId;
+use domain::proposal::Decision;
 use domain::template::Value;
 use testkit::fakes::{
     FakeConfigurationFiles, FakeExtensionStates, FakeMetrics, FakeModuleReader, FakePackageFiles,
-    FakeSandbox, FakeTemplates,
+    FakeSandbox, FakeTemplates, proposing, written_proposal,
 };
 use testkit::packages::{Package, modules};
 
@@ -61,6 +63,7 @@ fn get(address: &str, expect: ExpectedAnswer) -> Step {
         sent: Sent::Get(Get {
             address: address.to_owned(),
             headers: BTreeMap::from([("cookie".to_owned(), "theme=dark".to_owned())]),
+            proposals: Vec::new(),
         }),
         expect: Expectation {
             answer: expect,
@@ -95,6 +98,7 @@ fn run(package: &Package, sandbox: &FakeSandbox, served: &Served, steps: Vec<Ste
         sandbox,
         states: FakeExtensionStates::default,
         metrics: &FakeMetrics::default(),
+        proposing: &proposing(TestFile::BASE, Some(loaded.manifest().accepts.clone())).unwrap(),
     };
     let media = ["media/logo.png".to_owned()].into();
     let site = TrialSite {
@@ -314,6 +318,7 @@ fn events_are_sent_to_a_theme_as_to_a_plugin_and_addresses_need_a_site() {
         sandbox: &sandbox,
         states: FakeExtensionStates::default,
         metrics: &FakeMetrics::default(),
+        proposing: &proposing(TestFile::BASE, None).unwrap(),
     };
     let file = TestFile {
         site: None,
@@ -324,4 +329,96 @@ fn events_are_sent_to_a_theme_as_to_a_plugin_and_addresses_need_a_site() {
     };
     let report = run_trial(&ports, &loaded, &file).remove(0);
     assert_eq!(outcomes(&report), [Outcome::NotCalled]);
+}
+
+/// The step for `address` with `proposals`, each of a plugin of its own.
+fn proposing_at(address: &str, proposals: &[&str]) -> Step {
+    let from = |at: usize| ExtensionId::parse(&format!("acme/p{at}")).unwrap();
+    let read = |json: &str| written_proposal(json, address).unwrap();
+    let proposals = proposals.iter().enumerate();
+    Step {
+        sent: Sent::Get(Get {
+            address: address.to_owned(),
+            proposals: proposals.map(|(at, json)| (from(at), read(json))).collect(),
+            ..Get::default()
+        }),
+        expect: Expectation::default(),
+    }
+}
+
+/// What the theme makes of the request for `address` with `proposals`: `says` is what it answers.
+fn made(package: &Package, says: Invocation, step: Step) -> (StepResult, usize) {
+    let sandbox = FakeSandbox::default().running(&theme_module(), started([says]));
+    let report = run(package, &sandbox, &example(), vec![step]);
+    // Without the start.
+    let first = results(&report).first().copied().cloned().unwrap();
+    (first, sandbox.runs().len() - 1)
+}
+
+const HR: &str = r#"{"insert":"body-end","html":"<hr>"}"#;
+const NOINDEX: &str = r#"{"header":["x-robots-tag","noindex"]}"#;
+
+/// specs/026-plugin-response-proposals/contracts/test-file.md.
+#[test]
+fn what_plugins_propose_is_judged_and_applied_as_for_a_visitor() {
+    let theme = package(&["GET fallback"]).with(
+        "templates/page.html",
+        b"<html><head></head><body></body></html>",
+    );
+    let page = r#"{"template":"page"}"#;
+    let elsewhere = r#"{"insert":"body-end","html":"<i>x</i>","when":{"kinds":["post"]}}"#;
+    let step = proposing_at("/about/", &[HR, NOINDEX, NOINDEX, elsewhere]);
+    let (result, called) = made(&theme, says(page), step);
+    assert_eq!(called, 1);
+    assert_eq!(
+        result.decisions,
+        [
+            Decision::Applied,
+            Decision::Applied,
+            Decision::Conflict,
+            Decision::NotHere
+        ]
+    );
+    let answer = result.answer.unwrap();
+    let html = answer.page.unwrap();
+    assert!(html.contains("<hr></body>"), "{html}");
+    assert_eq!(answer.headers["x-robots-tag"], "noindex");
+
+    let gone = proposing_at("/about/", &[r#"{"status":410}"#, r#"{"redirect":"/new/"}"#]);
+    let (result, _) = made(&theme, says(page), gone);
+    assert_eq!(result.decisions, [Decision::Applied, Decision::Conflict]);
+    assert_eq!(result.answer.unwrap().status, 410);
+}
+
+#[test]
+fn a_redirect_that_a_plugin_proposes_goes_before_the_theme() {
+    let theme = package(&["GET fallback"]);
+    for (json, status) in [
+        (r#"{"redirect":"/new/"}"#, 302),
+        (r#"{"redirect":"/new/","permanent":true}"#, 301),
+    ] {
+        let step = proposing_at("/about/", &[json, HR]);
+        let (result, called) = made(&theme, says(r#"{"template":"page"}"#), step);
+        assert_eq!((result.outcome, called), (Outcome::NotCalled, 0));
+        assert_eq!(result.decisions, [Decision::Applied, Decision::NoTheme]);
+        let answer = result.answer.unwrap();
+        assert_eq!((answer.status, answer.route.as_str()), (status, ""));
+        assert_eq!(answer.redirect.as_deref(), Some("/new/"));
+    }
+}
+
+#[test]
+fn nothing_applies_where_the_theme_makes_no_page() {
+    let theme = package(&["GET fallback"]);
+    let gone = r#"{"status":410}"#;
+    let decided = |says: Invocation, address: &str| {
+        let (result, _) = made(&theme, says, proposing_at(address, &[gone, HR]));
+        result.decisions
+    };
+    // A redirect of the theme's own, an answer that cannot be used, and a file of the site.
+    let moved = says(r#"{"redirect":"/new/"}"#);
+    let none = [Decision::NoTheme; 2];
+    assert_eq!(decided(moved, "/about/"), [Decision::Conflict, none[1]]);
+    assert_eq!(decided(says("{}"), "/about/"), none);
+    assert_eq!(decided(says("{}"), "/media/logo.png"), none);
 }

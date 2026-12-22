@@ -1,10 +1,11 @@
-//! No body takes time out of proportion to its size (SC-005, research R1 and R3). These tests run
+//! No body, and no page into which something is put, takes time out of proportion to its size (SC-005, research R1 and R3). These tests run
 //! alone, in a release build, with the profile `timing`.
 
 use std::time::{Duration, Instant};
 
-use adapter_markup::Markdown;
+use adapter_markup::{Insertions, Markdown};
 use application::markup::{ContentMarkup, LinkAnswer};
+use application::proposals::InsertionMarkup;
 use domain::html::PermittedHtml;
 
 /// The largest body that a content file can hold.
@@ -242,6 +243,51 @@ fn the_largest_body_takes_time_in_step_with_its_size() {
             let eighth = taken(&body(&first, &repeated, LARGEST / 8));
             let largest = taken(&body(&first, &repeated, LARGEST));
             (largest > eighth * 27).then(|| format!("{name}: {eighth:?}, then {largest:?}"))
+        })
+        .collect();
+    assert_eq!(slow, Vec::<String>::new());
+}
+
+/// Pages built to make finding their places slow (specs/026-plugin-response-proposals research R5).
+fn pages() -> Vec<Pattern> {
+    let attributes: Vec<_> = (0..1_000).map(|number| format!(" a{number}")).collect();
+    let attributes = attributes.concat();
+    vec![
+        pattern("heads", "", "<head>"),
+        pattern("almost bodies", "<body>", "</body"),
+        pattern("open tags", "", "<body "),
+        pattern("open comments", "", "<!-- </body>"),
+        pattern("open titles", "", "<title></body>"),
+        pattern("attributes", "<body", " a</head>"),
+        pattern(
+            "attributes at the limit",
+            "",
+            &format!("<body{attributes}>"),
+        ),
+        pattern("one value", "<body title=\"", "</body>"),
+        pattern("drawings", "", "<svg><title></body>"),
+        pattern("less-thans", "", "<"),
+    ]
+}
+
+#[test]
+fn finding_the_places_of_a_page_takes_time_in_step_with_its_size() {
+    /// The size of a page that is measured, and four times that size.
+    const SIZES: [usize; 2] = [1 << 20, 4 << 20];
+    let taken = |page: &str| {
+        let start = Instant::now();
+        std::hint::black_box(Insertions.places(page));
+        start.elapsed()
+    };
+    let slow: Vec<String> = pages()
+        .into_iter()
+        .filter_map(|(name, first, repeated)| {
+            let pages = SIZES.map(|size| body(&first, &repeated, size));
+            let tries: Vec<_> = (0..3)
+                .map(|_| pages.each_ref().map(|page| taken(page)))
+                .take_while(|[one, four]| *four > (*one).max(MEASURABLE / 4) * 8)
+                .collect();
+            (tries.len() == 3).then(|| format!("{name}: {tries:?}"))
         })
         .collect();
     assert_eq!(slow, Vec::<String>::new());

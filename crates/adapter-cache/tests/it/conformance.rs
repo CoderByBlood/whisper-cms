@@ -1,14 +1,17 @@
-//! Contract tests of `MemoryItems` (specs/018-server-runtime FR-022, research R6).
+//! Contract tests of `MemoryItems` (specs/018-server-runtime FR-022, research R6) and
+//! `MemorySnippets` (specs/026-plugin-response-proposals research R6).
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
 use std::sync::Arc;
 
-use adapter_cache::MemoryItems;
+use adapter_cache::{MemoryItems, MemorySnippets};
+use application::proposals::KeptSnippets as _;
 use application::serving::{Kept, RenderedItems as _, Validity};
 use domain::content::{ContentId, ContentKind, ContentPath};
 use domain::html::RenderedContent;
 use jiff::Timestamp;
+use testkit::conformance::kept_snippets;
 use testkit::conformance::rendered_items::{LIMIT, check};
 
 fn id(name: &str) -> ContentId {
@@ -63,4 +66,25 @@ fn a_large_result_is_given_and_pushes_nothing_out() {
     // A limit of nothing keeps nothing.
     let items = MemoryItems::new(0);
     assert!(made(&items, "small", 0) && made(&items, "small", 0));
+}
+
+#[test]
+fn snippets_conform() {
+    let snippets = MemorySnippets::new(kept_snippets::LIMIT);
+    assert_eq!(kept_snippets::check(&snippets), Ok(()));
+}
+
+#[test]
+fn a_snippet_that_is_used_stays_and_a_large_one_pushes_nothing_out() {
+    let snippets = MemorySnippets::new(100_000);
+    let kept = |html: &str| snippets.get_or_make(html, || None).is_some();
+    let make = |html: &str| snippets.get_or_make(html, || Some(String::new()));
+    assert!(make("used").is_some());
+    for number in 0..50 {
+        assert!(make(&format!("{number:010000}")).is_some());
+        assert!(kept("used"), "{number}");
+    }
+    assert!(!kept(&format!("{:010000}", 0)));
+    assert!(make(&"x".repeat(60_000)).is_some());
+    assert!(!kept(&"x".repeat(60_000)) && kept("used"));
 }

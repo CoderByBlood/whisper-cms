@@ -1,7 +1,7 @@
 //! Tests of an extension, run as a server would run it: the test files of `whisper extension test`,
 //! what each step expects, and how what happened compares
 //! (specs/024-extension-sdk/data-model.md, *Tests*; contracts/test-file.md;
-//! specs/025-theme-runtime/contracts/test-file.md).
+//! specs/025-theme-runtime/contracts/test-file.md; specs/026-plugin-response-proposals/contracts/test-file.md).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -10,6 +10,8 @@ use jiff::Timestamp;
 
 use super::{Capability, Ending, Event, EventName, HostCall, Requests};
 use crate::content::ContentKind;
+use crate::policy::ExtensionId;
+use crate::proposal::{Decision, Proposal, ProposalRefusal, ScriptSources};
 use crate::repository::CommitId;
 use crate::template::Value;
 
@@ -27,6 +29,9 @@ impl TestFile {
     /// The only format there is.
     pub const FORMAT: i64 = 1;
 
+    /// Where the site of a plugin's tests is, which is none that a file names.
+    pub const BASE: &'static str = "https://example.com/";
+
     /// Whether a test of this asks for an address.
     #[must_use]
     pub fn asks(&self) -> bool {
@@ -43,6 +48,8 @@ pub struct Trial {
     pub moment: Option<Timestamp>,
     /// What the site grants; `None` grants everything the manifest requests.
     pub grants: Option<BTreeSet<Capability>>,
+    /// The addresses that the site lets scripts come from; `None` for those the manifest wants.
+    pub scripts: Option<ScriptSources>,
     /// What the start invocation must give, for a module that has one.
     pub start: Option<Expectation>,
     /// The steps, in order.
@@ -85,12 +92,14 @@ pub enum Sent {
 }
 
 /// A visitor's request for a page.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Get {
     /// The path, and the query after its `?` if there is one.
     pub address: String,
     /// The headers, any of them; the host passes only its own list.
     pub headers: BTreeMap<String, String>,
+    /// What plugins propose for the answer, each with its plugin, in the order of the plugins.
+    pub proposals: Vec<(ExtensionId, Proposal)>,
 }
 
 impl Get {
@@ -99,7 +108,7 @@ impl Get {
     /// ```
     /// use domain::extension::trial::Get;
     ///
-    /// let get = Get { address: "/about/?q=a".to_owned(), headers: Default::default() };
+    /// let get = Get { address: "/about/?q=a".to_owned(), ..Get::default() };
     /// assert_eq!(get.parts(), ("/about/", Some("q=a")));
     /// ```
     #[must_use]
@@ -214,6 +223,22 @@ impl Inputs {
             Self::Started { .. } => EventName::SystemStarted,
             Self::Stopping { .. } => EventName::SystemStopping,
         }
+    }
+
+    /// The path that the visitor asked for, as far as the event tells it.
+    #[must_use]
+    pub fn path(&self) -> &str {
+        match self {
+            Self::Request { path, .. } => path,
+            Self::Content { address, .. } => address,
+            _ => "",
+        }
+    }
+
+    /// Whether the page is made when the event comes, so that no plugin can propose another answer.
+    #[must_use]
+    pub const fn page_is_made(&self) -> bool {
+        !matches!(self, Self::Request { .. } | Self::Content { .. })
     }
 
     /// The event, as a server builds it from the same inputs: its data and what is cut of it are
@@ -410,6 +435,12 @@ pub struct Expectation {
     pub denied: Option<BTreeMap<Capability, u64>>,
     /// How often it makes each call that its phase does not allow; those not named, never.
     pub out_of_phase: Option<BTreeMap<HostCall, u64>>,
+    /// Every proposal of it that is taken, in order.
+    pub proposals: Option<Vec<Proposal>>,
+    /// How often a proposal of it is refused for each reason; those not named, never.
+    pub refused: Option<BTreeMap<ProposalRefusal, u64>>,
+    /// What becomes of each proposal that a theme gets, in order.
+    pub decisions: Option<Vec<Decision>>,
     /// What a theme answers.
     pub answer: ExpectedAnswer,
 }
@@ -467,6 +498,12 @@ pub struct StepResult {
     pub denied: BTreeMap<Capability, u64>,
     /// How often it made each call that its phase does not allow.
     pub out_of_phase: BTreeMap<HostCall, u64>,
+    /// Its proposals that were taken, in order; none unless it came to its end.
+    pub proposals: Vec<Proposal>,
+    /// How often a proposal of it was refused for each reason.
+    pub refused: BTreeMap<ProposalRefusal, u64>,
+    /// What became of each proposal that a theme got, in order.
+    pub decisions: Vec<Decision>,
     /// The units of work that it did.
     pub work: u64,
     /// What a theme answered; `None` for an event, and when it gave no answer that can be used.
@@ -484,6 +521,9 @@ impl StepResult {
             lines_left_out: 0,
             denied: BTreeMap::new(),
             out_of_phase: BTreeMap::new(),
+            proposals: Vec::new(),
+            refused: BTreeMap::new(),
+            decisions: Vec::new(),
             work: 0,
             answer: None,
         }
@@ -572,11 +612,35 @@ impl Expectation {
         let out_of_phase = self.out_of_phase.as_ref().map_or_else(Vec::new, |calls| {
             counts("out-of-phase", calls, &found.out_of_phase, HostCall::as_str)
         });
+        let proposals = self
+            .proposals
+            .as_ref()
+            .filter(|proposals| **proposals != found.proposals)
+            .map(|proposals| {
+                let shown =
+                    |all: &[Proposal]| in_brackets(all.iter().map(|one| one.to_json().to_string()));
+                Difference::new("proposals", &shown(proposals), &shown(&found.proposals))
+            });
+        let refused = self.refused.as_ref().map_or_else(Vec::new, |reasons| {
+            counts("refused", reasons, &found.refused, ProposalRefusal::as_str)
+        });
+        let decisions = self
+            .decisions
+            .as_ref()
+            .filter(|decisions| **decisions != found.decisions)
+            .map(|decisions| {
+                let shown =
+                    |all: &[Decision]| in_brackets(all.iter().map(|one| one.as_str().to_owned()));
+                Difference::new("decisions", &shown(decisions), &shown(&found.decisions))
+            });
         [outcome, fault, lines, left_out]
             .into_iter()
             .flatten()
             .chain(denied)
             .chain(out_of_phase)
+            .chain(proposals)
+            .chain(refused)
+            .chain(decisions)
             .chain(self.answer.compare(found.answer.as_ref()))
             .collect()
     }
@@ -692,8 +756,12 @@ fn nearest(page: &str, text: &str) -> String {
 
 /// `lines` as a report shows them.
 fn listed(lines: &[Line]) -> String {
-    let shown: Vec<String> = lines.iter().map(ToString::to_string).collect();
-    format!("[{}]", shown.join(", "))
+    in_brackets(lines.iter().map(ToString::to_string))
+}
+
+/// `items` as a list.
+fn in_brackets(items: impl Iterator<Item = String>) -> String {
+    format!("[{}]", items.collect::<Vec<_>>().join(", "))
 }
 
 /// The differences between the counts `expected` and `found` of what `field` counts, each named

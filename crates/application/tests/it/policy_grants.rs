@@ -170,3 +170,76 @@ fn the_grants_of_an_extension_are_in_one_place() {
     assert_eq!(found[0].code, ProblemCode::DuplicateIdentity);
     assert!(found[0].file.ends_with("b.toml"));
 }
+
+/// `scripts = [...]` on `line`.
+fn scripts(line: u32, addresses: &[&str]) -> (Key, Node) {
+    let items = addresses.iter().map(|one| node(line, text(one))).collect();
+    entry(line, "scripts", Value::Array(items))
+}
+
+/// specs/026-plugin-response-proposals contracts/configuration.md, *Grants*.
+#[test]
+fn a_grant_of_scripts_names_the_addresses_that_they_may_come_from() {
+    let both = ["add-scripts", "propose-responses"];
+    let entry = entry(
+        4,
+        "acme/stats",
+        table(vec![
+            capabilities(5, &both),
+            scripts(6, &["https://Stats.example/js/", "https://a.example/s.js"]),
+        ]),
+    );
+    let set = validate(vec![grants("grants.toml", vec![entry])]).unwrap();
+    let of = |id: &str| {
+        let sources = set.scripts(&ExtensionId::parse(id).unwrap());
+        sources.iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        of("acme/stats"),
+        ["https://a.example/s.js", "https://stats.example/js/"]
+    );
+    assert_eq!(of("acme/other"), Vec::<String>::new());
+}
+
+#[test]
+fn every_problem_of_granted_scripts_is_reported_where_it_is() {
+    let both = ["add-scripts", "propose-responses"];
+    let good = "https://a.example/";
+    let many: Vec<String> = (0..21).map(|n| format!("https://a.example/{n}/")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let one = |line: u32, id: &str, names: &[&str], list: Option<(Key, Node)>| {
+        let entries = Some(capabilities(line + 1, names)).into_iter().chain(list);
+        entry(line, id, table(entries.collect()))
+    };
+    let mixed = Value::Array(vec![
+        node(33, text(good)),
+        node(34, text("http://a.example/")),
+    ]);
+    let files = vec![grants(
+        "g.toml",
+        vec![
+            one(4, "a/one", &both, None),
+            one(7, "a/two", &["log"], Some(scripts(9, &[good]))),
+            one(10, "a/three", &["add-scripts"], Some(scripts(12, &[good]))),
+            one(13, "a/four", &both, Some(scripts(15, &[]))),
+            one(16, "a/five", &both, Some(scripts(18, &[good, good]))),
+            one(19, "a/six", &both, Some(scripts(21, &many))),
+            one(22, "a/seven", &both, Some(entry(24, "scripts", text(good)))),
+            one(31, "a/eight", &both, Some(entry(32, "scripts", mixed))),
+        ],
+    )];
+    let value = ProblemCode::InvalidValue;
+    assert_eq!(
+        found(files),
+        [
+            problem("grants.a/one.capabilities", 5, value),
+            problem("grants.a/two.capabilities", 8, value),
+            problem("grants.a/three.capabilities", 11, value),
+            problem("grants.a/four.scripts", 15, value),
+            problem("grants.a/five.scripts", 18, value),
+            problem("grants.a/six.scripts", 21, value),
+            problem("grants.a/seven.scripts", 24, ProblemCode::WrongType),
+            problem("grants.a/eight.scripts", 34, value),
+        ]
+    );
+}

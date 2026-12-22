@@ -28,7 +28,7 @@ use domain::repository::CommitId;
 use domain::serving_way::LoopbackAddress;
 use jiff::Timestamp;
 use serde_json::json;
-use testkit::fakes::{FakeAnswers, FakeMetrics, FakePackageFiles, page};
+use testkit::fakes::{FakeAnswers, FakeMetrics, FakePackageFiles, page, proposing};
 
 use domain::extension::PackagePath;
 use domain::extension::{Capability, Need};
@@ -377,6 +377,7 @@ fn heard(requests: u64) -> (Record, Record) {
         metrics,
         extensions,
         commit,
+        proposing("http://localhost:8080/", None).unwrap(),
     ));
     let item = FoundItem {
         kind: ContentKind::Page,

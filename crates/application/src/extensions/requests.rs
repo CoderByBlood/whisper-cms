@@ -10,6 +10,7 @@ use domain::extension::{
     Capability, EntryPoint, EventName, ExtensionKind, HostInterface, Misuse, ModuleShape, Need,
     Requests,
 };
+use domain::proposal::ScriptSources;
 
 use crate::configuration::validate::{nested, not_a_table};
 use crate::configuration::walk::{Leaf, Walk, shown, suggestion, take};
@@ -19,35 +20,77 @@ use crate::configuration::{
 
 /// The settings of each capability that an extension requests, a `[capabilities.<name>]` table of
 /// its manifest.
-pub const CAPABILITY_SCHEMA: &[Field] = &[Field {
-    name: "need",
-    kind: FieldKind::String,
-    required: true,
-    default: None,
-    summary: "`required` if the extension cannot do without it, else `optional`.",
-}];
+pub const CAPABILITY_SCHEMA: &[Field] = &[
+    Field {
+        name: "need",
+        kind: FieldKind::String,
+        required: true,
+        default: None,
+        summary: "`required` if the extension cannot do without it, else `optional`.",
+    },
+    Field {
+        name: "from",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: None,
+        summary: "The addresses that its scripts come from, which reports suggest to grant; `add-scripts` only.",
+    },
+];
+
+/// The settings of a capability other than `add-scripts`.
+const PLAIN_SCHEMA: &[Field] = CAPABILITY_SCHEMA.split_at(1).0;
 
 /// The help of a problem inside a capability's table that has none of its own.
 const NEED_HELP: &str =
     "write `need = \"required\"`, or `need = \"optional\"` if the extension can do without it";
 
-/// The requests that the table `leaf` makes.
-pub(super) fn requests(leaf: &Leaf<'_>) -> Result<Requests, Vec<Problem>> {
+/// The requests that the table `leaf` makes, and the addresses that it would like to add scripts from.
+pub(super) fn requests(leaf: &Leaf<'_>) -> Result<(Requests, ScriptSources), Vec<Problem>> {
     let entries = leaf.table()?;
     let mut problems = Vec::new();
-    let requests = entries
-        .iter()
-        .filter_map(|(key, node)| take(Some(request(leaf, key, node)), &mut problems))
-        .collect();
+    let mut requests = Requests::new();
+    let mut scripts = ScriptSources::default();
+    for (key, node) in entries {
+        let found = take(Some(request(leaf, key, node)), &mut problems);
+        if let Some((capability, need, sources)) = found {
+            requests.insert(capability, need);
+            if capability == Capability::AddScripts {
+                scripts = sources;
+            }
+        }
+    }
+    let lacks = !requests.contains_key(&Capability::ProposeResponses);
+    if problems.is_empty() && requests.contains_key(&Capability::AddScripts) && lacks {
+        let (scripts, proposes) = (Capability::AddScripts, Capability::ProposeResponses);
+        let problem = Problem::new(
+            ProblemCode::CapabilityNotRequested,
+            leaf.file,
+            format!(
+                "the manifest requests the capability `{scripts}`, which needs `{proposes}` too"
+            ),
+        );
+        problems.push(
+            problem
+                .at(leaf.node.position)
+                .setting(format!("capabilities.{scripts}"))
+                .help(Some(format!(
+                    "add `[capabilities.{proposes}]` with `need = \"required\"`"
+                ))),
+        );
+    }
     if problems.is_empty() {
-        Ok(requests)
+        Ok((requests, scripts))
     } else {
         Err(problems)
     }
 }
 
 /// The request that `key` makes.
-fn request(leaf: &Leaf<'_>, key: &Key, node: &Node) -> Result<(Capability, Need), Vec<Problem>> {
+fn request(
+    leaf: &Leaf<'_>,
+    key: &Key,
+    node: &Node,
+) -> Result<(Capability, Need, ScriptSources), Vec<Problem>> {
     let setting = format!("capabilities.{}", shown(&key.name));
     let mut problems = Vec::new();
     let capability = Capability::named(&key.name);
@@ -67,7 +110,12 @@ fn request(leaf: &Leaf<'_>, key: &Key, node: &Node) -> Result<(Capability, Need)
         path: leaf.file.to_path_buf(),
         root: node.clone(),
     };
-    let walk = Walk::new(&file, CAPABILITY_SCHEMA, leaf.layer, &[]);
+    let schema = if capability == Some(Capability::AddScripts) {
+        CAPABILITY_SCHEMA
+    } else {
+        PLAIN_SCHEMA
+    };
+    let walk = Walk::new(&file, schema, leaf.layer, &[]);
     let need = walk.leaf("need").map(|leaf| {
         leaf.string().and_then(|text| {
             leaf.check(Need::named(text).ok_or(InvalidValue::Malformed {
@@ -77,12 +125,32 @@ fn request(leaf: &Leaf<'_>, key: &Key, node: &Node) -> Result<(Capability, Need)
     });
     let mut inner = walk.problems.clone();
     let need = take(need, &mut inner);
+    let from = take(walk.leaf("from").map(sources), &mut inner);
     let inner = inner.iter();
     problems.extend(inner.map(|problem| nested(problem, &setting, key.position, NEED_HELP)));
     capability
         .zip(need)
         .filter(|_| problems.is_empty())
+        .map(|(capability, need)| (capability, need, from.unwrap_or_default()))
         .ok_or(problems)
+}
+
+/// The addresses in the list `leaf`.
+fn sources(leaf: &Leaf<'_>) -> Result<ScriptSources, Vec<Problem>> {
+    let Value::Array(elements) = &leaf.node.value else {
+        return Err(vec![leaf.wrong_type(&leaf.node.value)]);
+    };
+    let mut addresses = Vec::new();
+    for element in elements {
+        let Value::String(address) = &element.value else {
+            return Err(vec![leaf.wrong_type(&element.value).at(element.position)]);
+        };
+        addresses.push(address);
+    }
+    ScriptSources::new(&addresses).map_err(|(at, error)| {
+        let place = elements.get(at).map(|element| element.position);
+        vec![leaf.problem(&error).at(place.unwrap_or(leaf.node.position))]
+    })
 }
 
 /// The problem that there is no capability `name`, which `setting` of `file` names at `position`.

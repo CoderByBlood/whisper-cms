@@ -4,8 +4,8 @@ use std::path::Path;
 
 use domain::address::{Address, Addresses};
 use domain::configuration::SiteConfiguration;
-use domain::extension::{EXTENSIONS_DIRECTORY, ExtensionKind, Manifest};
-use domain::policy::ExtensionId;
+use domain::extension::{Capability, EXTENSIONS_DIRECTORY, ExtensionKind, Manifest, PluginOrder};
+use domain::policy::{ExtensionId, PolicySet};
 use domain::theme::{Route, RoutePattern, RouteTarget, Routes};
 
 use crate::configuration::{Problem, ProblemCode};
@@ -207,4 +207,92 @@ pub fn check_site(
             .help(Some(help))
     });
     (problem, None)
+}
+
+/// The problems of the `order` of plugins that the configuration `file` has: each name of something
+/// that is not among the packages `installed`, or that is a theme
+/// (specs/026-plugin-response-proposals FR-020).
+#[must_use]
+pub fn check_order(
+    file: &Path,
+    order: &PluginOrder,
+    installed: &InstalledExtensions,
+) -> Vec<Problem> {
+    let problem = |(at, name): (usize, &ExtensionId)| {
+        let place = format!("{EXTENSIONS_DIRECTORY}/{name}");
+        let mut manifests = installed.loaded.iter().map(CheckedPackage::manifest);
+        let (code, what, help) = match manifests.find(|manifest| manifest.id() == name) {
+            Some(manifest) if manifest.kind == ExtensionKind::Plugin => return None,
+            // Its own problems are reported.
+            None if installed.refused.iter().any(|one| one.place == place) => return None,
+            Some(_) => (
+                ProblemCode::NotAPlugin,
+                "is a theme, which handles no events",
+                "delete its name",
+            ),
+            None => (
+                ProblemCode::PluginNotInstalled,
+                "is not installed",
+                "install it with `whisper extension install`, or delete its name",
+            ),
+        };
+        let problem = Problem::new(
+            code,
+            file,
+            format!("`{name}` in `site.plugin_order` {what}"),
+        );
+        Some(
+            problem
+                .setting(format!("site.plugin_order[{at}]"))
+                .help(Some(help.to_owned())),
+        )
+    };
+    order
+        .names()
+        .iter()
+        .enumerate()
+        .filter_map(problem)
+        .collect()
+}
+
+/// A notice for each plugin among `installed` that `policy` lets propose, and of which the `theme` of
+/// the site accepts nothing, or no script though it may add some
+/// (specs/026-plugin-response-proposals FR-033).
+#[must_use]
+pub fn never_accepted(
+    file: &Path,
+    theme: Option<&ExtensionId>,
+    installed: &InstalledExtensions,
+    policy: &PolicySet,
+) -> Vec<Notice> {
+    let mut manifests = installed.loaded.iter().map(CheckedPackage::manifest);
+    let Some(active) = manifests.find(|manifest| Some(manifest.id()) == theme) else {
+        return Vec::new();
+    };
+    let rules = &active.accepts;
+    let notice = |plugin: &Manifest| {
+        let granted = policy.granted(plugin.id());
+        let may = |capability| {
+            granted.contains(&capability) && plugin.capabilities.contains_key(&capability)
+        };
+        let what = if may(Capability::ProposeResponses) && rules.never_anything() {
+            "nothing of what"
+        } else if may(Capability::AddScripts) && rules.never_scripts() {
+            "none of the scripts that"
+        } else {
+            return None;
+        };
+        let (theme, plugin) = (active.id(), plugin.id());
+        Some(Notice {
+            code: NoticeCode::NeverAccepted,
+            file: file.to_owned(),
+            message: format!("the theme `{theme}` accepts {what} the plugin `{plugin}` proposes"),
+            help: format!(
+                "take the grant back from `[grants.\"{plugin}\"]` in the policy, or choose \
+                 another theme"
+            ),
+        })
+    };
+    let manifests = installed.loaded.iter().map(CheckedPackage::manifest);
+    manifests.filter_map(notice).collect()
 }

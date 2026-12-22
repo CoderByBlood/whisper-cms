@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::process::Error;
 
@@ -139,6 +140,12 @@ pub struct StepResult {
     pub denied: BTreeMap<String, u64>,
     /// How often it made each host call that its phase does not allow.
     pub out_of_phase: BTreeMap<String, u64>,
+    /// Its proposals that were taken, in order, each as JSON.
+    pub proposals: Vec<Value>,
+    /// How often a proposal of it was refused for each reason.
+    pub refused: BTreeMap<String, u64>,
+    /// What became of each proposal that a theme got, in order.
+    pub decisions: Vec<String>,
     /// What differs from what it expects.
     pub differences: Vec<Difference>,
     /// The address that the theme was asked for.

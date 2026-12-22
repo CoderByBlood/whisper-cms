@@ -2,7 +2,7 @@
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use application::configuration::ProblemCode;
@@ -17,9 +17,10 @@ use domain::extension::{
     Capability, Ending, EventName, Health, HostCall, InvocationLimits, Item, ModuleShape, Need,
     PackageLimits, RequestBudget,
 };
+use domain::proposal::{Proposal, ProposalRefusal, ScriptSources};
 use testkit::fakes::{
     FakeCompiled, FakeConfigurationFiles, FakeExtensionStates, FakeMetrics, FakeModuleReader,
-    FakePackageFiles, FakeSandbox, FakeTemplates,
+    FakePackageFiles, FakeSandbox, FakeTemplates, proposing, written_proposal,
 };
 use testkit::packages::{Package, modules};
 
@@ -95,6 +96,7 @@ impl Bench {
             sandbox: &self.sandbox,
             states: FakeExtensionStates::default,
             metrics: &self.metrics,
+            proposing: &proposing(TestFile::BASE, None).unwrap(),
         };
         run_trial(&ports, &package, &TestFile { site: None, tests })
     }
@@ -342,6 +344,7 @@ fn what_an_invocation_gave_is_compared_with_what_the_step_expects() {
         ],
         lines_left_out: 2,
         denied: [(Capability::ObserveRequests, 1)].into(),
+        refused: [].into(),
         out_of_phase: [(HostCall::EventsRead, 1)].into(),
         answer: None,
     };
@@ -386,6 +389,9 @@ fn what_an_invocation_gave_is_compared_with_what_the_step_expects() {
             lines_left_out: 2,
             denied: [(Capability::ObserveRequests, 1)].into(),
             out_of_phase: [(HostCall::EventsRead, 1)].into(),
+            proposals: Vec::new(),
+            refused: BTreeMap::new(),
+            decisions: Vec::new(),
             work: 9,
             answer: None,
         }
@@ -451,4 +457,109 @@ fn a_start_is_expected_only_of_a_module_that_has_one() {
     let reports = starter.run(vec![trial("plain", Vec::new())]);
     assert_eq!(outcomes(&reports[0]), [(0, Outcome::Completed)]);
     assert!(reports[0].passed());
+}
+
+/// The plugin `acme/adds`, which may propose all that there is, and wants scripts from `/js/`.
+fn adds() -> Package {
+    Package::plugin("acme/adds", "1.0.0")
+        .subscribing(&["request.received", "content.resolved", "response.answering"])
+        .requesting(Capability::Log, Need::Optional)
+        .requesting(Capability::ObserveRequests, Need::Required)
+        .requesting(Capability::ProposeResponses, Need::Required)
+        .requesting(Capability::AddScripts, Need::Required)
+        .manifest_with(
+            "[capabilities.add-scripts]\n",
+            "[capabilities.add-scripts]\nfrom = [\"https://stats.example/js/\"]\n",
+        )
+        .with("module.wasm", &module("handler"))
+}
+
+/// The proposal `json` of a test.
+fn proposal(json: &str) -> Proposal {
+    written_proposal(json, "/x/").unwrap()
+}
+
+const SCRIPT: &str = r#"{"insert":"body-end","script":"https://stats.example/js/s.js"}"#;
+
+/// What a run of `adds` that makes `made` of `event` gives, where the test grants `scripts`.
+fn proposed(
+    made: &[(HostCall, &str)],
+    event: EventName,
+    scripts: Option<ScriptSources>,
+) -> StepResult {
+    let sandbox = FakeSandbox::default().proposing(&module("handler"), made);
+    let bench = Bench::new(&adds(), sandbox);
+    let trial = Trial {
+        scripts,
+        ..trial("proposes", vec![step(event, Expectation::default())])
+    };
+    let mut reports = bench.run(vec![trial]);
+    reports.remove(0).steps.remove(0).result
+}
+
+/// specs/026-plugin-response-proposals/contracts/test-file.md.
+#[test]
+fn what_a_plugin_proposes_is_taken_as_a_server_takes_it() {
+    let propose = HostCall::ResponsePropose;
+    let made = [
+        (propose, r#"{"status":410}"#),
+        // The path of the request is `/`.
+        (propose, r#"{"redirect":"/"}"#),
+        (propose, r#"{"insert":"body-end","html":"<p>open"}"#),
+        (HostCall::ScriptPropose, SCRIPT),
+        (propose, "{}"),
+    ];
+    let result = proposed(&made, EventName::RequestReceived, None);
+    assert_eq!(
+        result.proposals,
+        [
+            proposal(r#"{"status":410}"#),
+            proposal(r#"{"insert":"body-end","html":"<p>open</p>"}"#),
+            proposal(SCRIPT),
+        ]
+    );
+    let refused = [
+        (ProposalRefusal::Address, 1),
+        (ProposalRefusal::Malformed, 1),
+    ];
+    assert_eq!(result.refused, refused.into());
+
+    let late = proposed(&made[..1], EventName::ResponseAnswering, None);
+    assert_eq!(late.proposals, []);
+    assert_eq!(late.refused, [(ProposalRefusal::TooLate, 1)].into());
+}
+
+#[test]
+fn a_test_grants_the_addresses_of_scripts() {
+    let run = |addresses: &[&str]| {
+        let sources = ScriptSources::new(addresses).unwrap();
+        let made = [(HostCall::ScriptPropose, SCRIPT)];
+        proposed(&made, EventName::ContentResolved, Some(sources))
+    };
+    let whole = run(&["https://stats.example/js/s.js"]);
+    assert_eq!(whole.proposals, [proposal(SCRIPT)]);
+    let other = run(&["https://other.example/"]);
+    assert_eq!(other.proposals, []);
+    assert_eq!(other.refused, [(ProposalRefusal::Source, 1)].into());
+}
+
+#[test]
+fn a_handler_that_fails_proposes_nothing() {
+    let fault = Invocation::ended(Ending::Fault {
+        reason: "boom".to_owned(),
+    });
+    let started = Invocation::ended(Ending::Completed);
+    let sandbox = FakeSandbox::default()
+        .running(&module("handler"), [started, fault])
+        .proposing(
+            &module("handler"),
+            &[(HostCall::ResponsePropose, r#"{"status":410}"#)],
+        );
+    let bench = Bench::new(&adds(), sandbox);
+    let steps = vec![step(EventName::RequestReceived, Expectation::default())];
+    let reports = bench.run(vec![trial("fails", steps)]);
+    assert_eq!(bench.sandbox.answers(), [Ok(())]);
+    let result = &reports[0].steps[0].result;
+    assert_eq!(result.outcome, Outcome::Fault);
+    assert_eq!(result.proposals, []);
 }

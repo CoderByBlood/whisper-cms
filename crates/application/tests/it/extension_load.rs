@@ -13,7 +13,7 @@ use application::extensions::{
     load_installed, subscriptions, subscriptions_left_out,
 };
 use application::templates::TemplateEngine;
-use domain::extension::{Access, Capability, Ending, EventName, Need};
+use domain::extension::{Access, Capability, Ending, EventName, Need, PluginOrder};
 use domain::policy::{Grants, PolicySet};
 use domain::template::TemplateName;
 use testkit::fakes::{FakeCompiled, FakePackageFiles, FakeSandbox, FakeTemplates};
@@ -45,7 +45,13 @@ fn load<S: Sandbox>(shop: &Shop, sandbox: &S, policy: &PolicySet) -> LoadedExten
         sandbox,
     };
     let plain = extension("acme/plain");
-    load_installed(&ports, Path::new(TOP), policy, Some(&plain)).without_templates()
+    load_installed(
+        &ports,
+        Path::new(TOP),
+        policy,
+        (Some(&plain), &PluginOrder::default()),
+    )
+    .without_templates()
 }
 
 fn loaded<L>(found: &LoadedExtensions<L>) -> Vec<String> {
@@ -394,7 +400,7 @@ fn a_loaded_theme_keeps_its_compiled_templates_and_a_plugin_has_none() {
         &ports,
         Path::new(TOP),
         &granting(&[]),
-        Some(&extension("acme/plain")),
+        (Some(&extension("acme/plain")), &PluginOrder::default()),
     );
     assert_eq!(
         kept(&shop, &found),
@@ -491,7 +497,12 @@ fn only_the_theme_that_shows_the_site_is_prepared_tried_and_kept() {
             check: shop.ports(),
             sandbox: &sandbox,
         };
-        let found = load_installed(&ports, Path::new(TOP), &granting(&[]), theme);
+        let found = load_installed(
+            &ports,
+            Path::new(TOP),
+            &granting(&[]),
+            (theme, &PluginOrder::default()),
+        );
         assert_eq!(names(&found.installed), there);
         assert_eq!(loaded(&found.clone().without_templates()), kept);
         assert_eq!(names(&found.without_templates().installed), there);

@@ -11,6 +11,7 @@ use application::extensions::{
 };
 use domain::extension::{Capability, HomePage, HostInterface, Manifest, ShownText};
 use domain::policy::PolicySet;
+use domain::proposal::AcceptanceRule;
 use domain::template::{TemplateLanguage, TemplateName};
 use domain::theme::Routes;
 use serde_json::{Value, json};
@@ -220,7 +221,23 @@ pub fn description(package: &CheckedPackage, policy: Option<&PolicySet>) -> Stri
     text.push_str(&capabilities(package, policy));
     text.push_str(&events(package));
     text.push_str(&routes(package));
+    text.push_str(&refusals(manifest));
     text
+}
+
+/// What the theme of `manifest` does not accept of plugins; nothing for one that accepts everything,
+/// and for a plugin (specs/026-plugin-response-proposals FR-033).
+pub fn refusals(manifest: &Manifest) -> String {
+    let refused: Vec<_> = manifest
+        .accepts
+        .refused()
+        .map(AcceptanceRule::key)
+        .collect();
+    if refused.is_empty() {
+        String::new()
+    } else {
+        format!("does not accept from plugins\n  {}\n", refused.join(", "))
+    }
 }
 
 /// The routes that `package` answers, each with its method; nothing for a plugin.
@@ -284,7 +301,7 @@ pub fn capabilities(package: &CheckedPackage, policy: Option<&PolicySet>) -> Str
         let _ = writeln!(text, "  {capability}  {need}  {allows}{state}");
     }
     let advice = policy
-        .and_then(|policy| grant_advice(policy, manifest.id(), &manifest.capabilities))
+        .and_then(|policy| grant_advice(policy, manifest))
         .map(|advice| {
             let lines = advice.lines.lines();
             let lines: Vec<_> = lines
@@ -340,7 +357,7 @@ pub fn extension_json(package: &CheckedPackage, policy: Option<&PolicySet>) -> V
         })
         .collect();
     let grant = policy
-        .and_then(|policy| grant_advice(policy, manifest.id(), &manifest.capabilities))
+        .and_then(|policy| grant_advice(policy, manifest))
         .map(|advice| advice.lines);
     json!({
         "id": manifest.id().to_string(),
@@ -367,6 +384,7 @@ pub fn extension_json(package: &CheckedPackage, policy: Option<&PolicySet>) -> V
         "routes": manifest.routes.as_ref().map_or_default(|routes| {
             routes.all().iter().map(ToString::to_string).collect::<Vec<_>>()
         }),
+        "not_accepted": manifest.accepts.refused().map(AcceptanceRule::key).collect::<Vec<_>>(),
         "events": manifest.events.iter().map(|event| json!({
             "name": event.as_str(),
             "shows": event.shows(),

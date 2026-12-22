@@ -50,8 +50,10 @@ impl WasmSandbox {
 pub struct PreparedModule {
     engine: Engine,
     module: Module,
-    /// Whether it asks for the functions of themes, which cost every invocation if they are offered.
+    /// Whether it asks for the functions of themes, and for those that propose, which cost every
+    /// invocation if they are offered.
     themed: bool,
+    proposes: bool,
 }
 
 impl fmt::Debug for PreparedModule {
@@ -69,12 +71,17 @@ impl Sandbox for WasmSandbox {
             .map_err(|error| SandboxError {
                 reason: reason(&error),
             })
-            .map(|module| PreparedModule {
-                themed: module
-                    .imports()
-                    .any(|import| crate::theme::MODULES.contains(&import.module())),
-                engine,
-                module,
+            .map(|module| {
+                let asks = |modules: &[&str]| {
+                    let mut imports = module.imports();
+                    imports.any(|import| modules.contains(&import.module()))
+                };
+                PreparedModule {
+                    themed: asks(&crate::theme::MODULES),
+                    proposes: asks(&crate::proposals::MODULES),
+                    engine,
+                    module,
+                }
             })
     }
 
@@ -110,6 +117,7 @@ impl Sandbox for WasmSandbox {
             lines_left_out: host.lines_left_out,
             denied: host.denied,
             out_of_phase: host.out_of_phase,
+            refused: host.refused,
             answer: host.answer,
         }
     }
@@ -166,6 +174,9 @@ impl<S: Surroundings> Run<'_, S> {
         link(&mut linker, access);
         if module.themed {
             crate::theme::link(&mut linker, access);
+        }
+        if module.proposes {
+            crate::proposals::link(&mut linker, access);
         }
         // This cannot be interrupted, nor does the engine count it. Nothing of the module runs, and
         // no more data is copied than the module has.

@@ -11,14 +11,17 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use adapter_config::{TestFileProblem, TomlFiles, test_file};
+use adapter_config::{TestFileProblem, TomlFiles, WrittenProposal, test_file};
 use application::configuration::Position;
 use application::extensions::parse_manifest;
+use domain::configuration::BaseAddress;
 use domain::content::{ContentKind, TypeSlug};
 use domain::extension::trial::{
     Expectation, ExpectedAnswer, Get, Inputs, Level, Line, Outcome, Sent, Step, TestFile, Trial,
 };
 use domain::extension::{Capability, EventName, HostCall, Manifest};
+use domain::policy::ExtensionId;
+use domain::proposal::{Decision, Proposal, ProposalRefusal, ProposalRules, ScriptSources};
 use domain::repository::CommitId;
 use domain::template::{Decimal, Value as Shown};
 
@@ -40,8 +43,21 @@ fn hello() -> Manifest {
     )
 }
 
+/// What a site that cannot be read, `none`, and one that permits all HTML make of a proposal.
+fn checked(written: &WrittenProposal<'_>) -> Option<Result<Proposal, ProposalRefusal>> {
+    (written.site != "none").then(|| {
+        let base = BaseAddress::parse("https://example.org/").unwrap();
+        let rules = ProposalRules {
+            base: &base,
+            path: written.path,
+            made: false,
+        };
+        Proposal::of_a_test(written.json, &rules, |html| Some(html.to_owned()))
+    })
+}
+
 fn read(text: &str) -> TestFile {
-    match test_file(text, &hello()) {
+    match test_file(text, &hello(), checked) {
         Ok(file) => file,
         Err(problems) => panic!("refused: {problems:?}"),
     }
@@ -49,7 +65,7 @@ fn read(text: &str) -> TestFile {
 
 /// The problems of `text` as `line:column: message`.
 fn refused(text: &str, manifest: &Manifest) -> Vec<String> {
-    match test_file(text, manifest) {
+    match test_file(text, manifest, checked) {
         Ok(file) => panic!("accepted: {file:?}"),
         Err(problems) => problems.iter().map(ToString::to_string).collect(),
     }
@@ -123,6 +139,7 @@ expect.outcome = "not-subscribed"
         tests: vec![Trial {
             name: "everything".to_owned(),
             moment: None,
+            scripts: None,
             grants: Some([Capability::Log, Capability::ObserveRequests].into()),
             start: Some(Expectation {
                 outcome: Some(Outcome::Completed),
@@ -257,7 +274,7 @@ fn each_refusal_has_its_line_and_column() {
         // Line 4 is the first after the name.
         (
             "color = 1\n",
-            "4:1: `color` is not a key of a test; its keys are `name`, `moment`, `grants`, `start`, and `step`",
+            "4:1: `color` is not a key of a test; its keys are `name`, `moment`, `grants`, `scripts`, `start`, and `step`",
         ),
         (
             "[[test.step]]\nsend = \"request.received\"\nstatus = 200\n",
@@ -273,7 +290,7 @@ fn each_refusal_has_its_line_and_column() {
         ),
         (
             "grants = [\"network\"]\n",
-            "4:11: a grant cannot be `network`; it is one of `log`, `observe-requests`, and `read-content`",
+            "4:11: a grant cannot be `network`; it is one of `add-scripts`, `log`, `observe-requests`, `propose-responses`, and `read-content`",
         ),
         (
             "[[test.step]]\nsend = \"response.sent\"\nbytes = -1\ncomplete = \"yes\"\n",
@@ -309,7 +326,7 @@ fn each_refusal_has_its_line_and_column() {
         ),
         (
             "name2 = 1\nstart = 3\n",
-            "4:1: `name2` is not a key of a test; its keys are `name`, `moment`, `grants`, `start`, and `step`",
+            "4:1: `name2` is not a key of a test; its keys are `name`, `moment`, `grants`, `scripts`, `start`, and `step`",
         ),
     ];
     for (test, expected) in cases {
@@ -419,7 +436,7 @@ step = 2
 "#;
     let problems = refused(text, &hello());
     let expected = [
-        "4:11: a grant cannot be `root`; it is one of `log`, `observe-requests`, and `read-content`",
+        "4:11: a grant cannot be `root`; it is one of `add-scripts`, `log`, `observe-requests`, `propose-responses`, and `read-content`",
         "5:21: `outcome` cannot be `fine`; it is one of `completed`, `fault`, `out-of-work`, `out-of-time`, `over-budget`, `bad-answer`, `busy`, `not-loaded`, `not-subscribed`, `quarantined`, and `not-called`",
         "5:37: `fault` must be a string, not an integer",
         "5:49: a line must have a `text`",
@@ -431,10 +448,10 @@ step = 2
         "9:1: `path` is not a key of a `system.started` step; its keys are `send`, `expect`, and `commit`",
         "11:16: `fault` is only for `outcome = \"fault\"` and `outcome = \"bad-answer\"`",
         "12:25: `lines-left-out` must be an integer, not a string",
-        "13:28: `root` is not a key of `denied`; its keys are `log`, `observe-requests`, and `read-content`",
+        "13:28: `root` is not a key of `denied`; its keys are `add-scripts`, `log`, `observe-requests`, `propose-responses`, and `read-content`",
         "14:39: `log.write` must be at least 0, not -1",
-        "14:43: `net.open` is not a key of `out-of-phase`; its keys are `log.write`, `events.read`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, and `content.read`",
-        "15:8: `wish` is not a key of `expect`; its keys are `outcome`, `fault`, `lines`, `lines-left-out`, `denied`, and `out-of-phase`",
+        "14:43: `net.open` is not a key of `out-of-phase`; its keys are `log.write`, `events.read`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, `content.read`, `response.propose`, and `script.propose`",
+        "15:8: `wish` is not a key of `expect`; its keys are `outcome`, `fault`, `lines`, `lines-left-out`, `denied`, `out-of-phase`, `proposals`, and `refused`",
         "19:22: the header `accept` must be a string, not an integer",
         "20:10: `expect` must be a table, not an integer",
         "22:1: two tests are named `a`",
@@ -509,6 +526,7 @@ redirect = "/new/"
                 sent: Sent::Get(Get {
                     address: "/recipes/soup/?big=1".to_owned(),
                     headers: headers("cookie", "theme=dark"),
+                    proposals: Vec::new(),
                 }),
                 expect: Expectation {
                     outcome: Some(Outcome::Completed),
@@ -528,7 +546,7 @@ redirect = "/new/"
             ..Trial::default()
         }],
     };
-    assert_eq!(test_file(text, &plain()), Ok(expected));
+    assert_eq!(test_file(text, &plain(), checked), Ok(expected));
 }
 
 #[test]
@@ -547,7 +565,7 @@ fn what_a_theme_is_asked_is_refused_at_its_place() {
         ("get = 1", "7:7: `get` must be a string, not an integer"),
         (
             "get = \"/\"\nsend = \"request.received\"",
-            "8:1: `send` is not a key of a `get` step; its keys are `get`, `headers`, and `expect`",
+            "8:1: `send` is not a key of a `get` step; its keys are `get`, `headers`, `proposals`, and `expect`",
         ),
         (
             "get = \"/\"\nexpect.status = 99",
@@ -587,7 +605,7 @@ fn what_a_theme_is_asked_is_refused_at_its_place() {
     assert_eq!(
         refused(sends, &hello()),
         [
-            "6:8: `route` is not a key of `expect`; its keys are `outcome`, `fault`, `lines`, `lines-left-out`, `denied`, and `out-of-phase`",
+            "6:8: `route` is not a key of `expect`; its keys are `outcome`, `fault`, `lines`, `lines-left-out`, `denied`, `out-of-phase`, `proposals`, and `refused`",
         ]
     );
     let asks = "[[test]]\nname = \"t\"\n[[test.step]]\nget = \"/\"\n";
@@ -630,5 +648,172 @@ fn what_a_theme_is_asked_is_refused_at_its_place() {
             "3:1: a test with a `get` step must say when it is asked with `moment`, such as `moment = 2026-12-21T09:00:00Z`",
             "6:7: only a theme answers addresses; send an event with `send`",
         ]
+    );
+}
+
+/// A plugin that may propose everything.
+fn adds() -> Manifest {
+    manifest(
+        "request.received",
+        "[capabilities.observe-requests]\nneed = \"required\"\n\
+         [capabilities.propose-responses]\nneed = \"required\"\n\
+         [capabilities.add-scripts]\nneed = \"required\"\nfrom = [\"https://stats.example/js/\"]\n",
+    )
+}
+
+fn proposal(json: &str) -> Proposal {
+    testkit::fakes::written_proposal(json, "/x/").unwrap()
+}
+
+/// specs/026-plugin-response-proposals/contracts/test-file.md.
+#[test]
+fn the_proposals_of_a_plugin_are_expected() {
+    let text = r#"format = 1
+[[test]]
+name = "adds"
+scripts = ["https://stats.example/js/s.js"]
+[[test.step]]
+send = "content.resolved"
+address = "/blog/boats/"
+[test.step.expect]
+proposals = [
+    { insert = "body-end", html = "<p>Closed.</p>" },
+    { header = ["x-robots-tag", "noindex"] },
+    { redirect = "/new/", permanent = true },
+    { insert = "body-end", script = "https://other.example/s.js?v=1", data = { site = "a" } },
+]
+refused = { source = 1, too-many = 2 }
+"#;
+    let file = test_file(text, &adds(), checked).unwrap();
+    let sources = ScriptSources::new(&["https://stats.example/js/s.js"]).unwrap();
+    assert_eq!(file.tests[0].scripts, Some(sources));
+    let expected = [
+        r#"{"insert":"body-end","html":"<p>Closed.</p>"}"#,
+        r#"{"header":["x-robots-tag","noindex"]}"#,
+        r#"{"redirect":"/new/","permanent":true}"#,
+        r#"{"insert":"body-end","script":"https://other.example/s.js?v=1","data":{"site":"a"}}"#,
+    ];
+    let expect = &file.tests[0].steps[0].expect;
+    assert_eq!(expect.proposals, Some(expected.map(proposal).into()));
+    let refused = [(ProposalRefusal::TooMany, 2), (ProposalRefusal::Source, 1)];
+    assert_eq!(expect.refused, Some(refused.into()));
+}
+
+#[test]
+fn the_proposals_for_a_page_of_a_theme_are_read() {
+    let file = |site: &str| {
+        let text = format!(
+            "format = 1\nsite = \"{site}\"\n[[test]]\nname = \"t\"\nmoment = 2026-12-21T09:00:00Z\n\
+             [[test.step]]\nget = \"/a/?x=1\"\n\
+             proposals = [{{ from = \"acme/notice\", status = 410 }}]\n\
+             expect = {{ decisions = [\"applied\", \"no-place\"] }}\n"
+        );
+        test_file(&text, &plain(), checked).unwrap()
+    };
+    let step = file("s").tests[0].steps[0].clone();
+    let decisions = vec![Decision::Applied, Decision::NoPlace];
+    assert_eq!(step.expect.decisions, Some(decisions));
+    let from = ExtensionId::parse("acme/notice").unwrap();
+    let gone = proposal(r#"{"status":410}"#);
+    let proposals = |step: &Step| match &step.sent {
+        Sent::Get(get) => get.proposals.clone(),
+        Sent::Event(_) => panic!("a theme is sent no event"),
+    };
+    assert_eq!(proposals(&step), [(from, gone)]);
+    // That its site cannot be read, who runs the tests tells.
+    assert_eq!(proposals(&file("none").tests[0].steps[0]), []);
+}
+
+#[test]
+fn a_proposal_that_a_server_refuses_is_refused_at_its_place() {
+    let theme = |rest: &str| {
+        format!(
+            "format = 1\nsite = \"s\"\n[[test]]\nname = \"t\"\nmoment = 2026-12-21T09:00:00Z\n\
+             [[test.step]]\nget = \"/a/?x=1\"\n{rest}\n"
+        )
+    };
+    let from = "from = \"acme/notice\"";
+    let plugin = |event: &str, rest: &str| {
+        format!("format = 1\n[[test]]\nname = \"t\"\n[[test.step]]\nsend = \"{event}\"\n{rest}\n")
+    };
+    let cases = [
+        (
+            theme(&format!("proposals = [{{ {from}, status = 200 }}]")),
+            "8:14: this proposal would be refused as `status`: a status must be 403, 404, 410, 451, or 503",
+        ),
+        // The query is no part of the path.
+        (
+            theme(&format!("proposals = [{{ {from}, redirect = \"/a/\" }}]")),
+            "8:14: this proposal would be refused as `address`: a redirect must lead to another address of the site",
+        ),
+        (
+            theme("proposals = [{ status = 410 }]"),
+            "8:14: a proposal must name the plugin that it is from with `from`, such as `from = \"acme/notice\"`",
+        ),
+        (
+            theme("proposals = [{ from = \"notice\", status = 410 }]"),
+            "8:23: `from` must be the name of a plugin, not `notice`",
+        ),
+        (
+            theme("proposals = [{ from = 1, status = 410 }]"),
+            "8:23: `from` must be a string, not an integer",
+        ),
+        (
+            theme("proposals = [1]"),
+            "8:14: a proposal must be a table, not an integer",
+        ),
+        (
+            theme("expect.decisions = [\"fine\"]"),
+            "8:21: a decision cannot be `fine`; it is one of `applied`, `discarded`, `conflict`, `no-place`, `not-here`, `too-large`, and `no-theme`",
+        ),
+    ];
+    for (text, expected) in cases {
+        assert_eq!(refused(&text, &plain()), [expected], "{text}");
+    }
+    let cases = [
+        (
+            plugin(
+                "response.answering",
+                "expect.proposals = [{ status = 410 }]",
+            ),
+            "6:21: this proposal would be refused as `too-late`: a status or a redirect is possible only before the page is made",
+        ),
+        (
+            plugin(
+                "request.received",
+                "expect.proposals = [{ status = 4.5, at = 2026-12-21, no = [true, nan] }]",
+            ),
+            "6:21: this proposal would be refused as `malformed`: it is not written as a proposal is",
+        ),
+        (
+            plugin("request.received", "expect.refused = { fine = 1 }"),
+            "6:20: `fine` is not a key of `refused`; its keys are `malformed`, `too-many`, `too-large`, `too-late`, `status`, `address`, `header`, `value`, `place`, `entry`, `markup`, and `source`",
+        ),
+    ];
+    for (text, expected) in cases {
+        assert_eq!(refused(&text, &adds()), [expected], "{text}");
+    }
+}
+
+#[test]
+fn the_addresses_of_scripts_are_checked() {
+    let file = |scripts: &str| format!("format = 1\n[[test]]\nname = \"t\"\nscripts = {scripts}\n");
+    let cases = [
+        (
+            "[\"https://a.example/\", \"http://b.example/\"]",
+            "4:34: `scripts`: must be an `https://` address without a user name, a query, or a fragment, such as `https://stats.example/js/`",
+        ),
+        (
+            "[1]",
+            "4:12: an address of `scripts` must be a string, not an integer",
+        ),
+        ("1", "4:11: `scripts` must be an array, not an integer"),
+    ];
+    for (scripts, expected) in cases {
+        assert_eq!(refused(&file(scripts), &adds()), [expected], "{scripts}");
+    }
+    assert_eq!(
+        refused(&file("[]"), &hello()),
+        ["4:11: `scripts` is only for a plugin that requests `add-scripts`"]
     );
 }

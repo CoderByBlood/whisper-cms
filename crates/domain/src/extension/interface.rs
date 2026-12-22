@@ -189,6 +189,16 @@ const OF_CONTENT: HostFunction = HostFunction {
     signature: COPY,
 };
 
+/// A function by which a plugin proposes: what both of them have in common.
+const OF_PLUGIN: HostFunction = HostFunction {
+    call: HostCall::ResponsePropose,
+    module: "whispercms:response",
+    capability: Some(Capability::ProposeResponses),
+    only: Some(ExtensionKind::Plugin),
+    name: "propose",
+    signature: COPY,
+};
+
 impl HostInterface {
     /// The functions that extensions can call. Each reads or writes the memory that the module
     /// exports as [`Self::MEMORY`].
@@ -231,6 +241,13 @@ impl HostInterface {
             call: HostCall::ContentRead,
             name: "read",
             ..OF_CONTENT
+        },
+        OF_PLUGIN,
+        HostFunction {
+            call: HostCall::ScriptPropose,
+            module: "whispercms:script",
+            capability: Some(Capability::AddScripts),
+            ..OF_PLUGIN
         },
     ];
 

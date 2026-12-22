@@ -8,16 +8,15 @@ use domain::extension::{Access, Capability, HostCall};
 use domain::theme::{AnswerLimits, LookupLimits};
 use wasmi::{Caller, Error, Linker};
 
-use crate::host::{Host, OUT_OF_PHASE, allowed, bytes, charge, copy, deny, memory};
+use crate::host::{Host, OUT_OF_PHASE, allowed, bytes, charge, copy, memory, refusal, text};
 
 /// The modules of the functions here.
 pub const MODULES: [&str; 2] = [THEME, CONTENT];
 const THEME: &str = "whispercms:theme";
 const CONTENT: &str = "whispercms:content";
 
-/// The answers of the functions here besides [`OUT_OF_PHASE`].
+/// The answers of the functions here besides those of [`refusal`].
 const DONE: i32 = 0;
-const DENIED: i32 = -2;
 const NONE: i32 = -3;
 
 /// The work of a lookup, besides that of any call, in bytes as [`charge`] counts them.
@@ -64,7 +63,7 @@ pub fn link<S: Surroundings>(linker: &mut Linker<Host<'_, S>>, access: &Access) 
             move |mut caller: Caller<'_, Host<'_, S>>, address: u32, length: u32| match refusal(
                 &mut caller,
                 HostCall::ContentFind,
-                granted,
+                &[(content, granted)],
             ) {
                 Some(refused) => Ok(refused),
                 None => find(caller, address, length),
@@ -73,25 +72,13 @@ pub fn link<S: Surroundings>(linker: &mut Linker<Host<'_, S>>, access: &Access) 
             move |mut caller: Caller<'_, Host<'_, S>>, address: u32, capacity: u32| match refusal(
                 &mut caller,
                 HostCall::ContentRead,
-                granted,
+                &[(content, granted)],
             ) {
                 Some(refused) => Ok(refused),
                 None => copy(caller, 0, address, capacity, |host| &host.given),
             };
         let _ = linker.func_wrap(CONTENT, "find", find);
         let _ = linker.func_wrap(CONTENT, "read", read);
-    }
-}
-
-/// What `call` gives if the phase or the policy does not allow it.
-fn refusal<S>(caller: &mut Caller<'_, Host<'_, S>>, call: HostCall, granted: bool) -> Option<i32> {
-    if !allowed(caller, call) {
-        Some(OUT_OF_PHASE)
-    } else if granted {
-        None
-    } else {
-        deny(caller, Capability::ReadContent);
-        Some(DENIED)
     }
 }
 
@@ -121,8 +108,7 @@ fn asset<S: Surroundings>(
 ) -> Result<i32, Error> {
     let memory = memory(&caller)?;
     let name = bytes(memory.data(&caller), name, length)?;
-    let name = std::str::from_utf8(name)
-        .map_err(|_| Error::new("it gave the host a text that is not UTF-8"))?;
+    let name = text(name)?;
     let found = caller.data().surroundings.asset(name).map(str::to_owned);
     let Some(found) = found else {
         charge(&mut caller, length as usize);

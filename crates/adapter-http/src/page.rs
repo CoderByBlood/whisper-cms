@@ -1,6 +1,7 @@
 //! The pages of a site, from its theme or built in (specs/025-theme-runtime contracts/http.md,
 //! research R7 and R11).
 
+use std::cell::OnceCell;
 use std::sync::Arc;
 
 use application::themes::SitePage;
@@ -20,24 +21,27 @@ use crate::respond::Outcome;
 /// The headers that an answer without the page repeats.
 const REPEATED: [HeaderName; 4] = [ETAG, CACHE_CONTROL, CONTENT_SECURITY_POLICY, VARY];
 
-/// The head of `page`, with its bytes.
-fn of(page: SitePage) -> Page {
+/// The head of `page`, for as many bytes as it has, and no body.
+fn of(page: &SitePage) -> Page {
     // The status was checked with the page, and a header holds only what one can.
     let status = StatusCode::from_u16(page.status).unwrap_or(StatusCode::OK);
-    let headers: Vec<(HeaderName, HeaderValue)> = page
-        .sent_headers()
-        .filter_map(|(name, value)| {
-            let value = HeaderValue::from_str(value).ok();
-            value.map(|value| (HeaderName::from_static(name), value))
-        })
-        .collect();
-    let mut answer = answer(status, page.html.into(), &[]);
-    answer.headers_mut().extend(headers);
+    let headers = page.sent_headers().filter_map(|(name, value)| {
+        let value = HeaderValue::from_str(value).ok();
+        value.map(|value| (HeaderName::from_static(name), value))
+    });
+    let mut answer = answer(status, Bytes::new(), &[]);
+    let all = answer.headers_mut();
+    all.insert(CONTENT_LENGTH, HeaderValue::from(page.html.len()));
+    // Those with the same name are sent beside each other.
+    headers.for_each(|(name, value)| {
+        all.append(name, value);
+    });
     answer
 }
 
-/// The answer that is a `page` of the theme, or that says to who asked `asking` that they have it.
-pub(crate) fn themed(page: SitePage, asking: &Admitted) -> (Outcome, Page) {
+/// The head of the answer that is a `page` of the theme, or that says to who asked `asking` that they
+/// have it.
+pub(crate) fn themed(page: &SitePage, asking: &Admitted) -> (Outcome, Page) {
     let tag = format!("\"{}\"", Digest::of(page.html.as_bytes()));
     let mut whole = of(page);
     let tagged = HeaderValue::from_str(&tag).ok();
@@ -62,10 +66,54 @@ pub(crate) fn themed(page: SitePage, asking: &Admitted) -> (Outcome, Page) {
 /// The answer that is a built-in `page`. Nobody keeps it, so that the theme's is seen as soon as there
 /// is one.
 pub(crate) fn built_in(page: SitePage) -> (Outcome, Page) {
-    let mut whole = of(page);
+    let mut whole = of(&page);
     let never = HeaderValue::from_static(NO_STORE);
     whole.headers_mut().insert(CACHE_CONTROL, never);
-    (Outcome::BuiltIn, whole)
+    (Outcome::BuiltIn, whole.map(|_| page.html.into()))
+}
+
+/// A page of the theme that can still be changed, and its head once someone was told of it.
+pub(crate) struct Pending {
+    page: SitePage,
+    told: OnceCell<(Outcome, Page)>,
+}
+
+impl Pending {
+    pub(crate) const fn new(page: SitePage) -> Self {
+        Self {
+            page,
+            told: OnceCell::new(),
+        }
+    }
+
+    /// The head of the answer as it is now, for who asked `asking`.
+    pub(crate) fn told(&self, asking: &Admitted) -> &Page {
+        let (_, page) = self.told.get_or_init(|| themed(&self.page, asking));
+        page
+    }
+
+    /// What `change` gives, which may add to the page.
+    pub(crate) fn change<R>(&mut self, change: impl FnOnce(&mut SitePage) -> R) -> R {
+        let size = |page: &SitePage| (page.html.len(), page.added.len());
+        let before = size(&self.page);
+        let result = change(&mut self.page);
+        if size(&self.page) != before {
+            self.told.take();
+        }
+        result
+    }
+
+    /// The answer to who asked `asking`: from now on, nothing changes it.
+    pub(crate) fn finish(mut self, asking: &Admitted) -> (Outcome, Page) {
+        let told = self.told.take();
+        let (outcome, head) = told.unwrap_or_else(|| themed(&self.page, asking));
+        let body = if outcome == Outcome::Page {
+            self.page.html.into()
+        } else {
+            Bytes::new()
+        };
+        (outcome, head.map(|_| body))
+    }
 }
 
 /// The memory that pages may take while they are sent. Others wait, so that visitors who read slowly

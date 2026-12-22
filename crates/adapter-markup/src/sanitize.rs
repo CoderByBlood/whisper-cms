@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use ammonia::{Builder, UrlRelative};
 use domain::html::{AddressUse, OutlineEntry, PermittedHtml};
 
-use crate::finish::{NOWHERE, candidates, tidy};
+use crate::finish::{NOWHERE, candidates, contained, tidy};
 use crate::tags::{Token, read, write};
 
 /// The elements removed with their content, which is not text for a reader.
@@ -16,7 +16,12 @@ const WITHOUT_CONTENT: [&str; 9] = [
 
 /// Whether `value`, in `attribute` of `element`, may stay: it is permitted, and any address in it
 /// is one its use accepts.
-fn stays(permitted: &PermittedHtml, element: &str, attribute: &str, value: &str) -> bool {
+pub(crate) fn stays(
+    permitted: &PermittedHtml,
+    element: &str,
+    attribute: &str,
+    value: &str,
+) -> bool {
     permitted.permits_attribute(element, attribute, value)
         && PermittedHtml::address_use(attribute).is_none_or(|used: AddressUse| {
             if attribute == "srcset" {
@@ -38,16 +43,40 @@ const MOST_PASSES: usize = 8;
 /// A browser moves elements that are in the wrong place, and reads the result in yet another way.
 /// So the sanitizer reads its own result until it no longer changes.
 pub(crate) fn sanitize(tokens: &[Token], permitted: &PermittedHtml) -> (String, Vec<OutlineEntry>) {
+    settle(tokens, permitted, tidy)
+}
+
+/// `tokens` as [`sanitize`] gives them, but with identifiers and headings as they are: a piece of a
+/// page cannot know which identifiers the rest has.
+pub(crate) fn whole(tokens: &[Token], permitted: &PermittedHtml) -> String {
+    settle(tokens, permitted, |tokens| (contained(tokens), ())).0
+}
+
+/// The names, as written, of the properties that the value of a `style` attribute sets.
+pub(crate) fn styles(value: &str) -> impl Iterator<Item = &str> {
+    value
+        .split(';')
+        .filter(|declaration| !declaration.trim().is_empty())
+        .filter_map(|declaration| declaration.split(':').next())
+        .map(str::trim)
+}
+
+/// Sanitizes `tokens`, and what `arrange` makes of the result, until nothing changes.
+fn settle<T>(
+    tokens: &[Token],
+    permitted: &PermittedHtml,
+    arrange: impl Fn(Vec<Token>) -> (Vec<Token>, T),
+) -> (String, T) {
     let sanitizer = sanitizer(permitted);
     let clean = |tokens: &[Token]| sanitizer.clean(&write(tokens)).to_string();
     let mut html = clean(tokens);
     let mut passes = 1;
     loop {
-        let (tokens, outline) = tidy(read(&html));
+        let (tokens, beside) = arrange(read(&html));
         let next = clean(&tokens);
         passes += 1;
         if next == html || passes >= MOST_PASSES {
-            return (next, outline);
+            return (next, beside);
         }
         html = next;
     }

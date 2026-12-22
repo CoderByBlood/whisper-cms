@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use semver::{Comparator, Op, Version, VersionReq};
+use semver::{Comparator, Op, Prerelease, Version, VersionReq};
 
 use crate::configuration::InvalidValue;
 
@@ -56,9 +56,9 @@ impl fmt::Display for ExtensionVersion {
 pub struct HostInterface(Version);
 
 impl HostInterface {
-    /// What this version of WhisperCMS offers: 0.3.1, which is the log, the start, events, and
-    /// what themes answer routes with.
-    pub const CURRENT: Self = Self::new(0, 3, 1);
+    /// What this version of WhisperCMS offers: 0.3.2, which is the log, the start, events,
+    /// what themes answer routes with, and what plugins propose.
+    pub const CURRENT: Self = Self::new(0, 3, 2);
 
     /// The host interface with the version `major.minor.patch`.
     #[must_use]
@@ -104,6 +104,25 @@ impl HostRequirement {
                     reason: "must be a range of semantic versions, such as `^0.1` or \
                              `>=1.2, <1.5`",
                 }))
+        })
+    }
+
+    /// This range for an extension that needs proposals, which came with 0.3.2
+    /// (specs/026-plugin-response-proposals research R14): `^0.3.2` if versions without them are in it.
+    #[must_use]
+    pub(super) fn with_proposals(&self) -> Self {
+        if self.check(&HostInterface::new(0, 3, 1)).is_err() {
+            return self.clone();
+        }
+        let since = Comparator {
+            op: Op::Caret,
+            major: 0,
+            minor: Some(3),
+            patch: Some(2),
+            pre: Prerelease::EMPTY,
+        };
+        Self(VersionReq {
+            comparators: vec![since],
         })
     }
 

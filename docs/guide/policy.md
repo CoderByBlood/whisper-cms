@@ -279,6 +279,10 @@ capabilities = ["log"]
 | `kind` | string | yes | — | What the file defines: `roles`, `identities`, `signers`, `publishers`, or `grants`. |
 | `grants.<id>` | table | yes | — | An extension, `publisher/name`; the file must name at least one. |
 | `grants.<id>.capabilities` | array of strings | yes | — | The capabilities that the site grants the extension, at least one. |
+| `grants.<id>.scripts` | array of strings | no | — | The addresses that its scripts may come from, 1 to 20; needed with `add-scripts`, and only with it. |
+
+An address in `scripts` is an `https://` one without a user name, a query, or a fragment. One that ends in `/`, such as `https://stats.example/js/`, permits
+everything below it; any other permits only itself. Whoever controls such an address controls what your visitors see and can read what they enter on a page.
 
 Every extension is named by its full name. There are no grants for all extensions or for all of one
 publisher, so installing another extension never gives it anything. A grant applies from the next

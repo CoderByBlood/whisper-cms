@@ -14,7 +14,9 @@ use application::serving::{Answer, FoundItem};
 use domain::address::HEALTH_ADDRESS;
 use domain::content::ContentKind;
 use domain::media::MediaType;
-use testkit::fakes::{Driven, FakeAnswers, Gate, page};
+use domain::proposal::{AddedHeader, Detour, ErrorStatus};
+use domain::theme::SitePath;
+use testkit::fakes::{Doing, Driven, FakeAnswers, Gate, page};
 use testkit::http::Connection;
 
 use crate::support::Running;
@@ -225,4 +227,107 @@ fn an_answer_is_made_after_the_request_was_proposed() {
     assert_eq!(connection.head().unwrap().status, 200);
     let (_, answer, _) = phases(&site, 0);
     assert_eq!(answer.status, 200);
+}
+
+/// What a visitor got besides its status: the tag, the length, and the caching.
+fn told(reply: &testkit::http::Reply) -> [Option<&str>; 3] {
+    ["etag", "content-length", "cache-control"].map(|name| reply.header(name))
+}
+
+/// specs/026-plugin-response-proposals FR-017: what is applied is in everything that is said of the
+/// page, and those who only watch are told of the page before.
+#[test]
+fn a_page_is_sent_as_it_is_after_it_was_changed() {
+    let site = site();
+    let plain = site.get("/post/");
+    let header = |name, value| AddedHeader::new(name, value).unwrap();
+    site.phases.doing(Doing {
+        html: " world".to_owned(),
+        headers: vec![
+            header("cache-control", "max-age=60"),
+            header("vary", "accept-language"),
+        ],
+        trace: vec![("x-whisper-route", "post".to_owned())],
+        ..Doing::default()
+    });
+    let changed = site.get("/post/");
+    assert_eq!(
+        (changed.status, changed.text().as_str()),
+        (200, "hello world")
+    );
+    let [tag, length, caching] = told(&changed);
+    assert_eq!((length, caching), (Some("11"), Some("max-age=60")));
+    assert!(tag.is_some() && tag != plain.header("etag"), "{tag:?}");
+    assert_eq!(changed.header("vary"), Some("accept-language"));
+    assert_eq!(changed.header("x-whisper-route"), Some("post"));
+    let (_, answer, _) = phases(&site, 1);
+    let (_, before, _) = phases(&site, 0);
+    assert_eq!(answer, before);
+
+    let head = site.ask("HEAD", "/post/", &[]);
+    assert_eq!((told(&head), head.body.len()), (told(&changed), 0));
+
+    // Who has the page before does not have this one.
+    let asked = |tag: Option<&str>| {
+        let header = format!("If-None-Match: {}", tag.unwrap());
+        site.ask("GET", "/post/", &[&header])
+    };
+    assert_eq!(asked(plain.header("etag")).status, 200);
+    let known = asked(tag);
+    assert_eq!((known.status, told(&known)), (304, [tag, None, caching]));
+    assert_eq!(known.header("x-whisper-route"), Some("post"));
+}
+
+#[test]
+fn only_a_page_of_the_theme_is_changed() {
+    let site = site();
+    let targets = ["/old/", "/t", "/missing/", "/bad/", "/damaged/"];
+    let before: Vec<_> = targets.map(|target| site.get(target)).into();
+    site.phases.doing(Doing {
+        detour: Some(Detour::Status(ErrorStatus::new(410).unwrap())),
+        html: "more".to_owned(),
+        trace: vec![("x-whisper-route", "post".to_owned())],
+        ..Doing::default()
+    });
+    for (target, before) in targets.into_iter().zip(before) {
+        let reply = site.get(target);
+        assert_eq!((reply.status, told(&reply)), (before.status, told(&before)));
+        assert_eq!(reply.header("x-whisper-route"), None, "{target}");
+        // The page of an error has a number of its own.
+        if target != "/damaged/" {
+            assert_eq!(reply.body, before.body, "{target}");
+        }
+    }
+}
+
+#[test]
+fn a_detour_is_answered_instead_of_the_page() {
+    let site = site();
+    site.phases.doing(Doing {
+        detour: Some(Detour::Status(ErrorStatus::new(410).unwrap())),
+        ..Doing::default()
+    });
+    let gone = site.get("/post/");
+    assert_eq!((gone.status, gone.text().as_str()), (410, "missing"));
+    for (permanent, status) in [(true, 301), (false, 302)] {
+        site.phases.doing(Doing {
+            detour: Some(Detour::Redirect {
+                to: SitePath::new("/new/?a=1").unwrap(),
+                permanent,
+            }),
+            trace: vec![("x-whisper-proposals", "seen".to_owned())],
+            ..Doing::default()
+        });
+        let moved = site.get("/post/");
+        assert_eq!(
+            (moved.status, moved.header("location")),
+            (status, Some("/new/?a=1"))
+        );
+        assert_eq!(moved.header("x-whisper-proposals"), Some("seen"));
+        if permanent {
+            // As the site's other redirects.
+            let caching = |reply: &testkit::http::Reply| told(reply)[2].map(str::to_owned);
+            assert_eq!(caching(&moved), caching(&site.get("/old/")));
+        }
+    }
 }

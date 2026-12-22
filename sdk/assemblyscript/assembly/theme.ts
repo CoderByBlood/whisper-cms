@@ -115,6 +115,11 @@ export class Request {
   headers: RequestHeaders = new RequestHeaders();
   /** The values that the host cut or left out, such as `query`. */
   cut: string[] = [];
+  /**
+   * The status that the page will have whatever the answer says, such as 410, because a plugin proposed
+   * it and the theme accepts it; 0 when there is none. The route is then that of what was not found.
+   */
+  status: i32 = 0;
   /** When it arrived, such as `2026-12-21T09:00:00Z`. What is published is as of this moment. */
   moment: string = "";
   /** The site. */
@@ -142,6 +147,7 @@ export function readRequest(length: i32): Request | null {
   request.route = text(object, "route");
   request.method = text(object, "method");
   request.path = text(object, "path");
+  request.status = number(object, "status");
   request.moment = text(object, "moment");
   request.found = text(object, "found");
   request.cut = texts(list(object, "cut"));

@@ -8,6 +8,7 @@ use domain::configuration::BaseAddress;
 use domain::extension::{Access, Manifest};
 use domain::media::{MediaType, ServedPath};
 use domain::policy::ExtensionId;
+use domain::proposal::AcceptanceRules;
 use domain::theme::{AssetAddresses, Assets, Routes};
 
 use super::BuiltInPages;
@@ -91,6 +92,12 @@ impl<L, T> ActiveTheme<L, T> {
     #[must_use]
     pub const fn routes(&self) -> &Routes {
         &self.routes
+    }
+
+    /// What it accepts of what plugins propose.
+    #[must_use]
+    pub const fn accepts(&self) -> &AcceptanceRules {
+        &self.manifest.accepts
     }
 
     /// The addresses of its assets.

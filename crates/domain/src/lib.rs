@@ -13,6 +13,7 @@ pub mod html;
 pub mod ingress;
 pub mod media;
 pub mod policy;
+pub mod proposal;
 pub mod redirect;
 pub mod repository;
 pub mod secrets;

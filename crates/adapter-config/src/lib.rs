@@ -23,5 +23,5 @@ pub use render::{
     render_identities, render_roles, render_settings, render_signers, render_site_configuration,
 };
 pub use template_context::template_context;
-pub use test_file::{TestFileProblem, test_file};
+pub use test_file::{TestFileProblem, WrittenProposal, test_file};
 pub use yaml::{MAX_YAML_DEPTH, parse_yaml};

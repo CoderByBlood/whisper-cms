@@ -202,7 +202,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Agent tasks are triggered by events and commands outside the request path.
 - **Safety:**
   - Handler timeouts and resource limits enforced by the host; the handlers of a request share one budget (8.3).
-  - Event order deterministic: the handlers of an event run one after another, in the order of the extensions' names (TD-47). A handler cannot cause another event, and a host call not allowed in its phase returns −1.
+  - Event order deterministic: the handlers of an event run one after another, in the order of `site.plugin_order`, then of the extensions' names (AD-101). A handler cannot cause another event, and a host call not allowed in its phase returns −1.
 - **Transparency:**
   - All events logged for observability via tracing: a span `whisper.extension.dispatch` for each dispatch, the counter `whisper.extension.handled` with the event and outcome, the histogram `whisper.extension.dispatch.duration`, and the counter `whisper.extension.out_of_phase`.
 
@@ -230,11 +230,20 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Pages being made or sent take at most 64 MiB together; a page waits until there is room.
   - A failure is one of the theme, not of the site: visitors get the content on built-in pages (AD-096).
 
+- **Response proposals** ([docs/guide/extensions.md](../guide/extensions.md#proposals)):
+  - A plugin proposes with `propose` of `whispercms:response`, under `propose-responses`, or of `whispercms:script`, under `add-scripts`. A proposal is JSON of a closed form, read into a type that can hold only what is permitted (AD-097).
+  - Refused at once: a status or header that is not listed, a redirect to another site, HTML with anything that content may not have, and a script from an address that the grant does not name (AD-099). Reasons are numbers that never change.
+  - Limits: 16 proposals and 128 KiB for a handler, 16 KiB for an insertion, 128 KiB for a page. Cleaning HTML is charged to the handler's work.
+  - A header cannot take the place of the theme's. `Content-Security-Policy` is a further header, so it only forbids more; `Cache-Control` takes the place of `no-cache` only; and `Link` has only listed relations.
+  - The manifest of a theme refuses kinds, headers, policies, scripts, or places with `[accepts]` (AD-098). Whatever is not refused is accepted.
+  - Proposals never persist, and never reach a built-in page. So a plugin's status is no way to withdraw content; unpublishing it is.
+  - Log lines, metrics, and trace headers name plugins, kinds, and decisions, never what was proposed.
+
 - **Manifest-Driven:** Each extension declares the following. Today a manifest has the version, the required host interface, capabilities, event subscriptions, a theme's routes, and, for a theme with templates, their language; the others come with the features that use them, and are refused until then:
   - Capabilities (filesystem, outbound network, config access, extension data storage, endpoint routes, model access).
   - Version compatibility and required host interfaces.
   - Configuration schema.
-  - Event subscriptions, page routes, or endpoint routes.
+  - Event subscriptions, page routes, what a theme refuses of plugins, the addresses of a plugin's scripts, or endpoint routes.
   - Agents, if any.
 
 - **Host Services:** Capability-gated services the extension host offers: content queries; change-proposal submission; per-extension data storage in the extension data store (an authoritative store; writes only through change proposals decided by policy); plugin endpoint routes registered at startup; an outbound network service (time-bounded, circuit-broken, outside the request path by default, never a route to a model); extension points for media providers; and translatable strings in the extension SDK. Features such as email and media handling are extensions built on these services, not core functions.

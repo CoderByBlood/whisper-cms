@@ -262,6 +262,23 @@
   templates and assets, and `whisper extension test` asks a theme for addresses of a small site, as a server would.
 - New metrics: `whisper.theme.answers`, `whisper.theme.answer.duration`, and `whisper.theme.lookups`.
 
+- Plugins can change what visitors get, by proposals: a status, a redirect, headers with content policies and caching among them, entries of
+  the head, HTML, and scripts. WhisperCMS checks each, the theme accepts or refuses kinds of them, and WhisperCMS applies the rest. A
+  plugin that fails changes nothing. See *Proposals* in `docs/guide/extensions.md`.
+- New capabilities: `propose-responses`, and `add-scripts`, whose grant names in `scripts` the addresses that scripts may come from. Whoever controls
+  such an address can change what visitors see and read what they enter.
+- A theme says in `[accepts]` what it refuses of plugins, and everything is accepted without it. `request.status` tells it which status a plugin
+  proposed.
+- The setting `site.plugin_order` names the plugins that run first. Without it they run in the order of their names, as before.
+- `whisper serve --development` shows in headers of each page which plugins ran and what became of their proposals, and `--dry-run` applies
+  none. Neither works for a server that others can reach.
+- The host interface is 0.3.2: `whispercms:response` and `whispercms:script`, each with `propose`. Both SDKs have them, and extensions made
+  before run unchanged.
+- Test files can give and expect proposals: `scripts`, `proposals`, `refused`, and `decisions`.
+- `whisper validate` reports an order that names something that is no installed plugin (`plugin-not-installed`, `not-a-plugin`), and gives the
+  notice `never-accepted` for a plugin that may propose what the theme never accepts.
+- New metrics: `whisper.proposals` and `whisper.proposals.refused`.
+
 ## v0.0.1
 
 - Initial Version

@@ -389,6 +389,7 @@
         "grant",
         "templates",
         "routes",
+        "not_accepted",
         "events"
       ],
       "additionalProperties": false,
@@ -517,6 +518,13 @@
         },
         "routes": {
           "description": "The routes a theme answers, each with its method, in the order of its manifest, such as `GET post`. Empty for a plugin.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "not_accepted": {
+          "description": "What a theme does not accept of what plugins propose, as `[accepts]` of its manifest names it. Empty for one that accepts everything, and for a plugin.",
           "type": "array",
           "items": {
             "type": "string"

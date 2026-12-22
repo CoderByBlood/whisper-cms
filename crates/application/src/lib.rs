@@ -11,6 +11,7 @@ pub mod extensions;
 pub mod index;
 pub mod markup;
 pub mod policy;
+pub mod proposals;
 pub mod repository;
 pub mod secrets;
 pub mod serving;

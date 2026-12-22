@@ -4,15 +4,22 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-use domain::extension::{Event, EventName, InvocationLimits, RequestBudget, Subscriptions};
+use domain::extension::{
+    Capability, Event, EventName, HostCall, InvocationLimits, RequestBudget, Subscriptions,
+};
 use domain::policy::ExtensionId;
+use domain::proposal::Detour;
 use domain::repository::CommitId;
 
 use super::{
-    Call, ExtensionStates, InvokePorts, Invoked, LoadedExtension, LoadedExtensions, Sandbox, invoke,
+    Call, ExtensionStates, InvokePorts, Judged, LoadedExtension, LoadedExtensions, Sandbox,
+    invoke_judged,
+};
+use crate::proposals::{
+    Collected, Collector, InsertionMarkup, KeptSnippets, Made, Proposing, RequestTrace,
 };
 use crate::serving::FoundItem;
-use crate::telemetry::catalogue::{EXTENSION_DISPATCH_DURATION, EXTENSION_HANDLED};
+use crate::telemetry::catalogue::{EXTENSION_DISPATCH_DURATION, EXTENSION_HANDLED, PROPOSALS};
 use crate::telemetry::{Label, Metrics};
 
 /// The subscriptions of `extensions`: the events that each lists in its manifest, without those of
@@ -24,7 +31,10 @@ pub fn subscriptions<L, C>(extensions: &LoadedExtensions<L, C>) -> Subscriptions
         .iter()
         .map(|one| (one.id(), received(one)))
         .collect();
-    Subscriptions::new(events.iter().map(|(id, events)| (*id, events)))
+    Subscriptions::new(
+        &extensions.order,
+        events.iter().map(|(id, events)| (*id, events)),
+    )
 }
 
 /// The events that `extension` receives.
@@ -119,6 +129,10 @@ pub struct Proposed<S>(S);
 #[must_use]
 pub struct Answered<S>(S);
 
+/// Headers that show who develops a plugin or a theme what became of a request. There are none
+/// outside development mode.
+pub type TraceHeaders = Vec<(&'static str, String)>;
+
 /// A request whose answer was applied.
 #[derive(Debug)]
 #[must_use]
@@ -131,8 +145,12 @@ pub struct Applied<S>(S);
 /// An implementation provides what happens in each phase; the phases themselves are given:
 ///
 /// ```
-/// use application::extensions::{AnswerFacts, RequestFacts, RequestPhases, SentFacts};
+/// use application::extensions::{
+///     AnswerFacts, RequestFacts, RequestPhases, SentFacts, TraceHeaders,
+/// };
+/// use application::proposals::Made;
 /// use application::serving::FoundItem;
+/// use domain::proposal::Detour;
 ///
 /// struct Counted;
 ///
@@ -141,14 +159,16 @@ pub struct Applied<S>(S);
 ///     fn observed(&self, _: impl FnOnce() -> (RequestFacts, Option<FoundItem>)) -> u8 {
 ///         1
 ///     }
-///     fn proposing(&self, state: &mut u8) {
+///     fn proposing(&self, state: &mut u8) -> Option<Detour> {
 ///         *state += 1;
+///         None
 ///     }
 ///     fn answering(&self, state: &mut u8, _: impl FnOnce() -> AnswerFacts) {
 ///         *state += 1;
 ///     }
-///     fn applying(&self, state: &mut u8) {
+///     fn applying(&self, state: &mut u8, _: Made<'_>) -> TraceHeaders {
 ///         *state += 1;
+///         Vec::new()
 ///     }
 ///     fn finalizes(&self) -> bool {
 ///         false
@@ -161,10 +181,11 @@ pub struct Applied<S>(S);
 /// let phases = Counted;
 /// let sent = SentFacts { status: 200, bytes: 0, complete: true, time: Default::default() };
 /// let observed = phases.observe(|| unreachable!("not asked for"));
-/// let proposed = phases.propose(observed);
+/// let (proposed, detour) = phases.propose(observed);
 /// let (answered, page) = phases.answer(proposed, || "page", |_| unreachable!("nor this"));
-/// phases.finalize(phases.apply(answered), sent);
-/// assert_eq!(page, "page");
+/// let (applied, trace) = phases.apply(answered, Made::Other);
+/// phases.finalize(applied, sent);
+/// assert_eq!((page, detour, trace), ("page", None, vec![]));
 /// ```
 ///
 /// No phase can be skipped (specs/022-event-bus-phases FR-009): not `propose`,
@@ -181,9 +202,11 @@ pub struct Applied<S>(S);
 ///
 /// ```compile_fail,E0308
 /// # use application::extensions::RequestPhases;
+/// # use application::proposals::Made;
 /// fn skipping<P: RequestPhases>(phases: &P) {
 ///     let observed = phases.observe(|| unreachable!("not asked for"));
-///     let applied = phases.apply(phases.propose(observed));
+///     let (proposed, _) = phases.propose(observed);
+///     let applied = phases.apply(proposed, Made::Other);
 /// }
 /// ```
 ///
@@ -202,15 +225,17 @@ pub trait RequestPhases: Send + Sync + 'static {
     /// gives if they are needed.
     fn observed(&self, facts: impl FnOnce() -> (RequestFacts, Option<FoundItem>)) -> Self::State;
 
-    /// Runs the handlers that see the request before it is answered.
-    fn proposing(&self, state: &mut Self::State);
+    /// Runs the handlers that see the request before it is answered. Gives what the visitor gets
+    /// instead of the page, if they proposed such and the theme accepts it.
+    fn proposing(&self, state: &mut Self::State) -> Option<Detour>;
 
     /// Runs the handlers that see the answer before it is sent, which `answer` gives if it is
     /// needed.
     fn answering(&self, state: &mut Self::State, answer: impl FnOnce() -> AnswerFacts);
 
-    /// Applies what was proposed to the answer.
-    fn applying(&self, state: &mut Self::State);
+    /// Applies what was proposed to the answer, which was `made`, before anything of it is sent.
+    /// Gives the headers to send that show what became of the request.
+    fn applying(&self, state: &mut Self::State, made: Made<'_>) -> TraceHeaders;
 
     /// Runs the handlers that see what was sent.
     fn finalizing(&self, state: Self::State, sent: SentFacts);
@@ -231,11 +256,11 @@ pub trait RequestPhases: Send + Sync + 'static {
         Observed(self.observed(facts))
     }
 
-    /// The phase `propose`, after `observe`.
-    fn propose(&self, observed: Observed<Self::State>) -> Proposed<Self::State> {
+    /// The phase `propose`, after `observe`. Gives also what is answered instead of the page.
+    fn propose(&self, observed: Observed<Self::State>) -> (Proposed<Self::State>, Option<Detour>) {
         let Observed(mut state) = observed;
-        self.proposing(&mut state);
-        Proposed(state)
+        let detour = self.proposing(&mut state);
+        (Proposed(state), detour)
     }
 
     /// The phase `answer`, after `propose`: `make` makes the answer, which `facts` tells of.
@@ -251,11 +276,15 @@ pub trait RequestPhases: Send + Sync + 'static {
         (Answered(state), answer)
     }
 
-    /// The phase `apply`, after `answer`.
-    fn apply(&self, answered: Answered<Self::State>) -> Applied<Self::State> {
+    /// The phase `apply`, after `answer`, with what was `made`. A page is as it is sent afterwards.
+    fn apply(
+        &self,
+        answered: Answered<Self::State>,
+        made: Made<'_>,
+    ) -> (Applied<Self::State>, TraceHeaders) {
         let Answered(mut state) = answered;
-        self.applying(&mut state);
-        Applied(state)
+        let trace = self.applying(&mut state, made);
+        (Applied(state), trace)
     }
 
     /// The phase `finalize`, after `apply`, when the answer was sent.
@@ -265,10 +294,27 @@ pub trait RequestPhases: Send + Sync + 'static {
     }
 }
 
-/// The events of one request that are to be dispatched before it is answered, in their order. Only
-/// the bus reads them.
+/// What the bus keeps of one request. Only the bus reads it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RequestEvents(Vec<Event>);
+pub struct RequestEvents {
+    /// The events to be dispatched before it is answered, in their order.
+    events: Vec<Event>,
+    /// The path that was asked for, if a plugin may propose something.
+    path: String,
+    /// What plugins proposed.
+    collected: Collected,
+    /// What a developer is shown, in development mode.
+    trace: Option<RequestTrace>,
+}
+
+/// Where the proposals of the handlers of an event go.
+struct Hearing<'a> {
+    path: &'a str,
+    /// Whether the page is made.
+    made: bool,
+    collected: &'a mut Collected,
+    trace: Option<&'a mut RequestTrace>,
+}
 
 /// `headers` as events take them.
 fn pairs(headers: &[(String, Vec<u8>)]) -> Vec<(&str, &[u8])> {
@@ -280,9 +326,9 @@ fn pairs(headers: &[(String, Vec<u8>)]) -> Vec<(&str, &[u8])> {
 
 /// Dispatches events to the extensions that subscribe to them: each handler in the order of the
 /// extensions' names, with its share of the budget. `C` is the compiled templates of a theme, which
-/// the bus keeps with its extension for as long as it runs.
+/// the bus keeps with its extension for as long as it runs; `X` and `K` are what [`Proposing`] needs.
 #[derive(Debug)]
-pub struct EventBus<S: Sandbox, T, M, C = ()> {
+pub struct EventBus<S: Sandbox, T, M, X, K, C = ()> {
     sandbox: S,
     states: T,
     metrics: M,
@@ -293,22 +339,29 @@ pub struct EventBus<S: Sandbox, T, M, C = ()> {
     began: Instant,
     /// The served commit, which the system events carry.
     commit: CommitId,
+    proposing: Proposing<X, K>,
+    /// Whether a handler of a request may propose anything.
+    proposes: bool,
 }
 
-impl<S, T, M, C> EventBus<S, T, M, C>
+impl<S, T, M, X, K, C> EventBus<S, T, M, X, K, C>
 where
     S: Sandbox,
     T: ExtensionStates,
     M: Metrics,
+    X: InsertionMarkup,
+    K: KeptSnippets,
 {
     /// A bus for `extensions` of the served `commit`, which runs them in `sandbox`, remembers how
-    /// they do in `states`, and counts in `metrics`.
+    /// they do in `states`, and counts in `metrics`. What they propose is checked and judged as
+    /// `proposing` says.
     pub fn new(
         sandbox: S,
         states: T,
         metrics: M,
         extensions: LoadedExtensions<S::Module, C>,
         commit: CommitId,
+        proposing: Proposing<X, K>,
     ) -> Self {
         let subscriptions = subscriptions(&extensions);
         let (budget, limits) = (RequestBudget::STANDARD, InvocationLimits::STANDARD);
@@ -321,10 +374,12 @@ where
             sandbox,
             states,
             metrics,
+            proposes: extensions.loaded.iter().any(proposes),
             extensions,
             subscriptions,
             began: Instant::now(),
             commit,
+            proposing,
         }
     }
 
@@ -361,11 +416,23 @@ where
     /// Dispatches `event` of the system, each handler with the limits of an invocation.
     fn system(&self, event: &Event) {
         let limits = InvocationLimits::STANDARD;
-        self.dispatch(event, (limits.work, limits.time));
+        self.tell(event, (limits.work, limits.time));
     }
 
-    /// Runs the handlers of `event`, each with `share`.
-    fn dispatch(&self, event: &Event, (work, time): (u64, Duration)) {
+    /// Runs the handlers of `event`, which can propose nothing, each with `share`.
+    fn tell(&self, event: &Event, share: (u64, Duration)) {
+        let mut hearing = Hearing {
+            path: "",
+            made: true,
+            collected: &mut Collected::default(),
+            trace: None,
+        };
+        self.dispatch(event, share, &mut hearing);
+    }
+
+    /// Runs the handlers of `event`, each with `share`, and keeps what those propose that come to
+    /// their end.
+    fn dispatch(&self, event: &Event, (work, time): (u64, Duration), hearing: &mut Hearing<'_>) {
         let ports = InvokePorts {
             sandbox: &self.sandbox,
             states: &self.states,
@@ -379,7 +446,11 @@ where
         }
         let extensions = handlers.iter().filter_map(|id| {
             let found = loaded.binary_search_by(|one| one.id().cmp(id));
-            found.ok().and_then(|at| loaded.get(at))
+            let order = &self.extensions.order;
+            let rank = |at| (order.rank(id), at);
+            found
+                .ok()
+                .and_then(|at| loaded.get(at).map(|one| (rank(at), one)))
         });
         let span = tracing::info_span!(
             "whisper.extension.dispatch",
@@ -387,22 +458,36 @@ where
             handlers = handlers.len()
         );
         let started = Instant::now();
+        let call = Call::event(event.clone(), work, time);
         span.in_scope(|| {
-            for extension in extensions {
-                let call = Call::event(event.clone(), work, time);
-                let outcome = match invoke(&ports, extension, &call, self.began.elapsed()) {
-                    Invoked::Completed => "completed",
-                    Invoked::Failed(_) => "failed",
-                    Invoked::Quarantined { .. } => "quarantined",
-                    Invoked::Busy => "busy",
+            for (rank, extension) in extensions {
+                let sources = extension.access.scripts();
+                let (path, made) = (hearing.path, hearing.made);
+                let mut collector = Collector::new(&self.proposing, sources, path, made);
+                let runs = extension.as_invocable();
+                let now = self.began.elapsed();
+                let done = |_: &_, _: &_| Ok(());
+                // Only a developer is shown how long a handler took.
+                let began = hearing.trace.as_ref().map(|_| Instant::now());
+                let (judged, result) =
+                    invoke_judged(&ports, &runs, &call, &mut collector, now, done);
+                let took = began.map(|began| began.elapsed());
+                let outcome = match judged {
+                    Judged::Done(()) => {
+                        let taken = collector.into_taken();
+                        hearing.collected.add(rank, extension.id(), taken);
+                        "completed"
+                    }
+                    Judged::Failed(_) => "failed",
+                    Judged::Quarantined { .. } => "quarantined",
+                    Judged::Busy => "busy",
                 };
                 if matches!(outcome, "quarantined" | "busy") {
-                    tracing::debug!(
-                        extension = %extension.id(),
-                        event = name,
-                        outcome,
-                        "a handler was skipped"
-                    );
+                    skipped(extension.id(), name, outcome);
+                }
+                if let Some((trace, took)) = hearing.trace.as_mut().zip(took) {
+                    let handler = (extension.id(), event.name());
+                    trace.add(handler, (outcome, took), result.as_ref());
                 }
                 let labels = [Label::new("event", name), Label::new("outcome", outcome)];
                 self.metrics.add(&EXTENSION_HANDLED, 1, &labels);
@@ -414,25 +499,50 @@ where
             .record(&EXTENSION_DISPATCH_DURATION, took, &labels);
     }
 
+    /// Where what a developer is shown of a request is kept, if anywhere.
+    fn trace(&self) -> Option<RequestTrace> {
+        let traces = self.proposing.mode.traces();
+        traces.then(RequestTrace::default)
+    }
+
     /// Whether anyone subscribes to `event`.
     fn heard(&self, event: EventName) -> bool {
         !self.subscriptions.handlers(event).is_empty()
     }
 }
 
-impl<S, T, M, C> RequestPhases for EventBus<S, T, M, C>
+/// Says that the handler of `event` of `extension` did not run, because of `outcome`.
+fn skipped(extension: &ExtensionId, event: &str, outcome: &str) {
+    tracing::debug!(%extension, event, outcome, "a handler was skipped");
+}
+
+/// Whether `extension` may propose something for the answers that it is told of.
+fn proposes<L, C>(extension: &LoadedExtension<L, C>) -> bool {
+    let granted = extension.access.granted();
+    granted.contains(&Capability::ProposeResponses)
+        && received(extension)
+            .into_iter()
+            .any(|event| event.phase().allows(HostCall::ResponsePropose))
+}
+
+impl<S, T, M, X, K, C> RequestPhases for EventBus<S, T, M, X, K, C>
 where
     S: Sandbox + 'static,
     T: ExtensionStates + 'static,
     M: Metrics + Send + Sync + 'static,
+    X: InsertionMarkup + Send + Sync + 'static,
+    K: KeptSnippets + Send + Sync + 'static,
     C: Send + Sync + 'static,
 {
     type State = RequestEvents;
 
     fn observed(&self, facts: impl FnOnce() -> (RequestFacts, Option<FoundItem>)) -> Self::State {
         let events = [EventName::RequestReceived, EventName::ContentResolved];
-        if !events.iter().any(|event| self.heard(*event)) {
-            return RequestEvents::default();
+        if !self.proposes && !events.iter().any(|event| self.heard(*event)) {
+            return RequestEvents {
+                trace: self.trace(),
+                ..RequestEvents::default()
+            };
         }
         let (request, item) = facts();
         let received = self.heard(EventName::RequestReceived).then(|| {
@@ -446,27 +556,69 @@ where
         let resolved = item
             .filter(|_| self.heard(EventName::ContentResolved))
             .map(|item| Event::content(&item.kind, &item.address));
-        RequestEvents([received, resolved].into_iter().flatten().collect())
-    }
-
-    fn proposing(&self, state: &mut Self::State) {
-        let [share, _] = self.shares;
-        for event in &state.0 {
-            self.dispatch(event, share);
+        RequestEvents {
+            events: [received, resolved].into_iter().flatten().collect(),
+            path: request.path,
+            collected: Collected::default(),
+            trace: self.trace(),
         }
     }
 
-    fn answering(&self, _: &mut Self::State, answer: impl FnOnce() -> AnswerFacts) {
+    fn proposing(&self, state: &mut Self::State) -> Option<Detour> {
+        let [share, _] = self.shares;
+        for event in &state.events {
+            let mut hearing = Hearing {
+                path: &state.path,
+                made: false,
+                collected: &mut state.collected,
+                trace: state.trace.as_mut(),
+            };
+            self.dispatch(event, share, &mut hearing);
+        }
+        let detour = state.collected.detour(self.proposing.rules.as_ref());
+        detour.filter(|_| self.proposing.mode.applies())
+    }
+
+    fn answering(&self, state: &mut Self::State, answer: impl FnOnce() -> AnswerFacts) {
         if self.heard(EventName::ResponseAnswering) {
             let answer = answer();
             let [share, _] = self.shares;
             let event = Event::answering(answer.status, &pairs(&answer.headers));
-            self.dispatch(&event, share);
+            let mut hearing = Hearing {
+                path: &state.path,
+                made: true,
+                collected: &mut state.collected,
+                trace: state.trace.as_mut(),
+            };
+            self.dispatch(&event, share, &mut hearing);
         }
     }
 
-    fn applying(&self, _: &mut Self::State) {
-        // Nothing is applied in this version: handlers only observe (research R6).
+    fn applying(&self, state: &mut Self::State, mut made: Made<'_>) -> TraceHeaders {
+        let RequestEvents {
+            path,
+            collected,
+            trace,
+            ..
+        } = state;
+        let shown = |made: &Made<'_>, collected: &Collected| {
+            let headers = trace.as_ref().map(|trace| trace.headers(made, collected));
+            headers.unwrap_or_default()
+        };
+        if collected.is_empty() {
+            return shown(&made, collected);
+        }
+        let span = tracing::info_span!("whisper.proposals.apply", applied = tracing::field::Empty);
+        span.in_scope(|| {
+            let applied = collected.settle(&self.proposing, path, &mut made);
+            span.record("applied", applied);
+            for (_, proposal, decision) in collected.decided() {
+                let kind = Label::new("kind", proposal.kind().as_str());
+                let labels = [kind, Label::new("decision", decision.as_str())];
+                self.metrics.add(&PROPOSALS, 1, &labels);
+            }
+        });
+        shown(&made, collected)
     }
 
     fn closing(&self) {
@@ -484,6 +636,6 @@ where
         let milliseconds = u64::try_from(sent.time.as_millis()).unwrap_or(u64::MAX);
         let event = Event::sent(sent.status, sent.bytes, sent.complete, milliseconds);
         let [_, share] = self.shares;
-        self.dispatch(&event, share);
+        self.tell(&event, share);
     }
 }

@@ -1,6 +1,6 @@
 /**
  * The WhisperCMS extension SDK for AssemblyScript: the typed events and commands of host interface
- * 0.3.1, and the theme API (specs/024-extension-sdk/contracts/sdk-assemblyscript.md,
+ * 0.3.2, and the theme API (specs/024-extension-sdk/contracts/sdk-assemblyscript.md,
  * specs/025-theme-runtime/contracts/sdk-assemblyscript.md).
  *
  * A plugin's `assembly/index.ts` exports a function for each event that it handles, named after
@@ -10,7 +10,10 @@
  * those that `whispercms.routes` of its `package.json` binds. `whisper extension build` does the rest.
  */
 
-/** The versions of the host interface that this SDK works with. */
+/**
+ * The versions of the host interface that this SDK works with. That of a plugin that proposes something
+ * is `^0.3.2`, which `whisper extension build` writes by itself.
+ */
 export const HOST_INTERFACE: string = "^0.3";
 
 export { Level, Logged, log } from "./log";
@@ -25,6 +28,7 @@ export {
   SystemStopping,
   events,
 } from "./events";
+export { LinkDetails, Load, Place, Proposed, Script, When, propose } from "./propose";
 export { Answer, Fields, Values } from "./answer";
 export {
   FieldValue,

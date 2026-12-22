@@ -1,17 +1,20 @@
 //! `whisper extension test`: runs test files against a built extension, as a server would run it
 //! (specs/024-extension-sdk/contracts/whisper-cli.md, contracts/test-file.md, research R12), a theme on
-//! the site that its test file names (specs/025-theme-runtime research R16).
+//! the site that its test file names (specs/025-theme-runtime research R16), with what plugins propose
+//! (specs/026-plugin-response-proposals FR-028).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
-use adapter_cache::MemoryItems;
-use adapter_config::{ContentDirectory, DocumentFrontMatter, PackageFolder, TomlFiles, test_file};
+use adapter_cache::{MemoryItems, MemorySnippets};
+use adapter_config::{
+    ContentDirectory, DocumentFrontMatter, PackageFolder, TomlFiles, WrittenProposal, test_file,
+};
 use adapter_index::RedbIndex;
-use adapter_markup::Markdown;
+use adapter_markup::{Insertions, Markdown};
 use adapter_sandbox::{MemoryStates, PreparedModule, WasmSandbox};
 use adapter_templates::{Compiled, Templates};
 use adapter_wasm::WasmModules;
@@ -22,9 +25,13 @@ use application::extensions::{
     load_trial, run_theme_trial, run_trial,
 };
 use application::index::{IndexError, IndexStore as _, RebuildError, index_files};
+use application::proposals::{InsertionMarkup as _, Mode, Proposing};
 use application::telemetry::Metrics;
+use domain::configuration::{BaseAddress, SiteConfiguration};
 use domain::extension::trial::{Answered, Sent, TestFile};
+use domain::html::PermittedHtml;
 use domain::media::MEDIA_DIRECTORY;
+use domain::proposal::{AcceptanceRules, Proposal, ProposalRefusal, ProposalRules};
 use domain::repository::CommitId;
 use serde_json::{Map, Value, json};
 
@@ -75,7 +82,16 @@ pub fn run(args: &ExtensionTestArgs, metrics: &impl Metrics) -> Result<Done, Ref
     let mut problems = String::new();
     let mut files = Vec::new();
     for source in sources {
-        match test_file(&source.text, package.manifest()) {
+        // Its site may be read before the file is known to be good: only then are its problems told.
+        let mut sites = BTreeMap::new();
+        let mut check = |written: &WrittenProposal<'_>| {
+            let place = source.folder.join(written.site);
+            let site = sites
+                .entry(place)
+                .or_insert_with_key(|place| load_site(&TomlFiles, metrics, place).ok());
+            site.as_ref().map(|(site, _)| checked(site, written))
+        };
+        match test_file(&source.text, package.manifest(), &mut check) {
             Ok(file) => files.push((source.shown, source.folder, file)),
             Err(found) => {
                 for problem in found {
@@ -92,15 +108,10 @@ pub fn run(args: &ExtensionTestArgs, metrics: &impl Metrics) -> Result<Done, Ref
             message,
         ));
     }
-    let ports = TrialPorts {
-        sandbox: &sandbox,
-        states: MemoryStates::default,
-        metrics,
-    };
     let results = files
         .into_iter()
         .map(|(shown, folder, file)| {
-            run_file(&ports, &package, &folder, &file).map(|reports| (shown, reports))
+            run_file((&sandbox, metrics), &package, &folder, &file).map(|reports| (shown, reports))
         })
         .collect::<Result<Vec<(String, Vec<TrialReport>)>, _>>()?;
     let passed = results
@@ -122,18 +133,69 @@ pub fn run(args: &ExtensionTestArgs, metrics: &impl Metrics) -> Result<Done, Ref
 /// The memory that rendered bodies of a test's site may take.
 const RENDERED_BYTES: usize = 64 << 20;
 
+/// The memory that cleaned snippets of plugins may take.
+const SNIPPET_BYTES: usize = 1 << 20;
+
+/// The proposal `written`, as a server of `site` would take it.
+fn checked(
+    site: &SiteConfiguration,
+    written: &WrittenProposal<'_>,
+) -> Result<Proposal, ProposalRefusal> {
+    let rules = ProposalRules {
+        base: site.base_address(),
+        path: written.path,
+        made: false,
+    };
+    let clean = |html: &str| Insertions.snippet(html, site.html());
+    Proposal::of_a_test(written.json, &rules, clean)
+}
+
+/// What proposals are checked and judged with, for a site at `base` that permits `html`, when its theme
+/// has `rules`.
+fn proposing(
+    rules: Option<AcceptanceRules>,
+    base: BaseAddress,
+    html: PermittedHtml,
+) -> Proposing<Insertions, MemorySnippets> {
+    Proposing {
+        rules,
+        base,
+        html,
+        mode: Mode::Serving,
+        markup: Insertions,
+        snippets: MemorySnippets::new(SNIPPET_BYTES),
+    }
+}
+
+/// What tests run with.
+const fn ports<'a, M: Metrics>(
+    sandbox: &'a WasmSandbox,
+    metrics: &'a M,
+    proposing: &'a Proposing<Insertions, MemorySnippets>,
+) -> TrialPorts<'a, WasmSandbox, MemoryStates, M, Insertions, MemorySnippets> {
+    TrialPorts {
+        sandbox,
+        states: MemoryStates::default,
+        metrics,
+        proposing,
+    }
+}
+
 /// Runs the tests of `file`, which is in `folder`.
 fn run_file<M: Metrics>(
-    ports: &TrialPorts<'_, WasmSandbox, MemoryStates, M>,
+    (sandbox, metrics): (&WasmSandbox, &M),
     package: &TrialPackage<PreparedModule, Compiled>,
     folder: &Path,
     file: &TestFile,
 ) -> Result<Vec<TrialReport>, Refusal> {
     let Some(site) = &file.site else {
-        return Ok(run_trial(ports, package, file));
+        return Ok(BaseAddress::parse(TestFile::BASE).map_or_default(|base| {
+            let proposing = proposing(None, base, PermittedHtml::default());
+            run_trial(&ports(sandbox, metrics, &proposing), package, file)
+        }));
     };
     let place = folder.join(site);
-    let (site, _) = load_site(&TomlFiles, ports.metrics, &place).map_err(of_the_site)?;
+    let (site, _) = load_site(&TomlFiles, metrics, &place).map_err(of_the_site)?;
     let formats = Formats {
         front_matter: &DocumentFrontMatter,
         markup: &Markdown,
@@ -151,7 +213,7 @@ fn run_file<M: Metrics>(
         })
         .and_then(|folder| {
             let store = RedbIndex::new(folder.path().to_path_buf());
-            index_files(source, &commit, formats, &store, ports.metrics, rules)
+            index_files(source, &commit, formats, &store, metrics, rules)
                 .and_then(|_| store.open().map_err(RebuildError::from))
                 .map(|index| (folder, index))
         })
@@ -171,7 +233,18 @@ fn run_file<M: Metrics>(
         markup: &Markdown,
         media: &media(&place),
     };
-    Ok(run_theme_trial(ports, package, &trial, file))
+    let accepts = package.manifest().accepts.clone();
+    let proposing = proposing(
+        Some(accepts),
+        site.base_address().clone(),
+        site.html().clone(),
+    );
+    Ok(run_theme_trial(
+        &ports(sandbox, metrics, &proposing),
+        package,
+        &trial,
+        file,
+    ))
 }
 
 /// The media files of the site at `place`, each by its path from there.
@@ -347,6 +420,11 @@ fn step_json(step: &StepReport) -> Value {
         "out_of_phase": counts(
             result.out_of_phase.iter().map(|(one, count)| (one.as_str(), *count)).collect()
         ),
+        "proposals": result.proposals.iter().map(Proposal::to_json).collect::<Vec<_>>(),
+        "refused": counts(
+            result.refused.iter().map(|(one, count)| (one.as_str(), *count)).collect()
+        ),
+        "decisions": result.decisions.iter().map(|one| one.as_str()).collect::<Vec<_>>(),
         "differences": step.differences.iter().map(|difference| json!({
             "field": difference.field,
             "expected": difference.expected,

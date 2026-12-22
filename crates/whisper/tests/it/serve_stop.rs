@@ -52,7 +52,7 @@ fn ctrl_c_stops_it() {
     assert!(get(address, "/").is_err());
 
     let mut json = terminal(&site, &["--format", "json"]);
-    json.wait_for("\"refused\":[]}}");
+    json.wait_for("\"handlers\":[]}}");
     json.type_keys(CTRL_C);
     let (succeeded, shown) = json.finish();
     assert!(succeeded, "{shown}");
@@ -153,5 +153,32 @@ mod unix {
         let mut stream = child.stdout.take().unwrap();
         stream.read_to_string(&mut output).unwrap();
         assert_eq!(output, "");
+    }
+}
+
+/// As `proposals_development` checks it, which ends its servers at once.
+#[test]
+fn one_in_development_mode_says_so_until_it_is_stopped() {
+    let site = Site::new(ONE);
+    for (args, said) in [
+        (&["--development"][..], "show what plugins do"),
+        (
+            &["--development", "--dry-run"],
+            "show what plugins would do",
+        ),
+        (
+            &["--development", "--format", "json"],
+            "\"mode\":\"development\"",
+        ),
+        (
+            &["--development", "--dry-run", "--format", "json"],
+            "\"mode\":\"dry-run\"",
+        ),
+    ] {
+        let mut server = terminal(&site, args);
+        server.wait_for("sha256:");
+        server.type_keys(CTRL_C);
+        let (succeeded, shown) = server.finish();
+        assert!(succeeded && shown.contains(said), "{shown}");
     }
 }

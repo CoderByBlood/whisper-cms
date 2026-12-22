@@ -11,6 +11,7 @@ use domain::extension::{
 use domain::policy::ExtensionId;
 use domain::template::TemplateLanguage;
 
+use super::accepts::accepts;
 use super::requests::{events, requests};
 use super::routes::routes;
 use crate::configuration::walk::{Layer, Leaf, Walk, shown, suggestion, take};
@@ -109,6 +110,69 @@ pub const MANIFEST_SCHEMA: &[Field] = &[
         default: None,
         summary: "The language of its templates, `jinja`; themes with templates only.",
     },
+    Field {
+        name: "accepts.status",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("true"),
+        summary: "Whether the theme accepts the statuses that plugins suggest.",
+    },
+    Field {
+        name: "accepts.redirect",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("true"),
+        summary: "Whether the theme accepts the redirects that plugins suggest.",
+    },
+    Field {
+        name: "accepts.headers",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("true"),
+        summary: "Whether the theme accepts the headers that plugins add, but for content policies.",
+    },
+    Field {
+        name: "accepts.content_policy",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("true"),
+        summary: "Whether the theme accepts the content policies that plugins add.",
+    },
+    Field {
+        name: "accepts.scripts",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("true"),
+        summary: "Whether the theme accepts the scripts that plugins add; each needs its place too.",
+    },
+    Field {
+        name: "accepts.head_start",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("true"),
+        summary: "Whether the theme accepts what plugins insert at the start of the head.",
+    },
+    Field {
+        name: "accepts.head_end",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("true"),
+        summary: "Whether the theme accepts what plugins insert at the end of the head.",
+    },
+    Field {
+        name: "accepts.body_start",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("true"),
+        summary: "Whether the theme accepts what plugins insert at the start of the body.",
+    },
+    Field {
+        name: "accepts.body_end",
+        kind: FieldKind::Boolean,
+        required: false,
+        default: Some("true"),
+        summary: "Whether the theme accepts what plugins insert at the end of the body.",
+    },
 ];
 
 /// Settings that later versions of WhisperCMS will support. A manifest that has one is refused, as
@@ -177,10 +241,11 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
     let capabilities = take(
         Some(
             walk.leaf("capabilities")
-                .map_or(Ok(Requests::new()), requests),
+                .map_or(Ok(<_>::default()), requests),
         ),
         &mut problems,
     );
+    let (capabilities, scripts) = capabilities.unzip();
     let events = take(
         Some(walk.leaf("events").map_or(Ok(BTreeSet::new()), |leaf| {
             events(leaf, kind, capabilities.as_ref())
@@ -193,6 +258,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
             .map(|leaf| template_language(leaf, kind)),
         &mut problems,
     );
+    let accepts = take(Some(accepts(&walk, kind)), &mut problems);
     let place = |setting| walk.leaf(setting).map(|leaf| leaf.node.position);
     let required = id
         .clone()
@@ -210,6 +276,8 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
             manifest.events = events.clone().unwrap_or_default();
             manifest.routes = routes.flatten();
             manifest.template_language = template_language;
+            manifest.scripts = scripts.unwrap_or_default();
+            manifest.accepts = accepts.unwrap_or_default();
             manifest
         });
     ManifestRead {

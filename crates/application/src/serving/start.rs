@@ -266,9 +266,8 @@ where
         let (site, configuration, policy) = step_span("configuration")
             .in_scope(|| load_settled(ports, &repository, &served.commit))?;
         observer(StartStep::Configuration);
-        let extensions = step_span("extensions").in_scope(|| {
-            load_extensions(ports, &repository, &served.commit, &policy, site.theme())
-        })?;
+        let extensions = step_span("extensions")
+            .in_scope(|| load_extensions(ports, &repository, &served.commit, &policy, &site))?;
         observer(StartStep::Extensions(&extensions));
         for package in &extensions.refused {
             observer(StartStep::Warning(&StartWarning::Extension(
@@ -529,7 +528,7 @@ fn load_extensions<R, S, F, E, P, K, W, X, I, M, Y, C>(
     repository: &impl SiteRepository,
     commit: &CommitId,
     policy: &LoadedPolicy<C>,
-    theme: Option<&ExtensionId>,
+    site: &SiteConfiguration,
 ) -> Result<LoadedExtensions<X::Module, Y::Templates>, GitError>
 where
     S: SignatureVerifier,
@@ -554,7 +553,7 @@ where
         },
         Path::new(EXTENSIONS_DIRECTORY),
         &policy.set,
-        theme,
+        (site.theme(), site.plugin_order()),
     );
     packages.failure().map_or(Ok(installed), Err)
 }

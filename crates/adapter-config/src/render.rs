@@ -68,6 +68,16 @@ pub fn render_site_configuration(site: &SiteConfiguration) -> String {
     comment(&mut text, SITE_SCHEMA, "site.theme");
     text.push_str(&theme);
     text.push('\n');
+    let names = site.plugin_order().names().iter();
+    let names: Vec<_> = names.map(|id| quote(&id.to_string())).collect();
+    let order = if names.is_empty() {
+        "# plugin_order = [\"publisher/name\"]".to_owned()
+    } else {
+        format!("plugin_order = [{}]", names.join(", "))
+    };
+    comment(&mut text, SITE_SCHEMA, "site.plugin_order");
+    text.push_str(&order);
+    text.push('\n');
     comment(&mut text, SITE_SCHEMA, "environments");
     text.push_str("[environments]\n");
     for (name, branch) in site.environments().iter() {

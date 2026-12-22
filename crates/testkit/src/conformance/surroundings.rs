@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use application::extensions::{Call, Invocation, LookupRefusal, RouteCall, Surroundings};
 use domain::extension::{Access, Capability, Ending, EntryPoint, HostCall, InvocationLimits, Need};
+use domain::proposal::ProposalRefusal;
 use domain::theme::{AnswerLimits, LookupLimits};
 
 use super::verdict;
@@ -41,6 +42,8 @@ pub fn check(surroundings: &mut impl Surroundings) -> Result<(), String> {
     let answers: Vec<_> = (0..LookupLimits::LOOKUPS).map(|_| ask()).collect();
     let more = ask();
     let again = surroundings.asset(ASSET).map(str::to_owned);
+    let proposal = br#"{"status":410}"#;
+    let proposed = surroundings.propose(HostCall::ResponsePropose, proposal);
     verdict(
         "Surroundings",
         [
@@ -76,6 +79,10 @@ pub fn check(surroundings: &mut impl Surroundings) -> Result<(), String> {
             (
                 surroundings.asset("no such asset").is_none(),
                 "an asset that the theme does not have must have no address",
+            ),
+            (
+                proposed == Err(ProposalRefusal::TooLate),
+                "a theme must not be able to propose anything",
             ),
         ],
     )

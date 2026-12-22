@@ -15,13 +15,15 @@ use adapter_index::RedbIndex;
 use adapter_markup::Markdown;
 use adapter_sandbox::{MemoryStates, WasmSandbox};
 use adapter_templates::Templates;
-use application::extensions::{AnswerFacts, RequestFacts, RequestPhases, SentFacts};
+use application::extensions::{AnswerFacts, RequestFacts, RequestPhases, SentFacts, TraceHeaders};
 use application::index::IndexStore;
+use application::proposals::Made;
 use application::repository::{SiteRepositories, SiteRepository};
 use application::serving::{Answer, Answers, FoundItem, ServedSite};
 use application::themes::{BuiltInPages, Themes};
 use domain::content::{ContentId, ContentKind, ContentPath};
 use domain::ingress::{RateLimit, TrustedProxies};
+use domain::proposal::Detour;
 use domain::serving_way::LoopbackAddress;
 use jiff::Timestamp;
 use testkit::http::Connection;
@@ -37,11 +39,15 @@ impl RequestPhases for NoExtensions {
 
     fn observed(&self, _: impl FnOnce() -> (RequestFacts, Option<FoundItem>)) {}
 
-    fn proposing(&self, (): &mut ()) {}
+    fn proposing(&self, (): &mut ()) -> Option<Detour> {
+        None
+    }
 
     fn answering(&self, (): &mut (), _: impl FnOnce() -> AnswerFacts) {}
 
-    fn applying(&self, (): &mut ()) {}
+    fn applying(&self, (): &mut (), _: Made<'_>) -> TraceHeaders {
+        TraceHeaders::new()
+    }
 
     fn finalizes(&self) -> bool {
         false
@@ -148,7 +154,7 @@ fn warm(served: &Served, moment: Timestamp, count: u32) -> Result<(), String> {
         let path = unmoved(usize::try_from(place).map_err(text)?);
         let finding = served.find(&path, moment).map_err(text)?;
         let answer = served
-            .answer(finding, || asked(&path), moment)
+            .answer(finding, None, || asked(&path), moment)
             .map_err(text)?;
         expect(matches!(answer, Answer::BuiltIn(_)), (path, answer))
     })
@@ -192,7 +198,7 @@ fn answer(folder: &Path, rounds: u32) -> Result<Duration, String> {
         };
         let finding = served.find(&request, moment).map_err(text)?;
         let answer = served
-            .answer(finding, || asked(&request), moment)
+            .answer(finding, None, || asked(&request), moment)
             .map_err(text)?;
         expect(right(&answer), (request, &answer))
     })

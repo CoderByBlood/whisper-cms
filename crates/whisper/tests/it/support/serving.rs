@@ -99,6 +99,19 @@ impl Serving {
         self.log.lock().unwrap().clone()
     }
 
+    /// What it logged, once each of `parts` is in it. What it does not log in time is told by the
+    /// assertion of the test.
+    pub fn log_with(&self, parts: &[&str]) -> String {
+        for _ in 0..200 {
+            let log = self.log();
+            if parts.iter().all(|part| log.contains(part)) {
+                return log;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        self.log()
+    }
+
     /// What it answers to a `GET` of `target`, which should be as `expected`. On a busy machine a call
     /// of an extension may be over its time without any fault of its own: only if the log says so, this
     /// asks again, twice at most.

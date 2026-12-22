@@ -275,6 +275,7 @@ These keys come beside those of [plugins' tests](extensions.md#test):
 | `[[test]]` `moment` | date and time | The moment of every request of the test. Required. |
 | `[[test.step]]` `get` | text | The address to ask for, with its query. A theme has `get`, and a plugin `send`. |
 | `headers` | table of texts | The headers of the request. |
+| `proposals` | array of tables | What plugins propose for the answer, in the order of the plugins: each a [proposal](extensions.md#proposals), with `from`, the plugin's name. |
 | `expect.route` | text | What the route answers, without its method: `post`, `item:recipes`, `/topics/{name}/`, `fallback`. |
 | `expect.status` | integer | The status of the answer. |
 | `expect.template` | text | The template that was rendered. |
@@ -283,13 +284,18 @@ These keys come beside those of [plugins' tests](extensions.md#test):
 | `expect.page` | array of texts | Texts that the page has. |
 | `expect.page-without` | array of texts | Texts that it does not have. |
 | `expect.redirect` | text | The address that visitors are sent to. |
+| `expect.decisions` | array of texts | What becomes of each proposal, in order: `applied`, `discarded`, `conflict`, `no-place`, `not-here`, `too-large`, or `no-theme`. |
+
+The step's page, status, and headers are those that a visitor gets, with the proposals that the theme accepts. A proposal
+that WhisperCMS would refuse to the plugin is a mistake of the test file. A script's address counts as granted there.
 
 Besides the outcomes of plugins, `expect.outcome` may be `bad-answer`, for an [answer](#answers) that cannot be used, and
 `not-called`, for an address that WhisperCMS answers without the theme, such as a redirect of the site. When a theme
 fails, the step has no page: a test never passes on a built-in page.
 
 In Rust, `whispercms-test` has the same: `Plugin::build(…).test(…).site(…).moment(…).send(Step::get(…))`, with
-`Expect::route`, `status`, `template`, `header`, `context`, `page`, `page_without`, and `redirect`.
+`Expect::route`, `status`, `template`, `header`, `context`, `page`, `page_without`, `redirect`, and `decision`, and
+`Step::proposal`.
 
 ## Routes
 
@@ -335,6 +341,7 @@ address without it is redirected.
 | `method` | `method` | `GET`, also for `HEAD` |
 | `path` | `path` | the path, as the visitor asked for it |
 | `query`, `query("q")` | `queries`, `query("q")` | the values of the query, decoded; and the first of one name |
+| `status` | `status` | the status that a plugin proposes for the page and the theme accepts, such as 410; none, or 0, without one |
 | `segments`, `segment("name")` | `segments`, `segment("name")` | what the named segments of the address matched |
 | `headers` | `headers` | the [headers that events show](extensions.md#the-data-of-an-event), and no other |
 | `cut` | `cut` | which values were too long and are cut |
@@ -451,6 +458,133 @@ A theme can set these, and an answer with another cannot be used:
 `Content-Type` is always `text/html; charset=utf-8`, and browsers are told not to guess. There is no `Set-Cookie`: what a page keeps, it
 keeps in the browser. The theme's own scripts and styles run, in its templates and its assets.
 
+## What plugins propose
+
+[Plugins](extensions.md#proposals) suggest changes to pages: a status, a redirect, headers, entries of the head, HTML, and scripts.
+The theme has the last word. It accepts everything, unless its settings refuse something:
+
+| Setting | What it is about |
+| ------- | ---------------- |
+| `status` | statuses |
+| `redirect` | redirects |
+| `headers` | headers, but not content policies |
+| `content_policy` | the header `content-security-policy` |
+| `scripts` | scripts, which need their place too |
+| `head_start` | everything after `<head>` |
+| `head_end` | everything before `</head>` |
+| `body_start` | everything after `<body>` |
+| `body_end` | everything before `</body>` |
+
+A plugin's policy can only be stricter, and so it can stop the theme's own scripts and styles: refuse `content_policy` if the theme cannot do
+without them. A page without one of the tags has no such place, and what is for it is left out.
+
+When a status is accepted, the theme is asked for the page of what is not found. `request.status` says which status it is, the page has it
+whatever the answer says, and nothing tells what is really there. If the handler fails then, visitors get what they asked for on a
+[built-in page](#the-built-in-pages).
+
+This theme lets no plugin write above its pages, and says when something is gone for good. In a [new project](#start), put it in the place of the
+starter's handlers, templates, and tests. In Rust, `src/lib.rs`:
+
+<!-- proposals: rust src/lib.rs -->
+```rust
+//! One page for everything, which says when something is gone for good.
+
+use whispercms::theme::{Answer, Request, Site};
+
+fn any(request: &Request, _: &impl Site) -> Answer {
+    Answer::page("any")
+        .value("found", "found")
+        .with("gone", request.status == Some(410))
+}
+
+whispercms::theme! {
+    fallback: any,
+}
+```
+
+In AssemblyScript, `assembly/index.ts`:
+
+<!-- proposals: assemblyscript assembly/index.ts -->
+```ts
+// One page for everything, which says when something is gone for good.
+import { Answer, Request } from "@whispercms/sdk";
+
+export function fallback(request: Request): Answer {
+  return Answer.page("any").value("found", "found").with("gone", request.status == 410);
+}
+```
+
+In `Cargo.toml`, the theme's table gets one more line:
+
+<!-- proposals: rust Cargo.toml -->
+```toml
+[package.metadata.whispercms]
+accepts = { body_start = false }
+```
+
+In `package.json`, its settings get the same, and no routes but `fallback`:
+
+<!-- proposals: assemblyscript package.json -->
+```json
+{
+  "whispercms": {
+    "kind": "theme",
+    "routes": {},
+    "accepts": { "body_start": false }
+  }
+}
+```
+
+`templates/any.html`:
+
+<!-- proposals: both templates/any.html -->
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head><title>{{ found.item.title|default(site.title) }}</title></head>
+<body>
+{%- if gone %}
+<h1>No longer here</h1>
+{%- elif found.item %}
+<h1>{{ found.item.title }}</h1>
+{{ found.item.body }}
+{%- else %}
+<h1>{{ site.title }}</h1>
+{%- endif %}
+</body>
+</html>
+```
+
+Its test, `tests/proposals.toml`, says what plugins propose, without any plugin:
+
+<!-- proposals: both tests/proposals.toml -->
+```toml
+format = 1
+site = "site"
+
+[[test]]
+name = "plugins write below a page and not above it"
+moment = 2026-12-21T09:00:00Z
+
+[[test.step]]
+get = "/2026/12/17/first/"
+proposals = [
+    { from = "acme/shop", insert = "body-end", html = "<p>Closed on Mondays.</p>", when = { kinds = ["post"] } },
+    { from = "acme/shop", insert = "body-start", html = "<p>Buy now!</p>" },
+    { from = "acme/seo", header = ["x-robots-tag", "noindex"] },
+]
+[test.step.expect]
+decisions = ["applied", "discarded", "applied"]
+headers = { x-robots-tag = "noindex" }
+page = ["<h1>First</h1>", "<p>Closed on Mondays.</p></body>"]
+page-without = ["Buy now!"]
+
+[[test.step]]
+get = "/2026/12/17/first/"
+proposals = [{ from = "acme/shop", status = 410 }]
+expect = { status = 410, decisions = ["applied"], page = ["No longer here"], page-without = ["First"] }
+```
+
 ## Assets
 
 The files in `assets/` are served as they were signed, at `/assets/` below the site's base address. `asset("site.css")` in a
@@ -524,8 +658,8 @@ gives no answer: its handler failed, it is in quarantine, or no place was free f
 - An address of the theme's own has none. While the theme fails, visitors get a short error page there: 500, or 503 while the
   theme is in quarantine or has no free place, with the seconds to wait in `Retry-After`.
 
-A theme that answers 404 for a published item hides it only while the theme works: a built-in page shows it. Keep what must not be
-seen as a draft.
+They ignore what [plugins propose](extensions.md#proposals). A theme that answers 404 for a published item, and a plugin that suggests a
+status, hide it only while the theme works: a built-in page shows it. Keep what must not be seen as a draft.
 
 ## Limits
 

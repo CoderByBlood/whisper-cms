@@ -6,6 +6,7 @@ use application::extensions::{CAPABILITY_SCHEMA, MANIFEST_SCHEMA, RESERVED_MANIF
 use std::collections::BTreeSet;
 
 use domain::extension::{Capability, EventName, ExtensionKind, HomePage, Need, Requests};
+use domain::proposal::{AcceptanceRule, AcceptanceRules};
 use domain::template::TemplateLanguage;
 use domain::theme::Routes;
 use testkit::packages::{Package, modules};
@@ -234,7 +235,7 @@ fn a_request_that_is_wrong_is_shown_with_what_is_right() {
     assert!(help("[capabilities.all]\nneed = \"required\"\n").contains("update WhisperCMS"));
     assert!(help("[capabilities.log]\n").contains("need = \"required\""));
     let needs = CAPABILITY_SCHEMA.iter().map(|field| field.name);
-    assert_eq!(needs.collect::<Vec<_>>(), ["need"]);
+    assert_eq!(needs.collect::<Vec<_>>(), ["need", "from"]);
 }
 
 /// specs/022-event-bus-phases research R2: a plugin that subscribes to every event, and requests what
@@ -457,4 +458,111 @@ fn a_theme_exports_a_handler_of_its_routes() {
     let codes: Vec<_> = found.iter().map(|problem| problem.code).collect();
     assert_eq!(codes, [ProblemCode::RoutesWithoutHandler]);
     assert!(found[0].help.as_ref().unwrap().contains("(i32, i32) -> ()"));
+}
+
+/// specs/026-plugin-response-proposals contracts/configuration.md, *Manifest*.
+#[test]
+fn a_plugin_names_the_addresses_that_its_scripts_come_from() {
+    let of = |package: Package| {
+        let checked = Shop::with(&signed(package)).check(None, None).unwrap();
+        let scripts = checked.manifest().scripts.iter().map(str::to_owned);
+        scripts.collect::<Vec<_>>()
+    };
+    let plugin = Package::plugin("acme/stats", "1.0.0")
+        .requesting(Capability::ProposeResponses, Need::Required)
+        .requesting(Capability::AddScripts, Need::Optional);
+    assert_eq!(of(plugin.clone()), Vec::<String>::new());
+    let need = "need = \"optional\"\n";
+    let from = format!("{need}from = [\"https://Stats.example/js/\"]\n");
+    let plugin = plugin.manifest_with(need, &from);
+    assert_eq!(of(plugin), ["https://stats.example/js/"]);
+}
+
+#[test]
+fn every_problem_of_the_addresses_of_scripts_is_reported_where_it_is() {
+    let proposes = "[capabilities.propose-responses]\nneed = \"required\"\n";
+    let adds = "[capabilities.add-scripts]\nneed = \"required\"\n";
+    let with_from = |from: &str| format!("{proposes}{adds}from = {from}\n");
+    let setting = "capabilities.add-scripts.from";
+    for (from, column, code) in [
+        ("\"https://a.example/\"", 8, ProblemCode::WrongType),
+        ("[\"https://a.example/\", 1]", 31, ProblemCode::WrongType),
+        (
+            "[\"https://a.example/\", \"a\"]",
+            31,
+            ProblemCode::InvalidValue,
+        ),
+        (
+            "[\"https://a.example/\", \"https://a.example/\"]",
+            31,
+            ProblemCode::InvalidValue,
+        ),
+    ] {
+        let more = with_from(from);
+        assert_eq!(found(&more), [(setting.to_owned(), 10, code)], "{from}");
+        let at = with(&more).remove(0).position.unwrap();
+        assert_eq!(at.column, column, "{from}");
+    }
+    // Only scripts have addresses.
+    let other = "[capabilities.log]\nneed = \"required\"\nfrom = []\n";
+    let unknown = (
+        "capabilities.log.from".to_owned(),
+        8,
+        ProblemCode::UnknownSetting,
+    );
+    assert_eq!(found(other), [unknown]);
+    // Whoever adds scripts proposes.
+    let alone = found(adds);
+    assert_eq!(alone.len(), 1);
+    assert_eq!(alone[0].0, "capabilities.add-scripts");
+    assert_eq!(alone[0].2, ProblemCode::CapabilityNotRequested);
+    let help = with(adds).remove(0).help.unwrap();
+    assert!(help.contains("[capabilities.propose-responses]"), "{help}");
+}
+
+#[test]
+fn a_theme_says_what_it_accepts() {
+    let of = |more: &str| {
+        let language = "template_language = \"jinja\"\n";
+        let theme = Package::theme("acme/plain", "1.0.0");
+        let end = "routes = [\"GET fallback\"]\n";
+        let theme = theme.manifest_with(end, &format!("{end}{more}"));
+        assert!(theme.text("extension.toml").contains(language));
+        let checked = Shop::with(&signed(theme)).check(None, None).unwrap();
+        checked.manifest().accepts.clone()
+    };
+    assert_eq!(of(""), AcceptanceRules::default());
+    assert_eq!(of("[accepts]\n"), AcceptanceRules::default());
+    for rule in AcceptanceRule::ALL {
+        let key = rule.key();
+        assert_eq!(
+            of(&format!("[accepts]\n{key} = false\n")),
+            AcceptanceRules::refusing([*rule])
+        );
+        let accepted = of(&format!("[accepts]\n{key} = true\n"));
+        assert_eq!(accepted, AcceptanceRules::default());
+    }
+}
+
+#[test]
+fn every_problem_of_what_is_accepted_is_reported_where_it_is() {
+    let found = |more: &str| {
+        let found = theme_with(&format!("template_language = \"jinja\"\n{more}"));
+        let found = found
+            .into_iter()
+            .map(|problem| (problem.setting.unwrap_or_default(), problem.code));
+        found.collect::<Vec<_>>()
+    };
+    // The routes follow, and belong to the table then.
+    let wrong = |setting: &str, code| (setting.to_owned(), code);
+    let first = found("[accepts]\nheads = false\nheaders = \"no\"\n");
+    assert!(first.contains(&wrong("accepts.heads", ProblemCode::UnknownSetting)));
+    assert!(first.contains(&wrong("accepts.headers", ProblemCode::WrongType)));
+    // A plugin accepts nothing, whatever it says.
+    for more in ["[accepts]\n", "[accepts]\nheaders = true\n"] {
+        let problems = with(more);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(problems[0].code, ProblemCode::PluginAccepts);
+        assert_eq!(problems[0].position.unwrap().line, 6);
+    }
 }

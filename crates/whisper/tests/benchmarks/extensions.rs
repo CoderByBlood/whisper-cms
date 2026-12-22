@@ -17,6 +17,7 @@ use application::extensions::{
     LoadedExtensions, Operation, RequestFacts, RequestPhases, Sandbox, SentFacts, check_package,
     invoke,
 };
+use application::proposals::Made;
 use application::serving::FoundItem;
 use application::telemetry::catalogue::EXTENSION_HANDLED;
 use application::telemetry::{Counter, Gauge, Histogram, Label, Metrics};
@@ -25,7 +26,7 @@ use domain::content::ContentKind;
 use domain::extension::{Access, Capability, InvocationLimits, Need};
 use domain::repository::CommitId;
 use testkit::conformance::sandbox::log_access;
-use testkit::fakes::FakePackageFiles;
+use testkit::fakes::{FakePackageFiles, proposing};
 use testkit::git::Signer;
 use testkit::packages::{Package, modules};
 
@@ -124,8 +125,7 @@ fn dispatch(rounds: u32) -> Result<Duration, String> {
     });
     let extensions = LoadedExtensions {
         loaded: loaded.collect::<Result<_, String>>()?,
-        installed: Vec::new(),
-        refused: Vec::new(),
+        ..LoadedExtensions::default()
     };
     let commit = CommitId::parse(&"a".repeat(40)).map_err(text)?;
     let completed = Completed::default();
@@ -135,6 +135,7 @@ fn dispatch(rounds: u32) -> Result<Duration, String> {
         completed.clone(),
         extensions,
         commit,
+        proposing("https://example.com/", None).map_err(text)?,
     );
     let item = FoundItem {
         kind: ContentKind::Page,
@@ -160,8 +161,9 @@ fn dispatch(rounds: u32) -> Result<Duration, String> {
         time: Duration::from_millis(1),
     };
     timed(rounds, |round| {
-        let (answered, ()) = bus.answer(bus.propose(bus.observe(facts)), || (), answer);
-        bus.finalize(bus.apply(answered), sent);
+        let (proposed, _) = bus.propose(bus.observe(facts));
+        let (answered, ()) = bus.answer(proposed, || (), answer);
+        bus.finalize(bus.apply(answered, Made::Other).0, sent);
         let count = completed.0.load(Ordering::Relaxed);
         expect(count == HEARD * u64::from(round + 1), count)
     })

@@ -37,6 +37,7 @@ dependencies = [
  "jiff 1.1.1",
  "proptest",
  "saphyr-parser",
+ "serde_json",
  "tempfile",
  "testkit",
  "toml",

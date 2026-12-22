@@ -76,18 +76,18 @@ const PATHS: [&str; 10] = [
 ];
 
 /// One of `list`.
-fn one<'a>(state: &mut u64, list: &[&'a str]) -> &'a str {
+pub(crate) fn one<'a>(state: &mut u64, list: &[&'a str]) -> &'a str {
     list.get(below(state, list.len())).copied().unwrap_or("")
 }
 
 /// A number below `end`, or 0.
-fn below(state: &mut u64, end: usize) -> usize {
+pub(crate) fn below(state: &mut u64, end: usize) -> usize {
     let end = u64::try_from(end).unwrap_or(1).max(1);
     usize::try_from(next(state) % end).unwrap_or_default()
 }
 
 /// `text` as JSON.
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     to_json(&Value::text(text), "")
 }
 

@@ -11,7 +11,7 @@ use application::themes::SitePage;
 use domain::ingress::{CorsRule, CorsRules, Origin};
 use domain::media::MediaType;
 use domain::theme::PageHeader;
-use testkit::fakes::{FakeAnswers, page};
+use testkit::fakes::{FakeAnswers, page, site_page};
 use testkit::http::Reply;
 
 use crate::support::{Encrypted, HOST, Running, limits, rules};
@@ -29,7 +29,7 @@ fn hello(status: u16, headers: &[(&str, &str)]) -> SitePage {
     SitePage {
         status,
         headers,
-        html: "hello".to_owned(),
+        ..site_page("hello")
     }
 }
 

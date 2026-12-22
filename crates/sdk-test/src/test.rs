@@ -1,12 +1,12 @@
 //! Plugins and themes, and the tests written for them.
 
 use std::ffi::OsStr;
-use std::fmt::Write as _;
+use std::fmt::{Display, Write as _};
 use std::path::{Path, PathBuf};
 
 use crate::process::{Error, Whisper, failed};
 use crate::report::{Level, Outcome, Report};
-use crate::toml::{quoted, table};
+use crate::toml::{object, quoted, table};
 
 /// A built plugin or theme.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,6 +80,7 @@ impl Plugin {
             site: None,
             moment: None,
             grants: None,
+            scripts: Vec::new(),
             start: None,
             steps: Vec::new(),
         }
@@ -94,6 +95,7 @@ pub struct Test {
     site: Option<PathBuf>,
     moment: Option<String>,
     grants: Option<Vec<String>>,
+    scripts: Vec<String>,
     start: Option<Expect>,
     steps: Vec<Step>,
 }
@@ -133,6 +135,14 @@ impl Test {
         self
     }
 
+    /// Lets scripts come from `address`, such as `https://stats.example/js/`. A test that says no address
+    /// this way grants those that the manifest wants.
+    #[must_use]
+    pub fn scripts(mut self, address: &str) -> Self {
+        self.scripts.push(quoted(address));
+        self
+    }
+
     /// Expects `expect` of the start, for a module that has one.
     #[must_use]
     pub fn start(mut self, expect: Expect) -> Self {
@@ -161,6 +171,9 @@ impl Test {
         if let Some(grants) = &self.grants {
             let grants: Vec<String> = grants.iter().map(|grant| quoted(grant)).collect();
             let _ = writeln!(text, "grants = [{}]", grants.join(", "));
+        }
+        if !self.scripts.is_empty() {
+            let _ = writeln!(text, "scripts = [{}]", self.scripts.join(", "));
         }
         if let Some(start) = &self.start {
             let _ = writeln!(text, "start = {}", start.to_table());
@@ -208,6 +221,7 @@ pub struct Step {
     of: String,
     inputs: Vec<(String, String)>,
     headers: Vec<(String, String)>,
+    proposals: Vec<String>,
     expect: Option<Expect>,
 }
 
@@ -221,6 +235,7 @@ impl Step {
                 .map(|(key, value)| (key.to_owned(), value))
                 .collect(),
             headers: Vec::new(),
+            proposals: Vec::new(),
             expect: None,
         }
     }
@@ -292,6 +307,17 @@ impl Step {
         self
     }
 
+    /// That the plugin `from`, such as `acme/notice`, makes `proposal` for the page of a theme, after those
+    /// before it. It is a proposal of the SDK, such as `Proposal::from(Status::GONE)`, or its JSON.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoProposal`] when it is not the JSON of a proposal.
+    pub fn proposal(mut self, from: &str, proposal: impl Display) -> Result<Self, Error> {
+        self.proposals.push(proposal_table(Some(from), &proposal)?);
+        Ok(self)
+    }
+
     /// Whether all of the body was sent.
     #[must_use]
     pub fn complete(self, complete: bool) -> Self {
@@ -324,11 +350,27 @@ impl Step {
         if !self.headers.is_empty() {
             let _ = writeln!(text, "headers = {}", table(&self.headers));
         }
+        if !self.proposals.is_empty() {
+            let _ = writeln!(text, "proposals = [{}]", self.proposals.join(", "));
+        }
         if let Some(expect) = &self.expect {
             let _ = writeln!(text, "expect = {}", expect.to_table());
         }
         text
     }
+}
+
+/// `proposal`, which is the JSON of one, as a table of TOML, with the plugin that it is `from`.
+fn proposal_table(from: Option<&str>, proposal: &impl Display) -> Result<String, Error> {
+    let text = proposal.to_string();
+    let fields = serde_json::from_str(&text).map_err(|error| Error::NoProposal {
+        text,
+        reason: error.to_string(),
+    })?;
+    Ok(object(
+        from.map(|from| ("from".to_owned(), quoted(from))),
+        &fields,
+    ))
 }
 
 /// A value that a template gets: `"Soup"`, `4`, `4.5`, or `true`.
@@ -369,6 +411,9 @@ pub struct Expect {
     lines_left_out: Option<u64>,
     denied: Option<Vec<(String, u64)>>,
     out_of_phase: Option<Vec<(String, u64)>>,
+    proposals: Option<Vec<String>>,
+    refused: Option<Vec<(String, u64)>>,
+    decisions: Option<Vec<String>>,
     route: Option<String>,
     status: Option<u16>,
     template: Option<String>,
@@ -445,6 +490,45 @@ impl Expect {
         self.out_of_phase
             .get_or_insert_with(Vec::new)
             .push((call.to_owned(), count));
+        self
+    }
+
+    /// That its next proposal that is taken is `proposal`, with HTML as the page gets it; they are compared
+    /// all together, in order. It is a proposal of the SDK, such as `Proposal::from(Status::GONE)`, or its
+    /// JSON.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoProposal`] when it is not the JSON of a proposal.
+    pub fn proposal(mut self, proposal: impl Display) -> Result<Self, Error> {
+        let table = proposal_table(None, &proposal)?;
+        self.proposals.get_or_insert_with(Vec::new).push(table);
+        Ok(self)
+    }
+
+    /// That no proposal of it is taken.
+    #[must_use]
+    pub fn no_proposals(mut self) -> Self {
+        self.proposals = Some(Vec::new());
+        self
+    }
+
+    /// That `count` proposals of it are refused for `reason`, such as `source`; for those not named, none.
+    #[must_use]
+    pub fn refused(mut self, reason: &str, count: u64) -> Self {
+        self.refused
+            .get_or_insert_with(Vec::new)
+            .push((reason.to_owned(), count));
+        self
+    }
+
+    /// That `decision`, such as `applied`, becomes of the next proposal for the page of a theme; they are
+    /// compared all together, in order.
+    #[must_use]
+    pub fn decision(mut self, decision: &str) -> Self {
+        self.decisions
+            .get_or_insert_with(Vec::new)
+            .push(quoted(decision));
         self
     }
 
@@ -525,8 +609,8 @@ impl Expect {
                 .collect();
             format!("[{}]", lines.join(", "))
         });
-        let texts =
-            |texts: &Vec<String>| (!texts.is_empty()).then(|| format!("[{}]", texts.join(", ")));
+        let list = |all: &Vec<String>| format!("[{}]", all.join(", "));
+        let texts = |texts: &Vec<String>| (!texts.is_empty()).then(|| list(texts));
         let named = |pairs: &Vec<(String, String)>| (!pairs.is_empty()).then(|| table(pairs));
         let pairs: Vec<(String, String)> = [
             (
@@ -541,6 +625,9 @@ impl Expect {
             ),
             ("denied", self.denied.as_deref().map(counts)),
             ("out-of-phase", self.out_of_phase.as_deref().map(counts)),
+            ("proposals", self.proposals.as_ref().map(list)),
+            ("refused", self.refused.as_deref().map(counts)),
+            ("decisions", self.decisions.as_ref().map(list)),
             ("route", self.route.as_deref().map(quoted)),
             ("status", self.status.map(|status| status.to_string())),
             ("template", self.template.as_deref().map(quoted)),

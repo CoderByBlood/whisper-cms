@@ -118,6 +118,7 @@ impl Said {
         self.say("route", &request.route);
         self.say("method", &request.method);
         self.say("path", &request.path);
+        self.say("status", &request.status().unwrap_or(0).to_string());
         self.say("moment", &request.moment);
         self.say("found", &request.found);
         self.say("cut", request.cut.join(","));

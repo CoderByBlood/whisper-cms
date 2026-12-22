@@ -128,6 +128,8 @@ module. A Rust project has its settings in `Cargo.toml`, and an AssemblyScript p
 | `license` | `package.license` | `license` |
 | `homepage` | `package.homepage` | `homepage` |
 | `capabilities` | `package.metadata.whispercms.optional` | `whispercms.optional` |
+| `capabilities` | `package.metadata.whispercms.scripts` | `whispercms.scripts` |
+| `accepts` | `package.metadata.whispercms.accepts` | `whispercms.accepts` |
 
 A theme's [routes](themes.md#routes) come from `theme!` in Rust. In AssemblyScript, `whispercms.kind` is `"theme"`, and
 `whispercms.routes` binds the routes that the name of a function cannot say.
@@ -135,7 +137,9 @@ A theme's [routes](themes.md#routes) come from `theme!` in Rust. In AssemblyScri
 The manifest subscribes to the events that the module handles, and requests what the module uses: `log`
 for the log, and `observe-requests` when it handles the events of requests. Each is `required`, unless
 `optional` names it, and then the plugin runs without it where it is not granted. `host_interface` is
-the SDK's. `optional` naming a capability that the module does not use is refused.
+the SDK's, and `^0.3.2` for a plugin that proposes something. `optional` naming a capability that the module does not use is
+refused. `scripts` are the addresses that a plugin that adds scripts wants them from, and `accepts` is what a theme
+[accepts of plugins](themes.md#what-plugins-propose).
 
 ### Build
 
@@ -192,6 +196,7 @@ not signed for this: `whisper extension test` runs it only here, never for a sit
 | `format` | integer | required | `1`. |
 | `[[test]]` `name` | string | required | The test's name, unique in the file. |
 | `grants` | array of capabilities | what the manifest requests | What the site grants. |
+| `scripts` | array of texts | what the manifest wants | The addresses that the site lets [scripts](#proposals) come from. |
 | `[test.start]` | expectations | none | What `start` must give, when the plugin has one. |
 | `[[test.step]]` `send` | event | required | The event to send, such as `request.received`. |
 | `method`, `path`, `query`, `headers` | text, text, text, table of texts | `"GET"`, `"/"`, none, none | The request, for `request.received`. Only the headers that the host passes reach the plugin. |
@@ -205,6 +210,8 @@ not signed for this: `whisper extension test` runs it only here, never for a sit
 | `expect.lines-left-out` | integer | any | The lines over the limit. |
 | `expect.denied` | table of capabilities to integers | any | The calls denied for each capability; those not named, none. |
 | `expect.out-of-phase` | table of calls to integers | any | The calls made where the phase does not allow them, such as `log.write` or `events.read`; those not named, none. |
+| `expect.proposals` | array of tables | any | Every [proposal](#proposals) that is taken, in order, with its HTML as the page gets it. |
+| `expect.refused` | table of reasons to integers | any | The proposals refused for each [reason](#proposals), such as `source`; those not named, none. |
 
 An expectation that is not given is not compared. A key that is not in the table, or does not belong to
 the step's event, a value of the wrong type, and two tests with the same name are refused before anything
@@ -300,8 +307,10 @@ a capability only if both say so, and there is no grant for every extension.
 
 | Capability | What it allows |
 | ---------- | -------------- |
+| `add-scripts` | add scripts to pages; it, and whoever controls the scripts' addresses, can change what visitors see and read what they enter on the page |
 | `log` | write lines to the site's log |
 | `observe-requests` | receive the method, path, query, and some headers of each visitor request |
+| `propose-responses` | suggest changes to pages: a status, a redirect, headers, how long pages are kept, and HTML |
 | `read-content` | read all published content of the site |
 
 ```toml
@@ -312,6 +321,14 @@ need = "required"
 `need` is `required` if the extension cannot do without it: it is not loaded until it is granted. It
 is `optional` if it can: the extension is loaded, and each use is denied, counted, and told in the log.
 The module must not use a capability that the manifest does not request.
+
+`add-scripts` needs `propose-responses` too, and its grant names the addresses that scripts may come from:
+
+```toml
+[grants."acme/stats"]
+capabilities = ["observe-requests", "propose-responses", "add-scripts"]
+scripts = ["https://stats.example/js/"]
+```
 
 `observe-requests` is no function to call: it decides whether the extension receives the
 [events](#events) of visitors' requests. Without it, an extension that requires it is not loaded, and
@@ -324,7 +341,328 @@ one that requests it as optional receives only the events of the system.
 | `optional-not-granted` | An extension runs without something that it could use. | Grant it if you want to, with the lines that are shown. |
 | `needless-grant` | A grant of something that the extension does not request. | Delete it, so that a later version does not have it unnoticed. |
 | `theme-not-chosen` | Themes are installed, and `site.toml` names none. | Write `theme = "publisher/name"` under `[site]`, or keep the built-in pages. |
+| `never-accepted` | A plugin may propose, and the theme of the site accepts nothing of it. | Take the grant back, or choose another theme. |
 | `grant-without-extension` | Grants for an extension that is not installed. | Delete them, or install the extension. |
+
+## Proposals
+
+A plugin changes what visitors get by making **proposals**: small suggestions for one answer, such as *this page is gone*, *add this
+header*, or *put this before `</body>`*. WhisperCMS checks each one at once, the site's [theme](themes.md#what-plugins-propose) accepts or
+refuses kinds of them, and WhisperCMS applies what is accepted. A plugin never sees or changes the page itself. This does what filters and
+hooks do in WordPress, without the plugin's code in the page.
+
+### A plugin that proposes
+
+This plugin says that an old page is gone, keeps old posts out of search engines, tells readers of posts when the shop is closed, and
+adds a script that counts visits. In a [new project](#start-a-project), put it in the place of the starter's plugin, and delete the
+starter's tests, `tests/hello.toml` and, in Rust, `tests/hello.rs`.
+
+In Rust, `src/lib.rs`:
+
+<!-- proposals: rust src/lib.rs -->
+```rust
+//! Says what is gone, tells when the shop is closed, and counts visits.
+
+use whispercms::{
+    ContentResolved, Header, Host, Html, Insert, RequestReceived, ResponseAnswering, Script, Status,
+};
+
+/// The spring sale is over for good.
+fn on_request(request: &RequestReceived, host: &impl Host) {
+    if request.path == "/spring-sale/" {
+        let _ = host.propose(Status::GONE);
+    }
+}
+
+/// Search engines leave out what was written in 2025.
+fn on_content(content: &ContentResolved, host: &impl Host) {
+    if content.address.starts_with("/2025/") {
+        let _ = host.propose(Header::new("x-robots-tag", "noindex"));
+    }
+}
+
+/// The script goes on every page, and the notice on posts.
+fn on_answering(_: &ResponseAnswering, host: &impl Host) {
+    let notice = Html::new("<p>The shop is closed on Mondays.</p>");
+    let _ = host.propose(Insert::body_end(notice).on_kind("post"));
+    let script = Script::new("https://stats.example/js/count.js").data("site", "sea-and-salt");
+    if let Err(error) = host.add_script(Insert::body_end(script)) {
+        let _ = host.warning(&format!("visits are not counted: {error}"));
+    }
+}
+
+whispercms::plugin! {
+    request_received: on_request,
+    content_resolved: on_content,
+    response_answering: on_answering,
+}
+```
+
+In AssemblyScript, `assembly/index.ts`:
+
+<!-- proposals: assemblyscript assembly/index.ts -->
+```ts
+// Says what is gone, tells when the shop is closed, and counts visits.
+import {
+  ContentResolved,
+  Place,
+  Proposed,
+  RequestReceived,
+  ResponseAnswering,
+  Script,
+  When,
+  log,
+  propose,
+} from "@whispercms/sdk";
+
+// The spring sale is over for good.
+export function requestReceived(request: RequestReceived): void {
+  if (request.path == "/spring-sale/") propose.status(410);
+}
+
+// Search engines leave out what was written in 2025.
+export function contentResolved(content: ContentResolved): void {
+  if (content.address.startsWith("/2025/")) propose.header("x-robots-tag", "noindex");
+}
+
+// The script goes on every page, and the notice on posts.
+export function responseAnswering(_: ResponseAnswering): void {
+  const notice = "<p>The shop is closed on Mondays.</p>";
+  propose.html(Place.BodyEnd, notice, new When().onKind("post"));
+  const script = new Script("https://stats.example/js/count.js").data("site", "sea-and-salt");
+  const result = propose.script(Place.BodyEnd, script);
+  if (result != Proposed.Taken) log.warning("visits are not counted: the script was refused");
+}
+```
+
+The settings say where the script comes from, so that a site knows what to grant. The plugin does without the script where it is not
+granted. In `Cargo.toml`, the plugin's table gets this instead of `optional = []`:
+
+<!-- proposals: rust Cargo.toml -->
+```toml
+[package.metadata.whispercms]
+optional = ["add-scripts"]
+scripts = ["https://stats.example/js/"]
+```
+
+In `package.json`, its settings get the same, instead of `"optional": []`:
+
+<!-- proposals: assemblyscript package.json -->
+```json
+{
+  "whispercms": {
+    "optional": ["add-scripts"],
+    "scripts": ["https://stats.example/js/"]
+  }
+}
+```
+
+Its [test](#test) is the same in both languages, `tests/proposals.toml`:
+
+<!-- proposals: both tests/proposals.toml -->
+```toml
+format = 1
+
+[[test]]
+name = "proposes what belongs on a page"
+
+[[test.step]]
+send = "request.received"
+path = "/spring-sale/"
+expect = { proposals = [{ status = 410 }] }
+
+[[test.step]]
+send = "request.received"
+path = "/about/"
+expect = { proposals = [] }
+
+[[test.step]]
+send = "content.resolved"
+address = "/2025/12/17/first/"
+expect = { proposals = [{ header = ["x-robots-tag", "noindex"] }] }
+
+[[test.step]]
+send = "response.answering"
+[test.step.expect]
+proposals = [
+    { insert = "body-end", html = "<p>The shop is closed on Mondays.</p>", when = { kinds = ["post"] } },
+    { insert = "body-end", script = "https://stats.example/js/count.js", data = { site = "sea-and-salt" } },
+]
+
+[[test]]
+name = "does without the script"
+grants = ["log", "observe-requests", "propose-responses"]
+
+[[test.step]]
+send = "response.answering"
+expect = { outcome = "completed", denied = { add-scripts = 1 } }
+```
+
+### What can be proposed
+
+| Kind | Rust | AssemblyScript | As JSON | Needs |
+| ---- | ---- | -------------- | ------- | ----- |
+| `status` | `Status::GONE` | `propose.status(410)` | `{"status":410}` | `propose-responses` |
+| `redirect` | `Redirect::to("/new/")`, `.permanent()` | `propose.redirect("/new/", true)` | `{"redirect":"/new/","permanent":true}` | `propose-responses` |
+| `header` | `Header::new(name, value)` | `propose.header(name, value)` | `{"header":["x-robots-tag","noindex"]}` | `propose-responses` |
+| `meta` | `Meta::name(name, content)`, `Meta::property(…)` | `propose.meta(place, name, content)`, `propose.property(…)` | `{"insert":"head-end","meta":{"name":"description","content":"Boats"}}` | `propose-responses` |
+| `link` | `Link::new(rel, href)` | `propose.link(place, rel, href)` | `{"insert":"head-end","link":{"rel":"canonical","href":"https://example.com/a/"}}` | `propose-responses` |
+| `html` | `Html::new(html)` | `propose.html(place, html)` | `{"insert":"body-end","html":"<p>Closed.</p>"}` | `propose-responses` |
+| `script` | `Script::new(address)` | `propose.script(place, script)` | `{"insert":"body-end","script":"https://stats.example/js/s.js"}` | `add-scripts` |
+
+In Rust, `host.propose(…)` makes a proposal, and `host.add_script(…)` one of a script; `Insert::body_end(…)` and its siblings say where an
+entry, HTML, or a script goes. They can be made while handling `request.received`, `content.resolved`, and `response.answering`. If the
+handler then fails, none of its proposals counts.
+
+A **status** is one of these. The visitor gets the theme's page for what is not found with this status, and the theme is told nothing of
+what is there:
+
+| Status | Meaning |
+| ------ | ------- |
+| 403 | The visitor may not see it. |
+| 404 | It is not there. |
+| 410 | It is gone for good. |
+| 451 | It may not be shown for legal reasons. |
+| 503 | It is not available now. |
+
+**A status is no safe way to withdraw content.** Without a theme, and whenever the theme or the plugin fails, visitors get the content, on
+WhisperCMS's [built-in pages](themes.md#the-built-in-pages), which ignore proposals. To take content away, unpublish it: make it a draft.
+
+A **redirect** leads to another address of the same site: 302, or 301 when it is permanent.
+
+Both are possible in `request.received` and `content.resolved`, before the page is made. The first that the theme accepts wins, in the
+[order of the plugins](#the-order-of-plugins), and the others are in conflict with it. They apply to pages, to what is not found, and to the
+theme's own addresses. Media, assets, and the site's own redirects stay as they are.
+
+A **header** is one of these. The checks of a [theme's headers](themes.md#headers) hold too:
+
+| Header | What a plugin may set | When the page has it already |
+| ------ | --------------------- | ---------------------------- |
+| `cache-control` | any caching, such as `public, max-age=600` | the theme's stays; without one, it takes the place of `no-cache` |
+| `content-language` | any | the first stays |
+| `content-security-policy` | one policy with the directives below | both are sent, and browsers apply both: it can only be stricter |
+| `cross-origin-opener-policy` | any | the first stays |
+| `link` | one link with `rel`, one of the relations below | both are sent |
+| `permissions-policy` | any | the first stays |
+| `referrer-policy` | `no-referrer`, `origin`, `origin-when-cross-origin`, `same-origin`, `strict-origin`, or `strict-origin-when-cross-origin` | the first stays |
+| `retry-after` | any | the first stays |
+| `vary` | any | both are sent |
+| `x-robots-tag` | any | the first stays |
+
+Every other header is refused, `Set-Cookie` too. Visitors and caches keep a page as long as `cache-control` says, and nothing reaches them before
+that: neither a correction nor a page that is taken away. So cache pages for minutes rather than days.
+
+- Directives of a policy: `base-uri`, `child-src`, `connect-src`, `default-src`, `font-src`, `form-action`, `frame-ancestors`, `frame-src`, `img-src`,
+  `manifest-src`, `media-src`, `object-src`, `require-trusted-types-for`, `sandbox`, `script-src`, `script-src-attr`, `script-src-elem`, `style-src`,
+  `style-src-attr`, `style-src-elem`, `trusted-types`, `upgrade-insecure-requests`, and `worker-src`. Those that would report to another
+  address are refused.
+- Relations of a `link` header: `dns-prefetch`, `preconnect`, `prefetch`, `preload`, and those of a `link` entry.
+
+What is **inserted** goes to one of four places. `meta` and `link` belong in the head, HTML in the body, and a script anywhere:
+
+| Place | Where |
+| ----- | ----- |
+| `head-start` | after `<head>` |
+| `head-end` | before `</head>` |
+| `body-start` | after `<body>` |
+| `body-end` | before `</body>` |
+
+- A `meta` entry has a `name` or a `property`, and `content`. The names `color-scheme`, `referrer`, `theme-color`, and `viewport` are the theme's.
+- A `link` entry has `rel` and `href`, and may have `hreflang`, `title`, and `type`. `rel` is `alternate`, `author`, `canonical`, `help`, `license`, `me`,
+  `next`, `prev`, `search`, or `webmention`.
+- HTML may have what [content may have](configuration.md#html-in-content) on this site, whole by itself: elements that are left open are closed.
+  With anything else, it is refused.
+- A script has an `https://` address that the site's [grant](#capabilities) names. It loads with `defer` unless it says `async` or `module`, and may have
+  `integrity`, the digest that browsers compare, and at most 10 `data-` attributes. `add-scripts` lets a plugin, and whoever controls the
+  script's address, change what visitors see and read what they enter on the page.
+
+An insertion can have **conditions**, and is for every page without them. All that are given must hold:
+
+| Condition | Rust | AssemblyScript | As JSON |
+| --------- | ---- | -------------- | ------- |
+| the page is of one of these [kinds](themes.md#routes), at most 20 | `.on_kind("post")` | `new When().onKind("post")` | `"when":{"kinds":["post"]}` |
+| the visitor's path starts with this | `.below("/blog/")` | `new When().below("/blog/")` | `"when":{"path":"/blog/"}` |
+
+### Limits of proposals
+
+| What | At most |
+| ---- | ------- |
+| Proposals of a handler | 16 |
+| One insertion | 16 KiB |
+| All insertions of a handler | 128 KiB |
+| All insertions of a page | 128 KiB |
+| One proposal, as JSON | 128 KiB |
+
+A proposal costs 100 units of [work](#budgets) and 1 more for each 32 bytes. HTML costs 10,000 more, and 100 for each byte.
+
+### Refused proposals
+
+A proposal that breaks a rule is refused at once, and the handler goes on. The SDKs give the reason, and a module gets the number:
+
+| Number | Reason | Meaning |
+| ------ | ------ | ------- |
+| 1 | `malformed` | It is not the JSON of a proposal. |
+| 2 | `too-many` | The handler made 16 already. |
+| 3 | `too-large` | It is larger than a limit, alone or with the handler's others. |
+| 4 | `too-late` | It is a status or a redirect, and the page is made. |
+| 5 | `status` | The status is not on the list. |
+| 6 | `address` | A redirect leads away from the site, or to the address that was asked for. |
+| 7 | `header` | The header is not on the list. |
+| 8 | `value` | A value is not valid, or would weaken the page. |
+| 9 | `place` | The entry does not belong at this place. |
+| 10 | `entry` | The name of a `meta` entry, or the relation of a link, is not on the list. |
+| 11 | `markup` | The HTML has something that the site does not permit in content. |
+| 12 | `source` | The site does not grant scripts from this address. |
+
+The log has the reason at most once a minute for each plugin, and the metric `whisper.proposals.refused` counts every one.
+
+### What becomes of a proposal
+
+A proposal that was taken gets a decision when the page is there:
+
+| Decision | Meaning |
+| -------- | ------- |
+| `applied` | The visitor gets it. |
+| `discarded` | The theme does not accept it. |
+| `conflict` | The page, or a proposal before it, has something else in its place. |
+| `no-place` | The page has no such place: a theme's page without `</body>` has no `body-end`. |
+| `not-here` | Its condition does not hold for this page. |
+| `too-large` | The page has 128 KiB of insertions already. |
+| `no-theme` | No theme made this answer. |
+
+### The order of plugins
+
+The first plugin wins, and what is inserted at one place comes in the order of the plugins. That is the order of their full names, unless the site names
+some first in [`site.plugin_order`](configuration.md#site-configuration):
+
+```toml
+[site]
+plugin_order = ["acme/redirects", "acme/seo"]
+```
+
+### See what plugins do
+
+`whisper serve --development` shows in the headers of each page what the plugins did, and `--dry-run` with it applies nothing:
+
+```sh
+whisper serve --development --dry-run
+curl -sI http://127.0.0.1:8080/2025/12/17/first/
+```
+
+```text
+x-whisper-route: post
+x-whisper-handlers: acme/seo content.resolved completed 0.4ms, acme/shop response.answering completed 0.2ms
+x-whisper-proposals: acme/seo header x-robots-tag applied, acme/shop html body-end discarded
+```
+
+| Header | What it has |
+| ------ | ----------- |
+| `X-Whisper-Route` | the route of the theme that answered |
+| `X-Whisper-Handlers` | each handler that ran, with its event, how it ended, and how long it took |
+| `X-Whisper-Proposals` | each proposal with its kind, its header or place, and its decision; and refused ones, as `refused:` and the reason |
+
+A header without anything to say is left out, and one over 4,096 bytes ends in `+N more`. No values, addresses, or HTML are in them. The mode
+is only for the machine that the server runs on: a server that others can reach, or that is behind a proxy, does not start with it.
 
 ## The sandbox
 
@@ -441,11 +779,21 @@ homepage = "https://acme.example/gallery"
 | `events` | array of strings | no | — | The events it subscribes to, such as `["request.received"]`; plugins only. |
 | `routes` | array of strings | no | — | The routes it answers, such as `["GET post", "GET fallback"]`; themes only, which need `GET fallback`. |
 | `template_language` | string | no | — | The language of its templates, `jinja`; themes with templates only. |
+| `accepts.status` | boolean | no | true | Whether the theme accepts the statuses that plugins suggest. |
+| `accepts.redirect` | boolean | no | true | Whether the theme accepts the redirects that plugins suggest. |
+| `accepts.headers` | boolean | no | true | Whether the theme accepts the headers that plugins add, but for content policies. |
+| `accepts.content_policy` | boolean | no | true | Whether the theme accepts the content policies that plugins add. |
+| `accepts.scripts` | boolean | no | true | Whether the theme accepts the scripts that plugins add; each needs its place too. |
+| `accepts.head_start` | boolean | no | true | Whether the theme accepts what plugins insert at the start of the head. |
+| `accepts.head_end` | boolean | no | true | Whether the theme accepts what plugins insert at the end of the head. |
+| `accepts.body_start` | boolean | no | true | Whether the theme accepts what plugins insert at the start of the body. |
+| `accepts.body_end` | boolean | no | true | Whether the theme accepts what plugins insert at the end of the body. |
 
 The name before the `/` in `id` is the publisher's name in the site's policy. It and the
 extension's name are also names of folders, so the rules for files' names hold for them too.
 
-A capability is requested as [above](#capabilities), with the setting `need`.
+A capability is requested as [above](#capabilities), with the setting `need`. `add-scripts` may also have `from`, the addresses that its scripts come
+from, which reports suggest to grant.
 
 `events` lists the [events](#events) that the extension handles, each once. A theme has none.
 Because TOML puts every setting after a table into that table, write `events` before the first
@@ -457,13 +805,15 @@ Write it before any table too.
 `template_language` names the language that a theme's templates are written in
 ([Templates](templates.md)). A theme that has templates names one; a plugin has none.
 
+`[accepts]` says what a theme accepts of what plugins propose. It accepts everything that it does not mention. A plugin has no such table.
+
 Any other setting is refused. `configuration` and `agents` are refused with
 `not-supported-yet`: later versions of WhisperCMS will support them.
 
 ### The host interface
 
 The **host interface** is what WhisperCMS offers to modules. It has a version of its own, which is
-`0.3.1` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
+`0.3.2` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
 version, and `>=1.2, <1.5` those between. An extension whose range does not include the version of
 the running WhisperCMS is refused with `incompatible-host`, which says which of the two to update.
 
@@ -476,7 +826,7 @@ and exports that do not fit the host interface.
 
 ## The host interface for modules
 
-This is all of version 0.3.1. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
+This is all of version 0.3.2. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
 reference for a module written in another language.
 
 ### What WhisperCMS calls
@@ -503,6 +853,8 @@ Any other import is refused. A module that imports one of these also exports its
 | `whispercms:theme` | `answer` | `(i32, i32) -> (i32)` | — |
 | `whispercms:content` | `find` | `(i32, i32) -> (i32)` | `read-content` |
 | `whispercms:content` | `read` | `(i32, i32) -> (i32)` | `read-content` |
+| `whispercms:response` | `propose` | `(i32, i32) -> (i32)` | `propose-responses` |
+| `whispercms:script` | `propose` | `(i32, i32) -> (i32)` | `add-scripts` |
 
 `write(level, address, length)` writes a line to the site's log, with the extension's name. `level` is
 0 for debug, 1 for information, 2 for a warning, and 3 for an error. `address` and `length` say where
@@ -537,6 +889,11 @@ length of the request's data. All texts are UTF-8, and all data is JSON.
 
 `find` and `read` return `-2` when the extension is not granted `read-content`.
 
+`propose(address, length)` of `whispercms:response` and of `whispercms:script` makes the [proposal](#proposals) whose JSON is there. The second is
+only for scripts, and needs `propose-responses` too. They return `0` when the proposal was taken, `-2` when the extension is not
+granted the capability, and otherwise the number of [the reason](#refused-proposals). JSON that is not UTF-8 is a fault, as bytes outside
+the memory are.
+
 A call that is not allowed where it is made returns `-1` and does nothing. It is counted, and told in
 the log at most once a minute for each extension. The table of [phases](#phases) says which calls are
 allowed where.
@@ -560,8 +917,7 @@ A server that stops gives requests, and the handlers of `response.sent` and `sys
 30 seconds together. They run side by side, so the last `response.sent` can come after
 `system.stopping`.
 
-In this version events are only observed: what a handler does changes no answer. Handlers that
-change answers come with later versions of the host interface.
+A handler sees what happens, and changes an answer only by its [proposals](#proposals).
 
 ### The data of an event
 
@@ -604,13 +960,13 @@ only what that phase allows:
 | ----- | --------- | ------------- |
 | start | `whispercms_start` | `log.write` |
 | observe | WhisperCMS gathers the request and finds its content | — |
-| propose | handlers of `request.received` and `content.resolved`, in this order | `log.write`, `events.read` |
+| propose | handlers of `request.received` and `content.resolved`, in this order | `log.write`, `events.read`, `response.propose`, `script.propose` |
 | answer | the theme's handler answers its route; then handlers of `response.answering`, with what propose allows | `log.write`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, `content.read` |
-| apply | WhisperCMS applies the answer; handlers that change it come later | — |
+| apply | WhisperCMS applies to the page what plugins proposed and the theme accepts | — |
 | finalize | handlers of `response.sent`, after the answer was sent | `log.write`, `events.read` |
 | system | handlers of `system.started` and `system.stopping` | `log.write`, `events.read` |
 
-The handlers of one event run one after another, in the order of the extensions' full names. A handler
+The handlers of one event run one after another, in the [order of the plugins](#the-order-of-plugins). A handler
 cannot cause another event.
 
 ### Budgets
@@ -623,7 +979,7 @@ events get what an invocation may take. A handler that does not run, because its
 quarantine or no place is free, leaves its share unused.
 
 A handler that fails, or runs out of its share, counts as a failure towards
-[quarantine](#quarantine). The answer is not affected.
+[quarantine](#quarantine). The answer is as it would be without this handler.
 
 ### An example
 
@@ -764,6 +1120,7 @@ A package is refused with every problem that can be found, each with its file an
 | `theme-events` | A theme subscribes to events. | Delete `events`, or make it a plugin. |
 | `template-language` | A theme has templates and names no language, or one that this version does not have; or a plugin names one. | Name `jinja`, or delete `template_language` from a plugin. |
 | `plugin-routes` | A plugin has `routes`, which only themes have. | Delete `routes`, or make it a theme. |
+| `plugin-accepts` | A plugin has `[accepts]`, which only themes have. | Delete it, or make it a theme. |
 | `route-syntax` | A route is not written as routes are. | Write it as `GET post`, or as `GET /projects/{name}/`. |
 | `route-method` | A route is for another method than `GET`. | Write `GET`, which also answers `HEAD`. |
 | `route-kind` | A route names a page kind that does not exist. | Correct its name. |
@@ -788,6 +1145,8 @@ A package is refused with every problem that can be found, each with its file an
 | `theme-not-installed` | `site.theme` names a theme that is not installed. | Install it, or name another. |
 | `theme-not-a-theme` | `site.theme` names a plugin. | Name a theme. |
 | `theme-refused` | `site.theme` names a theme whose package has problems. | Correct them, or name another. |
+| `plugin-not-installed` | `site.plugin_order` names a plugin that is not installed. | Install it, or delete its name. |
+| `not-a-plugin` | `site.plugin_order` names a theme. | Delete its name: a theme handles no events. |
 | `route-taken` | An address of the theme's own could also be that of content, an archive, a listing, a redirect, or media. Visitors would see that, not the theme's page. | Give what is there another address, or choose another theme. |
 | `assets-taken` | Content, a listing, or an archive is at `/assets/` or below it, where the files of the theme are. | Give it another address, or choose another theme. |
 | `unfinished-install` | An install was stopped while it replaced a package. | Run the install again. |

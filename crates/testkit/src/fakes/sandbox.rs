@@ -6,7 +6,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use application::extensions::{
     Call, Invocation, LookupRefusal, Sandbox, SandboxError, Surroundings,
 };
-use domain::extension::{Access, Capability, Ending};
+use domain::extension::{Access, Capability, Ending, HostCall};
+use domain::proposal::ProposalRefusal;
 
 /// Runs nothing. It says of each module what it was told to, and records what it was asked. A
 /// module of which it was told nothing comes to its end at once.
@@ -14,6 +15,7 @@ use domain::extension::{Access, Capability, Ending};
 pub struct FakeSandbox {
     refused: BTreeMap<Vec<u8>, String>,
     lookups: BTreeMap<Vec<u8>, Vec<String>>,
+    proposals: BTreeMap<Vec<u8>, Vec<(HostCall, String)>>,
     // Interior mutability: the port works through `&self`, and tests inspect the calls afterwards.
     // A `Mutex` keeps the fake `Sync`.
     state: Mutex<State>,
@@ -26,6 +28,7 @@ struct State {
     runs: Vec<(Vec<u8>, Access)>,
     calls: Vec<Call>,
     replies: Vec<Result<String, LookupRefusal>>,
+    answers: Vec<Result<(), ProposalRefusal>>,
 }
 
 impl FakeSandbox {
@@ -52,6 +55,24 @@ impl FakeSandbox {
         let lookups = lookups.iter().map(|one| (*one).to_owned()).collect();
         self.lookups.insert(module.to_vec(), lookups);
         self
+    }
+
+    /// A fake in which every run of `module` that handles an event makes `proposals`, one after the
+    /// other, whatever its access is.
+    #[must_use]
+    pub fn proposing(mut self, module: &[u8], proposals: &[(HostCall, &str)]) -> Self {
+        let proposals = proposals
+            .iter()
+            .map(|(call, proposal)| (*call, (*proposal).to_owned()))
+            .collect();
+        self.proposals.insert(module.to_vec(), proposals);
+        self
+    }
+
+    /// What the proposals of every run were answered, in order.
+    #[must_use]
+    pub fn answers(&self) -> Vec<Result<(), ProposalRefusal>> {
+        self.lock().answers.clone()
     }
 
     /// What the lookups of every run were answered, in order.
@@ -134,14 +155,24 @@ impl Sandbox for FakeSandbox {
             .map(|lookup| surroundings.find(lookup.as_bytes()).map(str::to_owned))
             .collect();
         let bad = bad(&replies);
+        let proposals = self.proposals.get(module).into_iter().flatten();
+        let answers: Vec<_> = proposals
+            .filter(|_| call.event.is_some())
+            .map(|(call, proposal)| surroundings.propose(*call, proposal.as_bytes()))
+            .collect();
         let mut state = self.lock();
         state.runs.push((module.clone(), access.clone()));
         state.calls.push(call.clone());
         state.replies.extend(replies);
+        state.answers.extend(&answers);
         drop(state);
-        bad.map_or_else(
+        let mut result = bad.map_or_else(
             || self.result(module, access),
             |reason| Invocation::ended(Ending::Fault { reason }),
-        )
+        );
+        for refusal in answers.into_iter().filter_map(Result::err) {
+            *result.refused.entry(refusal).or_default() += 1;
+        }
+        result
     }
 }

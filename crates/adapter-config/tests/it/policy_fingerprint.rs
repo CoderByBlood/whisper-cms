@@ -44,11 +44,17 @@ fn reversed(role: &Role) -> Role {
 
 /// The fingerprint of a site whose policy files hold `roles` and `identities`.
 fn fingerprint(roles: &str, identities: &str) -> Result<PolicyFingerprint, String> {
+    fingerprint_of(&[("roles.toml", roles), ("identities.toml", identities)])
+}
+
+/// The fingerprint of a site whose policy has `files`.
+fn fingerprint_of(files: &[(&str, &str)]) -> Result<PolicyFingerprint, String> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let policy = dir.path().join("policy");
     fs::create_dir(&policy).map_err(|e| e.to_string())?;
-    fs::write(policy.join("roles.toml"), roles).map_err(|e| e.to_string())?;
-    fs::write(policy.join("identities.toml"), identities).map_err(|e| e.to_string())?;
+    for (name, text) in files {
+        fs::write(policy.join(name), text).map_err(|e| e.to_string())?;
+    }
     load_policy(
         &TomlFiles,
         &FakePolicyEngine::default(),
@@ -131,4 +137,28 @@ fn a_changed_rule_changes_the_fingerprint() {
         );
         assert_ne!(fingerprint(&changed_roles, &changed_people).unwrap(), base);
     }
+}
+
+/// specs/026-plugin-response-proposals FR-017.
+#[test]
+fn where_scripts_may_come_from_is_a_rule() {
+    let people = render_identities(&identities().unwrap());
+    let roles = render_roles(&default_roles());
+    let with = |scripts: &str| {
+        let grants = format!(
+            "schema = 1\nkind = \"grants\"\n\n[grants.\"acme/stats\"]\n\
+             capabilities = [\"add-scripts\", \"propose-responses\"]\nscripts = [{scripts}]\n"
+        );
+        let files = [
+            ("roles.toml", roles.as_str()),
+            ("identities.toml", people.as_str()),
+            ("grants.toml", grants.as_str()),
+        ];
+        fingerprint_of(&files).unwrap()
+    };
+    let (a, b) = ("\"https://a.example/js/\"", "\"https://b.example/s.js\"");
+    let both = with(&format!("{a}, {b}"));
+    assert_eq!(with(&format!("{b}, {a}")), both);
+    assert_ne!(with(a), both);
+    assert_ne!(with(a), with(b));
 }

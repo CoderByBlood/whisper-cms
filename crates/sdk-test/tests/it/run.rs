@@ -392,3 +392,89 @@ fn each_value_of_a_context_is_written_as_its_type() {
         "{text}"
     );
 }
+
+/// specs/026-plugin-response-proposals/contracts/test-file.md.
+#[test]
+fn what_a_plugin_proposes_is_expected_and_reported() {
+    let plugin = built("rust", "proposals");
+    let robots = r#"{"header":["x-robots-tag","noindex"]}"#;
+    let expect = Expect::outcome(Outcome::Completed)
+        .proposal(r#"{"status":410}"#)
+        .unwrap();
+    let test = plugin
+        .test("proposes")
+        .scripts("https://stats.example/js/")
+        .send(Step::request("GET", "/gone/").expect(expect))
+        .send(Step::request("GET", "/refused/").expect(Expect::nothing().refused("source", 1)))
+        .send(Step::request("GET", "/").expect(Expect::nothing().no_proposals()));
+    let report = run(&test);
+    let steps = report.steps();
+    // The start proposes something, which it may not.
+    assert_eq!(steps[0].out_of_phase["response.propose"], 1);
+    assert_eq!(steps[1].differences, []);
+    assert_eq!(steps[1].proposals[0]["status"], 410);
+    // Everything else that was refused was not expected.
+    assert!(steps[2].differences.iter().all(|one| one.expected == "0"));
+    assert_eq!(steps[2].refused["source"], 1);
+    assert_eq!(steps[2].proposals[0].to_string(), robots);
+    assert_eq!(steps[3].differences, []);
+    let elsewhere = plugin
+        .test("no scripts")
+        .scripts("https://other.example/")
+        .send(
+            Step::answering(200).expect(
+                Expect::nothing()
+                    .refused("source", 3)
+                    .refused("too-late", 1),
+            ),
+        );
+    let report = run(&elsewhere);
+    report.assert_passed();
+}
+
+#[test]
+fn what_plugins_propose_for_a_page_is_decided() {
+    let theme = built("rust", "theme-small");
+    let step = Step::get("/")
+        .proposal(
+            "acme/notice",
+            r#"{"insert":"body-end","html":"<hr>","when":null}"#,
+        )
+        .and_then(|step| step.proposal("acme/late", r#"{"header":["x-robots-tag","noindex"]}"#))
+        .unwrap()
+        .expect(
+            Expect::nothing()
+                // Its page has no tag `</body>`.
+                .decision("no-place")
+                .decision("applied")
+                .header("x-robots-tag", "noindex")
+                .page_without("<hr>"),
+        );
+    let report = run(&theme.test("decided").site(SITE).moment(MOMENT).send(step));
+    report.assert_passed();
+    let last = report.steps().last().unwrap();
+    assert_eq!(last.decisions, ["no-place", "applied"]);
+}
+
+#[test]
+fn a_proposal_is_written_as_toml() {
+    let plugin = Plugin::at_with(whisper(), "/p");
+    let json = r#"{"a":[1,true,null,"b"],"c":{"d e":4.5},"f":null}"#;
+    let expect = Expect::nothing().proposal(json).unwrap();
+    let step = Step::request("GET", "/").expect(expect);
+    let text = plugin.test("t").send(step).to_file();
+    let table = r#"{ a = [1, true, "b"], c = { "d e" = 4.5 } }"#;
+    assert!(text.contains(&format!("proposals = [{table}]")), "{text}");
+    let step = Step::get("/").proposal("acme/a", json).unwrap();
+    let text = plugin.test("t").send(step).to_file();
+    assert!(
+        text.contains(r#"proposals = [{ from = "acme/a", a = [1"#),
+        "{text}"
+    );
+    for none in ["410", "{", "[]"] {
+        let error = Expect::nothing().proposal(none).unwrap_err();
+        assert!(matches!(error, Error::NoProposal { .. }), "{error:?}");
+        assert!(error.to_string().starts_with(&format!("`{none}` is not")));
+        assert!(Step::get("/").proposal("acme/a", none).is_err());
+    }
+}

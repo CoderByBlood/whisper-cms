@@ -5,8 +5,9 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use domain::extension::{Access, Capability, EXTENSIONS_DIRECTORY, Need, PackagePath, Requests};
+use domain::extension::{Access, Capability, EXTENSIONS_DIRECTORY, Manifest, Need, PackagePath};
 use domain::policy::{ExtensionId, PolicySet};
+use domain::proposal::ScriptSources;
 
 use super::InstalledExtensions;
 use super::contents::at;
@@ -24,15 +25,18 @@ pub enum NoticeCode {
     OptionalNotGranted,
     /// Themes are installed, and the site names none.
     ThemeNotChosen,
+    /// A plugin may propose what the site's theme never accepts.
+    NeverAccepted,
 }
 
 impl NoticeCode {
     /// Every kind of notice.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::NeedlessGrant,
         Self::GrantWithoutExtension,
         Self::OptionalNotGranted,
         Self::ThemeNotChosen,
+        Self::NeverAccepted,
     ];
 
     /// The stable name in reports.
@@ -43,6 +47,7 @@ impl NoticeCode {
             Self::GrantWithoutExtension => "grant-without-extension",
             Self::OptionalNotGranted => "optional-not-granted",
             Self::ThemeNotChosen => "theme-not-chosen",
+            Self::NeverAccepted => "never-accepted",
         }
     }
 }
@@ -95,9 +100,9 @@ pub fn review_grants(
                      without it",
                     capability.allows()
                 ),
-                help: grant_help(policy, id, requests),
+                help: grant_help(policy, manifest),
             })),
-            Err(missing) => problems.extend(not_granted(&file, policy, id, requests, &missing)),
+            Err(missing) => problems.extend(not_granted(&file, policy, manifest, &missing)),
         }
         let needless = grants.iter().filter(|one| !requests.contains_key(one));
         notices.extend(needless.map(|capability| Notice {
@@ -134,13 +139,12 @@ pub fn review_grants(
     (problems, notices)
 }
 
-/// The problems that the extension `id`, whose manifest `file` has `requests`, requires `missing`,
-/// which `policy` does not grant.
+/// The problems that the extension of `manifest`, which is in `file`, requires `missing`, which
+/// `policy` does not grant.
 pub(super) fn not_granted(
     file: &Path,
     policy: &PolicySet,
-    id: &ExtensionId,
-    requests: &Requests,
+    manifest: &Manifest,
     missing: &BTreeSet<Capability>,
 ) -> Vec<Problem> {
     let problem = |capability: &Capability| {
@@ -154,14 +158,14 @@ pub(super) fn not_granted(
             ),
         )
         .setting(format!("capabilities.{capability}"))
-        .help(Some(grant_help(policy, id, requests)))
+        .help(Some(grant_help(policy, manifest)))
     };
     missing.iter().map(problem).collect()
 }
 
-/// How to grant everything in `requests` to `id`.
-fn grant_help(policy: &PolicySet, id: &ExtensionId, requests: &Requests) -> String {
-    let advice = grant_advice(policy, id, requests);
+/// How to grant everything that `manifest` requests.
+fn grant_help(policy: &PolicySet, manifest: &Manifest) -> String {
+    let advice = grant_advice(policy, manifest);
     advice.map_or_default(|advice| format!("if you want to allow this, {advice}"))
 }
 
@@ -180,13 +184,10 @@ impl fmt::Display for GrantAdvice {
     }
 }
 
-/// How to grant `id` everything in `requests`. `None` when `policy` grants all of it.
+/// How to grant everything that `manifest` requests. `None` when `policy` grants all of it.
 #[must_use]
-pub fn grant_advice(
-    policy: &PolicySet,
-    id: &ExtensionId,
-    requests: &Requests,
-) -> Option<GrantAdvice> {
+pub fn grant_advice(policy: &PolicySet, manifest: &Manifest) -> Option<GrantAdvice> {
+    let (id, requests) = (manifest.id(), &manifest.capabilities);
     let grants = policy.granted(id);
     if requests.keys().all(|one| grants.contains(one)) {
         return None;
@@ -207,9 +208,26 @@ pub fn grant_advice(
         .map(|(one, _)| format!("# `{one}` is optional: the extension also runs without it.\n"))
         .collect();
     let optional = optional.concat();
+    let scripts = requests
+        .contains_key(&Capability::AddScripts)
+        .then(|| script_lines(&policy.scripts(id), &manifest.scripts));
     let lines = format!(
-        "{head}{optional}[grants.\"{id}\"]\ncapabilities = [{}]",
-        names.join(", ")
+        "{head}{optional}[grants.\"{id}\"]\ncapabilities = [{}]{}",
+        names.join(", "),
+        scripts.unwrap_or_default()
     );
     Some(GrantAdvice { action, lines })
+}
+
+/// The lines that grant scripts: from what is `granted` already, or else from what is `wanted`.
+fn script_lines(granted: &ScriptSources, wanted: &ScriptSources) -> String {
+    let sources = if granted.is_empty() { wanted } else { granted };
+    let sources: Vec<_> = sources.iter().map(|one| format!("\"{one}\"")).collect();
+    if sources.is_empty() {
+        "\n# Name the addresses that its scripts come from. Its publisher says which these are.\n\
+         scripts = []"
+            .to_owned()
+    } else {
+        format!("\nscripts = [{}]", sources.join(", "))
+    }
 }

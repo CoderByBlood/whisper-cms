@@ -557,6 +557,10 @@ fn an_export_without_a_documentation_comment_is_a_finding_with_its_line() {
             3,
         ),
         ("x;\n */\nexport let g = 1;\n", 3),
+        (
+            "/** H. */\nexport enum H {\n  /** I. */\n  I = -1,\n  J,\n}\n",
+            5,
+        ),
     ];
     for (text, line) in cases {
         assert_eq!(

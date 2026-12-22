@@ -84,6 +84,13 @@ fn the_shipped_lists_name_the_clients_for_models_and_the_places_of_the_gateway()
     for name in ["domain", "application", "adapter-http", "adapter-sandbox"] {
         assert!(path.crates.contains(name), "{name}");
     }
+    for name in [
+        "application::proposals",
+        "application::serving",
+        "application::themes",
+    ] {
+        assert!(path.roots.contains(name), "{name}");
+    }
     Ok(())
 }
 

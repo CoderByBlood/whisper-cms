@@ -329,7 +329,7 @@ the site, selected in site configuration. Adds the theme API to the SDK. *(IX)*
 
 ### 26. Plugins and response proposals
 
-**Status:** Planned
+**Status:** Implemented — specs/026-plugin-response-proposals/
 
 Let plugins subscribe to events and return typed response proposals, such as status suggestions,
 header additions, and transform descriptors (for example, "insert this snippet before `</head>`").

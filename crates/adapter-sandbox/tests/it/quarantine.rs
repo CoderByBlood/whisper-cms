@@ -12,7 +12,7 @@ use adapter_sandbox::{MemoryStates, WasmSandbox};
 use application::extensions::{
     Call, CheckPorts, InvokePorts, Invoked, LoadPorts, LoadedExtensions, invoke, load_installed,
 };
-use domain::extension::Health;
+use domain::extension::{Health, PluginOrder};
 use domain::policy::{AdminIdentity, DisplayName, ExtensionId, IdentityName, PolicySet, Publisher};
 use testkit::fakes::{
     FakeConfigurationFiles, FakeMetrics, FakeModuleReader, FakePackageFiles, FakeSignatures,
@@ -64,7 +64,13 @@ fn loaded(
         },
         sandbox,
     };
-    load_installed(&ports, Path::new("/x"), &policy, None).without_templates()
+    load_installed(
+        &ports,
+        Path::new("/x"),
+        &policy,
+        (None, &PluginOrder::default()),
+    )
+    .without_templates()
 }
 
 #[test]

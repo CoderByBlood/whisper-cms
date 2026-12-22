@@ -133,6 +133,13 @@ pub const SITE_SCHEMA: &[Field] = &[
         summary: "The theme that shows the site, `publisher/name`; the built-in pages do when none.",
     },
     Field {
+        name: "site.plugin_order",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: None,
+        summary: "The plugins that run first, in this order; the others follow by their full names.",
+    },
+    Field {
         name: "taxonomies",
         kind: FieldKind::Table,
         required: false,

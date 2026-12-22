@@ -1,8 +1,8 @@
-//! The commands of host interface 0.3.0 and their results (docs/guide/extensions.md, *Functions*).
+//! The commands of host interface 0.3.2 and their results (docs/guide/extensions.md, *Functions*).
 
 use std::fmt;
 
-use crate::Event;
+use crate::{Event, Insert, Proposal, Propose, ProposeError, Script};
 
 /// How much a line of the log matters.
 ///
@@ -122,6 +122,52 @@ pub trait Host {
     /// `whispercms:events.read`: copies the data of the event being handled into `into`, if it is
     /// large enough, and returns its length either way; `-1` when there is no event to read.
     fn read(&self, into: &mut [u8]) -> i32;
+
+    /// `whispercms:response.propose`: proposes what the JSON `proposal` says, and returns `0` when it
+    /// was taken, `-1` where nothing can be proposed, `-2` when the site does not grant
+    /// `propose-responses`, and otherwise the number of a [`Refusal`](crate::Refusal). A host that does
+    /// not have the function grants nothing.
+    fn write_proposal(&self, proposal: &[u8]) -> i32 {
+        let _ = proposal;
+        -2
+    }
+
+    /// `whispercms:script.propose`: does so with a script, which also needs `add-scripts`.
+    fn write_script(&self, proposal: &[u8]) -> i32 {
+        let _ = proposal;
+        -2
+    }
+
+    /// Proposes `what` for the answer to the visitor: a [`Status`](crate::Status), a
+    /// [`Redirect`](crate::Redirect), a [`Header`](crate::Header), or an [`Insert`]. The theme accepts
+    /// it or not, which the plugin is not told.
+    ///
+    /// ```
+    /// use whispercms::{Header, Host, Insert, Meta, Recorder};
+    ///
+    /// let host = Recorder::new();
+    /// let _ = host.propose(Header::new("x-robots-tag", "noindex"));
+    /// let _ = host.propose(Insert::head_end(Meta::name("description", "Boats")));
+    /// assert_eq!(host.proposals().len(), 2);
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`ProposeError`], when the host did not take it.
+    fn propose(&self, what: impl Propose) -> Result<(), ProposeError> {
+        let proposal: Proposal = what.into();
+        ProposeError::result(self.write_proposal(proposal.to_string().as_bytes()))
+    }
+
+    /// Proposes to add a script to the page.
+    ///
+    /// # Errors
+    ///
+    /// As [`Host::propose`].
+    fn add_script(&self, script: Insert<Script>) -> Result<(), ProposeError> {
+        let proposal: Proposal = script.into();
+        ProposeError::result(self.write_script(proposal.to_string().as_bytes()))
+    }
 
     /// Writes `text` to the site's log at `level`, with the plugin's name.
     ///

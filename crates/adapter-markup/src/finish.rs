@@ -162,7 +162,7 @@ pub(crate) fn lists_of(name: &str) -> &'static [&'static str] {
 /// `tokens` without the tags of links that lead nowhere and of list entries outside a list, and
 /// without the line endings that start a `<pre>`, of which a browser drops one each time it reads
 /// them.
-fn contained(tokens: Vec<Token>) -> Vec<Token> {
+pub(crate) fn contained(tokens: Vec<Token>) -> Vec<Token> {
     let mut kept: Vec<Token> = Vec::with_capacity(tokens.len());
     let mut open: BTreeMap<&str, usize> = BTreeMap::new();
     // Whether each link that is open leads somewhere.

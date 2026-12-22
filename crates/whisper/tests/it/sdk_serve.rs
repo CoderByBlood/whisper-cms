@@ -20,7 +20,7 @@ const LANGUAGES: [&str; 2] = ["rust", "assemblyscript"];
 
 /// The fixture `name` of `language`, built by `whisper extension build`, sealed, and signed by
 /// the key that the sites below trust for the publisher `fixtures`.
-fn built(language: &str, name: &str) -> Package {
+pub fn built(language: &str, name: &str) -> Package {
     let project = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/sdk")
         .join(language)

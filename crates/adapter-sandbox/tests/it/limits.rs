@@ -9,11 +9,14 @@ use adapter_sandbox::{PreparedModule, WasmSandbox};
 use application::extensions::{
     Call, Invocation, LookupRefusal, NoSurroundings, Sandbox, Surroundings,
 };
-use domain::extension::{Ending, InvocationLimits};
+use domain::extension::{
+    Access, Capability, Ending, Event, EventName, HostCall, InvocationLimits, Need,
+};
+use domain::proposal::ProposalRefusal;
 use testkit::attackers::attackers;
 use testkit::conformance::sandbox::{Samples, log_access};
 use testkit::conformance::surroundings::{content_access, route};
-use testkit::packages::modules::answering;
+use testkit::packages::modules::{answering, proposing};
 
 use crate::support::{PATIENT, is_fault, module, run, run_within, texts};
 
@@ -313,6 +316,38 @@ impl Surroundings for Slow {
     fn asset(&self, _: &str) -> Option<&str> {
         None
     }
+
+    fn propose(&mut self, _: HostCall, _: &[u8]) -> Result<(), ProposalRefusal> {
+        thread::sleep(self.0);
+        Ok(())
+    }
+}
+
+/// A handler of `request.received` that proposes the same status twice.
+fn proposing_twice() -> Vec<u8> {
+    let status = (EventName::RequestReceived, "response", r#"{"status":410}"#);
+    proposing(&[status, status], "")
+}
+
+/// Its call, within `limits`.
+fn received(limits: &InvocationLimits) -> Call {
+    let event = Event::request("GET", "/", None, &[]);
+    Call::event(event, limits.work, limits.time)
+}
+
+/// As after a lookup: cleaning what is proposed is not interrupted.
+#[test]
+fn a_proposal_that_takes_too_long_is_the_last_one() {
+    let sandbox = WasmSandbox::new(PATIENT);
+    let module = sandbox.prepare(&proposing_twice()).unwrap();
+    let access = propose_access(&[Capability::ProposeResponses]);
+    let run = |time: Duration, slow: Duration| {
+        let call = received(&InvocationLimits { time, ..PATIENT });
+        sandbox.run(&module, &call, &access, &mut Slow(slow)).ending
+    };
+    let late = run(Duration::from_millis(200), Duration::from_millis(250));
+    assert_eq!(late, Ending::OutOfTime);
+    assert_eq!(run(PATIENT.time, Duration::ZERO), Ending::Completed);
 }
 
 /// The time is looked at after each lookup, not only at the end of a portion of the work.
@@ -333,4 +368,39 @@ fn a_lookup_that_takes_too_long_is_the_last_one() {
     let early = run(PATIENT.time, Duration::ZERO);
     assert_eq!(early.ending, Ending::Completed);
     assert_eq!(early.answer.as_deref(), Some(b"{}".as_slice()));
+}
+
+/// The access of a plugin that asks for `asked`, and gets all of it.
+fn propose_access(asked: &[Capability]) -> Access {
+    let requests = asked.iter().map(|one| (*one, Need::Required)).collect();
+    Access::decide(&requests, &asked.iter().copied().collect()).unwrap_or_default()
+}
+
+#[test]
+fn a_function_that_was_not_asked_for_is_missing() {
+    let sandbox = WasmSandbox::new(PATIENT);
+    let both = [Capability::ProposeResponses, Capability::AddScripts];
+    let module = |functions: &[&str]| {
+        let proposals: Vec<_> = functions
+            .iter()
+            .map(|function| (EventName::RequestReceived, *function, "{}"))
+            .collect();
+        sandbox.prepare(&proposing(&proposals, "")).unwrap()
+    };
+    for (functions, asked, runs) in [
+        (&["response"][..], &both[..1], true),
+        (&["response", "script"], &both, true),
+        (&["response"], &[], false),
+        (&["response", "script"], &both[..1], false),
+        (&["response", "script"], &both[1..], false),
+    ] {
+        let access = propose_access(asked);
+        let call = received(&PATIENT);
+        let result = sandbox.run(&module(functions), &call, &access, &mut NoSurroundings);
+        if runs {
+            assert_eq!(result.ending, Ending::Completed, "{functions:?}");
+        } else {
+            assert!(is_fault(&result.ending, "propose"), "{:?}", result.ending);
+        }
+    }
 }

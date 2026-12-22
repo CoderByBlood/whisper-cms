@@ -11,7 +11,7 @@ use application::extensions::{
     Call, Invocation, InvokePorts, Judged, LineLevel, LoadPorts, LoadedExtension, LogLine,
     NoSurroundings, invoke, invoke_judged, load_installed,
 };
-use domain::extension::{Capability, Ending, InvocationLimits, Need, Voice};
+use domain::extension::{Capability, Ending, InvocationLimits, Need, PluginOrder, Voice};
 use testkit::fakes::{FakeExtensionStates, FakeMetrics, FakePackageFiles, FakeSandbox};
 use testkit::packages::Package;
 use testkit::telemetry::{Captured, CapturedEvent, capture};
@@ -40,7 +40,13 @@ fn load(
             check: shop.ports(),
             sandbox: &sandbox,
         };
-        load_installed(&ports, Path::new("/x"), &granting(grants), None).without_templates()
+        load_installed(
+            &ports,
+            Path::new("/x"),
+            &granting(grants),
+            (None, &PluginOrder::default()),
+        )
+        .without_templates()
     });
     captured.metrics = shop.metrics.recorded();
     (found.loaded.into_iter().next(), captured)

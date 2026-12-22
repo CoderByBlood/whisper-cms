@@ -18,6 +18,7 @@ pub mod http2;
 pub mod packages;
 pub mod random_answers;
 pub mod random_modules;
+pub mod random_proposals;
 pub mod random_requests;
 pub mod random_templates;
 pub mod resolution;

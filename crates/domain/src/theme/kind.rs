@@ -57,6 +57,34 @@ impl PageKind {
         }
     }
 
+    /// Reads a kind as a manifest writes it.
+    ///
+    /// ```
+    /// use domain::theme::PageKind;
+    ///
+    /// assert_eq!(PageKind::parse("author-archive"), Some(PageKind::AuthorArchive));
+    /// assert_eq!(PageKind::parse("posts"), None);
+    /// ```
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let declared = |slug: &str| TypeSlug::new(slug).ok().filter(|slug| !slug.is_reserved());
+        match text.split_once(':') {
+            None => match text {
+                "home" => Some(Self::Home),
+                "post" => Some(Self::Post),
+                "page" => Some(Self::Page),
+                "author-archive" => Some(Self::AuthorArchive),
+                "date-archive" => Some(Self::DateArchive),
+                "not-found" => Some(Self::NotFound),
+                _ => None,
+            },
+            Some(("item", slug)) => declared(slug).map(Self::Item),
+            Some(("listing", slug)) => declared(slug).map(Self::Listing),
+            Some(("archive", slug)) => TaxonomySlug::new(slug).ok().map(Self::Archive),
+            Some(_) => None,
+        }
+    }
+
     /// Whether it shows one item.
     #[must_use]
     pub const fn is_item(&self) -> bool {

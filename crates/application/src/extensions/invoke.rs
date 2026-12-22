@@ -13,7 +13,7 @@ use super::{
 use crate::configuration::walk::shown_up_to;
 use crate::telemetry::catalogue::{
     EXTENSION_DENIALS, EXTENSION_INVOCATION_DURATION, EXTENSION_INVOCATIONS, EXTENSION_LINES,
-    EXTENSION_OUT_OF_PHASE, EXTENSION_QUARANTINES,
+    EXTENSION_OUT_OF_PHASE, EXTENSION_QUARANTINES, PROPOSALS_REFUSED,
 };
 use crate::telemetry::{Label, Metrics};
 
@@ -245,9 +245,16 @@ pub(super) struct Told {
     /// How many denials and lines, in this order.
     lines: usize,
     say_left_out: bool,
-    say_slow: bool,
-    say_out_of_phase: bool,
+    say: Warnings,
     time: Duration,
+}
+
+/// Which warnings about an invocation are said now, and not left out because one like it was.
+#[derive(Clone, Copy, Debug)]
+struct Warnings {
+    slow: bool,
+    out_of_phase: bool,
+    refused: bool,
 }
 
 impl Told {
@@ -263,21 +270,29 @@ impl Told {
         let (voice, allowance) = state.voice.allow(end, wanted, result.lines_left_out > 0);
         let limits = InvocationLimits::STANDARD;
         let much = result.work > limits.work / 2 || time > limits.time / 2;
-        let (voice, say_slow) = if much && result.ending == Ending::Completed {
+        let (voice, slow) = if much && result.ending == Ending::Completed {
             voice.slow(end)
         } else {
             (voice, false)
         };
-        let (voice, say_out_of_phase) = if result.out_of_phase.is_empty() {
+        let (voice, out_of_phase) = if result.out_of_phase.is_empty() {
             (voice, false)
         } else {
             voice.out_of_phase(end)
         };
+        let (voice, refused) = if result.refused.is_empty() {
+            (voice, false)
+        } else {
+            voice.refused(end)
+        };
         let told = Self {
             lines: allowance.lines,
             say_left_out: allowance.say_left_out,
-            say_slow,
-            say_out_of_phase,
+            say: Warnings {
+                slow,
+                out_of_phase,
+                refused,
+            },
             time,
         };
         (ExtensionState { voice, ..state }, told)
@@ -310,7 +325,7 @@ impl Told {
         result.out_of_phase.iter().for_each(|(call, times)| {
             let call = call.as_str();
             metrics.add(&EXTENSION_OUT_OF_PHASE, *times, &[Label::new("call", call)]);
-            if self.say_out_of_phase {
+            if self.say.out_of_phase {
                 tracing::warn!(
                     extension = %id,
                     entry,
@@ -318,6 +333,20 @@ impl Told {
                     times,
                     "an extension made a call that its phase does not allow; for a minute this is \
                      not said again"
+                );
+            }
+        });
+        result.refused.iter().for_each(|(reason, times)| {
+            let name = reason.as_str();
+            metrics.add(&PROPOSALS_REFUSED, *times, &[Label::new("reason", name)]);
+            if self.say.refused {
+                tracing::warn!(
+                    extension = %id,
+                    entry,
+                    reason = name,
+                    times,
+                    help = %reason,
+                    "a proposal of an extension was refused; for a minute this is not said again"
                 );
             }
         });
@@ -342,7 +371,7 @@ impl Told {
                 "an extension writes more to the log than it may; for a minute this is not said again"
             );
         }
-        if self.say_slow {
+        if self.say.slow {
             tracing::warn!(
                 extension = %id,
                 entry,

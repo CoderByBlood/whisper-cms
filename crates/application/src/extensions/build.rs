@@ -272,10 +272,12 @@ pub(super) fn incompatible(manifest: &Manifest, path: &Path) -> Option<Problem> 
 }
 
 /// The codes that settings problems have.
-const SETTINGS_CODES: [ProblemCode; 4] = [
+const SETTINGS_CODES: [ProblemCode; 6] = [
     ProblemCode::MissingSetting,
     ProblemCode::CredentialInAddress,
     ProblemCode::UnknownCapability,
+    ProblemCode::UnknownSetting,
+    ProblemCode::PluginAccepts,
     ProblemCode::InvalidValue,
 ];
 

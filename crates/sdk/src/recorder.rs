@@ -6,13 +6,15 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use crate::theme::{Found, Item, Listing, Request, Site};
-use crate::{Event, Host, Level};
+use crate::{Event, Host, Level, Proposal, ProposeError};
 
 /// A [`Host`] and a [`Site`] for native unit tests: it records the lines that a handler writes, and
 /// gives the event, the request, and the content that it was set up with.
 ///
-/// It decides nothing as a server does: it neither checks phases, nor cuts lines, nor counts
-/// work. To run a plugin as a server would, use `whisper extension test` or the crate
+/// It keeps proposals as they were made, those of scripts too.
+///
+/// It decides nothing as a server does: it neither checks phases and proposals, nor cuts lines,
+/// nor counts work. To run a plugin as a server would, use `whisper extension test` or the crate
 /// `whispercms-test`.
 ///
 /// ```
@@ -39,6 +41,10 @@ pub struct Recorder {
     at: BTreeMap<String, Item>,
     kinds: BTreeMap<String, Vec<Item>>,
     refusing: Option<i32>,
+    /// What it says to every proposal, if it takes none.
+    unproposed: Option<ProposeError>,
+    /// The proposals that it took.
+    proposals: RefCell<Vec<Proposal>>,
     /// What the last lookup gave.
     lookup: RefCell<Vec<u8>>,
     /// The answers that were given.
@@ -125,6 +131,35 @@ impl Recorder {
         self
     }
 
+    /// The same host, which takes no proposal, and says `error` to each.
+    ///
+    /// ```
+    /// use whispercms::{Host, ProposeError, Recorder, Status};
+    ///
+    /// let host = Recorder::new().refusing_proposals(ProposeError::Denied);
+    /// assert_eq!(host.propose(Status::GONE), Err(ProposeError::Denied));
+    /// assert_eq!(host.proposals(), []);
+    /// ```
+    #[must_use]
+    pub fn refusing_proposals(mut self, error: ProposeError) -> Self {
+        self.unproposed = Some(error);
+        self
+    }
+
+    /// The proposals that were taken, in order.
+    ///
+    /// ```
+    /// use whispercms::{Host, Recorder, Redirect};
+    ///
+    /// let host = Recorder::new();
+    /// host.propose(Redirect::to("/new/")).unwrap();
+    /// assert_eq!(host.proposals(), [Redirect::to("/new/").into()]);
+    /// ```
+    #[must_use]
+    pub fn proposals(&self) -> Vec<Proposal> {
+        self.proposals.borrow().clone()
+    }
+
     /// The answers that the host was given, in order, as JSON. Calling a handler gives its answer to
     /// the test, not to the host.
     #[doc(hidden)]
@@ -171,6 +206,18 @@ impl Host for Recorder {
 
     fn read(&self, into: &mut [u8]) -> i32 {
         copy(self.event.as_deref(), into)
+    }
+
+    fn write_proposal(&self, proposal: &[u8]) -> i32 {
+        if let Some(error) = self.unproposed {
+            return error.number();
+        }
+        self.proposals.borrow_mut().extend(Proposal::read(proposal));
+        0
+    }
+
+    fn write_script(&self, proposal: &[u8]) -> i32 {
+        self.write_proposal(proposal)
     }
 }
 

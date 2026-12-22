@@ -11,7 +11,7 @@ use application::extensions::{BuildError, BuildPorts, BuildReport, ToolchainErro
 use domain::extension::{Capability, ExtensionKind, HomePage, Manifest, ShownText};
 use serde_json::{Value, json};
 
-use super::report::{Done, Refusal, events_of, routes_of};
+use super::report::{Done, Refusal, events_of, refusals, routes_of};
 use super::resolved;
 use crate::cli::ExtensionBuildArgs;
 use crate::instance::current_directory;
@@ -88,6 +88,7 @@ fn text(report: &BuildReport) -> String {
     }
     text.push_str(&events_of(manifest));
     text.push_str(&routes_of(manifest));
+    text.push_str(&refusals(manifest));
     if manifest.kind == ExtensionKind::Theme {
         let _ = writeln!(text, "templates and assets  {}", report.presentation);
     }

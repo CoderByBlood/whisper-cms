@@ -13,7 +13,7 @@ use domain::extension::{EventName, HostInterface, HostRequirement};
 use domain::theme::Routes;
 use serde_json::Value;
 
-use crate::cargo::{names, text};
+use crate::cargo::{accepted, names, text};
 use crate::module::{facts, routes};
 use crate::run::{failed, replace_file, run, unique};
 
@@ -59,6 +59,8 @@ pub fn settings(project: &Path) -> Result<RawSettings, ToolchainError> {
             license: text(at("license")),
             homepage: text(at("homepage")),
             optional: names(ours("optional")),
+            scripts: names(ours("scripts")),
+            accepts: accepted(ours("accepts")),
         }
     })
 }

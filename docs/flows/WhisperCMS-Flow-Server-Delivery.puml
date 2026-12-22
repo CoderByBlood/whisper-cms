@@ -66,15 +66,28 @@ partition "Phase propose" {
 
 |Plugins (sandbox)|
 :Handle each event one after another, in the order
-of the extensions' names, each within an equal share
-of 40 million units and 50 ms;
+of site.plugin_order and then of names, each within
+an equal share of 40 million units and 50 ms.
+It may propose a status, a redirect, headers,
+or insertions, each checked at once;
 note right
   Only listed headers pass; never cookies,
   credentials, the visitor's address, or the body.
-  Today handlers only observe.
+  The proposals of a handler that fails
+  are dropped.
 end note
 
 |Core Services|
+if (A redirect that the theme accepts?) then (yes)
+  :Redirect to the proposed address;
+  stop
+else (no)
+endif
+if (A status that the theme accepts?) then (yes)
+  :Take the page kind "not found" and this status,
+  and forget what was found;
+else (no)
+endif
 partition "Phase answer" {
   if (Is there an active theme, not in\nquarantine, with a free place?) then (yes)
     |Theme (sandbox)|
@@ -100,12 +113,15 @@ partition "Phase answer" {
 }
 
 |Plugins (sandbox)|
-:Handle it within the same budget;
+:Handle it within the same budget:
+headers and insertions may be proposed;
 
 |Event Bus|
 partition "Phase apply" {
-  :Apply what the theme accepts of
-  plugins' proposals (later);
+  :Judge the proposals by the theme's rules,
+  in the order of the plugins;
+  :Add the accepted headers and insertions
+  to the finished page, unless it is a built-in one;
 }
 
 |Web Server|

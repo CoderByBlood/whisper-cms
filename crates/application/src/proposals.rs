@@ -1,0 +1,74 @@
+//! Collecting what plugins propose for an answer, deciding what becomes of it, and applying it
+//! (specs/026-plugin-response-proposals). What a proposal may be, `domain::proposal` says.
+
+mod apply;
+mod collect;
+mod ports;
+mod trace;
+
+use domain::configuration::BaseAddress;
+use domain::html::PermittedHtml;
+use domain::proposal::AcceptanceRules;
+
+pub use apply::{Judgement, judge};
+pub(crate) use collect::{Collected, Collector};
+pub use ports::{InsertionMarkup, KeptSnippets, PagePlaces};
+pub(crate) use trace::RequestTrace;
+
+use crate::themes::SitePage;
+
+/// What proposals are checked and judged with, which does not change while a server runs. `X` reads
+/// HTML, and `K` keeps cleaned snippets.
+#[derive(Debug)]
+pub struct Proposing<X, K> {
+    /// What the active theme accepts; `None` without an active theme, and then nothing is applied.
+    pub rules: Option<AcceptanceRules>,
+    /// Where the site is.
+    pub base: BaseAddress,
+    /// The HTML that the site permits in content.
+    pub html: PermittedHtml,
+    /// How the server shows what plugins do.
+    pub mode: Mode,
+    /// Reads HTML.
+    pub markup: X,
+    /// Keeps what cleaning gave.
+    pub snippets: K,
+}
+
+/// How a server shows what plugins do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    /// Not at all: the server has visitors.
+    #[default]
+    Serving,
+    /// In headers of each answer, for who develops a plugin or a theme.
+    Development {
+        /// Whether what is accepted is only told, and not applied.
+        dry_run: bool,
+    },
+}
+
+impl Mode {
+    /// Whether answers show what plugins do.
+    #[must_use]
+    pub const fn traces(self) -> bool {
+        matches!(self, Self::Development { .. })
+    }
+
+    /// Whether accepted proposals are applied.
+    #[must_use]
+    pub const fn applies(self) -> bool {
+        !matches!(self, Self::Development { dry_run: true })
+    }
+}
+
+/// What was made for a visitor, as far as proposals matter to it.
+#[derive(Debug)]
+pub enum Made<'a> {
+    /// A page of the theme, to which proposals can be applied.
+    Page(&'a mut SitePage),
+    /// Another address to ask at, as the theme says at this route, or a plugin when there is none.
+    Detour(Option<&'a str>),
+    /// Anything else. No proposal applies to it.
+    Other,
+}

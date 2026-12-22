@@ -128,6 +128,23 @@ pub const EXTENSION_OUT_OF_PHASE: Counter = Counter::new(
     &["call"],
 );
 
+/// What became of the proposals that were taken from plugins, by `kind`, such as `header`, and
+/// `decision`, such as `applied` (specs/026-plugin-response-proposals contracts/library-api.md).
+pub const PROPOSALS: Counter = Counter::new(
+    "whisper.proposals",
+    Unit::Count,
+    "Proposals of plugins, by what became of them.",
+    &["kind", "decision"],
+);
+
+/// Proposals that were refused when they were made, by the `reason`, such as `too-large`.
+pub const PROPOSALS_REFUSED: Counter = Counter::new(
+    "whisper.proposals.refused",
+    Unit::Count,
+    "Proposals of plugins that were refused.",
+    &["reason"],
+);
+
 /// Handlers that a dispatch of an `event` reached; `outcome` is `completed`, `failed`,
 /// `quarantined`, or `busy` (specs/022-event-bus-phases research R11).
 pub const EXTENSION_HANDLED: Counter = Counter::new(

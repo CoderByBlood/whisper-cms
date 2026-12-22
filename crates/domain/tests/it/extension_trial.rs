@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use domain::configuration::BaseAddress;
 use domain::content::{ContentKind, TypeSlug};
 use domain::extension::trial::{
     Answered, Difference, Expectation, ExpectedAnswer, Get, Inputs, Level, Line, Outcome, Sent,
@@ -12,6 +13,7 @@ use domain::extension::trial::{
 };
 use domain::extension::{Capability, Ending, Event, EventName, HostCall, Need, Requests};
 use domain::html::RenderedContent;
+use domain::proposal::{Decision, Proposal, ProposalRefusal, ProposalRules};
 use domain::repository::CommitId;
 use domain::template::{Decimal, Value};
 
@@ -218,6 +220,17 @@ fn levels_and_lines_have_names() {
     assert_eq!(line.to_string(), "warning \"say \\\"hi\\\"\"");
 }
 
+/// The proposal `json` of a plugin.
+fn proposal(json: &str) -> Proposal {
+    let base = BaseAddress::parse(TestFile::BASE).unwrap();
+    let rules = ProposalRules {
+        base: &base,
+        path: "/",
+        made: false,
+    };
+    Proposal::parse(json.as_bytes(), &rules, |html| Some(html.to_owned())).unwrap()
+}
+
 /// What a step found: a fault, two lines, one left out, a denial, and a call out of phase.
 fn found() -> StepResult {
     StepResult {
@@ -236,6 +249,9 @@ fn found() -> StepResult {
         lines_left_out: 1,
         denied: [(Capability::Log, 2)].into(),
         out_of_phase: [(HostCall::EventsRead, 1)].into(),
+        proposals: vec![proposal(r#"{"status":410}"#)],
+        refused: [(ProposalRefusal::Value, 1)].into(),
+        decisions: vec![Decision::Applied, Decision::NotHere],
         work: 41,
         answer: None,
     }
@@ -259,6 +275,9 @@ fn only_what_is_expected_is_compared() {
         lines_left_out: Some(1),
         denied: Some([(Capability::Log, 2)].into()),
         out_of_phase: Some([(HostCall::EventsRead, 1)].into()),
+        proposals: Some(found().proposals),
+        refused: Some(found().refused),
+        decisions: Some(found().decisions),
         ..Expectation::default()
     };
     assert_eq!(holds.compare(&found()), []);
@@ -276,6 +295,12 @@ fn every_difference_comes_in_the_order_of_the_fields() {
         lines_left_out: Some(0),
         denied: Some([(Capability::ObserveRequests, 1)].into()),
         out_of_phase: Some(BTreeMap::new()),
+        proposals: Some(vec![
+            proposal(r#"{"redirect":"/new/"}"#),
+            proposal(r#"{"insert":"body-end","html":"<hr>"}"#),
+        ]),
+        refused: Some([(ProposalRefusal::Markup, 2)].into()),
+        decisions: Some(Vec::new()),
         ..Expectation::default()
     };
     assert_eq!(
@@ -296,6 +321,18 @@ fn every_difference_comes_in_the_order_of_the_fields() {
             difference("denied.log", "0", "2"),
             difference("denied.observe-requests", "1", "0"),
             difference("out-of-phase.events.read", "0", "1"),
+            difference(
+                "proposals",
+                &format!(
+                    "[{}, {}]",
+                    proposal(r#"{"redirect":"/new/"}"#).to_json(),
+                    proposal(r#"{"insert":"body-end","html":"<hr>"}"#).to_json()
+                ),
+                r#"[{"status":410}]"#
+            ),
+            difference("refused.value", "0", "1"),
+            difference("refused.markup", "2", "0"),
+            difference("decisions", "[]", "[applied, not-here]"),
         ]
     );
 }
@@ -476,7 +513,7 @@ fn a_page_is_expected_where_there_is_none() {
 fn an_address_is_asked_for_by_its_path_and_its_query() {
     let get = |address: &str| Get {
         address: text(address),
-        headers: BTreeMap::new(),
+        ..Get::default()
     };
     assert_eq!(get("/a/?b=c?d").parts(), ("/a/", Some("b=c?d")));
     assert_eq!(get("/a/").parts(), ("/a/", None));
@@ -493,4 +530,24 @@ fn an_address_is_asked_for_by_its_path_and_its_query() {
     let file = |tests| TestFile { site: None, tests };
     assert!(file(vec![sends.clone(), asks]).asks());
     assert!(!file(vec![sends]).asks());
+}
+
+/// specs/026-plugin-response-proposals/contracts/test-file.md: what a plugin may propose depends on what
+/// its event tells.
+#[test]
+fn an_event_tells_the_path_and_whether_the_page_is_made() {
+    let of = |name| {
+        let inputs = Inputs::defaults(name);
+        (inputs.path().to_owned(), inputs.page_is_made())
+    };
+    assert_eq!(of(EventName::RequestReceived), (text("/"), false));
+    assert_eq!(of(EventName::ContentResolved), (text("/"), false));
+    for name in [
+        EventName::ResponseAnswering,
+        EventName::ResponseSent,
+        EventName::SystemStarted,
+        EventName::SystemStopping,
+    ] {
+        assert_eq!(of(name), (String::new(), true));
+    }
 }

@@ -121,6 +121,7 @@ class Said {
     this.say("route", request.route);
     this.say("method", request.method);
     this.say("path", request.path);
+    this.say("status", request.status.toString());
     this.say("moment", request.moment);
     this.say("found", request.found);
     this.say("cut", request.cut.join(","));

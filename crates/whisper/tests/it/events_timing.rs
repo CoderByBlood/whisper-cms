@@ -88,7 +88,7 @@ fn p95(mut times: Vec<Duration>) -> Duration {
 
 /// The best 95th percentile of each server of `servers` in `rounds` rounds of 1,000 requests, which
 /// take turns so that what slows the machine slows each alike.
-fn best<const N: usize>(servers: [&Serving; N], rounds: usize) -> [Duration; N] {
+pub fn best<const N: usize>(servers: [&Serving; N], rounds: usize) -> [Duration; N] {
     let mut best = [Duration::MAX; N];
     for _ in 0..rounds {
         for (server, best) in servers.iter().zip(&mut best) {

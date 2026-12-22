@@ -10,6 +10,7 @@ use domain::policy::{
     POLICY_SCHEMA, PathPattern, PolicySet, Publisher, Question, Reason, Resource, Role, RoleName,
     RuleId, Scope, SignerRule, SigningKey, Status, SystemIdentity,
 };
+use domain::proposal::ScriptSources;
 
 type TestResult = Result<(), InvalidValue>;
 
@@ -1168,5 +1169,44 @@ fn the_policy_fingerprint_tells_grants_apart() -> TestResult {
     let both = of(vec![log_for("acme/map")?, log_for("acme/gallery")?])?;
     assert_eq!(before, none);
     assert_eq!(BTreeSet::from([none, one, other, both]).len(), 4);
+    Ok(())
+}
+
+#[test]
+fn a_grant_for_scripts_names_their_addresses() -> TestResult {
+    let id = ExtensionId::parse("acme/stats")?;
+    let sources = |list: &[&str]| ScriptSources::new(list).map_err(|(_, error)| error);
+    let both = vec![Capability::ProposeResponses, Capability::AddScripts];
+    let given = Grants::with_scripts(id.clone(), both.clone(), sources(&["https://a.example/"])?)?;
+    assert_eq!(given.scripts(), &sources(&["https://a.example/"])?);
+    assert!(log_for("acme/stats")?.scripts().is_empty());
+    for (capabilities, list) in [
+        (both.clone(), &[][..]),
+        (
+            vec![Capability::ProposeResponses],
+            &["https://a.example/"][..],
+        ),
+        (vec![Capability::AddScripts], &["https://a.example/"][..]),
+    ] {
+        let refused = Grants::with_scripts(id.clone(), capabilities, sources(list)?);
+        assert!(
+            matches!(refused, Err(InvalidValue::Malformed { .. })),
+            "{list:?}"
+        );
+    }
+    // Two servers with other addresses do not decide the same.
+    let print = |list: &[&str]| {
+        let grants = Grants::with_scripts(id.clone(), both.clone(), sources(list)?)?;
+        let policy = with_grants(vec![grants])?.map_err(|mut errors| errors.remove(0))?;
+        Ok::<_, InvalidValue>(policy.fingerprint(&[]))
+    };
+    assert_eq!(
+        print(&["https://a.example/"])?,
+        print(&["https://A.example/"])?
+    );
+    assert_ne!(
+        print(&["https://a.example/"])?,
+        print(&["https://a.example/js/"])?
+    );
     Ok(())
 }

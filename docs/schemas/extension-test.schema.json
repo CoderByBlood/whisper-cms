@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "whisper extension test report",
-  "description": "What `whisper extension test --format json` reports (specs/024-extension-sdk contracts/whisper-cli.md and contracts/test-file.md, specs/025-theme-runtime contracts/test-file.md). `outcome` says which of the reports it is.",
+  "description": "What `whisper extension test --format json` reports (specs/024-extension-sdk contracts/whisper-cli.md and contracts/test-file.md, specs/025-theme-runtime contracts/test-file.md, specs/026-plugin-response-proposals contracts/test-file.md). `outcome` says which of the reports it is.",
   "oneOf": [
     {
       "$ref": "#/$defs/tested"
@@ -91,6 +91,9 @@
         "lines_left_out",
         "denied",
         "out_of_phase",
+        "proposals",
+        "refused",
+        "decisions",
         "differences",
         "get",
         "answer"
@@ -184,6 +187,36 @@
             "minimum": 0
           },
           "description": "How often each host call was made out of its phase."
+        },
+        "proposals": {
+          "description": "The proposals of a plugin that were taken, in order, each as a module writes it, with the HTML as a page gets it; none unless the invocation completed.",
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "refused": {
+          "description": "How often a proposal was refused for each reason.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "decisions": {
+          "description": "What became of each proposal that a theme got, in order.",
+          "type": "array",
+          "items": {
+            "enum": [
+              "applied",
+              "discarded",
+              "conflict",
+              "no-place",
+              "not-here",
+              "too-large",
+              "no-theme"
+            ]
+          }
         },
         "differences": {
           "description": "What the step gave other than it expects; empty when it passed.",

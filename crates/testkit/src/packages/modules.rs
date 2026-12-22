@@ -1,7 +1,7 @@
 //! WebAssembly modules for tests, put together byte by byte, also ones that were made to take long
 //! or much memory to check (specs/020-extension-packages research R7, R18).
 
-use domain::extension::{Import, Item, ModuleShape};
+use domain::extension::{EventName, Import, Item, ModuleShape};
 
 /// What a core module starts with.
 const HEADER: &[u8] = b"\0asm\x01\0\0\0";
@@ -351,4 +351,51 @@ fn greedy_with(
     let code = vec![[number(body.len()), body].concat(); count];
     let functions = section(FUNCTIONS, &list(&vec![vec![0]; count]));
     module(&[before, functions, middle, section(CODE, &list(&code))])
+}
+
+/// A plugin's module that proposes each of `proposals`, which is the event, `response` or `script` for
+/// the function to call, and the proposal, when that event happens. Then it does what `end` says in
+/// WebAssembly's text form. It imports only what it uses.
+#[must_use]
+pub fn proposing(proposals: &[(EventName, &str, &str)], end: &str) -> Vec<u8> {
+    let data = proposals.iter().map(|(_, _, proposal)| *proposal);
+    let data = data.collect::<Vec<_>>().concat();
+    let escaped: Vec<_> = data.bytes().map(|byte| format!("\\{byte:02x}")).collect();
+    let mut at = 0;
+    let calls: Vec<_> = proposals
+        .iter()
+        .map(|(event, function, proposal)| {
+            let from = at;
+            at += proposal.len();
+            format!(
+                "(if (i32.eq (local.get $event) (i32.const {})) (then
+                    (drop (call ${function} (i32.const {from}) (i32.const {})))))",
+                event.number(),
+                proposal.len()
+            )
+        })
+        .collect();
+    let imports = ["response", "script"].iter().filter(|name| {
+        let mut used = proposals.iter();
+        used.any(|(_, function, _)| function == *name)
+    });
+    let imports: Vec<_> = imports
+        .map(|name| {
+            format!(
+                "(import \"whispercms:{name}\" \"propose\"
+                    (func ${name} (param i32 i32) (result i32)))"
+            )
+        })
+        .collect();
+    text(&format!(
+        r#"(module
+            {}
+            (memory (export "memory") {})
+            (data (i32.const 0) "{}")
+            (func (export "whispercms_event") (param $event i32) (param i32) {} {end}))"#,
+        imports.concat(),
+        data.len() / 65_536 + 1,
+        escaped.concat(),
+        calls.concat()
+    ))
 }
