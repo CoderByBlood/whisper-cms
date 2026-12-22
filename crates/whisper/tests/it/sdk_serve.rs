@@ -136,24 +136,33 @@ pub fn said_by(shown: &str, id: &str) -> Vec<String> {
 
 pub const BOTH: &[&str] = &["log", "observe-requests"];
 
+/// Two plugins of `language` each hear only what they subscribe to.
+/// Each language has a test of its own, as the builds take a while.
+fn hears_what_it_subscribes_to(language: &str) {
+    let site = site(
+        language,
+        &["hello", "two"],
+        &[("hello", BOTH), ("two", BOTH)],
+    );
+    // `two` logs each path too, so the last thing said for a request is its path.
+    let shown = served(&site, &[("/hello", &[])], "text=\"/hello\"");
+    let commit = site.head("main");
+    assert_eq!(said_by(&shown, "fixtures/hello"), ["/hello"], "{language}");
+    assert_eq!(
+        said_by(&shown, "fixtures/two"),
+        [commit.as_str(), "/hello"],
+        "{language}"
+    );
+}
+
 #[test]
-fn each_plugin_hears_only_what_it_subscribes_to() {
-    for language in LANGUAGES {
-        let site = site(
-            language,
-            &["hello", "two"],
-            &[("hello", BOTH), ("two", BOTH)],
-        );
-        // `two` logs each path too, so the last thing said for a request is its path.
-        let shown = served(&site, &[("/hello", &[])], "text=\"/hello\"");
-        let commit = site.head("main");
-        assert_eq!(said_by(&shown, "fixtures/hello"), ["/hello"], "{language}");
-        assert_eq!(
-            said_by(&shown, "fixtures/two"),
-            [commit.as_str(), "/hello"],
-            "{language}"
-        );
-    }
+fn each_plugin_hears_only_what_it_subscribes_to_in_rust() {
+    hears_what_it_subscribes_to("rust");
+}
+
+#[test]
+fn each_plugin_hears_only_what_it_subscribes_to_in_assemblyscript() {
+    hears_what_it_subscribes_to("assemblyscript");
 }
 
 #[test]
@@ -191,29 +200,38 @@ fn a_handler_per_event_hears_each_in_its_phase_and_what_was_cut() {
     }
 }
 
-#[test]
-fn an_optional_log_that_is_not_granted_is_denied_to_the_handler_and_logged() {
-    for language in LANGUAGES {
-        let granted = site(language, &["optional"], &[("optional", BOTH)]);
-        let shown = served(&granted, &[("/a", &[])], "text=\"/a\"");
-        assert_eq!(said_by(&shown, "fixtures/optional"), ["/a"], "{language}");
+/// A plugin of `language` goes on without its optional log.
+/// Each language has a test of its own, as the builds take a while.
+fn optional_log_is_denied(language: &str) {
+    let granted = site(language, &["optional"], &[("optional", BOTH)]);
+    let shown = served(&granted, &[("/a", &[])], "text=\"/a\"");
+    assert_eq!(said_by(&shown, "fixtures/optional"), ["/a"], "{language}");
 
-        let denied = site(
-            language,
-            &["optional"],
-            &[("optional", &["observe-requests"])],
-        );
-        let shown = served(
-            &denied,
-            &[("/a", &[]), ("/b", &[])],
-            "was denied a capability",
-        );
-        assert_eq!(said_by(&shown, "fixtures/optional"), Vec::<String>::new());
-        let denials = shown.matches("was denied a capability").count();
-        assert_eq!(denials, 2, "{language}: {shown}");
-        assert!(
-            !shown.contains("an invocation of an extension failed"),
-            "{language}: {shown}"
-        );
-    }
+    let denied = site(
+        language,
+        &["optional"],
+        &[("optional", &["observe-requests"])],
+    );
+    let shown = served(
+        &denied,
+        &[("/a", &[]), ("/b", &[])],
+        "was denied a capability",
+    );
+    assert_eq!(said_by(&shown, "fixtures/optional"), Vec::<String>::new());
+    let denials = shown.matches("was denied a capability").count();
+    assert_eq!(denials, 2, "{language}: {shown}");
+    assert!(
+        !shown.contains("an invocation of an extension failed"),
+        "{language}: {shown}"
+    );
+}
+
+#[test]
+fn an_optional_log_that_is_not_granted_is_denied_to_the_handler_and_logged_in_rust() {
+    optional_log_is_denied("rust");
+}
+
+#[test]
+fn an_optional_log_that_is_not_granted_is_denied_to_the_handler_and_logged_in_assemblyscript() {
+    optional_log_is_denied("assemblyscript");
 }

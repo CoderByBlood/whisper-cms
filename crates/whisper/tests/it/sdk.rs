@@ -62,53 +62,67 @@ fn seal_and_sign(shop: &Shop, out: &str) {
     fs::write(folder.join("files.sha256.sig"), signature).unwrap();
 }
 
-#[test]
-fn the_manifest_lists_exactly_what_the_module_uses() {
+/// The manifest of the fixture `name` lists exactly `events` and `capabilities`, in each language.
+/// Builds of Rust wait for each other, so each fixture has a test of its own.
+#[expect(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    reason = "test helpers: a failure fails the test"
+)]
+fn lists_exactly(name: &str, events: &[&str], capabilities: &[&str]) {
     let shop = Shop::new();
-    let required = |names: &[&str]| {
-        names
-            .iter()
-            .map(|name| format!("{name} required"))
-            .collect()
-    };
     for language in LANGUAGES {
-        for (name, events, capabilities) in [
-            (
-                "two",
-                vec!["request.received", "system.started"],
-                required(&["log", "observe-requests"]),
-            ),
-            (
-                "optional",
-                vec!["request.received"],
-                vec![
-                    "log optional".to_owned(),
-                    "observe-requests required".to_owned(),
-                ],
-            ),
-            ("start", vec![], required(&["log"])),
-            ("none", vec![], Vec::new()),
-        ] {
-            let report = build(&shop, &fixture(language, name), name, 0);
-            let events: Vec<String> = events.into_iter().map(str::to_owned).collect();
-            assert_eq!(uses(&report), (events, capabilities), "{language} {name}");
-            assert_eq!(report["manifest"]["id"], format!("fixtures/{name}"));
-            assert_eq!(report["manifest"]["requires_host_interface"], "^0.3");
-            assert!(report["module_bytes"].as_u64().unwrap() > 8);
-            let folder = shop.work().join(name);
-            let mut written: Vec<String> = fs::read_dir(&folder)
-                .unwrap()
-                .flatten()
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .collect();
-            written.sort();
-            assert_eq!(
-                written,
-                ["extension.toml", "module.wasm"],
-                "never sealed or signed"
-            );
-        }
+        let report = build(&shop, &fixture(language, name), name, 0);
+        let owned = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
+        assert_eq!(
+            uses(&report),
+            (owned(events), owned(capabilities)),
+            "{language} {name}"
+        );
+        assert_eq!(report["manifest"]["id"], format!("fixtures/{name}"));
+        assert_eq!(report["manifest"]["requires_host_interface"], "^0.3");
+        assert!(report["module_bytes"].as_u64().unwrap() > 8);
+        let folder = shop.work().join(name);
+        let mut written: Vec<String> = fs::read_dir(&folder)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        written.sort();
+        assert_eq!(
+            written,
+            ["extension.toml", "module.wasm"],
+            "never sealed or signed"
+        );
     }
+}
+
+#[test]
+fn the_manifest_lists_each_event_and_capability_that_the_module_uses() {
+    lists_exactly(
+        "two",
+        &["request.received", "system.started"],
+        &["log required", "observe-requests required"],
+    );
+}
+
+#[test]
+fn the_manifest_lists_an_optional_capability_as_optional() {
+    lists_exactly(
+        "optional",
+        &["request.received"],
+        &["log optional", "observe-requests required"],
+    );
+}
+
+#[test]
+fn the_manifest_of_a_module_with_only_a_start_lists_no_event() {
+    lists_exactly("start", &[], &["log required"]);
+}
+
+#[test]
+fn the_manifest_of_a_module_that_uses_nothing_lists_nothing() {
+    lists_exactly("none", &[], &[]);
 }
 
 #[test]
@@ -447,45 +461,67 @@ fn test_files_pass_and_fail_with_the_file_the_test_the_step_and_the_difference()
     }
 }
 
-#[test]
-fn what_the_host_denies_or_stops_is_reported_as_a_server_would() {
-    let shop = Shop::new();
-    for language in LANGUAGES {
-        let built = |name: &str| {
-            let out = format!("{name}-{language}");
-            build(&shop, &fixture(language, name), &out, 0);
-            shop.work().join(out)
-        };
-        let request = "format = 1\n[[test]]\nname = \"t\"\n[[test.step]]\nsend = \
+/// A test file that sends one request.
+const ONE_REQUEST: &str = "format = 1\n[[test]]\nname = \"t\"\n[[test.step]]\nsend = \
                        \"request.received\"\npath = \"/x\"\n";
+
+/// The steps of `text`, run on the fixture `name` of `language`.
+/// Builds of Rust wait for each other, so each fixture has a test of its own.
+fn steps_of(language: &str, name: &str, text: &str) -> Value {
+    let shop = Shop::new();
+    build(&shop, &fixture(language, name), "package", 0);
+    one_step(&shop, &shop.work().join("package"), text)
+}
+
+#[test]
+fn an_optional_capability_that_is_not_granted_is_reported_as_denied() {
+    for language in LANGUAGES {
         // An optional capability that is not granted is denied, and the plugin goes on.
-        let not_granted = request.replace(
+        let not_granted = ONE_REQUEST.replace(
             "name = \"t\"",
             "name = \"t\"\ngrants = [\"observe-requests\"]",
         );
-        let steps = one_step(&shop, &built("optional"), &not_granted);
+        let steps = steps_of(language, "optional", &not_granted);
         assert_eq!(steps[0]["outcome"], "completed", "{language}");
         assert_eq!(steps[0]["denied"]["log"], 1, "{language}");
         assert_eq!(steps[0]["lines"], serde_json::json!([]), "{language}");
+    }
+}
+
+#[test]
+fn a_panic_and_a_throw_are_reported_as_faults_with_their_message() {
+    for language in LANGUAGES {
         // A panic or a throw is a fault, and its message is written at the error level.
         let failing = if language == "rust" {
             "panics"
         } else {
             "throws"
         };
-        let steps = one_step(&shop, &built(failing), request);
+        let steps = steps_of(language, failing, ONE_REQUEST);
         assert_eq!(steps[0]["outcome"], "fault", "{language}");
         let fault = steps[0]["fault"].as_str().unwrap();
         assert!(fault.contains("unreachable"), "{language}: {fault}");
         assert_eq!(steps[0]["lines"][0]["level"], "error", "{language}");
         let line = steps[0]["lines"][0]["text"].as_str().unwrap();
         assert!(line.contains("no handler for /x"), "{language}: {line}");
+    }
+}
+
+#[test]
+fn taking_too_much_memory_is_reported_as_a_fault() {
+    for language in LANGUAGES {
         // Taking more memory than a plugin may is a fault with the server's reason.
-        let steps = one_step(&shop, &built("memory"), request);
+        let steps = steps_of(language, "memory", ONE_REQUEST);
         assert_eq!(steps[0]["outcome"], "fault", "{language}");
         assert!(steps[0]["fault"].as_str().unwrap().contains("unreachable"));
+    }
+}
+
+#[test]
+fn reading_an_event_at_the_start_is_reported_as_out_of_its_phase() {
+    for language in LANGUAGES {
         // Reading an event at the start is out of its phase, and the start goes on.
-        let steps = one_step(&shop, &built("out-of-phase"), request);
+        let steps = steps_of(language, "out-of-phase", ONE_REQUEST);
         assert_eq!(steps[0]["send"], "start", "{language}");
         assert_eq!(steps[0]["outcome"], "completed", "{language}");
         assert_eq!(steps[0]["out_of_phase"]["events.read"], 1, "{language}");

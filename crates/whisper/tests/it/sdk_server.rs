@@ -113,33 +113,45 @@ fn failure(shown: &str) -> (String, String) {
     (field("outcome"), field("reason"))
 }
 
+/// The fixture `name` of `language` fails with the same reason in the harness and in a server.
+/// Each fixture has a test of its own, as the builds take a while.
+fn same_fault(language: &str, name: &str) {
+    let steps = tested(language, name, BOTH, &[REQUEST]);
+    let shown = served(language, name, BOTH, &["/x"]);
+    let (outcome, reason) = failure(&shown);
+    assert_eq!(steps[0]["outcome"], outcome.as_str(), "{language} {name}");
+    assert!(
+        reason.ends_with(steps[0]["fault"].as_str().unwrap()),
+        "{language} {name}: {reason}"
+    );
+    let said = said_by(&shown, &format!("fixtures/{name}"));
+    let lines: Vec<String> = steps[0]["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line["text"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(said, lines, "{language} {name}");
+}
+
 #[test]
-fn a_panic_a_throw_and_too_much_memory_are_faults_with_the_same_reason() {
-    for language in LANGUAGES {
-        let failing = if language == "rust" {
-            "panics"
-        } else {
-            "throws"
-        };
-        for name in [failing, "memory"] {
-            let steps = tested(language, name, BOTH, &[REQUEST]);
-            let shown = served(language, name, BOTH, &["/x"]);
-            let (outcome, reason) = failure(&shown);
-            assert_eq!(steps[0]["outcome"], outcome.as_str(), "{language} {name}");
-            assert!(
-                reason.ends_with(steps[0]["fault"].as_str().unwrap()),
-                "{language} {name}: {reason}"
-            );
-            let said = said_by(&shown, &format!("fixtures/{name}"));
-            let lines: Vec<String> = steps[0]["lines"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|line| line["text"].as_str().unwrap().to_owned())
-                .collect();
-            assert_eq!(said, lines, "{language} {name}");
-        }
-    }
+fn a_panic_in_rust_is_a_fault_with_the_same_reason() {
+    same_fault("rust", "panics");
+}
+
+#[test]
+fn a_throw_in_assemblyscript_is_a_fault_with_the_same_reason() {
+    same_fault("assemblyscript", "throws");
+}
+
+#[test]
+fn too_much_memory_in_rust_is_a_fault_with_the_same_reason() {
+    same_fault("rust", "memory");
+}
+
+#[test]
+fn too_much_memory_in_assemblyscript_is_a_fault_with_the_same_reason() {
+    same_fault("assemblyscript", "memory");
 }
 
 #[test]
