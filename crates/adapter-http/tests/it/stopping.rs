@@ -131,7 +131,8 @@ fn a_second_stop_does_not_wait() {
     let _slow = site.asking("/slow");
     gate.reached(1);
     let started = Instant::now();
-    stop(&site);
+    // No other connection is opened in between: it could still be closing, and be counted.
+    site.stopper.stop();
     site.stopper.stop();
     assert_eq!(site.stopped().closed, 1);
     assert!(started.elapsed() < Duration::from_secs(10));
