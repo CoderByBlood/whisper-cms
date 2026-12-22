@@ -84,6 +84,10 @@ pub type Served = ServedSite<
     Templates,
 >;
 
+/// The most memory for rendered content: the same as `RENDERED_BYTES` of `src/serve.rs`, which a
+/// test cannot use, as `whisper` is a program. Change both together.
+const RENDERED_BYTES: usize = 4 * 1024 * 1024;
+
 /// The built-in pages, as `whisper serve` has them.
 const PAGES: [(&str, &str); 4] = [
     ("layout", include_str!("../../pages/layout.html")),
@@ -108,7 +112,7 @@ pub fn served(site: &Site, folder: &Path) -> Result<Served, String> {
         index: site.index().open().map_err(text)?,
         site: site.configuration()?,
         files: CommitFiles::open(&path, &commit, &folder.join("media")).map_err(text)?,
-        rendered: MemoryItems::new(32 * 1024 * 1024),
+        rendered: MemoryItems::new(RENDERED_BYTES),
         markup: Markdown,
         metrics: &Discarded,
         themes: Themes {

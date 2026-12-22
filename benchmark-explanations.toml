@@ -10,10 +10,10 @@
 
 [[explanation]]
 benchmark = "serving/answer"
-allow = 130
+allow = 90
 reason = "Half of its answers are now pages: the built-in item and not-found templates are rendered with the site's data, where there was only a decision before (feature 25)"
 
 [[explanation]]
 benchmark = "serving/request"
-allow = 110
+allow = 90
 reason = "Two of three answers are now rendered pages, with the content's title, date, and body, instead of one constant page that no theme is installed (feature 25)"
