@@ -52,8 +52,9 @@ use crate::repository::{git_status, problem_lines, repositories, token_environme
 use crate::secret::key_source;
 use crate::validate::detail;
 
-/// The most memory that rendered content is kept in, in bytes.
-const RENDERED_BYTES: usize = 32 * 1024 * 1024;
+/// The most memory that rendered content is kept in, in bytes. More would take an idle server over its
+/// 50 MB (specs/025-theme-runtime research R20).
+const RENDERED_BYTES: usize = 4 * 1024 * 1024;
 
 /// The built-in pages, which show a site when no theme does (specs/025-theme-runtime research R19).
 const PAGES: [(&str, &str); 4] = [

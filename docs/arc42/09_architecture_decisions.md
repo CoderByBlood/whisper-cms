@@ -1234,7 +1234,7 @@ The server needs routing of its own, since every address is resolved by the inde
 An item's HTML is the same for every visitor until the commit changes or an item it depends on appears. Rendering it for each request would waste most of the latency budget.
 
 **Decision:**  
-Rendering also gives the *validity* of its result: the interval between the latest change of visibility, of the item or of one it links to, at or before the moment, and the earliest after it. The port `RenderedItems` keeps results with their validity; `adapter-cache` implements it in memory, at most 32 MiB, dropping what was not used for longest. Those who ask for the same item at once wait for the one that makes it.
+Rendering also gives the *validity* of its result: the interval between the latest change of visibility, of the item or of one it links to, at or before the moment, and the earliest after it. The port `RenderedItems` keeps results with their validity; `adapter-cache` implements it in memory, at most 4 MiB, dropping what was not used for longest. Those who ask for the same item at once wait for the one that makes it.
 
 **Rationale:**  
 - A scheduled post appears in the links of others at its very moment, with no timer and no clearing.  
@@ -1243,6 +1243,7 @@ Rendering also gives the *validity* of its result: the interval between the late
 
 **Consequences:**  
 - The content of a restarted server is rendered again as it is asked for.  
+- The limit was 32 MiB until themes began to ask for rendered content (feature 25). An idle server then took more than its 50 MB (P-03), so the limit is 4 MiB, and an item whose HTML is over 512 KiB is rendered for each request.  
 - Mutable state stays in an adapter: the core has none (Principle XV).
 
 ## 9.68 AD-067 — The Build Refuses a Way from a Request to a Model

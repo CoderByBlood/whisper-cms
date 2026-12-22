@@ -93,7 +93,7 @@ runs.
 from the latest change of visibility of the item or a linked item at or before the moment, until the
 earliest after it. It is used for a moment inside the interval and made again otherwise, also when the clock
 goes backwards. Requests for one item wait for the one that makes it. Results over an eighth of the limit
-are given but not kept.
+are given but not kept. (Since feature 25 the limit is 4 MiB: specs/025-theme-runtime research R20.)
 
 **Memory or the index** (asked while planning feature 16): memory. Rendering a 10 KB post takes
 about 0.2 ms, so a kept result saves little that a disk read would not cost again; results in the
@@ -174,6 +174,7 @@ posts. With 8 MiB it stayed at 25 MB and with 32 MiB at 58 MB, at the same speed
 16 MiB took the same 26.5 s with half the memory. **Decision**: 8 MiB, for
 every command. The plan first chose 16 MiB, but the finished server was then idle with 51 MB on Linux, over the
 50 MB of SC-005; with 8 MiB it has 36 MB, and neither the benchmarks nor the timing tests are slower.
+(Since feature 25 it is 4 MiB: specs/025-theme-runtime research R20.)
 
 ## R13. No model in the request path
 
@@ -230,7 +231,7 @@ digest of R5 makes `rebuild` do more work; if that is over 5 %, it is entered in
 
 The index's cache is the largest part of the memory (R12). Until themes
 ask for rendered content, the up to 32 MB that may be kept of it are not in this number; feature 25 has to
-measure again with them.
+measure again with them. (It did, and lowered both limits: specs/025-theme-runtime research R20.)
 
 **Found while implementing**: a content file whose name writes an accent as a character of its own could be
 checked but not indexed, on every platform, as its body was read by the item's composed path. SC-008's fixed

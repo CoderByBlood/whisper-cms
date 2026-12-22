@@ -284,16 +284,15 @@ fn different_type(index: usize) -> Vec<u8> {
 pub fn exports(count: usize) -> Vec<u8> {
     module(&[
         section(MEMORIES, &[1, 0, 1]),
-        section(EXPORTS, &exports_of_memory(count)),
+        section(EXPORTS, &list(&memory_exports(count))),
     ])
 }
 
-/// The body of a section of `count` exports of the first memory.
-fn exports_of_memory(count: usize) -> Vec<u8> {
-    let exports: Vec<Vec<u8>> = (0..count)
+/// `count` exports of the first memory.
+fn memory_exports(count: usize) -> Vec<Vec<u8>> {
+    (0..count)
         .map(|index| [vec![6], format!("{index:06}").into_bytes(), vec![2, 0]].concat())
-        .collect();
-    list(&exports)
+        .collect()
 }
 
 /// A module of `count` branch tables of `targets` targets each, to a block with `results` results. It
@@ -311,14 +310,36 @@ pub fn branch_tables(count: usize, targets: usize, results: usize) -> Vec<u8> {
 /// can take. It has no imports, of which a module can have too few to matter, so that it is accepted.
 #[must_use]
 pub fn greedy(size: usize, types: usize, items: usize) -> Vec<u8> {
-    let function = vec![vec![0x60, 0, 0]];
+    greedy_with(size, types, items, function_type(0, 0), &[])
+}
+
+/// As [`greedy`], for a theme: one of the exports is the function `handler`, which answers its routes.
+#[must_use]
+pub fn greedy_theme(size: usize, types: usize, items: usize, handler: &str) -> Vec<u8> {
+    let name = [number(handler.len()), handler.as_bytes().to_vec()].concat();
+    let export = [name, vec![0, 0]].concat();
+    greedy_with(size, types, items, function_type(2, 0), &[export])
+}
+
+/// As [`greedy`], with functions of the type `function`, and `others` among the exports.
+fn greedy_with(
+    size: usize,
+    types: usize,
+    items: usize,
+    function: Vec<u8>,
+    others: &[Vec<u8>],
+) -> Vec<u8> {
+    let function = vec![function];
     let types = [function, (1..types).map(different_type).collect()].concat();
     let globals = vec![vec![0x7f, 0, 0x41, 0, 0x0b]; items];
     let before = section(TYPES, &list(&types));
     let middle = [
         section(MEMORIES, &[1, 0, 1]),
         section(GLOBALS, &list(&globals)),
-        section(EXPORTS, &exports_of_memory(items)),
+        section(
+            EXPORTS,
+            &list(&[memory_exports(items - others.len()), others.to_vec()].concat()),
+        ),
     ]
     .concat();
     // A function's body may have at most 7,654,321 bytes.

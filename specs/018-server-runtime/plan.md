@@ -112,7 +112,7 @@ No approval is needed under III.3 or III.4. `tokio`, `hyper`, and their kin stay
 | Store | Classification | Engine and rationale | Owner crate | Backup / rebuild procedure |
 |-------|----------------|----------------------|-------------|----------------------------|
 | Media cache, `<site directory>/cache/media` | derived | Plain files named by blob id: Git objects cannot be read in pieces, files can (R7) | `adapter-git` | None needed: emptied at each start, filled from Git on demand; at most the size of the site's media |
-| Content index, schema version 8 | derived | `redb`, unchanged; at most 8 MiB of it in memory (R12) | `adapter-index` | `whisper rebuild-index`, or the next start of a server |
+| Content index, schema version 8 | derived | `redb`, unchanged; at most 8 MiB of it in memory (R12), 4 MiB since feature 25 | `adapter-index` | `whisper rebuild-index`, or the next start of a server |
 
 Kept rendered content is memory of one process, not a store.
 

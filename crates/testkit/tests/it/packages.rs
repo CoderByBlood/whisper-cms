@@ -106,6 +106,8 @@ fn modules_have_the_size_and_shape_asked_for() {
     assert!((1 << 20..(1 << 20) + 2_100).contains(&size), "{size}");
     let size = modules::greedy(1 << 20, 100, 100).len();
     assert!((1_000_000..=1 << 20).contains(&size), "{size}");
+    let theme = modules::greedy_theme(1 << 20, 100, 100, "handler").len();
+    assert!((1_000_000..=1 << 20).contains(&theme), "{theme}");
     assert!(modules::ordinary_theme(100).len() < modules::ordinary(100).len() + 40);
     assert!(modules::component() != modules::module(&[]));
     assert!(modules::types(300) != modules::exports(300));

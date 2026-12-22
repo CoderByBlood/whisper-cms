@@ -23,6 +23,7 @@ use application::themes::{BuiltInPages, Themes};
 use domain::content::{ContentId, ContentKind, ContentPath};
 use domain::ingress::{RateLimit, TrustedProxies};
 use domain::serving_way::LoopbackAddress;
+use jiff::Timestamp;
 use testkit::http::Connection;
 
 use crate::sites::{ITEMS, MOMENT, MOVED, Site, Which};
@@ -127,17 +128,46 @@ fn post(index: usize) -> String {
     format!("/2026/{month:02}/{day:02}/p{index}/")
 }
 
-/// Answers in turn for a post, one that has moved, a file that is not there, and an address that
-/// names nothing.
+/// The post that is asked for at `place`, one that has not moved.
+fn unmoved(place: usize) -> String {
+    post((MOVED + 2 * place) % ITEMS)
+}
+
+/// Gives each of the first `count` posts that are asked for once, so that its body is rendered and kept:
+/// rendering is what the benchmarks `rendering/...` measure.
+fn warm(served: &Served, moment: Timestamp, count: u32) -> Result<(), String> {
+    (0..count).try_for_each(|place| {
+        let path = unmoved(usize::try_from(place).map_err(text)?);
+        let finding = served.find(&path, moment).map_err(text)?;
+        let answer = served
+            .answer(finding, || asked(&path), moment)
+            .map_err(text)?;
+        expect(matches!(answer, Answer::BuiltIn(_)), (path, answer))
+    })
+}
+
+/// A request for `path`.
+fn asked(path: &str) -> RequestFacts {
+    RequestFacts {
+        method: "GET".to_owned(),
+        path: path.to_owned(),
+        query: None,
+        headers: Vec::new(),
+    }
+}
+
+/// Answers in turn for a post that was rendered before, one that has moved, a file that is not there,
+/// and an address that names nothing.
 fn answer(folder: &Path, rounds: u32) -> Result<Duration, String> {
     let served = served(&Site::full(folder), folder)?;
     let moment = MOMENT.parse().map_err(text)?;
     let half = u32::try_from(MOVED / 2).map_err(text)?;
+    warm(&served, moment, half)?;
     timed(rounds, |round| {
         let place = usize::try_from(round / 4 % half).map_err(text)?;
         let (request, right): (String, fn(&Answer) -> bool) = match round % 4 {
             0 => (
-                post((MOVED + 2 * place) % ITEMS),
+                unmoved(place),
                 |answer| matches!(answer, Answer::BuiltIn(page) if page.status == 200),
             ),
             1 => (post(2 * place), |answer| {
@@ -152,14 +182,10 @@ fn answer(folder: &Path, rounds: u32) -> Result<Duration, String> {
                 |answer| matches!(answer, Answer::BuiltIn(page) if page.status == 404),
             ),
         };
-        let asked = || RequestFacts {
-            method: "GET".to_owned(),
-            path: request.clone(),
-            query: None,
-            headers: Vec::new(),
-        };
         let finding = served.find(&request, moment).map_err(text)?;
-        let answer = served.answer(finding, asked, moment).map_err(text)?;
+        let answer = served
+            .answer(finding, || asked(&request), moment)
+            .map_err(text)?;
         expect(right(&answer), (request, &answer))
     })
 }
@@ -179,11 +205,13 @@ fn reuse(folder: &Path, rounds: u32) -> Result<Duration, String> {
     })
 }
 
-/// Sends requests as a browser does over one connection to a server in this process, for a post, a
-/// post that has moved, and an address that names nothing.
+/// Sends requests as a browser does over one connection to a server in this process, for a post
+/// that was rendered before, a post that has moved, and an address that names nothing.
 fn request(folder: &Path, rounds: u32) -> Result<Duration, String> {
     let site = Arc::new(served(&Site::full(folder), folder)?);
     let moment = MOMENT.parse().map_err(text)?;
+    let half = u32::try_from(MOVED / 2).map_err(text)?;
+    warm(&site, moment, half)?;
     let listen = "127.0.0.1:0".parse().map_err(text)?;
     let listen = LoopbackAddress::new(listen).ok_or("no loopback address")?;
     let server = Server::bind(Listening::SameMachine(listen)).map_err(text)?;
@@ -205,12 +233,11 @@ fn request(folder: &Path, rounds: u32) -> Result<Duration, String> {
             &Discarded,
         )
     });
-    let half = u32::try_from(MOVED / 2).map_err(text)?;
     let connection = RefCell::new(Connection::open(address).map_err(text)?);
     let measured = timed(rounds, |round| {
         let place = usize::try_from(round / 3 % half).map_err(text)?;
         let (path, status) = match round % 3 {
-            0 => (post((MOVED + 2 * place) % ITEMS), 200),
+            0 => (unmoved(place), 200),
             1 => (post(2 * place), 301),
             _ => ("/nothing/".to_owned(), 404),
         };

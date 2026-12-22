@@ -15,5 +15,5 @@ reason = "Half of its answers are now pages: the built-in item and not-found tem
 
 [[explanation]]
 benchmark = "serving/request"
-allow = 60
+allow = 110
 reason = "Two of three answers are now rendered pages, with the content's title, date, and body, instead of one constant page that no theme is installed (feature 25)"

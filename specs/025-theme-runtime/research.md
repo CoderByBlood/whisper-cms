@@ -213,3 +213,26 @@ The templates are constants, so a test shows that they compile. If they did not,
   look of these pages, and does not replace them.
 - *Keeping the theme's last good pages*: only pages that were seen before would be there, and they could be old.
 - *A quarantine for each route*: the rest of the pages would keep their look, but IX.8 quarantines the extension.
+
+## R20. Memory of an idle server
+
+Feature 18 left it to this feature to measure again once themes ask for rendered content (its research,
+*Measured*). After 1,000 visits CI then read 59 MB and over HTTPS 56 MB, over the 50 MB of feature 18's
+SC-005: about 10 MB of kept bodies took about 15 MB.
+
+**Decision**: at most 4 MiB of rendered content instead of 32, and at most 4 MiB of the index in memory
+instead of 8. The 50 MB stay. Measured on Linux with four processors, where CI reads about 5 MB more:
+
+| Rendered and index, MiB | Idle after 1,000 visits | Idle over HTTPS | 95 % of answers within, five runs |
+|-------------------------|-------------------------|-----------------|-----------------------------------|
+| 32 and 8 | 53.8 MB | 50.6 MB | 3 to 10 ms |
+| 4 and 8 | 47.2 MB | 49.8 MB | not measured |
+| 4 and 4 | 38 MB | 41 MB | 5 to 12 ms |
+| 2 and 4 | 35.7 MB | 38.3 MB | 7 to 12 ms |
+
+The benchmarks of rebuilding the index and of resolving addresses take as many instructions as before.
+**Cost**: a site whose popular items have more than 4 MiB of HTML renders some again, and an item with over
+512 KiB of HTML (an eighth of the limit) is rendered for each request.
+
+**Rejected**: a higher bound for an idle server (a small machine is the point of it); keeping nothing (each
+page would render its Markdown); only the first change (over HTTPS too close to the bound on CI).
