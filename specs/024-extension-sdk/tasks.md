@@ -38,7 +38,7 @@ at the end of Phase 4, once `whisper extension build` exists.
 ## Phase 1: Setup
 
 - [X] T001 Create the three crates and their workspace entries:
-  - `crates/sdk` (package `whispercms`, `serde` and `serde_json`, `crate-type = ["rlib"]`, `src/lib.rs`, `tests/it/main.rs`). It gets its own `[lints]` table, equal to the workspace's except `unsafe_code = "deny"`, as `docs/engineering-standards.md` allows for an allowlisted crate.
+  - `crates/sdk` (package `whispercms`, `serde` and `serde_json`, `crate-type = ["rlib"]`, `src/lib.rs`, `tests/it/main.rs`). It gets its own `[lints]` table, equal to the workspace's except `unsafe_code = "deny"`, as `docs/contributing/engineering-standards.md` allows for an allowlisted crate.
   - `crates/sdk-test` (package `whispercms-test`, `serde`, `serde_json`, `thiserror`; `[lints] workspace = true`).
   - `crates/adapter-toolchain` (`domain`, `application`, `wasmparser`, `serde_json`, `thiserror`; `testkit` and `tempfile` as dev-dependencies).
   - Add `wasm32-unknown-unknown` to `targets` in `rust-toolchain.toml`, and `crates/whisper/tests/fixtures/sdk/rust` to `exclude` in `Cargo.toml`.
@@ -48,7 +48,7 @@ at the end of Phase 4, once `whisper extension build` exists.
   - `crates/xtask/src/miri.rs`: the allowlist names a crate by its folder, so map it to its package name with `cargo metadata` before `cargo miri test -p`. Test it in `crates/xtask/tests/it/miri.rs`.
   - The guardrails that scan sources (`allowlist`, `source-rules`) treat `crates/whisper/tests/fixtures/sdk/**` and `crates/whisper/starters/**` as fixtures, not workspace sources. Test it in their existing test files.
   - `crates/xtask/src/mobile.rs`: build only the Android and iOS targets of `rust-toolchain.toml`, now that it also pins `wasm32-unknown-unknown`. Test it in `crates/xtask/tests/it/mobile.rs`.
-  - `docs/engineering-standards.md`: the role `sdk`, and the crate-level lint table of an allowlisted crate.
+  - `docs/contributing/engineering-standards.md`: the role `sdk`, and the crate-level lint table of an allowlisted crate.
   - `cargo deny check`, the dependency graph, and the mobile builds pass.
 - [X] T003 [P] Add the AssemblyScript package's frame (research R16, R19):
   - the root `package.json`: `@whispercms/sdk`, `"private": true`, `files` naming `index.ts`, `entry.ts`, and `sdk/assemblyscript/assembly/` (the root `index.ts` and `entry.ts` re-export the sources, as research R16), `peerDependencies` `assemblyscript` `0.28.x`, `"whispercms": { "hostInterface": "^0.3", "entryVersion": 1 }`, and no dependencies;
@@ -61,7 +61,7 @@ at the end of Phase 4, once `whisper extension build` exists.
   - `tests` and `timing`: they first run `npm ci` in the AssemblyScript fixtures, then the tests, which build the fixture plugins themselves (`crates/xtask/src/tools.rs`);
   - `audit`: it adds `npm audit` on the fixtures' `package-lock.json`;
   - `.github/workflows/ci.yml`: `actions/setup-node`, pinned by commit, with Node.js 24 on the check and timing jobs;
-  - `docs/engineering-standards.md` names the tools and the extended gates.
+  - `docs/contributing/engineering-standards.md` names the tools and the extended gates.
 
 ---
 
@@ -93,7 +93,7 @@ at the end of Phase 4, once `whisper extension build` exists.
 ### Contract tests for User Story 1 (MANDATORY) ⚠️
 
 - [X] T011 [P] [US1] Write `crates/sdk/tests/it/events.rs` (`data-model.md` Event data):
-  - each event type decodes the host's documented example JSON from `docs/extensions.md`, value for value;
+  - each event type decodes the host's documented example JSON from `docs/guide/extensions.md`, value for value;
   - `cut` and `was_cut`;
   - unknown fields are ignored (FR-005);
   - a missing or mistyped value gives `ReadError::Malformed` with a reason naming it, such as `path is missing`;
@@ -185,7 +185,7 @@ at the end of Phase 4, once `whisper extension build` exists.
 
 ### Implementation for User Story 2
 
-- [X] T021 [US2] Implement `crates/application/src/extensions/build.rs` (`build`, `BuildPorts`, `BuildReport`, `BuildError`; contracts/library-api.md, research R11): settings, compile, check with `ModuleReader` and `HostInterface::misuses`, `compose`, parse and validate the canonical text, and `PackageFolder::replace`. Add the span to the use-case spans of `docs/observability.md` (the catalogue in `crates/application/src/telemetry/catalogue.rs` holds metrics only).
+- [X] T021 [US2] Implement `crates/application/src/extensions/build.rs` (`build`, `BuildPorts`, `BuildReport`, `BuildError`; contracts/library-api.md, research R11): settings, compile, check with `ModuleReader` and `HostInterface::misuses`, `compose`, parse and validate the canonical text, and `PackageFolder::replace`. Add the span to the use-case spans of `docs/contributing/observability.md` (the catalogue in `crates/application/src/telemetry/catalogue.rs` holds metrics only).
 - [X] T022 [US2] Implement `crates/adapter-toolchain/src/{lib,cargo,assemblyscript,node,module,folder}.rs` (`Compilers`, `Folders`; research R2, R5, R6, R11, R20), running programs only in the project's folder and its target directory.
 - [X] T023 [US2] Implement `whisper extension build` in `crates/whisper/src/extension/build.rs` and `crates/whisper/src/cli.rs`: the human and JSON output, and the exit statuses of contracts/whisper-cli.md.
 - [X] T024 [US2] Write `crates/whisper/tests/it/sdk.rs` (both languages, on the fixtures):
@@ -251,7 +251,7 @@ at the end of Phase 4, once `whisper extension build` exists.
 
 ### Implementation for User Story 3
 
-- [X] T031 [US3] Implement `crates/application/src/extensions/trial.rs` (`load`, `run`, `TrialPorts`, `TrialPackage`, `TrialReport`), using `Access::decide`, `invoke_observed`, the budgets, and `ExtensionStates`, as on a server. Add the span to the use-case spans of `docs/observability.md` (the catalogue in `crates/application/src/telemetry/catalogue.rs` holds metrics only).
+- [X] T031 [US3] Implement `crates/application/src/extensions/trial.rs` (`load`, `run`, `TrialPorts`, `TrialPackage`, `TrialReport`), using `Access::decide`, `invoke_observed`, the budgets, and `ExtensionStates`, as on a server. Add the span to the use-case spans of `docs/contributing/observability.md` (the catalogue in `crates/application/src/telemetry/catalogue.rs` holds metrics only).
 - [X] T032 [US3] Implement `whisper extension test` in `crates/whisper/src/extension/test.rs` and `crates/whisper/src/cli.rs`:
   - by default `tests/*.toml` in name order, and `-` reads standard input;
   - the human output, and the JSON output of the new `docs/schemas/extension-test.schema.json`;
@@ -329,7 +329,7 @@ at the end of Phase 4, once `whisper extension build` exists.
 - [X] T045 [US5] Extend `crates/xtask/src/source_rules.rs`, with tests first in `crates/xtask/tests/it/source_rules.rs` (research R17, R22):
   - every export in `sdk/assemblyscript/assembly/*.ts` has a TSDoc comment;
   - every export is named in an AssemblyScript fixture.
-- [X] T046 [US5] Rewrite `docs/extensions.md` (FR-024, research R22):
+- [X] T046 [US5] Rewrite `docs/guide/extensions.md` (FR-024, research R22):
   - writing a plugin with the SDK first, in both languages;
   - `whisper extension new`, `build`, and `test`;
   - the test file format;
@@ -347,9 +347,9 @@ at the end of Phase 4, once `whisper extension build` exists.
 - [X] T047 [P] Update arc42 per the plan's row 22:
   - `docs/arc42/04–06, 08–12` (AD-087 to AD-090, R-29, TD-51, TD-52, D-07, D-08, and the glossary);
   - the new `docs/flows/WhisperCMS-Flow-Extension-Build.puml`;
-  - `docs/workspace.dsl`;
+  - `docs/arc42/workspace.dsl`;
   - then regenerate and check the diagrams.
-- [X] T048 [P] Update `docs/usage.md` (`extension new`, `build`, and `test`), the commands named in the exit statuses table of `docs/observability.md`, and `docs/changelog.md`.
+- [X] T048 [P] Update `docs/guide/usage.md` (`extension new`, `build`, and `test`), the commands named in the exit statuses table of `docs/contributing/observability.md`, and `docs/changelog.md`.
 - [X] T049 Follow `quickstart.md` by hand and record anything that differs.
   - Done 2026-12-21 on macOS: scenarios 1, 2, and 4 as written (Rust module 66,882 bytes, AssemblyScript 12,521 bytes; each mistake stops the build with status 65, naming the field, the export, or the setting with its problem code; the AssemblyScript wrong-data case gives TS2322 at the generated entry's line for `requestReceived`). Scenario 3 by hand up to `validate`; installing in a site and serving it is what `starter.rs` runs for both languages. Scenarios 5 and 6 run in T050. Nothing differs.
 - [X] T050 Run the fast local checks:

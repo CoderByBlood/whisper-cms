@@ -1,4 +1,4 @@
-//! docs/extensions.md documents every setting of a manifest as the schema has it, every limit, and
+//! docs/guide/extensions.md documents every setting of a manifest as the schema has it, every limit, and
 //! every way in which a package can be refused with what to do (specs/020-extension-packages FR-008,
 //! SC-004); and the SDK with examples that are the files the tests build and run
 //! (specs/024-extension-sdk FR-024, research R22).
@@ -15,7 +15,7 @@ use domain::extension::{
 };
 use domain::template::{FILTERS, Filter, RenderReason, TESTS, TemplateLanguage, TemplateLimits};
 
-const DOCS: &str = include_str!("../../../../docs/extensions.md");
+const DOCS: &str = include_str!("../../../../docs/guide/extensions.md");
 
 /// The cells of each table row under the heading `section`, without the table's head.
 fn rows(section: &str) -> Vec<Vec<&'static str>> {
@@ -355,9 +355,9 @@ fn the_events_phases_and_budgets_are_documented_as_they_are() {
     assert!(DOCS.contains(&sentence), "{sentence}");
 }
 
-const TEMPLATES: &str = include_str!("../../../../docs/templates.md");
+const TEMPLATES: &str = include_str!("../../../../docs/guide/templates.md");
 
-/// The cells of each table row under the heading `section` of docs/templates.md, without the
+/// The cells of each table row under the heading `section` of docs/guide/templates.md, without the
 /// table's head.
 fn template_rows(section: &str) -> Vec<Vec<&'static str>> {
     let after = TEMPLATES.split_once(section).map_or("", |(_, after)| after);

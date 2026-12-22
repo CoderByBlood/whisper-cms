@@ -1,7 +1,7 @@
 //! What rendering a template records: a span, a count by outcome and reason, its time, and a
 //! warning with the place of a failure, and never a value of the context
 //! (specs/023-template-engine FR-022). In its own test binary, as a global subscriber would
-//! otherwise race with the capture (docs/observability.md).
+//! otherwise race with the capture (docs/contributing/observability.md).
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 

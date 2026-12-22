@@ -133,7 +133,7 @@ Slugs, parents, cycles, and depth per kind. New conflicts: `UnknownReference { f
 ### Schemas
 
 - `SITE_SCHEMA` gains `types` and `fields`; `TYPE_SCHEMA` and `FIELD_SCHEMA` (as data, documented
-  in docs/configuration.md, checked by a docs test).
+  in docs/guide/configuration.md, checked by a docs test).
 - `POST_SCHEMA` and `PAGE_SCHEMA` gain `fields` (table). A custom type's schema is its shape's.
 - New problem codes: `unknown-reference`; `reserved-name` covers type slugs; field values use
   `wrong-type`, `invalid-value`, `missing-setting`, `unknown-setting`.

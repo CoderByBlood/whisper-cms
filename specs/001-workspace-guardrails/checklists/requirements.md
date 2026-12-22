@@ -34,6 +34,6 @@
 - This is a developer-infrastructure feature: its users are contributors, and the rules it enforces
   are stated by the constitution in Rust terms (crates, `dyn`, `unsafe`, `#[test]`). Those terms are
   the domain language here, not implementation choices. Specific tools are deliberately left to
-  `docs/engineering-standards.md` and the plan.
+  `docs/contributing/engineering-standards.md` and the plan.
 - "Written for non-technical stakeholders" is read as "written for the feature's stakeholders",
   who are contributors.

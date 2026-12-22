@@ -325,7 +325,7 @@
       "additionalProperties": false,
       "properties": {
         "code": {
-          "description": "What is wrong, such as `changed-file` (docs/extensions.md lists them).",
+          "description": "What is wrong, such as `changed-file` (docs/guide/extensions.md lists them).",
           "type": "string"
         },
         "setting": {
@@ -488,7 +488,7 @@
           ]
         },
         "templates": {
-          "description": "The language and the names of its templates (docs/templates.md); `null` for a package without templates.",
+          "description": "The language and the names of its templates (docs/guide/templates.md); `null` for a package without templates.",
           "type": [
             "object",
             "null"
@@ -523,7 +523,7 @@
           }
         },
         "events": {
-          "description": "The events it subscribes to, in their order (docs/extensions.md, Events). Empty for one that subscribes to none.",
+          "description": "The events it subscribes to, in their order (docs/guide/extensions.md, Events). Empty for one that subscribes to none.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/event"
@@ -568,7 +568,7 @@
       "additionalProperties": false,
       "properties": {
         "name": {
-          "description": "Its name, such as `log` (docs/extensions.md lists them).",
+          "description": "Its name, such as `log` (docs/guide/extensions.md lists them).",
           "type": "string"
         },
         "need": {

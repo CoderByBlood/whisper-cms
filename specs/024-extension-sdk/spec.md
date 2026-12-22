@@ -258,7 +258,7 @@ phases where it is allowed, and every way a handler can fail, each with an examp
 
 - **FR-023**: Each SDK MUST document every public item; every example in its documentation, and each language's starter project, MUST
   be built and run by the project's checks.
-- **FR-024**: `docs/extensions.md` MUST teach writing a plugin with the SDK first, in both languages, and document the test file format,
+- **FR-024**: `docs/guide/extensions.md` MUST teach writing a plugin with the SDK first, in both languages, and document the test file format,
   keeping the raw host interface as the reference for other languages.
 
 **Distribution**
@@ -322,7 +322,7 @@ phases where it is allowed, and every way a handler can fail, each with an examp
 - Rust and AssemblyScript are the languages; others use the documented host interface directly until an SDK for them is a feature of
   its own.
 - Authors install their language's toolchain themselves: Rust with its WebAssembly target, or Node.js with npm for AssemblyScript; the
-  readme and `docs/extensions.md` say how. The AssemblyScript SDK is used from the repository as the Rust one is (FR-025).
+  readme and `docs/guide/extensions.md` say how. The AssemblyScript SDK is used from the repository as the Rust one is (FR-025).
 - The project's own checks build and test the AssemblyScript SDK and starter, so CI gains Node.js and the AssemblyScript compiler as
   tools of the build, pinned like the Rust toolchain; they are never part of WhisperCMS itself.
 - The SDK supports host interface 0.3.0, as the server of this version offers it.

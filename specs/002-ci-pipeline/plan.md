@@ -20,7 +20,7 @@ the existing "protect main" ruleset). Two guardrails are added or completed and 
 
 ## Technical Context
 
-**Language/Version**: Rust 1.100.1 pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV), functional style (Principle XV); tooling per `docs/engineering-standards.md`. Workflows in GitHub Actions YAML.
+**Language/Version**: Rust 1.100.1 pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV), functional style (Principle XV); tooling per `docs/contributing/engineering-standards.md`. Workflows in GitHub Actions YAML.
 
 **Primary Dependencies**: `serde_json` 1 added to `xtask` (already in the lock file through `cargo_metadata`); existing `clap`, `serde`, `toml`. External tools: `cargo-llvm-cov` 0.9.4, `cargo-deny` 0.22.3, `cargo-audit` 0.23.0, `cargo-mutants` 27.1.0 (scheduled job only), `gh` (runners and maintainers), Miri on a pinned nightly (only when an `[[unsafe]]` entry exists).
 
@@ -124,7 +124,7 @@ crates/xtask/
     ├── settings.rs, mobile.rs, miri.rs, coverage.rs, scheduled.rs, required_checks.rs
     ├── source_rules.rs, check.rs, cli.rs   # extended
     └── fixtures/ (llvm-cov JSON, GitHub API JSON, workspaces with metadata/workflows)
-docs/engineering-standards.md, CONTRIBUTING.md, docs/arc42/07, 08, 09
+docs/contributing/engineering-standards.md, CONTRIBUTING.md, docs/arc42/07, 08, 09
 ```
 
 **Structure Decision**: Only `xtask` changes among crates; it keeps no workspace dependencies. No

@@ -49,7 +49,7 @@ foundational, because every story uses them.
 **Purpose**: The new crate, dependencies, and guardrails
 
 - [X] T001 Create `crates/adapter-signing` (Cargo.toml with `ssh-key` 0.7 `default-features = false`, features `std`, `ed25519`, `p256`, `p384`; `[lints] workspace = true`; `src/lib.rs` crate docs), add it to the workspace members and to `admin-client-crates` in the root `Cargo.toml`, add `ssh-key` and `base64ct` 1.8 to `[workspace.dependencies]`, `base64ct` to `crates/domain/Cargo.toml`, and `ssh-key` with signing features (`ed25519`, `p256`) to `crates/testkit/Cargo.toml` (research R1, R10, R11).
-- [X] T002 Run `cargo xtask check --only deny`, `--only audit`, `--only dependency-graph`, and `--only mobile` until they pass with the new crate (no `deny.toml` change expected, plan Dependency Register), and record the new crates and their licences in `docs/engineering-standards.md` if it lists dependency notes.
+- [X] T002 Run `cargo xtask check --only deny`, `--only audit`, `--only dependency-graph`, and `--only mobile` until they pass with the new crate (no `deny.toml` change expected, plan Dependency Register), and record the new crates and their licences in `docs/contributing/engineering-standards.md` if it lists dependency notes.
 
 ---
 
@@ -74,7 +74,7 @@ foundational, because every story uses them.
 - [X] T017 [P] Write `crates/adapter-signing/tests/verify.rs`: the conformance suite against `SshSignatures`, with `testkit::git::Signer` keys and with a commit and signatures of each accepted key type made by real `git` and `ssh-keygen`, stored in `tests/fixtures/`; a changed byte never gives another key; RSA, P-521, and unknown key types are `Unsupported`.
 - [X] T018 Implement `SshSignatures` in `crates/adapter-signing/src/lib.rs` (research R1) until T017 passes.
 - [X] T019 [P] Write `crates/adapter-config/tests/` additions (`parse` gives the same `SourceFile` and problems as `read`; signers files and keys render and round-trip), then implement `parse` and the rendering in `crates/adapter-config/src/{parse,render}.rs`.
-- [X] T020 Write contract tests for `data-model.md` `InstanceSettings.trusted_commit` in `crates/domain/tests/configuration.rs` and `crates/application/tests/secrets_settings.rs` (valid; malformed at its position; optional at load) and `crates/adapter-config/tests/` (renders and round-trips), then add the setting in `crates/domain/src/configuration/settings.rs`, `crates/application/src/configuration/{schema,validate}.rs`, and `crates/adapter-config/src/render.rs`, and its row in `docs/configuration.md` (the `configuration_docs` test requires it).
+- [X] T020 Write contract tests for `data-model.md` `InstanceSettings.trusted_commit` in `crates/domain/tests/configuration.rs` and `crates/application/tests/secrets_settings.rs` (valid; malformed at its position; optional at load) and `crates/adapter-config/tests/` (renders and round-trips), then add the setting in `crates/domain/src/configuration/settings.rs`, `crates/application/src/configuration/{schema,validate}.rs`, and `crates/adapter-config/src/render.rs`, and its row in `docs/guide/configuration.md` (the `configuration_docs` test requires it).
 
 **Checkpoint**: keys, rules, verdicts, ports, fakes, the verifier, and signed fixtures ready.
 
@@ -182,7 +182,7 @@ foundational, because every story uses them.
 ## Phase 8: Polish & Cross-Cutting Concerns
 
 - [X] T044 [P] Write `crates/whisper/tests/signers_timing.rs`: 1,000 signed commits of up to 10 changed files verified in under 10 s, and a pull with nothing new adding under 100 ms, without debug assertions, and within ten times those bounds otherwise (SC-002).
-- [X] T045 [P] Update `docs/usage.md` (verification in `whisper pull`, the `unverified_branch` problem, `whisper init --signing-key`), `docs/configuration.md` (`trusted_commit`), `docs/policy.md` (keys, the `signers` kind, `repository.change`, patterns), and `docs/observability.md` (`whisper.git.commits`, the refusal event).
+- [X] T045 [P] Update `docs/guide/usage.md` (verification in `whisper pull`, the `unverified_branch` problem, `whisper init --signing-key`), `docs/guide/configuration.md` (`trusted_commit`), `docs/guide/policy.md` (keys, the `signers` kind, `repository.change`, patterns), and `docs/contributing/observability.md` (`whisper.git.commits`, the refusal event).
 - [X] T046 [P] Update `docs/arc42/` as plan row 22 lists: 04, 05, 06, 07, 08, 09 (AD-049 and its index row), 11 (TD-19 RSA keys, TD-20 OpenPGP signatures, TD-21 hosting-service merges), and 12; run `cargo make check-diagrams`.
 - [X] T047 [P] Add `docs/changelog.md` entries.
 - [X] T048 Run `quickstart.md` sections 2–6 on macOS and record the results in `progress.md` Notes.

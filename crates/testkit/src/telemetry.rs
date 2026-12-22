@@ -1,5 +1,5 @@
 //! Capturing the spans, events, and metrics an operation emits, so contract tests can assert on
-//! them (docs/observability.md "Instrumenting a use case").
+//! them (docs/contributing/observability.md "Instrumenting a use case").
 
 use std::collections::BTreeMap;
 use std::fmt;

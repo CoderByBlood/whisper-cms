@@ -54,7 +54,7 @@ pub struct CheckedContent { pub set: ContentSet, pub terms: TermSet, pub invalid
 ```
 
 - Every rule of research R2 and R3 is reported with file, line, column, setting, and help.
-  `docs/content.md` lists each problem; a test checks it lists every new code.
+  `docs/guide/content.md` lists each problem; a test checks it lists every new code.
 - A site with no taxonomy files, no declarations, and no term fields checks exactly as before.
 
 ## `application::configuration`

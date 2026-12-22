@@ -16,7 +16,7 @@ use super::routes::routes;
 use crate::configuration::walk::{Layer, Leaf, Walk, shown, suggestion, take};
 use crate::configuration::{Field, FieldKind, Position, Problem, ProblemCode, SourceFile};
 
-/// The settings of a manifest. `docs/extensions.md` has the same table, which a test compares.
+/// The settings of a manifest. `docs/guide/extensions.md` has the same table, which a test compares.
 pub const MANIFEST_SCHEMA: &[Field] = &[
     Field {
         name: "schema",

@@ -14,7 +14,7 @@ and work, as a valid module of 13 MB was found that takes 35 seconds to check (R
 
 ## Technical Context
 
-**Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV), functional style (Principle XV); tooling per `docs/engineering-standards.md`
+**Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV), functional style (Principle XV); tooling per `docs/contributing/engineering-standards.md`
 
 **Primary Dependencies**: `wasmparser`, `semver`; `ssh-key` and `gix`, which are in use. See the register.
 

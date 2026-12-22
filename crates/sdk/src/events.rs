@@ -1,5 +1,5 @@
 //! The data of each event of host interface 0.3.0, as the host sends it: canonical JSON, read value
-//! for value (docs/extensions.md, *The data of an event*).
+//! for value (docs/guide/extensions.md, *The data of an event*).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};

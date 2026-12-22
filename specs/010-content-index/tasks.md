@@ -43,7 +43,7 @@ need them.
 **Purpose**: The new crate, its dependency, and the guardrails
 
 - [x] T001 Add `redb` 5.0 to `[workspace.dependencies]` in the root `Cargo.toml`; create `crates/adapter-index/` (`Cargo.toml` with `application`, `domain`, `redb`, `thiserror`, `tracing`; dev-dependencies `testkit`, `tempfile`, `proptest`; workspace lints; `src/lib.rs` with crate docs) and add it to `whisper`'s dependencies (plan Dependency Register, research R1).
-- [x] T002 Run `cargo xtask check --only deny`, `--only audit`, `--only dependency-graph`, `--only allowlist`, and `--only mobile` until they pass (`adapter-index` must be classified as an adapter by the dependency-graph guardrail; no `deny.toml` change expected), and add the dependency note on `redb` to `docs/engineering-standards.md`.
+- [x] T002 Run `cargo xtask check --only deny`, `--only audit`, `--only dependency-graph`, `--only allowlist`, and `--only mobile` until they pass (`adapter-index` must be classified as an adapter by the dependency-graph guardrail; no `deny.toml` change expected), and add the dependency note on `redb` to `docs/contributing/engineering-standards.md`.
 
 ---
 
@@ -135,7 +135,7 @@ anything invalid or uncommitted.
 ## Phase 6: Verification & Cross-Cutting Concerns
 
 - [x] T030 [P] Write `crates/whisper/tests/index_timing.rs`: 10,000 posts of 10 KB rebuilt within SC-001's bound and 1,000 lookups each within SC-002's, without debug assertions, and within ten times the bounds otherwise.
-- [x] T031 [P] Update `docs/usage.md` (`whisper rebuild-index`, its exit statuses), `docs/observability.md` (the span and two instruments), `docs/changelog.md`, and `README.md`.
+- [x] T031 [P] Update `docs/guide/usage.md` (`whisper rebuild-index`, its exit statuses), `docs/contributing/observability.md` (the span and two instruments), `docs/changelog.md`, and `README.md`.
 - [x] T032 [P] Update `docs/arc42/` as plan row 22 lists: 05, 06, 07, 08, 09 (AD-051 and its index row), 11 (TD-23, R-25), and 12; regenerate diagrams if the model changed and run `cargo make check-diagrams`.
 - [x] T033 Run every section of `specs/010-content-index/quickstart.md` on macOS and record the results in `specs/010-content-index/progress.md` Notes.
 - [x] T034 Run `cargo llvm-cov clean --workspace && cargo xtask check` on macOS and in the Linux container, run clippy for the Windows target, and fix anything found until every guardrail passes with 100 % coverage.

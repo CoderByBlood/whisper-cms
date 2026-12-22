@@ -50,7 +50,7 @@ III.3 asks for more than one maintainer or the backing of an organisation, so it
 
 The version is pinned to one minor release in the workspace. A release can change how a template renders, so the conformance suite
 and the checked-in bytes of the documentation's examples must pass before an update merges (XI). That rule goes in
-`docs/engineering-standards.md`.
+`docs/contributing/engineering-standards.md`.
 
 ## R2. The language, and what the guard refuses
 
@@ -286,11 +286,11 @@ The rest is minijinja's interpreter: the same page in plain minijinja, with a pr
 
 ## R15. Documentation
 
-- **`docs/templates.md`** (new) covers the `jinja` language, the filter table, escaping and refused places, the limits, the problem
+- **`docs/guide/templates.md`** (new) covers the `jinja` language, the filter table, escaping and refused places, the limits, the problem
   codes, and a small theme rendered by tests.
-- **`docs/extensions.md`** gains `template_language`, and its line saying that templates aren't used yet is updated.
-- **`docs/usage.md`** gains `theme render`, and **`docs/changelog.md`** gains a line.
-- **`docs/engineering-standards.md`** gets the dependency rule of R1.
+- **`docs/guide/extensions.md`** gains `template_language`, and its line saying that templates aren't used yet is updated.
+- **`docs/guide/usage.md`** gains `theme render`, and **`docs/changelog.md`** gains a line.
+- **`docs/contributing/engineering-standards.md`** gets the dependency rule of R1.
 
 ## R16. The manifest's `template_language`
 

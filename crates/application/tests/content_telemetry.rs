@@ -1,6 +1,6 @@
 //! The span, events, and metric of `check_content` (research R12), in a test binary of its own:
 //! tracing caches whether a call site is wanted, and tests running at the same time without a
-//! subscriber would otherwise race with the capture (docs/observability.md).
+//! subscriber would otherwise race with the capture (docs/contributing/observability.md).
 
 #[path = "it/support/mod.rs"]
 mod support;

@@ -98,7 +98,7 @@
           "additionalProperties": false,
           "properties": {
             "reason": {
-              "description": "Why (docs/templates.md).",
+              "description": "Why (docs/guide/templates.md).",
               "enum": [
                 "too-large",
                 "too-much-work",
@@ -164,7 +164,7 @@
       "additionalProperties": false,
       "properties": {
         "code": {
-          "description": "What is wrong, such as `changed-file` (docs/extensions.md lists them).",
+          "description": "What is wrong, such as `changed-file` (docs/guide/extensions.md lists them).",
           "type": "string"
         },
         "setting": {

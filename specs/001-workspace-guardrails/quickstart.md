@@ -6,7 +6,7 @@ How to prove feature 001 works end to end. Contracts: [whisper CLI](contracts/wh
 ## Prerequisites
 
 - `rustup` (the pinned toolchain in `rust-toolchain.toml` is installed automatically on first use)
-- Guardrail tools, at the versions in `docs/engineering-standards.md`:
+- Guardrail tools, at the versions in `docs/contributing/engineering-standards.md`:
 
   ```sh
   cargo install --locked cargo-deny cargo-audit cargo-llvm-cov

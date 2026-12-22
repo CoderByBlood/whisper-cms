@@ -140,7 +140,7 @@ showing a draft; a page's ancestors cannot be checked there, but the record is o
 and with the site's current time zone (otherwise refuses with "run `whisper rebuild-index`"), and
 prints every post (newest first, as `posts_newest_first` lists them) and every page (depth first,
 by slug), each with its kind, path, status, date, sticky flag, and `visible`, then the next change.
-`--at` takes a date in the front-matter forms (docs/content.md, Dates) and reads it as front matter
+`--at` takes a date in the front-matter forms (docs/guide/content.md, Dates) and reads it as front matter
 does, in the site's time zone when it has no offset. Exit statuses follow `whisper rebuild-index`.
 
 **Alternatives considered**: `whisper status` (too easily read as Git's status), and an option on

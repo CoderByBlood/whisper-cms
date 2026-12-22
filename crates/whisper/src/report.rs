@@ -1,5 +1,5 @@
 //! Exit statuses and the operator-facing error report (data-model.md *Exit status*, *Error
-//! report*; docs/observability.md).
+//! report*; docs/contributing/observability.md).
 
 use std::error::Error;
 

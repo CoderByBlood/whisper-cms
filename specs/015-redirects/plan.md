@@ -21,7 +21,7 @@ always with the final address (R5). `whisper redirect list` shows them all (R9).
 
 **Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe
 Rust only (Principle XIV), functional style (Principle XV); tooling per
-`docs/engineering-standards.md`
+`docs/contributing/engineering-standards.md`
 
 **Primary Dependencies**: no new ones. `gix` reads the history, `sha2` (already in `domain`)
 compares bodies, `redb` stores the table.

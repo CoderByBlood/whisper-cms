@@ -102,7 +102,7 @@ admin-client-crates = ["domain", "application", "adapter-config", "adapter-secre
 # The nightly that runs Miri on allowlisted `unsafe` crates; never used to build the product.
 miri-toolchain = "nightly-2026-12-14"
 
-# The lint table every crate inherits (docs/engineering-standards.md, Principles XIV and XV).
+# The lint table every crate inherits (docs/contributing/engineering-standards.md, Principles XIV and XV).
 # Line tables are enough for file and line numbers in panics and backtraces; full debug info only
 # makes every test binary slower to link, most of all on Windows. Coverage does not use it.
 [profile.dev]

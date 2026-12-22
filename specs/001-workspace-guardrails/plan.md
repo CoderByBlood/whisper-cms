@@ -17,7 +17,7 @@ standards as product code. See [research.md](research.md).
 
 ## Technical Context
 
-**Language/Version**: Rust 1.100.1 (pinned in `rust-toolchain.toml`), edition 2024; safe Rust only (Principle XIV), functional style (Principle XV); tooling per `docs/engineering-standards.md`
+**Language/Version**: Rust 1.100.1 (pinned in `rust-toolchain.toml`), edition 2024; safe Rust only (Principle XIV), functional style (Principle XV); tooling per `docs/contributing/engineering-standards.md`
 
 **Primary Dependencies**: `clap` (both binaries); `cargo_metadata`, `syn`, `proc-macro2`, `toml`, `serde` (`xtask` only). External tools: `cargo-llvm-cov` 0.9, `cargo-deny` 0.22, `cargo-audit` 0.23. See the Dependency Register.
 
@@ -64,7 +64,7 @@ Checked before research and re-checked after design: no change.
 | 19 | Within core scope (not on the out-of-core-scope list), or justified as a core primitive | Scope | Yes |
 | 20 | Quality targets affected and how each is verified | Targets | Unsafe code (0): lint + allowlist guardrail. Coverage (100 %): coverage guardrail. Check time < 5 min: timed in quickstart |
 | 21 | Merge gates this feature adds or switches on, and gates still not applicable (with the feature that will introduce each) | Gates | **On:** fmt and clippy; tests (local, one platform); coverage 100 % (local); no `#[cfg(test)]` in `src/`; `dyn`/`unsafe` allowlist; dependency policy and audit; dependency-graph test. **Not yet:** tests on every platform and merged coverage (02); Miri (first `[[unsafe]]` entry); benchmarks (17); index-rebuild equivalence (10); request-path invariants (18); model-disabled suite (68). The defect-fix and arc42 gates apply as always |
-| 22 | `docs/arc42/` sections and diagrams to update | Docs | 05 (crate table: `xtask` row), 08.14 (local check), 09 (AD-041 `xtask` for guardrails); `docs/engineering-standards.md` (versions, lint additions, allowlist format, local command, layout row). No diagram changes |
+| 22 | `docs/arc42/` sections and diagrams to update | Docs | 05 (crate table: `xtask` row), 08.14 (local check), 09 (AD-041 `xtask` for guardrails); `docs/contributing/engineering-standards.md` (versions, lint additions, allowlist format, local command, layout row). No diagram changes |
 
 ## Contracts
 

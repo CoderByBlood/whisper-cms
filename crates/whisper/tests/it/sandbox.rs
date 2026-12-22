@@ -151,9 +151,9 @@ fn a_grant_is_part_of_what_is_served_and_counts_from_the_next_start() {
     assert_eq!(served(&site).0["loaded"][0]["capabilities"], json!(["log"]));
 }
 
-/// The text of the code block of `kind` that has `text`, in docs/extensions.md.
+/// The text of the code block of `kind` that has `text`, in docs/guide/extensions.md.
 fn example(kind: &str, text: &str) -> String {
-    let docs = include_str!("../../../../docs/extensions.md").replace("\r\n", "\n");
+    let docs = include_str!("../../../../docs/guide/extensions.md").replace("\r\n", "\n");
     let fence = format!("\n```{kind}\n");
     docs.split(&fence)
         .skip(1)

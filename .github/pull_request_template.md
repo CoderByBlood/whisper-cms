@@ -12,7 +12,7 @@ changes and chores.
 See *Merge gates* in `.specify/memory/constitution.md`. Gates for components that don't exist yet
 are marked not applicable in the plan's constitution check. Tick each gate that the fast local
 checks covered (`cargo xtask check --except timing benchmarks`, and the changed timing tests; see
-*Local check* in `docs/engineering-standards.md`). The required CI checks run every merge gate on
+*Local check* in `docs/contributing/engineering-standards.md`). The required CI checks run every merge gate on
 every platform, and the pull request merges only when they pass, even with an administrator bypass.
 
 - [ ] Complies with the constitution: no Safety trade-offs, and the plan's constitution check passes

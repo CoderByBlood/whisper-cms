@@ -111,7 +111,7 @@ gives one:
 
 ```toml
 # WhisperCMS site configuration. It is versioned with the site, and every instance of the site
-# reads it. Reference: docs/configuration.md
+# reads it. Reference: docs/guide/configuration.md
 
 # The schema version of this file.
 schema = 1
@@ -188,7 +188,7 @@ production = "main"
 # from = "/old-shop/"
 # to = "/shop/"
 
-# More HTML for content. What each addition lets it do: docs/configuration.md
+# More HTML for content. What each addition lets it do: docs/guide/configuration.md
 # [html]
 # More HTML attributes that content may give any element it may hold.
 # attributes = ["class"]

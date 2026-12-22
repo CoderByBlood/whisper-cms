@@ -229,7 +229,7 @@ fn catalogue() -> Vec<Defect> {
             "syntax",
             (4, 8),
             None,
-            "docs/content.md",
+            "docs/guide/content.md",
         ),
         defect(
             "quoted date",
@@ -425,7 +425,7 @@ fn catalogue() -> Vec<Defect> {
                 "syntax",
                 (4, 9),
                 None,
-                "docs/content.md",
+                "docs/guide/content.md",
             )
         },
         defect(
@@ -713,11 +713,11 @@ fn missing_and_unknown_fields_without_a_close_match_still_have_a_fix() {
         [
             (
                 "unknown-setting",
-                "remove it; docs/content.md lists the fields of posts and pages"
+                "remove it; docs/guide/content.md lists the fields of posts and pages"
             ),
             (
                 "missing-setting",
-                "add `author` to the front matter; docs/content.md lists the fields"
+                "add `author` to the front matter; docs/guide/content.md lists the fields"
             ),
         ]
     );

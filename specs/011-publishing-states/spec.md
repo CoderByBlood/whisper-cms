@@ -88,7 +88,7 @@ then shown.
 An editor marks a page `private`: it is kept in the repository and stays available to the
 site's admins, but visitors never see it. It is in no listing, archive, feed, sitemap, or search,
 and looking it up by its address finds nothing, exactly as for a draft. This is the meaning the
-policy model already gives it (docs/policy.md): published, but visible only to signed-in admins.
+policy model already gives it (docs/guide/policy.md): published, but visible only to signed-in admins.
 
 **Why this priority**: Private items are less common than drafts and schedules, and the parts that
 show them to signed-in admins depend on sign-in, which arrives with the server and admin client.
@@ -166,7 +166,7 @@ its human and JSON output with the expected list.
 - **The exact moment**: an item scheduled for an instant is visible at that instant, not only
   after it.
 - **A date without a time**: a day means the first instant of that day in the site's time zone, as
-  dates already do (docs/content.md).
+  dates already do (docs/guide/content.md).
 - **A local time the time zone skips or repeats**: already refused by validation, so every date is
   one instant.
 - **Changing the site's time zone**: a configuration change; local dates then mean instants in the
@@ -227,8 +227,8 @@ its human and JSON output with the expected list.
   checked out (each telling the user to run `whisper rebuild-index`), and when the moment cannot be
   read. Its exit statuses MUST follow the ones the other commands use.
 - **FR-014**: The new statuses MUST map to the policy model's statuses (`scheduled`, `private`), so
-  that grants limited to statuses apply to them as docs/policy.md describes.
-- **FR-015**: The user documentation (docs/content.md and docs/usage.md) MUST describe the four
+  that grants limited to statuses apply to them as docs/guide/policy.md describes.
+- **FR-015**: The user documentation (docs/guide/content.md and docs/guide/usage.md) MUST describe the four
   statuses, the visibility rule, sticky posts, and the new command.
 
 ### Key Entities

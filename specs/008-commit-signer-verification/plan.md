@@ -22,7 +22,7 @@ refused commit from the remote. `whisper pull`, `whisper integrity`, `whisper in
 
 ## Technical Context
 
-**Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV), functional style (Principle XV); tooling per `docs/engineering-standards.md`
+**Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV), functional style (Principle XV); tooling per `docs/contributing/engineering-standards.md`
 
 **Primary Dependencies**:
 - `ssh-key` 0.7 (`default-features = false`; `std`, `ed25519`, `p256`, `p384`) in the new

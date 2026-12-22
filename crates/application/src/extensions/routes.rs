@@ -96,7 +96,7 @@ fn problem(
         ),
         RouteProblem::Kind => (
             ProblemCode::RouteKind,
-            "correct its name; docs/themes.md lists the page kinds",
+            "correct its name; docs/guide/themes.md lists the page kinds",
         ),
         RouteProblem::Reserved => (
             ProblemCode::RouteReserved,

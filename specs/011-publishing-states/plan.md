@@ -23,7 +23,7 @@ moment. The index schema goes to version 2 and is rebuilt.
 
 **Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe
 Rust only (Principle XIV), functional style (Principle XV); tooling per
-`docs/engineering-standards.md`
+`docs/contributing/engineering-standards.md`
 
 **Primary Dependencies**: no new ones. `jiff` (already in `domain`, `application`, and `whisper`)
 for instants; `redb` in `adapter-index`; `clap`, `serde_json`, `tracing`, `thiserror`.

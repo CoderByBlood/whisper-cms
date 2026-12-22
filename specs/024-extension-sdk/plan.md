@@ -40,7 +40,7 @@ the compilers. The server's behaviour does not change.
 
 - Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024, which gains the target `wasm32-unknown-unknown`. Safe
   Rust except the reviewed bridge of `crates/sdk` (Principle XIV). Functional style (Principle XV). Tooling per
-  `docs/engineering-standards.md`.
+  `docs/contributing/engineering-standards.md`.
 - AssemblyScript 0.28 for the AssemblyScript SDK and its fixtures, run by Node.js 24 LTS (R19).
 
 **Primary Dependencies**:

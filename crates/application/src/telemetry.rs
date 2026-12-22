@@ -1,5 +1,5 @@
 //! Metrics: typed descriptors, the `Metrics` port, and the catalogue of every metric
-//! (docs/observability.md "Metrics"; research R3 of feature 03).
+//! (docs/contributing/observability.md "Metrics"; research R3 of feature 03).
 //!
 //! Spans and events use the `tracing` crate directly; metrics go through the [`Metrics`] port so
 //! that use cases stay free of side effects (Principle XV.2). Every metric is declared once, in

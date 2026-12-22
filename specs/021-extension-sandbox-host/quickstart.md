@@ -2,7 +2,7 @@
 
 Needs a site made by `whisper init`, `ssh-keygen`, and a tool that translates WebAssembly's text form, such as `wasm-tools parse`.
 
-1. **Make it**: translate the example of [host-interface.md](contracts/host-interface.md) to `hello/module.wasm`. Write `hello/extension.toml` for `acme/hello` with `host_interface = "^0.2"` and `[capabilities.log]` `need = "required"`. Seal and sign it as `docs/extensions.md` says.
+1. **Make it**: translate the example of [host-interface.md](contracts/host-interface.md) to `hello/module.wasm`. Write `hello/extension.toml` for `acme/hello` with `host_interface = "^0.2"` and `[capabilities.log]` `need = "required"`. Seal and sign it as `docs/guide/extensions.md` says.
 2. **See what it requests**: `whisper extension install hello` shows `log`, not granted, and the lines that grant it. The policy is unchanged.
 3. **Without the grant**: commit, and start the server: a warning `capability-not-granted`; the site is served; the extension is not loaded.
 4. **With it**: add the lines, commit, start: `acme/hello 0.1.0 (plugin) log` in the report, and `Hello from an extension` in the log, with the extension's name.

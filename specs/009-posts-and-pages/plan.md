@@ -18,7 +18,7 @@ ports, `FrontMatter` and `ContentFiles`, are implemented in `adapter-config`; YA
 
 ## Technical Context
 
-**Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV), functional style (Principle XV); tooling per `docs/engineering-standards.md`
+**Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV), functional style (Principle XV); tooling per `docs/contributing/engineering-standards.md`
 
 **Primary Dependencies**:
 - `saphyr-parser` 0.4 in `adapter-config`, for YAML (research R1); brings in `arraydeque`.

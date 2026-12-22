@@ -141,7 +141,7 @@ same constructors, checks, and index paths run for custom items. The shape is fi
 | Integer | `integer` | an integer | `Integer(i64)` |
 | Decimal number | `decimal` | a float or an integer; finite | `Decimal(Decimal)` |
 | Boolean | `boolean` | `true` or `false` | `Boolean` |
-| Date | `date` | a date or date-time, as `date` (docs/content.md#dates) | `Date(ContentDate)` |
+| Date | `date` | a date or date-time, as `date` (docs/guide/content.md#dates) | `Date(ContentDate)` |
 | Choice | `choice` | one of `values` | `Choice` |
 | Address | `address` | an `https://` address without credentials | `Address` |
 | Media | `media` | as `featured_image` | `Media(FeaturedImage)` |
@@ -300,7 +300,7 @@ custom items after pages, a section per type, and `--type <kind>` lists one kind
 **Rationale**: One schema the admin editor (feature 47), extensions, and tests share.
 `jsonschema` validation in tests would be a new dev-dependency; the test instead checks the output
 against the schema's required keys and types with `serde_json`, and the schema file is linked from
-docs/usage.md.
+docs/guide/usage.md.
 
 **Alternatives considered**: *Field schemas in `whisper validate --format json`.* Mixes problems and
 declarations.

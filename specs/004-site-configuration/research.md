@@ -147,7 +147,7 @@ considered. Probes were run with the pinned toolchain in a scratch crate, not in
   step; the adapters' own failure paths are tested with read-only directories where the platform
   supports them.
 - **Exit status:** a refusal or failure to create is a new status, 73 (`EX_CANTCREAT`), added to
-  the table in `docs/observability.md`. The existing statuses do not fit: 65 means bad input data,
+  the table in `docs/contributing/observability.md`. The existing statuses do not fit: 65 means bad input data,
   and 1 means an unclassified internal error.
 - **Alternatives:** Building in a temporary sibling directory and renaming (a rename onto an
   existing empty directory fails on Windows, and the settings file lives elsewhere, so it is not
@@ -180,7 +180,7 @@ considered. Probes were run with the pinned toolchain in a scratch crate, not in
 
 ## R12. Published schema
 
-- **Decision:** `docs/configuration.md` is the reference for both files: one table per layer with
+- **Decision:** `docs/guide/configuration.md` is the reference for both files: one table per layer with
   each setting's name, type, required or optional, default, and allowed values, plus the starter
   file. A test in `application` reads it and checks that every field in each schema constant has a
   row with the same name, type, and required flag, so the documentation cannot drift (FR-005).

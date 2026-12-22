@@ -1,5 +1,5 @@
 //! Resolving the local instance settings a command uses: the settings file's location and the
-//! overrides from options and environment variables (docs/configuration.md).
+//! overrides from options and environment variables (docs/guide/configuration.md).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

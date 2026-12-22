@@ -27,7 +27,7 @@ first user of both.
 
 ## Technical Context
 
-**Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV), functional style (Principle XV); tooling per `docs/engineering-standards.md`
+**Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV), functional style (Principle XV); tooling per `docs/contributing/engineering-standards.md`
 
 **Primary Dependencies**: `thiserror` 2, `tracing` 0.1, `tracing-subscriber` 0.3, `opentelemetry`/`opentelemetry_sdk`/`opentelemetry-otlp` 0.33, `tracing-opentelemetry` 0.34; dev-only `opentelemetry-proto` 0.33 and `prost` 0.14; `clap` gains its `env` feature in `whisper` (Dependency Register)
 
@@ -72,7 +72,7 @@ first user of both.
 | 19 | Within core scope | Scope | Yes: Principle XIII requires observability in core. Dashboards and analytics stay out of core. |
 | 20 | Quality targets affected | Targets | Start-up (SC-005, timed test), run time with export (SC-008, process test), coverage (100 %). |
 | 21 | Merge gates switched on / not applicable | Gates | **Applies:** fmt, clippy, tests and doctests on every desktop platform, merged coverage, mobile builds, dependency graph (now including `telemetry-backend`), allowlists, source rules (now including `untyped-error` and `direct-print`), deny, audit, and arc42 updated. **N/A:** Miri (no `unsafe`). **Not yet applicable:** benchmarks (10), index-rebuild equivalence (17), request-path invariants (18), mobile device tests (41), model-disabled suite (68). |
-| 22 | arc42 sections and diagrams | Docs | 05 (new adapter crate in the crate structure), 07 (optional collector), 08.10 and 08.11 (point to `docs/observability.md`; exit statuses; redaction), 09 (new AD-043 "Observe through `tracing`, a metrics port, and OTLP push"), 11 (new TD-14 "No TLS to telemetry collectors"). No diagram changes. |
+| 22 | arc42 sections and diagrams | Docs | 05 (new adapter crate in the crate structure), 07 (optional collector), 08.10 and 08.11 (point to `docs/contributing/observability.md`; exit statuses; redaction), 09 (new AD-043 "Observe through `tracing`, a metrics port, and OTLP push"), 11 (new TD-14 "No TLS to telemetry collectors"). No diagram changes. |
 
 ## Spec amendments
 

@@ -76,7 +76,7 @@ fn the_starter_site_configuration_explains_every_setting_and_shows_examples() {
     assert!(text.contains("# per_page = 10\n"));
     assert!(text.contains("# automatic_redirects = true\n"));
     assert!(text.contains("# [[redirects]]\n"));
-    assert!(text.contains("docs/configuration.md"));
+    assert!(text.contains("docs/guide/configuration.md"));
 }
 
 #[test]
@@ -570,7 +570,7 @@ fn the_signers_file_says_who_may_change_what() {
         "{text}"
     );
     assert!(text.contains("kind = \"signers\""), "{text}");
-    assert!(text.contains("Reference: docs/policy.md"), "{text}");
+    assert!(text.contains("Reference: docs/guide/policy.md"), "{text}");
 }
 
 /// A policy set of `roles` with the starter identities of `admin:<admin>`, an extension of its
@@ -646,7 +646,7 @@ fn the_starter_policy_explains_each_role_and_section() {
             role.name()
         );
     }
-    assert!(roles.contains("Reference: docs/policy.md"));
+    assert!(roles.contains("Reference: docs/guide/policy.md"));
     let (_, identities) = policy_set(default_roles(), "ana").unwrap();
     let people = render_identities(&identities);
     for section in [

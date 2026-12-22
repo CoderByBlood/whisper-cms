@@ -17,7 +17,7 @@ homepage = "https://acme.example/gallery"
 
 Settings and rules: [data-model.md](../data-model.md), *Manifest*. An unknown setting is refused with a suggestion. `capabilities`, `events`, `routes`, `configuration`, and `agents` are refused with `not-supported-yet`.
 
-`docs/extensions.md` has the table of settings, and a test compares it with the schema.
+`docs/guide/extensions.md` has the table of settings, and a test compares it with the schema.
 
 ## `policy/publishers.toml`
 

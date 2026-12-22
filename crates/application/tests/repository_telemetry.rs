@@ -1,6 +1,6 @@
 //! The spans and metrics of the repository use cases, in a test binary of its own: tracing caches
 //! whether a call site is wanted, and tests running at the same time without a subscriber would
-//! otherwise race with the capture (docs/observability.md). FR-018, SC-006.
+//! otherwise race with the capture (docs/contributing/observability.md). FR-018, SC-006.
 
 #![expect(
     clippy::unwrap_used,

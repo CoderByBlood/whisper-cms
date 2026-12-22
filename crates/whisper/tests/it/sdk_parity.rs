@@ -206,7 +206,7 @@ fn every_value_of_every_event_reaches_the_plugin_as_the_host_sent_it() {
     let shop = Shop::new();
     let commit = CommitId::parse(COMMIT).unwrap();
     let long = "é".repeat(3000);
-    // The examples of docs/extensions.md, and values that the host cuts or changes.
+    // The examples of docs/guide/extensions.md, and values that the host cuts or changes.
     let inputs = [
         Inputs::Request {
             method: "GET".to_owned(),

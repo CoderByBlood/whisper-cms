@@ -292,7 +292,7 @@ fn html_that_is_cut_off_and_styles_are_reported_with_their_fix() {
         (
             Refused::StyleProperty,
             "a property of an inline `style` is not permitted",
-            "docs/configuration.md",
+            "docs/guide/configuration.md",
         ),
         (
             Refused::Unfinished,

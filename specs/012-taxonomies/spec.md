@@ -212,8 +212,8 @@ moments, in human and JSON form.
   list`.
 - **FR-012**: The answers depend only on the commit and the moment: the same commit and moment
   always give the same answers (Principle XI).
-- **FR-013**: `docs/content.md` and `docs/configuration.md` document taxonomies, term definitions,
-  assignments, and every problem; `docs/usage.md` documents the new command.
+- **FR-013**: `docs/guide/content.md` and `docs/guide/configuration.md` document taxonomies, term definitions,
+  assignments, and every problem; `docs/guide/usage.md` documents the new command.
 
 ### Key Entities
 

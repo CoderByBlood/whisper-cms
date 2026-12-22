@@ -1,4 +1,4 @@
-//! docs/configuration.md documents every setting of both schemas with the same name, type,
+//! docs/guide/configuration.md documents every setting of both schemas with the same name, type,
 //! required flag, and default (research R12).
 
 use application::configuration::{
@@ -7,7 +7,7 @@ use application::configuration::{
 };
 use domain::content::FieldType;
 
-const DOCS: &str = include_str!("../../../../docs/configuration.md");
+const DOCS: &str = include_str!("../../../../docs/guide/configuration.md");
 
 /// The cells of each table row in `section` whose first cell is a setting in backticks.
 fn rows(section: &str) -> Vec<Vec<String>> {

@@ -227,7 +227,7 @@ fn source_findings(source: &SourceFile) -> Vec<Finding> {
                         at(line),
                         format!(
                             "`{what}` is an untyped catch-all error; library crates define typed \
-                             errors with `thiserror` (see docs/observability.md)"
+                             errors with `thiserror` (see docs/contributing/observability.md)"
                         ),
                     )
                 })
@@ -241,7 +241,7 @@ fn source_findings(source: &SourceFile) -> Vec<Finding> {
                         format!(
                             "`{name}!` prints directly; library code reports through `tracing` \
                              and returned errors, and only binaries print (see \
-                             docs/observability.md)"
+                             docs/contributing/observability.md)"
                         ),
                     )
                 })

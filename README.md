@@ -16,17 +16,18 @@ every feature starts as a specification, becomes a plan, then tasks, then code.
 | `.specify/scripts/` | Helper scripts used by the Spec Kit commands. |
 | `.claude/skills/` | Spec Kit commands for Claude Code (`/speckit-*`). |
 | `specs/` | Feature specifications, one directory per feature (created by `/speckit-specify`). |
+| `docs/README.md` | The index of the documentation, for users and for contributors. |
 | `docs/features.md` | The ordered feature roadmap, with each feature's status. |
-| `docs/engineering-standards.md` | Tools, lints, and CI configuration that enforce the constitution. |
-| `docs/configuration.md` | The site configuration and local instance settings: schemas, custom taxonomies, content types, and fields, permalinks, locations, and problem codes. |
-| `docs/policy.md` | Identities, roles, the action catalogue, Cedar policies, and the policy files' problem codes. |
-| `docs/content.md` | Posts, pages, and custom content types: folders, both front matter formats, fields and custom fields, dates, the page hierarchy, taxonomies and their terms, limits, and problem codes. |
-| `docs/secrets.md` | The secrets store, where its protection key comes from, the `whisper secret` commands, backup, and exit statuses. |
-| `docs/usage.md` | Using the `whisper` commands, including `whisper serve` for running a site, `whisper pull` and `whisper integrity` for the site repository and `whisper rebuild-index`, `whisper content list`, `whisper content render`, `whisper taxonomy list`, `whisper type list`, `whisper address resolve`, and `whisper redirect list` for the content index. |
+| `docs/contributing/engineering-standards.md` | Tools, lints, and CI configuration that enforce the constitution. |
+| `docs/guide/configuration.md` | The site configuration and local instance settings: schemas, custom taxonomies, content types, and fields, permalinks, locations, and problem codes. |
+| `docs/guide/policy.md` | Identities, roles, the action catalogue, Cedar policies, and the policy files' problem codes. |
+| `docs/guide/content.md` | Posts, pages, and custom content types: folders, both front matter formats, fields and custom fields, dates, the page hierarchy, taxonomies and their terms, limits, and problem codes. |
+| `docs/guide/secrets.md` | The secrets store, where its protection key comes from, the `whisper secret` commands, backup, and exit statuses. |
+| `docs/guide/usage.md` | Using the `whisper` commands, including `whisper serve` for running a site, `whisper pull` and `whisper integrity` for the site repository and `whisper rebuild-index`, `whisper content list`, `whisper content render`, `whisper taxonomy list`, `whisper type list`, `whisper address resolve`, and `whisper redirect list` for the content index. |
 | `docs/schemas/` | JSON Schemas of command output, such as `whisper type list --format json`, `whisper content render --format json`, `whisper address resolve --format json`, `whisper redirect list --format json`, and `whisper serve --format json`. |
-| `docs/observability.md` | Errors, logs, metrics, and exit statuses. |
+| `docs/contributing/observability.md` | Errors, logs, metrics, and exit statuses. |
 | `docs/arc42/` | Architecture documentation (arc42) — the rationale behind the constitution. |
-| `docs/workspace.dsl` | Structurizr C4 model (context, container, component, and deployment views). |
+| `docs/arc42/workspace.dsl` | Structurizr C4 model (context, container, component, and deployment views). |
 | `docs/flows/` | PlantUML activity diagrams for the runtime flows in arc42 section 06. |
 | `docs/diagrams/` | Rendered SVGs — generated, never edited by hand. |
 | `crates/` | The Cargo workspace: `domain`, `application`, the adapters (`adapter-config`, `adapter-git`, `adapter-index`, `adapter-markup`, `adapter-policy`, `adapter-secrets`, `adapter-signing`, `adapter-telemetry`), `testkit`, the `whisper` binary, and `xtask` (the local guardrails). |
@@ -87,7 +88,7 @@ Diagram generation uses [cargo-make](https://github.com/sagiegurari/cargo-make) 
 ```sh
 cp .env.example .env        # then set PLANTUML_JAR and STRUCTURIZR_CLI
 cargo make validate-diagrams
-cargo make generate-diagrams   # cleans, then renders docs/workspace.dsl and docs/flows/*.puml
+cargo make generate-diagrams   # cleans, then renders docs/arc42/workspace.dsl and docs/flows/*.puml
 cargo make check-diagrams      # fails if committed SVGs are out of date with their sources
 ```
 

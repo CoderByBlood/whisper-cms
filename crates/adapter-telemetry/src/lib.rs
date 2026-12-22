@@ -1,5 +1,5 @@
 //! The telemetry adapter of WhisperCMS: diagnostics on standard error, the OpenTelemetry
-//! implementation of the `Metrics` port, and optional OTLP export (docs/observability.md).
+//! implementation of the `Metrics` port, and optional OTLP export (docs/contributing/observability.md).
 //!
 //! This crate is in the adapter circle (Principle I): it depends on `domain` and `application`,
 //! and only binaries depend on it. `domain` and `application` never reach the telemetry backends

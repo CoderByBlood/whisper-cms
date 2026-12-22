@@ -602,6 +602,6 @@ local and CI results the same.
 - **AssemblyScript**:
   - Every export has a TSDoc comment, enforced by `source-rules` (R17).
   - Examples in the documentation are included from fixture or starter files, and a test compares each code block in
-    `docs/extensions.md` with its file byte for byte, so every example is built and run.
-- **`docs/extensions.md`**: it starts with the SDK in both languages, then documents the test file format, and keeps the host
+    `docs/guide/extensions.md` with its file byte for byte, so every example is built and run.
+- **`docs/guide/extensions.md`**: it starts with the SDK in both languages, then documents the test file format, and keeps the host
   interface as the reference for other languages (FR-024).

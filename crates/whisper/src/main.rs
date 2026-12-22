@@ -1,6 +1,6 @@
 //! The `whisper` binary: the composition root of WhisperCMS. It parses the command line, sets up
 //! telemetry before any work, runs the command, and reports its outcome (contracts/whisper-cli.md,
-//! docs/observability.md).
+//! docs/contributing/observability.md).
 
 mod address_resolve;
 mod certificate;

@@ -157,7 +157,7 @@ In debug builds the engine is compiled with optimization (`[profile.dev.package.
 
 ## R13. Telemetry
 
-Labels must be fixed words (docs/observability.md), so metrics do not name extensions; logs and spans do. An invocation that uses more than half of its work or time is logged, at most once a minute for each extension, so that a slow extension can be found in the log (story 4).
+Labels must be fixed words (docs/contributing/observability.md), so metrics do not name extensions; logs and spans do. An invocation that uses more than half of its work or time is logged, at most once a minute for each extension, so that a slow extension can be found in the log (story 4).
 
 ## R14. Measured with the built feature
 

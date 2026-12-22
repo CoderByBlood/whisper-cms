@@ -1,4 +1,4 @@
-//! The sample instrumented operation from docs/observability.md ("Instrumenting a use case"),
+//! The sample instrumented operation from docs/contributing/observability.md ("Instrumenting a use case"),
 //! and the capture support that tests it (contracts/library-api.md; FR-007, FR-009, SC-002).
 
 use application::telemetry::{Histogram, Label, Metrics, Unit};

@@ -23,7 +23,7 @@ against the workspace on 2026-12-17 and then reverted.
 ## R2. Dependency policy consequences
 
 - **Decision:** Three reviewed `deny.toml` changes, each with a reason, recorded in
-  `docs/engineering-standards.md` in the same change:
+  `docs/contributing/engineering-standards.md` in the same change:
   - a licence exception for the single crate `webpki-root-certs` (CDLA-Permissive-2.0: Mozilla's
     root certificate data, used by `rustls-platform-verifier` on platforms without a usable system
     store). It is an exception for that crate, not a new allowed licence.
@@ -83,7 +83,7 @@ against the workspace on 2026-12-17 and then reverted.
 ## R5. Local-path remotes need the `git` program
 
 - **Decision:** A local path is fetched through `gix`'s file transport, which runs Git's own
-  `git-upload-pack`. `docs/usage.md` states that a local-path repository needs Git installed; a
+  `git-upload-pack`. `docs/guide/usage.md` states that a local-path repository needs Git installed; a
   missing program is reported as `GitError::Unreachable` (exit 69) naming it.
 - **Rationale:** `gix` has no server-side pack negotiation; this is how `gix` (and `git` itself)
   fetches from a path. The program is found on `PATH`, not configured by the repository, so FR-016
@@ -176,7 +176,7 @@ against the workspace on 2026-12-17 and then reverted.
 | 77 | credentials refused by the remote; wrong secrets key | — |
 | 78 | invalid settings or site configuration; no `repository` to clone from; SSH remote | invalid settings or site configuration |
 
-66 is new (`EX_NOINPUT`); it goes into `docs/observability.md`'s outcome list (`no_input`).
+66 is new (`EX_NOINPUT`); it goes into `docs/contributing/observability.md`'s outcome list (`no_input`).
 
 ## R11. Testing remotes
 
@@ -209,4 +209,4 @@ against the workspace on 2026-12-17 and then reverted.
   `whisper.git.operations` (`operation`, `outcome`); histogram `whisper.git.duration` in seconds
   (`operation`) for `clone`, `pull`, and `verify`. Paths, file contents, remote credentials, and
   remote addresses with user information are never recorded. Added to the telemetry catalogue and
-  `docs/observability.md`.
+  `docs/contributing/observability.md`.

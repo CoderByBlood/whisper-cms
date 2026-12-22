@@ -221,13 +221,13 @@ reached only through those tests. Every phase writes its contract tests before t
 
 - [X] T069 Add SC-001, SC-008, and SC-010 to `crates/whisper/tests/it/theme_timing.rs`, and pass all of it in a release build. If SC-001 fails, stop: R18 makes a kept page a change to the plan
 - [X] T070 [P] Add the three benchmarks of plan row 2 to `crates/whisper/tests/benchmarks/`; the request benchmark does not get slower without an explanation
-- [X] T071 [P] Write `docs/themes.md` (FR-030): writing, testing, installing, and choosing a theme in both languages; tables of page kinds, routes, data, lookups, headers, limits, and problem codes; light and dark modes; what the built-in pages show, also of an item that a theme hides. Its examples run in `crates/whisper/tests/it/theme_docs.rs`, and its tables are compared with the code
+- [X] T071 [P] Write `docs/guide/themes.md` (FR-030): writing, testing, installing, and choosing a theme in both languages; tables of page kinds, routes, data, lookups, headers, limits, and problem codes; light and dark modes; what the built-in pages show, also of an item that a theme hides. Its examples run in `crates/whisper/tests/it/theme_docs.rs`, and its tables are compared with the code
 - [X] T072 [P] Update `docs/{extensions,templates,configuration,usage,observability,changelog}.md`, `usage.md` also where it tells of the page *no theme installed yet*: host interface 0.3.1, `routes`, `read-content`, the phase *answer*, `asset()`, and `site.theme`
-- [X] T073 [P] Update arc42 as plan row 22 says: `docs/arc42/` 03, 05, 06, 08 to 12, with AD-091 to AD-096, S-17, P-20, P-21, D-09, and R-30, `docs/flows/`, and `docs/workspace.dsl`; then `cargo make generate-diagrams` and `cargo make check-diagrams`
+- [X] T073 [P] Update arc42 as plan row 22 says: `docs/arc42/` 03, 05, 06, 08 to 12, with AD-091 to AD-096, S-17, P-20, P-21, D-09, and R-30, `docs/flows/`, and `docs/arc42/workspace.dsl`; then `cargo make generate-diagrams` and `cargo make check-diagrams`
 - [X] T074 Extend `source-rules` in `crates/xtask/src/source_rules.rs` to the new exports of the AssemblyScript SDK, test first
 - [X] T075 Remove code that no contract reaches (XVII.2), and reach 100 % coverage on this platform
 - [X] T076 Follow quickstart.md by hand, both languages and the switch of modes in a browser included, and time an author's way from nothing for SC-007
-- [X] T077 Run the fast local check of `docs/engineering-standards.md` from a clean coverage state, and `theme_timing`
+- [X] T077 Run the fast local check of `docs/contributing/engineering-standards.md` from a clean coverage state, and `theme_timing`
 
 ---
 
@@ -236,7 +236,7 @@ reached only through those tests. Every phase writes its contract tests before t
 - **Setup** (T001, T002) → **Foundational** (T003 to T015) → every story.
 - In the foundation: T003–T005 are independent; T006, T007, T008 follow; then T009 → T010, T011; T012 → T013; T014 and T015 stand alone after T008.
 - **US1** first, as every story shows pages. **US2** needs US1. **US3** needs US1 (`site.theme`, T026), and US2 for its built-in pages.
-- **US4** needs US1. **US5** needs US1, US2, and US4, as its starters have assets. **US6** needs US1 and US3 (`check_site`), and US5 only for its SDK example in `docs/themes.md`.
+- **US4** needs US1. **US5** needs US1, US2, and US4, as its starters have assets. **US6** needs US1 and US3 (`check_site`), and US5 only for its SDK example in `docs/guide/themes.md`.
 - **Verification** comes last. Within a story: tests, `domain`, `application`, adapters, `whisper`.
 
 ## Parallel Examples

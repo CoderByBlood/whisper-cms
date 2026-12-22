@@ -288,8 +288,8 @@ indexed 3 posts, 2 pages, 4 recipes, 5 terms, 15 addresses, 2 declared and 4 aut
 
 Each content type `site.toml` declares that has items is counted after posts and pages, by slug.
 The addresses are those of every item that has one, every term's archive, and each kind's
-listing (docs/configuration.md, Permalinks). The redirects are those `site.toml` declares, and one
-from each address that changed in the history of the checked-out commit (docs/content.md, When an
+listing (docs/guide/configuration.md, Permalinks). The redirects are those `site.toml` declares, and one
+from each address that changed in the history of the checked-out commit (docs/guide/content.md, When an
 address changes). A clone without its whole history cannot give them: clone it again in full, or
 set `permalinks.automatic_redirects` to `false`.
 
@@ -322,7 +322,7 @@ and the `whisper validate` fields `format`, `valid`, and `files` for invalid con
 
 Lists every post, page, and item of a declared type in the index, with its status, its date as
 written, and whether visitors see it at a moment, then the next instant at which that changes
-(docs/content.md, Statuses and what visitors see). Posts come newest first, as administration lists
+(docs/guide/content.md, Statuses and what visitors see). Posts come newest first, as administration lists
 them; pages come depth first, each page's children by slug. Each declared type follows pages in a
 section of its own, by slug, its items newest first if it is dated and depth first if it is
 hierarchical. Each line ends with the item's address, written under the site's base address, or
@@ -378,7 +378,7 @@ content types, fields, or permalinks than `site.toml` declares), `unknown_kind`,
 ### `whisper content render <ITEM> [--at MOMENT] [--format human|json]`
 
 Prints an item of the index as the safe HTML visitors get, its links leading to the present
-addresses of the items they name (docs/content.md, The body). `ITEM` is the item's path under
+addresses of the items they name (docs/guide/content.md, The body). `ITEM` is the item's path under
 `content/`, without `.md`. An item visitors do not see is printed too, so it can be checked before
 it is published; but a link to an item they do not see at the moment is shown without a link, as
 they would get it. `--at` and the instance are as for `whisper content list`.
@@ -390,7 +390,7 @@ $ whisper content render pages/about
 ```
 
 `--format json` prints `{"outcome":"rendered","commit","moment","item","html","outline"}`, as the
-JSON Schema [`docs/schemas/content-render.schema.json`](schemas/content-render.schema.json)
+JSON Schema [`docs/schemas/content-render.schema.json`](../schemas/content-render.schema.json)
 describes, `outline` holding each heading's `level`, `text`, and `anchor`, in order. A refusal is
 that of `whisper content list`, with two more values of `reason`: `not_found`, when the site has no
 such item, and `too_complex`, when its body is over a limit, which `whisper validate` reports.
@@ -411,7 +411,7 @@ Lists every taxonomy in the index, `categories` and `tags` first, then the site'
 each taxonomy's terms in path order, each below its parent. Each term shows its name, how many
 items of each kind its taxonomy classifies hold it or a term below it, how many of those visitors
 see at the moment, and
-`undefined` when it is a flat taxonomy's term that no file defines (docs/content.md, Taxonomies).
+`undefined` when it is a flat taxonomy's term that no file defines (docs/guide/content.md, Taxonomies).
 It takes the options of `whisper content list`.
 
 ```text
@@ -458,7 +458,7 @@ the taxonomy classifies, such as `{"recipes":{"total":3,"visible":3}}`. A refusa
 
 Lists posts, pages, then each content type `site.toml` declares, by slug: its name, whether its
 items are dated, as posts are, or hierarchical, as pages are, how many items of it the index holds,
-of any status, and its custom fields in the order `site.toml` declares them (docs/configuration.md,
+of any status, and its custom fields in the order `site.toml` declares them (docs/guide/configuration.md,
 Custom fields). Each field shows its type, then `list`, `required`, and `queryable` when they
 apply, its label and default when it has them, and its rules. It finds the instance as `whisper
 validate` does, and has no `--at`: types do not change with the moment.
@@ -480,7 +480,7 @@ recipes  Recipes  dated  4 items
 It reads the index only, and refuses as `whisper content list` does.
 
 `--format json` prints `{"outcome":"listed","commit":…,"types":[…]}`, as the JSON Schema
-[`docs/schemas/content-types.schema.json`](schemas/content-types.schema.json) describes: each type
+[`docs/schemas/content-types.schema.json`](../schemas/content-types.schema.json) describes: each type
 `{"kind","name","hierarchical","items","fields"}` and each field
 `{"name","label","type","list","required","queryable","default","rules"}`, with `default` `null`
 when it has none and `rules` holding only the rules it declares. A refusal is that of
@@ -733,7 +733,7 @@ document, as `docs/schemas/theme-render.schema.json` describes.
 ## Addresses
 
 Every post, page, item of a declared type, term archive, date and author archive, and listing has
-one public address, computed from `site.toml` (docs/configuration.md, Permalinks).
+one public address, computed from `site.toml` (docs/guide/configuration.md, Permalinks).
 
 ### `whisper address resolve <ADDRESS> [--at MOMENT] [--format human|json]`
 
@@ -776,7 +776,7 @@ archive (`posts by ana`); a numbered page adds `, page 2`. It reads the index on
 index being read.
 
 `--format json` prints `{"outcome","commit","moment","target","page","address"}`, and for a
-redirect `reason` and `permanent`, as the JSON Schema [`docs/schemas/address-resolution.schema.json`](schemas/address-resolution.schema.json)
+redirect `reason` and `permanent`, as the JSON Schema [`docs/schemas/address-resolution.schema.json`](../schemas/address-resolution.schema.json)
 describes, with `outcome` `found`, `redirect`, or `not_found`, without `target`, `page`, and
 `address` when it is `not_found`, and without `target` and `page` when a declared redirect leads
 to an address that names nothing the site knows. `target` is `{"type":"item","kind","path"}`,
@@ -797,7 +797,7 @@ to an address that names nothing the site knows. `target` is `{"type":"item","ki
 ### `whisper redirect list [--at MOMENT] [--format human|json]`
 
 Lists every redirect of the site, in the order of their addresses: the ones `site.toml` declares
-(docs/configuration.md, Redirects) and the ones made because an address changed (docs/content.md,
+(docs/guide/configuration.md, Redirects) and the ones made because an address changed (docs/guide/content.md,
 When an address changes). `--at` and the instance are as for `whisper content list`.
 
 ```text
@@ -818,5 +818,5 @@ archive's numbered pages still redirect by themselves.
 
 `--format json` prints `{"outcome":"listed","commit","moment","redirects"}`, each redirect with
 `from`, `reason`, `permanent`, `below`, `leads`, `to`, and `since`, as the JSON Schema
-[`docs/schemas/redirect-list.schema.json`](schemas/redirect-list.schema.json) describes. Refusals
+[`docs/schemas/redirect-list.schema.json`](../schemas/redirect-list.schema.json) describes. Refusals
 and exit statuses are those of `whisper content list`.

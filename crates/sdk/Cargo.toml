@@ -14,7 +14,7 @@ serde_json.workspace = true
 
 # The workspace lint table, except that `unsafe_code` is `deny`: this crate has the reviewed
 # `[[unsafe]]` modules `wasm` and `plugin` (allowlist.toml), and an inherited `forbid` cannot be
-# lowered (docs/engineering-standards.md, *Lints*). Keep the rest equal to `[workspace.lints]`.
+# lowered (docs/contributing/engineering-standards.md, *Lints*). Keep the rest equal to `[workspace.lints]`.
 [lints.rust]
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"

@@ -102,7 +102,7 @@ key = "tls/privkey.pem"
 Replace the files when the certificate is renewed. The server looks at them every 30 seconds and uses the new
 ones without a restart; nobody's connection is cut. Files that it cannot use change nothing, and the log says
 why. From a third of the certificate's life before its end, the log warns once a day, and in the last seven days
-it reports an error. [Metrics](observability.md#metric-catalogue) tell the time left.
+it reports an error. [Metrics](../contributing/observability.md#metric-catalogue) tell the time left.
 
 ## Behind a proxy
 

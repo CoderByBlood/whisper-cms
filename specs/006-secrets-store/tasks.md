@@ -88,7 +88,7 @@ story uses them.
   - `data-model.md Settings.secrets.key_file`: required when `key = "file"`, and refused inside the site directory;
   - `data-model.md Application.KeySourceSettings`: one variant per key source;
   - `InstanceSettings::secrets()` returns the right `KeySourceSettings`;
-  - the docs-sync test in `crates/application/tests/configuration_docs.rs` keeps passing once `docs/configuration.md` gains the rows (T037).
+  - the docs-sync test in `crates/application/tests/configuration_docs.rs` keeps passing once `docs/guide/configuration.md` gains the rows (T037).
 - [x] T008 Add `data-model.md Settings.secrets.key` and `data-model.md Settings.secrets.key_file` to `SETTINGS_SCHEMA` in `crates/application/src/configuration/schema.rs`, validate them in `crates/application/src/configuration/validate.rs`, and add `KeySourceSettings` and `InstanceSettings::secrets()` in `crates/domain/src/configuration/settings.rs`.
 - [x] T009 [P] Implement the fakes and conformance suites:
   - the conformance suites `crates/testkit/src/conformance/secrets_store.rs` and `crates/testkit/src/conformance/key_source.rs` (contracts/library-api.md `testkit`);
@@ -167,7 +167,7 @@ story uses them.
 - [x] T021 [P] [US4] Extend `crates/whisper/tests/secret.rs` with the process-level sweep: run every subcommand and failure, then search standard output, standard error and the exported telemetry from the test collector (feature 03) for the values.
 - [x] T022 [P] [US4] Extend `crates/xtask/tests/dependency_graph.rs`:
   - a fixture where an adapter depends on `adapter-secrets` is refused, which documents FR-016's structural guarantee (research R8);
-  - add a sentence to `docs/engineering-standards.md` naming the guarantee.
+  - add a sentence to `docs/contributing/engineering-standards.md` naming the guarantee.
 
 ### Implementation for User Story 4
 
@@ -269,8 +269,8 @@ story uses them.
 ## Phase 8: Polish & Cross-Cutting Concerns
 
 - [x] T037 [P] Update the docs:
-  - write `docs/secrets.md`: the commands, the key sources and how to choose one, backup and restore, exit statuses, and what never leaves the store;
-  - update `docs/configuration.md` (the `[secrets]` rows and a link), `docs/observability.md` (exit status 77, the catalogue row, the span), `docs/engineering-standards.md` (dependency notes, the Linux Secret Service for tests, `adapter-secrets` in `admin-client-crates`), `README.md`, `CONTRIBUTING.md` and `docs/changelog.md`.
+  - write `docs/guide/secrets.md`: the commands, the key sources and how to choose one, backup and restore, exit statuses, and what never leaves the store;
+  - update `docs/guide/configuration.md` (the `[secrets]` rows and a link), `docs/contributing/observability.md` (exit status 77, the catalogue row, the span), `docs/contributing/engineering-standards.md` (dependency notes, the Linux Secret Service for tests, `adapter-secrets` in `admin-client-crates`), `README.md`, `CONTRIBUTING.md` and `docs/changelog.md`.
 - [x] T038 [P] Update arc42 per plan row 22:
   - `05_building_block_view.md`, `06_runtime_view.md`, `07_deployment_view.md` and `08_crosscutting_concepts.md` (8.2);
   - `09_architecture_decisions.md` (an index row and section AD-047);

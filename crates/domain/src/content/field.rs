@@ -77,7 +77,7 @@ pub enum FieldType {
 }
 
 impl FieldType {
-    /// Every type, in the order of their settings in docs/configuration.md.
+    /// Every type, in the order of their settings in docs/guide/configuration.md.
     pub const ALL: [Self; 10] = [
         Self::Text,
         Self::LongText,

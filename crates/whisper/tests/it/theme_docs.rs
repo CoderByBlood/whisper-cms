@@ -1,4 +1,4 @@
-//! docs/themes.md says what is true: its theme builds and passes its test in both languages, what it
+//! docs/guide/themes.md says what is true: its theme builds and passes its test in both languages, what it
 //! shows of the starter is there, and its tables are those of the code (specs/025-theme-runtime
 //! FR-030).
 
@@ -22,7 +22,7 @@ use crate::extensions::Shop;
 use crate::site::arg;
 use crate::starter::{build, project};
 
-const DOCS: &str = include_str!("../../../../docs/themes.md");
+const DOCS: &str = include_str!("../../../../docs/guide/themes.md");
 
 /// The blocks of code that come after a comment `<!-- KIND: NAME -->`, each with its name, without
 /// what they are indented by.

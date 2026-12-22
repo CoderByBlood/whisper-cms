@@ -1,4 +1,4 @@
-# Dependency policy for cargo-deny 0.22 (docs/engineering-standards.md, Dependency policy; AD-038).
+# Dependency policy for cargo-deny 0.22 (docs/contributing/engineering-standards.md, Dependency policy; AD-038).
 # Run it with `cargo xtask check --only deny`, or `cargo deny check`.
 
 [graph]
@@ -16,7 +16,7 @@ ignore = []
 
 [licenses]
 # The licence allowlist. Adding a licence needs a pull request that also changes the list in
-# docs/engineering-standards.md.
+# docs/contributing/engineering-standards.md.
 allow = [
     "MIT",
     "Apache-2.0",

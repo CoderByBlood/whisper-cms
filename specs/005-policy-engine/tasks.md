@@ -82,7 +82,7 @@ constitution's rules first, and is deterministic.
 
 ### Implementation for User Story 1
 
-- [x] T015 [US1] Implement `authorize` in `crates/application/src/policy/authorize.rs` (Decision flow; invariants in a non-generic function) and add `POLICY_LOAD_DURATION` and `POLICY_DECISIONS` to `crates/application/src/telemetry/catalogue.rs` and the table in `docs/observability.md` (research R12)
+- [x] T015 [US1] Implement `authorize` in `crates/application/src/policy/authorize.rs` (Decision flow; invariants in a non-generic function) and add `POLICY_LOAD_DURATION` and `POLICY_DECISIONS` to `crates/application/src/telemetry/catalogue.rs` and the table in `docs/contributing/observability.md` (research R12)
 - [x] T016 [US1] Implement `CedarEngine` and `CedarPolicies` in `crates/adapter-policy/src/{lib,schema,translate,evaluate}.rs`: schema generated from `Action::ALL`, entity store built once, context per question, extension entities per question, determining rules sorted (research R1, R6)
 
 **Checkpoint**: Questions are answered and attributed through Cedar
@@ -125,7 +125,7 @@ position and exit 78.
 
 - [x] T025 [P] [US3] Write `crates/application/tests/policy_validate.rs` with hand-built `SourceFile`s: each row of `data-model.md` Policy files (required, type, rule), every new problem code except the Cedar ones, a suggestion for a misspelled action, role, and setting, at most 50 problems per file, and a valid set giving the expected `PolicySet` (FR-016, FR-017, SC-002)
 - [x] T026 [P] [US3] Write `crates/application/tests/policy_load.rs` with `FakeConfigurationFiles`, `FakePolicyEngine`, and `FakeMetrics`: missing `policy/` directory, unexpected files, unreadable files, TOML problems, engine problems, all or nothing, the fingerprint, and `POLICY_LOAD_DURATION` with `outcome`; plus a separate binary `policy_load_telemetry.rs` for the `whisper.policy.load` span (feature 04 lesson) (written as `policy_telemetry.rs`, which also checks the decision event)
-- [x] T027 [P] [US3] Write `crates/application/tests/policy_docs.rs`: `docs/policy.md` has a row for every action in `Action::ALL` and every field of both schemas, with matching types and defaults
+- [x] T027 [P] [US3] Write `crates/application/tests/policy_docs.rs`: `docs/guide/policy.md` has a row for every action in `Action::ALL` and every field of both schemas, with matching types and defaults
 - [x] T028 [P] [US3] Write `crates/whisper/tests/policy.rs`: `whisper policy validate` on a valid site (output and fingerprint), on each defect (exit 78, code, position), with `--format json`, with `--site`; and extend `crates/whisper/tests/validate.rs`: `whisper validate` lists policy files, prints the policy fingerprint, and fails on invalid policy (FR-019, FR-020)
 
 ### Implementation for User Story 3
@@ -133,7 +133,7 @@ position and exit 78.
 - [x] T029 [US3] Implement `ROLES_SCHEMA`, `IDENTITIES_SCHEMA`, and `validate_policy_files` in `crates/application/src/policy/{schema,validate}.rs`, reusing the configuration walker and problem types; add the new `ProblemCode` variants
 - [x] T030 [US3] Implement `load_policy` and `LoadedPolicy` in `crates/application/src/policy/load.rs` (`data-model.md` Load states; research R10)
 - [x] T031 [US3] Add `whisper policy validate` in `crates/whisper/src/cli.rs` and `crates/whisper/src/policy.rs` (implemented in `validate.rs` as `Check::Policy`, which shares the reports), and load policy in `crates/whisper/src/validate.rs` (human and JSON output per contracts/whisper-cli.md)
-- [x] T032 [US3] Write `docs/policy.md`: where policy lives, both TOML kinds as tables, the action catalogue, the default role matrix, the Cedar schema and how Cedar files are evaluated, the new problem codes; link it from `docs/configuration.md`
+- [x] T032 [US3] Write `docs/guide/policy.md`: where policy lives, both TOML kinds as tables, the action catalogue, the default role matrix, the Cedar schema and how Cedar files are evaluated, the new problem codes; link it from `docs/guide/configuration.md`
 
 **Checkpoint**: Policy is validated by both commands and at load
 
@@ -161,7 +161,7 @@ position and exit 78.
 
 ## Phase 7: Polish & Cross-Cutting Concerns
 
-- [x] T037 [P] Update `docs/engineering-standards.md` (`cedar-policy` dependency note, the `policy-engine` banned category, `adapter-policy` not yet in `admin-client-crates` and why), `docs/configuration.md` (policy problem codes; link to `docs/policy.md`), `CONTRIBUTING.md` and `README.md` (where policy lives), `docs/changelog.md`
+- [x] T037 [P] Update `docs/contributing/engineering-standards.md` (`cedar-policy` dependency note, the `policy-engine` banned category, `adapter-policy` not yet in `admin-client-crates` and why), `docs/guide/configuration.md` (policy problem codes; link to `docs/guide/policy.md`), `CONTRIBUTING.md` and `README.md` (where policy lives), `docs/changelog.md`
 - [x] T038 [P] Update arc42 per plan row 22: `05_building_block_view.md`, `06_runtime_view.md`, `08_crosscutting_concepts.md` (8.3, 8.9), `09_architecture_decisions.md` (index row and section AD-046), `11_risks_and_technical_debt.md` (TD-15), `12_glossary.md`
 - [x] T039 Run `quickstart.md` sections 2–6 on macOS and record the results in `progress.md` Notes
 - [x] T040 Run `cargo llvm-cov clean --workspace && cargo xtask check`; fix anything it finds until every guardrail passes with 100 % coverage

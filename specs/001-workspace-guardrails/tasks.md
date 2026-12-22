@@ -26,7 +26,7 @@ into is foundational; each story then adds the guardrails and configuration it i
 - Crates: `crates/domain`, `crates/application`, `crates/testkit`, `crates/whisper`, `crates/xtask`.
 - Tests live in each crate's `tests/` directory; no `#[cfg(test)]` in `src/`. Test helpers that are
   not `#[test]` functions must not use `unwrap`, `expect`, `panic!`, or indexing.
-- Tools, lints, and versions follow `docs/engineering-standards.md` as refined by research.md.
+- Tools, lints, and versions follow `docs/contributing/engineering-standards.md` as refined by research.md.
 
 ---
 
@@ -140,7 +140,7 @@ constructs allowed only in `#[test]` functions.
 ### Implementation for User Story 3
 
 - [X] T036 [US3] Verify quickstart §2 cases 11–17 by hand on a scratch branch, and adjust the lint table in `Cargo.toml` or `clippy.toml` where a case does not behave as specified
-- [X] T037 [US3] Record the final lint table (including `clippy::allow_attributes` and `warnings`) in the Lints section of `docs/engineering-standards.md`
+- [X] T037 [US3] Record the final lint table (including `clippy::allow_attributes` and `warnings`) in the Lints section of `docs/contributing/engineering-standards.md`
 
 **Checkpoint**: Code-quality violations are caught
 
@@ -158,7 +158,7 @@ constructs allowed only in `#[test]` functions.
 
 ### Implementation for User Story 4
 
-- [X] T039 [US4] Create `deny.toml` per research R7: advisories (vulnerable, unmaintained, unsound, yanked denied; ignores need reason and expiry), the licence allowlist from `docs/engineering-standards.md`, `multiple-versions = "deny"`, `wildcards = "deny"`, crates.io as the only source
+- [X] T039 [US4] Create `deny.toml` per research R7: advisories (vulnerable, unmaintained, unsound, yanked denied; ignores need reason and expiry), the licence allowlist from `docs/contributing/engineering-standards.md`, `multiple-versions = "deny"`, `wildcards = "deny"`, crates.io as the only source
 - [X] T040 [US4] Run `cargo xtask check --only deny audit` until it passes, then verify quickstart §2 cases 18–20 and 22 by hand on a scratch branch
 
 **Checkpoint**: Dependency policy violations are caught
@@ -189,7 +189,7 @@ constructs allowed only in `#[test]` functions.
 
 **Purpose**: Documentation and the gates this feature switches on
 
-- [X] T045 [P] Update `docs/engineering-standards.md`: tool versions (research R2, R3, R7), the local command `cargo xtask check`, the `xtask` row in the layout table, the allowlist example's `trait_object` field, and mobile targets added by feature 02
+- [X] T045 [P] Update `docs/contributing/engineering-standards.md`: tool versions (research R2, R3, R7), the local command `cargo xtask check`, the `xtask` row in the layout table, the allowlist example's `trait_object` field, and mobile targets added by feature 02
 - [X] T046 [P] Update `docs/arc42/05_building_block_view.md` (crate table: `xtask` as development tooling), `docs/arc42/08_crosscutting_concepts.md` §8.14 (the local check), and add AD-041 "Run local guardrails from an `xtask` crate" to `docs/arc42/09_architecture_decisions.md` with its index row
 - [X] T047 [P] Document installing the guardrail tools and running `cargo xtask check` in `CONTRIBUTING.md` and the README's workflow section (FR-015)
 - [X] T048 Run quickstart.md §1–§3 in full, including the timed full check (SC-005), and record the results in `specs/001-workspace-guardrails/progress.md`

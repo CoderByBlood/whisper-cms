@@ -17,7 +17,7 @@ each visitor's requests, connections, and share of the workers (R4 to R7, R16).
 ## Technical Context
 
 **Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV),
-functional style (Principle XV); tooling per `docs/engineering-standards.md`
+functional style (Principle XV); tooling per `docs/contributing/engineering-standards.md`
 
 **Primary Dependencies**: `hyper` with its `http2` feature, `tokio-rustls`, `rustls`, `x509-parser`, `instant-acme`, `rcgen`; see the register.
 

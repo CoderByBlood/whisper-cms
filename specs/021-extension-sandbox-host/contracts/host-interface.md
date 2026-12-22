@@ -1,6 +1,6 @@
 # Contract: Host Interface 0.2.0
 
-For modules of extensions. `docs/extensions.md` gets this as its reference.
+For modules of extensions. `docs/guide/extensions.md` gets this as its reference.
 
 ## What the host calls
 

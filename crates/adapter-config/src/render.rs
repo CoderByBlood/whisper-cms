@@ -25,7 +25,7 @@ use domain::serving_way::{AuthorityAddress, CertificateSource, HostName, HttpLis
 pub fn render_site_configuration(site: &SiteConfiguration) -> String {
     let mut text = String::from(
         "# WhisperCMS site configuration. It is versioned with the site, and every instance of \
-         the site\n# reads it. Reference: docs/configuration.md\n",
+         the site\n# reads it. Reference: docs/guide/configuration.md\n",
     );
     setting(&mut text, SITE_SCHEMA, "schema", &site.schema().to_string());
     text.push_str("\n[site]");
@@ -208,7 +208,7 @@ fn html_table(text: &mut String, html: &PermittedHtml) {
         names.map(|(_, names)| list(names.split_whitespace()))
     };
     text.push_str(
-        "\n# More HTML for content. What each addition lets it do: docs/configuration.md\n",
+        "\n# More HTML for content. What each addition lets it do: docs/guide/configuration.md\n",
     );
     if let Some(names) = value("html.attributes") {
         text.push_str("[html]");
@@ -353,7 +353,7 @@ fn toml_value(value: &FieldValue) -> String {
 pub fn render_settings(settings: &InstanceSettings) -> String {
     let mut text = String::from(
         "# WhisperCMS local instance settings for this machine. Do not commit this file.\n\
-         # Reference: docs/configuration.md\n",
+         # Reference: docs/guide/configuration.md\n",
     );
     setting(&mut text, SETTINGS_SCHEMA, "schema", "1");
     setting(
@@ -539,7 +539,7 @@ fn quote(value: &str) -> String {
 pub fn render_roles(roles: &[Role]) -> String {
     let mut text = format!(
         "# WhisperCMS roles. A role allows actions, and may include the grants of other roles.\n\
-         # Only what a role grants is allowed. Reference: docs/policy.md\n\
+         # Only what a role grants is allowed. Reference: docs/guide/policy.md\n\
          schema = {POLICY_SCHEMA}\nkind = \"roles\"\n"
     );
     for role in roles {
@@ -569,7 +569,7 @@ pub fn render_roles(roles: &[Role]) -> String {
 pub fn render_identities(identities: &Identities) -> String {
     let mut text = format!(
         "# WhisperCMS identities and the roles they hold. Every privileged action is attributed\n\
-         # to one of them. Reference: docs/policy.md\n\
+         # to one of them. Reference: docs/guide/policy.md\n\
          schema = {POLICY_SCHEMA}\nkind = \"identities\"\n\n\
          # Admins: the people who administer and write the site. `disabled = true` denies an\n\
          # admin everything. `keys` lists the SSH public keys an admin signs commits with, such as\n\
@@ -630,7 +630,7 @@ pub fn render_identities(identities: &Identities) -> String {
 pub fn render_signers(rules: &[SignerRule]) -> String {
     let mut text = format!(
         "# WhisperCMS signers: who may change which paths of this repository. Every commit must be\n\
-         # signed with a key of an admin these rules allow. Reference: docs/policy.md\n\
+         # signed with a key of an admin these rules allow. Reference: docs/guide/policy.md\n\
          schema = {POLICY_SCHEMA}\nkind = \"signers\"\n"
     );
     for rule in rules {

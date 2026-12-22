@@ -1,4 +1,4 @@
-//! Values that must never appear in telemetry or error messages (FR-010; docs/observability.md
+//! Values that must never appear in telemetry or error messages (FR-010; docs/contributing/observability.md
 //! "Sensitive values").
 
 use std::fmt;

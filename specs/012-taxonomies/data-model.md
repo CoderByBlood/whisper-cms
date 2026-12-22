@@ -105,7 +105,7 @@ New `InvalidValue` variants: `ReservedTaxonomy { slug }`, `UnknownKind`, `TooDee
 - `SITE_SCHEMA` gains `site.default_category` (string, optional) and `taxonomies` (table, optional),
   with `taxonomies.<slug>.name`, `.hierarchical`, `.kinds`.
 - `POST_SCHEMA` gains `categories` and `tags` (array of strings, optional). A declared taxonomy adds
-  its field to the kinds it classifies; `docs/content.md` lists the built-ins and describes the rest.
+  its field to the kinds it classifies; `docs/guide/content.md` lists the built-ins and describes the rest.
 - `TERMS_SCHEMA`: `terms` (array of tables), `terms.path`, `terms.name`, `terms.description`.
 - New problem codes, one for each rule:
 

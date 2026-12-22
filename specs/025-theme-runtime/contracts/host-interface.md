@@ -1,6 +1,6 @@
 # Contract: Host Interface 0.3.1
 
-Adds to 0.3.0 (`docs/extensions.md`). Nothing of 0.3.0 changes.
+Adds to 0.3.0 (`docs/guide/extensions.md`). Nothing of 0.3.0 changes.
 
 ## What WhisperCMS calls
 

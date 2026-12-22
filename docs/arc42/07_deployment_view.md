@@ -56,7 +56,7 @@ Git acts as the **delivery and control channel** between admin and server, repla
 - **Host:** bare metal, virtual machine, or container.
 - **Operating system:** macOS, Windows, or Linux.
 - **Networking:**
-  - Inbound on one configurable address (`server.listen`), by default only for the same machine, in one of four ways (AD-070, [docs/https.md](../https.md)):
+  - Inbound on one configurable address (`server.listen`), by default only for the same machine, in one of four ways (AD-070, [docs/guide/https.md](../guide/https.md)):
 
     | Way | Who can reach it | Who encrypts |
     | --- | ---------------- | ------------ |

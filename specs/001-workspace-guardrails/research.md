@@ -72,7 +72,7 @@ Scanning tests too keeps "workspace code" literal: tests return concrete error t
 ## R6. Dependency graph
 
 - **Decision:** `cargo_metadata` 0.23 reads the resolved graph. The allowed edges come from the
-  layout table in `docs/engineering-standards.md`, encoded in `xtask`. The banned core list lives
+  layout table in `docs/contributing/engineering-standards.md`, encoded in `xtask`. The banned core list lives
   in `crates/xtask/banned-core-crates.toml`; for `domain` and `application` the check walks
   normal and build dependencies transitively and reports the full path to any banned crate.
 - **Initial banned list:** async runtimes (`tokio`, `async-std`, `smol`, `mio`), HTTP and web

@@ -200,7 +200,7 @@ Span `whisper.http.request`, an `info` event `request answered`, the counter `wh
 `health`, `no_theme`, `redirect`, `media`, `not_modified`, `partial`, `bad_range`, `not_found`, `malformed`,
 `bad_method`, `failed`, or `unreadable`, for a head that `hyper` refuses before there is a request: it is counted and
 logged, with no span. No path is recorded, following the rule for addresses in
-`docs/observability.md`. An internal error gets a reference, a random part for the process and a number, which
+`docs/contributing/observability.md`. An internal error gets a reference, a random part for the process and a number, which
 the visitor sees and the `error` event holds. Startup runs in `whisper.server.start`, a child span for each
 step.
 

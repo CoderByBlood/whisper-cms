@@ -190,7 +190,7 @@ human and JSON form, and check the JSON against its published schema.
   field needs at least one entry.
 - A text field with any Unicode text; control characters other than line breaks in a one-line
   field: refused.
-- A date field: written and interpreted as `date` is (docs/content.md#dates).
+- A date field: written and interpreted as `date` is (docs/guide/content.md#dates).
 - A reference field naming an item that does not exist or has the wrong type: refused at the field.
 - A choice field's values that are not unique, or more than the limit: refused at the declaration.
 - A custom type's items under a taxonomy declared for other kinds only: refused, as for pages.
@@ -207,7 +207,7 @@ human and JSON form, and check the JSON against its published schema.
   every file system.
 - **FR-002**: A custom type's items are Markdown files with front matter in `content/<slug>/`, in
   folders as deep as allowed for posts and pages; an item is known by its type and its path in that
-  folder. Every rule of docs/content.md for files, front matter, identity, status, dates, slugs,
+  folder. Every rule of docs/guide/content.md for files, front matter, identity, status, dates, slugs,
   and hierarchy applies to custom types exactly as to the built-in kind they behave like.
 - **FR-003**: A site MAY declare custom fields for posts, pages, and each custom type: up to 64 per
   kind, each with a name, a field type, whether it is required, an optional default, and the rules
@@ -251,8 +251,8 @@ human and JSON form, and check the JSON against its published schema.
 - **FR-012**: A new command lists the site's content types and their field schemas, in human form
   and as JSON with a published schema, with the same refusals and exit statuses as the other
   listing commands.
-- **FR-013**: `docs/content.md` and `docs/configuration.md` document custom types, field
-  declarations, field types and rules, and every new problem; `docs/usage.md` documents the new and
+- **FR-013**: `docs/guide/content.md` and `docs/guide/configuration.md` document custom types, field
+  declarations, field types and rules, and every new problem; `docs/guide/usage.md` documents the new and
   changed commands.
 
 ### Key Entities

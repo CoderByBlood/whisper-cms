@@ -24,7 +24,7 @@ are range scans from the moment asked, and hidden items are never in them. `Cont
 
 **Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe
 Rust only (Principle XIV), functional style (Principle XV); tooling per
-`docs/engineering-standards.md`
+`docs/contributing/engineering-standards.md`
 
 **Primary Dependencies**: no new ones. `toml_edit` through the existing `adapter-config` parser for
 term files; `redb` in `adapter-index`; `jiff`, `clap`, `serde_json`, `tracing`, `thiserror`.

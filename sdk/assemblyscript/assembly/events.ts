@@ -1,6 +1,6 @@
 /**
  * The data of each event of host interface 0.3.0, read value for value as the host sends it
- * (docs/extensions.md, *The data of an event*), and the command `whispercms:events.read`.
+ * (docs/guide/extensions.md, *The data of an event*), and the command `whispercms:events.read`.
  */
 
 import { read as hostRead } from "./host";

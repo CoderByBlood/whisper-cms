@@ -1,4 +1,4 @@
-//! The schemas of posts and pages, as data. docs/content.md lists the same fields, which a test
+//! The schemas of posts and pages, as data. docs/guide/content.md lists the same fields, which a test
 //! checks (FR-011).
 
 use crate::configuration::{Field, FieldKind};

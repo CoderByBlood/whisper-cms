@@ -61,7 +61,7 @@ every constructor that can fail returns `InvalidValue` (domain) or problems (app
   unclosed block.
 - **`ContentFile`**: `format`, `item: ContentItem`, `body: String`.
 - **`POST_SCHEMA`**, **`PAGE_SCHEMA`**, **`CONTENT_SCHEMA_VERSION`** (1): the table below. Each field's
-  `summary` states its allowed values, and `docs/content.md` shows the same text (FR-011).
+  `summary` states its allowed values, and `docs/guide/content.md` shows the same text (FR-011).
 - **`ContentEntry`**: `path` and `kind`: `File`, `Link`, `Unreadable(reason)` (a folder that cannot
   be read, which is not entered), or `Other`.
 - **`CheckedContent`**: `set: ContentSet` of the valid items, and `invalid: Option<Invalid>`.

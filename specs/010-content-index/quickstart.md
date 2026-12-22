@@ -1,7 +1,7 @@
 # Quickstart: Content Ingestion and Index
 
 Validation scenarios that prove the feature end to end. Commands assume a built `whisper` and a
-site created and pulled as in `docs/usage.md`.
+site created and pulled as in `docs/guide/usage.md`.
 
 ## 1. Build the index (US1)
 

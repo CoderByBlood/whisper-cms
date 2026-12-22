@@ -1,6 +1,6 @@
 # Quickstart: Theme Runtime
 
-Shows that the feature works from end to end. Needs a site as `whisper init` makes it, with some posts, and a publisher's key ([docs/extensions.md](../../docs/extensions.md)).
+Shows that the feature works from end to end. Needs a site as `whisper init` makes it, with some posts, and a publisher's key ([docs/guide/extensions.md](../../docs/guide/extensions.md)).
 
 1. **Make a theme**: `whisper extension new plain --id acme/plain --kind theme --language rust`, then `cd plain`. For AssemblyScript also `npm install`.
 2. **Build and test it**: `whisper extension build && whisper extension test`. Every test passes.

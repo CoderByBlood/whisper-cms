@@ -329,7 +329,7 @@ fn every_problem_is_told_at_once_and_whisper_validate_tells_them_too() {
 
 #[test]
 fn the_documented_settings_are_valid_and_every_reason_is_explained() {
-    let docs = include_str!("../../../../docs/https.md");
+    let docs = include_str!("../../../../docs/guide/https.md");
     let site = site_at(BASE);
     assert_status(&site.pull(&[]), 0);
     let origin = site.origin.display().to_string();

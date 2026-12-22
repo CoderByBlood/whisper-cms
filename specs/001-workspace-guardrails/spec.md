@@ -10,7 +10,7 @@
 workspace with the `domain`, `application`, and `testkit` crates and the `whisper` binary
 (composition root) with a command-line entry point that later features extend. Pin the toolchain
 and add the guardrails the constitution requires from the start, configured as
-`docs/engineering-standards.md` describes, so that every one of them runs locally with a single
+`docs/contributing/engineering-standards.md` describes, so that every one of them runs locally with a single
 command: the workspace lint table, with panicking constructs allowed only in `#[test]` functions,
 and formatting checks; the dependency-graph test, which fails on any disallowed dependency edge and
 on I/O crates in `domain` and `application`; the `dyn` and `unsafe` allowlist checks against
@@ -278,6 +278,6 @@ check passes.
   model-disabled suite are not applicable yet and are switched on by features 10, 17, 18, and 68.
 - `domain` and `application` start with only what the skeleton needs to be compiled, documented,
   and covered; no domain entities or ports are added by this feature.
-- The exact tools are those named in `docs/engineering-standards.md`; the plan may refine that file
+- The exact tools are those named in `docs/contributing/engineering-standards.md`; the plan may refine that file
   where a tool turns out not to fit, without weakening any rule.
 - Installing the required tools is the contributor's responsibility, guided by the documentation.

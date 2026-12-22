@@ -1,10 +1,10 @@
-//! docs/content.md documents every field of both schemas with the same name, type, required flag,
+//! docs/guide/content.md documents every field of both schemas with the same name, type, required flag,
 //! default, and allowed values (FR-011), and every problem code content can give.
 
 use application::configuration::{Field, ProblemCode};
 use application::content::{PAGE_SCHEMA, POST_SCHEMA, TERM_SCHEMA};
 
-const DOCS: &str = include_str!("../../../../docs/content.md");
+const DOCS: &str = include_str!("../../../../docs/guide/content.md");
 
 /// The cells of each table row in `section` whose first cell is in backticks.
 fn rows(section: &str) -> Vec<Vec<String>> {
@@ -126,7 +126,7 @@ fn the_html_content_may_hold_is_documented() {
             );
         }
     }
-    let settings = include_str!("../../../../docs/configuration.md");
+    let settings = include_str!("../../../../docs/guide/configuration.md");
     for property in domain::html::PermittedHtml::style_properties() {
         assert!(settings.contains(&format!("`{property}`")), "{property}");
     }

@@ -85,7 +85,7 @@ jobs:
           retention-days: 7
 
   # On Linux only: macOS and Windows contributors run the timing tests on demand, with
-  # `cargo xtask check --only timing` (docs/engineering-standards.md).
+  # `cargo xtask check --only timing` (docs/contributing/engineering-standards.md).
   timing:
     name: timing (linux)
     runs-on: ubuntu-latest

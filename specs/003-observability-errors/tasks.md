@@ -85,12 +85,12 @@ documented exit status, and offers human and JSON formats with filtering.
 
 ### Tests for User Story 2
 
-- [X] T012 [P] [US2] Extend `crates/xtask/tests/source_rules.rs` for `untyped-error` and `SourceFile::is_library_code`: `use anyhow::Result;`, `anyhow::Result<()>` in a signature, `eyre::Report`, `color_eyre::Result`, `Box<dyn std::error::Error>`, and `Box<dyn Error + Send + Sync>` in a library file are findings with the right line and a message pointing to `docs/observability.md`; the same in `src/main.rs`, `src/bin/x.rs`, `tests/`, and `crates/xtask/src/` are not; `#[derive(thiserror::Error)]` and `Box<dyn Fn()>` are not (contracts/xtask-rules.md; FR-002, SC-004)
+- [X] T012 [P] [US2] Extend `crates/xtask/tests/source_rules.rs` for `untyped-error` and `SourceFile::is_library_code`: `use anyhow::Result;`, `anyhow::Result<()>` in a signature, `eyre::Report`, `color_eyre::Result`, `Box<dyn std::error::Error>`, and `Box<dyn Error + Send + Sync>` in a library file are findings with the right line and a message pointing to `docs/contributing/observability.md`; the same in `src/main.rs`, `src/bin/x.rs`, `tests/`, and `crates/xtask/src/` are not; `#[derive(thiserror::Error)]` and `Box<dyn Fn()>` are not (contracts/xtask-rules.md; FR-002, SC-004)
 
 ### Implementation for User Story 2
 
 - [X] T013 [US2] Add `SourceFile::is_library_code` to `crates/xtask/src/workspace.rs` and the `untyped-error` rule to `crates/xtask/src/source_rules.rs` (data-model.md "Source rules")
-- [X] T014 [US2] Write `docs/observability.md` sections "Errors" (thiserror enums, one variant per kind, context fields, `#[source]`, no restating the cause, binaries map variants to exit statuses) and "Exit statuses" (the table, never renumbered); link it from `docs/engineering-standards.md` and list the new source rule there
+- [X] T014 [US2] Write `docs/contributing/observability.md` sections "Errors" (thiserror enums, one variant per kind, context fields, `#[source]`, no restating the cause, binaries map variants to exit statuses) and "Exit statuses" (the table, never renumbered); link it from `docs/contributing/engineering-standards.md` and list the new source rule there
 
 **Checkpoint**: an `anyhow` use in a library crate fails `cargo xtask check`
 
@@ -104,7 +104,7 @@ documented exit status, and offers human and JSON formats with filtering.
 
 ### Tests for User Story 3
 
-- [X] T015 [P] [US3] Contract tests in `crates/application/tests/telemetry.rs`: descriptor and `Label` accessors; `Unit::ucum`; `Metric` accessors and `kind`; `catalogue_findings` reports each name rule of data-model.md "Name rules" with one case each and is empty for `CATALOGUE`; every `CATALOGUE` name appears in the metric table of `docs/observability.md` (`include_str!`); `&M` forwards to `M` (data-model.md `Counter.name`, `Counter.labels`, `Label.key`, `Label.value`)
+- [X] T015 [P] [US3] Contract tests in `crates/application/tests/telemetry.rs`: descriptor and `Label` accessors; `Unit::ucum`; `Metric` accessors and `kind`; `catalogue_findings` reports each name rule of data-model.md "Name rules" with one case each and is empty for `CATALOGUE`; every `CATALOGUE` name appears in the metric table of `docs/contributing/observability.md` (`include_str!`); `&M` forwards to `M` (data-model.md `Counter.name`, `Counter.labels`, `Label.key`, `Label.value`)
 - [X] T016 [P] [US3] Tests in `crates/testkit/tests/metrics_conformance.rs`: `conformance::metrics::check` passes for `FakeMetrics`, and fails with a message for wrapper implementations that break each rule (lost counter additions, lost labels, gauge not last-value, invalid values kept)
 - [X] T017 [P] [US3] Tests in `crates/testkit/tests/telemetry.rs`: the sample instrumented operation (span with fields and a child span, events at two levels, one histogram record through the port) captured with `capture` (FR-007, FR-009), asserting span names, parents, fields (including fields added with `record`), event level, target, message, fields, enclosing spans, and the recorded metric (SC-002); two threads capturing at once each see only their own telemetry
 
@@ -115,7 +115,7 @@ documented exit status, and offers human and JSON formats with filtering.
 - [X] T020 [US3] Implement `telemetry::capture` and `Captured`, `CapturedSpan`, `CapturedEvent` in `crates/testkit/src/telemetry.rs` with a capture layer under `tracing::subscriber::with_default`
 - [X] T021 [US3] Tests then implementation of `OtelMetrics`: `crates/adapter-telemetry/tests/metrics_conformance.rs` runs the conformance suite against `OtelMetrics` created with `OtelMetrics::new` on a provider whose periodic reader feeds the SDK's `InMemoryMetricExporter` (add `opentelemetry_sdk` with the `testing` feature to the crate's dev-dependencies), read back after `force_flush`; `crates/adapter-telemetry/src/metrics.rs` creates every instrument from `CATALOGUE` at construction, records through them, ignores metrics not in the catalogue and invalid values; `Telemetry::metrics` returns it (disabled provider when export is off)
 - [X] T022 [US3] Record `whisper.command.duration` with `command` and `outcome` labels around each command in `crates/whisper/src/main.rs` through `Telemetry::metrics`; its delivery is verified by T033
-- [X] T023 [US3] Write `docs/observability.md` sections "Spans and events" (naming `whisper.<area>.<operation>`, fields, levels and what each is for, application instruments use cases, `domain` never does), "Metrics" (naming and unit rules, labels from fixed sets, the catalogue table), and "Instrumenting a use case" (the T017 sample and how to assert on it)
+- [X] T023 [US3] Write `docs/contributing/observability.md` sections "Spans and events" (naming `whisper.<area>.<operation>`, fields, levels and what each is for, application instruments use cases, `domain` never does), "Metrics" (naming and unit rules, labels from fixed sets, the catalogue table), and "Instrumenting a use case" (the T017 sample and how to assert on it)
 
 **Checkpoint**: the sample test passes; the catalogue test ties code and docs together
 
@@ -135,7 +135,7 @@ documented exit status, and offers human and JSON formats with filtering.
 ### Implementation for User Story 4
 
 - [X] T026 [US4] Implement `Sensitive<T>` and `REDACTED` in `crates/domain/src/sensitive.rs`, exported from `crates/domain/src/lib.rs`
-- [X] T027 [US4] Add the `secret = Sensitive::new("self-test-secret")` field to the self-test events and the innermost error of the `--fail` chain in `crates/whisper/src/self_test.rs`; write the "Sensitive values" section of `docs/observability.md`
+- [X] T027 [US4] Add the `secret = Sensitive::new("self-test-secret")` field to the self-test events and the innermost error of the `--fail` chain in `crates/whisper/src/self_test.rs`; write the "Sensitive values" section of `docs/contributing/observability.md`
 
 **Checkpoint**: no output of the test suite contains the self-test secret
 
@@ -153,7 +153,7 @@ documented exit status, and offers human and JSON formats with filtering.
 
 ### Implementation for User Story 5
 
-- [X] T029 [US5] Add the `direct-print` rule to `crates/xtask/src/source_rules.rs`; list it in `docs/engineering-standards.md` and in `docs/observability.md` "Output"
+- [X] T029 [US5] Add the `direct-print` rule to `crates/xtask/src/source_rules.rs`; list it in `docs/contributing/engineering-standards.md` and in `docs/contributing/observability.md` "Output"
 
 **Checkpoint**: a `println!` in a library crate fails `cargo xtask check`
 
@@ -177,7 +177,7 @@ documented exit status, and offers human and JSON formats with filtering.
 - [X] T034 [US6] Implement `TestCollector`, `Received`, and the decoded types in `crates/testkit/src/collector.rs` (research R12)
 - [X] T035 [US6] Implement `CollectorEndpoint`, `Signal`, `EndpointError`, and `ExportSettings` in `crates/adapter-telemetry/src/endpoint.rs` (data-model.md `CollectorEndpoint`, `ExportSettings`)
 - [X] T036 [US6] Implement export in `crates/adapter-telemetry/src/export.rs`: resource from `ServiceIdentity`; OTLP/HTTP metric exporter with a periodic reader and, when `spans` is set, a span exporter with the batch processor and a `tracing-opentelemetry` layer filtered to exclude `opentelemetry*` targets; 1 s request timeout; `shutdown` shuts both providers down on a separate thread and waits until the deadline; use the SDK's bounded batch queue (2,048 spans) and metric cardinality limit, documented in T037; wire into `Telemetry::init`, `metrics`, and `TelemetryError` (research R4, R5; FR-014, FR-015, FR-016)
-- [X] T037 [US6] Wire `--otlp-endpoint`, `--otlp-spans`, and `--otlp-allow-insecure-remote` into `TelemetrySettings` in `crates/whisper/src/cli.rs` and `main.rs`, with endpoint errors as usage errors; write the "Export" section of `docs/observability.md` (options, variables, what is sent, the memory and time bounds, no TLS yet; FR-001)
+- [X] T037 [US6] Wire `--otlp-endpoint`, `--otlp-spans`, and `--otlp-allow-insecure-remote` into `TelemetrySettings` in `crates/whisper/src/cli.rs` and `main.rs`, with endpoint errors as usage errors; write the "Export" section of `docs/contributing/observability.md` (options, variables, what is sent, the memory and time bounds, no TLS yet; FR-001)
 
 **Checkpoint**: quickstart.md §4 passes against the test collector
 
@@ -185,8 +185,8 @@ documented exit status, and offers human and JSON formats with filtering.
 
 ## Phase 9: Polish & Cross-Cutting Concerns
 
-- [X] T038 [P] Update arc42: `docs/arc42/05_building_block_view.md` (crate structure: `adapter-telemetry`), `07_deployment_view.md` (optional collector on the host), `08_crosscutting_concepts.md` 8.10 and 8.11 (point to `docs/observability.md`, exit statuses, redaction, bounded export), `09_architecture_decisions.md` (index row and §9.44 AD-043 "Observe through `tracing`, a metrics port, and OTLP push"), `11_risks_and_technical_debt.md` (TD-14 "No TLS to telemetry collectors")
-- [X] T039 [P] Update `docs/engineering-standards.md`: dependency notes (telemetry crates, `syn` 2 skip), the `telemetry-backend` banned category, and the conventions link; update `CONTRIBUTING.md` with a pointer to `docs/observability.md`
+- [X] T038 [P] Update arc42: `docs/arc42/05_building_block_view.md` (crate structure: `adapter-telemetry`), `07_deployment_view.md` (optional collector on the host), `08_crosscutting_concepts.md` 8.10 and 8.11 (point to `docs/contributing/observability.md`, exit statuses, redaction, bounded export), `09_architecture_decisions.md` (index row and §9.44 AD-043 "Observe through `tracing`, a metrics port, and OTLP push"), `11_risks_and_technical_debt.md` (TD-14 "No TLS to telemetry collectors")
+- [X] T039 [P] Update `docs/contributing/engineering-standards.md`: dependency notes (telemetry crates, `syn` 2 skip), the `telemetry-backend` banned category, and the conventions link; update `CONTRIBUTING.md` with a pointer to `docs/contributing/observability.md`
 - [X] T040 Run `cargo xtask check`; fix every finding until all guardrails pass with merged-equivalent 100 % coverage locally
 - [X] T041 Run quickstart.md §1–§6 by hand on macOS and record the results in `progress.md` Notes
 - [X] T042 Verify on GitHub after the user approves pushing: CI `check (linux)`, `check (macos)`, `check (windows)`, and `coverage` pass on the pull request
