@@ -329,6 +329,7 @@ fn reading_and_handling_the_largest_request_costs_at_most_two_million_units_of_w
             &format!("parity-{language}"),
             std::slice::from_ref(&largest),
         );
+        assert_eq!(steps[1]["outcome"], "completed", "{language}");
         assert_eq!(logged(&steps[1]["lines"]), sent(event.data()), "{language}");
     }
 }
