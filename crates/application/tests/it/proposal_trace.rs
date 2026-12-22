@@ -17,7 +17,7 @@ const RECEIVED: [&str; 1] = ["request.received"];
 
 /// The page `html` of the theme's route `post`, as `bus` shows it to a visitor of `/a/`, with what was
 /// proposed instead of it, and the headers of the trace.
-fn visit(bus: &Bus, html: &str) -> (SitePage, Option<Detour>, TraceHeaders) {
+pub fn visit(bus: &Bus, html: &str) -> (SitePage, Option<Detour>, TraceHeaders) {
     let (proposed, detour) = bus.propose(bus.observe(|| facts("/a/")));
     let made = || SitePage {
         route: Some("GET post".to_owned()),
@@ -29,7 +29,7 @@ fn visit(bus: &Bus, html: &str) -> (SitePage, Option<Detour>, TraceHeaders) {
 }
 
 /// The header `name` of `trace`, with the times of handlers, which differ, taken out.
-fn header(trace: &TraceHeaders, name: &str) -> Option<String> {
+pub fn header(trace: &TraceHeaders, name: &str) -> Option<String> {
     let (_, value) = trace.iter().find(|(one, _)| *one == name)?;
     let words = value.split(' ').filter(|word| {
         let word = word.trim_end_matches(',');

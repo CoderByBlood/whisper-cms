@@ -124,7 +124,7 @@ fn the_section_names_the_host_interface_and_the_handled_events_in_order() {
         "content_resolved",
         "request_received",
     ];
-    const LENGTH: usize = section_len(HANDLED);
+    const LENGTH: usize = section_len(HANDLED, &[]);
     const NONE: &[&str] = &[];
     const ALL: &[&str] = &[
         "request_received",
@@ -134,23 +134,30 @@ fn the_section_names_the_host_interface_and_the_handled_events_in_order() {
         "system_started",
         "system_stopping",
     ];
-    let written = section::<LENGTH>(HANDLED);
-    assert_eq!(section_len(std::hint::black_box(HANDLED)), LENGTH);
-    assert_eq!(section::<LENGTH>(std::hint::black_box(HANDLED)), written);
+    let written = section::<LENGTH>(HANDLED, &[]);
+    assert_eq!(section_len(std::hint::black_box(HANDLED), &[]), LENGTH);
+    assert_eq!(
+        section::<LENGTH>(std::hint::black_box(HANDLED), &[]),
+        written
+    );
     assert_eq!(
         String::from_utf8_lossy(&written),
         "host-interface=^0.3\nrequest.received\ncontent.resolved\nsystem.stopping\n"
     );
     assert_eq!(
-        &section::<{ section_len(NONE) }>(NONE),
+        &section::<{ section_len(NONE, &[]) }>(NONE, &[]),
         b"host-interface=^0.3\n"
     );
-    assert_eq!(&section::<4>(HANDLED), b"host", "a shorter section is cut");
     assert_eq!(
-        String::from_utf8_lossy(&section::<{ section_len(ALL) }>(ALL)),
+        &section::<4>(HANDLED, &[]),
+        b"host",
+        "a shorter section is cut"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&section::<{ section_len(ALL, &[]) }>(ALL, &[])),
         "host-interface=^0.3\nrequest.received\ncontent.resolved\nresponse.answering\n\
          response.sent\nsystem.started\nsystem.stopping\n"
     );
     let unknown = ["request_receive", "request_receivedx"];
-    assert_eq!(section_len(&unknown), section_len(NONE));
+    assert_eq!(section_len(&unknown, &[]), section_len(NONE, &[]));
 }

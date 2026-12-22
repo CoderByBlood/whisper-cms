@@ -3,7 +3,6 @@
 
 use std::time::Duration;
 
-use domain::extension::EventName;
 use domain::policy::ExtensionId;
 use domain::proposal::{Proposal, ProposalRefusal};
 
@@ -22,16 +21,15 @@ pub(crate) struct RequestTrace {
 }
 
 impl RequestTrace {
-    /// Adds that the handler of `extension` for `event` ended as `outcome` after `time`, and what the
+    /// Adds that the handler of `extension` for the event named `event` ended as `outcome` after `time`, and what the
     /// sandbox gave of it, if it ran.
     pub(crate) fn add(
         &mut self,
-        (extension, event): (&ExtensionId, EventName),
+        (extension, event): (&ExtensionId, &str),
         (outcome, time): (&str, Duration),
         result: Option<&Invocation>,
     ) {
         let time = time.as_secs_f64() * 1_000.0;
-        let event = event.as_str();
         let handler = format!("{extension} {event} {outcome} {time:.1}ms");
         self.handlers.push(handler);
         let refused = result.into_iter().flat_map(|result| &result.refused);

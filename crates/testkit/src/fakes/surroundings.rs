@@ -4,11 +4,12 @@ use std::collections::BTreeMap;
 
 use application::extensions::{LookupRefusal, Surroundings};
 use domain::extension::HostCall;
+use domain::plugin_event::{EmitLimits, EmitRefusal};
 use domain::proposal::{ProposalLimits, ProposalRefusal};
 use domain::theme::{Lookup, LookupLimits};
 
 /// Answers the lookups that it was told of, and every other one with `null`. It takes no proposals
-/// unless it was told to.
+/// and no events unless it was told to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FakeSurroundings {
     found: BTreeMap<String, String>,
@@ -17,10 +18,12 @@ pub struct FakeSurroundings {
     takes: bool,
     refused: BTreeMap<String, ProposalRefusal>,
     proposed: Vec<(HostCall, String)>,
+    not_emitted: BTreeMap<String, EmitRefusal>,
+    emitted: Vec<String>,
 }
 
 impl FakeSurroundings {
-    /// A fake that takes every proposal that is not refused.
+    /// A fake that takes every proposal and every event that is not refused.
     #[must_use]
     pub const fn taking(mut self) -> Self {
         self.takes = true;
@@ -32,6 +35,19 @@ impl FakeSurroundings {
     pub fn refusing(mut self, proposal: &str, refusal: ProposalRefusal) -> Self {
         self.refused.insert(proposal.to_owned(), refusal);
         self
+    }
+
+    /// A fake that refuses `event`, when it is emitted, for `refusal`.
+    #[must_use]
+    pub fn refusing_event(mut self, event: &str, refusal: EmitRefusal) -> Self {
+        self.not_emitted.insert(event.to_owned(), refusal);
+        self
+    }
+
+    /// What was emitted to it, also what it refused, in order.
+    #[must_use]
+    pub fn emitted(&self) -> &[String] {
+        &self.emitted
     }
 
     /// What was proposed to it, also what it refused, in order.
@@ -91,6 +107,24 @@ impl Surroundings for FakeSurroundings {
         match refusal {
             Some(refusal) => Err(refusal),
             None if taken >= ProposalLimits::PROPOSALS => Err(ProposalRefusal::TooMany),
+            None => Ok(()),
+        }
+    }
+
+    fn emit(&mut self, event: &[u8]) -> Result<(), EmitRefusal> {
+        if !self.takes {
+            return Err(EmitRefusal::NotDeclared);
+        }
+        let event = String::from_utf8_lossy(event).into_owned();
+        let refusal = self.not_emitted.get(&event).copied();
+        let before = self.emitted.iter();
+        let taken = before
+            .filter(|event| !self.not_emitted.contains_key(*event))
+            .count();
+        self.emitted.push(event);
+        match refusal {
+            Some(refusal) => Err(refusal),
+            None if taken >= EmitLimits::EVENTS => Err(EmitRefusal::TooMany),
             None => Ok(()),
         }
     }

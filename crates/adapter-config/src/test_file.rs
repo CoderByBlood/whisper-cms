@@ -1,6 +1,7 @@
 //! The test files of extensions (specs/024-extension-sdk/contracts/test-file.md,
 //! specs/025-theme-runtime/contracts/test-file.md,
-//! specs/026-plugin-response-proposals/contracts/test-file.md): TOML read into a [`TestFile`], with every problem
+//! specs/026-plugin-response-proposals/contracts/test-file.md,
+//! specs/081-plugin-events/contracts/test-file.md): TOML read into a [`TestFile`], with every problem
 //! at its line and column.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,6 +14,9 @@ use domain::extension::trial::{
     Expectation, ExpectedAnswer, Get, Inputs, Level, Line, Outcome, Sent, Step, TestFile, Trial,
 };
 use domain::extension::{Capability, EventName, ExtensionKind, HostCall, Manifest};
+use domain::plugin_event::{
+    Declaration, Emission, EmitRefusal, EventShape, LocalEventName, PluginEventName, ValueName,
+};
 use domain::policy::ExtensionId;
 use domain::proposal::{Decision, Proposal, ProposalRefusal, ProposalRules, ScriptSources};
 use domain::repository::CommitId;
@@ -74,6 +78,7 @@ pub fn test_file(
         manifest,
         check,
         site: String::new(),
+        observes: false,
         problems: Vec::new(),
     };
     let file = reader.file(&root);
@@ -98,7 +103,7 @@ const EXPECT_KEYS: [&str; 6] = [
     "out-of-phase",
 ];
 /// What only a step that sends an event expects as well.
-const PROPOSAL_KEYS: [&str; 2] = ["proposals", "refused"];
+const EVENT_KEYS: [&str; 4] = ["proposals", "refused", "emitted", "not_emitted"];
 /// What only a step that asks for an address expects as well.
 const ANSWER_KEYS: [&str; 9] = [
     "route",
@@ -131,6 +136,14 @@ fn get<'n>(entries: &'n [(Key, Node)], name: &str) -> Option<&'n Node> {
         .map(|(_, node)| node)
 }
 
+/// `send` with what it names, if that is an event of a plugin.
+fn of_a_plugin(send: &Node) -> Option<(&Node, &str)> {
+    match &send.value {
+        Value::String(text) if text.contains(':') => Some((send, text)),
+        _ => None,
+    }
+}
+
 /// `names` as a list for people: `a, b, and c`, or `nothing`.
 fn listed(names: &[&str]) -> String {
     match names {
@@ -150,6 +163,8 @@ struct Reader<'m, C> {
     check: C,
     /// The folder of the site.
     site: String,
+    /// Whether the site of the test lets the extension observe requests.
+    observes: bool,
     problems: Vec<TestFileProblem>,
 }
 
@@ -393,6 +408,11 @@ where
             });
         let grants = get(entries, "grants").map(|grants| self.grants(grants));
         let scripts = get(entries, "scripts").and_then(|scripts| self.scripts(scripts));
+        let observing = Capability::ObserveRequests;
+        self.observes = grants.as_ref().map_or_else(
+            || self.manifest.capabilities.contains_key(&observing),
+            |grants| grants.contains(&observing),
+        );
         let start = get(entries, "start").map(|start| {
             let nothing = &Inputs::defaults(EventName::SystemStarted);
             self.expectation(start, "`start`", &EXPECT_KEYS, nothing)
@@ -489,6 +509,9 @@ where
                 expect: Expectation::default(),
             };
         }
+        if let Some((send, name)) = get(entries, "send").and_then(of_a_plugin) {
+            return self.plugin_event(entries, send, name);
+        }
         let event = self
             .required(entries, "send", node.position, missing)
             .and_then(|send| self.named(send, "`send`", &names, EventName::named));
@@ -514,13 +537,152 @@ where
         self.keys(entries, &allowed, &what);
         let inputs = self.inputs(name, entries);
         let expect = get(entries, "expect").map_or_else(Expectation::default, |expect| {
-            let keys = [&EXPECT_KEYS[..], &PROPOSAL_KEYS].concat();
+            let keys = [&EXPECT_KEYS[..], &EVENT_KEYS].concat();
             self.expectation(expect, "`expect`", &keys, &inputs)
         });
         Step {
             sent: Sent::Event(inputs),
             expect,
         }
+    }
+
+    /// The step with `entries` that sends the event `name` of another plugin, which `send` names.
+    fn plugin_event(&mut self, entries: &[(Key, Node)], send: &Node, name: &str) -> Step {
+        let keys = ["send", "values", "during", "expect"];
+        self.keys(entries, &keys, "a step with an event of another plugin");
+        let names: Vec<&str> = EventName::ALL.iter().map(|one| one.as_str()).collect();
+        let usual = if self.observes {
+            EventName::ContentResolved
+        } else {
+            EventName::SystemStarted
+        };
+        let during = get(entries, "during")
+            .and_then(|node| self.named(node, "`during`", &names, EventName::named))
+            .unwrap_or(usual);
+        let expect = get(entries, "expect").map_or_else(Expectation::default, |expect| {
+            let keys = [&EXPECT_KEYS[..], &EVENT_KEYS].concat();
+            self.expectation(expect, "`expect`", &keys, &Inputs::defaults(during))
+        });
+        let listens = &self.manifest.listens;
+        let known = PluginEventName::parse(name)
+            .ok()
+            .and_then(|name| listens.get_key_value(&name));
+        let event = if let Some((name, subscription)) = known {
+            let values = get(entries, "values");
+            self.emission(name.event(), &subscription.shape, values, send.position)
+                .map(|emission| emission.for_subscriber(name.emitter(), &subscription.shape))
+        } else {
+            let names: Vec<String> = listens.keys().map(ToString::to_string).collect();
+            self.unknown_event(send, "listen to", name, &names);
+            None
+        };
+        Step {
+            // Of a file with a problem, nothing is sent.
+            sent: event.map_or_else(
+                || Sent::Event(Inputs::defaults(during)),
+                |event| Sent::PluginEvent { event, during },
+            ),
+            expect,
+        }
+    }
+
+    /// Notes that `node` names an event `name` that the manifest does not `have`, but those of `names`.
+    fn unknown_event(&mut self, node: &Node, have: &str, name: &str, names: &[String]) {
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let message = format!(
+            "the manifest does not {have} the event `{name}`; those that it does are {}",
+            listed(&names)
+        );
+        self.problem(node.position, message);
+    }
+
+    /// The event `name` with the `values` of a test, which must be those of `shape`; `at` is the place of
+    /// one without any.
+    fn emission(
+        &mut self,
+        name: &LocalEventName,
+        shape: &EventShape,
+        values: Option<&Node>,
+        at: Position,
+    ) -> Option<Emission> {
+        let before = self.problems.len();
+        let at = values.map_or(at, |values| values.position);
+        let entries = values.map_or(&[][..], |values| self.table(values, "`values`"));
+        for (key, node) in entries {
+            let of = ValueName::new(&key.name)
+                .ok()
+                .and_then(|name| shape.values().get(&name));
+            match of {
+                None => {
+                    let known: Vec<&str> = shape.values().keys().map(ValueName::as_str).collect();
+                    let message = format!(
+                        "`{}` is not a value of `{name}` in the manifest; its values are {}",
+                        key.name,
+                        listed(&known)
+                    );
+                    self.problem(key.position, message);
+                }
+                Some(of) if !of.of.admits(&json(node)) => {
+                    let message = format!("`{}` must be `{}`, as in the manifest", key.name, of.of);
+                    self.problem(node.position, message);
+                }
+                Some(_) => {}
+            }
+        }
+        for (value, of) in shape.values() {
+            if !of.optional && get(entries, value.as_str()).is_none() {
+                let message = format!("`{name}` must have the value `{value}`, of the type `{of}`");
+                self.problem(at, message);
+            }
+        }
+        let values: Json = entries
+            .iter()
+            .map(|(key, node)| (key.name.clone(), json(node)))
+            .collect();
+        let text = serde_json::json!({ "event": name.as_str(), "data": values }).to_string();
+        let declaration = Declaration {
+            shape: shape.clone(),
+            description: None,
+        };
+        let declared = BTreeMap::from([(name.clone(), declaration)]);
+        match Emission::parse(text.as_bytes(), &declared) {
+            Ok(emission) => Some(emission),
+            Err(refusal) => {
+                // What is wrong with a value is already told, but for how large it is.
+                if self.problems.len() == before {
+                    self.problem(at, format!("this event cannot be sent: {refusal}"));
+                }
+                None
+            }
+        }
+    }
+
+    /// The events that a plugin must emit.
+    fn expected_events(&mut self, node: &Node) -> Vec<Emission> {
+        let items = self.array(node, "`emitted`");
+        items
+            .iter()
+            .filter_map(|item| {
+                let entries = self.table(item, "an emitted event");
+                self.keys(entries, &["event", "values"], "an emitted event");
+                let missing =
+                    "an emitted event must have its name, as in `event = \"product.viewed\"`";
+                let event = self.required(entries, "event", item.position, missing)?;
+                let text = self.string(event, "`event`")?;
+                let emits = &self.manifest.emits;
+                let known = LocalEventName::new(&text)
+                    .ok()
+                    .and_then(|name| emits.get_key_value(&name));
+                if let Some((name, declared)) = known {
+                    let values = get(entries, "values");
+                    self.emission(name, &declared.shape, values, item.position)
+                } else {
+                    let names: Vec<String> = emits.keys().map(ToString::to_string).collect();
+                    self.unknown_event(event, "declare", &text, &names);
+                    None
+                }
+            })
+            .collect()
     }
 
     /// The step with `entries` that asks for `address`.
@@ -759,6 +921,10 @@ where
             .collect();
         let refused = get(entries, "refused")
             .map(|node| self.counts(node, "`refused`", &reasons, ProposalRefusal::named));
+        let emitted = get(entries, "emitted").map(|node| self.expected_events(node));
+        let reasons: Vec<&str> = EmitRefusal::ALL.iter().map(|one| one.as_str()).collect();
+        let not_emitted = get(entries, "not_emitted")
+            .map(|node| self.counts(node, "`not_emitted`", &reasons, EmitRefusal::named));
         let known: Vec<&str> = Decision::ALL.iter().map(|one| one.as_str()).collect();
         let decisions = get(entries, "decisions").map(|node| {
             let items = self.array(node, "`decisions`");
@@ -776,6 +942,8 @@ where
             out_of_phase,
             proposals,
             refused,
+            emitted,
+            not_emitted,
             decisions,
             answer: self.answer(entries),
         }

@@ -5,8 +5,9 @@ use std::path::Path;
 
 use adapter_toolchain::Compilers;
 use application::extensions::{RawSettings, Toolchain, ToolchainError};
-use domain::extension::EventName;
 use domain::extension::project::{Built, Language};
+use domain::extension::{EventName, ShownText};
+use domain::plugin_event::{LocalEventName, PluginEventName};
 
 use crate::support::{fixture, host_functions, scratch, shape, write};
 
@@ -182,5 +183,116 @@ fn what_cannot_be_built_is_said() -> Result<(), String> {
     write(root.path(), &[("Cargo.toml", "[package\n")])?;
     let unreadable = output(compile(root.path()));
     assert!(unreadable.contains("Cargo.toml"), "{unreadable}");
+    Ok(())
+}
+
+/// What is built of a crate without the SDK whose module has the section `whispercms-sdk` with `lines`
+/// after the first.
+fn with_section(root: &Path, lines: &str) -> Result<Built, ToolchainError> {
+    let section = format!("host-interface=^0.3\n{lines}");
+    let source = format!(
+        "#[used]\n#[unsafe(link_section = \"whispercms-sdk\")]\n\
+         static SECTION: [u8; {}] = *b{section:?};\n",
+        section.len()
+    );
+    package(root, "[lib]\ncrate-type = [\"cdylib\"]\n", &source)
+        .map_err(|reason| ToolchainError::Refused { reason })?;
+    compile(root)
+}
+
+/// specs/081-plugin-events/contracts/sdk.md: what the section says of events of plugins.
+#[test]
+fn the_section_says_what_a_plugin_emits_and_listens_to() -> Result<(), String> {
+    let root = scratch()?;
+    let lines = "system.started\nemits a.b\nabout \nabout  What   it\nabout  means. \nabout \nabout More.\n\
+                 value note text[]?\nemits a\nlistens acme/till:paid\nabout Unused.\nvalue amount number\n";
+    let built = with_section(root.path(), lines).map_err(|error| error.to_string())?;
+    assert_eq!(built.handled, BTreeSet::from([EventName::SystemStarted]));
+    let values = |shape: &domain::plugin_event::EventShape| -> Vec<String> {
+        let values = shape.values().iter();
+        values.map(|(name, of)| format!("{name} {of}")).collect()
+    };
+    let emits: Vec<_> = built
+        .emits
+        .iter()
+        .map(|(name, event)| {
+            let about = event.description.as_ref().map(ShownText::as_str);
+            (LocalEventName::as_str(name), about, values(&event.shape))
+        })
+        .collect();
+    let note = vec!["note text[]?".to_owned()];
+    assert_eq!(
+        emits,
+        [("a", None, vec![]), ("a.b", Some("What it means."), note)]
+    );
+    let listens: Vec<_> = built
+        .listens
+        .iter()
+        .map(|(name, shape)| (PluginEventName::to_string(name), values(shape)))
+        .collect();
+    let amount = vec!["amount number".to_owned()];
+    assert_eq!(listens, [("acme/till:paid".to_owned(), amount)]);
+    Ok(())
+}
+
+#[test]
+fn events_that_no_manifest_can_have_are_refused_naming_them() -> Result<(), String> {
+    let root = scratch()?;
+    let long = format!("emits a\nabout {}\n", "x".repeat(2000));
+    let many: Vec<_> = (0..51).map(|one| format!("value a{one} text\n")).collect();
+    let many = format!("listens acme/till:paid\n{}", many.concat());
+    let cases = [
+        (
+            "emits A\n",
+            "the event `A` is refused: its name must be a name such as `product.viewed`",
+        ),
+        (
+            "emits a\nvalue B text\n",
+            "the event `a` is refused: its value `B` must be a name such as",
+        ),
+        (
+            "emits a\nvalue b date\n",
+            "the event `a` is refused: its value `b` must be `text`,",
+        ),
+        (
+            "emits a\nemits a\n",
+            "the event `a` is refused: it is declared twice",
+        ),
+        (
+            "listens a\n",
+            "the event `a` is refused: its name must be a plugin and its event",
+        ),
+        (
+            "listens acme/till:paid\nvalue b date\n",
+            "the event `acme/till:paid` is refused: its value `b` must be",
+        ),
+        (
+            "listens acme/till:paid\nlistens acme/till:paid\n",
+            "the event `acme/till:paid` is refused: it is listened to twice",
+        ),
+        (&long, "the event `a` is refused: its description "),
+        (&many, "the event `acme/till:paid` is refused: its values "),
+        (
+            "value b text\n",
+            "the module of `scratch` was not built with the WhisperCMS SDK",
+        ),
+        (
+            "emits a\nvalue b\n",
+            "the module of `scratch` was not built with the WhisperCMS SDK",
+        ),
+        (
+            "emits a\nkind b\n",
+            "the module of `scratch` was not built with the WhisperCMS SDK",
+        ),
+        (
+            "unknown\n",
+            "the module of `scratch` was not built with the WhisperCMS SDK",
+        ),
+    ];
+    for (lines, expected) in cases {
+        let said = with_section(root.path(), lines).err();
+        let said = said.map_or_else(String::new, |error| error.to_string());
+        assert!(said.starts_with(expected), "{lines}: {said}");
+    }
     Ok(())
 }

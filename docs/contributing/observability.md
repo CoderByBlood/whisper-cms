@@ -119,7 +119,7 @@ install a subscriber, built by `adapter-telemetry`; libraries never set up outpu
   each step, and `whisper.http.request` (fields `method` and `outcome`, as the metric `whisper.http.requests`)
   around each request. `whisper.extension.invoke` (fields `extension`, its name, `entry`, `outcome`, as the metric
   `whisper.extension.invocations`, and `work`, the units it did) around each invocation of an extension.
-  `whisper.extension.dispatch` (fields `event`, its name, and `handlers`, how many subscribe to it) around the handlers of
+  `whisper.extension.dispatch` (fields `event`, its name, which is the full one for an event of a plugin, and `handlers`, how many subscribe to it) around the handlers of
   each event, with their invocations in it. `whisper.template.render` (fields `theme`, `template`, and `outcome` and
   `reason`, as the metric `whisper.template.renderings`) around each rendering of a template.
   `whisper.extension.build` (fields `language`, `rust` or `assemblyscript`; `outcome`, `built` or
@@ -189,8 +189,10 @@ for durations and sizes), or a `Gauge` (a current value).
 | `whisper.extension.quarantines` | counter | `1` | `change` | Changes of quarantine; `change` is `began`, `extended`, or `ended`. |
 | `whisper.extension.lines` | counter | `1` | `outcome` | Lines of extensions for the log; `outcome` is `written` or `left-out`. |
 | `whisper.extension.out_of_phase` | counter | `1` | `call` | Calls of extensions that their phase does not allow, such as `events.read` in `whispercms_start`; the call gave `-1`. |
-| `whisper.extension.handled` | counter | `1` | `event`, `outcome` | Handlers that a dispatch of an event reached; `outcome` is `completed`, `failed`, `quarantined`, or `busy`. Their invocations are also counted in `whisper.extension.invocations` with `entry` `event`. |
-| `whisper.extension.dispatch.duration` | histogram | `s` | `event` | Time that the handlers of an event took together. |
+| `whisper.events.emitted` | counter | `1` | `outcome` | Events that plugins emitted and that were taken; `outcome` is `sent`, `unheard` when nobody may receive it, or `discarded` when its handler failed, or left too little of its share for the calls that it would cause. An event's values are never recorded. |
+| `whisper.events.refused` | counter | `1` | `reason` | Events of plugins that were refused when they were emitted; `reason` is `malformed`, `too-many`, `too-large`, `not-declared`, or `values`. The first of an extension in a minute is also a `warn` event, `an event of a plugin was refused`, with the `extension` and the `reason`. |
+| `whisper.extension.handled` | counter | `1` | `event`, `outcome` | Handlers that a dispatch of an event reached; `event` is `plugin` for every event of a plugin, so that no plugin can add series. `outcome` is `completed`, `failed`, `quarantined`, or `busy`, and for an event of a plugin also `used-up`, when the handler used up its part of what the emitter left, or `too-little`, when no handler ran as the parts would have been too small. Each of these two is also a `warn` event with the `extension`, at most once a minute for each, and neither counts towards quarantine. Their invocations are also counted in `whisper.extension.invocations` with `entry` `event`. |
+| `whisper.extension.dispatch.duration` | histogram | `s` | `event` | Time that the handlers of an event took together; `event` is `plugin` for every event of a plugin. |
 | `whisper.content.items` | counter | `1` | `kind`, `outcome` | Content items checked by `whisper validate`; `kind` is `post` or `page`, and `outcome` is `valid` or `invalid`. Recorded inside span `whisper.content.check`, whose `outcome` field is `valid` or `invalid`. Paths, titles, slugs, and authors are never labels. |
 | `whisper.index.items` | counter | `1` | `kind` | Items written to the content index by a rebuild; `kind` is `post` or `page`. Paths, titles, slugs, bodies, and commits are never labels or span fields. |
 | `whisper.index.rebuild.duration` | histogram | `s` | none | Time to rebuild the content index with `whisper rebuild-index`, recorded for each build. Recorded inside span `whisper.index.rebuild`, whose `outcome` field is `built`, `refused`, or `failed`. |

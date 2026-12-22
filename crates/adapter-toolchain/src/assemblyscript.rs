@@ -13,6 +13,7 @@ use domain::extension::{EventName, HostInterface, HostRequirement};
 use domain::theme::Routes;
 use serde_json::Value;
 
+use crate::assemblyscript_events::{Classes, InOrder};
 use crate::cargo::{accepted, names, text};
 use crate::module::{facts, routes};
 use crate::run::{failed, replace_file, run, unique};
@@ -25,7 +26,7 @@ const ENTRY_VERSION: u64 = 1;
 const SOURCE: &str = "assembly/index.ts";
 
 /// The export of a plugin's start.
-const START: &str = "start";
+pub const START: &str = "start";
 
 /// The functions of a theme's entry file that answer a page kind by their names, and that page kind.
 const PAGES: [(&str, &str); 7] = [
@@ -74,6 +75,26 @@ enum Project {
     Theme(Vec<(String, String)>),
 }
 
+/// `package.json`, as far as it is about routes.
+#[derive(serde::Deserialize)]
+struct Package {
+    whispercms: Bound,
+}
+
+/// Its `whispercms`.
+#[derive(serde::Deserialize)]
+struct Bound {
+    routes: InOrder<String>,
+}
+
+/// The routes that `file`, which has some, binds, in its order: that in which they are tried.
+fn bound(file: &Path) -> Option<Vec<(String, String)>> {
+    let package = fs::read(file)
+        .ok()
+        .and_then(|text| serde_json::from_slice(&text).ok());
+    package.map(|package: Package| package.whispercms.routes.0)
+}
+
 /// What the project at `project` is.
 fn kind(project: &Path) -> Result<Project, ToolchainError> {
     let refused = |reason: &str| {
@@ -81,21 +102,10 @@ fn kind(project: &Path) -> Result<Project, ToolchainError> {
             reason: reason.to_owned(),
         })
     };
-    json(&project.join("package.json")).and_then(|package| {
+    let file = project.join("package.json");
+    json(&file).and_then(|package| {
         let ours = |name: &str| package.get("whispercms").and_then(|ours| ours.get(name));
-        let bound = ours("routes").map_or_else(
-            || Some(Vec::new()),
-            |bound| {
-                let bound = bound.as_object()?.iter();
-                bound
-                    .map(|(route, function)| {
-                        function
-                            .as_str()
-                            .map(|function| (route.clone(), function.to_owned()))
-                    })
-                    .collect()
-            },
-        );
+        let bound = ours("routes").map_or_else(|| Some(Vec::new()), |_| bound(&file));
         let kind = ours("kind").map_or(Some("plugin"), Value::as_str);
         match (kind, bound) {
             (Some("theme"), Some(bound)) => Ok(Project::Theme(bound)),
@@ -114,7 +124,7 @@ fn kind(project: &Path) -> Result<Project, ToolchainError> {
 }
 
 /// The JSON of the file `file`.
-fn json(file: &Path) -> Result<Value, ToolchainError> {
+pub fn json(file: &Path) -> Result<Value, ToolchainError> {
     let unreadable = ToolchainError::Refused {
         reason: format!("`{}` cannot be read", file.display()),
     };
@@ -198,7 +208,7 @@ fn no_node(node: &Path) -> ToolchainError {
 }
 
 /// The name of the export that handles `event`: its name in lowerCamelCase.
-fn export(event: EventName) -> String {
+pub fn export(event: EventName) -> String {
     let mut parts = event.as_str().split('.');
     let first = parts.next().unwrap_or_default().to_owned();
     parts.fold(first, |name, part| {
@@ -221,25 +231,30 @@ pub fn compile(node: &Path, project: &Path) -> Result<Built, ToolchainError> {
     };
     kind(project)
         .and_then(|kind| {
+            let classes = Classes::read(project, matches!(kind, Project::Plugin))?;
+            Ok((kind, classes))
+        })
+        .and_then(|(kind, classes)| {
             let range = match kind {
                 Project::Plugin => "hostInterface",
                 Project::Theme(_) => "themeHostInterface",
             };
-            tools(project, range).map(|tools| (kind, tools))
+            tools(project, range).map(|tools| (kind, classes, tools))
         })
-        .and_then(|(kind, tools)| {
+        .and_then(|(kind, classes, tools)| {
             fs::create_dir_all(project.join(&place))
                 .or(Err(unwritable))
-                .map(|()| (kind, tools))
+                .and_then(|()| classes.write(project))
+                .map(|()| (kind, classes, tools))
         })
-        .and_then(|(kind, tools)| {
+        .and_then(|(kind, classes, tools)| {
             let output = place.join(unique("exports", "wasm"));
             let flags = ["--runtime", "stub", "--noAssert"];
             asc(node, project, &tools, Path::new(SOURCE), &output, &flags)
-                .and_then(|exported| Entry::of(&kind, &exported))
-                .map(|entry| (tools, entry))
+                .and_then(|exported| Entry::of(&kind, &classes, &exported))
+                .map(|entry| (tools, classes, entry))
         })
-        .and_then(|(tools, exported)| {
+        .and_then(|(tools, classes, exported)| {
             let entry = place.join("entry.ts");
             let unwritten = ToolchainError::Failed {
                 output: format!("`{}` cannot be written", project.join(&entry).display()),
@@ -260,12 +275,14 @@ pub fn compile(node: &Path, project: &Path) -> Result<Built, ToolchainError> {
                     ];
                     asc(node, project, &tools, &entry, &output, &flags)
                 })
-                .map(|module| (tools, exported, module))
+                .map(|module| (tools, classes, exported, module))
         })
-        .and_then(|(tools, exported, module)| {
+        .and_then(|(tools, classes, exported, module)| {
             evaluated(node, project, &tools.ctor_eval, &place, &module).map(|module| Built {
                 module,
                 handled: exported.handled,
+                emits: classes.declared.emits,
+                listens: classes.declared.listens,
                 routes: exported.routes,
                 host_interface: tools.host_interface,
             })
@@ -310,11 +327,12 @@ struct Entry {
 }
 
 impl Entry {
-    /// The entry of a project of `kind` whose entry file compiled to `module` alone.
-    fn of(kind: &Project, module: &[u8]) -> Result<Self, ToolchainError> {
+    /// The entry of a project of `kind`, with the `classes` of its events of plugins, whose entry file
+    /// compiled to `module` alone.
+    fn of(kind: &Project, classes: &Classes, module: &[u8]) -> Result<Self, ToolchainError> {
         match kind {
-            Project::Plugin => handled(module).map(|(handled, start)| Self {
-                text: generated(&handled, start),
+            Project::Plugin => handled(module, classes).map(|(handled, start)| Self {
+                text: generated(&handled, start, classes),
                 handled,
                 routes: None,
             }),
@@ -389,8 +407,12 @@ fn generated_theme(functions: &[&str], start: bool) -> String {
 }
 
 /// The events that the module, which the project's entry file compiled to alone, has handlers
-/// for, and whether it has a start. Any other export is refused.
-fn handled(module: &[u8]) -> Result<(BTreeSet<EventName>, bool), ToolchainError> {
+/// for, and whether it has a start. Each of `classes` that is listened to has a handler too. Any other
+/// export is refused.
+fn handled(
+    module: &[u8],
+    classes: &Classes,
+) -> Result<(BTreeSet<EventName>, bool), ToolchainError> {
     let exports = facts(module).exports;
     let names: Vec<(String, EventName)> = EventName::ALL
         .iter()
@@ -400,6 +422,7 @@ fn handled(module: &[u8]) -> Result<(BTreeSet<EventName>, bool), ToolchainError>
         .iter()
         .filter(|name| name.as_str() != HostInterface::MEMORY && name.as_str() != START)
         .filter(|name| names.iter().all(|(known, _)| known != *name))
+        .filter(|name| classes.handlers().all(|handler| handler != **name))
         .collect();
     let handled = names
         .iter()
@@ -411,11 +434,12 @@ fn handled(module: &[u8]) -> Result<(BTreeSet<EventName>, bool), ToolchainError>
     let refused = others.iter().map(|name| {
         format!(
             "`{SOURCE}` exports `{name}`, which is not an event; the events are {}, and a plugin \
-             may also export `{START}`",
+             may also export `{START}`, and a handler for each event of another plugin that \
+             `whispercms.listens` of `package.json` names",
             listed.join(", ")
         )
     });
-    let refused: Vec<String> = refused.collect();
+    let refused: Vec<String> = refused.chain(classes.unhandled(&exports)).collect();
     if refused.is_empty() {
         Ok((handled, start))
     } else {
@@ -426,7 +450,7 @@ fn handled(module: &[u8]) -> Result<(BTreeSet<EventName>, bool), ToolchainError>
 }
 
 /// The generated entry, which registers the handlers of the author's entry file.
-fn generated(handled: &BTreeSet<EventName>, start: bool) -> String {
+fn generated(handled: &BTreeSet<EventName>, start: bool, classes: &Classes) -> String {
     let mut text = String::from(
         "// Written by `whisper extension build`: it registers the handlers of `assembly/index.ts`.\n\
          import * as plugin from \"../../assembly/index\";\n\
@@ -444,7 +468,9 @@ fn generated(handled: &BTreeSet<EventName>, start: bool) -> String {
         text.push_str(&name);
         text.push_str(";\n");
     }
-    if !handled.is_empty() {
+    if let Some(listening) = classes.entry() {
+        text.push_str(&listening);
+    } else if !handled.is_empty() {
         text.push_str(
             "\nexport function whispercms_event(event: i32, length: i32): void {\n  \
              dispatch(event, length, handlers);\n}\n",

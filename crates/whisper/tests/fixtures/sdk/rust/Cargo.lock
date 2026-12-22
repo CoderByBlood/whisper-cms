@@ -52,6 +52,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "emitter"
+version = "0.1.0"
+dependencies = [
+ "whispercms",
+]
+
+[[package]]
 name = "forever"
 version = "0.1.0"
 dependencies = [
@@ -190,6 +197,13 @@ dependencies = [
 
 [[package]]
 name = "start"
+version = "0.1.0"
+dependencies = [
+ "whispercms",
+]
+
+[[package]]
+name = "subscriber"
 version = "0.1.0"
 dependencies = [
  "whispercms",

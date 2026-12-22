@@ -1,0 +1,44 @@
+{
+  "name": "emitter",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Emits events with every type of value, and logs what the host says to each.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/emitter",
+    "name": "Emitter",
+    "optional": [
+      "log"
+    ],
+    "emits": {
+      "everything.sent": {
+        "description": "Has every type of value.",
+        "values": {
+          "text": "text",
+          "integer": "integer",
+          "number": "number",
+          "yes": "boolean",
+          "texts": "text[]",
+          "integers": "integer[]",
+          "numbers": "number[]",
+          "answers": "boolean[]",
+          "maybe_text": "text?",
+          "maybe_integer": "integer?",
+          "maybe_number": "number?",
+          "maybe_yes": "boolean?",
+          "maybe_texts": "text[]?",
+          "maybe_integers": "integer[]?",
+          "maybe_numbers": "number[]?",
+          "maybe_answers": "boolean[]?"
+        }
+      },
+      "numbers.sent": {
+        "description": "Has only numbers.",
+        "values": {
+          "numbers": "number[]"
+        }
+      },
+      "nothing.sent": {}
+    }
+  }
+}

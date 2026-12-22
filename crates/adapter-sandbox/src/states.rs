@@ -1,6 +1,7 @@
 //! What a server remembers about its extensions (research R10).
 
 use std::collections::BTreeMap;
+use std::mem::take;
 use std::sync::{Mutex, PoisonError};
 
 use application::extensions::{ExtensionState, ExtensionStates};
@@ -21,8 +22,13 @@ impl ExtensionStates for MemoryStates {
         change: impl FnOnce(ExtensionState) -> (ExtensionState, T),
     ) -> T {
         let mut states = self.states.lock().unwrap_or_else(PoisonError::into_inner);
-        let state = states.remove(extension).unwrap_or_default();
-        let (state, result) = change(state);
+        // Where it is, as every handler asks for it: only the first time makes a place.
+        if let Some(kept) = states.get_mut(extension) {
+            let (state, result) = change(take(kept));
+            *kept = state;
+            return result;
+        }
+        let (state, result) = change(ExtensionState::default());
         states.insert(extension.clone(), state);
         result
     }

@@ -8,6 +8,7 @@
 //! admin client platform.
 
 mod engine;
+mod events;
 mod host;
 mod places;
 mod proposals;

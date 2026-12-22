@@ -9,9 +9,10 @@ use domain::repository::RepositoryPath;
 
 use super::check::prepare;
 use super::contents::at;
+use super::matching::events_of_installed;
 use super::{
-    CheckError, CheckPorts, CheckedPackage, ModuleReader, Operation, PackageFiles, PackagePlace,
-    PlaceError, check_package,
+    CheckError, CheckPorts, CheckedPackage, ModuleReader, Notice, Operation, PackageFiles,
+    PackagePlace, PlaceError, check_installed, check_package,
 };
 use crate::configuration::{ConfigurationFiles, Invalid};
 use crate::policy::{PolicyEngine, load_policy};
@@ -57,6 +58,9 @@ pub struct Installed {
     pub recovered: bool,
     /// The policy of the site, which says what the extension is granted.
     pub policy: PolicySet,
+    /// What there is to say about events between it and the other installed plugins
+    /// (specs/081-plugin-events FR-006).
+    pub notices: Vec<Notice>,
 }
 
 /// Why nothing was installed. The working copy is as it was.
@@ -154,12 +158,16 @@ where
             .place(&place, files, replace)
             .map_err(not_placed)?;
     }
+    let top = site.join(EXTENSIONS_DIRECTORY);
+    let installed = check_installed(ports, &top, Some(&policy));
+    let notices = events_of_installed(&installed, &top, &policy, package.manifest().id());
     Ok(Installed {
         outcome,
         package,
         place,
         recovered,
         policy,
+        notices,
     })
 }
 

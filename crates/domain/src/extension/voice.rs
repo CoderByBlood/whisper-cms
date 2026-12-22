@@ -10,9 +10,37 @@ pub struct Voice {
     began: Option<Duration>,
     written: usize,
     said_left_out: bool,
-    said_slow: Option<Duration>,
-    said_out_of_phase: Option<Duration>,
-    said_refused: Option<Duration>,
+    /// When each warning was last said, in the order of [`Warning::ALL`].
+    said: [Option<Duration>; Warning::ALL.len()],
+}
+
+/// A warning about an extension, which the log has once in a minute at most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Warning {
+    /// It is slow.
+    Slow,
+    /// It made a call that its phase does not allow (specs/022-event-bus-phases research R11).
+    OutOfPhase,
+    /// Proposals of it were refused (specs/026-plugin-response-proposals FR-003).
+    Refused,
+    /// Events that it emitted were refused (specs/081-plugin-events FR-010).
+    NotEmitted,
+    /// It left too little of its share for what its events would cause (specs/081-plugin-events FR-019).
+    TooLittle,
+    /// It used up its part while it handled an event of another plugin (specs/081-plugin-events FR-019).
+    UsedUp,
+}
+
+impl Warning {
+    /// Every one.
+    pub const ALL: [Self; 6] = [
+        Self::Slow,
+        Self::OutOfPhase,
+        Self::Refused,
+        Self::NotEmitted,
+        Self::TooLittle,
+        Self::UsedUp,
+    ];
 }
 
 /// How much of what an invocation wants to write goes to the log.
@@ -38,9 +66,7 @@ impl Voice {
         let present = if self.began.is_none_or(over) {
             Self {
                 began: Some(now),
-                said_slow: self.said_slow,
-                said_out_of_phase: self.said_out_of_phase,
-                said_refused: self.said_refused,
+                said: self.said,
                 ..Self::default()
             }
         } else {
@@ -63,44 +89,19 @@ impl Voice {
         )
     }
 
-    /// Whether the log is to say at `now` that the extension is slow, which it does once in a minute.
+    /// Whether the log is to say `warning` at `now`, which it does once in a minute, whatever else it
+    /// says.
     #[must_use = "the returned voice has to replace this one"]
-    pub fn slow(self, now: Duration) -> (Self, bool) {
-        let (said_slow, say) = Self::once_a_minute(self.said_slow, now);
-        (Self { said_slow, ..self }, say)
-    }
-
-    /// Whether the log is to say at `now` that the extension made a call that its phase does not
-    /// allow, which it does once in a minute (specs/022-event-bus-phases research R11).
-    #[must_use = "the returned voice has to replace this one"]
-    pub fn out_of_phase(self, now: Duration) -> (Self, bool) {
-        let (said_out_of_phase, say) = Self::once_a_minute(self.said_out_of_phase, now);
-        let next = Self {
-            said_out_of_phase,
-            ..self
-        };
-        (next, say)
-    }
-
-    /// Whether the log is to say at `now` that proposals of the extension were refused, which it does
-    /// once in a minute (specs/026-plugin-response-proposals FR-003).
-    #[must_use = "the returned voice has to replace this one"]
-    pub fn refused(self, now: Duration) -> (Self, bool) {
-        let (said_refused, say) = Self::once_a_minute(self.said_refused, now);
-        let next = Self {
-            said_refused,
-            ..self
-        };
-        (next, say)
-    }
-
-    /// When something last said at `said` was last said after `now`, and whether it is said now.
-    fn once_a_minute(said: Option<Duration>, now: Duration) -> (Option<Duration>, bool) {
-        let recently = |then| now.saturating_sub(then) < Self::MINUTE;
-        if said.is_some_and(recently) {
-            (said, false)
-        } else {
-            (Some(now), true)
+    pub fn warn(self, warning: Warning, now: Duration) -> (Self, bool) {
+        let mut said = self.said;
+        let mut say = false;
+        let over = |then| now.saturating_sub(then) >= Self::MINUTE;
+        for (one, last) in Warning::ALL.into_iter().zip(&mut said) {
+            if one == warning && last.is_none_or(over) {
+                *last = Some(now);
+                say = true;
+            }
         }
+        (Self { said, ..self }, say)
     }
 }

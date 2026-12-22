@@ -209,3 +209,253 @@ fn missing_tools_are_named_with_how_to_install_them() -> Result<(), String> {
     );
     Ok(())
 }
+
+/// A project for one test below the fixtures, where the compiler and the SDK are found.
+fn below_the_fixtures() -> Result<tempfile::TempDir, String> {
+    let target = fixture("assemblyscript", "subscriber/target");
+    fs::create_dir_all(&target)
+        .and_then(|()| tempfile::tempdir_in(&target))
+        .map_err(|error| error.to_string())
+}
+
+/// What `assembly/events.ts` begins with, for a project that listens only.
+const GENERATED: &str = "// Written by `whisper extension build` from `whispercms` of `package.json`; do not \
+                         change it.\n\nimport { PluginValues } from \"@whispercms/sdk\";\n";
+
+/// specs/081-plugin-events/contracts/sdk.md: the classes that the build writes.
+#[test]
+fn the_classes_of_events_are_written_from_package_json() -> Result<(), String> {
+    let root = below_the_fixtures()?;
+    let file = root.path().join("assembly/events.ts");
+    let read = || fs::read_to_string(&file).unwrap_or_default();
+    let project = |ours: &str, index: &str| -> Result<String, String> {
+        let package = format!("{{\"whispercms\": {ours}}}");
+        write(
+            root.path(),
+            &[("package.json", &package), ("assembly/index.ts", index)],
+        )?;
+        Ok(said(compile(root.path())))
+    };
+    let ours = r#"{"listens": {"acme/till:cart-2.paid": {"values": {
+        "class": "text", "emit": "number?", "constructor": "text[]?", "sold": "boolean?"
+    }}}}"#;
+    let index = "import { Cart2Paid } from \"./events\";\n\
+                 export function cart2Paid(event: Cart2Paid): void {\n  \
+                 if (event.hasSold && event.class == \"\" && event.emit_ > 0 && event.constructor_ != null) unreachable();\n}\n";
+    assert_eq!(project(ours, index)?, "built {}");
+    let expected = format!(
+        "{GENERATED}\n{}",
+        r#"/** The event `acme/till:cart-2.paid`. */
+export class Cart2Paid {
+  /** Its name. */
+  static readonly NAME: string = "acme/till:cart-2.paid";
+  /** The value `class`. */
+  class: string;
+  /** The value `emit`, if `hasEmit`. */
+  emit_: f64 = 0;
+  /** Whether `emit` is there. */
+  hasEmit: bool = false;
+  /** The value `constructor`; `null` when it is missing. */
+  constructor_: string[] | null = null;
+  /** The value `sold`, if `hasSold`. */
+  sold: bool = false;
+  /** Whether `sold` is there. */
+  hasSold: bool = false;
+
+  constructor(class_: string) {
+    this.class = class_;
+  }
+
+  /** Reads it from its values; only what the build writes calls it. */
+  static read(values: PluginValues): Cart2Paid {
+    const event = new Cart2Paid(values.text("class"));
+    if (values.has("emit")) {
+      event.emit_ = values.number("emit");
+      event.hasEmit = true;
+    }
+    if (values.has("constructor")) {
+      event.constructor_ = values.texts("constructor");
+    }
+    if (values.has("sold")) {
+      event.sold = values.boolean("sold");
+      event.hasSold = true;
+    }
+    return event;
+  }
+}
+"#
+    );
+    assert_eq!(read(), expected);
+    let entry = fs::read_to_string(root.path().join("target/whispercms/entry.ts"));
+    let entry = entry.unwrap_or_default();
+    assert!(entry.contains("    plugin.cart2Paid(event);\n"), "{entry}");
+
+    // The second time, nothing changes, and the file is left alone.
+    let changed = || fs::metadata(&file).and_then(|file| file.modified()).ok();
+    let before = changed();
+    assert_eq!(project(ours, index)?, "built {}");
+    assert_eq!((read(), changed()), (expected, before));
+
+    let ours = r#"{"emits": {"paid": {"description": "It ends */ here.", "as": "TillPaid", "values": {
+        "amount": "number", "note": "text?", "count": "integer?"
+    }}}}"#;
+    let index = "import { SystemStarted } from \"@whispercms/sdk\";\n\
+                 import { TillPaid } from \"./events\";\n\
+                 export function systemStarted(_: SystemStarted): void {\n  new TillPaid(1).emit();\n}\n";
+    assert_eq!(project(ours, index)?, "built {SystemStarted}");
+    let text = read();
+    let sender = r#"  emit(): Emitted {
+    const values = new PluginValues();
+    values.addNumber("amount", this.amount);
+    const note_ = this.note;
+    if (note_ != null) values.addText("note", note_);
+    if (this.hasCount) values.addInteger("count", this.count);
+    return values.emit(TillPaid.NAME);
+  }
+"#;
+    assert!(text.contains(sender), "{text}");
+    assert!(
+        text.contains("/** It ends * / here. */\nexport class TillPaid {"),
+        "{text}"
+    );
+    assert!(
+        text.contains("import { Emitted, PluginValues } from"),
+        "{text}"
+    );
+
+    // Without events, nothing is left of those before.
+    assert_eq!(
+        project("{}", "export function start(): void {}")?,
+        "built {}"
+    );
+    assert_eq!(read().lines().count(), 1, "{}", read());
+    fs::remove_file(&file).map_err(|error| error.to_string())?;
+    assert_eq!(
+        project("{}", "export function start(): void {}")?,
+        "built {}"
+    );
+    assert!(!file.exists());
+    Ok(())
+}
+
+#[test]
+fn mistakes_in_the_events_of_plugins_are_refused_naming_them() -> Result<(), String> {
+    let root = below_the_fixtures()?;
+    let of = |ours: &str, index: &str| -> Result<String, String> {
+        let package = format!("{{\"whispercms\": {ours}}}");
+        write(
+            root.path(),
+            &[("package.json", &package), ("assembly/index.ts", index)],
+        )?;
+        Ok(said(compile(root.path())))
+    };
+    let shape = "`whispercms.emits` and `whispercms.listens` of `package.json` must give each event an object \
+                 with its `values`, such as `{ \"product.viewed\": { \"values\": { \"product\": \"text\" } } }`: ";
+    let paid = "`acme/till:paid` of `whispercms.listens` of `package.json`";
+    let told = |rest: &str| format!("{paid} {rest}");
+    let cases = [
+        (r#"{"emits": ["a"]}"#, shape.to_owned()),
+        (r#"{"emits": {"a": {"valus": {}}}}"#, shape.to_owned()),
+        (r#"{"listens": {"acme/till:paid": {"description": ""}}}"#, shape.to_owned()),
+        (r#"{"emits": {"A": {}}}"#, "the event `A` is refused: its name must be".to_owned()),
+        (
+            r#"{"listens": {"acme/till:paid": {"values": {"a": "date"}}}}"#,
+            "the event `acme/till:paid` is refused: its value `a` must be `text`".to_owned(),
+        ),
+        (
+            r#"{"kind": "theme", "emits": {"a": {}}}"#,
+            "`package.json` has `whispercms.emits` or `whispercms.listens`, which only plugins have; \
+             delete it"
+                .to_owned(),
+        ),
+        (
+            r#"{"kind": "theme", "listens": {"acme/till:paid": {}}}"#,
+            "`package.json` has `whispercms.emits` or `whispercms.listens`".to_owned(),
+        ),
+        (
+            r#"{"listens": {"acme/till:paid": {"as": "paid"}}}"#,
+            told("has the name `paid`, which a class cannot have: `as` must be letters and digits"),
+        ),
+        (
+            r#"{"listens": {"acme/till:paid": {"as": "Paid-2"}}}"#,
+            told("has the name `Paid-2`, which a class cannot have"),
+        ),
+        (
+            r#"{"listens": {"acme/till:content.resolved": {}}}"#,
+            "`acme/till:content.resolved` of `whispercms.listens` of `package.json` would be handled by \
+             `contentResolved`, which has another meaning; give it another name with `\"as\"`, such as \
+             `\"as\": \"TheirContentResolved\"`"
+                .to_owned(),
+        ),
+        (
+            r#"{"listens": {"acme/till:start": {}}}"#,
+            "`acme/till:start` of `whispercms.listens` of `package.json` would be handled by `start`".to_owned(),
+        ),
+        (
+            r#"{"listens": {"acme/till:memory": {}}}"#,
+            "`acme/till:memory` of `whispercms.listens` of `package.json` would be handled by `memory`".to_owned(),
+        ),
+        (
+            r#"{"emits": {"paid": {}}, "listens": {"acme/till:paid": {}}}"#,
+            format!(
+                "`paid` of `whispercms.emits` of `package.json` and {paid} would both have the class \
+                 `Paid`; give one of them another name with `\"as\"`"
+            ),
+        ),
+        (
+            r#"{"listens": {"acme/till:paid": {}}}"#,
+            told(
+                "has no handler; export `paid(event: Paid): void` from `assembly/index.ts`, or delete it",
+            ),
+        ),
+    ];
+    for (ours, expected) in cases {
+        let said = of(ours, "")?;
+        assert!(said.starts_with(&expected), "{ours}: {said}");
+    }
+    // A handler that no event has.
+    let unknown = of("{}", "export function paid(): void {}")?;
+    assert!(
+        unknown.starts_with("`assembly/index.ts` exports `paid`, which is not an event;")
+            && unknown.ends_with(
+                "for each event of another plugin that `whispercms.listens` of `package.json` names"
+            ),
+        "{unknown}"
+    );
+    // A handler for another event's class.
+    let other = "import { SystemStarted } from \"@whispercms/sdk\";\n\
+                 export function paid(event: SystemStarted): void {}\n";
+    let wrong = of(r#"{"listens": {"acme/till:paid": {}}}"#, other)?;
+    assert!(
+        wrong.contains("TS2322") || wrong.contains("TS2345"),
+        "{wrong}"
+    );
+
+    let own = "export const MINE: i32 = 1;\n";
+    write(root.path(), &[("assembly/events.ts", own)])?;
+    assert_eq!(
+        of(r#"{"emits": {"paid": {}}}"#, "")?,
+        "`assembly/events.ts` exists, and the build did not write it: it writes the classes of the events \
+         that `package.json` declares there; give your file another name"
+    );
+    let kept = fs::read_to_string(root.path().join("assembly/events.ts"));
+    assert_eq!(kept.unwrap_or_default(), own);
+    // It is in nobody's way while there are no such events.
+    assert_eq!(of("{}", "")?, "built {}");
+    Ok(())
+}
+
+#[test]
+fn classes_that_cannot_be_written_are_a_mistake() -> Result<(), String> {
+    let root = below_the_fixtures()?;
+    let package = r#"{"whispercms": {"emits": {"paid": {}}}}"#;
+    let files = [("package.json", package), ("assembly/index.ts", "")];
+    write(root.path(), &files)?;
+    fs::create_dir(root.path().join("assembly/events.ts")).map_err(|error| error.to_string())?;
+    let unwritten = said(compile(root.path()));
+    assert!(
+        unwritten.contains("events.ts` cannot be written: "),
+        "{unwritten}"
+    );
+    Ok(())
+}

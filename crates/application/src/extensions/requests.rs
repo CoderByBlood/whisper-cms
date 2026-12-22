@@ -7,8 +7,8 @@ use std::path::Path;
 
 use domain::configuration::InvalidValue;
 use domain::extension::{
-    Capability, EntryPoint, EventName, ExtensionKind, HostInterface, Misuse, ModuleShape, Need,
-    Requests,
+    Capability, EntryPoint, EventName, ExtensionKind, HostInterface, Manifest, Misuse, ModuleShape,
+    Need, Requests,
 };
 use domain::proposal::ScriptSources;
 
@@ -275,35 +275,37 @@ fn unknown_event(file: &Path, position: Position, name: &str) -> Problem {
     .help(Some(help))
 }
 
-/// The problems of a module of `shape` whose manifest subscribes to `events`: a handler is exported
-/// when, and only when, it subscribes to any.
-pub(super) fn handler(
-    path: &Path,
-    shape: &ModuleShape,
-    events: &BTreeSet<EventName>,
-) -> Option<Problem> {
+/// Whether `manifest` subscribes to any event.
+pub(super) fn handles(manifest: &Manifest) -> bool {
+    !manifest.events.is_empty() || !manifest.listens.is_empty()
+}
+
+/// The problem of a module of `shape` whose manifest subscribes to events or not, as `handles` says: a
+/// handler is exported when, and only when, it does.
+pub(super) fn handler(path: &Path, shape: &ModuleShape, handles: bool) -> Option<Problem> {
     let export = EntryPoint::Event.export();
     let exported = shape.exports.iter().any(|(name, _)| name == export);
-    match (events.is_empty(), exported) {
-        (false, false) => Some(
+    match (handles, exported) {
+        (true, false) => Some(
             Problem::new(
                 ProblemCode::EventsWithoutHandler,
                 path,
                 format!("the manifest subscribes to events, and the module exports no `{export}`"),
             )
             .help(Some(format!(
-                "export the function `{export}` of type {}, or delete `events`",
+                "export the function `{export}` of type {}, or delete `events` and `listens`",
                 EntryPoint::Event.signature()
             ))),
         ),
-        (true, true) => Some(
+        (false, true) => Some(
             Problem::new(
                 ProblemCode::HandlerWithoutEvents,
                 path,
                 format!("the module exports `{export}`, and the manifest subscribes to no event"),
             )
             .help(Some(
-                "list the events it handles in `events` of extension.toml, or delete the export"
+                "list the events it handles in `events` or `[listens]` of extension.toml, or delete \
+                 the export"
                     .to_owned(),
             )),
         ),
@@ -318,8 +320,8 @@ pub(super) struct Wanted {
     pub(super) kind: Option<ExtensionKind>,
     /// The capabilities it requests.
     pub(super) requests: Option<Requests>,
-    /// The events it subscribes to.
-    pub(super) events: Option<BTreeSet<EventName>>,
+    /// Whether it subscribes to any event, of WhisperCMS or of a plugin.
+    pub(super) handles: Option<bool>,
 }
 
 /// How the module at `path`, of `shape`, does not fit the host interface, and the kind and the

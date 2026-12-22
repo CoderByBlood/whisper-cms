@@ -4,6 +4,8 @@ use std::ffi::OsStr;
 use std::fmt::{Display, Write as _};
 use std::path::{Path, PathBuf};
 
+use serde_json::{Map, Value};
+
 use crate::process::{Error, Whisper, failed};
 use crate::report::{Level, Outcome, Report};
 use crate::toml::{object, quoted, table};
@@ -240,6 +242,16 @@ impl Step {
         }
     }
 
+    /// The event `event` of another plugin, by its full name, such as `acme/shop:product.viewed`, with
+    /// `values`, the JSON of an object, such as `{"product":"A-17"}`. The other plugin is not needed.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoEvent`] when `values` is not the JSON of the values of an event.
+    pub fn plugin_event(event: &str, values: impl Display) -> Result<Self, Error> {
+        values_table(&values).map(|values| Self::of(event, vec![("values", values)]))
+    }
+
     /// The page of a theme at `address`, a path and perhaps `?` and a query.
     #[must_use]
     pub fn get(address: &str) -> Self {
@@ -318,6 +330,13 @@ impl Step {
         Ok(self)
     }
 
+    /// That the event of another plugin was emitted during `event`, such as `content.resolved`, which decides
+    /// what the handler may do.
+    #[must_use]
+    pub fn during(self, event: &str) -> Self {
+        self.with("during", quoted(event))
+    }
+
     /// Whether all of the body was sent.
     #[must_use]
     pub fn complete(self, complete: bool) -> Self {
@@ -373,6 +392,27 @@ fn proposal_table(from: Option<&str>, proposal: &impl Display) -> Result<String,
     ))
 }
 
+/// `values`, which is the JSON of the values of an event, as a table of TOML.
+fn values_table(values: &impl Display) -> Result<String, Error> {
+    let text = values.to_string();
+    let read = serde_json::from_str(&text).map_err(|error| error.to_string());
+    let read = read.and_then(|values: Map<String, Value>| {
+        let one = |value: &Value| !(value.is_null() || value.is_array() || value.is_object());
+        let fits = |value: &Value| {
+            value
+                .as_array()
+                .map_or_else(|| one(value), |all| all.iter().all(one))
+        };
+        match values.iter().find(|(_, value)| !fits(value)) {
+            Some((name, _)) => Err(format!(
+                "`{name}` is no text, number, or boolean, and no list of them"
+            )),
+            None => Ok(object(None, &values)),
+        }
+    });
+    read.map_err(|reason| Error::NoEvent { text, reason })
+}
+
 /// A value that a template gets: `"Soup"`, `4`, `4.5`, or `true`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Given(String);
@@ -413,6 +453,8 @@ pub struct Expect {
     out_of_phase: Option<Vec<(String, u64)>>,
     proposals: Option<Vec<String>>,
     refused: Option<Vec<(String, u64)>>,
+    emitted: Option<Vec<String>>,
+    not_emitted: Option<Vec<(String, u64)>>,
     decisions: Option<Vec<String>>,
     route: Option<String>,
     status: Option<u16>,
@@ -517,6 +559,39 @@ impl Expect {
     #[must_use]
     pub fn refused(mut self, reason: &str, count: u64) -> Self {
         self.refused
+            .get_or_insert_with(Vec::new)
+            .push((reason.to_owned(), count));
+        self
+    }
+
+    /// That the next event that it emits and that is taken is `event`, such as `product.viewed`, with `values`,
+    /// the JSON of an object; they are compared all together, in order.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoEvent`] when `values` is not the JSON of the values of an event.
+    pub fn emitted(mut self, event: &str, values: impl Display) -> Result<Self, Error> {
+        let pairs = [
+            ("event".to_owned(), quoted(event)),
+            ("values".to_owned(), values_table(&values)?),
+        ];
+        self.emitted
+            .get_or_insert_with(Vec::new)
+            .push(table(&pairs));
+        Ok(self)
+    }
+
+    /// That no event of it is taken.
+    #[must_use]
+    pub fn no_events(mut self) -> Self {
+        self.emitted = Some(Vec::new());
+        self
+    }
+
+    /// That `count` events of it are refused for `reason`, such as `values`; for those not named, none.
+    #[must_use]
+    pub fn not_emitted(mut self, reason: &str, count: u64) -> Self {
+        self.not_emitted
             .get_or_insert_with(Vec::new)
             .push((reason.to_owned(), count));
         self
@@ -627,6 +702,8 @@ impl Expect {
             ("out-of-phase", self.out_of_phase.as_deref().map(counts)),
             ("proposals", self.proposals.as_ref().map(list)),
             ("refused", self.refused.as_deref().map(counts)),
+            ("emitted", self.emitted.as_ref().map(list)),
+            ("not_emitted", self.not_emitted.as_deref().map(counts)),
             ("decisions", self.decisions.as_ref().map(list)),
             ("route", self.route.as_deref().map(quoted)),
             ("status", self.status.map(|status| status.to_string())),

@@ -3,14 +3,16 @@
 use adapter_config::TomlFiles;
 use adapter_policy::CedarEngine;
 use adapter_wasm::WasmModules;
-use application::extensions::{Operation, check_package};
+use application::extensions::{Operation, check_package, requests_not_observed};
 use application::policy::load_policy;
 use application::telemetry::Metrics;
+use domain::extension::PackagePath;
 use serde_json::json;
 
-use super::report::{Done, Refusal, description, extension_json};
+use super::report::{Done, Refusal, description, extension_json, tell};
 use super::{package_folder, ports, resolved};
 use crate::cli::ExtensionValidateArgs;
+use crate::validate::notices_json;
 
 /// Checks the package, by the policy of the site if one is named.
 pub fn run(args: &ExtensionValidateArgs, metrics: &impl Metrics) -> Result<Done, Refusal> {
@@ -34,9 +36,16 @@ pub fn run(args: &ExtensionValidateArgs, metrics: &impl Metrics) -> Result<Done,
         Operation::Validate,
     )
     .map_err(|error| Refusal::of_check(&folder, error))?;
+    let file = args.folder.join(PackagePath::MANIFEST);
+    let notice = requests_not_observed(package.manifest(), &file, policy.as_ref());
+    let notices: Vec<_> = notice.into_iter().collect();
+    tell(args.format, &notices);
     Ok(Done {
         text: description(&package, policy.as_ref()),
         outcome: "valid",
-        fields: json!({ "extension": extension_json(&package, policy.as_ref()) }),
+        fields: json!({
+            "extension": extension_json(&package, policy.as_ref()),
+            "notices": notices_json(&notices),
+        }),
     })
 }

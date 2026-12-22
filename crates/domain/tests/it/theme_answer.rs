@@ -552,3 +552,27 @@ proptest! {
         let _ = ThemeAnswer::parse(&bytes);
     }
 }
+
+/// The number that a template gets when a handler answers with `number`.
+fn arriving(number: f64) -> Option<f64> {
+    let given = context(&json!({ "n": number }), &[]).ok()?;
+    let Value::Fields(fields) = given else {
+        return None;
+    };
+    match fields.get("n") {
+        Some(Value::Decimal(number)) => Some(number.get()),
+        _ => None,
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(2_000))]
+
+    /// specs/081-plugin-events research R9.
+    #[test]
+    fn a_decimal_arrives_as_it_was_written_whatever_its_bits(
+        number in any::<u64>().prop_map(f64::from_bits).prop_filter("finite", |one| one.is_finite())
+    ) {
+        prop_assert_eq!(arriving(number).map(f64::to_bits), Some(number.to_bits()));
+    }
+}

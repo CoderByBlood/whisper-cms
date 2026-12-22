@@ -240,6 +240,7 @@ fn every_value_is_written_as_test_files_write_it() {
         Outcome::OverBudget,
         Outcome::BadAnswer,
         Outcome::Busy,
+        Outcome::UsedUp,
         Outcome::NotLoaded,
         Outcome::NotSubscribed,
         Outcome::Quarantined,
@@ -476,5 +477,100 @@ fn a_proposal_is_written_as_toml() {
         assert!(matches!(error, Error::NoProposal { .. }), "{error:?}");
         assert!(error.to_string().starts_with(&format!("`{none}` is not")));
         assert!(Step::get("/").proposal("acme/a", none).is_err());
+    }
+}
+
+/// specs/081-plugin-events/contracts/test-file.md.
+#[test]
+fn a_plugin_is_told_of_the_event_of_another_that_is_not_there() {
+    let plugin = built("rust", "subscriber");
+    let numbers = |during: &str, expect: Expect| {
+        Step::plugin_event("fixtures/emitter:numbers.sent", r#"{"numbers":[1,-0.5]}"#)
+            .unwrap()
+            .during(during)
+            .expect(expect)
+    };
+    let bits = format!("[{},{}]", 1.0_f64.to_bits(), (-0.5_f64).to_bits());
+    let heard = Expect::outcome(Outcome::Completed)
+        .line(Level::Warning, &bits)
+        .no_events();
+    let test = plugin
+        .test("hears")
+        .send(numbers("response.sent", heard.clone()))
+        .send(numbers("system.stopping", heard));
+    let report = run(&test);
+    report.assert_passed();
+    let last = report.steps().last().unwrap();
+    assert_eq!(last.send, "fixtures/emitter:numbers.sent");
+    let test = plugin.test("not told").grant("log").send(numbers(
+        "content.resolved",
+        Expect::outcome(Outcome::NotSubscribed).no_lines(),
+    ));
+    run(&test).assert_passed();
+    let wrong = Step::plugin_event("fixtures/emitter:numbers.sent", r#"{"numbers":["1"]}"#);
+    let error = plugin.test("wrong").send(wrong.unwrap()).run().unwrap_err();
+    let said = error.to_string();
+    assert!(said.contains("`numbers` must be `number[]`"), "{said}");
+}
+
+#[test]
+fn what_a_plugin_emits_is_expected_and_reported() {
+    let plugin = built("rust", "emitter");
+    let nothing = |expect: Expect| expect.emitted("nothing.sent", "{}").unwrap();
+    let expect = Expect::nothing()
+        .not_emitted("values", 1)
+        .not_emitted("too-large", 2)
+        .not_emitted("too-many", 1);
+    let send = |expect| {
+        plugin
+            .test("emits")
+            .send(Step::started(COMMIT).expect(expect))
+    };
+    let report = run(&send(expect));
+    report.assert_passed();
+    let steps = report.steps();
+    assert_eq!(steps[0].out_of_phase["plugin-events.emit"], 1);
+    let last = steps.last().unwrap();
+    assert_eq!(last.emitted.len(), 16);
+    assert_eq!(last.emitted[0]["values"]["maybe_integer"], 7);
+    assert_eq!(
+        last.emitted[15].to_string(),
+        r#"{"event":"nothing.sent","values":{}}"#
+    );
+    assert_eq!(last.not_emitted["too-large"], 2);
+    let report = run(&send(nothing(nothing(Expect::nothing()))));
+    assert!(!report.passed());
+    let difference = &report.steps().last().unwrap().differences[0];
+    assert_eq!(difference.field, "emitted");
+}
+
+#[test]
+fn the_values_of_an_event_are_written_as_toml() {
+    let plugin = Plugin::at_with(whisper(), "/p");
+    let json = r#"{"a":"\"","b":[1.5,2.0],"c":true,"d":[]}"#;
+    let table = r#"{ a = "\"", b = [1.5, 2.0], c = true, d = [] }"#;
+    let step = Step::plugin_event("acme/shop:sold", json).unwrap();
+    let expect = Expect::nothing().emitted("sold", json).unwrap();
+    let step = step
+        .during("system.started")
+        .expect(expect.not_emitted("values", 0));
+    let text = plugin.test("t").send(step).to_file();
+    let expected = format!(
+        "send = \"acme/shop:sold\"\nvalues = {table}\nduring = \"system.started\"\n\
+         expect = {{ emitted = [{{ event = \"sold\", values = {table} }}], not_emitted = {{ values = 0 }} }}\n"
+    );
+    assert!(text.ends_with(&expected), "{text}");
+    for none in [
+        "1",
+        "{",
+        "[]",
+        r#"{"a":null}"#,
+        r#"{"a":{}}"#,
+        r#"{"a":[[1]]}"#,
+    ] {
+        let error = Step::plugin_event("acme/shop:sold", none).unwrap_err();
+        assert!(matches!(error, Error::NoEvent { .. }), "{error:?}");
+        assert!(error.to_string().starts_with(&format!("`{none}` is not")));
+        assert!(Expect::nothing().emitted("sold", none).is_err());
     }
 }

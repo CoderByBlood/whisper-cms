@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use application::extensions::{Call, Invocation, LookupRefusal, RouteCall, Surroundings};
 use domain::extension::{Access, Capability, Ending, EntryPoint, HostCall, InvocationLimits, Need};
+use domain::plugin_event::EmitRefusal;
 use domain::proposal::ProposalRefusal;
 use domain::theme::{AnswerLimits, LookupLimits};
 
@@ -44,6 +45,7 @@ pub fn check(surroundings: &mut impl Surroundings) -> Result<(), String> {
     let again = surroundings.asset(ASSET).map(str::to_owned);
     let proposal = br#"{"status":410}"#;
     let proposed = surroundings.propose(HostCall::ResponsePropose, proposal);
+    let emitted = surroundings.emit(super::emitting::EVENT.as_bytes());
     verdict(
         "Surroundings",
         [
@@ -83,6 +85,10 @@ pub fn check(surroundings: &mut impl Surroundings) -> Result<(), String> {
             (
                 proposed == Err(ProposalRefusal::TooLate),
                 "a theme must not be able to propose anything",
+            ),
+            (
+                emitted == Err(EmitRefusal::NotDeclared),
+                "a theme must not be able to emit anything",
             ),
         ],
     )

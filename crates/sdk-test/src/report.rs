@@ -27,6 +27,8 @@ pub enum Outcome {
     BadAnswer,
     /// There was no free place for it.
     Busy,
+    /// It used up what the sender of an event left for it.
+    UsedUp,
     /// The plugin was not loaded: a required capability is not granted, or its start failed.
     NotLoaded,
     /// The manifest does not subscribe to the event.
@@ -49,6 +51,7 @@ impl Outcome {
             Self::OverBudget => "over-budget",
             Self::BadAnswer => "bad-answer",
             Self::Busy => "busy",
+            Self::UsedUp => "used-up",
             Self::NotLoaded => "not-loaded",
             Self::NotSubscribed => "not-subscribed",
             Self::Quarantined => "quarantined",
@@ -124,7 +127,7 @@ pub struct Answer {
 pub struct StepResult {
     /// 0 for the start, then the step's number from 1.
     pub step: u32,
-    /// The event sent, `get` for an address, or `start`.
+    /// The event sent, one of another plugin by its full name, `get` for an address, or `start`.
     pub send: String,
     /// How it came out.
     pub outcome: Outcome,
@@ -144,6 +147,10 @@ pub struct StepResult {
     pub proposals: Vec<Value>,
     /// How often a proposal of it was refused for each reason.
     pub refused: BTreeMap<String, u64>,
+    /// The events that it emitted and that were taken, in order, each as `{"event":…,"values":{…}}`.
+    pub emitted: Vec<Value>,
+    /// How often an event of it was refused for each reason.
+    pub not_emitted: BTreeMap<String, u64>,
     /// What became of each proposal that a theme got, in order.
     pub decisions: Vec<String>,
     /// What differs from what it expects.

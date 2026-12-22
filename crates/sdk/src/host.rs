@@ -1,8 +1,9 @@
-//! The commands of host interface 0.3.2 and their results (docs/guide/extensions.md, *Functions*).
+//! The commands of host interface 0.3.3 and their results (docs/guide/extensions.md, *Functions*).
 
 use std::fmt;
 
-use crate::{Event, Insert, Proposal, Propose, ProposeError, Script};
+use crate::plugin_event::message;
+use crate::{EmitError, Emits, Event, Insert, Proposal, Propose, ProposeError, Script};
 
 /// How much a line of the log matters.
 ///
@@ -169,6 +170,25 @@ pub trait Host {
         ProposeError::result(self.write_script(proposal.to_string().as_bytes()))
     }
 
+    /// `whispercms:plugin-events.emit`: sends what the JSON `event` says to the plugins that listen to
+    /// it, and returns `0` when it was taken, `-1` where nothing can be emitted, `-2` when the site does not
+    /// grant `emit-events`, and otherwise the number of an [`EmitRefusal`](crate::EmitRefusal). A host
+    /// that does not have the function grants nothing.
+    fn write_event(&self, event: &[u8]) -> i32 {
+        let _ = event;
+        -2
+    }
+
+    /// Sends `event` to the plugins that listen to it, after all handlers of the current event have
+    /// run. If this handler fails, it is not sent.
+    ///
+    /// # Errors
+    ///
+    /// [`EmitError`], when the host did not take it.
+    fn emit<E: Emits>(&self, event: &E) -> Result<(), EmitError> {
+        EmitError::result(self.write_event(&message(event)))
+    }
+
     /// Writes `text` to the site's log at `level`, with the plugin's name.
     ///
     /// # Errors
@@ -230,12 +250,17 @@ pub trait Host {
     }
 }
 
-/// Reads the event's data into a buffer of `capacity` bytes, and again into one of its length when
-/// that is not enough, and decodes it.
+/// Reads the event's data as [`read_data`] does, and decodes it.
 pub(crate) fn read_event<E: Event, H: Host + ?Sized>(
     host: &H,
     capacity: usize,
 ) -> Result<E, ReadError> {
+    read_data(host, capacity).and_then(|data| E::from_json(&data))
+}
+
+/// Reads the event's data into a buffer of `capacity` bytes, and again into one of its length when
+/// that is not enough.
+pub(crate) fn read_data<H: Host + ?Sized>(host: &H, capacity: usize) -> Result<Vec<u8>, ReadError> {
     let mut data = vec![0; capacity];
     let length = usize::try_from(host.read(&mut data)).or(Err(ReadError::OutOfPhase))?;
     if length > data.len() {
@@ -244,5 +269,5 @@ pub(crate) fn read_event<E: Event, H: Host + ?Sized>(
         let _: i32 = host.read(&mut data);
     }
     data.truncate(length);
-    E::from_json(&data)
+    Ok(data)
 }

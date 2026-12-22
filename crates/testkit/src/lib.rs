@@ -17,6 +17,7 @@ pub mod http;
 pub mod http2;
 pub mod packages;
 pub mod random_answers;
+pub mod random_emissions;
 pub mod random_modules;
 pub mod random_proposals;
 pub mod random_requests;

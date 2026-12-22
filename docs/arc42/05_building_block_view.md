@@ -99,6 +99,8 @@ The active theme is in `application::themes`. `ActiveTheme` holds its manifest, 
 
 What plugins propose is in `application::proposals`. The sandbox gives each proposal to the collector of its handler, which checks it with the rules of `domain::proposal` and returns a number at once. `judge` compares what was taken with the acceptance rules of the theme's manifest, in the order of the plugins, and `apply` puts what is accepted into the finished page (AD-097 to AD-101).
 
+What plugins tell each other is in `domain::plugin_event`, which has the names, types, limits, and rules of events that plugins declare, and in `application::extensions`: `matching::settle` decides once, when a server starts, who is told of what, and the event bus keeps what a handler emits until all handlers of the current event have ended, and then calls those who listen (AD-102 to AD-104).
+
 ## 5.2 Level 1: Core Structure and Boundaries
 **Summary:** The system core follows Clean Architecture with hexagonal ports, separating the domain from its adapters and infrastructure.
 
@@ -175,7 +177,7 @@ The server's components are shown in views drawn from the same model, one per ru
 | **Built-in Pages** | Templates of the `whisper` program, rendered by the host with no extension involved, that show the content when the active theme gives no page or there is none (AD-096). |
 | **Plugin Handlers** | Plugin code, running in the sandbox, that reacts to events with response proposals, serves the plugin's own endpoint routes (for example webhooks and callbacks), and may submit change proposals. |
 | **Agents** | Agent code of agentic extensions, running in the sandbox as agent tasks and never on the request path. |
-| **Event Bus** | `EventBus` in `application`: takes each request through the phases observe, propose, answer, apply, and finalize, and runs the handlers of each event, in the order of `site.plugin_order` and then of names, within a shared budget (AD-101). The extension host runs them. |
+| **Event Bus** | `EventBus` in `application`: takes each request through the phases observe, propose, answer, apply, and finalize, and runs the handlers of each event, in the order of `site.plugin_order` and then of names, within a shared budget (AD-101). After each event it sends the events that the plugins emitted meanwhile (AD-102). The extension host runs them. |
 | **Core Services** | Domain and application services: content, revisioning, change-proposal validation, and policy decisions. |
 | **Extension Host** | Runtime adapter: verifies package signatures, validates manifests, manages the sandbox lifecycle, enforces capabilities and execution budgets, and serves the capability-gated host services. |
 | **Agent Runtime** | Runtime adapter that schedules and supervises agent tasks outside the request path. |
@@ -191,7 +193,7 @@ The server's components are shown in views drawn from the same model, one per ru
 ### **Runtime Flow (from delivery diagram)**
 1. Request arrives → Ingress validates → the host resolves the address to a page kind, which chooses the theme's route (AD-091).
 2. The event bus gives plugins `request.received` and `content.resolved` before the page is made, and `response.answering` after (AD-094).
-3. Plugins make response proposals while they handle these events: a status, a redirect, headers, and insertions. A status or redirect that the theme accepts is decided before the page is made (AD-100); the rest is applied to the finished page.
+3. Plugins make response proposals while they handle these events: a status, a redirect, headers, and insertions. A status or redirect that the theme accepts is decided before the page is made (AD-100); the rest is applied to the finished page. They may also emit events of their own, which other plugins handle before the next event (AD-102).
 4. The theme's handler names a template and its values, and the host renders it; validated visitor input (for example a form submission) may later become a change proposal.
 5. Response written to stream → Plugin processing finalized: the handlers of `response.sent` run when the body is dropped, written to its end or cut short.
 
@@ -301,7 +303,7 @@ Each request passes through five phases, each once and in this order (AD-081, AD
 
 The phases are types in `application`: the trait `RequestPhases` gives `Observed`, `Proposed`, `Answered`, and `Applied`, each of which only the next phase takes, so a phase cannot be skipped or repeated, and the compiler says so. `adapter-http` is generic over the trait, with no `dyn`, and gathers the facts of a request only if someone observes them. `system.started` and `system.stopping` run in a phase of their own, outside requests.
 
-Each phase allows some host calls: `read` of events in propose, answer, finalize, and system; `propose` in propose and while `response.answering` is handled; a theme's calls in answer; `write` in all of those and at start. A call that is not allowed returns −1 and does nothing; it is counted and logged at most once a minute for each extension. A handler cannot cause another event, so there is no feedback loop.
+Each phase allows some host calls: `read` of events in propose, answer, finalize, and system; `propose` in propose and while `response.answering` is handled; `emit` while any event of WhisperCMS is handled; a theme's calls in answer; `write` in all of those and at start. A call that is not allowed returns −1 and does nothing; it is counted and logged at most once a minute for each extension. What a plugin emits is handled after the current event, in the same phase, and a handler of such an event cannot emit another, so there is no feedback loop (AD-102).
 
 ### Change Proposals
 No extension code — plugin, theme, or agent — has direct write access to content, configuration, data stores, or Git. The only way extension code changes anything that persists is by submitting a **change proposal** to the core. A change proposal is distinct from a response proposal, which affects only the response being served and never persists.

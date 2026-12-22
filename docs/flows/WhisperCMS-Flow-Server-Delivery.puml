@@ -69,13 +69,18 @@ partition "Phase propose" {
 of site.plugin_order and then of names, each within
 an equal share of 40 million units and 50 ms.
 It may propose a status, a redirect, headers,
-or insertions, each checked at once;
+or insertions, and emit events of its plugin,
+each checked at once;
 note right
   Only listed headers pass; never cookies,
   credentials, the visitor's address, or the body.
-  The proposals of a handler that fails
-  are dropped.
+  The proposals and events of a handler
+  that fails are dropped.
 end note
+:After each event, handle what plugins emitted
+meanwhile, if they may observe requests, within
+what the emitting handler left of its share.
+These handlers cannot emit;
 
 |Core Services|
 if (A redirect that the theme accepts?) then (yes)

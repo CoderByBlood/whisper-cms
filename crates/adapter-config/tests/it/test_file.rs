@@ -20,6 +20,7 @@ use domain::extension::trial::{
     Expectation, ExpectedAnswer, Get, Inputs, Level, Line, Outcome, Sent, Step, TestFile, Trial,
 };
 use domain::extension::{Capability, EventName, HostCall, Manifest};
+use domain::plugin_event::{Emission, EmitRefusal, PluginEvent};
 use domain::policy::ExtensionId;
 use domain::proposal::{Decision, Proposal, ProposalRefusal, ProposalRules, ScriptSources};
 use domain::repository::CommitId;
@@ -249,7 +250,7 @@ fn what_is_not_given_is_its_default() {
         .iter()
         .filter_map(|step| match &step.sent {
             Sent::Event(inputs) => Some(inputs),
-            Sent::Get(_) => None,
+            _ => None,
         })
         .collect();
     assert_eq!(
@@ -290,7 +291,7 @@ fn each_refusal_has_its_line_and_column() {
         ),
         (
             "grants = [\"network\"]\n",
-            "4:11: a grant cannot be `network`; it is one of `add-scripts`, `log`, `observe-requests`, `propose-responses`, and `read-content`",
+            "4:11: a grant cannot be `network`; it is one of `add-scripts`, `emit-events`, `log`, `observe-requests`, `propose-responses`, and `read-content`",
         ),
         (
             "[[test.step]]\nsend = \"response.sent\"\nbytes = -1\ncomplete = \"yes\"\n",
@@ -436,8 +437,8 @@ step = 2
 "#;
     let problems = refused(text, &hello());
     let expected = [
-        "4:11: a grant cannot be `root`; it is one of `add-scripts`, `log`, `observe-requests`, `propose-responses`, and `read-content`",
-        "5:21: `outcome` cannot be `fine`; it is one of `completed`, `fault`, `out-of-work`, `out-of-time`, `over-budget`, `bad-answer`, `busy`, `not-loaded`, `not-subscribed`, `quarantined`, and `not-called`",
+        "4:11: a grant cannot be `root`; it is one of `add-scripts`, `emit-events`, `log`, `observe-requests`, `propose-responses`, and `read-content`",
+        "5:21: `outcome` cannot be `fine`; it is one of `completed`, `fault`, `out-of-work`, `out-of-time`, `over-budget`, `bad-answer`, `busy`, `used-up`, `not-loaded`, `not-subscribed`, `quarantined`, and `not-called`",
         "5:37: `fault` must be a string, not an integer",
         "5:49: a line must have a `text`",
         "5:59: `level` cannot be `loud`; it is one of `debug`, `info`, `warning`, and `error`",
@@ -448,10 +449,10 @@ step = 2
         "9:1: `path` is not a key of a `system.started` step; its keys are `send`, `expect`, and `commit`",
         "11:16: `fault` is only for `outcome = \"fault\"` and `outcome = \"bad-answer\"`",
         "12:25: `lines-left-out` must be an integer, not a string",
-        "13:28: `root` is not a key of `denied`; its keys are `add-scripts`, `log`, `observe-requests`, `propose-responses`, and `read-content`",
+        "13:28: `root` is not a key of `denied`; its keys are `add-scripts`, `emit-events`, `log`, `observe-requests`, `propose-responses`, and `read-content`",
         "14:39: `log.write` must be at least 0, not -1",
-        "14:43: `net.open` is not a key of `out-of-phase`; its keys are `log.write`, `events.read`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, `content.read`, `response.propose`, and `script.propose`",
-        "15:8: `wish` is not a key of `expect`; its keys are `outcome`, `fault`, `lines`, `lines-left-out`, `denied`, `out-of-phase`, `proposals`, and `refused`",
+        "14:43: `net.open` is not a key of `out-of-phase`; its keys are `log.write`, `events.read`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, `content.read`, `response.propose`, `script.propose`, and `plugin-events.emit`",
+        "15:8: `wish` is not a key of `expect`; its keys are `outcome`, `fault`, `lines`, `lines-left-out`, `denied`, `out-of-phase`, `proposals`, `refused`, `emitted`, and `not_emitted`",
         "19:22: the header `accept` must be a string, not an integer",
         "20:10: `expect` must be a table, not an integer",
         "22:1: two tests are named `a`",
@@ -605,7 +606,7 @@ fn what_a_theme_is_asked_is_refused_at_its_place() {
     assert_eq!(
         refused(sends, &hello()),
         [
-            "6:8: `route` is not a key of `expect`; its keys are `outcome`, `fault`, `lines`, `lines-left-out`, `denied`, `out-of-phase`, `proposals`, and `refused`",
+            "6:8: `route` is not a key of `expect`; its keys are `outcome`, `fault`, `lines`, `lines-left-out`, `denied`, `out-of-phase`, `proposals`, `refused`, `emitted`, and `not_emitted`",
         ]
     );
     let asks = "[[test]]\nname = \"t\"\n[[test.step]]\nget = \"/\"\n";
@@ -717,7 +718,7 @@ fn the_proposals_for_a_page_of_a_theme_are_read() {
     let gone = proposal(r#"{"status":410}"#);
     let proposals = |step: &Step| match &step.sent {
         Sent::Get(get) => get.proposals.clone(),
-        Sent::Event(_) => panic!("a theme is sent no event"),
+        _ => panic!("a theme is sent no event"),
     };
     assert_eq!(proposals(&step), [(from, gone)]);
     // That its site cannot be read, who runs the tests tells.
@@ -816,4 +817,164 @@ fn the_addresses_of_scripts_are_checked() {
         refused(&file("[]"), &hello()),
         ["4:11: `scripts` is only for a plugin that requests `add-scripts`"]
     );
+}
+
+/// A plugin that emits and listens, and may observe requests.
+fn shop() -> Manifest {
+    let text = "schema = 1\nid = \"acme/hello\"\nversion = \"1.0.0\"\nkind = \"plugin\"\n\
+         host_interface = \"^0.3.3\"\nevents = [\"request.received\"]\n\
+         [capabilities.observe-requests]\nneed = \"optional\"\n\
+         [capabilities.emit-events]\nneed = \"required\"\n\
+         [emits.\"cart.filled\"]\nvalues = { product = \"text\", price = \"number?\", sizes = \"integer[]?\" }\n\
+         [emits.\"cart.left\"]\n\
+         [listens.\"acme/shop:product.viewed\"]\nvalues = { product = \"text\", price = \"number?\" }\n\
+         [listens.\"acme/shop:closed\"]\nneed = \"optional\"\n";
+    parse_manifest(&TomlFiles, Path::new("extension.toml"), text.as_bytes()).unwrap()
+}
+
+/// A test of [`shop`] with `keys` in the test, and a step with `step` in it.
+fn step_of(keys: &str, step: &str) -> String {
+    format!("format = 1\n[[test]]\nname = \"t\"\n{keys}\n[[test.step]]\n{step}\n")
+}
+
+/// The event of another plugin that is sent, with the host's event during which it comes.
+fn told(keys: &str, step: &str) -> (PluginEvent, EventName) {
+    let file = test_file(&step_of(keys, step), &shop(), checked).unwrap();
+    let mut steps = file.tests.iter().flat_map(|test| &test.steps);
+    match steps.next().map(|step| &step.sent) {
+        Some(Sent::PluginEvent { event, during }) => (event.clone(), *during),
+        other => panic!("sent {other:?}"),
+    }
+}
+
+/// specs/081-plugin-events/contracts/test-file.md.
+#[test]
+fn an_event_of_another_plugin_is_sent_with_the_values_of_the_subscription() {
+    let viewed = "send = \"acme/shop:product.viewed\"\n";
+    let (event, during) = told(
+        "",
+        &format!("{viewed}values = {{ product = \"A-17\", price = 12 }}"),
+    );
+    assert_eq!(event.name().to_string(), "acme/shop:product.viewed");
+    assert_eq!(
+        event.data(),
+        r#"{"event":"acme/shop:product.viewed","data":{"price":12.0,"product":"A-17"}}"#
+    );
+    assert_eq!(during, EventName::ContentResolved);
+    // Without requests to observe, it comes during an event of the server.
+    let (event, during) = told("grants = [\"emit-events\"]", "send = \"acme/shop:closed\"");
+    assert_eq!(event.data(), r#"{"event":"acme/shop:closed","data":{}}"#);
+    assert_eq!(during, EventName::SystemStarted);
+    let observing = "grants = [\"observe-requests\"]";
+    let (_, during) = told(observing, "send = \"acme/shop:closed\"");
+    assert_eq!(during, EventName::ContentResolved);
+    let (_, during) = told(
+        "",
+        "send = \"acme/shop:closed\"\nduring = \"response.sent\"",
+    );
+    assert_eq!(during, EventName::ResponseSent);
+}
+
+#[test]
+fn the_events_that_a_plugin_emits_are_expected() {
+    let step = "send = \"request.received\"\n[test.step.expect]\nemitted = [\n\
+                { event = \"cart.filled\", values = { product = \"A\", sizes = [1, 2] } },\n\
+                { event = \"cart.left\" },\n]\nnot_emitted = { values = 1, too-many = 2 }";
+    let file = test_file(&step_of("", step), &shop(), checked).unwrap();
+    let expect = &file.tests[0].steps[0].expect;
+    let emitted: Vec<String> = expect
+        .emitted
+        .iter()
+        .flatten()
+        .map(|one: &Emission| one.to_json().to_string())
+        .collect();
+    assert_eq!(
+        emitted,
+        [
+            r#"{"event":"cart.filled","values":{"product":"A","sizes":[1,2]}}"#,
+            r#"{"event":"cart.left","values":{}}"#,
+        ]
+    );
+    let refused = [(EmitRefusal::TooMany, 2), (EmitRefusal::Values, 1)];
+    assert_eq!(expect.not_emitted, Some(refused.into()));
+}
+
+#[test]
+fn an_event_of_plugins_that_does_not_fit_is_refused_at_its_place() {
+    let viewed = |rest: &str| format!("send = \"acme/shop:product.viewed\"\n{rest}");
+    let emitted = |one: &str| format!("send = \"request.received\"\nexpect.emitted = [{one}]");
+    let long = "x".repeat(4 << 10);
+    let cases = [
+        (
+            "send = \"acme/shop:sold\"".to_owned(),
+            "6:8: the manifest does not listen to the event `acme/shop:sold`; those that it does are `acme/shop:closed`, and `acme/shop:product.viewed`",
+        ),
+        (
+            "send = \"shop:sold\"".to_owned(),
+            "6:8: the manifest does not listen to the event `shop:sold`; those that it does are `acme/shop:closed`, and `acme/shop:product.viewed`",
+        ),
+        (
+            viewed(""),
+            "6:8: `product.viewed` must have the value `product`, of the type `text`",
+        ),
+        (
+            viewed("values = { price = 1.5 }"),
+            "7:10: `product.viewed` must have the value `product`, of the type `text`",
+        ),
+        (
+            viewed("values = { product = \"A\", price = \"1\" }"),
+            "7:35: `price` must be `number`, as in the manifest",
+        ),
+        (
+            viewed("values = { product = \"A\", price = nan }"),
+            "7:35: `price` must be `number`, as in the manifest",
+        ),
+        (
+            viewed("values = { product = \"A\", colour = 1 }"),
+            "7:27: `colour` is not a value of `product.viewed` in the manifest; its values are `price`, and `product`",
+        ),
+        (
+            viewed("values = { product = \"A\", \"no name\" = 1 }"),
+            "7:27: `no name` is not a value of `product.viewed` in the manifest; its values are `price`, and `product`",
+        ),
+        (
+            viewed(&format!("values = {{ product = \"{long}\" }}")),
+            "7:10: this event cannot be sent: the data of an event may have at most 16 KiB, and each value 4 KiB",
+        ),
+        (
+            viewed("values = { product = \"A\" }\nduring = \"later\""),
+            "8:10: `during` cannot be `later`; it is one of `request.received`, `content.resolved`, `response.answering`, `response.sent`, `system.started`, and `system.stopping`",
+        ),
+        (
+            viewed("values = { product = \"A\" }\npath = \"/\""),
+            "8:1: `path` is not a key of a step with an event of another plugin; its keys are `send`, `values`, `during`, and `expect`",
+        ),
+        (
+            emitted("{ event = \"cart.lost\" }"),
+            "7:29: the manifest does not declare the event `cart.lost`; those that it does are `cart.filled`, and `cart.left`",
+        ),
+        (
+            emitted("{ event = \"No\" }"),
+            "7:29: the manifest does not declare the event `No`; those that it does are `cart.filled`, and `cart.left`",
+        ),
+        (
+            emitted("{ event = 1 }"),
+            "7:29: `event` must be a string, not an integer",
+        ),
+        (
+            emitted("{ event = \"cart.left\", values = { a = 1 } }"),
+            "7:53: `a` is not a value of `cart.left` in the manifest; its values are nothing",
+        ),
+        (
+            emitted("{ values = {} }"),
+            "7:19: an emitted event must have its name, as in `event = \"product.viewed\"`",
+        ),
+        (
+            "send = \"request.received\"\nexpect.not_emitted = { fine = 1 }".to_owned(),
+            "7:24: `fine` is not a key of `not_emitted`; its keys are `malformed`, `too-many`, `too-large`, `not-declared`, and `values`",
+        ),
+    ];
+    for (step, expected) in cases {
+        assert_eq!(refused(&step_of("", &step), &shop()), [expected], "{step}");
+    }
 }

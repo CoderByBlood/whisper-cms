@@ -157,7 +157,10 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Event** | Something that happens in WhisperCMS and that plugins may handle: `request.received`, `content.resolved`, `response.answering`, `response.sent`, `system.started`, or `system.stopping`. Its data is canonical JSON (AD-082). |
 | **Event Bus** | `EventBus` in `application`: takes each request through its phases and dispatches each event to its handlers, in order and within a budget; the extension host runs them. |
 | **Event Type** | One of the standardized event categories: Request, Content, Response, or System. |
-| **Subscription** | An event that an extension lists in `events` in its manifest. One to an event of requests is kept only with `observe-requests` (AD-083). |
+| **Subscription** | An event that an extension lists in `events` in its manifest. One to an event of requests is kept only with `observe-requests` (AD-083). `listens` has those to events of other plugins (AD-103). |
+| **Plugin Event** | An event that a plugin declares in `emits`, with typed values, and sends to others through the host, such as `acme/shop:product.viewed`. It is handled after the current event, and its handlers can cause no other (AD-102). |
+| **Emitter** | The plugin that declares an event and alone can emit it. What its handler leaves of its share pays for the handlers of the event (AD-104). |
+| **Subscriber** | A plugin that handles an event. For a plugin event, it gets only the values that its manifest names (AD-103). |
 | **Handler** | Extension code invoked by the host for an event (plugins) or a route (themes). For an event the host calls the export `whispercms_event`; with the SDK, a handler is an ordinary function of the author's that takes its event's data as a typed value, registered by event name with `plugin!` in Rust, or exported under its event's name in AssemblyScript. |
 | **Phase** | One of the steps of a request, each once and in this order: observe, propose, answer, apply, finalize; and start and system outside requests. Each allows some host calls (AD-081). |
 | **Dispatch** | Running the handlers of one event, one after another in the order of the extensions' names, each within its share of the budget. |

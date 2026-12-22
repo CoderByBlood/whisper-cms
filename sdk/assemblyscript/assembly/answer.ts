@@ -57,6 +57,11 @@ export class Fields {
     return this.put(name, reference(path));
   }
 
+  /** Sets `name` to `json`, a value that is JSON already. Only the SDK uses it. */
+  written(name: string, json: string): Fields {
+    return this.put(name, json);
+  }
+
   /** Sets `name` to the JSON `value`; the last one counts. */
   private put(name: string, value: string): Fields {
     const index = this.names.indexOf(name);

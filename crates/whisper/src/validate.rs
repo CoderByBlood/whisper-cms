@@ -15,7 +15,9 @@ use application::configuration::{
     Invalid, Problem, ProblemCode, check_serving_way, load, load_site,
 };
 use application::content::{CheckedContent, Formats, SiteRules, check_content};
-use application::extensions::{Notice, PackagePlace, check_installed, review_grants};
+use application::extensions::{
+    Notice, PackagePlace, check_installed, review_events, review_grants,
+};
 use application::policy::load_policy;
 use application::repository::SiteRepositories;
 use application::telemetry::Metrics;
@@ -191,8 +193,10 @@ fn installed(
     let clashes = check_addresses((&file, repository), site, &found, content);
     notices.extend(unchosen);
     notices.extend(set.map_or_default(|set| never_accepted(&file, site.theme(), &found, set)));
+    let (unfit, events) = set.map_or_default(|set| review_events(&found, &top, set));
+    notices.extend(events);
     let misplaced = check_order(&file, site.plugin_order(), &found);
-    let missing = Some(missing).filter(|missing| !missing.is_empty());
+    let missing = Some([missing, unfit].concat()).filter(|missing| !missing.is_empty());
     let opened = GixRepositories::default().open(repository).ok().flatten();
     let interrupted = opened.and_then(|repository| repository.unfinished().transpose());
     let interrupted = interrupted.map(|place| {
@@ -322,7 +326,7 @@ pub fn report_invalid(invalid: &Invalid, subject: &str) {
 }
 
 /// One notice, as problems are shown.
-fn notice_lines(notice: &Notice) -> String {
+pub fn notice_lines(notice: &Notice) -> String {
     let text = format!("notice[{}]: {}\n", notice.code, notice.message);
     let place = notice.file.display().to_string();
     with_details(text, &place, [("help", Some(&notice.help))])
@@ -389,17 +393,22 @@ fn json(outcome: &Outcome, check: Check, notices: &[Notice]) -> serde_json::Valu
         fields.insert("content".to_owned(), content);
         let extensions = outcome.as_ref().ok().and_then(|checked| checked.extensions);
         fields.insert("extensions".to_owned(), extensions.into());
-        let notices = notices.iter().map(|notice| {
-            serde_json::json!({
-                "code": notice.code.as_str(),
-                "path": notice.file.display().to_string(),
-                "message": notice.message,
-                "help": notice.help,
-            })
-        });
-        fields.insert("notices".to_owned(), notices.collect());
+        fields.insert("notices".to_owned(), notices_json(notices));
     }
     report
+}
+
+/// `notices` as the reports in JSON have them.
+pub fn notices_json(notices: &[Notice]) -> serde_json::Value {
+    let notices = notices.iter().map(|notice| {
+        serde_json::json!({
+            "code": notice.code.as_str(),
+            "path": notice.file.display().to_string(),
+            "message": notice.message,
+            "help": notice.help,
+        })
+    });
+    notices.collect()
 }
 
 /// The report's fields common to both commands.

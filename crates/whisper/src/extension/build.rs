@@ -11,7 +11,9 @@ use application::extensions::{BuildError, BuildPorts, BuildReport, ToolchainErro
 use domain::extension::{Capability, ExtensionKind, HomePage, Manifest, ShownText};
 use serde_json::{Value, json};
 
-use super::report::{Done, Refusal, events_of, refusals, routes_of};
+use super::report::{
+    Done, Refusal, events_of, plugin_events_json, plugin_events_of, refusals, routes_of,
+};
 use super::resolved;
 use crate::cli::ExtensionBuildArgs;
 use crate::instance::current_directory;
@@ -87,6 +89,7 @@ fn text(report: &BuildReport) -> String {
         );
     }
     text.push_str(&events_of(manifest));
+    text.push_str(&plugin_events_of(manifest));
     text.push_str(&routes_of(manifest));
     text.push_str(&refusals(manifest));
     if manifest.kind == ExtensionKind::Theme {
@@ -102,6 +105,7 @@ fn text(report: &BuildReport) -> String {
 
 /// The fields of the JSON report that describe `manifest`.
 fn manifest_json(manifest: &Manifest) -> Value {
+    let (emits, listens) = plugin_events_json(manifest);
     json!({
         "id": manifest.id().to_string(),
         "version": manifest.version.to_string(),
@@ -122,6 +126,8 @@ fn manifest_json(manifest: &Manifest) -> Value {
             "shows": event.shows(),
             "needs": event.needs().map(Capability::as_str),
         })).collect::<Vec<_>>(),
+        "emits": emits,
+        "listens": listens,
         "routes": manifest.routes.as_ref().map_or_default(|routes| {
             routes.all().iter().map(ToString::to_string).collect::<Vec<_>>()
         }),

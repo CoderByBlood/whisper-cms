@@ -26,6 +26,8 @@ mod html;
 mod links;
 mod media;
 mod path_pattern;
+mod plugin_event_emission;
+mod plugin_event_shape;
 mod policy;
 mod proposal_insertion;
 mod proposal_kinds;

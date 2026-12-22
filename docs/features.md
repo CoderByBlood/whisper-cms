@@ -340,7 +340,7 @@ for tuning plugins. This is the safe equivalent of WordPress filter and action h
 
 ### 81. Plugin events
 
-**Status:** Planned
+**Status:** Implemented — specs/081-plugin-events/
 
 Let plugins define events of their own for other plugins: each declares its event types and their
 typed data in its manifest, and emits them as commands. The host dispatches an emitted event after

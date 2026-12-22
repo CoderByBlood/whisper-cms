@@ -93,6 +93,8 @@
         "out_of_phase",
         "proposals",
         "refused",
+        "emitted",
+        "not_emitted",
         "decisions",
         "differences",
         "get",
@@ -106,16 +108,24 @@
           "minimum": 0
         },
         "send": {
-          "description": "The event sent, `get` for an address that a theme is asked for, or `start`.",
-          "enum": [
-            "start",
-            "get",
-            "request.received",
-            "content.resolved",
-            "response.answering",
-            "response.sent",
-            "system.started",
-            "system.stopping"
+          "description": "The event sent, one of another plugin by its full name, `get` for an address that a theme is asked for, or `start`.",
+          "anyOf": [
+            {
+              "enum": [
+                "start",
+                "get",
+                "request.received",
+                "content.resolved",
+                "response.answering",
+                "response.sent",
+                "system.started",
+                "system.stopping"
+              ]
+            },
+            {
+              "type": "string",
+              "pattern": "^[a-z0-9-]+/[a-z0-9-]+:[a-z0-9.-]+$"
+            }
           ]
         },
         "outcome": {
@@ -126,6 +136,7 @@
             "out-of-time",
             "bad-answer",
             "busy",
+            "used-up",
             "not-loaded",
             "not-subscribed",
             "quarantined",
@@ -197,6 +208,34 @@
         },
         "refused": {
           "description": "How often a proposal was refused for each reason.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "emitted": {
+          "description": "The events that it emitted and that were taken, in order. Nobody is told of them.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "event",
+              "values"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "event": {
+                "type": "string"
+              },
+              "values": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "not_emitted": {
+          "description": "How often an event was refused for each reason.",
           "type": "object",
           "additionalProperties": {
             "type": "integer",

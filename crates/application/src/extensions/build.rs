@@ -12,7 +12,7 @@ use domain::template::TemplateLanguage;
 
 use super::check::{module_problems, parse_manifest};
 use super::contents::{PackageFileList, read_presentation};
-use super::requests::Wanted;
+use super::requests::{Wanted, handles};
 use super::templates::compile_templates;
 use super::{
     FolderError, ModuleError, ModuleReader, PackageFiles, PackageFolder, Toolchain, ToolchainError,
@@ -207,7 +207,7 @@ where
     let wanted = Wanted {
         kind: Some(manifest.kind),
         requests: Some(manifest.capabilities.clone()),
-        events: Some(manifest.events.clone()),
+        handles: Some(handles(&manifest)),
     };
     let mut problems = module_problems(&module_path, Ok(shape), &wanted);
     problems.extend(incompatible(&manifest, &module_path));

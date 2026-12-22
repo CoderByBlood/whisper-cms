@@ -8,6 +8,7 @@ import { Fields, Values, encoded, reference } from "./answer";
 import { RequestHeaders } from "./events";
 import { themeRequest } from "./host";
 import { Json, Kind, parse } from "./json";
+import { decimal } from "./number";
 
 /** The most bytes of what the host gives a theme at once. */
 export const MAX_GIVEN: i32 = 16 << 20;
@@ -342,7 +343,7 @@ export class FieldValue {
   number(): f64 {
     const value = this.value;
     if (value.kind != Kind.Number) return NaN;
-    return value.whole ? <f64>value.integer : parseFloat(value.text);
+    return value.whole ? <f64>value.integer : decimal(value.text);
   }
 
   /** Whether it is true. */

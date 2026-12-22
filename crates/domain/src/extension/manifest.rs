@@ -1,6 +1,6 @@
 //! The manifest: who and what an extension is, and what it requires.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use url::Url;
@@ -10,6 +10,9 @@ use super::{
     MANIFEST_SCHEMA, Requests, path,
 };
 use crate::configuration::{InvalidValue, text};
+use crate::plugin_event::{
+    Declaration, EventShape, LocalEventName, PluginEventName, PluginSubscription,
+};
 use crate::policy::ExtensionId;
 use crate::proposal::{AcceptanceRules, ScriptSources};
 use crate::repository::RepositoryPath;
@@ -176,6 +179,10 @@ pub struct Manifest {
     pub scripts: ScriptSources,
     /// The events it subscribes to.
     pub events: BTreeSet<EventName>,
+    /// The events that it defines for other plugins, and may emit (specs/081-plugin-events).
+    pub emits: BTreeMap<LocalEventName, Declaration>,
+    /// The events of other plugins that it subscribes to.
+    pub listens: BTreeMap<PluginEventName, PluginSubscription>,
     /// The routes it answers: every theme has some, and no plugin (feature 25).
     pub routes: Option<Routes>,
     /// The language its templates are written in; themes only (feature 23).
@@ -209,6 +216,8 @@ impl Manifest {
             capabilities: Requests::new(),
             scripts: ScriptSources::default(),
             events: BTreeSet::new(),
+            emits: BTreeMap::new(),
+            listens: BTreeMap::new(),
             routes: None,
             template_language: None,
             accepts: AcceptanceRules::default(),
@@ -301,14 +310,42 @@ impl Manifest {
                 from.unwrap_or_default()
             )
         });
+        let emits = self.emits.iter().map(|(name, event)| {
+            let description = event.description.as_ref();
+            let description = description.map_or_else(String::new, |text| {
+                format!("description = {}\n", quoted(text.as_str()))
+            });
+            let values = values(&event.shape);
+            format!("\n[emits.\"{name}\"]\n{description}{values}")
+        });
+        let listens = self.listens.iter().map(|(name, subscription)| {
+            let need = quoted(subscription.need.as_str());
+            let values = values(&subscription.shape);
+            format!("\n[listens.\"{name}\"]\nneed = {need}\n{values}")
+        });
         let mut refused = self.accepts.refused().peekable();
         let accepts = refused.peek().map(|_| "\n[accepts]\n".to_owned());
         let refused = refused.map(|rule| format!("{} = false\n", rule.key()));
         std::iter::once(format!("schema = {MANIFEST_SCHEMA}\n"))
             .chain(settings)
             .chain(tables)
+            .chain(emits)
+            .chain(listens)
             .chain(accepts.into_iter().chain(refused))
             .collect()
+    }
+}
+
+/// The setting `values` of an event with `shape`, or nothing if it has none.
+fn values(shape: &EventShape) -> String {
+    let values = shape.values().iter();
+    let values: Vec<_> = values
+        .map(|(name, of)| format!("{name} = {}", quoted(&of.to_string())))
+        .collect();
+    if values.is_empty() {
+        String::new()
+    } else {
+        format!("values = {{ {} }}\n", values.join(", "))
     }
 }
 

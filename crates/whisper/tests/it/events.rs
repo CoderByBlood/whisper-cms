@@ -264,7 +264,7 @@ fn stopping_ends_in_time_with_twenty_handlers_that_use_all_they_may() {
 
 /// Request `number` of those that [`the_same_requests_are_heard_the_same_way`] sends: its target and
 /// headers, of a few kinds, with numbers that a simple generator gives.
-fn generated(number: u64) -> (String, Vec<String>) {
+pub fn generated(number: u64) -> (String, Vec<String>) {
     let random = number
         .wrapping_mul(6_364_136_223_846_793_005)
         .wrapping_add(1_442_695_040_888_963_407)
@@ -287,7 +287,7 @@ fn generated(number: u64) -> (String, Vec<String>) {
 }
 
 /// Handler calls: each with its event and level, and what it wrote.
-type Record = Vec<(String, String)>;
+pub type Record = Vec<(String, String)>;
 
 /// The real sandbox, which records what each handler wrote, for which event, as it was written.
 #[derive(Default)]
@@ -314,7 +314,7 @@ impl Sandbox for Recording {
         let event = call
             .event
             .as_ref()
-            .map_or("start", |event| event.name().as_str());
+            .map_or("start", |event| event.during().as_str());
         let mut heard = self.heard.lock().unwrap();
         heard.extend(
             result
@@ -327,16 +327,24 @@ impl Sandbox for Recording {
 }
 
 /// Three plugins that subscribe to every event and write each to the log, one at each of the
-/// levels 0 to 2, loaded with what they ask.
-fn three_plugins(sandbox: &Recording) -> LoadedExtensions<PreparedModule> {
-    let loaded = ["acme/one", "acme/three", "acme/two"]
-        .into_iter()
-        .zip(0..)
-        .map(|(id, level)| {
-            let package = listener(id, &EVENTS).with(PackagePath::MODULE, &modules::echoing(level));
+/// levels 0 to 2.
+fn three_plugins() -> Vec<(&'static str, Package)> {
+    let ids = ["acme/one", "acme/three", "acme/two"].into_iter().zip(0..);
+    ids.map(|(id, level)| {
+        let package = listener(id, &EVENTS).with(PackagePath::MODULE, &modules::echoing(level));
+        (id, package.signed(&acme()).unwrap())
+    })
+    .collect()
+}
+
+/// `packages`, in the order of their names, loaded with what they ask.
+fn loaded(sandbox: &Recording, packages: &[(&str, Package)]) -> LoadedExtensions<PreparedModule> {
+    let loaded = packages
+        .iter()
+        .map(|(id, package)| {
+            let files_of = package.files();
             let folder = Path::new("/").join(id);
-            let files = package.signed(&acme()).unwrap();
-            let files = files.add_to(FakePackageFiles::default(), &folder);
+            let files = package.add_to(FakePackageFiles::default(), &folder);
             let ports = CheckPorts {
                 files: &files,
                 documents: &TomlFiles,
@@ -348,7 +356,8 @@ fn three_plugins(sandbox: &Recording) -> LoadedExtensions<PreparedModule> {
             let package = check_package(&ports, &folder, None, None, Operation::Validate).unwrap();
             let requests = package.manifest().capabilities.clone();
             let grants = requests.keys().copied().collect();
-            let module = sandbox.prepare(&modules::echoing(level)).unwrap();
+            let bytes = files_of.get(PackagePath::MODULE).unwrap();
+            let module = sandbox.prepare(bytes).unwrap();
             LoadedExtension {
                 access: Access::decide(&requests, &grants).unwrap(),
                 package,
@@ -363,12 +372,11 @@ fn three_plugins(sandbox: &Recording) -> LoadedExtensions<PreparedModule> {
     }
 }
 
-/// Every handler call of a server of the three plugins of [`three_plugins`], which gets the
-/// requests of [`generated`]: those before an answer in their order, and those after, which run
+/// Every handler call of a server of `packages` that wrote to the log, which gets the requests of [`generated`]: those before an answer in their order, and those after, which run
 /// beside the next request, sorted; each without the time it took.
-fn heard(requests: u64) -> (Record, Record) {
+pub fn heard(packages: &[(&str, Package)], requests: u64) -> (Record, Record) {
     let sandbox = Recording::default();
-    let extensions = three_plugins(&sandbox);
+    let extensions = loaded(&sandbox, packages);
     let commit = CommitId::parse(&"ab".repeat(20)).unwrap();
     let metrics = FakeMetrics::default();
     let bus = Arc::new(EventBus::new(
@@ -432,7 +440,8 @@ fn heard(requests: u64) -> (Record, Record) {
 /// specs/022-event-bus-phases SC-004, with the server, the bus, and the sandbox of `whisper serve`.
 #[test]
 fn the_same_requests_are_heard_the_same_way() {
-    let first = heard(1_000);
+    let plugins = three_plugins();
+    let first = heard(&plugins, 1_000);
     let (before, sent) = &first;
     let received = before
         .iter()
@@ -444,7 +453,7 @@ fn the_same_requests_are_heard_the_same_way() {
         .iter()
         .filter(|(event, _)| event.starts_with("system.stopping"));
     assert_eq!(stopping.count(), 3);
-    assert_eq!(heard(1_000), first);
+    assert_eq!(heard(&plugins, 1_000), first);
 }
 
 /// specs/022-event-bus-phases contracts/whisper-cli.md: what `whisper serve` registered for each

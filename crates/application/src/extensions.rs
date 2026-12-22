@@ -14,12 +14,15 @@ mod build;
 mod check;
 mod commit;
 mod contents;
+mod emitting;
 mod events;
 mod install;
 mod installed;
 mod invoke;
 mod load;
 mod manifest;
+mod matching;
+mod plugin_events;
 mod ports;
 pub(crate) mod requests;
 mod review;
@@ -39,13 +42,16 @@ pub use check::{
 pub use commit::CommitPackages;
 pub use events::{
     AnswerFacts, Answered, Applied, EventBus, LeftOut, Observed, Proposed, RequestEvents,
-    RequestFacts, RequestPhases, SentFacts, TraceHeaders, subscriptions, subscriptions_left_out,
+    RequestFacts, RequestPhases, SentFacts, TraceHeaders, plugin_events_left_out, subscriptions,
+    subscriptions_left_out,
 };
 pub use install::{InstallError, InstallOutcome, Installation, Installed, install_package};
 pub use installed::{InstalledExtensions, RefusedPackage, check_installed};
 pub use invoke::{Invocable, InvokePorts, Invoked, Judged, invoke, invoke_judged, invoke_observed};
 pub use load::{LoadPorts, LoadedExtension, LoadedExtensions, load_installed};
 pub use manifest::{MANIFEST_SCHEMA, RESERVED_MANIFEST_SETTINGS};
+pub use matching::{Settled, Unfit, requests_not_observed, review_events, settle};
+pub use plugin_events::{EMITS_SCHEMA, LISTENS_SCHEMA};
 pub use ports::{
     Entries, FolderError, ModuleError, ModuleReader, PackageFiles, PackageFolder, PackagePlace,
     PackageSeal, PlaceError,
@@ -54,7 +60,7 @@ pub use requests::CAPABILITY_SCHEMA;
 pub use review::{GrantAdvice, Notice, NoticeCode, grant_advice, review_grants};
 pub use sandbox::{
     Call, ExtensionState, ExtensionStates, Invocation, LineLevel, LogLine, LookupRefusal,
-    NoSurroundings, RouteCall, Sandbox, SandboxError, Surroundings,
+    NoSurroundings, Occurrence, RouteCall, Sandbox, SandboxError, Surroundings,
 };
 pub use seal::{SealError, SealOutcome, Sealed, seal_package, try_templates};
 pub use toolchain::{RawSettings, Toolchain, ToolchainError};

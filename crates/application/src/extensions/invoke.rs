@@ -3,17 +3,19 @@
 
 use std::time::{Duration, Instant};
 
-use domain::extension::{Access, Ending, EntryPoint, InvocationLimits, Manifest, QuarantineChange};
+use domain::extension::{
+    Access, Ending, EntryPoint, InvocationLimits, Manifest, QuarantineChange, Warning,
+};
 use domain::policy::ExtensionId;
 
 use super::{
     Call, ExtensionState, ExtensionStates, Invocation, LineLevel, LoadedExtension, LogLine,
-    NoSurroundings, Sandbox, Surroundings,
+    NoSurroundings, Occurrence, Sandbox, Surroundings,
 };
 use crate::configuration::walk::shown_up_to;
 use crate::telemetry::catalogue::{
-    EXTENSION_DENIALS, EXTENSION_INVOCATION_DURATION, EXTENSION_INVOCATIONS, EXTENSION_LINES,
-    EXTENSION_OUT_OF_PHASE, EXTENSION_QUARANTINES, PROPOSALS_REFUSED,
+    EVENTS_REFUSED, EXTENSION_DENIALS, EXTENSION_INVOCATION_DURATION, EXTENSION_INVOCATIONS,
+    EXTENSION_LINES, EXTENSION_OUT_OF_PHASE, EXTENSION_QUARANTINES, PROPOSALS_REFUSED,
 };
 use crate::telemetry::{Label, Metrics};
 
@@ -188,6 +190,7 @@ where
         let sandbox = ports.sandbox;
         let mut result = sandbox.run(extension.module, call, extension.access, surroundings);
         let time = started.elapsed();
+        result.ending = held_responsible(call, result.ending);
         let judged = match &result.ending {
             Ending::Completed => match judge(&result, surroundings) {
                 Ok(done) => Judged::Done(done),
@@ -239,22 +242,50 @@ pub(super) fn count(
     }
 }
 
+/// How `call` ended, which is no failure if it used up what another plugin left it: that was too
+/// little, which is nobody's fault.
+fn held_responsible(call: &Call, ending: Ending) -> Ending {
+    let caused = matches!(call.event, Some(Occurrence::Plugin { .. }));
+    if caused && matches!(ending, Ending::OutOfWork | Ending::OutOfTime) {
+        Ending::UsedUp
+    } else {
+        ending
+    }
+}
+
+/// Says once in a minute that `emitter` left too little of its share for the `calls` that its events
+/// would cause (specs/081-plugin-events FR-019).
+pub(super) fn tell_too_little(
+    states: &impl ExtensionStates,
+    emitter: &ExtensionId,
+    calls: usize,
+    now: Duration,
+) {
+    let say = states.update(emitter, |state| {
+        let (voice, say) = state.voice.warn(Warning::TooLittle, now);
+        (ExtensionState { voice, ..state }, say)
+    });
+    if say {
+        tracing::warn!(
+            extension = %emitter,
+            calls,
+            help = "its handler has to end sooner, or to emit fewer events; the documentation has the \
+                    least that each call needs",
+            "an extension left too little time or work for its events, and nobody was told of them; \
+             for a minute this is not said again"
+        );
+    }
+}
+
 /// What of an invocation goes to the log.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Told {
     /// How many denials and lines, in this order.
     lines: usize,
     say_left_out: bool,
-    say: Warnings,
+    /// The warnings that are said now, and not left out because one like it was.
+    say: Vec<Warning>,
     time: Duration,
-}
-
-/// Which warnings about an invocation are said now, and not left out because one like it was.
-#[derive(Clone, Copy, Debug)]
-struct Warnings {
-    slow: bool,
-    out_of_phase: bool,
-    refused: bool,
 }
 
 impl Told {
@@ -270,32 +301,82 @@ impl Told {
         let (voice, allowance) = state.voice.allow(end, wanted, result.lines_left_out > 0);
         let limits = InvocationLimits::STANDARD;
         let much = result.work > limits.work / 2 || time > limits.time / 2;
-        let (voice, slow) = if much && result.ending == Ending::Completed {
-            voice.slow(end)
-        } else {
-            (voice, false)
-        };
-        let (voice, out_of_phase) = if result.out_of_phase.is_empty() {
-            (voice, false)
-        } else {
-            voice.out_of_phase(end)
-        };
-        let (voice, refused) = if result.refused.is_empty() {
-            (voice, false)
-        } else {
-            voice.refused(end)
-        };
+        let warnings = [
+            (Warning::Slow, much && result.ending == Ending::Completed),
+            (Warning::OutOfPhase, !result.out_of_phase.is_empty()),
+            (Warning::Refused, !result.refused.is_empty()),
+            (Warning::NotEmitted, !result.not_emitted.is_empty()),
+            (Warning::UsedUp, result.ending == Ending::UsedUp),
+        ];
+        let mut voice = voice;
+        let mut say = Vec::new();
+        for (warning, _) in warnings.into_iter().filter(|(_, wanted)| *wanted) {
+            let (next, now) = voice.warn(warning, end);
+            voice = next;
+            say.extend(now.then_some(warning));
+        }
         let told = Self {
             lines: allowance.lines,
             say_left_out: allowance.say_left_out,
-            say: Warnings {
-                slow,
-                out_of_phase,
-                refused,
-            },
+            say,
             time,
         };
         (ExtensionState { voice, ..state }, told)
+    }
+
+    fn says(&self, warning: Warning) -> bool {
+        self.say.contains(&warning)
+    }
+
+    /// Writes that the extension used up its part, if that is to be said.
+    fn write_used_up(&self, id: &ExtensionId, entry: &str, work: u64) {
+        if self.says(Warning::UsedUp) {
+            tracing::warn!(
+                extension = %id,
+                entry,
+                work,
+                "an extension used up its part of what another plugin left for its event, and was \
+                 stopped; for a minute this is not said again"
+            );
+        }
+    }
+
+    /// Writes and counts the proposals and the events that were refused.
+    fn write_refusals(
+        &self,
+        metrics: &impl Metrics,
+        id: &ExtensionId,
+        entry: &str,
+        result: &Invocation,
+    ) {
+        result.refused.iter().for_each(|(reason, times)| {
+            let name = reason.as_str();
+            metrics.add(&PROPOSALS_REFUSED, *times, &[Label::new("reason", name)]);
+            if self.says(Warning::Refused) {
+                tracing::warn!(
+                    extension = %id,
+                    entry,
+                    reason = name,
+                    times,
+                    help = %reason,
+                    "a proposal of an extension was refused; for a minute this is not said again"
+                );
+            }
+        });
+        result.not_emitted.iter().for_each(|(reason, times)| {
+            let name = reason.as_str();
+            metrics.add(&EVENTS_REFUSED, *times, &[Label::new("reason", name)]);
+            if self.says(Warning::NotEmitted) {
+                tracing::warn!(
+                    extension = %id,
+                    entry,
+                    reason = name,
+                    times,
+                    help = %reason,
+                    "an event of a plugin was refused; for a minute this is not said again"
+                );
+            }
+        });
     }
 
     /// Writes that to the log, and counts everything. What an extension wrote is data of an event,
@@ -325,7 +406,7 @@ impl Told {
         result.out_of_phase.iter().for_each(|(call, times)| {
             let call = call.as_str();
             metrics.add(&EXTENSION_OUT_OF_PHASE, *times, &[Label::new("call", call)]);
-            if self.say.out_of_phase {
+            if self.says(Warning::OutOfPhase) {
                 tracing::warn!(
                     extension = %id,
                     entry,
@@ -336,20 +417,7 @@ impl Told {
                 );
             }
         });
-        result.refused.iter().for_each(|(reason, times)| {
-            let name = reason.as_str();
-            metrics.add(&PROPOSALS_REFUSED, *times, &[Label::new("reason", name)]);
-            if self.say.refused {
-                tracing::warn!(
-                    extension = %id,
-                    entry,
-                    reason = name,
-                    times,
-                    help = %reason,
-                    "a proposal of an extension was refused; for a minute this is not said again"
-                );
-            }
-        });
+        self.write_refusals(metrics, id, entry, result);
         let lines = self.lines.saturating_sub(result.denied.len());
         result
             .lines
@@ -371,7 +439,7 @@ impl Told {
                 "an extension writes more to the log than it may; for a minute this is not said again"
             );
         }
-        if self.say.slow {
+        if self.says(Warning::Slow) {
             tracing::warn!(
                 extension = %id,
                 entry,
@@ -380,6 +448,7 @@ impl Told {
                 "an extension is slow: it used more than half of what it may"
             );
         }
+        self.write_used_up(id, entry, result.work);
         if result.ending.is_failure() {
             tracing::warn!(
                 extension = %id,

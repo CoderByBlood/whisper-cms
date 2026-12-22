@@ -27,16 +27,29 @@ pub enum NoticeCode {
     ThemeNotChosen,
     /// A plugin may propose what the site's theme never accepts.
     NeverAccepted,
+    /// A plugin that is not loaded, as an event of another that it requires does not fit. Only an
+    /// install tells of this as a notice.
+    EventsNotMatched,
+    /// A plugin that runs without an event of another that does not fit.
+    EventsLeftOut,
+    /// A plugin listens to events of another that the site does not let emit any.
+    NeverEmitted,
+    /// A plugin listens to others, and hears nothing of visitors' requests.
+    RequestsNotObserved,
 }
 
 impl NoticeCode {
     /// Every kind of notice.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 9] = [
         Self::NeedlessGrant,
         Self::GrantWithoutExtension,
         Self::OptionalNotGranted,
         Self::ThemeNotChosen,
         Self::NeverAccepted,
+        Self::EventsNotMatched,
+        Self::EventsLeftOut,
+        Self::NeverEmitted,
+        Self::RequestsNotObserved,
     ];
 
     /// The stable name in reports.
@@ -48,6 +61,10 @@ impl NoticeCode {
             Self::OptionalNotGranted => "optional-not-granted",
             Self::ThemeNotChosen => "theme-not-chosen",
             Self::NeverAccepted => "never-accepted",
+            Self::EventsNotMatched => "events-not-matched",
+            Self::EventsLeftOut => "events-left-out",
+            Self::NeverEmitted => "never-emitted",
+            Self::RequestsNotObserved => "requests-not-observed",
         }
     }
 }

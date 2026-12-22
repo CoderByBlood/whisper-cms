@@ -17,6 +17,7 @@ use domain::extension::{
     Capability, Ending, EventName, Health, HostCall, InvocationLimits, Item, ModuleShape, Need,
     PackageLimits, RequestBudget,
 };
+use domain::plugin_event::{Emission, EmitRefusal, PluginEventName};
 use domain::proposal::{Proposal, ProposalRefusal, ScriptSources};
 use testkit::fakes::{
     FakeCompiled, FakeConfigurationFiles, FakeExtensionStates, FakeMetrics, FakeModuleReader,
@@ -305,7 +306,9 @@ fn request_events_get_the_share_of_one_plugin_and_system_events_an_invocation() 
         .iter()
         .map(|call| {
             (
-                call.event.as_ref().map(domain::extension::Event::name),
+                call.event
+                    .as_ref()
+                    .map(application::extensions::Occurrence::during),
                 call.work,
                 call.time,
             )
@@ -323,7 +326,9 @@ fn request_events_get_the_share_of_one_plugin_and_system_events_an_invocation() 
     let sent = bench.sandbox.calls()[1].event.clone();
     assert_eq!(
         sent,
-        Some(Inputs::defaults(EventName::RequestReceived).event())
+        Some(application::extensions::Occurrence::Host(
+            Inputs::defaults(EventName::RequestReceived).event()
+        ))
     );
 }
 
@@ -344,6 +349,7 @@ fn what_an_invocation_gave_is_compared_with_what_the_step_expects() {
         ],
         lines_left_out: 2,
         denied: [(Capability::ObserveRequests, 1)].into(),
+        not_emitted: BTreeMap::new(),
         refused: [].into(),
         out_of_phase: [(HostCall::EventsRead, 1)].into(),
         answer: None,
@@ -391,6 +397,8 @@ fn what_an_invocation_gave_is_compared_with_what_the_step_expects() {
             out_of_phase: [(HostCall::EventsRead, 1)].into(),
             proposals: Vec::new(),
             refused: BTreeMap::new(),
+            emitted: Vec::new(),
+            not_emitted: BTreeMap::new(),
             decisions: Vec::new(),
             work: 9,
             answer: None,
@@ -562,4 +570,148 @@ fn a_handler_that_fails_proposes_nothing() {
     let result = &reports[0].steps[0].result;
     assert_eq!(result.outcome, Outcome::Fault);
     assert_eq!(result.proposals, []);
+}
+
+/// The plugin `acme/cart`, which emits `cart.filled` and listens to `acme/shop:sold`.
+fn cart() -> Package {
+    Package::plugin("acme/cart", "1.0.0")
+        .subscribing(&["request.received"])
+        .requesting(Capability::ObserveRequests, Need::Optional)
+        .requesting(Capability::EmitEvents, Need::Required)
+        .requesting(Capability::Log, Need::Optional)
+        .stating("[emits.\"cart.filled\"]\nvalues = { product = \"text\" }\n[listens.\"acme/shop:sold\"]\nvalues = { product = \"text\" }\n")
+        .with("module.wasm", &module("handler"))
+}
+
+/// What the runs of `cart` with `sandbox` give that are sent `sent`, where the test grants `grants`.
+fn carted(sandbox: FakeSandbox, grants: &[Capability], sent: Sent) -> (Bench, StepResult) {
+    let bench = Bench::new(&cart(), sandbox);
+    let expect = Expectation::default();
+    let trial = Trial {
+        grants: Some(grants.iter().copied().collect()),
+        ..trial("events", vec![Step { sent, expect }])
+    };
+    let mut reports = bench.run(vec![trial]);
+    let result = reports.remove(0).steps.remove(0).result;
+    (bench, result)
+}
+
+/// The event `event` of `acme/shop`, with the values that `cart` uses.
+fn sold(event: &str, during: EventName) -> Sent {
+    let package = Package::plugin("acme/shop", "1.0.0")
+        .subscribing(&["system.started"])
+        .requesting(Capability::EmitEvents, Need::Required)
+        .requesting(Capability::Log, Need::Optional)
+        .stating(&format!(
+            "[emits.\"{event}\"]\nvalues = {{ product = \"text\" }}\n"
+        ))
+        .with("module.wasm", &module("handler"));
+    let bench = Bench::new(&package, FakeSandbox::default());
+    let manifest = bench.load().unwrap().manifest().clone();
+    let json = format!(r#"{{"event":"{event}","data":{{"product":"A-17"}}}}"#);
+    let emission = Emission::parse(json.as_bytes(), &manifest.emits).unwrap();
+    let shape = &manifest.emits.values().next().unwrap().shape;
+    Sent::PluginEvent {
+        event: emission.for_subscriber(manifest.id(), shape),
+        during,
+    }
+}
+
+const BOTH: [Capability; 2] = [Capability::EmitEvents, Capability::ObserveRequests];
+
+/// specs/081-plugin-events/contracts/test-file.md.
+#[test]
+fn an_event_of_another_plugin_comes_with_the_part_of_an_only_subscriber() {
+    let limits = InvocationLimits::STANDARD;
+    for (during, whole) in [
+        (
+            EventName::ContentResolved,
+            RequestBudget::STANDARD.share(1, &limits),
+        ),
+        (EventName::SystemStarted, (limits.work, limits.time)),
+    ] {
+        let (bench, result) = carted(FakeSandbox::default(), &BOTH, sold("sold", during));
+        assert_eq!(result.outcome, Outcome::Completed);
+        let calls = bench.sandbox.calls();
+        let call = &calls[1];
+        let part = RequestBudget::parts(whole, 1, &limits).unwrap();
+        assert_eq!((call.work, call.time), part);
+        let Some(application::extensions::Occurrence::Plugin {
+            event,
+            during: then,
+        }) = &call.event
+        else {
+            panic!("{call:?}");
+        };
+        let name = PluginEventName::parse("acme/shop:sold").unwrap();
+        assert_eq!((event.name(), *then), (&name, during));
+    }
+}
+
+#[test]
+fn an_event_of_another_plugin_needs_a_subscription_and_the_grant_for_requests() {
+    let run = |grants: &[Capability], sent| {
+        let (bench, result) = carted(FakeSandbox::default(), grants, sent);
+        (result.outcome, bench.sandbox.runs().len() - 1)
+    };
+    let emit = &BOTH[..1];
+    let request = || sold("sold", EventName::ResponseSent);
+    assert_eq!(run(emit, request()), (Outcome::NotSubscribed, 0));
+    assert_eq!(run(&BOTH, request()), (Outcome::Completed, 1));
+    let system = sold("sold", EventName::SystemStopping);
+    assert_eq!(run(emit, system), (Outcome::Completed, 1));
+    let other = sold("lost", EventName::SystemStopping);
+    assert_eq!(run(&BOTH, other), (Outcome::NotSubscribed, 0));
+}
+
+#[test]
+fn a_part_that_is_used_up_has_its_own_outcome() {
+    let started = Invocation::ended(Ending::Completed);
+    let sandbox = FakeSandbox::default().running(
+        &module("handler"),
+        [started, Invocation::ended(Ending::OutOfWork)],
+    );
+    let (_, result) = carted(sandbox, &BOTH, sold("sold", EventName::ContentResolved));
+    assert_eq!(result.outcome, Outcome::UsedUp);
+    assert!(Outcome::OverBudget.admits(result.outcome));
+}
+
+#[test]
+fn what_a_plugin_emits_is_taken_as_a_server_takes_it_and_goes_nowhere() {
+    let events = [
+        r#"{"event":"cart.filled","data":{"product":"A"}}"#,
+        r#"{"event":"cart.filled","data":{}}"#,
+        r#"{"event":"cart.lost","data":{}}"#,
+    ];
+    let emitting = || FakeSandbox::default().emitting(&module("handler"), &events);
+    let received = || Sent::Event(Inputs::defaults(EventName::RequestReceived));
+    let (bench, result) = carted(emitting(), &BOTH, received());
+    let emitted: Vec<_> = result
+        .emitted
+        .iter()
+        .map(|one| one.to_json().to_string())
+        .collect();
+    assert_eq!(
+        emitted,
+        [r#"{"event":"cart.filled","values":{"product":"A"}}"#]
+    );
+    let refused = [(EmitRefusal::NotDeclared, 1), (EmitRefusal::Values, 1)];
+    assert_eq!(result.not_emitted, refused.into());
+    // The start and the handler.
+    assert_eq!(bench.sandbox.runs().len(), 2);
+
+    // The handler of such an event may emit none.
+    let sent = sold("sold", EventName::ContentResolved);
+    let (_, result) = carted(emitting(), &BOTH, sent);
+    assert_eq!(result.emitted, []);
+    assert_eq!(result.out_of_phase, [(HostCall::EventsEmit, 3)].into());
+
+    let started = Invocation::ended(Ending::Completed);
+    let fault = Invocation::ended(Ending::Fault {
+        reason: "boom".to_owned(),
+    });
+    let failing = emitting().running(&module("handler"), [started, fault]);
+    let (_, result) = carted(failing, &BOTH, received());
+    assert_eq!(result.outcome, Outcome::Fault);
+    assert_eq!(result.emitted, []);
 }

@@ -197,6 +197,7 @@ version = "0.1.0"
 dependencies = [
  "application",
  "domain",
+ "serde",
  "serde_json",
  "tempfile",
  "testkit",

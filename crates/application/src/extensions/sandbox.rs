@@ -5,8 +5,10 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use domain::extension::{
-    Access, Capability, Ending, EntryPoint, Event, Health, HostCall, InvocationLimits, Phase, Voice,
+    Access, Capability, Ending, EntryPoint, Event, EventName, Health, HostCall, InvocationLimits,
+    Phase, Voice,
 };
+use domain::plugin_event::{EmitRefusal, PluginEvent};
 use domain::policy::ExtensionId;
 use domain::proposal::ProposalRefusal;
 use domain::theme::LookupProblem;
@@ -59,6 +61,8 @@ pub struct Invocation {
     pub out_of_phase: BTreeMap<HostCall, u64>,
     /// How often a proposal was refused for each reason (specs/026-plugin-response-proposals).
     pub refused: BTreeMap<ProposalRefusal, u64>,
+    /// How often an event that it emitted was refused for each reason (specs/081-plugin-events).
+    pub not_emitted: BTreeMap<EmitRefusal, u64>,
     /// What a theme's handler answered last, if it answered (specs/025-theme-runtime). It is as the
     /// extension made it, but of one that is larger than
     /// [`AnswerLimits::BYTES`](domain::theme::AnswerLimits::BYTES) only one byte more is kept.
@@ -77,6 +81,7 @@ impl Invocation {
             denied: BTreeMap::new(),
             out_of_phase: BTreeMap::new(),
             refused: BTreeMap::new(),
+            not_emitted: BTreeMap::new(),
             answer: None,
         }
     }
@@ -95,7 +100,8 @@ pub enum LookupRefusal {
 
 /// What the handler of a route can ask while it runs (specs/025-theme-runtime
 /// contracts/host-interface.md), and what takes the proposals of the handler of an event
-/// (specs/026-plugin-response-proposals contracts/host-interface.md). It lives as long as one
+/// (specs/026-plugin-response-proposals contracts/host-interface.md) and the events that it emits
+/// (specs/081-plugin-events contracts/host-interface.md). It lives as long as one
 /// invocation. What an implementation does not say has no answer.
 pub trait Surroundings {
     /// The answer to `lookup`, as JSON. It has nothing that visitors do not see.
@@ -125,6 +131,16 @@ pub trait Surroundings {
         let _ = (call, proposal);
         Err(ProposalRefusal::TooLate)
     }
+
+    /// Checks and keeps `event`, which was emitted: JSON that nothing is known of.
+    ///
+    /// # Errors
+    ///
+    /// Why it is refused. Where nothing is declared, no event is.
+    fn emit(&mut self, event: &[u8]) -> Result<(), EmitRefusal> {
+        let _ = event;
+        Err(EmitRefusal::NotDeclared)
+    }
 }
 
 /// The surroundings of a call that asks for nothing and proposes nothing: they have nothing.
@@ -144,13 +160,56 @@ pub struct RouteCall {
     pub found: String,
 }
 
+/// An event that a handler gets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Occurrence {
+    /// One of WhisperCMS.
+    Host(Event),
+    /// One of another plugin (specs/081-plugin-events).
+    Plugin {
+        /// The event.
+        event: PluginEvent,
+        /// The event of WhisperCMS whose handler emitted it.
+        during: EventName,
+    },
+}
+
+impl Occurrence {
+    /// The event of WhisperCMS that is handled, or during which this one was emitted.
+    #[must_use]
+    pub const fn during(&self) -> EventName {
+        match self {
+            Self::Host(event) => event.name(),
+            Self::Plugin { during, .. } => *during,
+        }
+    }
+
+    /// The number that the handler gets.
+    #[must_use]
+    pub const fn number(&self) -> i32 {
+        match self {
+            Self::Host(event) => event.name().number(),
+            Self::Plugin { .. } => PluginEvent::NUMBER,
+        }
+    }
+
+    /// Its data, which `whispercms:events` `read` gives.
+    #[must_use]
+    pub fn data(&self) -> &str {
+        match self {
+            Self::Host(event) => event.data(),
+            Self::Plugin { event, .. } => event.data(),
+        }
+    }
+}
+
 /// What to run of a module, and how much it may take (specs/022-event-bus-phases research R8).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Call {
     /// The function that is called.
     pub entry: EntryPoint,
     /// The event that it handles, which `whispercms:events` `read` gives.
-    pub event: Option<Event>,
+    pub event: Option<Occurrence>,
     /// The request that it answers, which `whispercms:theme` `request` and `found` give.
     pub route: Option<RouteCall>,
     /// The most units of work that it may do, if the limits of an invocation allow as many.
@@ -176,6 +235,22 @@ impl Call {
     /// The handling of `event`, with at most `work` and `time`.
     #[must_use]
     pub const fn event(event: Event, work: u64, time: Duration) -> Self {
+        Self::of(Occurrence::Host(event), work, time)
+    }
+
+    /// The handling of `event` of another plugin, which was emitted `during` one of WhisperCMS, with at
+    /// most `work` and `time`.
+    #[must_use]
+    pub const fn plugin_event(
+        event: PluginEvent,
+        during: EventName,
+        work: u64,
+        time: Duration,
+    ) -> Self {
+        Self::of(Occurrence::Plugin { event, during }, work, time)
+    }
+
+    const fn of(event: Occurrence, work: u64, time: Duration) -> Self {
         Self {
             entry: EntryPoint::Event,
             event: Some(event),
@@ -207,7 +282,15 @@ impl Call {
         };
         self.event
             .as_ref()
-            .map_or(otherwise, |event| event.name().phase())
+            .map_or(otherwise, |event| event.during().phase())
+    }
+
+    /// Whether it may make `call`: what its phase allows, but what handles an event of a plugin may
+    /// not emit another (specs/081-plugin-events research R5).
+    #[must_use]
+    pub fn allows(&self, call: HostCall) -> bool {
+        let second = matches!(self.event, Some(Occurrence::Plugin { .. }));
+        self.phase().allows(call) && !(second && call == HostCall::EventsEmit)
     }
 
     /// The number of the event or of the route, and the length of the event's or the request's data,
@@ -217,7 +300,7 @@ impl Call {
         let small = |number: usize| i32::try_from(number).unwrap_or(i32::MAX);
         let event = self.event.as_ref();
         event
-            .map(|event| (event.name().number(), small(event.data().len())))
+            .map(|event| (event.number(), small(event.data().len())))
             .or_else(|| {
                 let route = self.route.as_ref();
                 route.map(|route| (small(route.number), small(route.request.len())))

@@ -28,7 +28,8 @@
       "required": [
         "format",
         "outcome",
-        "extension"
+        "extension",
+        "notices"
       ],
       "additionalProperties": false,
       "properties": {
@@ -40,6 +41,13 @@
         },
         "extension": {
           "$ref": "#/$defs/extension"
+        },
+        "notices": {
+          "description": "What else there is to know.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/notice"
+          }
         }
       },
       "description": "`whisper extension validate`: the package passed every check."
@@ -98,7 +106,8 @@
         "extension",
         "path",
         "replaced_version",
-        "recovered"
+        "recovered",
+        "notices"
       ],
       "additionalProperties": false,
       "properties": {
@@ -130,6 +139,13 @@
         "recovered": {
           "description": "Whether an extension that an interrupted install had taken away was put back first.",
           "type": "boolean"
+        },
+        "notices": {
+          "description": "What else there is to know of it and the other installed plugins.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/notice"
+          }
         }
       },
       "description": "`whisper extension install`: the package is installed."
@@ -170,6 +186,8 @@
             "homepage",
             "capabilities",
             "events",
+            "emits",
+            "listens",
             "routes"
           ],
           "additionalProperties": false,
@@ -226,6 +244,20 @@
               "type": "array",
               "items": {
                 "$ref": "#/$defs/event"
+              }
+            },
+            "emits": {
+              "description": "The events that it defines for other plugins, in the order of their names (docs/guide/extensions.md).",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/emitted"
+              }
+            },
+            "listens": {
+              "description": "The events of other plugins that it listens to, in the order of their names.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/listened"
               }
             },
             "routes": {
@@ -390,7 +422,9 @@
         "templates",
         "routes",
         "not_accepted",
-        "events"
+        "events",
+        "emits",
+        "listens"
       ],
       "additionalProperties": false,
       "properties": {
@@ -536,6 +570,20 @@
           "items": {
             "$ref": "#/$defs/event"
           }
+        },
+        "emits": {
+          "description": "The events that it defines for other plugins, in the order of their names (docs/guide/extensions.md).",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/emitted"
+          }
+        },
+        "listens": {
+          "description": "The events of other plugins that it listens to, in the order of their names.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/listened"
+          }
         }
       }
     },
@@ -645,6 +693,128 @@
           "items": {
             "type": "string"
           }
+        }
+      }
+    },
+    "value": {
+      "description": "A value of an event that a plugin defines.",
+      "type": "object",
+      "required": [
+        "name",
+        "type",
+        "optional"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Its name.",
+          "type": "string"
+        },
+        "type": {
+          "description": "What it is; `[]` says that it is a list of such.",
+          "enum": [
+            "text",
+            "integer",
+            "number",
+            "boolean",
+            "text[]",
+            "integer[]",
+            "number[]",
+            "boolean[]"
+          ]
+        },
+        "optional": {
+          "description": "Whether it may be missing.",
+          "type": "boolean"
+        }
+      }
+    },
+    "emitted": {
+      "description": "An event that a plugin defines for others.",
+      "type": "object",
+      "required": [
+        "name",
+        "description",
+        "values"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Its name, such as `product.viewed`; other plugins write the plugin's name and `:` before it.",
+          "type": "string"
+        },
+        "description": {
+          "description": "What it means, if the manifest says so.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "values": {
+          "description": "Its values, in the order of their names.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/value"
+          }
+        }
+      }
+    },
+    "listened": {
+      "description": "An event of another plugin that a plugin listens to.",
+      "type": "object",
+      "required": [
+        "name",
+        "need",
+        "values"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "The other plugin and its event, such as `acme/shop:product.viewed`.",
+          "type": "string"
+        },
+        "need": {
+          "description": "Whether the plugin can do without it.",
+          "enum": [
+            "required",
+            "optional"
+          ]
+        },
+        "values": {
+          "description": "The values that it uses, which are all that it gets.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/value"
+          }
+        }
+      }
+    },
+    "notice": {
+      "description": "Something to know that keeps nothing from working.",
+      "type": "object",
+      "required": [
+        "code",
+        "path",
+        "message",
+        "help"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "description": "What it is about, such as `requests-not-observed` (docs/guide/extensions.md lists them).",
+          "type": "string"
+        },
+        "path": {
+          "description": "The file that it is about.",
+          "type": "string"
+        },
+        "message": {
+          "description": "What there is to know, for people.",
+          "type": "string"
+        },
+        "help": {
+          "description": "What can be done.",
+          "type": "string"
         }
       }
     }

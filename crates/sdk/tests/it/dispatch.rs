@@ -60,6 +60,7 @@ fn handlers() -> Handlers<Counting> {
         system_stopping: Some(|stopping, host| {
             let _ = host.info(&stopping.commit);
         }),
+        plugin_events: None,
     }
 }
 

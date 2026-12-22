@@ -50,10 +50,11 @@ impl WasmSandbox {
 pub struct PreparedModule {
     engine: Engine,
     module: Module,
-    /// Whether it asks for the functions of themes, and for those that propose, which cost every
-    /// invocation if they are offered.
+    /// Whether it asks for the functions of themes, for those that propose, and for that which
+    /// emits, which cost every invocation if they are offered.
     themed: bool,
     proposes: bool,
+    emits: bool,
 }
 
 impl fmt::Debug for PreparedModule {
@@ -79,6 +80,7 @@ impl Sandbox for WasmSandbox {
                 PreparedModule {
                     themed: asks(&crate::theme::MODULES),
                     proposes: asks(&crate::proposals::MODULES),
+                    emits: asks(&crate::events::MODULES),
                     engine,
                     module,
                 }
@@ -118,6 +120,7 @@ impl Sandbox for WasmSandbox {
             denied: host.denied,
             out_of_phase: host.out_of_phase,
             refused: host.refused,
+            not_emitted: host.not_emitted,
             answer: host.answer,
         }
     }
@@ -166,17 +169,22 @@ struct Run<'a, S> {
     deadline: Instant,
 }
 
-impl<S: Surroundings> Run<'_, S> {
+/// Offers functions of the host to a module.
+type Offer<'a, S> = fn(&mut Linker<Host<'a, S>>, &Access);
+
+impl<'a, S: Surroundings> Run<'a, S> {
     /// Makes an instance of `module` and calls the entry point of `call`, if it has that.
     fn play(&mut self, module: &PreparedModule, call: &Call, access: &Access) -> Ending {
         self.store.limiter(|host| host);
         let mut linker = Linker::new(&module.engine);
         link(&mut linker, access);
-        if module.themed {
-            crate::theme::link(&mut linker, access);
-        }
-        if module.proposes {
-            crate::proposals::link(&mut linker, access);
+        let more: [(bool, Offer<'a, S>); 3] = [
+            (module.themed, crate::theme::link),
+            (module.proposes, crate::proposals::link),
+            (module.emits, crate::events::link),
+        ];
+        for (_, link) in more.into_iter().filter(|(asks, _)| *asks) {
+            link(&mut linker, access);
         }
         // This cannot be interrupted, nor does the engine count it. Nothing of the module runs, and
         // no more data is copied than the module has.

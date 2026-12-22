@@ -566,3 +566,174 @@ fn every_problem_of_what_is_accepted_is_reported_where_it_is() {
         assert_eq!(problems[0].position.unwrap().line, 6);
     }
 }
+
+/// A plugin that emits two events and listens to two (specs/081-plugin-events).
+fn telling() -> Package {
+    let more = "[emits.\"product.viewed\"]\ndescription = \"Someone looks.\"\n\
+                values = { product = \"text\", ids = \"integer[]?\" }\n[emits.closed]\n\
+                [listens.\"beta/pay:paid\"]\nvalues = { total = \"number\" }\n\
+                [listens.\"beta/pay:failed\"]\nneed = \"optional\"\n";
+    Package::plugin("acme/shop", "1.2.0")
+        .requesting(Capability::EmitEvents, Need::Required)
+        .stating(more)
+        .with("module.wasm", &modules::echoing(1))
+        .requesting(Capability::Log, Need::Optional)
+}
+
+#[test]
+fn the_events_that_a_plugin_emits_and_listens_to_are_read() {
+    let checked = Shop::with(&signed(telling())).check(None, None).unwrap();
+    let manifest = checked.manifest();
+    let text = manifest.to_toml();
+    for part in [
+        "[emits.\"closed\"]\n",
+        "[emits.\"product.viewed\"]\ndescription = \"Someone looks.\"\n\
+         values = { ids = \"integer[]?\", product = \"text\" }\n",
+        "[listens.\"beta/pay:failed\"]\nneed = \"optional\"\n",
+        "[listens.\"beta/pay:paid\"]\nneed = \"required\"\nvalues = { total = \"number\" }\n",
+    ] {
+        assert!(text.contains(part), "{text}");
+    }
+    assert_eq!((manifest.emits.len(), manifest.listens.len()), (2, 2));
+}
+
+#[test]
+fn every_problem_of_the_events_of_plugins_is_reported_where_it_is() {
+    let event = ProblemCode::PluginEvent;
+    let fifty = |count: usize| -> String {
+        let values = (0..count).map(|at| format!("v{at} = \"text\""));
+        values.collect::<Vec<_>>().join(", ")
+    };
+    let events: String = (0..51).fold("[listens]\n".to_owned(), |all, at| {
+        all + &format!("\"beta/pay:e{at}\" = {{}}\n")
+    });
+    let many = format!("[listens.\"b/c:x\"]\nvalues = {{ {} }}\n", fifty(51));
+    let paid = "listens.\"beta/pay:paid\"";
+    for (more, setting, line, code) in [
+        ("listens = 1\n", "listens", 6, ProblemCode::WrongType),
+        (
+            "[listens]\n\"beta/pay:paid\" = 1\n",
+            paid,
+            7,
+            ProblemCode::WrongType,
+        ),
+        ("[listens.paid]\n", "listens.\"paid\"", 6, event),
+        (
+            "[listens.\"beta/pay:Paid\"]\n",
+            "listens.\"beta/pay:Paid\"",
+            6,
+            event,
+        ),
+        (
+            "[listens.\"acme/gallery:x\"]\n",
+            "listens.\"acme/gallery:x\"",
+            6,
+            event,
+        ),
+        (
+            "[listens.\"beta/pay:paid\"]\nneed = \"maybe\"\n",
+            &format!("{paid}.need"),
+            7,
+            ProblemCode::InvalidValue,
+        ),
+        (
+            "[listens.\"beta/pay:paid\"]\nneeds = 1\n",
+            &format!("{paid}.needs"),
+            7,
+            ProblemCode::UnknownSetting,
+        ),
+        (
+            "[listens.\"beta/pay:paid\"]\nvalues = 1\n",
+            &format!("{paid}.values"),
+            7,
+            ProblemCode::WrongType,
+        ),
+        (
+            "[listens.\"beta/pay:paid\"]\nvalues = { a = \"text\", b = \"money\" }\n",
+            &format!("{paid}.values.b"),
+            7,
+            event,
+        ),
+        (
+            "[listens.\"beta/pay:paid\"]\nvalues = { a = 1 }\n",
+            &format!("{paid}.values.a"),
+            7,
+            event,
+        ),
+        (
+            "[listens.\"beta/pay:paid\"]\nvalues = { A = \"text\" }\n",
+            &format!("{paid}.values.A"),
+            7,
+            event,
+        ),
+        (&many, "listens.\"b/c:x\".values", 7, event),
+        (&events, "listens", 6, event),
+        (
+            "[emits.x]\ndescription = 1\n[capabilities.emit-events]\nneed = \"optional\"\n",
+            "emits.\"x\".description",
+            7,
+            ProblemCode::WrongType,
+        ),
+        (
+            "[emits.X]\n[capabilities.emit-events]\nneed = \"optional\"\n",
+            "emits.\"X\"",
+            6,
+            event,
+        ),
+        (
+            "[emits.x]\n",
+            "emits",
+            6,
+            ProblemCode::CapabilityNotRequested,
+        ),
+        (
+            "[capabilities.emit-events]\nneed = \"optional\"\n",
+            "capabilities.emit-events",
+            6,
+            event,
+        ),
+    ] {
+        assert_eq!(found(more), [(setting.to_owned(), line, code)], "{more}");
+    }
+    let own = with("[listens.\"acme/gallery:x\"]\n").remove(0);
+    assert!(own.message.contains("of this plugin itself"), "{own:?}");
+    let twice = found("[listens.X]\nvalues = { A = \"x\" }\n");
+    assert_eq!(twice.len(), 3, "{twice:?}");
+}
+
+#[test]
+fn a_need_that_is_no_text_is_reported_where_it_is() {
+    let setting = "listens.\"beta/pay:paid\".need".to_owned();
+    assert_eq!(
+        found("[listens.\"beta/pay:paid\"]\nneed = 1\n"),
+        [(setting, 7, ProblemCode::WrongType)]
+    );
+}
+
+#[test]
+fn a_theme_neither_emits_nor_listens() {
+    let theme = Package::theme("acme/plain", "1.0.0").stating(
+        "[listens.\"beta/pay:paid\"]\n[emits.x]\n[capabilities.emit-events]\nneed = \"optional\"\n",
+    );
+    let found = problems(Shop::with(&signed(theme)).check(None, None));
+    let settings: Vec<_> = found
+        .iter()
+        .map(|one| (one.setting.as_deref().unwrap_or_default(), one.code))
+        .collect();
+    let code = ProblemCode::PluginEvent;
+    assert_eq!(settings, [("listens", code), ("emits", code)]);
+}
+
+#[test]
+fn a_plugin_that_listens_has_a_handler_and_no_other_has() {
+    let listening = |module: &[u8]| {
+        let package = Package::plugin("acme/gallery", "1.0.0")
+            .requesting(Capability::Log, Need::Optional)
+            .stating("[listens.\"beta/pay:paid\"]\n")
+            .with("module.wasm", module);
+        Shop::with(&signed(package)).check(None, None)
+    };
+    assert!(listening(&modules::echoing(1)).is_ok());
+    let without = problems(listening(&modules::small()));
+    assert_eq!(without[0].code, ProblemCode::EventsWithoutHandler);
+}
