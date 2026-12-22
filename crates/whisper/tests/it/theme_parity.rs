@@ -153,12 +153,15 @@ fn both_languages_show_the_same_pages_in_a_server_and_in_the_harness() {
         );
         let server = Serving::start(&site, &[]);
         for (address, status, to, page) in pages() {
-            let reply = server.get(address);
-            assert_eq!(reply.status, status, "{language} {address}");
+            let reply = server.get_in_time(address, |reply| {
+                reply.status == status && timeless(&reply.text()) == page
+            });
+            let log = server.log();
+            assert_eq!(reply.status, status, "{language} {address}: {log}");
             assert_eq!(reply.header("location"), to, "{language} {address}");
-            assert_eq!(timeless(&reply.text()), page, "{language} {address}");
+            assert_eq!(timeless(&reply.text()), page, "{language} {address}: {log}");
         }
-        let gone = server.get("/ask/status/");
+        let gone = server.get_in_time("/ask/status/", |reply| reply.status == 410);
         assert_eq!(gone.header("content-language"), Some("pt"), "{language}");
         assert_eq!(gone.header("x-robots-tag"), Some("none"), "{language}");
     }
