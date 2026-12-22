@@ -11,6 +11,7 @@ use domain::extension::{
     Capability, EventName, ExtensionKind, HomePage, HostRequirement, Import, Item, ModuleShape,
     Need, ShownText,
 };
+use domain::proposal::{AcceptanceRule, AcceptanceRules};
 use domain::theme::{Route, Routes};
 
 type TestResult = Result<(), String>;
@@ -24,6 +25,7 @@ fn raw() -> RawSettings {
         license: Some("Apache-2.0".to_owned()),
         homepage: Some("https://example.com/hello".to_owned()),
         optional: Vec::new(),
+        ..RawSettings::default()
     }
 }
 
@@ -104,6 +106,18 @@ fn each_setting_comes_from_its_place_in_the_project() {
             "package.metadata.whispercms.optional",
             "whispercms.optional",
         ),
+        (
+            Setting::Scripts,
+            "capabilities",
+            "package.metadata.whispercms.scripts",
+            "whispercms.scripts",
+        ),
+        (
+            Setting::Accepts,
+            "accepts",
+            "package.metadata.whispercms.accepts",
+            "whispercms.accepts",
+        ),
     ];
     assert_eq!(Setting::ALL.len(), places.len());
     for (setting, field, rust, assemblyscript) in places {
@@ -164,6 +178,7 @@ fn every_invalid_setting_is_reported_together() {
         license: Some(String::new()),
         homepage: Some("https://user:secret@example.com".to_owned()),
         optional: vec!["logs".to_owned(), "observe-requests".to_owned()],
+        ..RawSettings::default()
     };
     let Err(problems) = ProjectSettings::new(Language::Rust, &raw) else {
         panic!("the settings are accepted");
@@ -199,7 +214,8 @@ fn every_invalid_setting_is_reported_together() {
         unknown.as_deref(),
         Some(
             "`package.metadata.whispercms.optional` names `logs`, which is not a capability of \
-             this version of WhisperCMS; it has `log`, `observe-requests`, `read-content`"
+             this version of WhisperCMS; it has `add-scripts`, `log`, `observe-requests`, \
+             `propose-responses`, `read-content`"
         )
     );
     assert_eq!(
@@ -388,4 +404,142 @@ fn a_module_without_handlers_or_imports_requests_nothing() -> TestResult {
     assert!(manifest.events.is_empty());
     assert!(manifest.capabilities.is_empty());
     Ok(())
+}
+
+/// An import of `propose` from `module`.
+fn proposing(module: &str) -> Import {
+    Import {
+        module: format!("whispercms:{module}"),
+        name: "propose".to_owned(),
+        item: Item::Function("(i32, i32) -> (i32)".to_owned()),
+    }
+}
+
+/// Each problem of `problems` with its code and what it says.
+fn told(problems: &[SettingsProblem]) -> Vec<(Setting, &'static str, String)> {
+    let problems = problems.iter();
+    problems
+        .map(|one| (one.setting, one.code(), one.to_string()))
+        .collect()
+}
+
+/// specs/026-plugin-response-proposals/contracts/sdk.md, *Build*.
+#[test]
+fn a_module_that_proposes_requests_it_and_needs_the_host_that_has_it() -> TestResult {
+    let mut raw = raw();
+    raw.scripts = vec!["https://Stats.example/js/".to_owned()];
+    let both = vec![proposing("script"), proposing("response")];
+    let settings = settings(&raw)?;
+    assert!(!settings.scripts().is_empty());
+    for imports in [both, vec![proposing("script")]] {
+        let manifest = compose(&settings, &built(&[])?, &shape(imports))
+            .map_err(|problems| format!("{problems:?}"))?;
+        let requests: Vec<_> = manifest.capabilities.keys().copied().collect();
+        assert_eq!(
+            requests,
+            [Capability::AddScripts, Capability::ProposeResponses]
+        );
+        assert_eq!(manifest.host.to_string(), "^0.3.2");
+        let from: Vec<_> = manifest.scripts.iter().collect();
+        assert_eq!(from, ["https://stats.example/js/"]);
+    }
+    let later = Built {
+        host_interface: HostRequirement::parse(">=0.3.2").map_err(|error| error.to_string())?,
+        ..built(&[])?
+    };
+    let manifest = compose(&settings, &later, &shape(vec![proposing("script")]))
+        .map_err(|problems| format!("{problems:?}"))?;
+    assert_eq!(manifest.host.to_string(), ">=0.3.2");
+    Ok(())
+}
+
+#[test]
+fn addresses_of_scripts_are_for_a_module_that_adds_scripts() -> TestResult {
+    let mut raw = raw();
+    raw.scripts = vec!["https://stats.example/js/".to_owned()];
+    let Err(problems) = compose(
+        &settings(&raw)?,
+        &built(&[])?,
+        &shape(vec![proposing("response")]),
+    ) else {
+        return Err("addresses of no script are accepted".to_owned());
+    };
+    let message = "`package.metadata.whispercms.scripts` names addresses of scripts, and the module \
+                   adds no script; delete it";
+    assert_eq!(
+        told(&problems),
+        [(Setting::Scripts, "invalid-value", message.to_owned())]
+    );
+    raw.scripts = vec!["http://stats.example/js/".to_owned()];
+    let problems = ProjectSettings::new(Language::Rust, &raw).err();
+    let codes: Vec<_> = problems
+        .iter()
+        .flatten()
+        .map(SettingsProblem::code)
+        .collect();
+    assert_eq!(codes, ["invalid-value"]);
+    Ok(())
+}
+
+#[test]
+fn a_theme_says_what_it_accepts() -> TestResult {
+    let routes = [Route::parse("GET fallback").map_err(|error| error.to_string())?];
+    let routes = Routes::new(routes.to_vec()).map_err(|problems| format!("{problems:?}"))?;
+    let theme = Built {
+        routes: Some(routes),
+        ..built(&[])?
+    };
+    let compose = |accepts: &[(&str, bool)], built: &Built| -> Result<_, String> {
+        let accepts = accepts.iter();
+        let raw = RawSettings {
+            accepts: accepts
+                .map(|(key, accepted)| ((*key).to_owned(), Some(*accepted)))
+                .collect(),
+            ..raw()
+        };
+        Ok(compose(&settings(&raw)?, built, &shape(Vec::new())))
+    };
+    let some = compose(&[("scripts", false), ("status", true)], &theme)?
+        .map_err(|problems| format!("{problems:?}"))?;
+    assert_eq!(
+        some.accepts,
+        AcceptanceRules::refusing([AcceptanceRule::Scripts])
+    );
+    assert_eq!(some.host.to_string(), "^0.3.2");
+    let all = compose(&[("scripts", true)], &theme)?.map_err(|problems| format!("{problems:?}"))?;
+    assert_eq!(all.accepts, AcceptanceRules::default());
+    assert_eq!(all.host.to_string(), "^0.3");
+    let Err(problems) = compose(&[("scripts", true)], &built(&[])?)? else {
+        return Err("a plugin accepts something".to_owned());
+    };
+    let message = "`package.metadata.whispercms.accepts` says what is accepted, which only themes \
+                   do; delete it";
+    assert_eq!(
+        told(&problems),
+        [(Setting::Accepts, "plugin-accepts", message.to_owned())]
+    );
+    Ok(())
+}
+
+#[test]
+fn what_a_theme_accepts_has_known_keys_and_booleans() {
+    let raw = RawSettings {
+        accepts: vec![
+            ("footer".to_owned(), Some(true)),
+            ("status".to_owned(), None),
+        ],
+        ..raw()
+    };
+    let problems = ProjectSettings::new(Language::AssemblyScript, &raw).err();
+    let problems = told(&problems.unwrap_or_default());
+    let [(_, unknown, keys), (_, odd, boolean)] = problems.as_slice() else {
+        panic!("{problems:?}");
+    };
+    assert_eq!((*unknown, *odd), ("unknown-setting", "invalid-value"));
+    assert!(keys.starts_with("`whispercms.accepts` has `footer`, which is nothing"));
+    assert!(keys.contains("`body_end`"), "{keys}");
+    assert_eq!(
+        boolean,
+        "`status` of `whispercms.accepts` must be `true` or `false`"
+    );
 }

@@ -70,8 +70,8 @@ workspace {
 
                 # Extension code, untrusted; runs only inside the sandbox
                 group "WebAssembly sandbox (untrusted)" {
-                    PluginHandlers = component PluginHandlers "Plugin handlers (observe events, return response proposals, serve plugin endpoints, submit change proposals)" "WebAssembly" "Component,Extension,Untrusted"
-                    ThemeHandlers = component ThemeHandlers "Theme handlers (handle page routes and visitor input, apply response proposals, answer with a template and its context)" "WebAssembly" "Component,Extension,Untrusted"
+                    PluginHandlers = component PluginHandlers "Plugin handlers (observe events, make response proposals, serve plugin endpoints, submit change proposals)" "WebAssembly" "Component,Extension,Untrusted"
+                    ThemeHandlers = component ThemeHandlers "Theme handlers (handle page routes and visitor input, declare which response proposals are accepted, answer with a template and its context)" "WebAssembly" "Component,Extension,Untrusted"
                     Agents = component Agents "Agents of agentic extensions (run as agent tasks, never on the request path; can only submit change proposals)" "WebAssembly" "Component,Extension,Untrusted"
                 }
 
@@ -97,7 +97,7 @@ workspace {
                 WebServer -> EventBus "Takes each admitted request through its phases (RequestPhases, static dispatch); tells it of the stop"
                 EventBus -> ExtensionHost "Runs each subscribed handler with its event and its share of the budget (Sandbox port)"
                 ExtensionHost -> ThemeHandlers "Invokes route handlers (bounded); takes their answers"
-                ExtensionHost -> PluginHandlers "Invokes event handlers (bounded); collects response proposals"
+                ExtensionHost -> PluginHandlers "Invokes event handlers (bounded); collects and checks response proposals"
                 ExtensionHost -> CoreServices "Serves capability-gated host interfaces (content queries, change-proposal submission, outbound network)"
                 ExtensionHost -> PolicyEngine "Checks capabilities and policies"
                 CoreServices -> SignatureVerifier "Verifies the signatures of commits and extension packages"

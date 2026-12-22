@@ -6,6 +6,8 @@
 mod extensions;
 #[path = "support/process.rs"]
 mod process;
+#[path = "support/proposals.rs"]
+mod proposals;
 #[path = "support/serving.rs"]
 mod serving;
 #[path = "support/site.rs"]
@@ -39,6 +41,17 @@ mod index_timing;
 mod init;
 mod integrity;
 mod policy;
+mod proposals_detour;
+mod proposals_development;
+mod proposals_docs;
+mod proposals_hidden;
+mod proposals_hostile;
+mod proposals_order;
+mod proposals_sdk;
+mod proposals_serve;
+mod proposals_theme;
+mod proposals_timing;
+mod proposals_trial;
 mod pull;
 mod pull_signers;
 mod rebuild_index;

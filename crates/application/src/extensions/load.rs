@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use domain::configuration::Fingerprint;
 use domain::extension::{
     Access, Ending, EntryPoint, ExtensionKind, InvocationLimits, ModuleLimits, Need, PackagePath,
+    PluginOrder,
 };
 use domain::policy::{ExtensionId, PolicySet};
 
@@ -67,6 +68,8 @@ pub struct LoadedExtensions<L, T = ()> {
     pub installed: Vec<CheckedPackage>,
     /// Those that are not loaded, in the order of their folders, after anything that is no package.
     pub refused: Vec<RefusedPackage>,
+    /// The order in which their handlers run.
+    pub order: PluginOrder,
 }
 
 impl<L, T> Default for LoadedExtensions<L, T> {
@@ -75,6 +78,7 @@ impl<L, T> Default for LoadedExtensions<L, T> {
             loaded: Vec::new(),
             installed: Vec::new(),
             refused: Vec::new(),
+            order: PluginOrder::default(),
         }
     }
 }
@@ -96,6 +100,7 @@ impl<L, T> LoadedExtensions<L, T> {
                 .collect(),
             installed: self.installed,
             refused: self.refused,
+            order: self.order,
         }
     }
 
@@ -125,13 +130,13 @@ impl<L, T> LoadedExtensions<L, T> {
 /// done with it. Never fails because of a package. Several are tried at a time.
 ///
 /// Of the themes, only `theme`, the one that shows the site, is prepared and tried
-/// (specs/025-theme-runtime research R14).
+/// (specs/025-theme-runtime research R14). Handlers will run in the `order` of the site.
 #[must_use]
 pub fn load_installed<F, D, V, W, M, T, S>(
     ports: &LoadPorts<'_, F, D, V, W, M, T, S>,
     top: &Path,
     policy: &PolicySet,
-    theme: Option<&ExtensionId>,
+    (theme, order): (Option<&ExtensionId>, &PluginOrder),
 ) -> LoadedExtensions<S::Module, T::Templates>
 where
     F: PackageFiles,
@@ -143,7 +148,10 @@ where
     S: Sandbox,
 {
     let metrics = ports.check.metrics;
-    let mut found = LoadedExtensions::default();
+    let mut found = LoadedExtensions {
+        order: order.clone(),
+        ..LoadedExtensions::default()
+    };
     found.refused = each_portion(&ports.check, top, Some(policy), |candidates| {
         let tried = in_parallel(candidates, |candidate| {
             let Candidate {
@@ -218,10 +226,13 @@ fn try_once<S: Sandbox, T>(
         result: Err(CheckError::Refused(Invalid::new(problems))),
     };
     let access = match Access::decide(requests, &policy.granted(&id)) {
-        Ok(access) => access,
+        Ok(access) => access.with_scripts(&policy.scripts(&id)),
         Err(missing) => {
             let file = at(folder, PackagePath::MANIFEST);
-            return refused(not_granted(&file, policy, &id, requests, &missing), None);
+            return refused(
+                not_granted(&file, policy, package.manifest(), &missing),
+                None,
+            );
         }
     };
     let module = match sandbox.prepare(module) {

@@ -9,6 +9,7 @@ use application::index::IndexError;
 use application::serving::{Answer, AnswerError, Answers, Finding, FoundItem, MediaFile, Place};
 use application::themes::SitePage;
 use domain::media::MediaType;
+use domain::proposal::Detour;
 use jiff::Timestamp;
 
 use super::site_files::file;
@@ -57,7 +58,7 @@ impl Gate {
 }
 
 /// Gives the answer set for each path, [`Answer::NotFound`] for any other, and remembers what it
-/// was asked.
+/// was asked. Where a page is set, a detour is followed: with a status, the page is `missing`.
 #[derive(Debug, Default)]
 pub struct FakeAnswers {
     scripts: BTreeMap<String, Scripted>,
@@ -158,11 +159,20 @@ impl FakeAnswers {
 /// A page of a theme that is `html`, with no headers.
 #[must_use]
 pub fn page(html: &str) -> Answer {
-    Answer::Page(SitePage {
+    Answer::Page(site_page(html))
+}
+
+/// A page of the route `fallback` that is `html`, with no headers.
+#[must_use]
+pub fn site_page(html: &str) -> SitePage {
+    SitePage {
         status: 200,
         headers: Vec::new(),
         html: html.to_owned(),
-    })
+        route: Some("fallback".to_owned()),
+        kind: None,
+        added: Vec::new(),
+    }
 }
 
 impl Answers for FakeAnswers {
@@ -184,12 +194,30 @@ impl Answers for FakeAnswers {
     fn answer(
         &self,
         _: Finding,
+        detour: Option<&Detour>,
         asked: impl FnOnce() -> RequestFacts,
         moment: Timestamp,
     ) -> Result<Answer, AnswerError> {
         let RequestFacts { path, query, .. } = asked();
         let script = self.scripts.get(&path);
         self.lock().push((path, query, moment));
+        let page_there = matches!(script, Some(Scripted::Answer(Answer::Page(_))));
+        if let Some(detour) = detour.filter(|_| page_there) {
+            return Ok(match detour {
+                Detour::Redirect { to, permanent } => Answer::Detour {
+                    location: to.as_str().to_owned(),
+                    permanent: *permanent,
+                    route: None,
+                },
+                Detour::Status(status) => {
+                    let missing = SitePage {
+                        status: status.get(),
+                        ..site_page("missing")
+                    };
+                    Answer::Page(missing)
+                }
+            });
+        }
         match script {
             None | Some(Scripted::Fail) => Ok(Answer::NotFound),
             Some(Scripted::Answer(answer)) => Ok(answer.clone()),

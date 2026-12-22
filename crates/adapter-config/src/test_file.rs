@@ -1,19 +1,24 @@
 //! The test files of extensions (specs/024-extension-sdk/contracts/test-file.md,
-//! specs/025-theme-runtime/contracts/test-file.md): TOML read into a [`TestFile`], with every problem
+//! specs/025-theme-runtime/contracts/test-file.md,
+//! specs/026-plugin-response-proposals/contracts/test-file.md): TOML read into a [`TestFile`], with every problem
 //! at its line and column.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use application::configuration::{Key, Node, Position, Value};
+use domain::configuration::BaseAddress;
 use domain::content::{ContentKind, TypeSlug};
 use domain::extension::trial::{
     Expectation, ExpectedAnswer, Get, Inputs, Level, Line, Outcome, Sent, Step, TestFile, Trial,
 };
 use domain::extension::{Capability, EventName, ExtensionKind, HostCall, Manifest};
+use domain::policy::ExtensionId;
+use domain::proposal::{Decision, Proposal, ProposalRefusal, ProposalRules, ScriptSources};
 use domain::repository::CommitId;
 use domain::template::{Decimal, Value as Shown};
 use jiff::Timestamp;
+use serde_json::Value as Json;
 
 use crate::parse::parse;
 
@@ -33,15 +38,32 @@ impl fmt::Display for TestFileProblem {
     }
 }
 
-/// Reads `text` as a test file of the extension that `manifest` describes.
+/// What plugins propose for the page of a theme, as a test file has it.
+#[derive(Clone, Copy, Debug)]
+pub struct WrittenProposal<'a> {
+    /// The folder of the site that the theme shows, as the file has it.
+    pub site: &'a str,
+    /// The path that is asked for.
+    pub path: &'a str,
+    /// The proposal.
+    pub json: &'a Json,
+}
+
+/// Reads `text` as a test file of the extension that `manifest` describes. `check` reads a proposal for
+/// a page of a theme with the rules of its site, and gives `None` when that site cannot be read, which
+/// is no problem of the file.
 ///
 /// # Errors
 ///
 /// Every problem of the file, in the order of their positions: what is not TOML, a key that is
 /// not in the contracts or not valid for its step's event, a value of the wrong type or
-/// out of its range, a `format` other than 1, two tests of the same name, an unknown event, and a
-/// grant that the manifest does not request.
-pub fn test_file(text: &str, manifest: &Manifest) -> Result<TestFile, Vec<TestFileProblem>> {
+/// out of its range, a `format` other than 1, two tests of the same name, an unknown event, a
+/// grant that the manifest does not request, and a proposal that a server would refuse.
+pub fn test_file(
+    text: &str,
+    manifest: &Manifest,
+    check: impl FnMut(&WrittenProposal<'_>) -> Option<Result<Proposal, ProposalRefusal>>,
+) -> Result<TestFile, Vec<TestFileProblem>> {
     let root = parse(text).map_err(|errors| {
         errors
             .into_iter()
@@ -50,6 +72,8 @@ pub fn test_file(text: &str, manifest: &Manifest) -> Result<TestFile, Vec<TestFi
     })?;
     let mut reader = Reader {
         manifest,
+        check,
+        site: String::new(),
         problems: Vec::new(),
     };
     let file = reader.file(&root);
@@ -64,7 +88,7 @@ pub fn test_file(text: &str, manifest: &Manifest) -> Result<TestFile, Vec<TestFi
 
 /// The keys of a file, a test, and an expectation.
 const FILE_KEYS: [&str; 3] = ["format", "site", "test"];
-const TEST_KEYS: [&str; 5] = ["name", "moment", "grants", "start", "step"];
+const TEST_KEYS: [&str; 6] = ["name", "moment", "grants", "scripts", "start", "step"];
 const EXPECT_KEYS: [&str; 6] = [
     "outcome",
     "fault",
@@ -73,8 +97,10 @@ const EXPECT_KEYS: [&str; 6] = [
     "denied",
     "out-of-phase",
 ];
+/// What only a step that sends an event expects as well.
+const PROPOSAL_KEYS: [&str; 2] = ["proposals", "refused"];
 /// What only a step that asks for an address expects as well.
-const ANSWER_KEYS: [&str; 8] = [
+const ANSWER_KEYS: [&str; 9] = [
     "route",
     "status",
     "template",
@@ -83,6 +109,7 @@ const ANSWER_KEYS: [&str; 8] = [
     "page",
     "page-without",
     "redirect",
+    "decisions",
 ];
 
 /// The inputs of `event`.
@@ -117,12 +144,38 @@ fn listed(names: &[&str]) -> String {
 }
 
 /// Reads a file, noting every problem.
-struct Reader<'m> {
+struct Reader<'m, C> {
     manifest: &'m Manifest,
+    /// Reads a proposal for a page of a theme.
+    check: C,
+    /// The folder of the site.
+    site: String,
     problems: Vec<TestFileProblem>,
 }
 
-impl Reader<'_> {
+/// `node` as JSON, in which a date is its text.
+fn json(node: &Node) -> Json {
+    match &node.value {
+        Value::String(text) | Value::DateTime(text) => Json::from(text.as_str()),
+        Value::Integer(number) => Json::from(*number),
+        Value::Float(number) if number.is_finite() => Json::from(*number),
+        Value::Boolean(value) => Json::from(*value),
+        Value::Array(items) => items.iter().map(json).collect(),
+        Value::Table(entries) => {
+            let entries = entries.iter();
+            entries
+                .map(|(key, node)| (key.name.clone(), json(node)))
+                .collect()
+        }
+        // A number that is not finite; TOML has no empty value.
+        _ => Json::Null,
+    }
+}
+
+impl<C> Reader<'_, C>
+where
+    C: FnMut(&WrittenProposal<'_>) -> Option<Result<Proposal, ProposalRefusal>>,
+{
     fn problem(&mut self, position: Position, message: String) {
         self.problems.push(TestFileProblem { position, message });
     }
@@ -272,6 +325,7 @@ impl Reader<'_> {
             return TestFile::default();
         };
         let site = get(entries, "site").and_then(|node| self.site(node));
+        self.site = site.clone().unwrap_or_default();
         let items = self.array(tests, "`test`");
         let mut names = BTreeSet::new();
         let tests = items
@@ -338,7 +392,11 @@ impl Reader<'_> {
                 text
             });
         let grants = get(entries, "grants").map(|grants| self.grants(grants));
-        let start = get(entries, "start").map(|start| self.expectation(start, "`start`"));
+        let scripts = get(entries, "scripts").and_then(|scripts| self.scripts(scripts));
+        let start = get(entries, "start").map(|start| {
+            let nothing = &Inputs::defaults(EventName::SystemStarted);
+            self.expectation(start, "`start`", &EXPECT_KEYS, nothing)
+        });
         let moment = get(entries, "moment").and_then(|moment| self.moment(moment));
         let steps = get(entries, "step").map_or_else(Vec::new, |steps| {
             let items = self.array(steps, "`step`");
@@ -348,6 +406,7 @@ impl Reader<'_> {
             name,
             moment,
             grants,
+            scripts,
             start,
             steps,
         };
@@ -385,6 +444,33 @@ impl Reader<'_> {
                 }
             })
             .collect()
+    }
+
+    /// The addresses that scripts may come from, for a plugin that may add any.
+    fn scripts(&mut self, node: &Node) -> Option<ScriptSources> {
+        if !self
+            .manifest
+            .capabilities
+            .contains_key(&Capability::AddScripts)
+        {
+            let message = "`scripts` is only for a plugin that requests `add-scripts`".to_owned();
+            self.problem(node.position, message);
+            return None;
+        }
+        let items = self.array(node, "`scripts`");
+        let addresses: Vec<String> = items
+            .iter()
+            .filter_map(|item| self.string(item, "an address of `scripts`"))
+            .collect();
+        if addresses.len() < items.len() {
+            return None;
+        }
+        ScriptSources::new(&addresses)
+            .map_err(|(at, problem)| {
+                let position = items.get(at).map_or(node.position, |item| item.position);
+                self.problem(position, format!("`scripts`: {problem}"));
+            })
+            .ok()
     }
 
     fn step(&mut self, node: &Node) -> Step {
@@ -426,18 +512,21 @@ impl Reader<'_> {
             |name| format!("a `{}` step", name.as_str()),
         );
         self.keys(entries, &allowed, &what);
+        let inputs = self.inputs(name, entries);
         let expect = get(entries, "expect").map_or_else(Expectation::default, |expect| {
-            self.expectation(expect, "`expect`")
+            let keys = [&EXPECT_KEYS[..], &PROPOSAL_KEYS].concat();
+            self.expectation(expect, "`expect`", &keys, &inputs)
         });
         Step {
-            sent: Sent::Event(self.inputs(name, entries)),
+            sent: Sent::Event(inputs),
             expect,
         }
     }
 
     /// The step with `entries` that asks for `address`.
     fn get(&mut self, entries: &[(Key, Node)], address: &Node) -> Step {
-        self.keys(entries, &["get", "headers", "expect"], "a `get` step");
+        let keys = ["get", "headers", "proposals", "expect"];
+        self.keys(entries, &keys, "a `get` step");
         let text = self.string(address, "`get`").unwrap_or_default();
         if !self.theme() {
             let message = "only a theme answers addresses; send an event with `send`".to_owned();
@@ -448,16 +537,23 @@ impl Reader<'_> {
         }
         let headers = get(entries, "headers").map(|headers| self.headers(headers));
         let expect = get(entries, "expect").map_or_else(Expectation::default, |expect| {
-            self.expectation_with(
-                expect,
-                "`expect`",
-                &[&EXPECT_KEYS[..], &ANSWER_KEYS].concat(),
-            )
+            let keys = [&EXPECT_KEYS[..], &ANSWER_KEYS].concat();
+            let nothing = &Inputs::defaults(EventName::SystemStarted);
+            self.expectation(expect, "`expect`", &keys, nothing)
+        });
+        let proposals = get(entries, "proposals").map_or_else(Vec::new, |proposals| {
+            let items = self.array(proposals, "`proposals`");
+            let path = text.split('?').next().unwrap_or_default();
+            items
+                .iter()
+                .filter_map(|item| self.proposal_from(item, path))
+                .collect()
         });
         Step {
             sent: Sent::Get(Get {
                 address: text,
                 headers: headers.unwrap_or_default(),
+                proposals,
             }),
             expect,
         }
@@ -554,12 +650,74 @@ impl Reader<'_> {
         commit
     }
 
-    fn expectation(&mut self, node: &Node, what: &str) -> Expectation {
-        self.expectation_with(node, what, &EXPECT_KEYS)
+    /// The proposal `item` for a page of a theme at `path`, with the plugin that it is from.
+    fn proposal_from(&mut self, item: &Node, path: &str) -> Option<(ExtensionId, Proposal)> {
+        let Value::Table(entries) = &item.value else {
+            self.table(item, "a proposal");
+            return None;
+        };
+        let missing = "a proposal must name the plugin that it is from with `from`, such as \
+                       `from = \"acme/notice\"`";
+        let from = self
+            .required(entries, "from", item.position, missing)
+            .and_then(|from| {
+                let text = self.string(from, "`from`")?;
+                let id = ExtensionId::parse(&text).ok();
+                if id.is_none() {
+                    let message = format!("`from` must be the name of a plugin, not `{text}`");
+                    self.problem(from.position, message);
+                }
+                id
+            });
+        let fields = entries.iter().filter(|(key, _)| key.name != "from");
+        let json = fields
+            .map(|(key, node)| (key.name.clone(), json(node)))
+            .collect();
+        let read = (self.check)(&WrittenProposal {
+            site: &self.site,
+            path,
+            json: &json,
+        })?;
+        from.zip(self.taken(item, read))
     }
 
-    /// The expectation of `node`, which may have `keys`.
-    fn expectation_with(&mut self, node: &Node, what: &str, keys: &[&str]) -> Expectation {
+    /// The proposal of `item` that was `read`, or that a server refuses it.
+    fn taken(&mut self, item: &Node, read: Result<Proposal, ProposalRefusal>) -> Option<Proposal> {
+        read.map_err(|refusal| {
+            let name = refusal.as_str();
+            let message = format!("this proposal would be refused as `{name}`: {refusal}");
+            self.problem(item.position, message);
+        })
+        .ok()
+    }
+
+    /// The proposals that a plugin must make of the event of `inputs`, each as the host would have it.
+    fn expected_proposals(&mut self, node: &Node, inputs: &Inputs) -> Vec<Proposal> {
+        let items = self.array(node, "`proposals`");
+        BaseAddress::parse(TestFile::BASE).map_or_default(|base| {
+            let rules = ProposalRules {
+                base: &base,
+                path: inputs.path(),
+                made: inputs.page_is_made(),
+            };
+            // What is inserted is compared as it is: whether a site permits it, the run tells.
+            let read =
+                |item| Proposal::of_a_test(&json(item), &rules, |html| Some(html.to_owned()));
+            items
+                .iter()
+                .filter_map(|item| self.taken(item, read(item)))
+                .collect()
+        })
+    }
+
+    /// The expectation of `node`, which may have `keys`, of what comes of `inputs`.
+    fn expectation(
+        &mut self,
+        node: &Node,
+        what: &str,
+        keys: &[&str],
+        inputs: &Inputs,
+    ) -> Expectation {
         let entries = self.table(node, what);
         self.keys(entries, keys, what);
         let outcomes: Vec<&str> = Outcome::ALL.iter().map(|one| one.as_str()).collect();
@@ -594,6 +752,21 @@ impl Reader<'_> {
         };
         let out_of_phase = get(entries, "out-of-phase")
             .map(|node| self.counts(node, "`out-of-phase`", &calls, call));
+        let proposals = get(entries, "proposals").map(|node| self.expected_proposals(node, inputs));
+        let reasons: Vec<&str> = ProposalRefusal::ALL
+            .iter()
+            .map(|one| one.as_str())
+            .collect();
+        let refused = get(entries, "refused")
+            .map(|node| self.counts(node, "`refused`", &reasons, ProposalRefusal::named));
+        let known: Vec<&str> = Decision::ALL.iter().map(|one| one.as_str()).collect();
+        let decisions = get(entries, "decisions").map(|node| {
+            let items = self.array(node, "`decisions`");
+            items
+                .iter()
+                .filter_map(|item| self.named(item, "a decision", &known, Decision::named))
+                .collect()
+        });
         Expectation {
             outcome,
             fault,
@@ -601,6 +774,9 @@ impl Reader<'_> {
             lines_left_out,
             denied,
             out_of_phase,
+            proposals,
+            refused,
+            decisions,
             answer: self.answer(entries),
         }
     }

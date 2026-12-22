@@ -11,6 +11,7 @@ use domain::configuration::{
     SETTINGS_SCHEMA, SITE_CONFIGURATION_FILE, SITE_SCHEMA, SchemaVersion, ServerSettings,
     SiteConfiguration, SiteDescription, SiteDirectory, SiteTitle, TimeZoneName, time_zone_names,
 };
+use domain::extension::PluginOrder;
 use domain::ingress::{CorsRule, CorsRules, Network, Origin, RateLimit, TrustedProxies};
 use domain::policy::ExtensionId;
 use domain::repository::CommitId;
@@ -1020,6 +1021,29 @@ fn a_theme_is_part_of_a_site_and_of_its_fingerprint_only_when_named() -> TestRes
         assert_eq!(shown.theme(), Some(&theme));
         assert!(prints.insert(shown.fingerprint().to_string()), "{name}");
     }
+    Ok(())
+}
+
+/// specs/026-plugin-response-proposals research R11.
+#[test]
+fn an_order_of_plugins_is_part_of_a_site_and_of_its_fingerprint_only_when_given() -> TestResult {
+    let base = site("Example", None, "UTC", &[("production", "main")])?;
+    assert_eq!(base.plugin_order().names(), []);
+    let (a, b) = (ExtensionId::parse("acme/a")?, ExtensionId::parse("beta/b")?);
+    let with = |names: Vec<ExtensionId>| {
+        let order = PluginOrder::new(names).map_err(|(_, error)| error)?;
+        let site = base.clone().with_plugin_order(order.clone());
+        assert_eq!(site.plugin_order(), &order);
+        Ok::<_, InvalidValue>(site.fingerprint().to_string())
+    };
+    assert_eq!(with(Vec::new())?, base.fingerprint().to_string());
+    let prints = [
+        with(Vec::new())?,
+        with(vec![a.clone()])?,
+        with(vec![a.clone(), b.clone()])?,
+        with(vec![b, a])?,
+    ];
+    assert_eq!(BTreeSet::from(prints).len(), 4);
     Ok(())
 }
 

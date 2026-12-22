@@ -272,6 +272,18 @@ fn a_site_s_theme_reads_back_equal() {
 }
 
 #[test]
+fn a_site_s_order_of_plugins_reads_back_equal() {
+    let ids = ["beta/b", "acme/a"].map(|id| domain::policy::ExtensionId::parse(id).unwrap());
+    let order = domain::extension::PluginOrder::new(ids.to_vec()).unwrap();
+    let site = site(None).unwrap().with_plugin_order(order);
+    let text = render_site_configuration(&site);
+    let read = validate_site(&file("/s/site.toml", &text).unwrap()).unwrap();
+    assert_eq!(read, site, "{text}");
+    assert_eq!(read.fingerprint(), site.fingerprint());
+    assert!(!text.contains("# plugin_order = "), "{text}");
+}
+
+#[test]
 fn a_site_s_own_taxonomies_and_default_category_read_back_equal() {
     use domain::content::{ContentKind, Taxonomies, Taxonomy, TaxonomySlug, TermName, TermPath};
     use std::collections::BTreeSet;

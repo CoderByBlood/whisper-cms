@@ -1,5 +1,6 @@
 //! The markup adapter: turns the Markdown of an item's body into safe HTML behind the
-//! `ContentMarkup` port (specs/016-content-rendering research R4).
+//! `ContentMarkup` port (specs/016-content-rendering research R4), and says what of a plugin's HTML
+//! may be put into a page, and where, behind the `InsertionMarkup` port.
 //!
 //! 1. `markdown` converts Markdown to HTML. Only this step knows Markdown.
 //! 2. `limits` refuses HTML that takes out of proportion long to read, and `finish` resolves its
@@ -8,6 +9,7 @@
 //!    Nothing changes the HTML after it.
 
 mod finish;
+mod insertion;
 mod limits;
 mod markdown;
 mod sanitize;
@@ -15,6 +17,8 @@ mod tags;
 
 use application::markup::{ContentMarkup, Excess, LinkAnswer, MarkupReport};
 use domain::html::{AddressUse, PermittedHtml, RenderedContent};
+
+pub use insertion::Insertions;
 
 /// Markdown as `CommonMark` defines it, with GitHub's tables, task lists, strikethrough, and bare
 /// addresses, and with footnotes.

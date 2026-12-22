@@ -70,6 +70,19 @@ fn a_call_out_of_phase_is_said_once_a_minute_apart_from_slowness() {
     );
 }
 
+#[test]
+fn a_refused_proposal_is_said_once_a_minute_apart_from_the_rest() {
+    let (voice, first) = Voice::default().refused(at(10));
+    let (voice, slow) = voice.slow(at(11));
+    let (voice, second) = voice.refused(at(69));
+    let (voice, phase) = voice.out_of_phase(at(69));
+    let (_, third) = voice.refused(at(70));
+    assert_eq!(
+        [first, slow, second, phase, third],
+        [true, true, false, true, true]
+    );
+}
+
 proptest! {
     #[test]
     fn no_minute_that_began_has_more(

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use domain::address::{Paged, RequestPath};
 use domain::extension::{Ending, InvocationLimits};
+use domain::proposal::{AddedHeader, ErrorStatus, Joining};
 use domain::template::{RenderFailure, TemplateName, Value};
 use domain::theme::{
     AnswerProblem, PAGE_HEADERS, PageHeader, PageKind, RouteMethod, RouteRequest, RouteTarget,
@@ -53,17 +54,31 @@ pub struct SitePage {
     pub headers: Vec<PageHeader>,
     /// Its HTML.
     pub html: String,
+    /// The route of the theme that answered; `None` for a built-in page.
+    pub route: Option<String>,
+    /// The kind of the page; `None` at an address of the theme's own.
+    pub kind: Option<PageKind>,
+    /// The headers that plugins added, in the order in which they are sent.
+    pub added: Vec<AddedHeader>,
 }
 
 impl SitePage {
-    /// The headers that this is sent with when it is the theme's: those of every page, and those that the
-    /// theme set, of which `Cache-Control` takes the place of the page's own.
+    /// The headers that this is sent with when it is the theme's: those of every page, those that the
+    /// theme set, and those that plugins added. `Cache-Control` of the theme, or else of a plugin, takes
+    /// the place of the page's own.
     pub fn sent_headers(&self) -> impl Iterator<Item = (&'static str, &str)> {
-        let own = |name: &str| {
-            name == "cache-control" && self.headers.iter().any(|one| one.name() == name)
-        };
-        let whole = PAGE_HEADERS.into_iter().filter(move |(name, _)| !own(name));
-        whole.chain(self.headers.iter().map(|one| (one.name(), one.value())))
+        let caching = "cache-control";
+        let said = self.headers.iter().any(|one| one.name() == caching)
+            || self
+                .added
+                .iter()
+                .any(|one| one.joining() == Joining::Fallback);
+        let whole = PAGE_HEADERS
+            .into_iter()
+            .filter(move |(name, _)| !said || *name != caching);
+        whole
+            .chain(self.headers.iter().map(|one| (one.name(), one.value())))
+            .chain(self.added.iter().map(|one| (one.name(), one.value())))
     }
 }
 
@@ -104,6 +119,8 @@ pub enum Shown {
         to: String,
         /// Whether it is for good.
         permanent: bool,
+        /// The route of the theme that answered.
+        route: String,
     },
     /// A built-in page.
     BuiltIn {
@@ -155,6 +172,11 @@ enum Without {
 /// What visitors who asked for `wanted` with `asked` are shown of `site`: the page that the handler of
 /// the active theme answers with, or a built-in one. An address of the theme's own has no built-in page.
 ///
+/// With the status `instead`, which a plugin proposed, the theme is asked for the page of what is not
+/// there, and is told the status and nothing of what is there. Its page has this status. If it gives
+/// none, visitors are shown what they would be shown without the status
+/// (specs/026-plugin-response-proposals research R8).
+///
 /// Runs in the span `whisper.theme.answer` with the route and the outcome, and counts and times the
 /// answer. A theme that gives no page is the warning `a theme failed to answer`, with its name and the
 /// route. Nothing of the request or of the page is ever recorded.
@@ -167,6 +189,7 @@ pub fn answer<S, T, E, I, K, P, M>(
     site: &SiteView<'_, I, K, P, M>,
     wanted: &Wanted<'_>,
     asked: &RequestFacts,
+    instead: Option<ErrorStatus>,
 ) -> Result<Shown, AnswerError>
 where
     S: Sandbox,
@@ -177,7 +200,7 @@ where
     P: ContentMarkup,
     M: Metrics,
 {
-    answer_watched(themes, site, wanted, asked).map(|watched| watched.shown)
+    answer_watched(themes, site, wanted, asked, instead).map(|watched| watched.shown)
 }
 
 /// As [`answer`], and also how it came about.
@@ -186,6 +209,7 @@ pub(crate) fn answer_watched<'a, S, T, E, I, K, P, M>(
     site: &SiteView<'_, I, K, P, M>,
     wanted: &Wanted<'a>,
     asked: &RequestFacts,
+    instead: Option<ErrorStatus>,
 ) -> Result<Watched<'a>, AnswerError>
 where
     S: Sandbox,
@@ -196,27 +220,22 @@ where
     P: ContentMarkup,
     M: Metrics,
 {
-    let kind = match wanted {
-        Wanted::Page(shown) => Some(PageKind::of(shown.map(|paged| &paged.target))),
-        Wanted::Own { .. } => None,
-    };
-    let route = route(themes.active.as_ref(), kind.as_ref(), wanted);
-    let span = tracing::info_span!(
-        "whisper.theme.answer",
-        route = route.as_ref().map(|(_, target)| target.to_string()),
-        outcome = tracing::field::Empty,
-        lookups = tracing::field::Empty,
-    );
+    let nothing = Wanted::Page(None);
+    let of_theme = if instead.is_some() { &nothing } else { wanted };
+    let kind = of_theme.kind();
+    let route = route(themes.active.as_ref(), kind.as_ref(), of_theme);
+    let span = answer_span(route.map(|(_, target)| target));
     span.in_scope(|| {
         let started = Instant::now();
         let page = Page {
             themes,
             site,
             about: site.about(),
-            found: found(site, kind.as_ref(), wanted)?,
+            found: found(site, kind.as_ref(), of_theme)?,
+            instead,
         };
         let (told, invocation) = if let (Some(theme), Some(route)) = (&themes.active, route) {
-            page.ask(theme, route, wanted, asked, &span)
+            page.ask(theme, route, of_theme, asked, &span)
         } else {
             let why = Without::Reason("there is no active theme".to_owned());
             (Told::Without(WithoutTheme::None, why), None)
@@ -227,10 +246,17 @@ where
             Told::Unread(_) => "unread",
             Told::Without(why, _) => why.as_str(),
         };
-        let shown = match (told, &kind) {
+        let shown = match (told, wanted.kind()) {
             (Told::Good(shown, template), _) => Ok((shown, template)),
             (Told::Unread(error), _) => Err(error),
-            (Told::Without(why, _), Some(kind)) => Ok((page.built_in(kind, why), None)),
+            (Told::Without(why, _), Some(kind)) => {
+                let found = if instead.is_some() {
+                    found(site, Some(&kind), wanted)
+                } else {
+                    Ok(page.found.clone())
+                };
+                found.map(|found| (page.built_in(kind, &found, why), None))
+            }
             (Told::Without(_, Without::Reason(reason)), None) => {
                 Ok((Shown::Failed { reason }, None))
             }
@@ -250,6 +276,26 @@ where
             invocation,
         })
     })
+}
+
+/// The span of an answer of `route`, if the active theme has one for it.
+fn answer_span(route: Option<&RouteTarget>) -> tracing::Span {
+    tracing::info_span!(
+        "whisper.theme.answer",
+        route = route.map(ToString::to_string),
+        outcome = tracing::field::Empty,
+        lookups = tracing::field::Empty,
+    )
+}
+
+impl Wanted<'_> {
+    /// The kind of the page, unless it is of the theme's own.
+    fn kind(&self) -> Option<PageKind> {
+        match self {
+            Self::Page(shown) => Some(PageKind::of(shown.map(|paged| &paged.target))),
+            Self::Own { .. } => None,
+        }
+    }
 }
 
 /// The number and the target of the route that answers `wanted`, a page of `kind` if it has one.
@@ -294,6 +340,8 @@ struct Page<'a, S: Sandbox, T, E: TemplateEngine, I, K, P, M> {
     about: Value,
     /// The value of what was found.
     found: Value,
+    /// The status that a plugin proposed.
+    instead: Option<ErrorStatus>,
 }
 
 impl<S, T, E, I, K, P, M> Page<'_, S, T, E, I, K, P, M>
@@ -320,15 +368,15 @@ where
             .map(|(name, value)| (name.as_str(), value.as_slice()))
             .collect();
         let none = BTreeMap::new();
-        let (segments, status, found) = match wanted {
-            Wanted::Own { segments, .. } => (segments, 200, "address".to_owned()),
-            Wanted::Page(shown) => {
-                let kind = PageKind::of(shown.map(|paged| &paged.target));
-                (&none, kind.status(), kind.to_string())
-            }
+        let segments = match wanted {
+            Wanted::Own { segments, .. } => segments,
+            Wanted::Page(_) => &none,
         };
+        let kind = wanted.kind();
+        let found = kind.as_ref().map(ToString::to_string);
+        let route = target.to_string();
         let request = RouteRequest {
-            route: &target.to_string(),
+            route: &route,
             method: RouteMethod::Get.as_str(),
             path: &asked.path,
             query: asked.query.as_deref(),
@@ -336,7 +384,8 @@ where
             segments,
             moment: self.site.moment,
             site: &self.about,
-            found: &found,
+            found: found.as_deref().unwrap_or("address"),
+            status: self.instead.map(ErrorStatus::get),
         };
         let call = Call::route(
             RouteCall {
@@ -361,7 +410,7 @@ where
             now,
             |result, asking| match &asking.failed {
                 Some(error) => Ok(Err(error.clone())),
-                None => self.judge(theme, result, asking, status).map(Ok),
+                None => self.judge(theme, result, asking, (route, kind)).map(Ok),
             },
         );
         span.record("lookups", asking.lookups.len());
@@ -381,14 +430,14 @@ where
         (told, invocation)
     }
 
-    /// What the answer in `result` shows, whose status is `status` unless it says otherwise, or why it
-    /// cannot be used.
+    /// What the answer in `result` of `route` shows, for a page of `kind` if it has one, or why it cannot
+    /// be used.
     fn judge(
         &self,
         theme: &ActiveTheme<S::Module, E::Templates>,
         result: &Invocation,
         asking: &Asking<'_, I, K, P, M>,
-        status: u16,
+        (route, kind): (String, Option<PageKind>),
     ) -> Result<(Shown, Option<(TemplateName, Value)>), String> {
         let says = |problem: AnswerProblem| problem.to_string();
         let bytes = result.answer.as_deref();
@@ -404,7 +453,12 @@ where
                 RequestPath::parse(to.as_str(), self.site.site.base_address())
                     .map(|_| {
                         let to = to.as_str().to_owned();
-                        (Shown::Redirect { to, permanent }, None)
+                        let shown = Shown::Redirect {
+                            to,
+                            permanent,
+                            route,
+                        };
+                        (shown, None)
                     })
                     .map_err(|_| says(AnswerProblem::Elsewhere))
             }
@@ -432,10 +486,16 @@ where
                     &settings,
                 )
                 .map(|html| {
+                    let usual = kind.as_ref().map_or(200, PageKind::status);
+                    let instead = self.instead.map(ErrorStatus::get);
+                    let own = own.map(domain::theme::PageStatus::get);
                     let page = SitePage {
-                        status: own.map_or(status, domain::theme::PageStatus::get),
+                        status: instead.or(own).unwrap_or(usual),
                         headers,
                         html,
+                        route: Some(route),
+                        kind,
+                        added: Vec::new(),
                     };
                     (Shown::Page(page), Some((template, context)))
                 })
@@ -444,17 +504,17 @@ where
         }
     }
 
-    /// The built-in page of `kind`, which is shown because of `why`.
-    fn built_in(&self, kind: &PageKind, why: WithoutTheme) -> Shown {
+    /// The built-in page of `kind` with what was `found`, which is shown because of `why`.
+    fn built_in(&self, kind: PageKind, found: &Value, why: WithoutTheme) -> Shown {
         let Some(pages) = &self.themes.built_in else {
             return Shown::Failed {
                 reason: "there are no built-in pages".to_owned(),
             };
         };
-        let values = (&self.found, &self.about);
+        let values = (found, &self.about);
         let zone = self.site.site.time_zone();
         pages
-            .render(&self.themes.engine, self.site.metrics, kind, values, zone)
+            .render(&self.themes.engine, self.site.metrics, &kind, values, zone)
             .map_or_else(
                 |failure| Shown::Failed {
                     reason: format!("a built-in page cannot be made: {failure}"),
@@ -464,6 +524,9 @@ where
                         status: kind.status(),
                         headers: Vec::new(),
                         html,
+                        route: None,
+                        kind: Some(kind),
+                        added: Vec::new(),
                     },
                     why,
                 },

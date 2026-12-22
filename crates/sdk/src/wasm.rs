@@ -1,4 +1,4 @@
-//! The bridge to the host on `wasm32`: the imports of host interface 0.3.1, and what the exports of
+//! The bridge to the host on `wasm32`: the imports of host interface 0.3.2, and what the exports of
 //! `plugin!` and `theme!` call (specs/024-extension-sdk research R3, R9; specs/025-theme-runtime). It is the only code of the
 //! SDK that is not safe Rust, because calling an import is reachable only through FFI.
 
@@ -23,6 +23,20 @@ unsafe extern "C" {
     /// `read(address, capacity) -> length`.
     #[link_name = "read"]
     fn events_read(address: *mut u8, capacity: i32) -> i32;
+}
+
+#[link(wasm_import_module = "whispercms:response")]
+unsafe extern "C" {
+    /// `propose(address, length) -> result`.
+    #[link_name = "propose"]
+    fn response_propose(address: *const u8, length: i32) -> i32;
+}
+
+#[link(wasm_import_module = "whispercms:script")]
+unsafe extern "C" {
+    /// `propose(address, length) -> result`.
+    #[link_name = "propose"]
+    fn script_propose(address: *const u8, length: i32) -> i32;
 }
 
 #[link(wasm_import_module = "whispercms:theme")]
@@ -78,6 +92,18 @@ impl Host for Wasm {
         // faults the invocation for any byte outside the memory (host interface 0.3.0). Any bytes
         // are a valid `u8`.
         unsafe { events_read(into.as_mut_ptr(), capacity) }
+    }
+
+    fn write_proposal(&self, proposal: &[u8]) -> i32 {
+        // SAFETY: the host reads only the bytes of `proposal`, which are borrowed here, in this
+        // module's memory, and faults the invocation for any byte outside it (host interface 0.3.2).
+        // It keeps no reference to them after it returns.
+        unsafe { response_propose(proposal.as_ptr(), length(proposal)) }
+    }
+
+    fn write_script(&self, proposal: &[u8]) -> i32 {
+        // SAFETY: as in `write_proposal`.
+        unsafe { script_propose(proposal.as_ptr(), length(proposal)) }
     }
 }
 

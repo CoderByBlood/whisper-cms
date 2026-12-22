@@ -259,7 +259,7 @@ fn a_request_has_nothing_that_tells_who_asked() {
         ],
     };
     let finding = served.find("/blog/x/", now()).unwrap();
-    served.answer(finding, asked, now()).unwrap();
+    served.answer(finding, None, asked, now()).unwrap();
     assert_eq!(
         called(&served).1,
         concat!(

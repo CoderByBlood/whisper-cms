@@ -13,6 +13,7 @@ mod git;
 mod git_signed;
 mod http2;
 mod index_conformance;
+mod insertion_conformance;
 mod markup_conformance;
 mod metrics_conformance;
 mod packages;

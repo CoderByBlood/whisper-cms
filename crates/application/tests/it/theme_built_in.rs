@@ -1,13 +1,17 @@
 //! The built-in pages: what is shown when a theme shows nothing (specs/025-theme-runtime FR-031 to
 //! FR-033, research R19).
 
-#![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+#![expect(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test helpers: a failure fails the test"
+)]
 
 use std::time::Duration;
 
 use application::extensions::Invocation;
 use application::serving::Answer;
-use application::themes::{BuiltInPages, SitePage};
+use application::themes::BuiltInPages;
 use domain::extension::Ending;
 use domain::template::{RenderReason, TemplateName, Value};
 use testkit::fakes::{FakeSandbox, FakeTemplates};
@@ -44,12 +48,13 @@ fn content() -> Served {
 fn shows_built_in(served: &Served, case: &str) {
     for (request, template, status) in KINDS {
         let answer = ask(served, request, now()).unwrap();
-        let expected = SitePage {
-            status,
-            headers: Vec::new(),
-            html: format!("built-in {}", template.replace('-', " ")),
+        let Answer::BuiltIn(page) = answer else {
+            panic!("{case}: {request}: {answer:?}");
         };
-        assert_eq!(answer, Answer::BuiltIn(expected), "{case}: {request}");
+        let html = format!("built-in {}", template.replace('-', " "));
+        let of = (page.status, page.html.as_str(), page.route.as_deref());
+        assert_eq!(of, (status, html.as_str(), None), "{case}: {request}");
+        assert_eq!((page.headers, page.added), (vec![], vec![]));
         assert_eq!(rendered(served).0.as_str(), template);
     }
 }

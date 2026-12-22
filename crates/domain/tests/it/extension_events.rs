@@ -4,10 +4,11 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
+use domain::configuration::InvalidValue;
 use domain::content::{ContentKind, TypeSlug};
 use domain::extension::{
     Capability, Event, EventLimits, EventName, HostCall, HostInterface, InvocationLimits, Phase,
-    REQUEST_HEADERS, RESPONSE_HEADERS, RequestBudget, Subscriptions,
+    PluginOrder, REQUEST_HEADERS, RESPONSE_HEADERS, RequestBudget, Subscriptions,
 };
 use domain::policy::ExtensionId;
 use domain::repository::CommitId;
@@ -272,7 +273,15 @@ fn each_phase_allows_its_calls() {
         [
             ("start", vec!["log.write"]),
             ("observe", vec![]),
-            ("propose", vec!["log.write", "events.read"]),
+            (
+                "propose",
+                vec![
+                    "log.write",
+                    "events.read",
+                    "response.propose",
+                    "script.propose"
+                ]
+            ),
             (
                 "answer",
                 vec![
@@ -353,8 +362,11 @@ fn subscriptions_keep_each_events_extensions_in_name_order() {
     let both = BTreeSet::from([EventName::RequestReceived, EventName::SystemStarted]);
     let request = BTreeSet::from([EventName::RequestReceived, EventName::ResponseAnswering]);
     let content = BTreeSet::from([EventName::ContentResolved]);
-    let subscriptions =
-        Subscriptions::new([(&b, &both), (&c, &content), (&a, &request), (&a, &request)]);
+    let by_name = PluginOrder::default();
+    let subscriptions = Subscriptions::new(
+        &by_name,
+        [(&b, &both), (&c, &content), (&a, &request), (&a, &request)],
+    );
     assert_eq!(
         subscriptions.handlers(EventName::RequestReceived),
         [a.clone(), b.clone()]
@@ -372,14 +384,56 @@ fn subscriptions_keep_each_events_extensions_in_name_order() {
     );
 
     let system = BTreeSet::from([EventName::SystemStopping]);
-    let quiet = Subscriptions::new([(&a, &system)]);
+    let quiet = Subscriptions::new(&by_name, [(&a, &system)]);
     assert!(quiet.none_for_requests() && !quiet.is_empty());
     assert_eq!(quiet.request_handlers(), 0);
     let sent = BTreeSet::from([EventName::ResponseSent]);
-    assert!(!Subscriptions::new([(&a, &sent)]).none_for_requests());
+    assert!(!Subscriptions::new(&by_name, [(&a, &sent)]).none_for_requests());
     let empty = Subscriptions::default();
     assert!(empty.is_empty() && empty.none_for_requests());
     assert_eq!(empty.text(), "");
+}
+
+/// specs/026-plugin-response-proposals US5.
+#[test]
+fn an_order_puts_those_it_names_first_for_every_event() {
+    let names = ["acme/a", "acme/b", "beta/b", "other/c"];
+    let ids: Vec<_> = names.into_iter().filter_map(id).collect();
+    let events: BTreeSet<_> = EventName::ALL.iter().copied().collect();
+    let order = |names: &[&str]| {
+        let order = PluginOrder::new(names.iter().copied().filter_map(id).collect());
+        let order = order.unwrap_or_default();
+        let subscriptions = Subscriptions::new(&order, ids.iter().map(|id| (id, &events)));
+        let all = EventName::ALL.iter().map(|event| {
+            let handlers = subscriptions.handlers(*event).iter();
+            handlers.map(ToString::to_string).collect::<Vec<_>>()
+        });
+        let all: BTreeSet<_> = all.collect();
+        assert_eq!(all.len(), 1);
+        all.into_iter().next().unwrap_or_default()
+    };
+    assert_eq!(order(&[]), names);
+    // Also one that is not there.
+    assert_eq!(
+        order(&["other/c", "gone/away", "beta/b"]),
+        ["other/c", "beta/b", "acme/a", "acme/b"]
+    );
+}
+
+#[test]
+fn an_order_names_each_plugin_once_and_not_too_many() {
+    let new =
+        |names: Vec<String>| PluginOrder::new(names.iter().filter_map(|name| id(name)).collect());
+    let many = |count: usize| (0..count).map(|n| format!("acme/p{n}")).collect::<Vec<_>>();
+    let most = new(many(PluginOrder::MAX));
+    assert_eq!(most.map(|order| order.names().len()), Ok(PluginOrder::MAX));
+    let max = PluginOrder::MAX;
+    assert_eq!(
+        new(many(max + 1)),
+        Err((max, InvalidValue::TooMany { max }))
+    );
+    let twice = ["acme/a", "acme/b", "acme/a", "acme/b"].map(str::to_owned);
+    assert_eq!(new(twice.to_vec()), Err((2, InvalidValue::Duplicate)));
 }
 
 /// A header name: one of the list, a forbidden one, or any other, in any case.
@@ -425,4 +479,15 @@ proptest! {
             prop_assert_eq!(kept == value.as_str(), !cut.iter().any(|name| name == key));
         }
     }
+}
+
+#[test]
+fn proposals_are_possible_while_a_request_can_still_be_answered_otherwise() {
+    for call in [HostCall::ResponsePropose, HostCall::ScriptPropose] {
+        for phase in Phase::ALL {
+            assert_eq!(phase.allows(call), *phase == Phase::Propose, "{phase:?}");
+        }
+    }
+    assert_eq!(HostCall::ResponsePropose.as_str(), "response.propose");
+    assert_eq!(HostCall::ScriptPropose.as_str(), "script.propose");
 }

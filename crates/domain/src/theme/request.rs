@@ -35,6 +35,9 @@ pub struct RouteRequest<'a> {
     pub site: &'a Value,
     /// The kind of what was found.
     pub found: &'a str,
+    /// The status that the page has whatever the answer says, when a plugin proposed one and the theme
+    /// accepts it (specs/026-plugin-response-proposals research R8).
+    pub status: Option<u16>,
 }
 
 impl RouteRequest<'_> {
@@ -58,11 +61,14 @@ impl RouteRequest<'_> {
     ///     moment: Timestamp::UNIX_EPOCH,
     ///     site: &Value::fields([]),
     ///     found: "home",
+    ///     status: None,
     /// };
     /// assert_eq!(
     ///     request.to_json(),
     ///     r#"{"cut":[],"found":"home","headers":{"accept-language":"en"},"method":"GET","moment":"1970-01-01T00:00:00Z","path":"/","query":{"q":["a b","c"]},"route":"home","segments":{},"site":{}}"#
     /// );
+    /// let gone = RouteRequest { status: Some(410), ..request };
+    /// assert!(gone.to_json().ends_with(r#""site":{},"status":410}"#));
     /// ```
     #[must_use]
     pub fn to_json(&self) -> String {
@@ -73,7 +79,9 @@ impl RouteRequest<'_> {
         }
         let text = |text: &String| Value::text(text);
         let segments = self.segments.iter();
-        let data = Value::fields([
+        let status = self.status.map(|status| Value::Integer(status.into()));
+        let status = status.map(|status| ("status", status));
+        let fields = [
             ("route", Value::text(self.route)),
             ("method", Value::text(self.method)),
             ("path", Value::text(self.path)),
@@ -94,8 +102,8 @@ impl RouteRequest<'_> {
             ("moment", Value::text(&self.moment.to_string())),
             ("site", self.site.clone()),
             ("found", Value::text(self.found)),
-        ]);
-        to_json(&data, "request")
+        ];
+        to_json(&Value::fields(fields.into_iter().chain(status)), "request")
     }
 }
 

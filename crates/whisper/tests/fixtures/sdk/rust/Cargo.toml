@@ -14,6 +14,7 @@ members = [
     "panics",
     "out-of-phase",
     "parity",
+    "proposals",
     "broken-unknown-event",
     "broken-wrong-data",
     "broken-twice",

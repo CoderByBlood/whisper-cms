@@ -8,6 +8,7 @@ use domain::extension::{
     HostRequirement, Incompatible, Manifest, Need, ShownText, installed_at,
 };
 use domain::policy::ExtensionId;
+use domain::proposal::{AcceptanceRule, AcceptanceRules, Place, ScriptSources};
 use domain::template::TemplateLanguage;
 use domain::theme::{Route, Routes};
 
@@ -99,10 +100,12 @@ fn a_range_that_excludes_the_host_says_who_has_to_be_updated() -> TestResult {
 
 #[test]
 fn the_host_interface_has_a_version_of_its_own() {
-    assert_eq!(HostInterface::CURRENT.to_string(), "0.3.1");
-    // Plugins made for 0.3.0 still work.
-    let before = HostRequirement::parse("^0.3").map(|range| range.check(&HostInterface::CURRENT));
-    assert_eq!(before, Ok(Ok(())));
+    assert_eq!(HostInterface::CURRENT.to_string(), "0.3.2");
+    // What was made for 0.3.0 and 0.3.1 still works.
+    for range in ["^0.3", "^0.3.1", "^0.3.2"] {
+        let given = HostRequirement::parse(range).map(|range| range.check(&HostInterface::CURRENT));
+        assert_eq!(given, Ok(Ok(())), "{range}");
+    }
 }
 
 #[test]
@@ -241,5 +244,36 @@ fn a_manifest_is_written_in_the_order_of_its_schema() -> TestResult {
          routes = [\"GET post\", \"GET /projects/{name}/\", \"GET fallback\"]\n\
          template_language = \"jinja\"\n"
     );
+    theme.accepts = AcceptanceRules::refusing([
+        AcceptanceRule::Place(Place::BodyStart),
+        AcceptanceRule::ContentPolicy,
+    ]);
+    let end = "\"jinja\"\n\n[accepts]\ncontent_policy = false\nbody_start = false\n";
+    assert!(theme.to_toml().ends_with(end), "{}", theme.to_toml());
+    Ok(())
+}
+
+#[test]
+fn a_manifest_may_say_where_scripts_should_come_from() -> TestResult {
+    let mut manifest = Manifest::new(
+        ExtensionId::parse("acme/stats")?,
+        ExtensionVersion::parse("0.1.0")?,
+        ExtensionKind::Plugin,
+        HostRequirement::parse("^0.3.2")?,
+    )?;
+    manifest
+        .capabilities
+        .insert(Capability::AddScripts, Need::Optional);
+    manifest
+        .capabilities
+        .insert(Capability::ProposeResponses, Need::Required);
+    assert!(!manifest.to_toml().contains("from"));
+    manifest.scripts = ScriptSources::new(&["https://b.example/js/", "https://a.example/s.js"])
+        .map_err(|(_, error)| error)?;
+    let expected = "[capabilities.add-scripts]\nneed = \"optional\"\n\
+                    from = [\"https://a.example/s.js\", \"https://b.example/js/\"]\n\n\
+                    [capabilities.propose-responses]\nneed = \"required\"\n";
+    let text = manifest.to_toml();
+    assert!(text.ends_with(expected), "{text}");
     Ok(())
 }

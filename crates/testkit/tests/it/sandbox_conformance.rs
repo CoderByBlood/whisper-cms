@@ -11,8 +11,9 @@ use application::extensions::{
 };
 use domain::extension::{Access, Ending, HostCall, InvocationLimits};
 use domain::policy::ExtensionId;
+use domain::proposal::ProposalRefusal;
 use testkit::attackers::{Expected, hostile_handlers};
-use testkit::conformance::{extension_states, sandbox, surroundings};
+use testkit::conformance::{extension_states, proposing, sandbox, surroundings};
 use testkit::fakes::{FakeExtensionStates, FakeSandbox, FakeSurroundings};
 
 /// A fake that knows the samples of the suite.
@@ -57,7 +58,7 @@ fn fake() -> FakeSandbox {
         .fold(hostile, |fake, one| {
             fake.running(&one.module, [one.expected.clone()])
         });
-    routed
+    proposing(routed)
         .running(&samples.echoing, [writing(small.data())])
         .running(&samples.cramped, [writing("untouched")])
         .running(&samples.outside, [Invocation::ended(fault.clone())])
@@ -72,6 +73,30 @@ fn fake() -> FakeSandbox {
         .running(&samples.writing, [writing("hello")])
         .running(&samples.faulty, [Invocation::ended(fault)])
         .running(&samples.endless, [Invocation::ended(Ending::OutOfWork)])
+}
+
+/// `fake`, which also knows the samples that propose. The suite runs each twice.
+fn proposing(fake: FakeSandbox) -> FakeSandbox {
+    let samples = proposing::proposal_samples();
+    let results = |module: &[u8]| -> Vec<Invocation> {
+        let own = samples.iter().filter(|one| one.module == module);
+        own.flat_map(|one| [one.expected.clone(), one.expected.clone()])
+            .map(|expected| Invocation {
+                // The fake counts what its surroundings refuse.
+                refused: BTreeMap::new(),
+                ..expected
+            })
+            .collect()
+    };
+    samples.iter().fold(fake, |fake, one| {
+        let proposed: Vec<_> = one
+            .proposed
+            .iter()
+            .map(|(call, text)| (*call, text.as_str()))
+            .collect();
+        fake.running(&one.module, results(&one.module))
+            .proposing(&one.module, &proposed)
+    })
 }
 
 #[test]
@@ -161,6 +186,10 @@ fn what_breaks_a_rule_does_not_conform() {
         "reads the request",
         "looks up what it may not",
         "has no memory",
+        "proposes HTML",
+        "is refused as too-late",
+        "proposes without a grant",
+        "proposes from outside its memory",
     ] {
         assert!(error.contains(rule), "{rule}: {error}");
     }
@@ -206,6 +235,21 @@ fn the_fake_surroundings_conform() {
     assert_eq!(fake.asked()[0], surroundings::LOOKUP);
     let mut other = FakeSurroundings::default();
     assert_eq!(other.find(br#"{"item":"/b/"}"#), Ok("null"));
+}
+
+#[test]
+fn the_fake_surroundings_that_take_proposals_conform() {
+    let mut fake = proposing::here();
+    let refusing = fake
+        .clone()
+        .refusing("no proposal", ProposalRefusal::Malformed);
+    assert_eq!(proposing::check(&mut refusing.clone()), Ok(()));
+    let error = proposing::check(&mut fake).unwrap_err();
+    assert!(error.contains("what is no proposal"), "{error}");
+    let error = proposing::check(&mut NoSurroundings).unwrap_err();
+    assert!(error.contains("must be taken"), "{error}");
+    let error = surroundings::check(&mut surroundings::here().taking()).unwrap_err();
+    assert!(error.contains("able to propose"), "{error}");
 }
 
 #[test]

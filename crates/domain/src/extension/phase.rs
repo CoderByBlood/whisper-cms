@@ -73,6 +73,9 @@ impl Phase {
                 Self::Propose | Self::Finalize | Self::System,
                 HostCall::EventsRead
             ) | (
+                Self::Propose,
+                HostCall::ResponsePropose | HostCall::ScriptPropose
+            ) | (
                 Self::Answer,
                 HostCall::ThemeRequest
                     | HostCall::ThemeFound
@@ -104,6 +107,10 @@ pub enum HostCall {
     ContentFind,
     /// `whispercms:content.read`.
     ContentRead,
+    /// `whispercms:response.propose`.
+    ResponsePropose,
+    /// `whispercms:script.propose`.
+    ScriptPropose,
 }
 
 impl HostCall {
@@ -117,6 +124,8 @@ impl HostCall {
         Self::ThemeAnswer,
         Self::ContentFind,
         Self::ContentRead,
+        Self::ResponsePropose,
+        Self::ScriptPropose,
     ];
 
     /// The name in metrics and documentation.
@@ -131,6 +140,8 @@ impl HostCall {
             Self::ThemeAnswer => "theme.answer",
             Self::ContentFind => "content.find",
             Self::ContentRead => "content.read",
+            Self::ResponsePropose => "response.propose",
+            Self::ScriptPropose => "script.propose",
         }
     }
 }

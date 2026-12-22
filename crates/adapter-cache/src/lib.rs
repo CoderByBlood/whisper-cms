@@ -1,5 +1,8 @@
-//! Keeping rendered content, and the sizes of listings, in memory for reuse, within a limit
-//! (specs/018-server-runtime research R6, specs/025-theme-runtime research R6).
+//! Keeping rendered content, the sizes of listings, and cleaned snippets in memory for reuse, within
+//! a limit (specs/018-server-runtime research R6, specs/025-theme-runtime research R6,
+//! specs/026-plugin-response-proposals research R6).
+
+mod snippets;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -9,6 +12,8 @@ use domain::address::Target;
 use domain::content::{ContentId, ContentKind};
 use domain::html::RenderedContent;
 use jiff::Timestamp;
+
+pub use snippets::MemorySnippets;
 
 /// One result may take this part of the limit. A larger one is given but not kept, as it would push
 /// out many others.

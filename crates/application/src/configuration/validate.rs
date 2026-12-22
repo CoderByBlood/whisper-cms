@@ -11,6 +11,7 @@ use domain::configuration::{
 use domain::content::{
     ContentKind, ContentTypes, Taxonomies, Taxonomy, TaxonomySlug, TermName, TermPath,
 };
+use domain::extension::PluginOrder;
 use domain::policy::ExtensionId;
 use domain::repository::CommitId;
 
@@ -73,6 +74,10 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
             .map(|l| l.string().and_then(|s| l.check(ExtensionId::parse(s)))),
         &mut problems,
     );
+    let plugin_order = take(
+        walk.leaf("site.plugin_order").map(plugin_order),
+        &mut problems,
+    );
     let environments = take(
         walk.leaf("environments")
             .map(|l| l.table().and_then(|entries| environments(l, entries))),
@@ -116,12 +121,39 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
             .with_rate_limit(rate_limit)
             .with_cors(cors)
             .with_theme(theme)
+            .with_plugin_order(plugin_order.unwrap_or_default())
             .with_permalinks(permalinks)
             .and_then(|site| site.with_taxonomies(taxonomies).with_content_types(types))
             .ok(),
         _ => None,
     };
     site.ok_or_else(|| Invalid::new(problems))
+}
+
+/// The order of plugins in the list `leaf`, or every name in it that is none.
+fn plugin_order(leaf: &Leaf<'_>) -> Result<PluginOrder, Vec<Problem>> {
+    let Value::Array(elements) = &leaf.node.value else {
+        return Err(vec![leaf.wrong_type(&leaf.node.value)]);
+    };
+    let mut problems = Vec::new();
+    let mut names = Vec::new();
+    for element in elements {
+        let Value::String(name) = &element.value else {
+            problems.push(leaf.wrong_type(&element.value).at(element.position));
+            continue;
+        };
+        match ExtensionId::parse(name) {
+            Ok(name) => names.push(name),
+            Err(error) => problems.push(leaf.problem(&error).at(element.position)),
+        }
+    }
+    if !problems.is_empty() {
+        return Err(problems);
+    }
+    PluginOrder::new(names).map_err(|(at, error)| {
+        let place = elements.get(at).map(|element| element.position);
+        vec![leaf.problem(&error).at(place.unwrap_or(leaf.node.position))]
+    })
 }
 
 /// The names of the site's taxonomies: the built-ins and those the `taxonomies` table of `walk`

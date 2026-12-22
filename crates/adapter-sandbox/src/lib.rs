@@ -10,6 +10,7 @@
 mod engine;
 mod host;
 mod places;
+mod proposals;
 mod states;
 mod theme;
 

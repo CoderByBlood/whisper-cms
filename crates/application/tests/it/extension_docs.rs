@@ -121,6 +121,7 @@ fn every_reason_to_refuse_a_package_is_documented_with_what_to_do() {
         ProblemCode::ThemeEvents,
         ProblemCode::TemplateLanguage,
         ProblemCode::PluginRoutes,
+        ProblemCode::PluginAccepts,
         ProblemCode::RouteSyntax,
         ProblemCode::RouteMethod,
         ProblemCode::RouteKind,
@@ -133,6 +134,8 @@ fn every_reason_to_refuse_a_package_is_documented_with_what_to_do() {
         ProblemCode::ThemeNotInstalled,
         ProblemCode::ThemeNotATheme,
         ProblemCode::ThemeRefused,
+        ProblemCode::PluginNotInstalled,
+        ProblemCode::NotAPlugin,
         ProblemCode::RouteTaken,
         ProblemCode::AssetsTaken,
         ProblemCode::NotForKind,
@@ -539,10 +542,14 @@ fn every_example_taken_from_a_file_is_that_file_byte_for_byte() {
         let wanted = std::fs::read_to_string(&path).unwrap();
         assert_eq!(*text, wanted, "{path}");
     }
-    // Nothing builds an example of AssemblyScript but the tests that build its file.
-    for (file, language, text) in &blocks {
-        assert!(language != &"ts" || file.is_some(), "{text}");
-    }
+    // Nothing builds an example of AssemblyScript but the tests that build its file, and
+    // `proposals_docs` of the crate `whisper`, which builds those that are named for it.
+    let built = DOCS
+        .matches("<!-- proposals: assemblyscript assembly/")
+        .count();
+    let elsewhere =
+        |(file, language, _): &&(Option<&str>, &str, String)| *language == "ts" && file.is_none();
+    assert_eq!(blocks.iter().filter(elsewhere).count(), built);
 }
 
 #[test]

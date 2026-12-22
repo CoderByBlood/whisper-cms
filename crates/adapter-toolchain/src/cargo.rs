@@ -64,6 +64,8 @@ pub fn settings(cargo: &Path, project: &Path) -> Result<RawSettings, ToolchainEr
             license: text(at("license")),
             homepage: text(at("homepage")),
             optional: names(ours("optional")),
+            scripts: names(ours("scripts")),
+            accepts: accepted(ours("accepts")),
         }
     })
 }
@@ -227,6 +229,22 @@ pub fn names(value: Option<&Value>) -> Vec<String> {
         value.as_array().map_or_else(
             || vec![shown(value)],
             |items| items.iter().map(shown).collect(),
+        )
+    })
+}
+
+/// What `value` says that a theme accepts, each by its key. A value that is not a table is a key
+/// that the check of settings does not know.
+pub fn accepted(value: Option<&Value>) -> Vec<(String, Option<bool>)> {
+    value.map_or_else(Vec::new, |value| {
+        value.as_object().map_or_else(
+            || vec![(shown(value), None)],
+            |rules| {
+                let rules = rules.iter();
+                rules
+                    .map(|(key, value)| (key.clone(), value.as_bool()))
+                    .collect()
+            },
         )
     })
 }

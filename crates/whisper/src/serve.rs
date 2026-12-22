@@ -7,12 +7,12 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Instant;
 
-use adapter_cache::MemoryItems;
+use adapter_cache::{MemoryItems, MemorySnippets};
 use adapter_config::{DocumentFrontMatter, TomlFiles};
 use adapter_git::CommitFiles;
 use adapter_http::{IngressRules, Limits, Listening, Server, ServingCertificates, Stopped};
 use adapter_index::RedbIndex;
-use adapter_markup::Markdown;
+use adapter_markup::{Insertions, Markdown};
 use adapter_policy::CedarEngine;
 use adapter_sandbox::{MemoryStates, PreparedModule, WasmSandbox};
 use adapter_secrets::{AnyKeySource, FileSecretsStore};
@@ -26,6 +26,7 @@ use application::configuration::{Overrides, load_settings};
 use application::content::Formats;
 use application::extensions::{CheckedPackage, EventBus, LoadedExtensions, subscriptions};
 use application::index::{IndexStore, RebuildError};
+use application::proposals::{Mode, Proposing};
 use application::repository::SecretCredentials;
 use application::serving::{
     IndexUse, ServedSite, ServedState, StartError, StartPorts, StartStep, StartWarning, Started,
@@ -33,7 +34,7 @@ use application::serving::{
 };
 use application::themes::{ActiveTheme, BuiltInPages, NotShown, Themes};
 use domain::certificate::CertificateFacts;
-use domain::configuration::{Environments, InstanceSettings};
+use domain::configuration::{Environments, InstanceSettings, SiteConfiguration};
 use domain::extension::{Capability, EXTENSIONS_DIRECTORY, EventName, FileRole};
 use domain::ingress::TrustedProxies;
 use domain::policy::ExtensionId;
@@ -56,6 +57,10 @@ use crate::validate::detail;
 /// 50 MB (specs/025-theme-runtime research R20).
 const RENDERED_BYTES: usize = 4 * 1024 * 1024;
 
+/// The most memory that cleaned snippets of plugins are kept in, in bytes
+/// (specs/026-plugin-response-proposals research R6).
+const SNIPPET_BYTES: usize = 1024 * 1024;
+
 /// The built-in pages, which show a site when no theme does (specs/025-theme-runtime research R19).
 const PAGES: [(&str, &str); 4] = [
     ("layout", include_str!("../pages/layout.html")),
@@ -71,7 +76,7 @@ type Index = <RedbIndex as IndexStore>::Index;
 type Extensions = LoadedExtensions<PreparedModule, Compiled>;
 
 /// What runs the extensions' handlers of events.
-type Bus = EventBus<WasmSandbox, MemoryStates, OtelMetrics, Compiled>;
+type Bus = EventBus<WasmSandbox, MemoryStates, OtelMetrics, Insertions, MemorySnippets, Compiled>;
 
 /// The site as this server answers from it.
 type Site = ServedSite<
@@ -88,9 +93,20 @@ type Site = ServedSite<
 /// `whisper serve`.
 pub fn run(args: &ServeArgs, metrics: &OtelMetrics) -> ExitStatus {
     let (Ok(status) | Err(status)) = settings(args, metrics)
-        .and_then(|settings| prepare(args.format, &settings, metrics))
+        .and_then(|settings| prepare((args.format, mode(args)), &settings, metrics))
         .map(|ready| serve(args.format, ready, metrics));
     status
+}
+
+/// How the server shows what plugins do.
+const fn mode(args: &ServeArgs) -> Mode {
+    if args.development {
+        Mode::Development {
+            dry_run: args.dry_run,
+        }
+    } else {
+        Mode::Serving
+    }
 }
 
 /// The instance's settings, with the options and variables of `whisper serve`.
@@ -139,6 +155,7 @@ struct Ready {
 pub struct Announcement {
     format: ReportFormat,
     way: &'static str,
+    mode: Mode,
     /// Whom a certificate may have to be waited for from.
     authority: String,
     url: String,
@@ -164,7 +181,16 @@ impl Announcement {
                     )
                 });
                 let (url, fingerprint) = (&self.url, &self.state.fingerprint);
-                format!("{certificate}serving     {url}  fingerprint {fingerprint}\n")
+                let mode = match self.mode {
+                    Mode::Serving => "",
+                    Mode::Development { dry_run: false } => {
+                        "development answers show what plugins do\n"
+                    }
+                    Mode::Development { dry_run: true } => {
+                        "development dry run: answers show what plugins would do\n"
+                    }
+                };
+                format!("{certificate}{mode}serving     {url}  fingerprint {fingerprint}\n")
             }
             ReportFormat::Json => format!("{}\n", self.json(certificate)),
         });
@@ -193,6 +219,11 @@ impl Announcement {
                 "ends": facts.not_after().to_string(),
             })),
             "index": index_word(self.index),
+            "mode": match self.mode {
+                Mode::Serving => "serving",
+                Mode::Development { dry_run: false } => "development",
+                Mode::Development { dry_run: true } => "dry-run",
+            },
             "theme": self.theme,
             "extensions": self.extensions,
         })
@@ -201,7 +232,7 @@ impl Announcement {
 
 /// Does everything that must succeed before the server answers; listening comes last.
 fn prepare(
-    format: ReportFormat,
+    (format, mode): (ReportFormat, Mode),
     settings: &InstanceSettings,
     metrics: &OtelMetrics,
 ) -> Result<Ready, ExitStatus> {
@@ -275,6 +306,7 @@ fn prepare(
         built_in: BuiltInPages::compile(&Templates, &PAGES),
         began: Instant::now(),
     };
+    let proposing = proposing(mode, &site, themes.active.as_ref());
     let site = ServedSite {
         index,
         site,
@@ -290,9 +322,10 @@ fn prepare(
         metrics.clone(),
         extensions,
         state.commit.clone(),
+        proposing,
     );
     open(
-        format,
+        (format, mode),
         settings,
         site,
         ((state, used, told), events),
@@ -300,9 +333,25 @@ fn prepare(
     )
 }
 
+/// What proposals for `site`, which `theme` shows, are checked and judged with.
+fn proposing(
+    mode: Mode,
+    site: &SiteConfiguration,
+    theme: Option<&ActiveTheme<PreparedModule, Compiled>>,
+) -> Proposing<Insertions, MemorySnippets> {
+    Proposing {
+        rules: theme.map(|theme| theme.accepts().clone()),
+        base: site.base_address().clone(),
+        html: site.html().clone(),
+        mode,
+        markup: Insertions,
+        snippets: MemorySnippets::new(SNIPPET_BYTES),
+    }
+}
+
 /// Finds the way to serve `site`, with its certificate if it needs one, and listens.
 fn open(
-    format: ReportFormat,
+    (format, mode): (ReportFormat, Mode),
     settings: &InstanceSettings,
     site: Site,
     ((state, index, (theme, extensions)), events): ((ServedState, IndexUse, (Value, Value)), Bus),
@@ -311,6 +360,12 @@ fn open(
     let base_address = site.site.base_address();
     let way = ServingWay::of(settings.server(), base_address)
         .map_err(|problems| refuse_way(format, &problems))?;
+    // A proxy on this machine may be there for others.
+    let proxied = settings.server().behind_proxy;
+    let own = matches!(way, ServingWay::SameMachine { .. }) && !proxied;
+    if mode.traces() && !own {
+        return Err(refuse_development(format));
+    }
     let certificates = ServingCertificates::default();
     let keeper = if let ServingWay::Encrypted {
         source,
@@ -357,6 +412,7 @@ fn open(
         announcement: Announcement {
             format,
             way,
+            mode,
             authority,
             url,
             address,
@@ -401,6 +457,17 @@ fn refuse_way(format: ReportFormat, problems: &[WayProblem]) -> ExitStatus {
     let text: String = problems.iter().map(render).collect();
     let messages: Vec<String> = problems.iter().map(ToString::to_string).collect();
     refuse(format, reason, &text, &messages.join("; "));
+    ExitStatus::InvalidConfiguration
+}
+
+/// Reports that others could see what a developer is shown.
+fn refuse_development(format: ReportFormat) -> ExitStatus {
+    let message = "in development mode, answers show which plugins the site has and what they do, and \
+                   this server is not only for this machine";
+    let help = "listen for this machine only, such as at `127.0.0.1:8080`, without a certificate and \
+                without `behind_proxy`; or leave out --development";
+    let text = format!("error: {message}\n  = help: {help}\n");
+    refuse(format, "development_exposed", &text, message);
     ExitStatus::InvalidConfiguration
 }
 
@@ -664,8 +731,37 @@ fn extensions_line(found: &Extensions) -> Option<String> {
     match (loaded.as_slice(), found.refused.as_slice()) {
         ([], []) => None,
         ([], _) => Some("extensions  none\n".to_owned()),
-        _ => Some(format!("extensions  {}\n", loaded.join(", "))),
+        _ => Some(format!(
+            "extensions  {}\n{}",
+            loaded.join(", "),
+            handlers_line(found)
+        )),
     }
+}
+
+/// Who handles each event in which order, if anyone handles one.
+fn handlers_line(found: &Extensions) -> String {
+    let handlers: Vec<_> = handlers(found)
+        .into_iter()
+        .map(|(event, ids)| format!("{event} {}", ids.join(" ")))
+        .collect();
+    if handlers.is_empty() {
+        String::new()
+    } else {
+        format!("handlers    {}\n", handlers.join("; "))
+    }
+}
+
+/// The handlers of each event that has any, in the order in which they run.
+fn handlers(found: &Extensions) -> Vec<(&'static str, Vec<String>)> {
+    let subscriptions = subscriptions(found);
+    let events = EventName::ALL.iter().map(|event| {
+        let ids = subscriptions.handlers(*event).iter();
+        (event.as_str(), ids.map(ToString::to_string).collect())
+    });
+    events
+        .filter(|(_, ids): &(_, Vec<_>)| !ids.is_empty())
+        .collect()
 }
 
 /// `found` as docs/schemas/serve.schema.json describes it.
@@ -711,7 +807,16 @@ fn extensions_json(found: &Extensions) -> Value {
             })
         })
         .collect();
-    json!({ "loaded": loaded, "installed": installed, "refused": refused })
+    let handlers: Vec<Value> = handlers(found)
+        .into_iter()
+        .map(|(event, ids)| json!({ "event": event, "extensions": ids }))
+        .collect();
+    json!({
+        "loaded": loaded,
+        "installed": installed,
+        "refused": refused,
+        "handlers": handlers,
+    })
 }
 
 /// Why the branch of `update` was not moved to the remote's commit.

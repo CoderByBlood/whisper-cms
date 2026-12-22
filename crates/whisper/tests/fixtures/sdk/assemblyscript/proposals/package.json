@@ -1,0 +1,13 @@
+{
+  "name": "proposals",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Proposes everything that a plugin can, and logs what the host says to it.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/proposals",
+    "name": "Proposals",
+    "optional": ["log"],
+    "scripts": ["https://stats.example/js/"]
+  }
+}

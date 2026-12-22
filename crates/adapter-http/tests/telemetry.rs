@@ -7,12 +7,11 @@ use std::time::Duration;
 use adapter_http::{IngressRules, Limits, Listening, Server};
 use application::serving::Answer;
 use application::telemetry::MetricKind;
-use application::themes::SitePage;
 use domain::configuration::BaseAddress;
 use domain::ingress::{CorsRules, RateLimit, TrustedProxies};
 use domain::media::MediaType;
 use jiff::Timestamp;
-use testkit::fakes::{FakeAnswers, FakeMetrics, FakeRequestPhases, Recorded, page};
+use testkit::fakes::{FakeAnswers, FakeMetrics, FakeRequestPhases, Recorded, page, site_page};
 use testkit::http::{Connection, ask, get};
 use testkit::telemetry::capture_process;
 use tracing::Level;
@@ -41,14 +40,7 @@ const REQUESTS: [(&str, &str, &[&str], &str); 17] = [
 fn answers() -> FakeAnswers {
     FakeAnswers::default()
         .with("/secret-post", page("secret"))
-        .with(
-            "/secret-built-in",
-            Answer::BuiltIn(SitePage {
-                status: 200,
-                headers: Vec::new(),
-                html: "secret".to_owned(),
-            }),
-        )
+        .with("/secret-built-in", Answer::BuiltIn(site_page("secret")))
         .with(
             "/secret-own",
             Answer::ThemeFailed {

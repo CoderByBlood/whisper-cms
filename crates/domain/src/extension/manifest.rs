@@ -6,11 +6,12 @@ use std::fmt;
 use url::Url;
 
 use super::{
-    EXTENSIONS_DIRECTORY, EventName, ExtensionVersion, HostRequirement, MANIFEST_SCHEMA, Requests,
-    path,
+    Capability, EXTENSIONS_DIRECTORY, EventName, ExtensionVersion, HostRequirement,
+    MANIFEST_SCHEMA, Requests, path,
 };
 use crate::configuration::{InvalidValue, text};
 use crate::policy::ExtensionId;
+use crate::proposal::{AcceptanceRules, ScriptSources};
 use crate::repository::RepositoryPath;
 use crate::template::TemplateLanguage;
 use crate::theme::Routes;
@@ -171,12 +172,16 @@ pub struct Manifest {
     pub homepage: Option<HomePage>,
     /// The capabilities it requests.
     pub capabilities: Requests,
+    /// The addresses that it would like to add scripts from. Only the site's grant counts.
+    pub scripts: ScriptSources,
     /// The events it subscribes to.
     pub events: BTreeSet<EventName>,
     /// The routes it answers: every theme has some, and no plugin (feature 25).
     pub routes: Option<Routes>,
     /// The language its templates are written in; themes only (feature 23).
     pub template_language: Option<TemplateLanguage>,
+    /// What it accepts of what plugins propose; only that of a theme matters.
+    pub accepts: AcceptanceRules,
 }
 
 impl Manifest {
@@ -202,9 +207,11 @@ impl Manifest {
             license: None,
             homepage: None,
             capabilities: Requests::new(),
+            scripts: ScriptSources::default(),
             events: BTreeSet::new(),
             routes: None,
             template_language: None,
+            accepts: AcceptanceRules::default(),
         })
     }
 
@@ -222,7 +229,8 @@ impl Manifest {
 
     /// The manifest as `extension.toml` has it, in a fixed order: the settings of
     /// [`MANIFEST_SCHEMA`] in the order of the schema, those that are not set left out, and then
-    /// each capability's table in the order of the names (specs/024-extension-sdk/data-model.md).
+    /// each capability's table in the order of the names (specs/024-extension-sdk/data-model.md), and
+    /// what a theme does not accept.
     ///
     /// ```
     /// use domain::extension::{ExtensionKind, ExtensionVersion, HostRequirement, Manifest};
@@ -284,14 +292,22 @@ impl Manifest {
         let settings =
             lines.filter_map(|(key, value)| value.map(|value| format!("{key} = {value}\n")));
         let tables = self.capabilities.iter().map(|(capability, need)| {
+            let from: Vec<_> = self.scripts.iter().map(quoted).collect();
+            let from = (*capability == Capability::AddScripts && !from.is_empty())
+                .then(|| format!("from = [{}]\n", from.join(", ")));
             format!(
-                "\n[capabilities.{capability}]\nneed = {}\n",
-                quoted(need.as_str())
+                "\n[capabilities.{capability}]\nneed = {}\n{}",
+                quoted(need.as_str()),
+                from.unwrap_or_default()
             )
         });
+        let mut refused = self.accepts.refused().peekable();
+        let accepts = refused.peek().map(|_| "\n[accepts]\n".to_owned());
+        let refused = refused.map(|rule| format!("{} = false\n", rule.key()));
         std::iter::once(format!("schema = {MANIFEST_SCHEMA}\n"))
             .chain(settings)
             .chain(tables)
+            .chain(accepts.into_iter().chain(refused))
             .collect()
     }
 }

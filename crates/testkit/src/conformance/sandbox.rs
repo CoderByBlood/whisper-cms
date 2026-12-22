@@ -8,6 +8,7 @@ use domain::extension::{
     Access, Capability, Ending, EntryPoint, Event, HostCall, InvocationLimits, Need,
 };
 
+use super::proposing::{self, proposal_samples};
 use super::surroundings::{here, route, route_samples};
 use super::verdict;
 use crate::attackers::{Expected, hostile_handlers};
@@ -149,6 +150,7 @@ pub fn check(sandbox: &impl Sandbox) -> Result<(), String> {
         events_are_read(sandbox),
         withstands(sandbox),
         routes(sandbox),
+        proposals(sandbox),
     ]
     .into_iter()
     .filter_map(Result::err)
@@ -325,6 +327,28 @@ fn routes(sandbox: &impl Sandbox) -> Result<(), String> {
                 let run = || sandbox.run(&module, &sample.call(), &sample.access(), &mut here());
                 let first = run();
                 sample.accepts(&first) && first == run()
+            });
+            !conforms
+        })
+        .map(|sample| format!("a handler that {} must end as it must", sample.name))
+        .collect();
+    verdict("Sandbox", failed.iter().map(|rule| (false, rule.as_str())))
+}
+
+/// The rules of `whispercms:response` and `whispercms:script` (specs/026-plugin-response-proposals
+/// contracts/host-interface.md): every sample ends as it must, each time.
+fn proposals(sandbox: &impl Sandbox) -> Result<(), String> {
+    let failed: Vec<_> = proposal_samples()
+        .into_iter()
+        .filter(|sample| {
+            let conforms = sandbox.prepare(&sample.module).is_ok_and(|module| {
+                let run = || {
+                    let mut around = proposing::here();
+                    let result = sandbox.run(&module, &sample.call, &sample.access(), &mut around);
+                    (result, around)
+                };
+                let first = run();
+                sample.accepts(&first.0, &first.1) && first == run()
             });
             !conforms
         })

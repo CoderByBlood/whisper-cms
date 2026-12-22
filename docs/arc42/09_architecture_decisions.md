@@ -109,6 +109,11 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-094 | Requests get the phase *answer* between *propose* and *apply* | Plugins see a request before its page is made, and the answer after |
 | AD-095 | Assets are served from the verified commit, at addresses with a version | Browsers may keep them for a year, and nothing unsigned is served |
 | AD-096 | Built-in pages, rendered by the host without any extension, show the content when the active theme gives no page | A broken theme never takes the site down |
+| AD-097 | Proposals are typed values, checked when they are made, and applied by the host to the finished page | A plugin learns at once what is wrong, and no plugin's code touches a page |
+| AD-098 | Themes decide by rules in their package, and what they do not refuse is accepted | A theme needs no code for plugins, and plugins work with themes that never heard of them |
+| AD-099 | Scripts need a capability of their own, whose grant names their addresses | Nobody lets foreign code run in visitors' browsers without knowing |
+| AD-100 | A status or redirect of a plugin is decided before the page is made | The page always suits its status, and what is hidden never reaches the theme |
+| AD-101 | The administrator orders plugins in the site configuration | Who wins is one reviewed line, not a race between plugins |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -1754,3 +1759,83 @@ Four templates in the `whisper` program show an item, a listing, and *not found*
 - A site needs no theme to be read.  
 - A page that a theme hides from visitors is shown while the theme fails (R-30). Hiding is what drafts are for.  
 - Declared fields are not shown, as only a theme knows what they mean.
+
+## 9.98 AD-097 — Proposals Are Typed Values, Applied by the Host
+**Context:**  
+WordPress plugins change pages with filters: code of every plugin runs over the page, and any of them can break or take over all of it. Plugins here are untrusted, and still have to add a header or a notice.
+
+**Decision:**  
+A plugin calls `propose` with the JSON of one proposal: a status, a redirect, a header, or an insertion at one of four places. The host reads it at once into a type of `domain::proposal` that can hold only what is permitted, and answers with a number: taken, or why not. HTML is cleaned by the sanitizer of content, and refused if that would remove anything. After the page is made, the host applies what was taken and accepted. It finds the places with the tokenizer of a browser's parser, and only when something is to be inserted.
+
+**Rationale:**  
+- A wrong proposal is told to the plugin that makes it, in its tests already.  
+- The rest of the system never sees an unchecked proposal.  
+- Rejected: selectors for any element (a plugin would depend on the inner form of a theme, and parsing whole pages is slow); giving the page to plugins (large copies, and they could remove things); proposals as the return value of a handler (one mistake would refuse all of them).
+
+**Consequences:**  
+- Plugins can add to a page, and never change or remove what the theme made.  
+- A handler that fails loses all its proposals, so there is no half of a change.  
+- The list of headers and entries grows only with new versions of the host interface.
+
+## 9.99 AD-098 — Themes Decide by Rules, and Silence Accepts
+**Context:**  
+The constitution gives the theme the last word on proposals. Asking a theme's handler for each page would be a second invocation, with its own budget and failures.
+
+**Decision:**  
+The manifest of a theme has the table `accepts` with nine switches: statuses, redirects, headers, content policies, scripts, and each of the four places. A switch is on unless it says `false`. The host applies them.
+
+**Rationale:**  
+- Rules can be read before a theme is installed, and `whisper validate` can say that a plugin and a theme do not suit each other.  
+- A theme that does not know of plugins works with all of them, as visitors of other systems expect.  
+- Rejected: a handler of the theme that filters (cost, and a further way to fail); accepting only what is listed (every plugin would need changes to every theme).
+
+**Consequences:**  
+- A theme cannot decide by the content of a proposal or by the plugin it comes from. The administrator decides on plugins, by grants.  
+- A rule for single plugins can be added to the table later.
+
+## 9.100 AD-099 — Scripts Need a Capability of Their Own
+**Context:**  
+A script on a page can do everything that a visitor can do there, and reads what the visitor enters. It runs outside the sandbox. Still, counting visits or a comment form needs one.
+
+**Decision:**  
+`add-scripts` is a capability apart from `propose-responses`. Its grant in the policy has a list `scripts` of `https` addresses, and a proposal with any other address is refused. A plugin names the addresses it wants in its manifest, so that a review shows them. Scripts written in the page are never possible.
+
+**Rationale:**  
+- Whoever grants it is told in plain words what whoever controls the address can do.  
+- Rejected: one capability for all proposals (the danger would be hidden among harmless things); any address (a flaw in a plugin would be a flaw of the site); adding the address to the theme's content policy (a plugin would loosen what the theme forbids).
+
+**Consequences:**  
+- Another address needs a new, signed policy.  
+- A theme whose policy does not permit the script stops it in the browser.  
+- What is at the address may change later (R-31).
+
+## 9.101 AD-100 — A Status or Redirect Is Decided Before the Page Is Made
+**Context:**  
+A plugin may say that something is gone. If this were applied to the finished page, the visitor would get the content with the status 410, or the theme would have made a page for nothing.
+
+**Decision:**  
+Statuses and redirects can be proposed in `request.received` and `content.resolved` only. After both, the first that the theme accepts is decided. For a status, the theme makes its page of *not found* with `request.status`, and knows nothing of what was found. The status of the answer is the plugin's.
+
+**Rationale:**  
+- The page and its status agree, in every theme, without work for its author.  
+- Hidden content cannot leak from the theme.  
+- Rejected: a status in `response.answering` (the page is made); a page of the plugin's own (presentation is the theme's).
+
+**Consequences:**  
+- A theme that fails for this page shows the built-in page of the content (AD-096), so a proposed status is no safe way to withdraw something. The guides say so.  
+- A later proposal of another plugin is a conflict, and is told as one.
+
+## 9.102 AD-101 — The Administrator Orders Plugins
+**Context:**  
+The handlers of an event ran in the order of names. Now the order decides who wins, and what comes first on a page.
+
+**Decision:**  
+`site.plugin_order` names plugins that run first, in its order. All others follow in the order of their names. It holds for every event, and for applying proposals. An entry that is no installed plugin stops nothing, and is reported.
+
+**Rationale:**  
+- One list in the signed configuration can be reviewed.  
+- Rejected: priorities that plugins declare, as in WordPress (they race for the first place); an order for each event (hard to follow, and nobody asked for it).
+
+**Consequences:**  
+- A new plugin comes after those that are named, whatever its name is.  
+- A plugin cannot ask to be before another; its guide can.

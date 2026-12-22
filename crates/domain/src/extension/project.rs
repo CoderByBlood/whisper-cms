@@ -11,6 +11,7 @@ use super::{
 };
 use crate::configuration::InvalidValue;
 use crate::policy::ExtensionId;
+use crate::proposal::{AcceptanceRule, AcceptanceRules, ScriptSources};
 use crate::theme::Routes;
 
 /// The language of a plugin project, which decides how it is built.
@@ -74,11 +75,15 @@ pub enum Setting {
     Homepage,
     /// The capabilities that it can do without.
     Optional,
+    /// The addresses that its scripts come from.
+    Scripts,
+    /// What a theme accepts of what plugins propose.
+    Accepts,
 }
 
 impl Setting {
     /// Every setting, in the order of the manifest's fields.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Id,
         Self::Version,
         Self::Name,
@@ -86,6 +91,8 @@ impl Setting {
         Self::License,
         Self::Homepage,
         Self::Optional,
+        Self::Scripts,
+        Self::Accepts,
     ];
 
     /// The field of the manifest that it gives.
@@ -98,7 +105,8 @@ impl Setting {
             Self::Description => "description",
             Self::License => "license",
             Self::Homepage => "homepage",
-            Self::Optional => "capabilities",
+            Self::Optional | Self::Scripts => "capabilities",
+            Self::Accepts => "accepts",
         }
     }
 
@@ -113,6 +121,8 @@ impl Setting {
             (Language::Rust, Self::License) => "package.license",
             (Language::Rust, Self::Homepage) => "package.homepage",
             (Language::Rust, Self::Optional) => "package.metadata.whispercms.optional",
+            (Language::Rust, Self::Scripts) => "package.metadata.whispercms.scripts",
+            (Language::Rust, Self::Accepts) => "package.metadata.whispercms.accepts",
             (Language::AssemblyScript, Self::Id) => "whispercms.id",
             (Language::AssemblyScript, Self::Version) => "version",
             (Language::AssemblyScript, Self::Name) => "whispercms.name",
@@ -120,6 +130,8 @@ impl Setting {
             (Language::AssemblyScript, Self::License) => "license",
             (Language::AssemblyScript, Self::Homepage) => "homepage",
             (Language::AssemblyScript, Self::Optional) => "whispercms.optional",
+            (Language::AssemblyScript, Self::Scripts) => "whispercms.scripts",
+            (Language::AssemblyScript, Self::Accepts) => "whispercms.accepts",
         }
     }
 }
@@ -141,6 +153,11 @@ pub struct RawSettings {
     pub homepage: Option<String>,
     /// The names of the capabilities that it can do without.
     pub optional: Vec<String>,
+    /// The addresses that its scripts come from.
+    pub scripts: Vec<String>,
+    /// What a theme says that it accepts of what plugins propose, each by its key, with `None` for a
+    /// value that is neither `true` nor `false`.
+    pub accepts: Vec<(String, Option<bool>)>,
 }
 
 /// What is wrong with a setting.
@@ -160,6 +177,20 @@ pub enum SettingsError {
         /// The capability.
         capability: Capability,
     },
+    /// There are addresses of scripts, and the module adds none.
+    NoScripts,
+    /// A key that says nothing about what a theme accepts.
+    UnknownRule {
+        /// The key.
+        key: String,
+    },
+    /// Whether a theme accepts something is neither `true` nor `false`.
+    NotBoolean {
+        /// The key.
+        key: String,
+    },
+    /// A plugin says what it accepts.
+    PluginAccepts,
 }
 
 /// A setting of a project that cannot be in the manifest.
@@ -193,7 +224,12 @@ impl SettingsProblem {
             SettingsError::Missing => "missing-setting",
             SettingsError::Invalid(InvalidValue::Credentials) => "credential-in-address",
             SettingsError::UnknownCapability { .. } => "unknown-capability",
-            SettingsError::Invalid(_) | SettingsError::NotUsed { .. } => "invalid-value",
+            SettingsError::UnknownRule { .. } => "unknown-setting",
+            SettingsError::PluginAccepts => "plugin-accepts",
+            SettingsError::Invalid(_)
+            | SettingsError::NotUsed { .. }
+            | SettingsError::NoScripts
+            | SettingsError::NotBoolean { .. } => "invalid-value",
         }
     }
 }
@@ -224,6 +260,26 @@ impl fmt::Display for SettingsProblem {
                 f,
                 "`{source}` names `{capability}`, which the module does not use; delete it"
             ),
+            SettingsError::NoScripts => write!(
+                f,
+                "`{source}` names addresses of scripts, and the module adds no script; delete it"
+            ),
+            SettingsError::UnknownRule { key } => {
+                let all = AcceptanceRule::ALL.iter();
+                let all: Vec<String> = all.map(|one| format!("`{}`", one.key())).collect();
+                write!(
+                    f,
+                    "`{source}` has `{key}`, which is nothing that a theme accepts; it can have {}",
+                    all.join(", ")
+                )
+            }
+            SettingsError::NotBoolean { key } => {
+                write!(f, "`{key}` of `{source}` must be `true` or `false`")
+            }
+            SettingsError::PluginAccepts => write!(
+                f,
+                "`{source}` says what is accepted, which only themes do; delete it"
+            ),
         }
     }
 }
@@ -236,6 +292,9 @@ pub struct ProjectSettings {
     /// requests.
     manifest: Manifest,
     optional: BTreeSet<Capability>,
+    scripts: ScriptSources,
+    /// What a theme accepts, if the project says anything about it.
+    accepts: Option<AcceptanceRules>,
 }
 
 impl ProjectSettings {
@@ -301,6 +360,9 @@ impl ProjectSettings {
                 )),
             }
         }
+        let scripts = ScriptSources::new(&raw.scripts).map_err(|(_, error)| error);
+        let scripts = checked.take(Setting::Scripts, Some(scripts));
+        let accepts = checked.accepts(&raw.accepts);
         for (setting, error) in checked.errors {
             report(setting, error);
         }
@@ -316,6 +378,8 @@ impl ProjectSettings {
                     language,
                     manifest,
                     optional,
+                    scripts: scripts.unwrap_or_default(),
+                    accepts,
                 })
             }
             _ => Err(problems),
@@ -369,6 +433,12 @@ impl ProjectSettings {
     pub const fn optional(&self) -> &BTreeSet<Capability> {
         &self.optional
     }
+
+    /// The addresses that its scripts come from.
+    #[must_use]
+    pub const fn scripts(&self) -> &ScriptSources {
+        &self.scripts
+    }
 }
 
 /// The values that were checked, and the errors of those that were not valid.
@@ -378,6 +448,25 @@ struct Checked {
 }
 
 impl Checked {
+    /// The rules that `raw` gives, if there are any.
+    fn accepts(&mut self, raw: &[(String, Option<bool>)]) -> Option<AcceptanceRules> {
+        let mut refused = Vec::new();
+        for (key, accepted) in raw {
+            let key = key.clone();
+            match (AcceptanceRule::of_key(&key), accepted) {
+                (Some(_), Some(true)) => {}
+                (Some(rule), Some(false)) => refused.push(rule),
+                (Some(_), None) => self
+                    .errors
+                    .push((Setting::Accepts, SettingsError::NotBoolean { key })),
+                (None, _) => self
+                    .errors
+                    .push((Setting::Accepts, SettingsError::UnknownRule { key })),
+            }
+        }
+        (!raw.is_empty()).then(|| AcceptanceRules::refusing(refused))
+    }
+
     /// The value of `setting`, if it is there and valid.
     fn take<T>(&mut self, setting: Setting, value: Option<Result<T, InvalidValue>>) -> Option<T> {
         match value? {
@@ -418,11 +507,14 @@ impl Built {
 /// The manifest of the extension with `settings`, which was `built` into a module of `shape`
 /// (research R10): it requests the capability of each function that the module imports, and
 /// `observe-requests` when a handled event needs it; those of [`ProjectSettings::optional`] as
-/// optional, the others as required.
+/// optional, the others as required. A module that adds scripts also requests `propose-responses`,
+/// without which it cannot. One that proposes anything, and a theme that does not accept everything,
+/// need the host interface that has proposals.
 ///
 /// # Errors
 ///
-/// A [`SettingsError::NotUsed`] for each optional capability that the module does not use.
+/// A [`SettingsError::NotUsed`] for each optional capability that the module does not use,
+/// [`SettingsError::NoScripts`], and [`SettingsError::PluginAccepts`].
 pub fn compose(
     settings: &ProjectSettings,
     built: &Built,
@@ -437,24 +529,43 @@ pub fn compose(
             .and_then(|function| function.capability)
     });
     let needed = built.handled.iter().filter_map(|event| event.needs());
-    let used: BTreeSet<Capability> = imported.chain(needed).collect();
-    let problems: Vec<_> = settings
-        .optional
-        .difference(&used)
-        .map(|capability| SettingsProblem {
-            setting: Setting::Optional,
+    let mut used: BTreeSet<Capability> = imported.chain(needed).collect();
+    let adds = used.contains(&Capability::AddScripts);
+    used.extend(adds.then_some(Capability::ProposeResponses));
+    let kind = built.kind();
+    let unused = settings.optional.difference(&used).map(|capability| {
+        let error = SettingsError::NotUsed {
+            capability: *capability,
+        };
+        (Setting::Optional, error)
+    });
+    let no_scripts = (!adds && !settings.scripts.is_empty())
+        .then_some((Setting::Scripts, SettingsError::NoScripts));
+    let accepting = settings.accepts.is_some() && kind == ExtensionKind::Plugin;
+    let accepting = accepting.then_some((Setting::Accepts, SettingsError::PluginAccepts));
+    let problems: Vec<_> = unused
+        .chain(no_scripts)
+        .chain(accepting)
+        .map(|(setting, error)| SettingsProblem {
+            setting,
             language: settings.language,
-            error: SettingsError::NotUsed {
-                capability: *capability,
-            },
+            error,
         })
         .collect();
     if !problems.is_empty() {
         return Err(problems);
     }
     let mut manifest = settings.manifest.clone();
-    manifest.host.clone_from(&built.host_interface);
-    manifest.kind = built.kind();
+    manifest.accepts = settings.accepts.clone().unwrap_or_default();
+    let proposals = used.contains(&Capability::ProposeResponses)
+        || manifest.accepts != AcceptanceRules::default();
+    manifest.host = if proposals {
+        built.host_interface.with_proposals()
+    } else {
+        built.host_interface.clone()
+    };
+    manifest.kind = kind;
+    manifest.scripts.clone_from(&settings.scripts);
     manifest.events.clone_from(&built.handled);
     manifest.routes.clone_from(&built.routes);
     manifest.capabilities = used

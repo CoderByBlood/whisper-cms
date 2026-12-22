@@ -83,7 +83,7 @@ The building blocks map onto concentric circles of crates. Source-code dependenc
 | `adapter-config` | Reads and writes the configuration files in TOML, and reads and writes content front matter in TOML and a strict subset of YAML through the `FrontMatter` port and lists and reads content files through the `ContentFiles` port (AD-050). It also reads package folders and writes their lists through `PackageFiles` and `PackageSeal`, and reads a TOML context for `whisper theme render`, and test files for `whisper extension test` (AD-089). |
 | `adapter-git` | Creates, clones, pulls, verifies, and reads site repositories with `gix`, writing the working copy itself (AD-044, AD-045, AD-048). It also implements `SiteFiles`, the media and the theme's assets of the served commit (AD-095), and `PackagePlace`, which puts an extension package in the working copy. |
 | `adapter-policy` | Implements the `PolicyEngine` port with Cedar (AD-046). |
-| `adapter-markup` | Implements the `ContentMarkup` port: it turns a body into safe HTML with `comrak` and `ammonia`, and reports what in a body is not permitted (AD-060). |
+| `adapter-markup` | Implements the `ContentMarkup` port: it turns a body into safe HTML with `comrak` and `ammonia`, and reports what in a body is not permitted (AD-060). It also cleans the HTML that plugins propose, and finds the four places of a finished page where insertions go (AD-097). |
 | `adapter-http` | The web server: its ingress controller admits or refuses each request (AD-068), and it asks the `Answers` trait of `application::serving` what each admitted address answers (AD-065), and takes each request through the phases of `RequestPhases`, which it is generic over (AD-081). |
 | `adapter-cache` | Implements the `RenderedItems` port, which keeps rendered content in memory (AD-066). |
 | `adapter-wasm` | Implements the `ModuleReader` port with `wasmparser`: it says whether a module is valid and within the limits, and cannot run one (AD-076). |
@@ -96,6 +96,8 @@ Request-path use cases take no model-gateway port, and the host interface offere
 The server's use cases are in `application::serving`: `start` runs the startup sequence of 6.2, and `ServedSite` gives the answer to each request from one commit's index, media, and configuration (AD-064). `whisper serve` wires them to the adapters.
 
 The active theme is in `application::themes`. `ActiveTheme` holds its manifest, prepared module, compiled templates, and list of assets. `themes::answer` makes one page: it gathers what was found, invokes the route's handler with `invoke_judged`, whose judge checks the answer and renders the template before the outcome counts for quarantine, and falls back to `BuiltInPages`. While a handler runs, the port `Surroundings` answers its lookups from the request's own index and moment (AD-093). The harness of `whisper extension test` calls the same function. Routes, answers, lookups, and headers are pure rules in `domain::theme`.
+
+What plugins propose is in `application::proposals`. The sandbox gives each proposal to the collector of its handler, which checks it with the rules of `domain::proposal` and returns a number at once. `judge` compares what was taken with the acceptance rules of the theme's manifest, in the order of the plugins, and `apply` puts what is accepted into the finished page (AD-097 to AD-101).
 
 ## 5.2 Level 1: Core Structure and Boundaries
 **Summary:** The system core follows Clean Architecture with hexagonal ports, separating the domain from its adapters and infrastructure.
@@ -169,11 +171,11 @@ The server's components are shown in views drawn from the same model, one per ru
 | **Certificate Keeping** | The use cases `KeepOwn` and `KeepAutomatic` of `application`: look at the operator's files, or ask an authority through the port `CertificateAuthority`, which `adapter-acme` implements, and keep what it gives in the secrets store (AD-072). |
 | **Ingress Controller** | Edge entry point (the module `ingress` of `adapter-http`): decides who the visitor is, limits how much each may ask for, checks host, headers, sizes, and method, answers other websites' advance questions (CORS), and gives the web server the one type it can answer, `Admitted`, which nothing else can make (AD-068, AD-069). |
 | **Web Server** | HTTP router that takes each request through its phases, sends what the site answers, and will map endpoint routes to the plugins that declared them. What is at an address is resolved by the host; the active theme shows it (AD-091). |
-| **Theme Handlers** | Theme code, running in the sandbox, that owns page routes and request handling, applies response proposals, and controls presentation. Today its handlers answer `GET` and `HEAD` with a template and its values, or a redirect (AD-092). With later features it handles form submissions, and may turn validated visitor input into change proposals. |
+| **Theme Handlers** | Theme code, running in the sandbox, that owns page routes and request handling, says in its manifest which response proposals it accepts, and controls presentation. Today its handlers answer `GET` and `HEAD` with a template and its values, or a redirect (AD-092). With later features it handles form submissions, and may turn validated visitor input into change proposals. |
 | **Built-in Pages** | Templates of the `whisper` program, rendered by the host with no extension involved, that show the content when the active theme gives no page or there is none (AD-096). |
 | **Plugin Handlers** | Plugin code, running in the sandbox, that reacts to events with response proposals, serves the plugin's own endpoint routes (for example webhooks and callbacks), and may submit change proposals. |
 | **Agents** | Agent code of agentic extensions, running in the sandbox as agent tasks and never on the request path. |
-| **Event Bus** | `EventBus` in `application`: takes each request through the phases observe, propose, apply, and finalize, and runs the handlers of each event, in the order of the extensions' names and within a shared budget. The extension host runs them. |
+| **Event Bus** | `EventBus` in `application`: takes each request through the phases observe, propose, answer, apply, and finalize, and runs the handlers of each event, in the order of `site.plugin_order` and then of names, within a shared budget (AD-101). The extension host runs them. |
 | **Core Services** | Domain and application services: content, revisioning, change-proposal validation, and policy decisions. |
 | **Extension Host** | Runtime adapter: verifies package signatures, validates manifests, manages the sandbox lifecycle, enforces capabilities and execution budgets, and serves the capability-gated host services. |
 | **Agent Runtime** | Runtime adapter that schedules and supervises agent tasks outside the request path. |
@@ -189,7 +191,7 @@ The server's components are shown in views drawn from the same model, one per ru
 ### **Runtime Flow (from delivery diagram)**
 1. Request arrives → Ingress validates → the host resolves the address to a page kind, which chooses the theme's route (AD-091).
 2. The event bus gives plugins `request.received` and `content.resolved` before the page is made, and `response.answering` after (AD-094).
-3. Plugins return response proposals, such as metadata enrichment or response modifications.
+3. Plugins make response proposals while they handle these events: a status, a redirect, headers, and insertions. A status or redirect that the theme accepts is decided before the page is made (AD-100); the rest is applied to the finished page.
 4. The theme's handler names a template and its values, and the host renders it; validated visitor input (for example a form submission) may later become a change proposal.
 5. Response written to stream → Plugin processing finalized: the handlers of `response.sent` run when the body is dropped, written to its end or cut short.
 
@@ -272,17 +274,17 @@ WhisperCMS distinguishes between Plugins and Themes by capability rather than by
 
 ### Plugins — Observers and Proposers
 Plugins change behavior. They observe events, analyze them, and answer with **response proposals**: suggestions for the response being served, which the theme accepts or discards and which never persist. They cannot directly modify the response stream or headers. Response proposals are small typed values, such as:
-- status suggestions
-- header additions
-- transform descriptors
+- a status (403, 404, 410, 451, or 503) or a redirect within the site
+- a header of a fixed list
+- an insertion: an entry of the head, HTML, or a script, at one of four places of the page
 
 Plugins may also declare **endpoint routes** of their own, such as webhooks and callbacks, outside the theme's page routes. Endpoint routes are registered at startup and pass through the same ingress validation and budgets as page routes. A plugin that needs to change anything that persists submits a change proposal (see Change Proposals below).
 
-Transform descriptors define what modification a Plugin suggests (for example, “insert this HTML snippet before `</head>`”) but not how or when it executes. Each descriptor specifies the operation type, selector, insertion position, and conditions such as content type or path prefix. The host bounds descriptor size and complexity.
+An insertion says what a Plugin suggests (for example, “insert this HTML before `</body>`”), where, and under which conditions, which are page kinds and the start of the path; it does not say how or when it is applied. The host cleans the HTML, bounds the number and size, and refuses what breaks a rule when it is proposed (AD-097). Scripts need a capability of their own, whose grant names their addresses (AD-099).
 
 ### Themes — Executors and Writers
-Exactly one theme, which `site.theme` names, shows a site; others are checked, and never prepared or run. Themes own the site's page routes and request handling, including form submissions, and are the only extensions permitted to apply response proposals and write page responses. A theme may turn validated visitor input, such as a comment, into a change proposal; it never writes anything directly. A Theme reads the Plugin response proposals aggregated by the host, filters them according to policy, and applies them through host services:
-- HTML and JSON transforms
+Exactly one theme, which `site.theme` names, shows a site; others are checked, and never prepared or run. Themes own the site's page routes and request handling, including form submissions, and only they decide which response proposals are applied and write page responses. A theme may turn validated visitor input, such as a comment, into a change proposal; it never writes anything directly. A Theme says in its manifest, under `[accepts]`, which kinds of response proposals it refuses, and accepts the rest; the host applies these rules and what they let through (AD-098). Host services do the work:
+- Applying the accepted proposals to the headers and the finished page
 - Templating and layout, using precompiled templates and a context supplied by the theme
 
 Themes may also set the response status, and headers of a fixed list. A theme's answer is data, and HTML comes only from its templates and from content that the host cleaned (AD-092). This division of responsibility preserves safety: Plugins can never directly mutate page output, and Themes retain complete control over what actually reaches the client.
@@ -292,14 +294,14 @@ Bulk and streaming work stays in the host. Extensions exchange small typed value
 ### Phases of Request Handling
 Each request passes through five phases, each once and in this order (AD-081, AD-094):
 1. Observe — The web server gathers the request and its content, and the event bus makes their events.
-2. Propose — Plugins handle `request.received` and `content.resolved` in their sandboxes and, later, return response proposals.
-3. Answer — The active theme's handler answers its route and the host renders the page, or the host answers itself; then plugins handle `response.answering`.
-4. Apply — The Theme reads the aggregated response proposals, resolves order and conflicts, and applies them through host services. Today there is nothing to apply.
+2. Propose — Plugins handle `request.received` and `content.resolved` in their sandboxes and make response proposals. The host then decides whether a status or a redirect takes the place of what was found (AD-100).
+3. Answer — The active theme's handler answers its route and the host renders the page, or the host answers itself; then plugins handle `response.answering`, and may propose headers and insertions.
+4. Apply — The host judges the collected response proposals by the theme's acceptance rules, in the order of the plugins, resolves conflicts, and applies the rest to the headers and the page.
 5. Finalize — After the body is written to its end or cut short, plugins handle `response.sent`, and all request-scoped state is discarded.
 
 The phases are types in `application`: the trait `RequestPhases` gives `Observed`, `Proposed`, `Answered`, and `Applied`, each of which only the next phase takes, so a phase cannot be skipped or repeated, and the compiler says so. `adapter-http` is generic over the trait, with no `dyn`, and gathers the facts of a request only if someone observes them. `system.started` and `system.stopping` run in a phase of their own, outside requests.
 
-Each phase allows some host calls: `read` of events in propose, answer, finalize, and system; a theme's calls in answer; `write` in all of those and at start. A call that is not allowed returns −1 and does nothing; it is counted and logged at most once a minute for each extension. A handler cannot cause another event, so there is no feedback loop.
+Each phase allows some host calls: `read` of events in propose, answer, finalize, and system; `propose` in propose and while `response.answering` is handled; a theme's calls in answer; `write` in all of those and at start. A call that is not allowed returns −1 and does nothing; it is counted and logged at most once a minute for each extension. A handler cannot cause another event, so there is no feedback loop.
 
 ### Change Proposals
 No extension code — plugin, theme, or agent — has direct write access to content, configuration, data stores, or Git. The only way extension code changes anything that persists is by submitting a **change proposal** to the core. A change proposal is distinct from a response proposal, which affects only the response being served and never persists.

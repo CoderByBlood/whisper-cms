@@ -215,4 +215,11 @@ pub const GRANTS_SCHEMA: &[Field] = &[
         default: None,
         summary: "The capabilities that the site grants the extension, at least one.",
     },
+    Field {
+        name: "grants.<id>.scripts",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: None,
+        summary: "The addresses that its scripts may come from, 1 to 20; needed with `add-scripts`, and only with it.",
+    },
 ];

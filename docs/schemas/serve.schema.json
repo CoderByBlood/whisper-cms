@@ -6,7 +6,7 @@
   "$defs": {
     "serving": {
       "type": "object",
-      "required": ["outcome", "way", "url", "address", "environment", "commit", "fingerprint", "certificate", "index", "theme", "extensions"],
+      "required": ["outcome", "way", "url", "address", "environment", "commit", "fingerprint", "certificate", "index", "mode", "theme", "extensions"],
       "additionalProperties": false,
       "properties": {
         "outcome": { "const": "serving" },
@@ -53,6 +53,10 @@
           "description": "Whether the content index was already that of the commit, or had to be built.",
           "enum": ["reused", "built"]
         },
+        "mode": {
+          "description": "Whether answers show in headers what plugins do, as `--development` asks, and whether their proposals are then only told and not applied, as `--dry-run` asks.",
+          "enum": ["serving", "development", "dry-run"]
+        },
         "theme": {
           "description": "How the site is shown: through its active theme, or on the built-in pages when it names none or the named one is not loaded (specs/025-theme-runtime contracts/whisper-cli.md).",
           "type": "object",
@@ -68,7 +72,7 @@
         "extensions": {
           "description": "The installed extensions of the commit, each checked completely, and those that run tried once at this start.",
           "type": "object",
-          "required": ["loaded", "installed", "refused"],
+          "required": ["loaded", "installed", "refused", "handlers"],
           "additionalProperties": false,
           "properties": {
             "loaded": {
@@ -86,6 +90,19 @@
                   "capabilities": { "description": "What it requests and the policy grants it.", "type": "array", "items": { "type": "string" } },
                   "denied": { "description": "What it requests, can do without, and is not granted.", "type": "array", "items": { "type": "string" } },
                   "events": { "description": "The events it was registered for, in their order: those it subscribes to, without those it is not granted what they need for.", "type": "array", "items": { "type": "string" } }
+                }
+              }
+            },
+            "handlers": {
+              "description": "The events that are handled, and by which extensions, in the order in which these run: as `site.plugin_order` says, and then by name.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["event", "extensions"],
+                "additionalProperties": false,
+                "properties": {
+                  "event": { "description": "The event, such as `request.received`.", "type": "string" },
+                  "extensions": { "description": "The names of its handlers.", "type": "array", "items": { "type": "string" } }
                 }
               }
             },
@@ -128,7 +145,7 @@
       "properties": {
         "outcome": { "const": "refused" },
         "reason": {
-          "description": "A short name that does not change, such as `address_unavailable`, `not_sound`, `invalid`, `unencrypted`, or `certificate_names`.",
+          "description": "A short name that does not change, such as `address_unavailable`, `not_sound`, `invalid`, `unencrypted`, `certificate_names`, or `development_exposed`.",
           "type": "string"
         },
         "message": {

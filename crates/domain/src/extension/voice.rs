@@ -12,6 +12,7 @@ pub struct Voice {
     said_left_out: bool,
     said_slow: Option<Duration>,
     said_out_of_phase: Option<Duration>,
+    said_refused: Option<Duration>,
 }
 
 /// How much of what an invocation wants to write goes to the log.
@@ -39,6 +40,7 @@ impl Voice {
                 began: Some(now),
                 said_slow: self.said_slow,
                 said_out_of_phase: self.said_out_of_phase,
+                said_refused: self.said_refused,
                 ..Self::default()
             }
         } else {
@@ -75,6 +77,18 @@ impl Voice {
         let (said_out_of_phase, say) = Self::once_a_minute(self.said_out_of_phase, now);
         let next = Self {
             said_out_of_phase,
+            ..self
+        };
+        (next, say)
+    }
+
+    /// Whether the log is to say at `now` that proposals of the extension were refused, which it does
+    /// once in a minute (specs/026-plugin-response-proposals FR-003).
+    #[must_use = "the returned voice has to replace this one"]
+    pub fn refused(self, now: Duration) -> (Self, bool) {
+        let (said_refused, say) = Self::once_a_minute(self.said_refused, now);
+        let next = Self {
+            said_refused,
             ..self
         };
         (next, say)

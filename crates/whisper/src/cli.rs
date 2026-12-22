@@ -635,6 +635,15 @@ pub struct ServeArgs {
     #[arg(long, value_name = "ENV", value_parser = environment)]
     pub environment: Option<EnvironmentName>,
 
+    /// Show in headers of each page which plugins ran and what became of their proposals. Only for a
+    /// server that no other machine can reach.
+    #[arg(long)]
+    pub development: bool,
+
+    /// Run plugins and show what would become of their proposals, but apply none.
+    #[arg(long, requires = "development")]
+    pub dry_run: bool,
+
     /// How to write the report.
     #[arg(long, value_name = "FORMAT", default_value = "human")]
     pub format: ReportFormat,

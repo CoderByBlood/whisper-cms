@@ -7,6 +7,7 @@ use domain::extension::{
     Access, Capability, Ending, EntryPoint, ExtensionKind, HostInterface, Import, InvocationLimits,
     Item, Misuse, ModuleShape, Need, Requests, Voice,
 };
+use domain::proposal::ScriptSources;
 
 /// The type of `whispercms:log.write`.
 const WRITE: &str = "(i32, i32, i32) -> (i32)";
@@ -329,4 +330,53 @@ fn the_limits_fit_together() {
     assert!(limits.portion < limits.work);
     assert!(limits.lines <= Voice::LINES);
     assert!(limits.lines * limits.line <= limits.memory);
+}
+
+#[test]
+fn a_plugin_proposes_with_what_it_requests_and_a_theme_does_not() {
+    let propose = "(i32, i32) -> (i32)";
+    let shape = ModuleShape {
+        imports: vec![
+            import("whispercms:response", "propose", function(propose)),
+            import("whispercms:script", "propose", function(propose)),
+        ],
+        exports: vec![("memory".to_owned(), Item::Memory)],
+    };
+    let wanted = [Capability::ProposeResponses, Capability::AddScripts];
+    let requests = wanted.map(|one| (one, Need::Optional)).into();
+    let plugin = Some(ExtensionKind::Plugin);
+    assert_eq!(
+        HostInterface::misuses(&shape, plugin, &requests),
+        BTreeSet::new()
+    );
+    assert_eq!(
+        HostInterface::misuses(&shape, plugin, &Requests::new()),
+        wanted
+            .map(|capability| Misuse::NotRequested { capability })
+            .into()
+    );
+    let theme = HostInterface::misuses(&shape, Some(ExtensionKind::Theme), &requests);
+    for name in ["whispercms:response.propose", "whispercms:script.propose"] {
+        assert!(theme.contains(&Misuse::NotForKind {
+            name: name.to_owned(),
+            only: ExtensionKind::Plugin,
+        }));
+    }
+    // Whoever grants it is told what it means (FR-032).
+    let told = Capability::AddScripts.allows();
+    assert!(told.contains("can change what visitors see and read what they enter"));
+}
+
+#[test]
+fn script_addresses_come_only_with_the_right_to_add_scripts() {
+    let sources = ScriptSources::new(&["https://a.example/js/"]).unwrap();
+    let requests = [(Capability::AddScripts, Need::Optional)].into();
+    let granted = Access::decide(&requests, &BTreeSet::from([Capability::AddScripts]))
+        .unwrap()
+        .with_scripts(&sources);
+    assert_eq!(granted.scripts(), &sources);
+    let denied = Access::decide(&requests, &BTreeSet::new())
+        .unwrap()
+        .with_scripts(&sources);
+    assert!(denied.scripts().is_empty());
 }

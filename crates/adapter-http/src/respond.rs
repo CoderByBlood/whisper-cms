@@ -8,7 +8,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use application::extensions::{AnswerFacts, Applied, RequestFacts, RequestPhases};
+use application::extensions::{AnswerFacts, Applied, RequestFacts, RequestPhases, TraceHeaders};
+use application::proposals::Made;
 use application::serving::{Answer, Answers};
 use application::telemetry::catalogue::{
     HTTP_CONNECTIONS_REFUSED, HTTP_REQUEST_DURATION, HTTP_REQUESTS, TLS_HANDSHAKES,
@@ -26,7 +27,7 @@ use tokio::task::spawn_blocking;
 use crate::budget::Asking;
 use crate::ingress::{Admitted, Decided, Ingress, Way};
 use crate::media::deliver;
-use crate::page::{self, Room};
+use crate::page::{self, Pending, Room};
 use crate::pages::{self, Page};
 use crate::server::{Asked, Port};
 use crate::stream::{AnswerBody, Content, Finish, Pieces, Sizes};
@@ -312,22 +313,52 @@ where
     let finding = answers.find(wanted.path(), moment);
     let item = || finding.as_ref().ok().and_then(|found| found.item.clone());
     let observed = phases.observe(|| (asked(), item()));
-    let proposed = phases.propose(observed);
+    let (proposed, detour) = phases.propose(observed);
     let make = || {
         let made = finding
-            .and_then(|finding| answers.answer(finding, asked, moment))
+            .and_then(|finding| answers.answer(finding, detour.as_ref(), asked, moment))
             .map_err(|error| error.to_string())
-            .and_then(|answer| reply(answers, &site.references, answer, wanted, sizes));
+            .and_then(|answer| prepare(answers, &site.references, answer, wanted, sizes));
         made.unwrap_or_else(|reason| {
             let page = failed(&site.references, &reason);
-            (Outcome::Failed, page.map(Content::Ready))
+            Prepared::Other((Outcome::Failed, page.map(Content::Ready)))
         })
     };
-    let (answered, reply) = phases.answer(proposed, make, |(_, answer)| AnswerFacts {
+    let (answered, prepared) = phases.answer(proposed, make, |prepared| match prepared {
+        Prepared::Page(page) => facts(page.told(wanted)),
+        Prepared::Detour(_, (_, answer)) | Prepared::Other((_, answer)) => facts(answer),
+    });
+    let ((applied, trace), (outcome, mut answer)) = match prepared {
+        Prepared::Page(mut page) => {
+            let done = page.change(|page| phases.apply(answered, Made::Page(page)));
+            let (outcome, answer) = page.finish(wanted);
+            (done, (outcome, answer.map(Content::Ready)))
+        }
+        Prepared::Detour(route, reply) => {
+            let done = phases.apply(answered, Made::Detour(route.as_deref()));
+            (done, reply)
+        }
+        Prepared::Other(reply) => (phases.apply(answered, Made::Other), reply),
+    };
+    show(trace, answer.headers_mut());
+    ((outcome, answer), Some(applied))
+}
+
+/// Adds the headers of `trace` to `headers`.
+fn show(trace: TraceHeaders, headers: &mut HeaderMap) {
+    let shown = trace.into_iter().filter_map(|(name, value)| {
+        let value = HeaderValue::from_str(&value).ok();
+        value.map(|value| (HeaderName::from_static(name), value))
+    });
+    headers.extend(shown);
+}
+
+/// What the phases of a request are told of `answer`.
+fn facts<B>(answer: &Response<B>) -> AnswerFacts {
+    AnswerFacts {
         status: answer.status().as_u16(),
         headers: pairs(answer.headers()),
-    });
-    (reply, Some(phases.apply(answered)))
+    }
 }
 
 /// What `wanted` asked with `headers`, as the phases of a request and the theme are told.
@@ -367,20 +398,28 @@ fn request_span(way: Way) -> tracing::Span {
     )
 }
 
-/// `answer` as it is sent to who asked `asking`, or why it cannot be. Blocks.
-fn reply<A: Answers>(
+/// An answer before the phase in which proposals are applied.
+enum Prepared<F> {
+    /// A page of the theme.
+    Page(Pending),
+    /// Another address to ask at, as the theme says at this route, or a plugin when there is none.
+    Detour(Option<String>, Reply<F>),
+    /// Anything else.
+    Other(Reply<F>),
+}
+
+/// `answer` as it is sent to who asked `asking`, but for what is applied to it, or why it cannot be
+/// sent. Blocks.
+fn prepare<A: Answers>(
     answers: &A,
     references: &References,
     answer: Answer,
     asking: &Admitted,
     sizes: Sizes,
-) -> Result<Reply<A::File>, String> {
-    let ready = |outcome, page: Page| Ok((outcome, page.map(Content::Ready)));
+) -> Result<Prepared<A::File>, String> {
+    let ready = |outcome, page: Page| Ok(Prepared::Other((outcome, page.map(Content::Ready))));
     let (file, media_type, lasting) = match answer {
-        Answer::Page(page) => {
-            let (outcome, page) = page::themed(page, asking);
-            return ready(outcome, page);
-        }
+        Answer::Page(page) => return Ok(Prepared::Page(Pending::new(page))),
         Answer::BuiltIn(page) => {
             let (outcome, page) = page::built_in(page);
             return ready(outcome, page);
@@ -397,6 +436,15 @@ fn reply<A: Answers>(
             location,
             permanent,
         } => return ready(Outcome::Redirect, pages::redirect(&location, permanent)?),
+        Answer::Detour {
+            location,
+            permanent,
+            route,
+        } => {
+            let page = pages::redirect(&location, permanent);
+            let reply = page.map(|page| (Outcome::Redirect, page.map(Content::Ready)));
+            return reply.map(|reply| Prepared::Detour(route, reply));
+        }
         Answer::Media {
             file,
             media_type,
@@ -412,7 +460,8 @@ fn reply<A: Answers>(
             .map(Content::File)?,
         _ => Content::Ready(delivery.answer.body().clone()),
     };
-    Ok((delivery.outcome, delivery.answer.map(|_| body)))
+    let answer = delivery.answer.map(|_| body);
+    Ok(Prepared::Other((delivery.outcome, answer)))
 }
 
 /// The page for a request that failed for `reason`, which only the log has.

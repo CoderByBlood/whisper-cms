@@ -1,4 +1,4 @@
-//! The WhisperCMS extension SDK for Rust: the typed events and commands of host interface 0.3.1,
+//! The WhisperCMS extension SDK for Rust: the typed events and commands of host interface 0.3.2,
 //! [`plugin!`], which registers a plugin's handlers (specs/024-extension-sdk), and [`theme`], with which
 //! a theme answers visitors' requests (specs/025-theme-runtime).
 //!
@@ -25,6 +25,7 @@ mod dispatch;
 mod events;
 mod host;
 mod plugin;
+mod proposal;
 #[cfg(not(target_arch = "wasm32"))]
 mod recorder;
 mod section;
@@ -38,11 +39,16 @@ pub use events::{
     ResponseSent, SystemStarted, SystemStopping,
 };
 pub use host::{Host, Level, LogError, ReadError};
+pub use proposal::{
+    BodyEntry, Entry, HeadEntry, Header, Html, Insert, Link, Meta, Proposal, Propose, ProposeError,
+    Redirect, Refusal, Script, Status,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub use recorder::Recorder;
 
 /// The versions of the host interface that this SDK works with, which becomes the manifest's
-/// `host_interface`.
+/// `host_interface`. That of a plugin that proposes something is `^0.3.2`, which
+/// `whisper extension build` writes by itself.
 ///
 /// ```
 /// assert_eq!(whispercms::HOST_INTERFACE, "^0.3");

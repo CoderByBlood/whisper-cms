@@ -11,6 +11,7 @@ use domain::html::{AddressUse, AttributeName, ElementName, PermittedHtml};
 
 use crate::finish::{candidates, permits_input};
 use crate::limits::{self, MAX_ATTRIBUTES};
+use crate::sanitize::styles;
 use crate::tags::{self, Pair, Token, name_of, raw_kind};
 
 /// `CommonMark` with GitHub's extensions and footnotes. HTML is kept, for the sanitizer to judge.
@@ -293,12 +294,9 @@ impl Look<'_> {
             if repeated || !self.permitted.permits_attribute(name, &attribute, &value) {
                 self.refuse(offset, Refused::Attribute(AttributeName::known(&attribute)));
             } else if attribute == "style" {
-                let refused = value
-                    .split(';')
-                    .filter(|declaration| !declaration.trim().is_empty())
-                    .map(|declaration| declaration.split(':').next().unwrap_or_default())
+                let refused = styles(&value)
                     .filter(|property| {
-                        !PermittedHtml::permits_style(&property.trim().to_ascii_lowercase())
+                        !PermittedHtml::permits_style(&property.to_ascii_lowercase())
                     })
                     .count();
                 for _ in 0..refused {

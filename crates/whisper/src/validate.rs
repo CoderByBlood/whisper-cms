@@ -19,7 +19,7 @@ use application::extensions::{Notice, PackagePlace, check_installed, review_gran
 use application::policy::load_policy;
 use application::repository::SiteRepositories;
 use application::telemetry::Metrics;
-use application::themes::{check_addresses, check_site};
+use application::themes::{check_addresses, check_order, check_site, never_accepted};
 use domain::configuration::{Fingerprint, SITE_CONFIGURATION_FILE, SiteConfiguration};
 use domain::content::ContentKind;
 use domain::extension::EXTENSIONS_DIRECTORY;
@@ -190,6 +190,8 @@ fn installed(
     let (wrong, unchosen) = check_site(&file, site.theme(), &found);
     let clashes = check_addresses((&file, repository), site, &found, content);
     notices.extend(unchosen);
+    notices.extend(set.map_or_default(|set| never_accepted(&file, site.theme(), &found, set)));
+    let misplaced = check_order(&file, site.plugin_order(), &found);
     let missing = Some(missing).filter(|missing| !missing.is_empty());
     let opened = GixRepositories::default().open(repository).ok().flatten();
     let interrupted = opened.and_then(|repository| repository.unfinished().transpose());
@@ -210,6 +212,7 @@ fn installed(
         .chain(missing.map(Invalid::new))
         .chain(interrupted)
         .chain(Some(Invalid::new(clashes)))
+        .chain(Some(Invalid::new(misplaced)))
         .chain(wrong.map(Invalid::one))
         .flat_map(|invalid| invalid.files)
         .collect();

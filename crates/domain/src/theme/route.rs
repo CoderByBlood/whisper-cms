@@ -4,7 +4,6 @@ use std::fmt;
 
 use super::{Matched, PageKind, RoutePattern};
 use crate::address::RequestPath;
-use crate::content::{TaxonomySlug, TypeSlug};
 
 /// The method of a route.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -136,28 +135,12 @@ fn parse_target(text: &str) -> Result<RouteTarget, RouteProblem> {
     if text.starts_with('/') {
         return RoutePattern::parse(text).map(RouteTarget::Address);
     }
-    let kind = match text.split_once(':') {
-        None => match text {
-            "home" => Some(PageKind::Home),
-            "post" => Some(PageKind::Post),
-            "page" => Some(PageKind::Page),
-            "author-archive" => Some(PageKind::AuthorArchive),
-            "date-archive" => Some(PageKind::DateArchive),
-            "not-found" => Some(PageKind::NotFound),
-            "fallback" => return Ok(RouteTarget::Fallback),
-            _ => None,
-        },
-        Some(("item", slug)) => declared(slug).map(PageKind::Item),
-        Some(("listing", slug)) => declared(slug).map(PageKind::Listing),
-        Some(("archive", slug)) => TaxonomySlug::new(slug).ok().map(PageKind::Archive),
-        Some(_) => None,
-    };
-    kind.map(RouteTarget::Kind).ok_or(RouteProblem::Kind)
-}
-
-/// The slug of a type that a site can declare.
-fn declared(slug: &str) -> Option<TypeSlug> {
-    TypeSlug::new(slug).ok().filter(|slug| !slug.is_reserved())
+    if text == "fallback" {
+        return Ok(RouteTarget::Fallback);
+    }
+    PageKind::parse(text)
+        .map(RouteTarget::Kind)
+        .ok_or(RouteProblem::Kind)
 }
 
 impl fmt::Display for Route {

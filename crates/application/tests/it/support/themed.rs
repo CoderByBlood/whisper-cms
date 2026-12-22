@@ -10,7 +10,7 @@ use application::serving::Answer;
 use application::themes::ActiveTheme;
 use domain::configuration::BaseAddress;
 use domain::content::ContentKind;
-use domain::extension::{Capability, Ending, Need};
+use domain::extension::{Capability, Ending, Need, PluginOrder};
 use domain::template::{TemplateName, Value};
 use jiff::Timestamp;
 use testkit::fakes::{FakeCompiled, FakeIndex, FakePackageFiles, FakeSandbox, FakeTemplates};
@@ -148,7 +148,12 @@ pub fn activated(
         sandbox: &FakeSandbox::default(),
     };
     let id = extension(PLAIN);
-    let mut loaded = load_installed(&ports, Path::new("/x"), &granting(&[PLAIN]), Some(&id));
+    let mut loaded = load_installed(
+        &ports,
+        Path::new("/x"),
+        &granting(&[PLAIN]),
+        (Some(&id), &PluginOrder::default()),
+    );
     let theme = ActiveTheme::of(&mut loaded, &id, base).unwrap();
     // What events need of it stays.
     assert_eq!(loaded.loaded.len(), 1);

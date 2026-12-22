@@ -231,6 +231,11 @@ fn tag(html: &str, from: usize, found: &mut Scan) -> Option<usize> {
     Some(at + 1)
 }
 
+/// The offset after the `>` of the tag whose `<` is at `start`; `None` when it has none.
+pub(crate) fn tag_end(html: &str, start: usize) -> Option<usize> {
+    tag(html, start + 1, &mut Scan::default())
+}
+
 /// Where reading goes on after the start tag at `start`, which ends at `end`: there, or at the end
 /// tag of an element whose content is not read as HTML.
 fn content_end(html: &str, start: usize, end: usize, found: &mut Scan) -> Option<usize> {

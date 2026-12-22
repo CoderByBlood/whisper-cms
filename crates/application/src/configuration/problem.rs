@@ -228,6 +228,8 @@ pub enum ProblemCode {
     AssetType,
     /// A plugin that has routes, which only themes have (specs/025-theme-runtime).
     PluginRoutes,
+    /// A plugin that says what it accepts, which only themes do (specs/026-plugin-response-proposals).
+    PluginAccepts,
     /// A route that is not written as routes are.
     RouteSyntax,
     /// A route for a method that routes do not have.
@@ -254,6 +256,10 @@ pub enum ProblemCode {
     ThemeNotATheme,
     /// The site names a theme that cannot be loaded.
     ThemeRefused,
+    /// `site.plugin_order` names a plugin that is not installed (specs/026-plugin-response-proposals).
+    PluginNotInstalled,
+    /// `site.plugin_order` names a theme.
+    NotAPlugin,
     /// An address of the theme's own is also one of the site.
     RouteTaken,
     /// Content has the address where the files of the theme are.
@@ -372,6 +378,7 @@ impl ProblemCode {
             Self::TemplateAssetMissing => "template-asset-missing",
             Self::AssetType => "asset-type",
             Self::PluginRoutes => "plugin-routes",
+            Self::PluginAccepts => "plugin-accepts",
             Self::RouteSyntax => "route-syntax",
             Self::RouteMethod => "route-method",
             Self::RouteKind => "route-kind",
@@ -385,6 +392,8 @@ impl ProblemCode {
             Self::ThemeNotInstalled => "theme-not-installed",
             Self::ThemeNotATheme => "theme-not-a-theme",
             Self::ThemeRefused => "theme-refused",
+            Self::PluginNotInstalled => "plugin-not-installed",
+            Self::NotAPlugin => "not-a-plugin",
             Self::RouteTaken => "route-taken",
             Self::AssetsTaken => "assets-taken",
         }

@@ -88,7 +88,7 @@ fn a_theme_without_templates_can_only_redirect() {
     let good = matches!(&page, Answer::ThemeFailed { reason } if reason.ends_with(": the theme has no templates"));
     assert!(good, "{page:?}");
     let redirect = ask(&served, "/own/", now()).unwrap();
-    assert!(matches!(redirect, Answer::Redirect { .. }), "{redirect:?}");
+    assert!(matches!(redirect, Answer::Detour { .. }), "{redirect:?}");
 }
 
 #[test]

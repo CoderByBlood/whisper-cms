@@ -147,5 +147,5 @@ pub fn ask(served: &Served, request: &str, moment: Timestamp) -> Result<Answer, 
         query: query.map(str::to_owned),
         headers: Vec::new(),
     };
-    served.answer(served.find(path, moment)?, asked, moment)
+    served.answer(served.find(path, moment)?, None, asked, moment)
 }

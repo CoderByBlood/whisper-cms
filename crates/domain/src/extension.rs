@@ -13,6 +13,7 @@ mod interface;
 mod limits;
 mod list;
 mod manifest;
+mod order;
 mod path;
 mod phase;
 pub mod project;
@@ -29,6 +30,7 @@ pub use interface::{EntryPoint, HostFunction, Import, Item, Misuse, ModuleShape}
 pub use limits::{Ending, InvocationLimits};
 pub use list::{Digest, FileList, FileListError, PackageFingerprint};
 pub use manifest::{ExtensionKind, HomePage, Manifest, ShownText, installed_at};
+pub use order::PluginOrder;
 pub use path::{FileRole, PackagePath};
 pub use phase::{HostCall, Phase, RequestBudget};
 pub use version::{ExtensionVersion, HostInterface, HostRequirement, Incompatible};

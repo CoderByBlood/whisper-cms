@@ -1,0 +1,208 @@
+//! What a developer is shown of a request in development mode (specs/026-plugin-response-proposals
+//! US6, contracts/http.md, *Development mode*).
+
+use application::extensions::{Invocation, RequestPhases, TraceHeaders};
+use application::proposals::{Made, Mode};
+use application::themes::SitePage;
+use domain::extension::{Ending, HostCall};
+use domain::proposal::{AcceptanceRule, AcceptanceRules, Detour, Place, ProposalRefusal};
+use testkit::fakes::{FakeSandbox, site_page};
+
+use crate::proposal_events::{Bus, PAGE, answer_facts, bus_with, facts, making, text};
+use crate::support::packages::module;
+
+const TRACED: Mode = Mode::Development { dry_run: false };
+const DRY: Mode = Mode::Development { dry_run: true };
+const RECEIVED: [&str; 1] = ["request.received"];
+
+/// The page `html` of the theme's route `post`, as `bus` shows it to a visitor of `/a/`, with what was
+/// proposed instead of it, and the headers of the trace.
+fn visit(bus: &Bus, html: &str) -> (SitePage, Option<Detour>, TraceHeaders) {
+    let (proposed, detour) = bus.propose(bus.observe(|| facts("/a/")));
+    let made = || SitePage {
+        route: Some("GET post".to_owned()),
+        ..site_page(html)
+    };
+    let (answered, mut page) = bus.answer(proposed, made, answer_facts);
+    let (_, trace) = bus.apply(answered, Made::Page(&mut page));
+    (page, detour, trace)
+}
+
+/// The header `name` of `trace`, with the times of handlers, which differ, taken out.
+fn header(trace: &TraceHeaders, name: &str) -> Option<String> {
+    let (_, value) = trace.iter().find(|(one, _)| *one == name)?;
+    let words = value.split(' ').filter(|word| {
+        let word = word.trim_end_matches(',');
+        let time = word.strip_suffix("ms");
+        time.is_none_or(|time| time.parse::<f64>().is_err())
+    });
+    Some(words.collect::<Vec<_>>().join(" "))
+}
+
+fn traced(plugins: &[(&str, &[&str])], sandbox: FakeSandbox, mode: Mode) -> Bus {
+    let rules = AcceptanceRules::refusing([AcceptanceRule::Place(Place::BodyStart)]);
+    bus_with(plugins, sandbox, Some(rules), mode)
+}
+
+#[test]
+fn every_handler_and_proposal_is_told_with_what_became_of_it() {
+    let elsewhere = r#"{"insert":"body-end","html":"<p>S</p>","when":{"path":"/other/"}}"#;
+    let first = [
+        &*text("body-end", "SECRET"),
+        r#"{"header":["x-robots-tag","noindex"]}"#,
+        elsewhere,
+        &text("body-start", "x"),
+        &text("body-end", "<blink>x</blink>"),
+        &text("body-end", "<blink>y</blink>"),
+        "SECRET",
+    ];
+    let second = [
+        r#"{"header":["x-robots-tag","nofollow"]}"#,
+        r#"{"status":410}"#,
+        r#"{"redirect":"/elsewhere/"}"#,
+        r#"{"insert":"head-end","meta":{"name":"author","content":"SECRET"}}"#,
+    ];
+    let sandbox = making(FakeSandbox::default(), "acme/a", &first);
+    let sandbox = making(sandbox, "acme/b", &second);
+    let plugins = [("acme/a", &RECEIVED[..]), ("acme/b", &RECEIVED[..])];
+    let bus = traced(&plugins, sandbox, TRACED);
+    let (_, _, trace) = visit(&bus, "<body></body>");
+    assert_eq!(
+        header(&trace, "x-whisper-route").as_deref(),
+        Some("GET post")
+    );
+    assert_eq!(
+        header(&trace, "x-whisper-handlers").as_deref(),
+        Some("acme/a request.received completed acme/b request.received completed")
+    );
+    let proposals = header(&trace, "x-whisper-proposals").unwrap();
+    assert_eq!(
+        proposals.split(", ").collect::<Vec<_>>(),
+        [
+            "acme/a html body-end applied",
+            "acme/a header x-robots-tag applied",
+            "acme/a html body-end not-here",
+            "acme/a html body-start discarded",
+            "acme/b header x-robots-tag conflict",
+            "acme/b status applied",
+            "acme/b redirect conflict",
+            "acme/b meta head-end no-place",
+            "acme/a refused:malformed",
+            "acme/a refused:markup 2x",
+        ]
+    );
+    let all = format!("{trace:?}");
+    assert!(!all.contains("SECRET") && !all.contains("noindex"), "{all}");
+    assert!(
+        !all.contains("elsewhere") && !all.contains("/other/"),
+        "{all}"
+    );
+}
+
+#[test]
+fn the_time_of_a_handler_is_told_and_that_it_failed() {
+    let ending = Ending::Fault {
+        reason: "SECRET".to_owned(),
+    };
+    let sandbox = making(FakeSandbox::default(), "acme/a", &[&text("body-end", "x")]);
+    let sandbox = sandbox.running(&module("acme/a"), [Invocation::ended(ending)]);
+    let bus = traced(&[("acme/a", &RECEIVED)], sandbox, TRACED);
+    let (page, _, trace) = visit(&bus, PAGE);
+    assert_eq!(page.html, PAGE);
+    let [_, (name, handlers)] = trace.as_slice() else {
+        panic!("only the route and the handlers: {trace:?}");
+    };
+    assert_eq!(*name, "x-whisper-handlers");
+    let time = handlers.strip_prefix("acme/a request.received failed ");
+    let time = time.and_then(|time| time.strip_suffix("ms")).unwrap();
+    assert!(time.parse::<f64>().unwrap() < 1_000.0, "{handlers}");
+}
+
+#[test]
+fn a_dry_run_tells_the_same_and_changes_nothing() {
+    let proposals = [
+        &*text("body-end", "x"),
+        r#"{"header":["x-robots-tag","noindex"]}"#,
+        r#"{"status":410}"#,
+    ];
+    let shown = |mode| {
+        let sandbox = making(FakeSandbox::default(), "acme/a", &proposals);
+        let bus = traced(&[("acme/a", &RECEIVED)], sandbox, mode);
+        let (page, detour, trace) = visit(&bus, PAGE);
+        (page, detour, header(&trace, "x-whisper-proposals"))
+    };
+    let (page, detour, told) = shown(DRY);
+    assert_eq!((page.html.as_str(), page.added.len()), (PAGE, 0));
+    assert_eq!(detour, None);
+    let (page, detour, applied) = shown(TRACED);
+    assert_ne!(page.html, PAGE);
+    assert!(detour.is_some());
+    assert_eq!(told, applied);
+}
+
+#[test]
+fn a_header_has_at_most_4096_bytes_and_counts_what_is_left_out() {
+    // Each of these is one entry, and 64 of 16 plugins are more than fit.
+    let proposals = vec![r#"{"insert":"body-end","html":"x"}"#; 16];
+    let ids: Vec<_> = (10..30)
+        .map(|n| format!("acme/{}{n}", "p".repeat(20)))
+        .collect();
+    let sandbox = ids.iter().fold(FakeSandbox::default(), |sandbox, id| {
+        making(sandbox, id, &proposals)
+    });
+    let plugins: Vec<_> = ids.iter().map(|id| (id.as_str(), &RECEIVED[..])).collect();
+    let bus = traced(&plugins, sandbox, TRACED);
+    let (_, _, trace) = visit(&bus, PAGE);
+    let (_, value) = trace.last().unwrap();
+    assert!((3_900..=4_096).contains(&value.len()), "{}", value.len());
+    let entries: Vec<_> = value.split(", ").collect();
+    let (last, shown) = entries.split_last().unwrap();
+    let left = 20 * 16 - shown.len();
+    assert_eq!(*last, format!("+{left} more"));
+    assert!(
+        shown
+            .iter()
+            .all(|one| one.ends_with(" html body-end applied"))
+    );
+}
+
+#[test]
+fn only_what_the_theme_answers_is_traced() {
+    let sandbox = || making(FakeSandbox::default(), "acme/a", &[r#"{"status":410}"#]);
+    let trace = |mode, made: Made<'_>| {
+        let bus = traced(&[("acme/a", &RECEIVED)], sandbox(), mode);
+        let (proposed, _) = bus.propose(bus.observe(|| facts("/a/")));
+        let (answered, _) = bus.answer(proposed, || site_page(PAGE), answer_facts);
+        bus.apply(answered, made).1
+    };
+    let names = |trace: TraceHeaders| trace.into_iter().map(|(name, _)| name).collect::<Vec<_>>();
+    assert_eq!(names(trace(TRACED, Made::Other)), [""; 0]);
+    assert_eq!(names(trace(Mode::Serving, Made::Detour(None))), [""; 0]);
+    let without = ["x-whisper-handlers", "x-whisper-proposals"];
+    // A redirect that a plugin proposed has no route.
+    assert_eq!(names(trace(TRACED, Made::Detour(None))), without);
+    let own = trace(TRACED, Made::Detour(Some("GET /go")));
+    assert_eq!(header(&own, "x-whisper-route").as_deref(), Some("GET /go"));
+    let told = header(&own, "x-whisper-proposals");
+    assert_eq!(told.as_deref(), Some("acme/a status conflict"));
+}
+
+#[test]
+fn a_site_without_plugins_is_traced_too() {
+    let bus = traced(&[], FakeSandbox::default(), TRACED);
+    let (_, _, trace) = visit(&bus, PAGE);
+    assert_eq!(trace, [("x-whisper-route", "GET post".to_owned())]);
+    let none = traced(&[], FakeSandbox::default(), Mode::Serving);
+    assert_eq!(visit(&none, PAGE).2, []);
+}
+
+#[test]
+fn a_call_that_was_refused_too_often_is_one_entry() {
+    let many = vec![(HostCall::ResponsePropose, "{}"); 20];
+    let sandbox = FakeSandbox::default().proposing(&module("acme/a"), &many);
+    let bus = traced(&[("acme/a", &RECEIVED)], sandbox, TRACED);
+    let (_, _, trace) = visit(&bus, PAGE);
+    let told = header(&trace, "x-whisper-proposals").unwrap();
+    let reason = ProposalRefusal::Malformed.as_str();
+    assert_eq!(told, format!("acme/a refused:{reason} 20x"));
+}

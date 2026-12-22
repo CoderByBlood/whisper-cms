@@ -8,6 +8,7 @@ use super::{
 };
 use crate::configuration::InvalidValue;
 use crate::extension::Capability;
+use crate::proposal::ScriptSources;
 
 /// Which extensions an assignment of roles applies to.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -171,6 +172,14 @@ impl PolicySet {
         self.grants
             .get(extension)
             .map_or_else(BTreeSet::new, |one| one.capabilities().clone())
+    }
+
+    /// The addresses that the site lets the scripts of `extension` come from.
+    #[must_use]
+    pub fn scripts(&self, extension: &ExtensionId) -> ScriptSources {
+        self.grants
+            .get(extension)
+            .map_or_else(ScriptSources::default, |one| one.scripts().clone())
     }
 
     /// The publishers whose extensions the site accepts, in name order.

@@ -12,11 +12,12 @@ use application::extensions::{
     AnswerFacts, Call, EventBus, Invocation, InvokePorts, LoadPorts, LoadedExtensions,
     RequestFacts, RequestPhases, SentFacts, invoke, load_installed,
 };
+use application::proposals::Made;
 use application::serving::FoundItem;
-use domain::extension::{Capability, Ending, HostCall, InvocationLimits, Need};
+use domain::extension::{Capability, Ending, HostCall, InvocationLimits, Need, PluginOrder};
 use domain::policy::Grants;
 use domain::repository::CommitId;
-use testkit::fakes::{FakeExtensionStates, FakeMetrics, FakePackageFiles, FakeSandbox};
+use testkit::fakes::{FakeExtensionStates, FakeMetrics, FakePackageFiles, FakeSandbox, proposing};
 use testkit::packages::{Package, modules};
 use testkit::telemetry::{Captured, capture};
 
@@ -58,7 +59,13 @@ fn loaded(ids: &[&str]) -> LoadedExtensions<Vec<u8>> {
         check: shop.ports(),
         sandbox: &FakeSandbox::default(),
     };
-    load_installed(&ports, Path::new("/x"), &policy, None).without_templates()
+    load_installed(
+        &ports,
+        Path::new("/x"),
+        &policy,
+        (None, &PluginOrder::default()),
+    )
+    .without_templates()
 }
 
 fn facts() -> (RequestFacts, Option<FoundItem>) {
@@ -84,6 +91,7 @@ fn dispatching(ids: &[&str], endings: &[(&str, Ending)], requests: usize) -> Cap
         FakeMetrics::default(),
         loaded(ids),
         CommitId::parse(&"ab".repeat(20)).unwrap(),
+        proposing("https://example.com/", None).unwrap(),
     );
     let sent = SentFacts {
         status: 200,
@@ -97,8 +105,9 @@ fn dispatching(ids: &[&str], endings: &[(&str, Ending)], requests: usize) -> Cap
                 status: 200,
                 headers: vec![],
             };
-            let (answered, ()) = bus.answer(bus.propose(bus.observe(facts)), || (), answer);
-            bus.finalize(bus.apply(answered), sent);
+            let (proposed, _) = bus.propose(bus.observe(facts));
+            let (answered, ()) = bus.answer(proposed, || (), answer);
+            bus.finalize(bus.apply(answered, Made::Other).0, sent);
         }
     });
     captured.metrics = bus.metrics().recorded();

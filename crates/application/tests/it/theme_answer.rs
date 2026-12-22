@@ -3,7 +3,7 @@
 use application::serving::Answer;
 use application::themes::{ActiveTheme, SitePage};
 use domain::template::Value;
-use testkit::fakes::FakeSandbox;
+use testkit::fakes::{FakeSandbox, site_page};
 
 use crate::history::published;
 use crate::served::{BLOG, Served, ask};
@@ -42,11 +42,7 @@ fn page(answer: Answer) -> SitePage {
         Answer::Page(page) => page,
         other => {
             assert_eq!(format!("{other:?}"), "a page of the theme");
-            SitePage {
-                status: 0,
-                headers: Vec::new(),
-                html: String::new(),
-            }
+            site_page("")
         }
     }
 }
@@ -156,9 +152,10 @@ fn a_theme_redirects_only_within_the_site() {
     for (to, permanent) in [("/blog/", true), ("/blog/a/?q=1", false)] {
         assert_eq!(
             blog(to, permanent),
-            Answer::Redirect {
+            Answer::Detour {
                 location: to.to_owned(),
-                permanent
+                permanent,
+                route: Some("fallback".to_owned()),
             }
         );
     }

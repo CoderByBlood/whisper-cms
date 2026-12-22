@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write as _};
 
-use super::{Capability, Phase};
+use super::{Capability, Phase, PluginOrder};
 use crate::content::ContentKind;
 use crate::policy::ExtensionId;
 use crate::repository::CommitId;
@@ -423,20 +423,26 @@ pub struct Subscriptions {
 
 impl Subscriptions {
     /// The subscriptions of `extensions`, each with the events it receives. Each event's
-    /// extensions are kept in the order of their full names, each once.
+    /// extensions are kept in this `order`, and those that it does not name after the others, in the
+    /// order of their full names; each once.
     #[must_use]
     pub fn new<'a>(
+        order: &PluginOrder,
         extensions: impl IntoIterator<Item = (&'a ExtensionId, &'a BTreeSet<EventName>)>,
     ) -> Self {
-        let mut by_event: BTreeMap<EventName, BTreeSet<ExtensionId>> = BTreeMap::new();
+        let mut by_event: BTreeMap<EventName, BTreeSet<(usize, ExtensionId)>> = BTreeMap::new();
         for (id, events) in extensions {
+            let place = (order.rank(id), id);
             for event in events {
-                by_event.entry(*event).or_default().insert(id.clone());
+                by_event
+                    .entry(*event)
+                    .or_default()
+                    .insert((place.0, place.1.clone()));
             }
         }
         let by_event = by_event
             .into_iter()
-            .map(|(event, ids)| (event, ids.into_iter().collect()))
+            .map(|(event, ids)| (event, ids.into_iter().map(|(_, id)| id).collect()))
             .collect();
         Self { by_event }
     }

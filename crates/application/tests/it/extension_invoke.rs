@@ -9,7 +9,7 @@ use application::extensions::{
     Call, Invocation, InvokePorts, Invoked, Judged, LoadPorts, LoadedExtension, NoSurroundings,
     invoke, invoke_judged, invoke_observed, load_installed,
 };
-use domain::extension::{Ending, Health, InvocationLimits};
+use domain::extension::{Ending, Health, InvocationLimits, PluginOrder};
 use testkit::fakes::{FakeExtensionStates, FakeMetrics, FakePackageFiles, FakeSandbox};
 use testkit::packages::Package;
 
@@ -36,8 +36,13 @@ impl Server {
             check: shop.ports(),
             sandbox: &FakeSandbox::default(),
         };
-        let found =
-            load_installed(&ports, Path::new("/x"), &granting(&[]), None).without_templates();
+        let found = load_installed(
+            &ports,
+            Path::new("/x"),
+            &granting(&[]),
+            (None, &PluginOrder::default()),
+        )
+        .without_templates();
         let results = endings.iter().cloned().map(Invocation::ended);
         Self {
             sandbox: FakeSandbox::default().running(&module("acme/a"), results),

@@ -4,6 +4,7 @@
 use domain::address::{Malformed, RequestPath, Resolution, Target};
 use domain::configuration::{BaseAddress, SiteConfiguration};
 use domain::media::MediaPath;
+use domain::proposal::Detour;
 use domain::redirect::Destination;
 use domain::theme::Routes;
 use jiff::Timestamp;
@@ -106,12 +107,25 @@ where
     fn answer(
         &self,
         finding: Finding,
+        detour: Option<&Detour>,
         asked: impl FnOnce() -> RequestFacts,
         moment: Timestamp,
     ) -> Result<Answer, AnswerError> {
         let base = self.site.base_address();
         let page = |wanted: &Wanted<'_>, asked: &RequestFacts| {
-            themes::answer(&self.themes, &self.view(moment), wanted, asked).map(Answer::from)
+            let instead = match detour {
+                Some(Detour::Redirect { to, permanent }) => {
+                    return Ok(Answer::Detour {
+                        location: to.as_str().to_owned(),
+                        permanent: *permanent,
+                        route: None,
+                    });
+                }
+                Some(Detour::Status(status)) => Some(*status),
+                None => None,
+            };
+            let view = self.view(moment);
+            themes::answer(&self.themes, &view, wanted, asked, instead).map(Answer::from)
         };
         let redirect = |to: &Destination, permanent, asked: &RequestFacts| Answer::Redirect {
             location: location(to, asked.query.as_deref(), base),
@@ -179,9 +193,14 @@ impl From<Shown> for Answer {
         match shown {
             Shown::Page(page) => Self::Page(page),
             Shown::BuiltIn { page, .. } => Self::BuiltIn(page),
-            Shown::Redirect { to, permanent } => Self::Redirect {
+            Shown::Redirect {
+                to,
+                permanent,
+                route,
+            } => Self::Detour {
                 location: to,
                 permanent,
+                route: Some(route),
             },
             Shown::Failed { reason } => Self::ThemeFailed { reason },
             Shown::Unavailable { retry } => Self::ThemeUnavailable { retry },

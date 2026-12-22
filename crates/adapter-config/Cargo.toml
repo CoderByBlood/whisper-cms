@@ -13,6 +13,7 @@ application = { path = "../application" }
 domain = { path = "../domain" }
 jiff.workspace = true
 saphyr-parser.workspace = true
+serde_json.workspace = true
 toml.workspace = true
 
 [dev-dependencies]

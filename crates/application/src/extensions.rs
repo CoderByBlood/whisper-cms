@@ -9,6 +9,7 @@
 //! and nowhere else: in a [`Sandbox`], with what its [`LoadedExtension::access`] allows
 //! (specs/021-extension-sandbox-host).
 
+mod accepts;
 mod build;
 mod check;
 mod commit;
@@ -38,7 +39,7 @@ pub use check::{
 pub use commit::CommitPackages;
 pub use events::{
     AnswerFacts, Answered, Applied, EventBus, LeftOut, Observed, Proposed, RequestEvents,
-    RequestFacts, RequestPhases, SentFacts, subscriptions, subscriptions_left_out,
+    RequestFacts, RequestPhases, SentFacts, TraceHeaders, subscriptions, subscriptions_left_out,
 };
 pub use install::{InstallError, InstallOutcome, Installation, Installed, install_package};
 pub use installed::{InstalledExtensions, RefusedPackage, check_installed};

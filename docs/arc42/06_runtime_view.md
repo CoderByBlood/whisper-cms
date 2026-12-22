@@ -126,7 +126,7 @@ Which of the four ways a site is served follows from the settings, and a way tha
 - **Persistence Layer (content index + Git)**
 
 ### **Sequence**
-`whisper serve` runs this flow today for `GET` and `HEAD`. Response proposals, form submissions, and endpoint routes come with later features. [The contract](../../specs/025-theme-runtime/contracts/http.md) lists the answers of pages and assets.
+`whisper serve` runs this flow today for `GET` and `HEAD`. Form submissions and endpoint routes come with later features. [One contract](../../specs/025-theme-runtime/contracts/http.md) lists the answers of pages and assets, and [another](../../specs/026-plugin-response-proposals/contracts/http.md) what plugins can change of them.
 
 ![WhisperCMS Server Delivery](../diagrams/WhisperCMS-Flow-Server-Delivery.svg)
 
@@ -145,14 +145,16 @@ Which of the four ways a site is served follows from the settings, and a way tha
 3. **Event Dispatch (Request Stage)**
    - Event Bus emits typed request events.
    - Plugins subscribed to those events handle them in their sandboxes, under the host's execution budget.
-   - Today every admitted request is taken through the phases of `RequestPhases` (AD-081). In *observe*, the web server finds what is at the address; in *propose*, the handlers of `request.received` and `content.resolved` run, in this order, before the page is made; those of `response.answering` run at the end of *answer* (AD-094). Facts are gathered only when some handler subscribes. Their data passes only listed headers (AD-083). They share 40 million units and 50 ms in equal shares; what they do changes no answer yet.
+   - Today every admitted request is taken through the phases of `RequestPhases` (AD-081). In *observe*, the web server finds what is at the address; in *propose*, the handlers of `request.received` and `content.resolved` run, in this order, before the page is made; those of `response.answering` run at the end of *answer* (AD-094). Facts are gathered only when some handler subscribes. Their data passes only listed headers (AD-083). They share 40 million units and 50 ms in equal shares.
+   - What they propose is checked at once: a handler learns from a number whether its proposal was taken. The proposals of a handler that fails are dropped (AD-097).
+   - Then the first status or redirect that the theme accepts is decided (AD-100). A redirect is the answer. With a status, the theme's page for *not found* is made, with that status, and it is told nothing of what was found. Media, assets, and the site's own redirects are never affected.
 
 4. **Content Resolution**
    - The request's path is parsed and resolved against the content index at the current moment (AD-056): a malformed path is refused before any lookup; a trailing numbered page is split off; the rest is looked up by its folded key, or read as the shape of a date or author archive; the target is found only while visitors see it. A request written otherwise than the canonical address is redirected there. When visitors see nothing at the address, the redirect `site.toml` declares from it, or from the nearest address above it, applies; then what had the address in an earlier commit, if visitors see it; a chain is followed and answered with its last address (AD-059). Anything else is not found, a hidden item included. `whisper address resolve` runs this step today.
    - A file of `media/` at the served commit comes before anything else at its address (AD-064). Its first visitor has it written out of Git to `cache/media/` in the site directory, named by its blob; from there it is sent in pieces of 64 KiB, whole or in part.
    - `/_whisper/` below the server's root, whatever the base address, is the server's own: `/_whisper/health` says whether it accepts requests, and no content, redirect, or base address may use it.
    - Server queries the content index for relevant content, metadata, and taxonomies.
-   - Content events are dispatched; Plugin response proposals may enrich or transform metadata before rendering.
+   - Content events are dispatched to the plugins.
    - Where content refers to visitor data by pseudonymous identifier (for example an approved comment), display data is joined from the operational store.
 
 5. **Rendering**
@@ -162,12 +164,12 @@ Which of the four ways a site is served follows from the settings, and a way tha
    - The host renders the associated precompiled template (AD-084): every value is escaped for its place, cleaned HTML is shown as it is, and a rendering stops with a reason, template, line, and column when it would be larger than 8 MiB or do more work than its budget. `whisper theme render` runs this step alone, with a context from a file.
    - A handler that fails, an answer that is refused, and a rendering that stops are one failure of the theme, and nothing of the page is sent. The visitor gets the built-in page of the same content, or a short error page at an address of the theme's own (AD-096). While the theme is in quarantine or has no free place, it is not called, with the same result.
    - The page is sent with safe default headers, which the theme can only make stricter, and an `ETag`.
-   - The host applies accepted transforms to the HTML stream.
 
 6. **Event Dispatch (Response Stage)**
-   - Event Bus emits typed response events.
-   - Plugins may return response proposals for header or body changes; the Theme decides which to apply.
-   - Today `response.answering` is handled at the end of *answer*, and *apply* has nothing to apply: handlers that change answers come later.
+   - `response.answering` is handled at the end of *answer*. Its handlers may propose headers and insertions.
+   - In *apply*, the host takes all proposals of the request in the order of the plugins and gives each a decision: the theme's rules discard it, its condition does not hold, the page has no such place, something else is there already, or it is applied. Headers are added by a rule of each; insertions go to the four places of the finished page, at most 128 KiB together. Scripts of plugins are added to no policy of the theme.
+   - A built-in page takes no proposals. An answer that nobody proposed anything for costs no search of the page.
+   - With `whisper serve --development`, headers of the answer name the route, the handlers, and the decisions; with `--dry-run`, everything is judged and nothing applied. Only a server that other machines cannot reach starts so.
 
 7. **Response Completion**
    - Waits for all plugin event processing to finish or exhaust its budget.
@@ -253,11 +255,11 @@ Which of the four ways a site is served follows from the settings, and a way tha
 
 ### **Sequence**
 1. The core emits a typed event (e.g., Request, Content, Response, System).
-2. The Event Bus rules determine the subscribed handlers and their order from the registrations made at startup: one after another, in the order of the extensions' names (TD-47).
+2. The Event Bus rules determine the subscribed handlers and their order from the registrations made at startup: one after another, those that `site.plugin_order` names first and in its order, then the others in the order of their names (AD-101).
 3. The extension host invokes each handler in its sandbox with bounded memory and execution time: `whispercms_event(event, length)`, within its share of the budget (AD-081).
 4. The handler reads the event data with `read`, as canonical JSON (AD-082), and may call the host interfaces its capabilities and its phase allow.
-5. A Plugin handler returns response proposals; a Theme handler issues render and write commands. Either may submit change proposals, which the core decides through the policy engine (see 6.6, step 6).
-6. The host validates what the handler returns. Calls outside the granted capabilities are denied and logged.
+5. A Plugin handler makes response proposals with `propose`; a Theme handler issues render and write commands. Either may submit change proposals, which the core decides through the policy engine (see 6.6, step 6).
+6. The host validates each proposal when it is made, and what a Theme handler returns. Calls outside the granted capabilities are denied and logged.
 7. The core waits for the handlers of that stage to complete, or to exhaust their budget, before proceeding to the next stage.
 
 **Properties:**

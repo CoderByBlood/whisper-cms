@@ -12,6 +12,9 @@ use crate::site_repository::{ONE, Site, site_toml};
 /// The theme of these sites.
 pub const THEME: &str = "acme/plain";
 
+/// Where the scripts of the plugins on these sites may come from.
+pub const SCRIPTS: &str = "https://stats.example/js/";
+
 /// A route for every page kind that [`CONTENT`] has, and the fallback.
 pub const ROUTES: [&str; 11] = [
     "GET home",
@@ -136,7 +139,10 @@ pub fn shown(theme: Option<&str>, packages: &[(&str, &Package)]) -> Site {
                 .iter()
                 .map(|one| format!("\"{one}\""))
                 .collect();
-            format!("\n[grants.\"{id}\"]\ncapabilities = [{}]\n", all.join(", "))
+            format!(
+                "\n[grants.\"{id}\"]\ncapabilities = [{}]\nscripts = [\"{SCRIPTS}\"]\n",
+                all.join(", ")
+            )
         })
         .collect();
     let grants = format!("schema = 1\nkind = \"grants\"\n{}", grants.concat());

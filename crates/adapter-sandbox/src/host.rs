@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use application::extensions::{Call, LineLevel, LogLine, Surroundings};
 use domain::extension::{Access, Capability, HostCall, HostInterface, InvocationLimits, Phase};
+use domain::proposal::ProposalRefusal;
 use wasmi::errors::LimiterError;
 use wasmi::{Caller, Error, Extern, Linker, Memory, ResourceLimiter};
 
@@ -16,9 +17,11 @@ const DONE: i32 = 0;
 const DENIED: i32 = 1;
 const LEFT_OUT: i32 = 2;
 pub const OUT_OF_PHASE: i32 = -1;
+const NOT_GRANTED: i32 = -2;
 
 /// A text at an address that is not within the memory.
 const OUTSIDE: &str = "it gave the host an address outside its memory";
+const NO_TEXT: &str = "it gave the host a text that is not UTF-8";
 const NO_MEMORY: &str = "it has no memory that the host can use";
 
 /// The work of a call to the host, and how many bytes that it handles are one unit more.
@@ -39,7 +42,7 @@ pub struct Host<'a, S> {
     pub asset: String,
     /// What it answered last.
     pub answer: Option<Vec<u8>>,
-    /// When its time is over, and whether a lookup ended after that.
+    /// When its time is over, and whether a call to the host that takes long ended after that.
     pub deadline: Instant,
     pub late: bool,
     memory: usize,
@@ -54,6 +57,8 @@ pub struct Host<'a, S> {
     pub denied: BTreeMap<Capability, u64>,
     /// How often each call was made where it is not allowed.
     pub out_of_phase: BTreeMap<HostCall, u64>,
+    /// How often a proposal was refused for each reason.
+    pub refused: BTreeMap<ProposalRefusal, u64>,
 }
 
 impl<'a, S> Host<'a, S> {
@@ -81,6 +86,7 @@ impl<'a, S> Host<'a, S> {
             lines_left_out: 0,
             denied: BTreeMap::new(),
             out_of_phase: BTreeMap::new(),
+            refused: BTreeMap::new(),
         }
     }
 
@@ -99,7 +105,7 @@ impl<'a, S> Host<'a, S> {
                 let whole = bytes.get(..error.valid_up_to()).unwrap_or_default();
                 std::str::from_utf8(whole).unwrap_or_default()
             }
-            Err(_) => return Err(Error::new("it gave the host a text that is not UTF-8")),
+            Err(_) => return Err(Error::new(NO_TEXT)),
         };
         if self.lines.len() >= self.limits.lines {
             self.lines_left_out += 1;
@@ -239,6 +245,23 @@ pub fn allowed<S>(caller: &mut Caller<'_, Host<'_, S>>, call: HostCall) -> bool 
     allowed
 }
 
+/// What `call` gives if the phase does not allow it, or if one of the capabilities that it `needs` is
+/// not granted.
+pub fn refusal<S>(
+    caller: &mut Caller<'_, Host<'_, S>>,
+    call: HostCall,
+    needs: &[(Capability, bool)],
+) -> Option<i32> {
+    if !allowed(caller, call) {
+        return Some(OUT_OF_PHASE);
+    }
+    let missing = needs.iter().find(|(_, granted)| !granted);
+    missing.map(|(capability, _)| {
+        deny(caller, *capability);
+        NOT_GRANTED
+    })
+}
+
 /// Copies the text that `text` finds to `address` if the `capacity` there is enough, and gives its
 /// length either way. The call is charged for `read` bytes besides those that it copies.
 pub fn copy<S>(
@@ -279,10 +302,19 @@ pub fn bytes(memory: &[u8], address: u32, length: u32) -> Result<&[u8], Error> {
         .ok_or_else(|| Error::new(OUTSIDE))
 }
 
+/// `bytes` as text.
+pub fn text(bytes: &[u8]) -> Result<&str, Error> {
+    std::str::from_utf8(bytes).map_err(|_| Error::new(NO_TEXT))
+}
+
 /// Counts a call to the host that reads `bytes` bytes as work of the extension. What the present
 /// portion does not cover is a debt, which the next one pays.
 pub fn charge<S>(caller: &mut Caller<'_, Host<'_, S>>, bytes: usize) {
-    let cost = CALL + units(bytes);
+    work(caller, CALL + units(bytes));
+}
+
+/// Counts `cost` units as work of the extension, as [`charge`] does.
+pub fn work<S>(caller: &mut Caller<'_, Host<'_, S>>, cost: u64) {
     // Both fail only in an engine that counts no work.
     let left = caller.get_fuel().unwrap_or(0);
     let _ = caller.set_fuel(left.saturating_sub(cost));

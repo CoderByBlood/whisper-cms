@@ -11,6 +11,7 @@ use domain::policy::{
     IdentityKind, IdentityName, ItemKind, KeyFingerprint, POLICY_SCHEMA, PathPattern, PolicySet,
     Publisher, Role, RoleName, SignerRule, SigningKey, Status, SystemIdentity,
 };
+use domain::proposal::ScriptSources;
 
 use super::schema::{
     COMMON_SCHEMA, GRANTS_SCHEMA, IDENTITIES_SCHEMA, PUBLISHERS_SCHEMA, ROLES_SCHEMA,
@@ -755,7 +756,10 @@ impl Checker {
             return;
         };
         self.problems
-            .extend(cx.unknown_keys(entries, &setting, &["capabilities"]));
+            .extend(cx.unknown_keys(entries, &setting, &["capabilities", "scripts"]));
+        let before = self.problems.len();
+        let scripts = get(entries, "scripts")
+            .and_then(|(_, list)| self.script_sources(cx, list, &format!("{setting}.scripts")));
         let field = "grants.<id>.capabilities";
         let setting = format!("{setting}.capabilities");
         let Some((_, list)) = get(entries, "capabilities") else {
@@ -763,7 +767,6 @@ impl Checker {
                 .push(cx.missing(node.position, &setting, field));
             return;
         };
-        let before = self.problems.len();
         let names = self.strings(cx, list, &setting, field);
         let capabilities: Vec<_> = names
             .into_iter()
@@ -779,10 +782,34 @@ impl Checker {
             .collect();
         // One that does not exist is a problem already; that none is left would only distract.
         if let Some(extension) = extension.filter(|_| self.problems.len() == before) {
-            let grants = Grants::new(extension, capabilities);
+            let grants = Grants::with_scripts(extension, capabilities, scripts.unwrap_or_default());
             let grants = self.check(cx, list.position, &setting, grants);
             self.grants.extend(grants);
         }
+    }
+
+    /// Checks the list of addresses `node`, which `setting` has.
+    fn script_sources(
+        &mut self,
+        cx: &Context<'_>,
+        node: &Node,
+        setting: &str,
+    ) -> Option<ScriptSources> {
+        let found = self.strings(cx, node, setting, "grants.<id>.scripts")?;
+        let addresses: Vec<_> = found.iter().map(|(address, _)| *address).collect();
+        let sources = if addresses.is_empty() {
+            Err((0, InvalidValue::TooFew { min: 1 }))
+        } else {
+            ScriptSources::new(&addresses)
+        };
+        let (at, sources) = match sources {
+            Ok(sources) => (0, Ok(sources)),
+            Err((at, error)) => (at, Err(error)),
+        };
+        let position = found
+            .get(at)
+            .map_or(node.position, |(_, position)| *position);
+        self.check(cx, position, setting, sources)
     }
 
     /// Checks the identities of a file of `kind = "identities"`.

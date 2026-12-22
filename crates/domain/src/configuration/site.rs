@@ -6,7 +6,7 @@ use std::fmt;
 use super::{InvalidValue, SETTINGS_SCHEMA, SITE_SCHEMA};
 use crate::address::{Address, Addresses, Permalinks};
 use crate::content::{ContentKind, ContentTypes, Taxonomies};
-use crate::extension::MANIFEST_SCHEMA;
+use crate::extension::{MANIFEST_SCHEMA, PluginOrder};
 use crate::html::PermittedHtml;
 use crate::ingress::{CorsRules, RateLimit};
 use crate::policy::ExtensionId;
@@ -452,6 +452,7 @@ pub struct SiteConfiguration {
     rate_limit: Option<RateLimit>,
     cors: CorsRules,
     theme: Option<ExtensionId>,
+    plugin_order: PluginOrder,
 }
 
 impl SiteConfiguration {
@@ -479,6 +480,7 @@ impl SiteConfiguration {
             rate_limit: Some(RateLimit::default()),
             cors: CorsRules::default(),
             theme: None,
+            plugin_order: PluginOrder::default(),
         }
     }
 
@@ -557,6 +559,22 @@ impl SiteConfiguration {
     #[must_use]
     pub const fn theme(&self) -> Option<&ExtensionId> {
         self.theme.as_ref()
+    }
+
+    /// The same configuration whose plugins run in `plugin_order` (specs/026-plugin-response-proposals
+    /// research R11).
+    #[must_use]
+    pub fn with_plugin_order(self, plugin_order: PluginOrder) -> Self {
+        Self {
+            plugin_order,
+            ..self
+        }
+    }
+
+    /// The order in which the site's plugins run. Whether they are installed is not known here.
+    #[must_use]
+    pub const fn plugin_order(&self) -> &PluginOrder {
+        &self.plugin_order
     }
 
     /// The site's permalink settings.

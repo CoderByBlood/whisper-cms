@@ -7,6 +7,8 @@ use application::extensions::RequestFacts;
 use application::serving::{Answer, AnswerError, Answers, FoundItem, MediaFile};
 use domain::content::ContentKind;
 use domain::media::MediaType;
+use domain::proposal::{Detour, ErrorStatus};
+use domain::theme::SitePath;
 use jiff::Timestamp;
 use testkit::fakes::{FakeAnswers, Gate, page};
 
@@ -14,13 +16,23 @@ const NOW: Timestamp = Timestamp::UNIX_EPOCH;
 
 /// What visitors get at `path` with `query`.
 fn ask(answers: &FakeAnswers, path: &str, query: Option<&str>) -> Result<Answer, AnswerError> {
+    detoured(answers, path, query, None)
+}
+
+/// The same, when plugins proposed `detour`.
+fn detoured(
+    answers: &FakeAnswers,
+    path: &str,
+    query: Option<&str>,
+    detour: Option<&Detour>,
+) -> Result<Answer, AnswerError> {
     let asked = || RequestFacts {
         method: "GET".to_owned(),
         path: path.to_owned(),
         query: query.map(str::to_owned),
         headers: Vec::new(),
     };
-    answers.answer(answers.find(path, NOW)?, asked, NOW)
+    answers.answer(answers.find(path, NOW)?, detour, asked, NOW)
 }
 
 #[test]
@@ -78,4 +90,28 @@ fn a_gate_holds_an_answer_back_until_it_opens() {
         assert_eq!(slow.join().unwrap(), Ok(page("")));
     });
     assert_eq!(ask(&answers, "/slow/", None), Ok(page("")));
+}
+
+#[test]
+fn a_detour_is_followed_where_a_page_is() {
+    let answers = FakeAnswers::default()
+        .with("/a/", page("a"))
+        .with("/b/", Answer::Malformed);
+    let status = Detour::Status(ErrorStatus::new(410).unwrap());
+    let Ok(Answer::Page(gone)) = detoured(&answers, "/a/", None, Some(&status)) else {
+        panic!("no page");
+    };
+    assert_eq!((gone.status, gone.html.as_str()), (410, "missing"));
+    let redirect = Detour::Redirect {
+        to: SitePath::new("/c/").unwrap(),
+        permanent: true,
+    };
+    let moved = Answer::Detour {
+        location: "/c/".to_owned(),
+        permanent: true,
+        route: None,
+    };
+    assert_eq!(detoured(&answers, "/a/", None, Some(&redirect)), Ok(moved));
+    let other = detoured(&answers, "/b/", None, Some(&redirect));
+    assert_eq!(other, Ok(Answer::Malformed));
 }

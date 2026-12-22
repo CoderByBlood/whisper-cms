@@ -34,6 +34,7 @@ fn raw() -> RawSettings {
         license: Some("Apache-2.0".to_owned()),
         homepage: None,
         optional: Vec::new(),
+        ..RawSettings::default()
     }
 }
 
@@ -549,4 +550,36 @@ fn a_theme_has_no_more_files_and_bytes_than_a_package_may() {
         all.with_file(&path, vec![b'x'; file])
     });
     assert_eq!(refused(large).as_deref(), Some("too-large"));
+}
+
+/// specs/026-plugin-response-proposals/contracts/sdk.md, *Build*.
+#[test]
+fn what_a_project_says_of_scripts_and_themes_is_checked() {
+    let settings = RawSettings {
+        scripts: vec!["https://stats.example/js/".to_owned()],
+        accepts: vec![("scripts".to_owned(), Some(false))],
+        ..raw()
+    };
+    let refused = Bench::new(project(Language::Rust, settings, "^0.3")).build();
+    let file = Path::new(PROJECT).join("Cargo.toml");
+    let problem = |code: &str, setting: &str| {
+        let setting = format!("package.metadata.whispercms.{setting}");
+        (code.to_owned(), file.clone(), Some(setting))
+    };
+    assert_eq!(
+        refused.as_ref().err().map(problems),
+        Some(vec![
+            problem("invalid-value", "scripts"),
+            problem("plugin-accepts", "accepts"),
+        ])
+    );
+    let settings = RawSettings {
+        accepts: vec![("footer".to_owned(), Some(false))],
+        ..raw()
+    };
+    let refused = Bench::new(project(Language::Rust, settings, "^0.3")).build();
+    assert_eq!(
+        refused.as_ref().err().map(problems),
+        Some(vec![problem("unknown-setting", "accepts")])
+    );
 }

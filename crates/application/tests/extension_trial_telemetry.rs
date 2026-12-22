@@ -8,7 +8,7 @@ use domain::extension::trial::{Expectation, Inputs, Outcome, Sent, Step, TestFil
 use domain::extension::{Capability, EventName, Need};
 use testkit::fakes::{
     FakeConfigurationFiles, FakeExtensionStates, FakeMetrics, FakeModuleReader, FakePackageFiles,
-    FakeSandbox, FakeTemplates,
+    FakeSandbox, FakeTemplates, proposing,
 };
 use testkit::packages::{Package, modules};
 use testkit::telemetry::capture;
@@ -37,10 +37,14 @@ fn a_run_records_the_plugin_and_its_tests() {
         panic!("the package is refused");
     };
     let metrics = FakeMetrics::default();
+    let Ok(proposing) = proposing(TestFile::BASE, None) else {
+        panic!("the address is refused");
+    };
     let ports = TrialPorts {
         sandbox: &sandbox,
         states: FakeExtensionStates::default,
         metrics: &metrics,
+        proposing: &proposing,
     };
     let trial = |name: &str, outcome| Trial {
         name: name.to_owned(),

@@ -8,6 +8,7 @@ use domain::extension::{
     Access, Capability, Ending, EntryPoint, Event, Health, HostCall, InvocationLimits, Phase, Voice,
 };
 use domain::policy::ExtensionId;
+use domain::proposal::ProposalRefusal;
 use domain::theme::LookupProblem;
 
 /// Why a module cannot be run.
@@ -56,6 +57,8 @@ pub struct Invocation {
     pub denied: BTreeMap<Capability, u64>,
     /// How often it made each call that its phase does not allow (specs/022-event-bus-phases R6).
     pub out_of_phase: BTreeMap<HostCall, u64>,
+    /// How often a proposal was refused for each reason (specs/026-plugin-response-proposals).
+    pub refused: BTreeMap<ProposalRefusal, u64>,
     /// What a theme's handler answered last, if it answered (specs/025-theme-runtime). It is as the
     /// extension made it, but of one that is larger than
     /// [`AnswerLimits::BYTES`](domain::theme::AnswerLimits::BYTES) only one byte more is kept.
@@ -73,6 +76,7 @@ impl Invocation {
             lines_left_out: 0,
             denied: BTreeMap::new(),
             out_of_phase: BTreeMap::new(),
+            refused: BTreeMap::new(),
             answer: None,
         }
     }
@@ -90,7 +94,9 @@ pub enum LookupRefusal {
 }
 
 /// What the handler of a route can ask while it runs (specs/025-theme-runtime
-/// contracts/host-interface.md). It lives as long as one invocation.
+/// contracts/host-interface.md), and what takes the proposals of the handler of an event
+/// (specs/026-plugin-response-proposals contracts/host-interface.md). It lives as long as one
+/// invocation. What an implementation does not say has no answer.
 pub trait Surroundings {
     /// The answer to `lookup`, as JSON. It has nothing that visitors do not see.
     ///
@@ -99,25 +105,33 @@ pub trait Surroundings {
     /// [`LookupRefusal::Enough`] after
     /// [`LookupLimits::LOOKUPS`](domain::theme::LookupLimits::LOOKUPS) answers, or when the bodies
     /// given would be too large together; and [`LookupRefusal::Bad`].
-    fn find(&mut self, lookup: &[u8]) -> Result<&str, LookupRefusal>;
-
-    /// The versioned address of the asset `name`, a path below `assets/`, if the theme has it.
-    fn asset(&self, name: &str) -> Option<&str>;
-}
-
-/// The surroundings of every call but a route's: they have nothing.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct NoSurroundings;
-
-impl Surroundings for NoSurroundings {
-    fn find(&mut self, _: &[u8]) -> Result<&str, LookupRefusal> {
+    fn find(&mut self, lookup: &[u8]) -> Result<&str, LookupRefusal> {
+        let _ = lookup;
         Err(LookupRefusal::Enough)
     }
 
-    fn asset(&self, _: &str) -> Option<&str> {
+    /// The versioned address of the asset `name`, a path below `assets/`, if the theme has it.
+    fn asset(&self, name: &str) -> Option<&str> {
+        let _ = name;
         None
     }
+
+    /// Checks and keeps `proposal`, which was made by `call`: JSON that nothing is known of.
+    ///
+    /// # Errors
+    ///
+    /// Why it is refused. Where no page is to be made it is always too late.
+    fn propose(&mut self, call: HostCall, proposal: &[u8]) -> Result<(), ProposalRefusal> {
+        let _ = (call, proposal);
+        Err(ProposalRefusal::TooLate)
+    }
 }
+
+/// The surroundings of a call that asks for nothing and proposes nothing: they have nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NoSurroundings;
+
+impl Surroundings for NoSurroundings {}
 
 /// A request that a route of a theme answers, as its handler gets it.
 #[derive(Clone, Debug, PartialEq, Eq)]

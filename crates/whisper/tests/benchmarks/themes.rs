@@ -74,7 +74,7 @@ fn listing(folder: &Path, rounds: u32) -> Result<Duration, String> {
     };
     timed(rounds, |_| {
         let finding = served.find("/", moment).map_err(text)?;
-        let answer = served.answer(finding, asked, moment).map_err(text)?;
+        let answer = served.answer(finding, None, asked, moment).map_err(text)?;
         let right = matches!(&answer, Answer::BuiltIn(page) if page.status == 200);
         expect(right, &answer)
     })

@@ -30,9 +30,11 @@ warning too: visitors see the content.
 
 The line `extensions` is there only when the site has any. It names the loaded ones, what each may use, and the
 [events](extensions.md#events) that each was registered for. A plugin that subscribes to events of requests but
-is not granted `observe-requests`, which it can do without, gets a warning that names the events it does not get.
+is not granted `observe-requests`, which it can do without, gets a warning that names the events it does not get. What may change
+pages is there too: `propose-responses`, and `add-scripts`. The line `handlers` has the plugins of each event in the
+[order in which they run](extensions.md#the-order-of-plugins).
 
-### `whisper serve [--listen ADDRESS] [--environment NAME] [--format human|json]`
+### `whisper serve [--listen ADDRESS] [--environment NAME] [--development [--dry-run]] [--format human|json]`
 
 It does everything `whisper pull`, `whisper integrity`, `whisper validate`, and `whisper rebuild-index` do,
 in this order, and listens only when all of it has succeeded:
@@ -47,6 +49,10 @@ in this order, and listens only when all of it has succeeded:
    the site is served without it. What a loaded extension may use, and where it runs, is in
    [Extensions](extensions.md#the-sandbox). Of the themes, only the one that `site.theme` names is loaded.
 5. It checks the content of the commit, and indexes it, unless the index is already that of the commit.
+
+For authors and administrators of plugins, `--development` shows in [headers of each page](extensions.md#see-what-plugins-do) which plugins
+ran and what became of their proposals, and with `--dry-run` nothing of them is applied. Neither is a setting, so that neither stays
+on by mistake. A server that other machines can reach, or that is behind a proxy, does not start with it (`development_exposed`, status 78).
 
 What to serve and where are settings ([Configuration](configuration.md#local-instance-settings)):
 
@@ -540,7 +546,7 @@ package is run.
 ```text
 $ whisper extension validate gallery
 acme/gallery 1.2.0, a plugin by acme
-requires   host interface ^0.3; this version of WhisperCMS has 0.3.1
+requires   host interface ^0.3; this version of WhisperCMS has 0.3.2
 files      14, 1.3 MB
 signed by  SHA256:OFQ/ueQbrVt02DGMQdRjRubNIMqML7xSQLKEWcTyb24
 package    sha256:7b1912ea579f9ec27edb35d5c1a535076c6384e569778d9f645cacd638c26633

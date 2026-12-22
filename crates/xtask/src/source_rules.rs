@@ -356,8 +356,8 @@ const DECLARATIONS: [&str; 7] = [
 ];
 
 /// What no coverage tool measures in the `AssemblyScript` SDK, checked instead (research R17).
-/// Every export in `sdk` (its sources) has a documentation comment, `/** … */`, above it and its
-/// decorators. Every name that plugins can use is named in one of `fixtures` (the sources of its
+/// Every export in `sdk` (its sources), and every value of an enumeration that is exported, has a
+/// documentation comment, `/** … */`, above it and its decorators. Every name that plugins can use is named in one of `fixtures` (the sources of its
 /// fixture plugins), as a whole word: the exports of `index.ts`, and the members of the namespaces
 /// of every source. So is every method of a class that is exported, but not those that the SDK itself
 /// calls, such as the one that writes a value for the host.
@@ -375,6 +375,7 @@ pub fn assemblyscript_findings(sdk: &[ConfigFile], fixtures: &[ConfigFile]) -> V
                 .filter(|(_, line)| declared(line).is_some())
                 .map(|(number, _)| number)
                 .chain(methods.iter().map(|(number, _)| *number))
+                .chain(values(&lines))
                 .filter(|number| !documented(&lines, *number))
                 .map(|number| {
                     Finding::new(
@@ -424,6 +425,24 @@ fn declared(line: &str) -> Option<&str> {
         .unwrap_or(rest);
     let end = rest.find(|c: char| !is_identifier(c)).unwrap_or(rest.len());
     Some(&rest[..end])
+}
+
+/// The lines of the values of the exported enumerations in `lines`, which are formatted as classes are.
+fn values(lines: &[&str]) -> Vec<usize> {
+    let mut exported = false;
+    let mut found = Vec::new();
+    for (number, line) in lines.iter().enumerate() {
+        if !line.starts_with([' ', '}']) && !line.is_empty() {
+            exported = line.starts_with("export enum ");
+        }
+        let value = line.strip_prefix("  ").filter(|_| exported);
+        found.extend(
+            value
+                .filter(|value| value.starts_with(is_identifier))
+                .map(|_| number),
+        );
+    }
+    found
 }
 
 /// The methods of the exported classes in `lines` that others may call, each with its line. The

@@ -10,6 +10,7 @@ use domain::address::{Address, Paged, RequestPath, Target};
 use domain::content::{ContentId, ContentKind, VisibleFrom};
 use domain::html::RenderedContent;
 use domain::media::{MediaType, ServedPath};
+use domain::proposal::Detour;
 use domain::redirect::Destination;
 use domain::repository::BlobId;
 use jiff::Timestamp;
@@ -250,13 +251,22 @@ pub enum Answer {
         /// How long to wait before asking again.
         retry: Duration,
     },
-    /// Another address to ask at.
+    /// Another address to ask at, as the site says.
     Redirect {
         /// A path on this site, or the whole address of another, with the request's query when the
         /// redirect has none of its own.
         location: String,
         /// Whether it is for good.
         permanent: bool,
+    },
+    /// Another address of this site to ask at, as the theme or a plugin says.
+    Detour {
+        /// The path, with its query if it has one.
+        location: String,
+        /// Whether it is for good.
+        permanent: bool,
+        /// The route of the theme that answers so; `None` when a plugin proposed it.
+        route: Option<String>,
     },
     /// A file.
     Media {
@@ -300,7 +310,9 @@ pub trait Answers: Send + Sync + 'static {
     fn find(&self, path: &str, moment: Timestamp) -> Result<Finding, AnswerError>;
 
     /// What visitors get who found `finding` at `moment`, which is that of [`Self::find`]. `asked`
-    /// gives the request, if it is needed.
+    /// gives the request, if it is needed. A `detour` is what plugins proposed instead of the page,
+    /// and it is ignored where there would be no page: at files, redirects of the site, and addresses
+    /// that a site cannot have.
     ///
     /// # Errors
     ///
@@ -308,6 +320,7 @@ pub trait Answers: Send + Sync + 'static {
     fn answer(
         &self,
         finding: Finding,
+        detour: Option<&Detour>,
         asked: impl FnOnce() -> RequestFacts,
         moment: Timestamp,
     ) -> Result<Answer, AnswerError>;

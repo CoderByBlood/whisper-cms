@@ -24,11 +24,11 @@ use crate::starter::{build, project};
 
 const DOCS: &str = include_str!("../../../../docs/guide/themes.md");
 
-/// The blocks of code that come after a comment `<!-- KIND: NAME -->`, each with its name, without
-/// what they are indented by.
-fn blocks(kind: &str) -> Vec<(&'static str, String)> {
+/// The blocks of code of `docs` that come after a comment `<!-- KIND: NAME -->`, each with its name,
+/// without what they are indented by.
+pub fn blocks(docs: &'static str, kind: &str) -> Vec<(&'static str, String)> {
     let open = format!("<!-- {kind}: ");
-    DOCS.split(&open)
+    docs.split(&open)
         .skip(1)
         .map(|after| {
             let (name, after) = after.split_once(" -->\n").unwrap();
@@ -43,9 +43,14 @@ fn blocks(kind: &str) -> Vec<(&'static str, String)> {
         .collect()
 }
 
-/// The first cells of the table that comes after `heading`, or the cells of the column `column`.
+/// The cells of the column `column` of the table of this documentation that comes after `heading`.
 fn column(heading: &str, column: usize) -> Vec<&'static str> {
-    let (_, after) = DOCS.split_once(heading).unwrap();
+    column_of(DOCS, heading, column)
+}
+
+/// The cells of the column `column` of the table of `docs` that comes after `heading`.
+pub fn column_of(docs: &'static str, heading: &str, column: usize) -> Vec<&'static str> {
+    let (_, after) = docs.split_once(heading).unwrap();
     let table = after
         .lines()
         .skip_while(|line| !line.starts_with("| "))
@@ -57,7 +62,7 @@ fn column(heading: &str, column: usize) -> Vec<&'static str> {
 }
 
 /// The texts in code within `cell`.
-fn codes(cell: &'static str) -> impl Iterator<Item = &'static str> {
+pub fn codes(cell: &'static str) -> impl Iterator<Item = &'static str> {
     cell.split('`').skip(1).step_by(2)
 }
 
@@ -67,7 +72,13 @@ fn follow(language: &str, folder: &Path) {
     if language == "rust" {
         fs::remove_file(folder.join("tests/pages.rs")).unwrap();
     }
-    for (name, text) in blocks("example") {
+    write(DOCS, "example", language, folder);
+}
+
+/// Writes the blocks of `kind` of `docs` that are for `language` into the project in `folder`. The
+/// settings are added to those that are there.
+pub fn write(docs: &'static str, kind: &str, language: &str, folder: &Path) {
+    for (name, text) in blocks(docs, kind) {
         let (of, path) = name.split_once(' ').unwrap();
         if of != language && of != "both" {
             continue;
@@ -120,7 +131,7 @@ fn the_theme_in_assemblyscript_is_built_and_tested() {
 #[test]
 fn what_is_shown_of_the_starter_is_there() {
     let starters = Path::new(env!("CARGO_MANIFEST_DIR")).join("starters");
-    let parts = blocks("part");
+    let parts = blocks(DOCS, "part");
     assert_eq!(parts.len(), 4);
     for (path, part) in parts {
         let file = fs::read_to_string(starters.join(path)).unwrap();

@@ -93,6 +93,7 @@ impl PolicySet {
             lines.push(line("grants", &grants.extension().to_string()));
             let capabilities = grants.capabilities().iter();
             lines.extend(capabilities.map(|one| line("capability", one.as_str())));
+            lines.extend(grants.scripts().iter().map(|one| line("script", one)));
         }
         let mut cedar: Vec<&String> = cedar.iter().collect();
         cedar.sort();

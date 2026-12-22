@@ -9,8 +9,10 @@ use application::configuration::{Problem, ProblemCode};
 use application::content::{Formats, SiteRules, check_content};
 use application::extensions::{LoadPorts, Notice, NoticeCode, check_installed, load_installed};
 use application::index::CommitContent;
-use application::themes::{NotShown, check_addresses, check_site};
-use domain::extension::ModuleShape;
+use application::themes::{NotShown, check_addresses, check_order, check_site, never_accepted};
+use domain::extension::{Capability, ModuleShape, Need, PluginOrder};
+use domain::policy::Grants;
+use domain::proposal::{AcceptanceRule, ScriptSources};
 use testkit::fakes::{FakeMarkup, FakeMetrics, FakePackageFiles, FakeSandbox};
 use testkit::packages::{Package, modules};
 
@@ -59,7 +61,12 @@ fn at_start(shop: &Shop, theme: &str) -> Option<NotShown> {
         sandbox: &FakeSandbox::default(),
     };
     let theme = extension(theme);
-    let found = load_installed(&ports, Path::new(TOP), &granting(&[]), Some(&theme));
+    let found = load_installed(
+        &ports,
+        Path::new(TOP),
+        &granting(&[]),
+        (Some(&theme), &PluginOrder::default()),
+    );
     NotShown::at_start(&theme, &found)
 }
 
@@ -271,4 +278,98 @@ fn a_site_without_a_theme_has_no_clashes() {
     );
     let places = (Path::new(FILE), Path::new(""));
     assert_eq!(check_addresses(places, &site, &installed, &content), []);
+}
+
+/// specs/026-plugin-response-proposals FR-033: whom of `acme/adds`, which adds scripts, and
+/// `acme/says`, which only proposes, the theme that refuses `refused` never listens to, and to what.
+fn never(refused: &[AcceptanceRule], theme: Option<&str>, granted: bool) -> Vec<String> {
+    let refusals = refused
+        .iter()
+        .map(|rule| format!("{} = false\n", rule.key()));
+    let accepts = format!("\n[accepts]\n{}", refusals.collect::<String>());
+    let language = "routes = [\"GET fallback\"]\n";
+    let plain = Package::theme("acme/plain", "1.0.0")
+        .manifest_with(language, &format!("{language}{accepts}"));
+    let says = |id: &str| {
+        Package::plugin(id, "1.0.0").requesting(Capability::ProposeResponses, Need::Optional)
+    };
+    let adds = says("acme/adds").requesting(Capability::AddScripts, Need::Optional);
+    let mut shop = shop(&[
+        ("acme/plain", plain),
+        ("acme/adds", adds.clone()),
+        ("acme/says", says("acme/says")),
+        ("acme/quiet", Package::plugin("acme/quiet", "1.0.0")),
+    ]);
+    for id in ["acme/adds", "acme/says", "acme/quiet"] {
+        shop.modules = shop.modules.shaping(&module(id), ModuleShape::default());
+    }
+    let grants = |id: &str| {
+        let both = vec![Capability::ProposeResponses, Capability::AddScripts];
+        let sources = ScriptSources::new(&["https://a.example/"]).unwrap();
+        Grants::with_scripts(extension(id), both, sources).unwrap()
+    };
+    // What is granted and not requested is no use.
+    let ids = ["acme/adds", "acme/says", "acme/quiet"];
+    let grants = ids.map(grants).into_iter().filter(|_| granted).collect();
+    let policy = granting(&[]).with_grants(grants).unwrap();
+    let installed = check_installed(&shop.ports(), Path::new(TOP), Some(&policy));
+    assert_eq!(installed.refused.len(), 0, "{:?}", installed.refused);
+    let theme = theme.map(extension);
+    let notices = never_accepted(Path::new(FILE), theme.as_ref(), &installed, &policy);
+    let told = notices.into_iter().map(|notice| {
+        assert_eq!(notice.code, NoticeCode::NeverAccepted);
+        assert_eq!(notice.file, Path::new(FILE));
+        assert!(notice.help.contains("[grants.\"acme/"), "{}", notice.help);
+        notice.message
+    });
+    told.collect()
+}
+
+#[test]
+fn plugins_that_the_theme_never_listens_to_are_worth_a_notice() {
+    let theme = Some("acme/plain");
+    let nothing = |plugin: &str| {
+        format!("the theme `acme/plain` accepts nothing of what the plugin `{plugin}` proposes")
+    };
+    let all = AcceptanceRule::ALL;
+    assert_eq!(
+        never(all, theme, true),
+        [nothing("acme/adds"), nothing("acme/says")]
+    );
+    assert_eq!(
+        never(&[AcceptanceRule::Scripts], theme, true),
+        ["the theme `acme/plain` accepts none of the scripts that the plugin `acme/adds` proposes"]
+    );
+    assert_eq!(never(&[AcceptanceRule::Status], theme, true), [""; 0]);
+    assert_eq!(never(all, theme, false), [""; 0]);
+    assert_eq!(never(all, None, true), [""; 0]);
+}
+
+/// specs/026-plugin-response-proposals FR-020.
+#[test]
+fn an_order_names_plugins_that_are_installed() {
+    let shop = some();
+    let installed = check_installed(&shop.ports(), Path::new(TOP), Some(&granting(&[])));
+    let of = |names: &[&str]| {
+        let order = PluginOrder::new(names.iter().map(|name| extension(name)).collect());
+        let problems = check_order(Path::new(FILE), &order.unwrap(), &installed);
+        let told = problems.into_iter().map(|problem| {
+            assert_eq!(problem.file, Path::new(FILE));
+            assert!(problem.help.is_some());
+            (problem.setting.unwrap(), problem.code)
+        });
+        told.collect::<Vec<_>>()
+    };
+    assert_eq!(of(&[]), []);
+    // What is wrong with a package that is refused is told of it.
+    assert_eq!(
+        of(&["acme/log", "acme/gone", "acme/wrong", "acme/dark"]),
+        [
+            (
+                "site.plugin_order[1]".to_owned(),
+                ProblemCode::PluginNotInstalled
+            ),
+            ("site.plugin_order[3]".to_owned(), ProblemCode::NotAPlugin),
+        ]
+    );
 }

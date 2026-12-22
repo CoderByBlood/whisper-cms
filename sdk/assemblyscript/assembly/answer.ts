@@ -1,20 +1,6 @@
 /** What a handler of a theme answers (specs/025-theme-runtime/contracts/host-interface.md). */
 
-/** `text` as a string of JSON. */
-export function quoted(text: string): string {
-  let out = "\"";
-  let run = 0;
-  for (let index = 0; index < text.length; index++) {
-    const unit = text.charCodeAt(index);
-    if (unit >= 0x20 && unit != 0x22 && unit != 0x5c) continue;
-    out += text.substring(run, index);
-    if (unit == 0x22) out += "\\\"";
-    else if (unit == 0x5c) out += "\\\\";
-    else out += "\\u00" + (unit < 0x10 ? "0" : "1") + "0123456789abcdef".charAt(unit & 15);
-    run = index + 1;
-  }
-  return out + text.substring(run) + "\"";
-}
+import { quoted } from "./text";
 
 /** A reference to the host's own value at `path`, as JSON. */
 export function reference(path: string): string {

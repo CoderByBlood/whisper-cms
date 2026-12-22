@@ -68,7 +68,7 @@ pub fn nothing_gets_past_the_rules(seeds: Range<u64>) -> (usize, usize) {
                     assert!(header.value().bytes().all(good), "{seed}: {header:?}");
                 }
             }
-            Answer::Redirect { location, .. } => {
+            Answer::Detour { location, .. } => {
                 redirects += 1;
                 // Below the site's address, as a browser reads it, and fit for a header.
                 let base = served.site.base_address();

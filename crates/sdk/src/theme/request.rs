@@ -48,6 +48,8 @@ pub struct Request {
     pub headers: RequestHeaders,
     /// The values that the host cut or left out, such as `query`.
     pub cut: Vec<String>,
+    /// The status that the page will have because a plugin proposed it. Use [`Request::status`].
+    pub status: Option<u16>,
     /// When it arrived, such as `2026-12-21T09:00:00Z`. What is published is as of this moment.
     pub moment: String,
     /// The site.
@@ -83,6 +85,22 @@ impl Request {
     #[must_use]
     pub fn segment(&self, name: &str) -> Option<&str> {
         self.segments.get(name).map(String::as_str)
+    }
+
+    /// The status that the page will have whatever the answer says, such as 410, because a plugin
+    /// proposed it and the theme accepts it. The route is then that of what was not found.
+    ///
+    /// ```
+    /// use whispercms::theme::Request;
+    ///
+    /// let mut request = Request::example("/old/");
+    /// assert_eq!(request.status(), None);
+    /// request.status = Some(410);
+    /// assert_eq!(request.status(), Some(410));
+    /// ```
+    #[must_use]
+    pub const fn status(&self) -> Option<u16> {
+        self.status
     }
 
     /// A request for `path`, for native tests.

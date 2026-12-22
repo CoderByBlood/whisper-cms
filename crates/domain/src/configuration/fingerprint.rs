@@ -147,9 +147,15 @@ impl SiteConfiguration {
         let theme = self
             .theme()
             .map(|id| ("site.theme".to_owned(), Some(id.to_string())));
+        // And the order of plugins (specs/026-plugin-response-proposals).
+        let names = self.plugin_order().names().iter();
+        let names: Vec<_> = names.map(ToString::to_string).collect();
+        let order =
+            (!names.is_empty()).then(|| ("site.plugin_order".to_owned(), Some(names.join(","))));
         let owned: Vec<(String, Option<String>)> = default_category
             .into_iter()
             .chain(theme)
+            .chain(order)
             .chain(declared)
             .chain(types)
             .chain(fields_of)

@@ -21,6 +21,7 @@ fn hello(description: &str) -> RawSettings {
         license: Some("Apache-2.0".to_owned()),
         homepage: None,
         optional: Vec::new(),
+        ..RawSettings::default()
     }
 }
 

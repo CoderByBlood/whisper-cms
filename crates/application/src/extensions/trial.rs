@@ -1,7 +1,9 @@
 //! Testing an extension as a server runs it: the same checks, grants, start, budgets, quarantine, and
 //! invocations, with one extension and the grants that each test chooses
 //! (specs/024-extension-sdk research R12). A theme answers for a site that the test file names, through
-//! the use case of the server (specs/025-theme-runtime research R16).
+//! the use case of the server (specs/025-theme-runtime research R16). What a plugin proposes is taken, and
+//! what plugins propose for a theme's page is judged and applied, by the code that serves
+//! (specs/026-plugin-response-proposals FR-028).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -11,31 +13,33 @@ use std::time::{Duration, Instant};
 use domain::address::{RequestPath, Resolution};
 use domain::configuration::SiteConfiguration;
 use domain::extension::trial::{
-    Answered, Difference, Get, Level, Line, Outcome, Sent, StepResult, TestFile, Trial,
+    Answered, Difference, Get, Inputs, Level, Line, Outcome, Sent, StepResult, TestFile, Trial,
 };
 use domain::extension::{
     Access, Ending, EntryPoint, EventName, InvocationLimits, Manifest, PackageLimits, PackagePath,
     RequestBudget,
 };
 use domain::media::{MediaPath, same_name};
+use domain::proposal::{Decision, Detour};
 use domain::theme::{Assets, RouteMethod};
 use jiff::Timestamp;
 
 use super::build::incompatible;
 use super::check::{module_problems, parse_manifest};
 use super::contents::read_presentation;
-use super::invoke::invoke_unsealed;
+use super::invoke::invoke_judged;
 use super::load::failed_start;
 use super::requests::Wanted;
 use super::templates::compile_templates;
 use super::{
-    Call, CheckError, ExtensionStates, Invocable, Invocation, InvokePorts, LineLevel, ModuleError,
-    ModuleReader, NoSurroundings, PackageFiles, RequestFacts, Sandbox,
+    Call, CheckError, ExtensionStates, Invocable, Invocation, InvokePorts, Judged, LineLevel,
+    ModuleError, ModuleReader, NoSurroundings, PackageFiles, RequestFacts, Sandbox,
 };
 use crate::configuration::load::read_problems;
 use crate::configuration::{ConfigurationFiles, Invalid, ReadError};
 use crate::index::ContentIndex;
 use crate::markup::ContentMarkup;
+use crate::proposals::{Collected, Collector, InsertionMarkup, KeptSnippets, Made, Proposing};
 use crate::serving::{AnswerError, RenderedItems, SiteView, without_content};
 use crate::telemetry::Metrics;
 use crate::templates::TemplateEngine;
@@ -59,13 +63,15 @@ pub struct TrialLoadPorts<'a, F, D, W, S, E> {
 
 /// What running tests needs.
 #[derive(Debug)]
-pub struct TrialPorts<'a, S, T, M> {
+pub struct TrialPorts<'a, S, T, M, X, N> {
     /// Runs the extension.
     pub sandbox: &'a S,
     /// Makes the fresh states that each test starts from.
     pub states: fn() -> T,
     /// Where invocations are counted, as on a server.
     pub metrics: &'a M,
+    /// What proposals are checked and judged with: for a theme, its own rules and those of its site.
+    pub proposing: &'a Proposing<X, N>,
 }
 
 /// The site that a theme shows in its tests.
@@ -219,8 +225,8 @@ where
 /// extension and the test's grants would run it. It has no site, so no address is asked for.
 ///
 /// Runs in the span `whisper.extension.test`.
-pub fn run<S, T, M, C>(
-    ports: &TrialPorts<'_, S, T, M>,
+pub fn run<S, T, M, X, N, C>(
+    ports: &TrialPorts<'_, S, T, M, X, N>,
     package: &TrialPackage<S::Module, C>,
     file: &TestFile,
 ) -> Vec<TrialReport>
@@ -228,6 +234,8 @@ where
     S: Sandbox,
     T: ExtensionStates,
     M: Metrics,
+    X: InsertionMarkup,
+    N: KeptSnippets,
 {
     run_with(ports, package, file, |_, _, _| {
         StepResult::not_run(Outcome::NotCalled)
@@ -235,8 +243,8 @@ where
 }
 
 /// As [`run`], for a theme that shows `site`: each address is answered as a server answers it.
-pub fn run_theme<S, T, M, E, I, K, P>(
-    ports: &TrialPorts<'_, S, T, M>,
+pub fn run_theme<S, T, M, X, N, E, I, K, P>(
+    ports: &TrialPorts<'_, S, T, M, X, N>,
     package: &TrialPackage<S::Module, E::Templates>,
     site: &TrialSite<'_, E, I, K, P>,
     file: &TestFile,
@@ -246,13 +254,15 @@ where
     S::Module: Clone,
     T: ExtensionStates,
     M: Metrics,
+    X: InsertionMarkup,
+    N: KeptSnippets,
     E: TemplateEngine,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup,
 {
     run_with(ports, package, file, |run, get, moment| {
-        ask(ports, package, site, run, get, moment)
+        ask_with_proposals(ports, package, site, run, get, moment)
             .unwrap_or_else(|error| failed(&format!("the site cannot be read: {error}")))
     })
 }
@@ -272,10 +282,10 @@ struct Running<'a, T> {
     began: Instant,
 }
 
-/// What the theme in `package` answers to `get` at `moment`, or [`Outcome::NotCalled`] where the host
-/// answers itself.
-fn ask<S, T, M, E, I, K, P>(
-    ports: &TrialPorts<'_, S, T, M>,
+/// As [`ask`], with what became of the proposals of `get`. Where the host answers itself, it is
+/// [`Outcome::NotCalled`], and no proposal applies.
+fn ask_with_proposals<S, T, M, X, N, E, I, K, P>(
+    ports: &TrialPorts<'_, S, T, M, X, N>,
     package: &TrialPackage<S::Module, E::Templates>,
     site: &TrialSite<'_, E, I, K, P>,
     run: &Running<'_, T>,
@@ -287,12 +297,51 @@ where
     S::Module: Clone,
     T: ExtensionStates,
     M: Metrics,
+    X: InsertionMarkup,
+    N: KeptSnippets,
     E: TemplateEngine,
     I: ContentIndex,
     K: RenderedItems,
     P: ContentMarkup,
 {
-    let own = || Ok(StepResult::not_run(Outcome::NotCalled));
+    let mut collected = Collected::default();
+    for (at, (plugin, proposal)) in get.proposals.iter().enumerate() {
+        collected.add((at, 0), plugin, vec![proposal.clone()]);
+    }
+    let answered = ask(ports, package, site, run, (get, moment), &mut collected)?;
+    let result = answered.unwrap_or_else(|| {
+        collected.settle(ports.proposing, "", &mut Made::Other);
+        StepResult::not_run(Outcome::NotCalled)
+    });
+    let decisions: Vec<Decision> = collected.decided().map(|(_, _, one)| one).collect();
+    Ok(StepResult {
+        decisions,
+        ..result
+    })
+}
+
+/// What the theme in `package` answers to a request at a moment, or a plugin instead of it, with those
+/// of `collected` that are accepted; `None` where the host answers itself.
+fn ask<S, T, M, X, N, E, I, K, P>(
+    ports: &TrialPorts<'_, S, T, M, X, N>,
+    package: &TrialPackage<S::Module, E::Templates>,
+    site: &TrialSite<'_, E, I, K, P>,
+    run: &Running<'_, T>,
+    (get, moment): (&Get, Timestamp),
+    collected: &mut Collected,
+) -> Result<Option<StepResult>, AnswerError>
+where
+    S: Sandbox,
+    S::Module: Clone,
+    T: ExtensionStates,
+    M: Metrics,
+    X: InsertionMarkup,
+    N: KeptSnippets,
+    E: TemplateEngine,
+    I: ContentIndex,
+    K: RenderedItems,
+    P: ContentMarkup,
+{
     let base = site.site.base_address();
     let (path, query) = get.parts();
     let runs = (package.module.clone(), run.access.clone());
@@ -305,12 +354,12 @@ where
         base,
     );
     let (Some(theme), Ok(request)) = (theme, RequestPath::parse(path, base)) else {
-        return own();
+        return Ok(None);
     };
     let media = MediaPath::of(&request).map(|path| path.to_string());
     let has = |asked: &String| site.media.iter().any(|written| same_name(written, asked));
     if media.as_ref().is_some_and(has) || theme.asset(&request).is_some() {
-        return own();
+        return Ok(None);
     }
     let themes = Themes {
         sandbox: ports.sandbox,
@@ -323,14 +372,25 @@ where
     let resolution = Visitors::new(site.index, moment).resolve(&request)?;
     let wanted = match &resolution {
         Resolution::Found { target, .. } => themes::Wanted::Page(Some(target)),
-        Resolution::Redirect { .. } => return own(),
+        Resolution::Redirect { .. } => return Ok(None),
         Resolution::NotFound => {
             let routes = themes.active.as_ref().map(ActiveTheme::routes);
             match without_content(routes, &request) {
                 Ok(wanted) => wanted,
-                Err(_) => return own(),
+                Err(_) => return Ok(None),
             }
         }
+    };
+    let instead = match collected.detour(ports.proposing.rules.as_ref()) {
+        Some(Detour::Redirect { to, permanent }) => {
+            collected.settle(ports.proposing, path, &mut Made::Detour(None));
+            return Ok(Some(StepResult {
+                answer: Some(moved(String::new(), to.as_str().to_owned(), permanent)),
+                ..StepResult::not_run(Outcome::NotCalled)
+            }));
+        }
+        Some(Detour::Status(status)) => Some(status),
+        None => None,
     };
     let headers = get.headers.iter();
     let asked = RequestFacts {
@@ -349,38 +409,54 @@ where
         metrics: ports.metrics,
         moment,
     };
-    let watched = answer_watched(&themes, &view, &wanted, &asked)?;
-    let route = watched.route.map(ToString::to_string);
+    let watched = answer_watched(&themes, &view, &wanted, &asked, instead)?;
+    let route = watched.route.map_or_default(ToString::to_string);
+    let mut settle = |mut made: Made<'_>| collected.settle(ports.proposing, path, &mut made);
     let answer = match watched.shown {
-        Shown::Page(page) => Some(Answered {
-            route: route.unwrap_or_default(),
-            status: page.status,
-            headers: joined(page.sent_headers()),
-            template: watched
-                .template
-                .map(|(name, context)| (name.to_string(), context)),
-            page: Some(page.html),
-            redirect: None,
-        }),
-        Shown::Redirect { to, permanent } => Some(Answered {
-            route: route.unwrap_or_default(),
-            status: if permanent { 301 } else { 302 },
-            headers: BTreeMap::new(),
-            template: None,
-            page: None,
-            redirect: Some(to),
-        }),
+        Shown::Page(mut page) => {
+            settle(Made::Page(&mut page));
+            Some(Answered {
+                route,
+                status: page.status,
+                headers: joined(page.sent_headers()),
+                template: watched
+                    .template
+                    .map(|(name, context)| (name.to_string(), context)),
+                page: Some(page.html),
+                redirect: None,
+            })
+        }
+        Shown::Redirect { to, permanent, .. } => {
+            settle(Made::Detour(Some(&route)));
+            Some(moved(route, to, permanent))
+        }
         // A test never takes a page that is not the theme's for its own.
-        Shown::BuiltIn { .. } | Shown::Failed { .. } | Shown::Unavailable { .. } => None,
+        Shown::BuiltIn { .. } | Shown::Failed { .. } | Shown::Unavailable { .. } => {
+            settle(Made::Other);
+            None
+        }
     };
     // Only an extension in quarantine is not run.
-    Ok(watched.invocation.map_or_else(
+    Ok(Some(watched.invocation.map_or_else(
         || StepResult::not_run(Outcome::Quarantined),
         |invocation| StepResult {
             answer,
             ..result(&invocation)
         },
-    ))
+    )))
+}
+
+/// The answer that sends a visitor on to `to`, as `route` of the theme says, or a plugin when that is
+/// empty.
+const fn moved(route: String, to: String, permanent: bool) -> Answered {
+    Answered {
+        route,
+        status: if permanent { 301 } else { 302 },
+        headers: BTreeMap::new(),
+        template: None,
+        page: None,
+        redirect: Some(to),
+    }
 }
 
 /// `headers` by their names, those with the same name joined as HTTP joins them.
@@ -397,8 +473,8 @@ fn joined<'a>(headers: impl Iterator<Item = (&'static str, &'a str)>) -> BTreeMa
 }
 
 /// As [`run`], where `get` answers an address at the moment of the test.
-fn run_with<S, T, M, C>(
-    ports: &TrialPorts<'_, S, T, M>,
+fn run_with<S, T, M, X, N, C>(
+    ports: &TrialPorts<'_, S, T, M, X, N>,
     package: &TrialPackage<S::Module, C>,
     file: &TestFile,
     get: impl Fn(&Running<'_, T>, &Get, Timestamp) -> StepResult,
@@ -407,6 +483,8 @@ where
     S: Sandbox,
     T: ExtensionStates,
     M: Metrics,
+    X: InsertionMarkup,
+    N: KeptSnippets,
 {
     let span = tracing::info_span!(
         "whisper.extension.test",
@@ -427,8 +505,8 @@ where
 }
 
 /// Runs `trial`, whose addresses `get` answers.
-fn run_one<S, T, M, C>(
-    ports: &TrialPorts<'_, S, T, M>,
+fn run_one<S, T, M, X, N, C>(
+    ports: &TrialPorts<'_, S, T, M, X, N>,
     package: &TrialPackage<S::Module, C>,
     trial: &Trial,
     get: impl Fn(&Running<'_, T>, &Get, Timestamp) -> StepResult,
@@ -437,6 +515,8 @@ where
     S: Sandbox,
     T: ExtensionStates,
     M: Metrics,
+    X: InsertionMarkup,
+    N: KeptSnippets,
 {
     let manifest = &package.manifest;
     let states = (ports.states)();
@@ -447,7 +527,9 @@ where
     };
     let granted = trial.granted(&manifest.capabilities);
     // A required capability that is not granted, and a failing start, leave the plugin out.
+    let sources = trial.scripts.as_ref().unwrap_or(&manifest.scripts);
     let access = Access::decide(&manifest.capabilities, &granted).ok();
+    let access = access.map(|access| access.with_scripts(sources));
     let start = access.as_ref().map_or_else(
         || StepResult::not_run(Outcome::NotLoaded),
         |access| {
@@ -495,19 +577,12 @@ where
                 StepResult::not_run(Outcome::NotSubscribed)
             }
             (Some(access), Sent::Event(inputs)) => {
-                let (work, time) = share(inputs.name());
-                let call = Call::event(inputs.event(), work, time);
                 let extension = Invocable {
                     manifest,
                     module: &package.module,
                     access,
                 };
-                let (_, invocation) = invoke_unsealed(&invoke, &extension, &call, began.elapsed());
-                // Only an extension in quarantine is not run.
-                invocation.map_or_else(
-                    || StepResult::not_run(Outcome::Quarantined),
-                    |one| result(&one),
-                )
+                send(&invoke, ports.proposing, &extension, inputs, began)
             }
         };
         StepReport {
@@ -521,6 +596,43 @@ where
         name: trial.name.clone(),
         steps: start_report.into_iter().chain(steps).collect(),
     }
+}
+
+/// What `extension` makes of the event of `inputs`, on a server that began at `began`.
+fn send<S, T, M, X, N>(
+    invoke: &InvokePorts<'_, S, T, M>,
+    proposing: &Proposing<X, N>,
+    extension: &Invocable<'_, S::Module>,
+    inputs: &Inputs,
+    began: Instant,
+) -> StepResult
+where
+    S: Sandbox,
+    T: ExtensionStates,
+    M: Metrics,
+    X: InsertionMarkup,
+    N: KeptSnippets,
+{
+    let (work, time) = share(inputs.name());
+    let call = Call::event(inputs.event(), work, time);
+    let (sources, made) = (extension.access.scripts(), inputs.page_is_made());
+    let mut collector = Collector::new(proposing, sources, inputs.path(), made);
+    let done = |_: &_, _: &_| Ok(());
+    let now = began.elapsed();
+    let (judged, invocation) = invoke_judged(invoke, extension, &call, &mut collector, now, done);
+    let taken = collector.into_taken();
+    // Only an extension in quarantine is not run.
+    invocation.map_or_else(
+        || StepResult::not_run(Outcome::Quarantined),
+        |one| StepResult {
+            // What failed proposes nothing.
+            proposals: match judged {
+                Judged::Done(()) => taken,
+                _ => Vec::new(),
+            },
+            ..result(&one)
+        },
+    )
 }
 
 /// The work and time of a handler of `event`: a request's share for the one plugin of a server,
@@ -554,6 +666,9 @@ fn result(invocation: &Invocation) -> StepResult {
         lines_left_out: invocation.lines_left_out,
         denied: invocation.denied.clone(),
         out_of_phase: invocation.out_of_phase.clone(),
+        proposals: Vec::new(),
+        refused: invocation.refused.clone(),
+        decisions: Vec::new(),
         work: invocation.work,
         answer: None,
     }

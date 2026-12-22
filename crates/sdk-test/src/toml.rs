@@ -2,6 +2,8 @@
 
 use std::fmt::Write as _;
 
+use serde_json::{Map, Value};
+
 /// `text` as a basic string of TOML.
 pub fn quoted(text: &str) -> String {
     let mut quoted = String::with_capacity(text.len() + 2);
@@ -39,4 +41,27 @@ pub fn table(pairs: &[(String, String)]) -> String {
         .map(|(name, value)| format!("{} = {value}", key(name)))
         .collect();
     format!("{{ {} }}", pairs.join(", "))
+}
+
+/// `fields`, after `first`, as an inline table of TOML, which has no `null`: what is `null` is left out.
+pub fn object(first: Option<(String, String)>, fields: &Map<String, Value>) -> String {
+    let fields = fields
+        .iter()
+        .filter_map(|(name, value)| Some((name.clone(), written(value)?)));
+    table(&first.into_iter().chain(fields).collect::<Vec<_>>())
+}
+
+/// `value` as TOML writes it, if it does.
+fn written(value: &Value) -> Option<String> {
+    match value {
+        Value::Null => None,
+        Value::Bool(value) => Some(value.to_string()),
+        Value::Number(number) => Some(number.to_string()),
+        Value::String(text) => Some(quoted(text)),
+        Value::Array(items) => {
+            let items: Vec<String> = items.iter().filter_map(written).collect();
+            Some(format!("[{}]", items.join(", ")))
+        }
+        Value::Object(fields) => Some(object(None, fields)),
+    }
 }

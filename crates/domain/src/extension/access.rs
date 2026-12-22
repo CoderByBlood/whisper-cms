@@ -3,12 +3,14 @@
 use std::collections::BTreeSet;
 
 use super::{Capability, Need, Requests};
+use crate::proposal::ScriptSources;
 
 /// The capabilities that an extension runs with.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Access {
     granted: BTreeSet<Capability>,
     denied: BTreeSet<Capability>,
+    scripts: ScriptSources,
 }
 
 impl Access {
@@ -44,10 +46,26 @@ impl Access {
             Ok(Self {
                 granted,
                 denied: missing,
+                scripts: ScriptSources::default(),
             })
         } else {
             Err(required)
         }
+    }
+
+    /// The same, with scripts from `sources` if it may add scripts at all.
+    #[must_use]
+    pub fn with_scripts(mut self, sources: &ScriptSources) -> Self {
+        if self.granted.contains(&Capability::AddScripts) {
+            self.scripts = sources.clone();
+        }
+        self
+    }
+
+    /// Where the scripts that it adds may come from.
+    #[must_use]
+    pub const fn scripts(&self) -> &ScriptSources {
+        &self.scripts
     }
 
     /// What it may use.

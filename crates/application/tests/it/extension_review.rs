@@ -1,13 +1,18 @@
 //! What a policy and the installed packages say about each other
 //! (specs/021-extension-sandbox-host FR-013, FR-024, FR-025).
 
-use std::collections::{BTreeMap, HashSet};
+#![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+
+use std::collections::HashSet;
 use std::path::Path;
 
 use application::configuration::ProblemCode;
 use application::extensions::{Notice, NoticeCode, check_installed, grant_advice, review_grants};
-use domain::extension::{Capability, Need};
-use domain::policy::PolicySet;
+use domain::extension::{
+    Capability, ExtensionKind, ExtensionVersion, HostRequirement, Manifest, Need,
+};
+use domain::policy::{Grants, PolicySet};
+use domain::proposal::ScriptSources;
 use testkit::fakes::FakePackageFiles;
 use testkit::packages::Package;
 
@@ -36,6 +41,20 @@ fn review(packages: &[Package], policy: &PolicySet) -> (Vec<ProblemCode>, Vec<No
         );
     }
     (problems.iter().map(|one| one.code).collect(), notices)
+}
+
+/// The manifest of `acme/a`, which requests `capabilities`, and scripts from `sources`.
+fn requesting(capabilities: &[(Capability, Need)], sources: &[&str]) -> Manifest {
+    let mut manifest = Manifest::new(
+        extension("acme/a"),
+        ExtensionVersion::parse("1.0.0").unwrap(),
+        ExtensionKind::Plugin,
+        HostRequirement::parse("^0.3").unwrap(),
+    )
+    .unwrap();
+    manifest.capabilities = capabilities.iter().copied().collect();
+    manifest.scripts = ScriptSources::new(sources).unwrap();
+    manifest
 }
 
 fn plugin(id: &str) -> Package {
@@ -99,12 +118,11 @@ fn each_kind_of_notice_has_a_name_of_its_own() {
 
 #[test]
 fn the_lines_grant_everything_and_say_what_can_be_left_out() {
-    let id = extension("acme/a");
     let lines = |policy: &PolicySet, need| {
-        grant_advice(policy, &id, &BTreeMap::from([(Capability::Log, need)]))
+        grant_advice(policy, &requesting(&[(Capability::Log, need)], &[]))
     };
     assert_eq!(lines(&granting(&["acme/a"]), Need::Required), None);
-    assert_eq!(grant_advice(&granting(&[]), &id, &BTreeMap::new()), None);
+    assert_eq!(grant_advice(&granting(&[]), &requesting(&[], &[])), None);
     let required = lines(&granting(&[]), Need::Required).unwrap().to_string();
     assert!(!required.contains("optional"));
     let optional = lines(&granting(&["acme/b"]), Need::Optional)
@@ -131,16 +149,57 @@ fn observe_requests_is_reviewed_and_granted_as_any_capability() {
     assert_eq!(problems, [ProblemCode::CapabilityNotGranted]);
     assert_eq!(notices.len(), 1);
     assert!(notices[0].message.contains("method, path, query"));
-    let id = extension("acme/a");
-    let requests = BTreeMap::from([
+    let requests = [
         (Capability::Log, Need::Required),
         (Capability::ObserveRequests, Need::Optional),
-    ]);
-    let lines = grant_advice(&granting(&["acme/b"]), &id, &requests).unwrap();
+    ];
+    let lines = grant_advice(&granting(&["acme/b"]), &requesting(&requests, &[])).unwrap();
     assert_eq!(
         lines.to_string(),
         "add this to policy/grants.toml and commit it:\n\n\
          # `observe-requests` is optional: the extension also runs without it.\n\
          [grants.\"acme/a\"]\ncapabilities = [\"log\", \"observe-requests\"]"
+    );
+}
+
+/// specs/026-plugin-response-proposals contracts/configuration.md: the lines name the addresses that
+/// the site grants already, else those that the plugin asks for, and say so when it asks for none.
+#[test]
+fn the_lines_that_grant_scripts_name_their_addresses() {
+    let requests = [
+        (Capability::AddScripts, Need::Optional),
+        (Capability::Log, Need::Required),
+        (Capability::ProposeResponses, Need::Required),
+    ];
+    let lines = |policy: &PolicySet, wanted: &[&str]| {
+        let advice = grant_advice(policy, &requesting(&requests, wanted)).unwrap();
+        advice
+            .lines
+            .split_once("capabilities = ")
+            .unwrap()
+            .1
+            .to_owned()
+    };
+    let all = "[\"add-scripts\", \"log\", \"propose-responses\"]\n";
+    let wanted = ["https://a.example/js/", "https://b.example/s.js"];
+    assert_eq!(
+        lines(&granting(&[]), &wanted),
+        format!("{all}scripts = [\"https://a.example/js/\", \"https://b.example/s.js\"]")
+    );
+    let open = lines(&granting(&[]), &[]);
+    assert!(
+        open.starts_with(&format!("{all}# Name the addresses")),
+        "{open}"
+    );
+    assert!(open.ends_with("\nscripts = []"), "{open}");
+    let some = Grants::with_scripts(
+        extension("acme/a"),
+        vec![Capability::AddScripts, Capability::ProposeResponses],
+        ScriptSources::new(&["https://own.example/"]).unwrap(),
+    );
+    let some = granting(&[]).with_grants(vec![some.unwrap()]).unwrap();
+    assert_eq!(
+        lines(&some, &wanted),
+        format!("{all}scripts = [\"https://own.example/\"]")
     );
 }

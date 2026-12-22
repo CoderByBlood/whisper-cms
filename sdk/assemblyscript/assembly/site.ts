@@ -1,9 +1,10 @@
 /** What a handler of a theme can ask the host for: what was found, published content, and assets. */
 
-import { Fields, encoded, quoted } from "./answer";
+import { Fields, encoded } from "./answer";
 import { contentFind, contentRead, themeAsset, themeFound } from "./host";
 import { log } from "./log";
 import { Json, Kind, parse } from "./json";
+import { quoted, utf8 } from "./text";
 import {
   Found,
   Item,
@@ -121,7 +122,7 @@ let wanted: ArrayBuffer = new ArrayBuffer(0);
 
 /** What `lookup` gives: an object, or `null` when there is none, or `site.lastError` says why. */
 function lookUp(lookup: string): Json | null {
-  const question = String.UTF8.encode(lookup);
+  const question = utf8(lookup);
   const length = contentFind(changetype<usize>(question), question.byteLength);
   site.lastError = null;
   if (length == -2) site.lastError = "the site does not grant `read-content`";
@@ -173,7 +174,7 @@ export namespace site {
    * when the theme has none.
    */
   export function asset(path: string): string | null {
-    wanted = String.UTF8.encode(path);
+    wanted = utf8(path);
     const address = bytes(0, (address, capacity) =>
       themeAsset(changetype<usize>(wanted), wanted.byteLength, address, capacity));
     return address == null

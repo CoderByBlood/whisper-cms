@@ -11,12 +11,16 @@ use application::extensions::{
     AnswerFacts, Applied, EventBus, Invocation, LoadPorts, LoadedExtensions, RequestEvents,
     RequestFacts, RequestPhases, SentFacts, load_installed, subscriptions,
 };
+use application::proposals::Made;
 use application::serving::FoundItem;
 use domain::content::ContentKind;
-use domain::extension::{Capability, Ending, EventName, Need};
+use domain::extension::{Capability, Ending, EventName, Need, PluginOrder};
 use domain::policy::{Grants, PolicySet};
 use domain::repository::CommitId;
-use testkit::fakes::{FakeExtensionStates, FakeMetrics, FakePackageFiles, FakeSandbox};
+use testkit::fakes::{
+    FakeExtensionStates, FakeInsertionMarkup, FakeKeptSnippets, FakeMetrics, FakePackageFiles,
+    FakeSandbox, proposing,
+};
 use testkit::packages::{Package, modules};
 
 use crate::support::packages::{Shop, extension, module, policy, signed};
@@ -59,7 +63,13 @@ fn load(packages: &[(&str, Package)], policy: &PolicySet) -> LoadedExtensions<Ve
         check: shop.ports(),
         sandbox: &FakeSandbox::default(),
     };
-    load_installed(&ports, Path::new("/x"), policy, None).without_templates()
+    load_installed(
+        &ports,
+        Path::new("/x"),
+        policy,
+        (None, &PluginOrder::default()),
+    )
+    .without_templates()
 }
 
 const IDS: [&str; 5] = ["acme/d", "acme/a", "acme/c", "acme/b", "acme/e"];
@@ -126,7 +136,8 @@ fn the_fingerprint_changes_with_the_subscriptions() {
     );
 }
 
-type Bus = EventBus<FakeSandbox, FakeExtensionStates, FakeMetrics>;
+type Bus =
+    EventBus<FakeSandbox, FakeExtensionStates, FakeMetrics, FakeInsertionMarkup, FakeKeptSnippets>;
 
 fn bus(found: LoadedExtensions<Vec<u8>>) -> Bus {
     EventBus::new(
@@ -135,13 +146,12 @@ fn bus(found: LoadedExtensions<Vec<u8>>) -> Bus {
         FakeMetrics::default(),
         found,
         CommitId::parse(&"ab".repeat(20)).unwrap(),
+        proposing("https://example.com/", None).unwrap(),
     )
 }
 
 /// What the bus ran: whose module, for which event, with which work and time.
-fn ran(
-    bus: &EventBus<FakeSandbox, FakeExtensionStates, FakeMetrics>,
-) -> Vec<(String, String, u64, Duration)> {
+fn ran(bus: &Bus) -> Vec<(String, String, u64, Duration)> {
     let runs = bus.sandbox().runs();
     let calls = bus.sandbox().calls();
     runs.iter()
@@ -183,9 +193,9 @@ fn answer() -> AnswerFacts {
 
 /// A request up to the moment before it is sent: with an item, or without.
 fn up_to_sending(bus: &Bus, item: bool) -> Applied<RequestEvents> {
-    let proposed = bus.propose(bus.observe(|| facts(item)));
+    let (proposed, _) = bus.propose(bus.observe(|| facts(item)));
     let (answered, ()) = bus.answer(proposed, || (), |()| answer());
-    bus.apply(answered)
+    bus.apply(answered, Made::Other).0
 }
 
 const SENT: SentFacts = SentFacts {
@@ -199,7 +209,7 @@ const SENT: SentFacts = SentFacts {
 fn each_phase_runs_its_handlers_in_order_with_their_shares() {
     let bus = bus(site());
     let observed = bus.observe(|| facts(true));
-    let proposed = bus.propose(observed);
+    let (proposed, _) = bus.propose(observed);
     let share = (10_000_000, Duration::from_micros(12_500));
     let event = |id: &str, event: &str, (work, time): (u64, Duration)| {
         (id.to_owned(), event.to_owned(), work, time)
@@ -219,7 +229,7 @@ fn each_phase_runs_its_handlers_in_order_with_their_shares() {
         ran(&bus).last(),
         Some(&event("acme/a", "response.answering", share))
     );
-    let applied = bus.apply(answered);
+    let (applied, _) = bus.apply(answered, Made::Other);
     assert_eq!(ran(&bus).len(), 4, "nothing runs in apply");
     bus.finalize(applied, SENT);
     let all = ran(&bus);
@@ -315,14 +325,14 @@ fn without_subscriptions_nothing_is_gathered_or_run() {
         facts(true)
     });
     let (answered, ()) = bus.answer(
-        bus.propose(observed),
+        bus.propose(observed).0,
         || (),
         |()| {
             asked.set(true);
             answer()
         },
     );
-    bus.finalize(bus.apply(answered), SENT);
+    bus.finalize(bus.apply(answered, Made::Other).0, SENT);
     bus.started();
     bus.closing();
     assert!(!asked.get());
@@ -343,7 +353,7 @@ fn only_what_was_sent_is_heard_without_handlers_before_the_answer() {
         facts(true)
     });
     let (answered, ()) = bus.answer(
-        bus.propose(observed),
+        bus.propose(observed).0,
         || (),
         |()| {
             asked.set(true);
@@ -351,7 +361,7 @@ fn only_what_was_sent_is_heard_without_handlers_before_the_answer() {
         },
     );
     assert!(bus.finalizes());
-    bus.finalize(bus.apply(answered), SENT);
+    bus.finalize(bus.apply(answered, Made::Other).0, SENT);
     assert!(!asked.get());
     let events: Vec<_> = ran(&bus).into_iter().map(|(_, event, ..)| event).collect();
     assert_eq!(events, ["response.sent"]);
@@ -372,8 +382,8 @@ fn nothing_of_one_request_reaches_the_handlers_of_the_next() {
         status: 404,
         headers: Vec::new(),
     };
-    let (second, ()) = bus.answer(bus.propose(second), || (), missing);
-    let second = bus.apply(second);
+    let (second, ()) = bus.answer(bus.propose(second).0, || (), missing);
+    let (second, _) = bus.apply(second, Made::Other);
     bus.finalize(first, SENT);
     let before = bus.sandbox().calls().len();
     bus.finalize(
@@ -404,10 +414,7 @@ fn nothing_of_one_request_reaches_the_handlers_of_the_next() {
 }
 
 /// A bus for `found` whose sandbox ends each run of the modules of `ending` as it says.
-fn ending_bus(
-    found: LoadedExtensions<Vec<u8>>,
-    ending: &[(&str, Ending)],
-) -> EventBus<FakeSandbox, FakeExtensionStates, FakeMetrics> {
+fn ending_bus(found: LoadedExtensions<Vec<u8>>, ending: &[(&str, Ending)]) -> Bus {
     let sandbox = ending
         .iter()
         .fold(FakeSandbox::default(), |sandbox, (id, ending)| {
@@ -419,11 +426,12 @@ fn ending_bus(
         FakeMetrics::default(),
         found,
         CommitId::parse(&"ab".repeat(20)).unwrap(),
+        proposing("https://example.com/", None).unwrap(),
     )
 }
 
 /// How often the bus counted an invocation of an event that ended as `outcome`.
-fn counted(bus: &EventBus<FakeSandbox, FakeExtensionStates, FakeMetrics>, outcome: &str) -> f64 {
+fn counted(bus: &Bus, outcome: &str) -> f64 {
     bus.metrics()
         .recorded()
         .iter()

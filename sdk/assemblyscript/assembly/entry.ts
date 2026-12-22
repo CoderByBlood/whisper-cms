@@ -16,6 +16,7 @@ import { log } from "./log";
 import { Answer } from "./answer";
 import { Request, readRequest } from "./theme";
 import { themeAnswer } from "./host";
+import { utf8 } from "./text";
 
 /** The version of the generated entry that this SDK works with. */
 export const ENTRY_VERSION: i32 = 1;
@@ -101,7 +102,7 @@ export function route(number: i32, length: i32, handlers: RouteHandler[]): void 
   if (number < 0 || number >= handlers.length) return refuse(number, "the theme has no such route");
   const request = readRequest(length);
   if (request == null) return refuse(number, "its request cannot be read");
-  const answer = String.UTF8.encode(handlers[number](request).json());
+  const answer = utf8(handlers[number](request).json());
   themeAnswer(changetype<usize>(answer), answer.byteLength);
 }
 

@@ -4,8 +4,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use application::extensions::{AnswerFacts, RequestFacts, RequestPhases, SentFacts};
+use application::extensions::{AnswerFacts, RequestFacts, RequestPhases, SentFacts, TraceHeaders};
+use application::proposals::Made;
 use application::serving::FoundItem;
+use domain::proposal::{AddedHeader, Detour};
 
 use super::Gate;
 
@@ -32,9 +34,24 @@ pub enum Driven {
     Closing,
 }
 
-/// Records each phase that it is driven through, and always wants to know the facts.
+/// What is done to every request.
+#[derive(Clone, Debug, Default)]
+pub struct Doing {
+    /// What is answered instead of a page.
+    pub detour: Option<Detour>,
+    /// What is added at the end of a page.
+    pub html: String,
+    /// The headers that are added to a page.
+    pub headers: Vec<AddedHeader>,
+    /// The headers that show what was done.
+    pub trace: TraceHeaders,
+}
+
+/// Records each phase that it is driven through, and always wants to know the facts. Changes nothing,
+/// unless it is told to.
 #[derive(Debug, Default)]
 pub struct FakeRequestPhases {
+    doing: Mutex<Doing>,
     // Interior mutability: requests drive the phases through `&self` on many threads, and tests
     // inspect them afterwards. A `Mutex` keeps the fake `Sync`.
     driven: Mutex<Vec<Driven>>,
@@ -73,6 +90,16 @@ impl FakeRequestPhases {
         *self.gate.lock().unwrap_or_else(PoisonError::into_inner) = Some(gate.clone());
     }
 
+    /// From now on, `doing` is done to every request.
+    pub fn doing(&self, doing: Doing) {
+        *self.doing.lock().unwrap_or_else(PoisonError::into_inner) = doing;
+    }
+
+    fn done(&self) -> Doing {
+        let doing = self.doing.lock();
+        doing.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
     /// From now on, finalizing takes no time, as when nobody hears what was sent.
     pub fn finalize_quickly(&self) {
         self.quick.store(true, Ordering::Relaxed);
@@ -97,16 +124,27 @@ impl RequestPhases for FakeRequestPhases {
         number
     }
 
-    fn proposing(&self, state: &mut usize) {
+    fn proposing(&self, state: &mut usize) -> Option<Detour> {
         self.lock().push(Driven::Proposed(*state));
+        self.done().detour
     }
 
     fn answering(&self, state: &mut usize, answer: impl FnOnce() -> AnswerFacts) {
         self.lock().push(Driven::Answered(*state, answer()));
     }
 
-    fn applying(&self, state: &mut usize) {
+    fn applying(&self, state: &mut usize, made: Made<'_>) -> TraceHeaders {
         self.lock().push(Driven::Applied(*state));
+        let doing = self.done();
+        match made {
+            Made::Page(page) => {
+                page.html.push_str(&doing.html);
+                page.added.extend(doing.headers);
+                doing.trace
+            }
+            Made::Detour(_) => doing.trace,
+            Made::Other => Vec::new(),
+        }
     }
 
     fn finalizes(&self) -> bool {
