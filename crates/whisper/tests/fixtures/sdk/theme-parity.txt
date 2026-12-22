@@ -1,0 +1,1134 @@
+######## / 200
+<!DOCTYPE html>
+<title>Sea &amp; Salt</title>
+<link rel="stylesheet" href="/assets/site.css?v=de6cb7267e179e9c">
+<pre>
+route=home
+method=GET
+path=/
+found=home
+cut=
+query q=null
+segment what=null
+headers.accept=null
+headers.accept-language=null
+headers.content-length=null
+headers.content-type=null
+headers.if-modified-since=null
+headers.if-none-match=null
+headers.origin=null
+headers.referer=null
+headers.user-agent=null
+site.title=Sea &amp; Salt
+site.description=Boats, and what to eat on them
+site.address=https://example.com/
+site.home=/
+site.time_zone=UTC
+found.kind=home
+listing.items.kind=post
+listing.items.type=post
+listing.items.title=Second
+listing.items.address=/2026/12/second/
+listing.items.slug=second
+listing.items.date=2026-12-18T00:00:00Z
+listing.items.updated=2026-12-19T00:00:00Z
+listing.items.author=ana
+listing.items.excerpt=The second one
+listing.items.sticky=true
+listing.items.image=null
+listing.items.parent.title=null
+listing.items.parent.address=null
+listing.items.terms.categories.taxonomy=null
+listing.items.terms.categories.name=Guides
+listing.items.terms.categories.slug=guides
+listing.items.terms.categories.path=guides
+listing.items.terms.categories.description=null
+listing.items.terms.categories.address=/category/guides/
+listing.items.terms.tags.taxonomy=null
+listing.items.terms.tags.name=release
+listing.items.terms.tags.slug=release
+listing.items.terms.tags.path=release
+listing.items.terms.tags.description=null
+listing.items.terms.tags.address=/tag/release/
+listing.items.body=false
+listing.items.kind=post
+listing.items.type=post
+listing.items.title=Third
+listing.items.address=/2026/12/third/
+listing.items.slug=third
+listing.items.date=2026-12-19T00:00:00Z
+listing.items.updated=null
+listing.items.author=bo
+listing.items.excerpt=The third one
+listing.items.sticky=false
+listing.items.image=null
+listing.items.parent.title=null
+listing.items.parent.address=null
+listing.items.body=false
+listing.page=1
+listing.pages=2
+listing.total=3
+listing.previous=null
+listing.next=/page/2/
+listing.type=post
+listing.author=null
+</pre>
+<h1>1 of 2, 3, , /page/2/, post, , , --</h1>
+<p>Second</p>
+<p>Third</p>
+<p>home</p>
+
+######## /page/2/ 200
+<!DOCTYPE html>
+<title>Sea &amp; Salt</title>
+<link rel="stylesheet" href="/assets/site.css?v=de6cb7267e179e9c">
+<pre>
+route=home
+method=GET
+path=/page/2/
+found=home
+cut=
+query q=null
+segment what=null
+headers.accept=null
+headers.accept-language=null
+headers.content-length=null
+headers.content-type=null
+headers.if-modified-since=null
+headers.if-none-match=null
+headers.origin=null
+headers.referer=null
+headers.user-agent=null
+site.title=Sea &amp; Salt
+site.description=Boats, and what to eat on them
+site.address=https://example.com/
+site.home=/
+site.time_zone=UTC
+found.kind=home
+listing.items.kind=post
+listing.items.type=post
+listing.items.title=First &amp; &lt;best&gt;
+listing.items.address=/2026/12/first/
+listing.items.slug=first
+listing.items.date=2026-12-17T00:00:00Z
+listing.items.updated=null
+listing.items.author=ana
+listing.items.excerpt=How it &quot;began&quot;
+listing.items.sticky=false
+listing.items.image=/media/logo.svg
+listing.items.parent.title=null
+listing.items.parent.address=null
+listing.items.terms.categories.taxonomy=null
+listing.items.terms.categories.name=Boats &amp; sails
+listing.items.terms.categories.slug=boats
+listing.items.terms.categories.path=guides/boats
+listing.items.terms.categories.description=null
+listing.items.terms.categories.address=/category/guides/boats/
+listing.items.body=false
+listing.page=2
+listing.pages=2
+listing.total=3
+listing.previous=/
+listing.next=null
+listing.type=post
+listing.author=null
+</pre>
+<h1>2 of 2, 3, /, , post, , , --</h1>
+<p>First &amp; &lt;best&gt;</p>
+<p>home</p>
+
+######## /2026/12/first/ 200
+<!DOCTYPE html>
+<title>Sea &amp; Salt</title>
+<link rel="stylesheet" href="/assets/site.css?v=de6cb7267e179e9c">
+<pre>
+route=post
+method=GET
+path=/2026/12/first/
+found=post
+cut=
+query q=null
+segment what=null
+headers.accept=null
+headers.accept-language=null
+headers.content-length=null
+headers.content-type=null
+headers.if-modified-since=null
+headers.if-none-match=null
+headers.origin=null
+headers.referer=null
+headers.user-agent=null
+site.title=Sea &amp; Salt
+site.description=Boats, and what to eat on them
+site.address=https://example.com/
+site.home=/
+site.time_zone=UTC
+found.kind=post
+item.kind=post
+item.type=post
+item.title=First &amp; &lt;best&gt;
+item.address=/2026/12/first/
+item.slug=first
+item.date=2026-12-17T00:00:00Z
+item.updated=null
+item.author=ana
+item.excerpt=How it &quot;began&quot;
+item.sticky=false
+item.image=/media/logo.svg
+item.parent.title=null
+item.parent.address=null
+item.terms.categories.taxonomy=null
+item.terms.categories.name=Boats &amp; sails
+item.terms.categories.slug=boats
+item.terms.categories.path=guides/boats
+item.terms.categories.description=null
+item.terms.categories.address=/category/guides/boats/
+item.body=true
+</pre>
+<h1>First &amp; &lt;best&gt;, /2026/12/first/, False, </h1>
+<p>Boats &amp; sails, guides/boats, /category/guides/boats/, </p>
+<p>, , , </p>
+<div><p>The <em>first</em> one, with <a href="/2026/12/second/">the second</a></p>
+</div>
+<p>post</p>
+
+######## /2026/12/second/ 200
+<!DOCTYPE html>
+<title>Sea &amp; Salt</title>
+<link rel="stylesheet" href="/assets/site.css?v=de6cb7267e179e9c">
+<pre>
+route=post
+method=GET
+path=/2026/12/second/
+found=post
+cut=
+query q=null
+segment what=null
+headers.accept=null
+headers.accept-language=null
+headers.content-length=null
+headers.content-type=null
+headers.if-modified-since=null
+headers.if-none-match=null
+headers.origin=null
+headers.referer=null
+headers.user-agent=null
+site.title=Sea &amp; Salt
+site.description=Boats, and what to eat on them
+site.address=https://example.com/
+site.home=/
+site.time_zone=UTC
+found.kind=post
+item.kind=post
+item.type=post
+item.title=Second
+item.address=/2026/12/second/
+item.slug=second
+item.date=2026-12-18T00:00:00Z
+item.updated=2026-12-19T00:00:00Z
+item.author=ana
+item.excerpt=The second one
+item.sticky=true
+item.image=null
+item.parent.title=null
+item.parent.address=null
+item.terms.categories.taxonomy=null
+item.terms.categories.name=Guides
+item.terms.categories.slug=guides
+item.terms.categories.path=guides
+item.terms.categories.description=null
+item.terms.categories.address=/category/guides/
+item.terms.tags.taxonomy=null
+item.terms.tags.name=release
+item.terms.tags.slug=release
+item.terms.tags.path=release
+item.terms.tags.description=null
+item.terms.tags.address=/tag/release/
+item.body=true
+</pre>
+<h1>Second, /2026/12/second/, True, </h1>
+<p>Guides, guides, /category/guides/, </p>
+<p>, , , </p>
+<div><p>The second one</p>
+</div>
+<p>post</p>
+
+######## /about/team/ 200
+<!DOCTYPE html>
+<title>Sea &amp; Salt</title>
+<link rel="stylesheet" href="/assets/site.css?v=de6cb7267e179e9c">
+<pre>
+route=page
+method=GET
+path=/about/team/
+found=page
+cut=
+query q=null
+segment what=null
+headers.accept=null
+headers.accept-language=null
+headers.content-length=null
+headers.content-type=null
+headers.if-modified-since=null
+headers.if-none-match=null
+headers.origin=null
+headers.referer=null
+headers.user-agent=null
+site.title=Sea &amp; Salt
+site.description=Boats, and what to eat on them
+site.address=https://example.com/
+site.home=/
+site.time_zone=UTC
+found.kind=page
+item.kind=page
+item.type=page
+item.title=Team
+item.address=/about/team/
+item.slug=team
+item.date=null
+item.updated=null
+item.author=bo
+item.excerpt=Ana and Bo
+item.sticky=false
+item.image=null
+item.parent.title=About
+item.parent.address=/about/
+item.body=true
+</pre>
+<h1>Team, /about/team/, , About</h1>
+<p>, , , </p>
+<div><p>Ana and Bo</p>
+</div>
+<p>page</p>
+
+######## /recipes/soup/ 200
+<!DOCTYPE html>
+<title>Sea &amp; Salt</title>
+<link rel="stylesheet" href="/assets/site.css?v=de6cb7267e179e9c">
+<pre>
+route=item:recipes
+method=GET
+path=/recipes/soup/
+found=item:recipes
+cut=
+query q=null
+segment what=null
+headers.accept=null
+headers.accept-language=null
+headers.content-length=null
+headers.content-type=null
+headers.if-modified-since=null
+headers.if-none-match=null
+headers.origin=null
+headers.referer=null
+headers.user-agent=null
+site.title=Sea &amp; Salt
+site.description=Boats, and what to eat on them
+site.address=https://example.com/
+site.home=/
+site.time_zone=UTC
+found.kind=item
+item.kind=item
+item.type=recipes
+item.title=Soup
+item.address=/recipes/soup/
+item.slug=soup
+item.date=2026-12-10T00:00:00Z
+item.updated=null
+item.author=ana
+item.excerpt=Hot
+item.sticky=false
+item.image=null
+item.parent.title=null
+item.parent.address=null
+item.fields.goes_with.title=Bread
+item.fields.goes_with.address=/recipes/bread/
+item.fields.labels=hot
+item.fields.labels=quick
+item.fields.price=9.5
+item.fields.servings=4
+item.fields.steps=Cut
+item.fields.steps=Cook &amp; &lt;stir&gt;
+item.fields.vegetarian=true
+item.body=true
+</pre>
+<h1>Soup, /recipes/soup/, False, </h1>
+<p>4, 9.5, True, Bread, Cut, Cook &amp; &lt;stir&gt;</p>
+<div><p>Hot</p>
+</div>
+<p>item</p>
+
+######## /recipes/ 200
+<!DOCTYPE html>
+<title>Sea &amp; Salt</title>
+<link rel="stylesheet" href="/assets/site.css?v=de6cb7267e179e9c">
+<pre>
+route=listing:recipes
+method=GET
+path=/recipes/
+found=listing:recipes
+cut=
+query q=null
+segment what=null
+headers.accept=null
+headers.accept-language=null
+headers.content-length=null
+headers.content-type=null
+headers.if-modified-since=null
+headers.if-none-match=null
+headers.origin=null
+headers.referer=null
+headers.user-agent=null
+site.title=Sea &amp; Salt
+site.description=Boats, and what to eat on them
+site.address=https://example.com/
+site.home=/
+site.time_zone=UTC
+found.kind=listing
+listing.items.kind=item
+listing.items.type=recipes
+listing.items.title=Stew
+listing.items.address=/recipes/stew/
+listing.items.slug=stew
+listing.items.date=2026-12-12T00:00:00Z
+listing.items.updated=null
+listing.items.author=bo
+listing.items.excerpt=Slow
+listing.items.sticky=false
+listing.items.image=null
+listing.items.parent.title=null
+listing.items.parent.address=null
+listing.items.fields.labels=hot
+listing.items.fields.price=12.25
+listing.items.fields.servings=2
+listing.items.fields.vegetarian=false
+listing.items.body=false
+listing.items.kind=item
+listing.items.type=recipes
+listing.items.title=Bread
+listing.items.address=/recipes/bread/
+listing.items.slug=bread
+listing.items.date=2026-12-11T00:00:00Z
+listing.items.updated=null
+listing.items.author=bo
+listing.items.excerpt=Warm
+listing.items.sticky=false
+listing.items.image=null
+listing.items.parent.title=null
+listing.items.parent.address=null
+listing.items.fields.labels=baked
+listing.items.fields.price=3.25
+listing.items.fields.servings=8
+listing.items.fields.vegetarian=true
+listing.items.body=false
+listing.page=1
+listing.pages=2
+listing.total=3
+listing.previous=null
+listing.next=/recipes/page/2/
+listing.type=recipes
+listing.author=null
+</pre>
+<h1>1 of 2, 3, , /recipes/page/2/, recipes, , , --</h1>
+<p>Stew</p>
+<p>Bread</p>
+<p>listing</p>
+
+######## /category/guides/boats/ 200
+<!DOCTYPE html>
+<title>Sea &amp; Salt</title>
+<link rel="stylesheet" href="/assets/site.css?v=de6cb7267e179e9c">
+<pre>
+route=archive:categories
+method=GET
+path=/category/guides/boats/
+found=archive:categories
+cut=
+query q=null
+segment what=null
+headers.accept=null
+headers.accept-language=null
+headers.content-length=null
+headers.content-type=null
+headers.if-modified-since=null
+headers.if-none-match=null
+headers.origin=null
+headers.referer=null
+headers.user-agent=null
+site.title=Sea &amp; Salt
+site.description=Boats, and what to eat on them
+site.address=https://example.com/
+site.home=/
+site.time_zone=UTC
+found.kind=archive
+listing.items.kind=post
+listing.items.type=post
+listing.items.title=First &amp; &lt;best&gt;
+listing.items.address=/2026/12/first/
+listing.items.slug=first
+listing.items.date=2026-12-17T00:00:00Z
+listing.items.updated=null
+listing.items.author=ana
+listing.items.excerpt=How it &quot;began&quot;
+listing.items.sticky=false
+listing.items.image=/media/logo.svg
+listing.items.parent.title=null
+listing.items.parent.address=null
+listing.items.terms.categories.taxonomy=null
+listing.items.terms.categories.name=Boats &amp; sails
+listing.items.terms.categories.slug=boats
+listing.items.terms.categories.path=guides/boats
+listing.items.terms.categories.description=null
+listing.items.terms.categories.address=/category/guides/boats/
+listing.items.body=false
+listing.page=1
+listing.pages=1
+listing.total=1
+listing.previous=null
+listing.next=null
+listing.type=null
+listing.term.taxonomy=categories
+listing.term.name=Boats &amp; sails
+listing.term.slug=boats
+listing.term.path=guides/boats
+listing.term.description=null
+listing.term.address=/category/guides/boats/
+listing.term.parent.taxonomy=null
+listing.term.parent.name=Guides
+listing.term.parent.slug=guides
+listing.term.parent.path=guides
+listing.term.parent.description=null
+listing.term.parent.address=/category/guides/
+listing.author=null
+</pre>
+<h1>1 of 1, 1, , , , Boats &amp; sails, , --</h1>
+<p>First &amp; &lt;best&gt;</p>
+<p>archive</p>
+
+######## /author/ana/ 200
+<!DOCTYPE html>
+<title>Sea &amp; Salt</title>
+<link rel="stylesheet" href="/assets/site.css?v=de6cb7267e179e9c">
+<pre>
+route=author-archive
+method=GET
+path=/author/ana/
+found=author-archive
+cut=
+query q=null
+segment what=null
+headers.accept=null
+headers.accept-language=null
+headers.content-length=null
+headers.content-type=null
+headers.if-modified-since=null
+headers.if-none-match=null
+headers.origin=null
+headers.referer=null
+headers.user-agent=null
+site.title=Sea &amp; Salt
+site.description=Boats, and what to eat on them
+site.address=https://example.com/
+site.home=/
+site.time_zone=UTC
+found.kind=author-archive
+listing.items.kind=post
+listing.items.type=post
+listing.items.title=Second
+listing.items.address=/2026/12/second/
+listing.items.slug=second
+listing.items.date=2026-12-18T00:00:00Z
+listing.items.updated=2026-12-19T00:00:00Z
+listing.items.author=ana
+listing.items.excerpt=The second one
+listing.items.sticky=true
+listing.items.image=null
+listing.items.parent.title=null
+listing.items.parent.address=null
+listing.items.terms.categories.taxonomy=null
+listing.items.terms.categories.name=Guides
+listing.items.terms.categories.slug=guides
+listing.items.terms.categories.path=guides
+listing.items.terms.categories.description=null
+listing.items.terms.categories.address=/category/guides/
+listing.items.terms.tags.taxonomy=null
+listing.items.terms.tags.name=release
+listing.items.terms.tags.slug=release
+listing.items.terms.tags.path=release
+listing.items.terms.tags.description=null
+listing.items.terms.tags.address=/tag/release/
+listing.items.body=false
+listing.items.kind=post
+listing.items.type=post
+listing.items.title=First &amp; &lt;best&gt;
+listing.items.address=/2026/12/first/
+listing.items.slug=first
+listing.items.date=2026-12-17T00:00:00Z
+listing.items.updated=null
+listing.items.author=ana
+listing.items.excerpt=How it &quot;began&quot;
+listing.items.sticky=false
+listing.items.image=/media/logo.svg
+listing.items.parent.title=null
+listing.items.parent.address=null
+listing.items.terms.categories.taxonomy=null
+listing.items.terms.categories.name=Boats &amp; sails
+listing.items.terms.categories.slug=boats
+listing.items.terms.categories.path=guides/boats
+listing.items.terms.categories.description=null
+listing.items.terms.categories.address=/category/guides/boats/
+listing.items.body=false
+listing.page=1
+listing.pages=1
+listing.total=2
+listing.previous=null
+listing.next=null
+listing.type=null
+listing.author=ana
+</pre>
+<h1>1 of 1, 2, , , , , ana, --</h1>
+<p>Second</p>
+<p>First &amp; &lt;best&gt;</p>
+<p>author-archive</p>
+
+######## /2026/12/ 200
+<!DOCTYPE html>
+<title>Sea &amp; Salt</title>
+<link rel="stylesheet" href="/assets/site.css?v=de6cb7267e179e9c">
+<pre>
+route=date-archive
+method=GET
+path=/2026/12/
+found=date-archive
+cut=
+query q=null
+segment what=null
+headers.accept=null
+headers.accept-language=null
+headers.content-length=null
+headers.content-type=null
+headers.if-modified-since=null
+headers.if-none-match=null
+headers.origin=null
+headers.referer=null
+headers.user-agent=null
+site.title=Sea &amp; Salt
+site.description=Boats, and what to eat on them
+site.address=https://example.com/
+site.home=/
+site.time_zone=UTC
+found.kind=date-archive
+listing.items.kind=post
+listing.items.type=post
+listing.items.title=Third
+listing.items.address=/2026/12/third/
+listing.items.slug=third
+listing.items.date=2026-12-19T00:00:00Z
+listing.items.updated=null
+listing.items.author=bo
+listing.items.excerpt=The third one
+listing.items.sticky=false
+listing.items.image=null
+listing.items.parent.title=null
+listing.items.parent.address=null
+listing.items.body=false
+listing.items.kind=post
+listing.items.type=post
+listing.items.title=Second
+listing.items.address=/2026/12/second/
+listing.items.slug=second
+listing.items.date=2026-12-18T00:00:00Z
+listing.items.updated=2026-12-19T00:00:00Z
+listing.items.author=ana
+listing.items.excerpt=The second one
+listing.items.sticky=true
+listing.items.image=null
+listing.items.parent.title=null
+listing.items.parent.address=null
+listing.items.terms.categories.taxonomy=null
+listing.items.terms.categories.name=Guides
+listing.items.terms.categories.slug=guides
+listing.items.terms.categories.path=guides
+listing.items.terms.categories.description=null
+listing.items.terms.categories.address=/category/guides/
+listing.items.terms.tags.taxonomy=null
+listing.items.terms.tags.name=release
+listing.items.terms.tags.slug=release
+listing.items.terms.tags.path=release
+listing.items.terms.tags.description=null
+listing.items.terms.tags.address=/tag/release/
+listing.items.body=false
+listing.page=1
+listing.pages=2
+listing.total=3
+listing.previous=null
+listing.next=/2026/12/page/2/
+listing.type=null
+listing.author=null
+listing.date.year=2026
+listing.date.month=12
+listing.date.day=0
+</pre>
+<h1>1 of 2, 3, , /2026/12/page/2/, , , , 2026-12-</h1>
+<p>Third</p>
+<p>Second</p>
+<p>date-archive</p>
+
+######## /nothing/?q=a&q=b 404
+<!DOCTYPE html>
+<title>Sea &amp; Salt</title>
+<link rel="stylesheet" href="/assets/site.css?v=de6cb7267e179e9c">
+<pre>
+route=not-found
+method=GET
+path=/nothing/
+found=not-found
+cut=
+query.q=a,b
+query q=a
+segment what=null
+headers.accept=null
+headers.accept-language=null
+headers.content-length=null
+headers.content-type=null
+headers.if-modified-since=null
+headers.if-none-match=null
+headers.origin=null
+headers.referer=null
+headers.user-agent=null
+site.title=Sea &amp; Salt
+site.description=Boats, and what to eat on them
+site.address=https://example.com/
+site.home=/
+site.time_zone=UTC
+found.kind=not-found
+</pre>
+<p>not-found</p>
+
+######## /2099/01/later/ 404
+<!DOCTYPE html>
+<title>Sea &amp; Salt</title>
+<link rel="stylesheet" href="/assets/site.css?v=de6cb7267e179e9c">
+<pre>
+route=not-found
+method=GET
+path=/2099/01/later/
+found=not-found
+cut=
+query q=null
+segment what=null
+headers.accept=null
+headers.accept-language=null
+headers.content-length=null
+headers.content-type=null
+headers.if-modified-since=null
+headers.if-none-match=null
+headers.origin=null
+headers.referer=null
+headers.user-agent=null
+site.title=Sea &amp; Salt
+site.description=Boats, and what to eat on them
+site.address=https://example.com/
+site.home=/
+site.time_zone=UTC
+found.kind=not-found
+</pre>
+<p>not-found</p>
+
+######## /ask/item/ 200
+<!DOCTYPE html>
+<title>Sea &amp; Salt</title>
+<link rel="stylesheet" href="/assets/site.css?v=de6cb7267e179e9c">
+<pre>
+item.kind=post
+item.type=post
+item.title=Second
+item.address=/2026/12/second/
+item.slug=second
+item.date=2026-12-18T00:00:00Z
+item.updated=2026-12-19T00:00:00Z
+item.author=ana
+item.excerpt=The second one
+item.sticky=true
+item.image=null
+item.parent.title=null
+item.parent.address=null
+item.terms.categories.taxonomy=null
+item.terms.categories.name=Guides
+item.terms.categories.slug=guides
+item.terms.categories.path=guides
+item.terms.categories.description=null
+item.terms.categories.address=/category/guides/
+item.terms.tags.taxonomy=null
+item.terms.tags.name=release
+item.terms.tags.slug=release
+item.terms.tags.path=release
+item.terms.tags.description=null
+item.terms.tags.address=/tag/release/
+item.body=true
+missing=true
+asset=/assets/site.css?v=de6cb7267e179e9c
+no asset=null
+</pre>
+<h1>Second, /2026/12/second/, True, </h1>
+<p>Guides, guides, /category/guides/, </p>
+<p>, , , </p>
+<div><p>The second one</p>
+</div>
+
+######## /ask/items/ 200
+<!DOCTYPE html>
+<title>Sea &amp; Salt</title>
+<link rel="stylesheet" href="/assets/site.css?v=de6cb7267e179e9c">
+<pre>
+fields.items.kind=item
+fields.items.type=recipes
+fields.items.title=Soup
+fields.items.address=/recipes/soup/
+fields.items.slug=soup
+fields.items.date=2026-12-10T00:00:00Z
+fields.items.updated=null
+fields.items.author=ana
+fields.items.excerpt=Hot
+fields.items.sticky=false
+fields.items.image=null
+fields.items.parent.title=null
+fields.items.parent.address=null
+fields.items.fields.goes_with.title=Bread
+fields.items.fields.goes_with.address=/recipes/bread/
+fields.items.fields.labels=hot
+fields.items.fields.labels=quick
+fields.items.fields.price=9.5
+fields.items.fields.servings=4
+fields.items.fields.steps=Cut
+fields.items.fields.steps=Cook &amp; &lt;stir&gt;
+fields.items.fields.vegetarian=true
+fields.items.body=false
+fields.page=1
+fields.pages=1
+fields.total=1
+fields.previous=null
+fields.next=null
+fields.type=recipes
+fields.author=null
+contains.items.kind=item
+contains.items.type=recipes
+contains.items.title=Stew
+contains.items.address=/recipes/stew/
+contains.items.slug=stew
+contains.items.date=2026-12-12T00:00:00Z
+contains.items.updated=null
+contains.items.author=bo
+contains.items.excerpt=Slow
+contains.items.sticky=false
+contains.items.image=null
+contains.items.parent.title=null
+contains.items.parent.address=null
+contains.items.fields.labels=hot
+contains.items.fields.price=12.25
+contains.items.fields.servings=2
+contains.items.fields.vegetarian=false
+contains.items.body=false
+contains.items.kind=item
+contains.items.type=recipes
+contains.items.title=Soup
+contains.items.address=/recipes/soup/
+contains.items.slug=soup
+contains.items.date=2026-12-10T00:00:00Z
+contains.items.updated=null
+contains.items.author=ana
+contains.items.excerpt=Hot
+contains.items.sticky=false
+contains.items.image=null
+contains.items.parent.title=null
+contains.items.parent.address=null
+contains.items.fields.goes_with.title=Bread
+contains.items.fields.goes_with.address=/recipes/bread/
+contains.items.fields.labels=hot
+contains.items.fields.labels=quick
+contains.items.fields.price=9.5
+contains.items.fields.servings=4
+contains.items.fields.steps=Cut
+contains.items.fields.steps=Cook &amp; &lt;stir&gt;
+contains.items.fields.vegetarian=true
+contains.items.body=false
+contains.page=1
+contains.pages=1
+contains.total=2
+contains.previous=null
+contains.next=null
+contains.type=recipes
+contains.author=null
+least.items.kind=item
+least.items.type=recipes
+least.items.title=Stew
+least.items.address=/recipes/stew/
+least.items.slug=stew
+least.items.date=2026-12-12T00:00:00Z
+least.items.updated=null
+least.items.author=bo
+least.items.excerpt=Slow
+least.items.sticky=false
+least.items.image=null
+least.items.parent.title=null
+least.items.parent.address=null
+least.items.fields.labels=hot
+least.items.fields.price=12.25
+least.items.fields.servings=2
+least.items.fields.vegetarian=false
+least.items.body=false
+least.items.kind=item
+least.items.type=recipes
+least.items.title=Soup
+least.items.address=/recipes/soup/
+least.items.slug=soup
+least.items.date=2026-12-10T00:00:00Z
+least.items.updated=null
+least.items.author=ana
+least.items.excerpt=Hot
+least.items.sticky=false
+least.items.image=null
+least.items.parent.title=null
+least.items.parent.address=null
+least.items.fields.goes_with.title=Bread
+least.items.fields.goes_with.address=/recipes/bread/
+least.items.fields.labels=hot
+least.items.fields.labels=quick
+least.items.fields.price=9.5
+least.items.fields.servings=4
+least.items.fields.steps=Cut
+least.items.fields.steps=Cook &amp; &lt;stir&gt;
+least.items.fields.vegetarian=true
+least.items.body=false
+least.page=1
+least.pages=2
+least.total=3
+least.previous=null
+least.next=null
+least.type=recipes
+least.author=null
+most.items.kind=item
+most.items.type=recipes
+most.items.title=Soup
+most.items.address=/recipes/soup/
+most.items.slug=soup
+most.items.date=2026-12-10T00:00:00Z
+most.items.updated=null
+most.items.author=ana
+most.items.excerpt=Hot
+most.items.sticky=false
+most.items.image=null
+most.items.parent.title=null
+most.items.parent.address=null
+most.items.fields.goes_with.title=Bread
+most.items.fields.goes_with.address=/recipes/bread/
+most.items.fields.labels=hot
+most.items.fields.labels=quick
+most.items.fields.price=9.5
+most.items.fields.servings=4
+most.items.fields.steps=Cut
+most.items.fields.steps=Cook &amp; &lt;stir&gt;
+most.items.fields.vegetarian=true
+most.items.body=false
+most.page=2
+most.pages=3
+most.total=3
+most.previous=null
+most.next=null
+most.type=recipes
+most.author=null
+author.items.kind=post
+author.items.type=post
+author.items.title=Second
+author.items.address=/2026/12/second/
+author.items.slug=second
+author.items.date=2026-12-18T00:00:00Z
+author.items.updated=2026-12-19T00:00:00Z
+author.items.author=ana
+author.items.excerpt=The second one
+author.items.sticky=true
+author.items.image=null
+author.items.parent.title=null
+author.items.parent.address=null
+author.items.terms.categories.taxonomy=null
+author.items.terms.categories.name=Guides
+author.items.terms.categories.slug=guides
+author.items.terms.categories.path=guides
+author.items.terms.categories.description=null
+author.items.terms.categories.address=/category/guides/
+author.items.terms.tags.taxonomy=null
+author.items.terms.tags.name=release
+author.items.terms.tags.slug=release
+author.items.terms.tags.path=release
+author.items.terms.tags.description=null
+author.items.terms.tags.address=/tag/release/
+author.items.body=false
+author.items.kind=post
+author.items.type=post
+author.items.title=First &amp; &lt;best&gt;
+author.items.address=/2026/12/first/
+author.items.slug=first
+author.items.date=2026-12-17T00:00:00Z
+author.items.updated=null
+author.items.author=ana
+author.items.excerpt=How it &quot;began&quot;
+author.items.sticky=false
+author.items.image=/media/logo.svg
+author.items.parent.title=null
+author.items.parent.address=null
+author.items.terms.categories.taxonomy=null
+author.items.terms.categories.name=Boats &amp; sails
+author.items.terms.categories.slug=boats
+author.items.terms.categories.path=guides/boats
+author.items.terms.categories.description=null
+author.items.terms.categories.address=/category/guides/boats/
+author.items.body=false
+author.page=1
+author.pages=1
+author.total=2
+author.previous=null
+author.next=null
+author.type=post
+author.author=null
+date.items.kind=post
+date.items.type=post
+date.items.title=Third
+date.items.address=/2026/12/third/
+date.items.slug=third
+date.items.date=2026-12-19T00:00:00Z
+date.items.updated=null
+date.items.author=bo
+date.items.excerpt=The third one
+date.items.sticky=false
+date.items.image=null
+date.items.parent.title=null
+date.items.parent.address=null
+date.items.body=false
+date.items.kind=post
+date.items.type=post
+date.items.title=Second
+date.items.address=/2026/12/second/
+date.items.slug=second
+date.items.date=2026-12-18T00:00:00Z
+date.items.updated=2026-12-19T00:00:00Z
+date.items.author=ana
+date.items.excerpt=The second one
+date.items.sticky=true
+date.items.image=null
+date.items.parent.title=null
+date.items.parent.address=null
+date.items.terms.categories.taxonomy=null
+date.items.terms.categories.name=Guides
+date.items.terms.categories.slug=guides
+date.items.terms.categories.path=guides
+date.items.terms.categories.description=null
+date.items.terms.categories.address=/category/guides/
+date.items.terms.tags.taxonomy=null
+date.items.terms.tags.name=release
+date.items.terms.tags.slug=release
+date.items.terms.tags.path=release
+date.items.terms.tags.description=null
+date.items.terms.tags.address=/tag/release/
+date.items.body=false
+date.page=1
+date.pages=2
+date.total=3
+date.previous=null
+date.next=null
+date.type=post
+date.author=null
+bodies.items.kind=post
+bodies.items.type=post
+bodies.items.title=Second
+bodies.items.address=/2026/12/second/
+bodies.items.slug=second
+bodies.items.date=2026-12-18T00:00:00Z
+bodies.items.updated=2026-12-19T00:00:00Z
+bodies.items.author=ana
+bodies.items.excerpt=The second one
+bodies.items.sticky=true
+bodies.items.image=null
+bodies.items.parent.title=null
+bodies.items.parent.address=null
+bodies.items.terms.categories.taxonomy=null
+bodies.items.terms.categories.name=Guides
+bodies.items.terms.categories.slug=guides
+bodies.items.terms.categories.path=guides
+bodies.items.terms.categories.description=null
+bodies.items.terms.categories.address=/category/guides/
+bodies.items.terms.tags.taxonomy=null
+bodies.items.terms.tags.name=release
+bodies.items.terms.tags.slug=release
+bodies.items.terms.tags.path=release
+bodies.items.terms.tags.description=null
+bodies.items.terms.tags.address=/tag/release/
+bodies.items.body=true
+bodies.items.kind=post
+bodies.items.type=post
+bodies.items.title=First &amp; &lt;best&gt;
+bodies.items.address=/2026/12/first/
+bodies.items.slug=first
+bodies.items.date=2026-12-17T00:00:00Z
+bodies.items.updated=null
+bodies.items.author=ana
+bodies.items.excerpt=How it &quot;began&quot;
+bodies.items.sticky=false
+bodies.items.image=/media/logo.svg
+bodies.items.parent.title=null
+bodies.items.parent.address=null
+bodies.items.terms.categories.taxonomy=null
+bodies.items.terms.categories.name=Boats &amp; sails
+bodies.items.terms.categories.slug=boats
+bodies.items.terms.categories.path=guides/boats
+bodies.items.terms.categories.description=null
+bodies.items.terms.categories.address=/category/guides/boats/
+bodies.items.body=true
+bodies.page=1
+bodies.pages=1
+bodies.total=2
+bodies.previous=null
+bodies.next=null
+bodies.type=post
+bodies.author=null
+unknown.page=0
+unknown.pages=0
+unknown.total=0
+unknown.previous=null
+unknown.next=null
+unknown.type=null
+unknown.author=null
+</pre>
+<div><p>The second one</p>
+</div>
+<div><p>The <em>first</em> one, with <a href="/2026/12/second/">the second</a></p>
+</div>
+
+######## /ask/many/ 200
+<!DOCTYPE html>
+<title>Sea &amp; Salt</title>
+<link rel="stylesheet" href="/assets/site.css?v=de6cb7267e179e9c">
+<pre>
+refused=the handler looked up as much as it may
+</pre>
+
+######## /ask/values/ 200
+<!DOCTYPE html>
+<title>Sea &amp; Salt</title>
+<link rel="stylesheet" href="/assets/site.css?v=de6cb7267e179e9c">
+<pre>
+</pre>
+<p>&lt;b&gt;||True|-9007199254740991|0.25|Sea &amp; Salt|a &quot;quoted&quot; \ text|two
+lines|😀 é</p>
+
+######## /ask/status/ 410
+<!DOCTYPE html>
+<title>Sea &amp; Salt</title>
+<link rel="stylesheet" href="/assets/site.css?v=de6cb7267e179e9c">
+<pre>
+</pre>
+
+######## /ask/redirect/ 302 /about/
+
+######## /ask/permanent/ 301 /about/
+
+######## /old/ 301 /about/

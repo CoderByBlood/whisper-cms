@@ -222,6 +222,42 @@ pub enum ProblemCode {
     TemplateEncoding,
     /// A file in `templates/` whose name does not end in `.html`.
     TemplateNotHtml,
+    /// A template that names an asset which the theme does not have (specs/025-theme-runtime).
+    TemplateAssetMissing,
+    /// An asset whose name does not end as those of the types that assets may have.
+    AssetType,
+    /// A plugin that has routes, which only themes have (specs/025-theme-runtime).
+    PluginRoutes,
+    /// A route that is not written as routes are.
+    RouteSyntax,
+    /// A route for a method that routes do not have.
+    RouteMethod,
+    /// A route for a page kind that there is not.
+    RouteKind,
+    /// A second route for the same pages or addresses.
+    RouteTwice,
+    /// A route some of whose addresses are also those of another one.
+    RouteOverlap,
+    /// A route for addresses that are the host's.
+    RouteReserved,
+    /// A theme with more routes than a theme may have.
+    RouteTooMany,
+    /// A theme without a route for the pages that no other one answers.
+    RouteFallback,
+    /// A module that uses or offers what only another kind of extension may.
+    NotForKind,
+    /// A theme whose module exports no handler for its routes.
+    RoutesWithoutHandler,
+    /// The site names a theme that is not installed.
+    ThemeNotInstalled,
+    /// The site names a plugin as its theme.
+    ThemeNotATheme,
+    /// The site names a theme that cannot be loaded.
+    ThemeRefused,
+    /// An address of the theme's own is also one of the site.
+    RouteTaken,
+    /// Content has the address where the files of the theme are.
+    AssetsTaken,
 }
 
 impl ProblemCode {
@@ -333,6 +369,24 @@ impl ProblemCode {
             Self::TemplateTooMany => "template-too-many",
             Self::TemplateEncoding => "template-encoding",
             Self::TemplateNotHtml => "template-not-html",
+            Self::TemplateAssetMissing => "template-asset-missing",
+            Self::AssetType => "asset-type",
+            Self::PluginRoutes => "plugin-routes",
+            Self::RouteSyntax => "route-syntax",
+            Self::RouteMethod => "route-method",
+            Self::RouteKind => "route-kind",
+            Self::RouteTwice => "route-twice",
+            Self::RouteOverlap => "route-overlap",
+            Self::RouteReserved => "route-reserved",
+            Self::RouteTooMany => "route-too-many",
+            Self::RouteFallback => "route-fallback",
+            Self::NotForKind => "not-for-kind",
+            Self::RoutesWithoutHandler => "routes-without-handler",
+            Self::ThemeNotInstalled => "theme-not-installed",
+            Self::ThemeNotATheme => "theme-not-a-theme",
+            Self::ThemeRefused => "theme-refused",
+            Self::RouteTaken => "route-taken",
+            Self::AssetsTaken => "assets-taken",
         }
     }
 }

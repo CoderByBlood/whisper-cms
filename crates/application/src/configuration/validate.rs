@@ -11,6 +11,7 @@ use domain::configuration::{
 use domain::content::{
     ContentKind, ContentTypes, Taxonomies, Taxonomy, TaxonomySlug, TermName, TermPath,
 };
+use domain::policy::ExtensionId;
 use domain::repository::CommitId;
 
 use super::fields::site_fields;
@@ -67,6 +68,11 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
         ),
         &mut problems,
     );
+    let theme = take(
+        walk.leaf("site.theme")
+            .map(|l| l.string().and_then(|s| l.check(ExtensionId::parse(s)))),
+        &mut problems,
+    );
     let environments = take(
         walk.leaf("environments")
             .map(|l| l.table().and_then(|entries| environments(l, entries))),
@@ -109,6 +115,7 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
             .with_html(html)
             .with_rate_limit(rate_limit)
             .with_cors(cors)
+            .with_theme(theme)
             .with_permalinks(permalinks)
             .and_then(|site| site.with_taxonomies(taxonomies).with_content_types(types))
             .ok(),

@@ -229,7 +229,9 @@ fn unknown_settings_suggest_the_closest_name_when_it_is_close() {
     assert_eq!(unknown.position, Some(Position::new(3, 1)));
     assert_eq!(
         unknown.expected.as_deref(),
-        Some("one of `title`, `description`, `base_address`, `time_zone`, `default_category`")
+        Some(
+            "one of `title`, `description`, `base_address`, `time_zone`, `default_category`, `theme`"
+        )
     );
 
     let far = one_problem(validate_site(&site_with(|top| {

@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use domain::extension::{FileList, FileRole, Manifest, PackagePath};
+use domain::theme::Assets;
 
 use super::check::{Watch, describe, describe_problems, module_problems};
 use super::contents::{Contents, at, read_contents};
@@ -110,6 +111,7 @@ where
     let described = describe(ports.documents, &contents, folder);
     let manifest = described.manifest.clone();
     let wanted = Wanted {
+        kind: described.kind,
         requests: described.requests.clone(),
         events: described.events.clone(),
     };
@@ -128,7 +130,7 @@ where
 }
 
 /// Checks the package at `folder` as [`seal_package`] does before signing, without needing a
-/// signature, and compiles its templates.
+/// signature, and compiles its templates. Gives its assets too.
 ///
 /// # Errors
 ///
@@ -137,7 +139,7 @@ where
 pub fn try_templates<F, D, V, W, M, T>(
     ports: &CheckPorts<'_, F, D, V, W, M, T>,
     folder: &Path,
-) -> Result<(Manifest, Option<T::Templates>), CheckError>
+) -> Result<(Manifest, Option<T::Templates>, Assets), CheckError>
 where
     F: PackageFiles,
     D: ConfigurationFiles,
@@ -153,7 +155,10 @@ where
         compile_templates(ports.templates, manifest.as_ref(), &contents, folder);
     problems.extend(found);
     match manifest.filter(|_| problems.is_empty()) {
-        Some(manifest) => Ok((manifest, templates)),
+        Some(manifest) => {
+            let assets = contents.list().map_or_default(|files| Assets::of(&files));
+            Ok((manifest, templates, assets))
+        }
         None => Err(CheckError::Refused(Invalid::new(problems))),
     }
 }

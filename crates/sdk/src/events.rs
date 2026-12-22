@@ -1,7 +1,7 @@
 //! The data of each event of host interface 0.3.0, as the host sends it: canonical JSON, read value
 //! for value (docs/extensions.md, *The data of an event*).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::ReadError;
@@ -49,8 +49,8 @@ pub trait Event: sealed::Sealed + Sized {
 /// let headers = RequestHeaders { accept: Some("text/html".to_owned()), ..RequestHeaders::default() };
 /// assert_eq!(headers.user_agent, None);
 /// ```
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
 pub struct RequestHeaders {
     /// `accept`.
     #[serde(skip_serializing_if = "Option::is_none")]

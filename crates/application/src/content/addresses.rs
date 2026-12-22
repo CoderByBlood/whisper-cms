@@ -12,7 +12,7 @@ use domain::content::{
     Page, Slug, TaxonomySlug, TermSet,
 };
 
-use super::SiteRules;
+use super::{CheckedContent, SiteRules};
 use crate::configuration::redirects::site_path;
 use crate::configuration::walk::shown;
 use crate::configuration::{Position, Problem, ProblemCode};
@@ -85,6 +85,59 @@ impl Other<'_> {
     }
 }
 
+/// The addresses of the archives of `terms` and of the listings, with what is there.
+fn archives<'a>(
+    addresses: Addresses<'a>,
+    rules: SiteRules<'a>,
+    terms: &TermSet,
+) -> Vec<(Address, Other<'a>)> {
+    let of_terms = rules.taxonomies.iter().flat_map(|taxonomy| {
+        terms.terms(taxonomy.slug()).map(move |term| {
+            let path = term.id().path().as_str().to_owned();
+            let other = Other::Term(taxonomy.slug(), path);
+            (addresses.term(term.id()), other)
+        })
+    });
+    let listings = rules.types.kinds().filter_map(|kind| {
+        let listing = addresses.listing(kind)?;
+        Some((listing, Other::Listing(kind)))
+    });
+    of_terms.chain(listings).collect()
+}
+
+/// Every address of the content in `checked`, of the site at `repository`, with what is there in words.
+pub(crate) fn named_addresses(
+    checked: &CheckedContent,
+    rules: SiteRules<'_>,
+    repository: &Path,
+) -> Vec<(Address, String)> {
+    let addresses = Addresses::new(rules.permalinks, rules.types, rules.taxonomies, rules.zone);
+    let pages = pages_of(&checked.set);
+    let items = checked.set.items().filter_map(|item| {
+        let address = addresses.item(item, &item_context(&pages, &checked.terms, item));
+        address
+            .zip(checked.files.get(&item.id()))
+            .map(|(address, file)| {
+                let shown = file_shown(file, repository);
+                (address, format!("the address of `{shown}`"))
+            })
+    });
+    let archives = archives(addresses, rules, &checked.terms).into_iter();
+    items
+        .chain(archives.map(|(address, other)| (address, other.described())))
+        .collect()
+}
+
+/// `file` relative to `repository`, written with `/` on every platform, as other messages name files.
+pub(super) fn file_shown(file: &Path, repository: &Path) -> String {
+    file.strip_prefix(repository)
+        .unwrap_or(file)
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// The address problems of the items of `set`, each at its item's file, and of the declared
 /// redirects that hide what an address names, at `site`: the place of their problems, and the
 /// site configuration's file.
@@ -116,24 +169,8 @@ pub(super) fn address_problems(
                 .push(Other::Item(place));
         }
     }
-    for taxonomy in rules.taxonomies.iter() {
-        for term in terms.terms(taxonomy.slug()) {
-            taken
-                .entry(addresses.term(term.id()).key())
-                .or_default()
-                .push(Other::Term(
-                    taxonomy.slug(),
-                    term.id().path().as_str().to_owned(),
-                ));
-        }
-    }
-    for kind in rules.types.kinds() {
-        if let Some(listing) = addresses.listing(kind) {
-            taken
-                .entry(listing.key())
-                .or_default()
-                .push(Other::Listing(kind));
-        }
+    for (address, other) in archives(addresses, rules, terms) {
+        taken.entry(address.key()).or_default().push(other);
     }
     let hiding = hiding_redirects(&taken, rules, site);
     with_addresses
@@ -215,9 +252,9 @@ fn collision(address: &Address, other: &Other<'_>, place: &ItemPlace<'_>) -> Pro
     )
 }
 
-/// The problem of an item whose address is reserved.
-fn reserved_address(address: &Address, reserved: &Reserved, place: &ItemPlace<'_>) -> Problem {
-    let why = match reserved {
+/// Why an address that is `reserved` is, in words.
+pub(crate) fn reserved_words(reserved: &Reserved) -> String {
+    match reserved {
         Reserved::DateArchive => "has the shape of a date archive".to_owned(),
         Reserved::NumberedPage => {
             "has the shape of a numbered page (`permalinks.page_base`)".to_owned()
@@ -229,7 +266,12 @@ fn reserved_address(address: &Address, reserved: &Reserved, place: &ItemPlace<'_
             format!("is reserved for term archives (`{setting}`)")
         }
         Reserved::Media => "is below the address of the site's media".to_owned(),
-    };
+    }
+}
+
+/// The problem of an item whose address is reserved.
+fn reserved_address(address: &Address, reserved: &Reserved, place: &ItemPlace<'_>) -> Problem {
+    let why = reserved_words(reserved);
     at_slug(
         Problem::new(
             ProblemCode::ReservedAddress,

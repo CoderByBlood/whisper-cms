@@ -5,7 +5,7 @@ use std::path::Path;
 
 use adapter_templates::Templates;
 use application::configuration::ProblemCode;
-use application::templates::{TemplateEngine, TemplateSource};
+use application::templates::{RenderSettings, TemplateEngine, TemplateSource};
 use domain::configuration::TimeZoneName;
 use domain::html::RenderedContent;
 use domain::template::{CleanedHtml, TemplateLanguage, TemplateName, Value};
@@ -34,7 +34,7 @@ fn render(text: &str) -> Result<String, Vec<ProblemCode>> {
         ("body", Value::Html(html)),
     ]);
     let compiled = Templates
-        .compile(TemplateLanguage::Jinja, &sources)
+        .compile(TemplateLanguage::Jinja, &sources, &[])
         .map_err(|problems| {
             problems
                 .iter()
@@ -43,7 +43,13 @@ fn render(text: &str) -> Result<String, Vec<ProblemCode>> {
         })?;
     let mut out = String::new();
     Templates
-        .render(&compiled, &name, &context, &TimeZoneName::utc(), &mut out)
+        .render(
+            &compiled,
+            &name,
+            &context,
+            &RenderSettings::new(&TimeZoneName::utc()),
+            &mut out,
+        )
         .map_err(|_| Vec::new())?;
     Ok(out)
 }
@@ -154,7 +160,7 @@ pub fn random_templates_add_nothing_and_read_back(seeds: std::ops::Range<u64>) {
                     text: random.text.as_bytes(),
                 }];
                 let compiled = Templates
-                    .compile(TemplateLanguage::Jinja, &sources)
+                    .compile(TemplateLanguage::Jinja, &sources, &[])
                     .map_err(|problems| format!("{problems:?}"))?;
                 let mut out = String::new();
                 Templates
@@ -162,7 +168,7 @@ pub fn random_templates_add_nothing_and_read_back(seeds: std::ops::Range<u64>) {
                         &compiled,
                         &name,
                         &random.context,
-                        &TimeZoneName::utc(),
+                        &RenderSettings::new(&TimeZoneName::utc()),
                         &mut out,
                     )
                     .map(|()| out)

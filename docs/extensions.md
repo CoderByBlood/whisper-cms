@@ -7,11 +7,11 @@ publishers that its policy trusts.
 
 This version of WhisperCMS checks, installs, and loads packages, and runs their modules in a sandbox:
 plugins handle the [events](#events) of the server and of each request, which they observe and do not
-change yet. It checks and compiles themes' [templates](templates.md), and `whisper theme render`
-renders them for their authors; visitors are not shown templates or assets yet.
+change yet, and the theme that the site names shows its pages. [Themes](themes.md) describes how to choose
+one, and how to write one.
 
-Plugins are written in Rust or in AssemblyScript with the SDK, which `whisper` builds, tests, and
-packages: [Write a plugin](#write-a-plugin). The [host interface](#the-host-interface-for-modules)
+Extensions are written in Rust or in AssemblyScript with the SDK, which `whisper` builds, tests, and
+packages: [Write a plugin](#write-a-plugin), and [Write a theme](themes.md#write-a-theme). The [host interface](#the-host-interface-for-modules)
 that the SDK uses is documented in full for other languages.
 
 ## Write a plugin
@@ -129,6 +129,9 @@ module. A Rust project has its settings in `Cargo.toml`, and an AssemblyScript p
 | `homepage` | `package.homepage` | `homepage` |
 | `capabilities` | `package.metadata.whispercms.optional` | `whispercms.optional` |
 
+A theme's [routes](themes.md#routes) come from `theme!` in Rust. In AssemblyScript, `whispercms.kind` is `"theme"`, and
+`whispercms.routes` binds the routes that the name of a function cannot say.
+
 The manifest subscribes to the events that the module handles, and requests what the module uses: `log`
 for the log, and `observe-requests` when it handles the events of requests. Each is `required`, unless
 `optional` names it, and then the plugin runs without it where it is not granted. `host_interface` is
@@ -141,14 +144,15 @@ whisper extension build
 ```
 
 This compiles the project in the current folder, or in the folder named, with `cargo` or with the
-AssemblyScript compiler, and writes `package/extension.toml` and `package/module.wasm`; `--out` names
-another folder. A module that the host would refuse is refused here, with the same problem. Building the
+AssemblyScript compiler, and writes `package/extension.toml` and `package/module.wasm`, and for a theme its
+`templates/` and `assets/`; `--out` names another folder. A module that the host would refuse is refused here, with the same problem. Building the
 same project again with the same compiler gives the same bytes. The compiler's messages are shown as it
 gave them.
 
 ### Test
 
-A test file describes the events to send, what the site grants, and what each must give:
+A test file describes the events to send, what the site grants, and what each must give.
+[Themes](themes.md#test-it) have steps of their own. This is one for a plugin:
 
 <!-- file: crates/whisper/starters/rust/tests/hello.toml -->
 ```toml
@@ -200,7 +204,7 @@ not signed for this: `whisper extension test` runs it only here, never for a sit
 | `expect.lines` | array of `{ level, text }` | any | Every line written, in order. |
 | `expect.lines-left-out` | integer | any | The lines over the limit. |
 | `expect.denied` | table of capabilities to integers | any | The calls denied for each capability; those not named, none. |
-| `expect.out-of-phase` | table of calls to integers | any | The calls made where the phase does not allow them, `log.write` or `events.read`; those not named, none. |
+| `expect.out-of-phase` | table of calls to integers | any | The calls made where the phase does not allow them, such as `log.write` or `events.read`; those not named, none. |
 
 An expectation that is not given is not compared. A key that is not in the table, or does not belong to
 the step's event, a value of the wrong type, and two tests with the same name are refused before anything
@@ -298,6 +302,7 @@ a capability only if both say so, and there is no grant for every extension.
 | ---------- | -------------- |
 | `log` | write lines to the site's log |
 | `observe-requests` | receive the method, path, query, and some headers of each visitor request |
+| `read-content` | read all published content of the site |
 
 ```toml
 [capabilities.log]
@@ -318,6 +323,7 @@ one that requests it as optional receives only the events of the system.
 | ---- | ------- | ---------- |
 | `optional-not-granted` | An extension runs without something that it could use. | Grant it if you want to, with the lines that are shown. |
 | `needless-grant` | A grant of something that the extension does not request. | Delete it, so that a later version does not have it unnoticed. |
+| `theme-not-chosen` | Themes are installed, and `site.toml` names none. | Write `theme = "publisher/name"` under `[site]`, or keep the built-in pages. |
 | `grant-without-extension` | Grants for an extension that is not installed. | Delete them, or install the extension. |
 
 ## The sandbox
@@ -433,6 +439,7 @@ homepage = "https://acme.example/gallery"
 | `homepage` | string | no | — | Where to read more: an `https` or `http` address without credentials. |
 | `capabilities` | table | no | — | The capabilities it requests, each a `[capabilities.<name>]` table. |
 | `events` | array of strings | no | — | The events it subscribes to, such as `["request.received"]`; plugins only. |
+| `routes` | array of strings | no | — | The routes it answers, such as `["GET post", "GET fallback"]`; themes only, which need `GET fallback`. |
 | `template_language` | string | no | — | The language of its templates, `jinja`; themes with templates only. |
 
 The name before the `/` in `id` is the publisher's name in the site's policy. It and the
@@ -444,16 +451,19 @@ A capability is requested as [above](#capabilities), with the setting `need`.
 Because TOML puts every setting after a table into that table, write `events` before the first
 `[capabilities.<name>]`.
 
+`routes` lists the routes that a theme answers, at most 200, and always `GET fallback`. A plugin has none.
+Write it before any table too.
+
 `template_language` names the language that a theme's templates are written in
 ([Templates](templates.md)). A theme that has templates names one; a plugin has none.
 
-Any other setting is refused. `routes`, `configuration`, and `agents` are refused with
+Any other setting is refused. `configuration` and `agents` are refused with
 `not-supported-yet`: later versions of WhisperCMS will support them.
 
 ### The host interface
 
 The **host interface** is what WhisperCMS offers to modules. It has a version of its own, which is
-`0.3.0` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
+`0.3.1` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
 version, and `>=1.2, <1.5` those between. An extension whose range does not include the version of
 the running WhisperCMS is refused with `incompatible-host`, which says which of the two to update.
 
@@ -466,7 +476,7 @@ and exports that do not fit the host interface.
 
 ## The host interface for modules
 
-This is all of version 0.3.0. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
+This is all of version 0.3.1. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
 reference for a module written in another language.
 
 ### What WhisperCMS calls
@@ -477,6 +487,7 @@ A module may export these functions. Any other export whose name begins with `wh
 | ------ | ---- | ----------------- |
 | `whispercms_start` | `() -> ()` | Once when a server starts, before it answers. If it fails, the extension is not loaded. |
 | `whispercms_event` | `(i32, i32) -> ()` | For each [event](#events) that the manifest subscribes to. A module has it when, and only when, `events` lists any. |
+| `whispercms_route` | `(i32, i32) -> ()` | For each request that one of a theme's `routes` answers. A theme's module has it, and no plugin's. |
 
 ### What a module can call
 
@@ -486,6 +497,12 @@ Any other import is refused. A module that imports one of these also exports its
 | ------ | -------- | ---- | ---------- |
 | `whispercms:log` | `write` | `(i32, i32, i32) -> (i32)` | `log` |
 | `whispercms:events` | `read` | `(i32, i32) -> (i32)` | — |
+| `whispercms:theme` | `request` | `(i32, i32) -> (i32)` | — |
+| `whispercms:theme` | `found` | `(i32, i32) -> (i32)` | — |
+| `whispercms:theme` | `asset` | `(i32, i32, i32, i32) -> (i32)` | — |
+| `whispercms:theme` | `answer` | `(i32, i32) -> (i32)` | — |
+| `whispercms:content` | `find` | `(i32, i32) -> (i32)` | `read-content` |
+| `whispercms:content` | `read` | `(i32, i32) -> (i32)` | `read-content` |
 
 `write(level, address, length)` writes a line to the site's log, with the extension's name. `level` is
 0 for debug, 1 for information, 2 for a warning, and 3 for an error. `address` and `length` say where
@@ -498,10 +515,27 @@ the line is in the module's memory, as UTF-8. It returns:
 Another level, bytes outside the memory, and bytes that are not UTF-8 are a fault, which ends the
 invocation. Control characters in a line are shown in the log, and have no effect there.
 
-`read(address, capacity)` copies the data of the event being handled to `address` in the module's
+`read(address, capacity)` of `whispercms:events` copies the data of the event being handled to `address` in the module's
 memory, if `capacity` is at least its length, and returns its length either way, so that a module can
 ask again with more room. It returns `-1` when there is no event to read, as in `whispercms_start`.
 Bytes outside the memory are a fault. Like `write`, it costs 100 units and 1 more for each 32 bytes.
+
+The functions of `whispercms:theme` and `whispercms:content` are for themes only, and are allowed only in
+`whispercms_route(route, length)`: `route` is the number of the route in `routes`, from 0, and `length` the
+length of the request's data. All texts are UTF-8, and all data is JSON.
+
+- `request(address, capacity)` and `found(address, capacity)` copy the request, and what was found at its
+  address, as `read` does, and return the length either way.
+- `asset(name, length, address, capacity)` does the same with the address of an asset, whose name is its
+  path below `assets/`. It returns `-3` if the theme has none with this name.
+- `find(address, length)` looks up published content, and returns the length of what it found, which
+  `read(address, capacity)` of `whispercms:content` then copies. It returns `-3` when the call has asked 20
+  times already, or for more than 8 MiB of bodies, and costs 10,000 units more. A lookup that is not
+  written as one is a fault.
+- `answer(address, length)` gives the answer, and returns `0`. The last one counts, and it is checked when
+  the handler has ended.
+
+`find` and `read` return `-2` when the extension is not granted `read-content`.
 
 A call that is not allowed where it is made returns `-1` and does nothing. It is counted, and told in
 the log at most once a minute for each extension. The table of [phases](#phases) says which calls are
@@ -568,12 +602,13 @@ only what that phase allows:
 
 | Phase | What runs | Calls allowed |
 | ----- | --------- | ------------- |
-| start | `whispercms_start` | `write` |
-| observe | WhisperCMS gathers the request, finds its content, and works out the answer | — |
-| propose | handlers of `request.received`, `content.resolved`, and `response.answering`, in this order | `write`, `read` |
+| start | `whispercms_start` | `log.write` |
+| observe | WhisperCMS gathers the request and finds its content | — |
+| propose | handlers of `request.received` and `content.resolved`, in this order | `log.write`, `events.read` |
+| answer | the theme's handler answers its route; then handlers of `response.answering`, with what propose allows | `log.write`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, `content.read` |
 | apply | WhisperCMS applies the answer; handlers that change it come later | — |
-| finalize | handlers of `response.sent`, after the answer was sent | `write`, `read` |
-| system | handlers of `system.started` and `system.stopping` | `write`, `read` |
+| finalize | handlers of `response.sent`, after the answer was sent | `log.write`, `events.read` |
+| system | handlers of `system.started` and `system.stopping` | `log.write`, `events.read` |
 
 The handlers of one event run one after another, in the order of the extensions' full names. A handler
 cannot cause another event.
@@ -728,6 +763,17 @@ A package is refused with every problem that can be found, each with its file an
 | `duplicate-event` | The manifest lists an event twice. | Delete one of them. |
 | `theme-events` | A theme subscribes to events. | Delete `events`, or make it a plugin. |
 | `template-language` | A theme has templates and names no language, or one that this version does not have; or a plugin names one. | Name `jinja`, or delete `template_language` from a plugin. |
+| `plugin-routes` | A plugin has `routes`, which only themes have. | Delete `routes`, or make it a theme. |
+| `route-syntax` | A route is not written as routes are. | Write it as `GET post`, or as `GET /projects/{name}/`. |
+| `route-method` | A route is for another method than `GET`. | Write `GET`, which also answers `HEAD`. |
+| `route-kind` | A route names a page kind that does not exist. | Correct its name. |
+| `route-twice` | Two routes are for the same pages or addresses. | Delete one of them. |
+| `route-overlap` | Some addresses belong to two routes. | Change one of them, so that no address belongs to both. |
+| `route-reserved` | A route is for addresses that WhisperCMS answers itself. | Choose an address with another beginning. |
+| `route-too-many` | A theme has more than 200 routes. | Answer several addresses with one route that has names in it. |
+| `route-fallback` | A theme has no route for the pages that no other route answers. | Add `"GET fallback"` to `routes`, and a handler for it. |
+| `routes-without-handler` | A theme's module does not export `whispercms_route`. | Export it. |
+| `not-for-kind` | The module uses or exports what only another kind of extension may. | Build it without that, or change `kind`. |
 | `events-without-handler` | The manifest subscribes to events, and the module does not export `whispercms_event`. | Export it, or delete `events`. |
 | `handler-without-events` | The module exports `whispercms_event`, and the manifest subscribes to no event. | List the events in `events`, or delete the export. |
 | `unknown-import` | The module imports what the host interface does not have. | Build it without that import. |
@@ -737,5 +783,11 @@ A package is refused with every problem that can be found, each with its file an
 | `no-memory` | The module calls functions that read its memory, and does not export it. | Export the memory as `memory`. |
 | `capability-not-granted` | The policy does not grant the extension what it requires. | Add the lines that are shown to the policy, if you want to allow it. |
 | `failed-start` | The extension failed when it was tried at the start. | Tell its publisher, or install another version. |
+| `asset-type` | A file in `assets/` whose name does not end as those of the types that assets may have. | Rename it, or delete it. |
 | `plugin-with-presentation` | A plugin has templates or assets. | Delete them, or make it a theme. |
+| `theme-not-installed` | `site.theme` names a theme that is not installed. | Install it, or name another. |
+| `theme-not-a-theme` | `site.theme` names a plugin. | Name a theme. |
+| `theme-refused` | `site.theme` names a theme whose package has problems. | Correct them, or name another. |
+| `route-taken` | An address of the theme's own could also be that of content, an archive, a listing, a redirect, or media. Visitors would see that, not the theme's page. | Give what is there another address, or choose another theme. |
+| `assets-taken` | Content, a listing, or an archive is at `/assets/` or below it, where the files of the theme are. | Give it another address, or choose another theme. |
 | `unfinished-install` | An install was stopped while it replaced a package. | Run the install again. |

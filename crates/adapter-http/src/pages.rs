@@ -14,7 +14,7 @@ use hyper::{Response, StatusCode};
 pub(crate) type Page = Response<Bytes>;
 
 /// Never kept.
-const NO_STORE: &str = "no-store";
+pub(crate) const NO_STORE: &str = "no-store";
 /// Kept, but asked for again each time.
 pub(crate) const NO_CACHE: &str = "no-cache";
 
@@ -72,20 +72,25 @@ pub(crate) fn health(finishing: bool) -> Page {
     )
 }
 
-/// The answer to a visitor who has asked too often, and may ask again after `wait`.
-pub(crate) fn rate_limited(wait: Duration) -> Page {
+/// `page`, which says to ask again after `wait`.
+fn after(mut page: Page, wait: Duration) -> Page {
     // Rounded up, so that asking after it succeeds.
     let rest = u64::from(wait.subsec_nanos() > 0);
     let seconds = wait.as_secs().saturating_add(rest);
-    let mut page = short(
+    page.headers_mut()
+        .insert(RETRY_AFTER, HeaderValue::from(seconds));
+    page
+}
+
+/// The answer to a visitor who has asked too often, and may ask again after `wait`.
+pub(crate) fn rate_limited(wait: Duration) -> Page {
+    let page = short(
         StatusCode::TOO_MANY_REQUESTS,
         NO_STORE,
         "Too many requests",
         "You have asked for too much in a short time. Please wait a moment.",
     );
-    page.headers_mut()
-        .insert(RETRY_AFTER, HeaderValue::from(seconds));
-    page
+    after(page, wait)
 }
 
 /// The answer to a request that is not written correctly, as `text` says.
@@ -157,14 +162,15 @@ pub(crate) fn not_found() -> Page {
     )
 }
 
-/// The answer where visitors see something, until a theme can show it.
-pub(crate) fn no_theme() -> Page {
-    short(
+/// The answer at an address of the theme's own, which may be asked again after `wait`.
+pub(crate) fn unavailable(wait: Duration) -> Page {
+    let page = short(
         StatusCode::SERVICE_UNAVAILABLE,
         NO_STORE,
-        "No theme installed",
-        "This site has no theme installed yet.",
-    )
+        "Not available now",
+        "This page cannot be shown at the moment. Please try again later.",
+    );
+    after(page, wait)
 }
 
 /// The answer to a request that failed, with the `reference` that the log has too.

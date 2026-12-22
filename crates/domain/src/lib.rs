@@ -19,5 +19,6 @@ pub mod secrets;
 mod sensitive;
 pub mod serving_way;
 pub mod template;
+pub mod theme;
 
 pub use sensitive::{REDACTED, Sensitive};

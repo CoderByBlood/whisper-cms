@@ -9,14 +9,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use application::extensions::{AnswerFacts, Applied, RequestFacts, RequestPhases};
-use application::serving::{Answer, Answers, FoundItem};
+use application::serving::{Answer, Answers};
 use application::telemetry::catalogue::{
     HTTP_CONNECTIONS_REFUSED, HTTP_REQUEST_DURATION, HTTP_REQUESTS, TLS_HANDSHAKES,
 };
 use application::telemetry::{Label, Metrics};
 use domain::address::HEALTH_ADDRESS;
 use hyper::body::{Bytes, Incoming};
-use hyper::header::{CONNECTION, HeaderMap, HeaderValue};
+use hyper::header::{CONNECTION, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Request, Response, Version};
 use jiff::Timestamp;
 use tokio::runtime::Handle;
@@ -26,9 +26,10 @@ use tokio::task::spawn_blocking;
 use crate::budget::Asking;
 use crate::ingress::{Admitted, Decided, Ingress, Way};
 use crate::media::deliver;
+use crate::page::{self, Room};
 use crate::pages::{self, Page};
 use crate::server::{Asked, Port};
-use crate::stream::{AnswerBody, Content, Finish, HTTP_2_PIECE, PIECE, Pieces};
+use crate::stream::{AnswerBody, Content, Finish, Pieces, Sizes};
 use crate::tls::Handshake;
 
 /// What every request is answered from.
@@ -41,6 +42,7 @@ pub(crate) struct Site<A, P, C, M> {
     asked: Asked,
     pub(crate) ingress: Ingress,
     references: References,
+    room: Room,
     /// Each request has a permit until it is finalized.
     unfinished: Arc<Semaphore>,
 }
@@ -56,6 +58,7 @@ impl<A, P, C, M> Site<A, P, C, M> {
         metrics: M,
         asked: Asked,
         ingress: Ingress,
+        room: Room,
     ) -> Self {
         Self {
             answers,
@@ -68,6 +71,7 @@ impl<A, P, C, M> Site<A, P, C, M> {
                 process: RandomState::new().build_hasher().finish() >> 32,
                 next: AtomicU64::new(1),
             },
+            room,
             // As many as every platform allows: a semaphore holds an eighth of a `usize`.
             unfinished: Arc::new(Semaphore::new(REQUESTS as usize)),
         }
@@ -98,7 +102,10 @@ impl References {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
     Health,
-    NoTheme,
+    Page,
+    BuiltIn,
+    ThemeFailed,
+    ThemeUnavailable,
     Redirect,
     Media,
     NotModified,
@@ -135,7 +142,10 @@ impl Outcome {
     const fn name(self) -> &'static str {
         match self {
             Self::Health => "health",
-            Self::NoTheme => "no_theme",
+            Self::Page => "page",
+            Self::BuiltIn => "built_in",
+            Self::ThemeFailed => "theme_failed",
+            Self::ThemeUnavailable => "theme_unavailable",
             Self::Redirect => "redirect",
             Self::Media => "media",
             Self::NotModified => "not_modified",
@@ -188,7 +198,7 @@ impl<A, P, C, M> Clone for Visit<A, P, C, M> {
 pub(crate) async fn handle<A, P, C, M>(
     visit: Visit<A, P, C, M>,
     asking: Option<Asking>,
-    request: Request<Incoming>,
+    mut request: Request<Incoming>,
 ) -> Result<Response<AnswerBody<A::File, P>>, Infallible>
 where
     A: Answers,
@@ -218,6 +228,8 @@ where
         }
     });
     let mut share = None;
+    // Kept until there is room for the page, so that one visitor's pages do not wait without end.
+    let mut preparing = None;
     let mut applied = None;
     let (outcome, mut answer) = match wanted {
         Err((outcome, page)) => (outcome, page.map(Content::Ready)),
@@ -226,20 +238,16 @@ where
             if let Some(visitor) = visitor {
                 share = Some(site.ingress.share(visitor).await);
             }
-            let preparing = match &share {
+            preparing = match &share {
                 Some(share) => Some(share.prepare().await),
                 None => None,
             };
             let (visiting, inside) = (Arc::clone(&site), span.clone());
-            // Only what is observed is gathered.
-            let headers = site.phases.observes().then(|| request.headers().clone());
+            let headers = std::mem::take(request.headers_mut());
             let moment = (site.clock)();
-            let piece = if http2 { HTTP_2_PIECE } else { PIECE };
+            let sizes = if http2 { Sizes::HTTP_2 } else { Sizes::HTTP_1 };
             let answered = spawn_blocking(move || {
-                let _preparing = preparing;
-                inside.in_scope(|| {
-                    answer_and_observe(&visiting, &wanted, headers.as_ref(), moment, piece)
-                })
+                inside.in_scope(|| answer_and_observe(&visiting, &wanted, &headers, moment, sizes))
             });
             let (reply, done) = answered.await.unwrap_or_else(|_| {
                 let page = span.in_scope(|| failed(&site.references, "answering it panicked"));
@@ -254,6 +262,11 @@ where
         // Its headers, the length included, are those of the answer to `GET`.
         *answer.body_mut() = Content::Ready(Bytes::new());
     }
+    if let (Outcome::Page | Outcome::BuiltIn, Content::Ready(bytes)) = (outcome, answer.body_mut())
+    {
+        *bytes = site.room.take(std::mem::take(bytes)).await;
+    }
+    drop(preparing);
     // Over HTTP/2, only the request ends. A finishing server closes the connection as well; the
     // visitor is told here, as the connection may not have noticed yet.
     if (has_body || site.asked.finishing()) && !http2 {
@@ -281,58 +294,58 @@ where
     Ok(answer.map(|content| AnswerBody::new(content, share, asking, finish)))
 }
 
-/// The answer of `site` to `wanted`, or the page of its failure, after the phases before it is sent
-/// have run. Blocks.
+/// The answer of `site` to `wanted` with `headers`, or the page of its failure, made in the phases
+/// before it is sent. Blocks.
 fn answer_and_observe<A, P, C, M>(
     site: &Site<A, P, C, M>,
     wanted: &Admitted,
-    headers: Option<&HeaderMap>,
+    headers: &HeaderMap,
     moment: Timestamp,
-    piece: usize,
+    sizes: Sizes,
 ) -> (Reply<A::File>, Option<Applied<P::State>>)
 where
     A: Answers,
     P: RequestPhases,
 {
-    let (reply, item) = look_up(&*site.answers, wanted, moment, piece).unwrap_or_else(|reason| {
-        let page = failed(&site.references, &reason);
-        ((Outcome::Failed, page.map(Content::Ready)), None)
+    let (answers, phases) = (&*site.answers, &site.phases);
+    let asked = || asked(wanted, headers);
+    let finding = answers.find(wanted.path(), moment);
+    let item = || finding.as_ref().ok().and_then(|found| found.item.clone());
+    let observed = phases.observe(|| (asked(), item()));
+    let proposed = phases.propose(observed);
+    let make = || {
+        let made = finding
+            .and_then(|finding| answers.answer(finding, asked, moment))
+            .map_err(|error| error.to_string())
+            .and_then(|answer| reply(answers, &site.references, answer, wanted, sizes));
+        made.unwrap_or_else(|reason| {
+            let page = failed(&site.references, &reason);
+            (Outcome::Failed, page.map(Content::Ready))
+        })
+    };
+    let (answered, reply) = phases.answer(proposed, make, |(_, answer)| AnswerFacts {
+        status: answer.status().as_u16(),
+        headers: pairs(answer.headers()),
     });
-    let phases = &site.phases;
-    let observed = phases.observe(|| facts(wanted, headers, &reply.1, item));
-    let applied = phases.apply(phases.propose(observed));
-    (reply, Some(applied))
+    (reply, Some(phases.apply(answered)))
 }
 
-/// What the phases of a request are told of it: what `wanted` asked with `headers`, and `answer`,
-/// which found `item`.
-fn facts<F>(
-    wanted: &Admitted,
-    headers: Option<&HeaderMap>,
-    answer: &Response<Content<F>>,
-    item: Option<FoundItem>,
-) -> (RequestFacts, AnswerFacts) {
-    let pairs = |headers: &HeaderMap| {
-        let pair = |(name, value): (&_, &HeaderValue)| {
-            (
-                String::from(hyper::header::HeaderName::as_str(name)),
-                value.as_bytes().to_vec(),
-            )
-        };
-        headers.iter().map(pair).collect()
-    };
-    let request = RequestFacts {
+/// What `wanted` asked with `headers`, as the phases of a request and the theme are told.
+fn asked(wanted: &Admitted, headers: &HeaderMap) -> RequestFacts {
+    RequestFacts {
         method: if wanted.head_only() { "HEAD" } else { "GET" }.to_owned(),
         path: wanted.path().to_owned(),
         query: wanted.query().map(str::to_owned),
-        headers: headers.map_or_default(pairs),
+        headers: pairs(headers),
+    }
+}
+
+/// `headers` by their names in lower case.
+fn pairs(headers: &HeaderMap) -> Vec<(String, Vec<u8>)> {
+    let pair = |(name, value): (&HeaderName, &HeaderValue)| {
+        (name.as_str().to_owned(), value.as_bytes().to_vec())
     };
-    let answer = AnswerFacts {
-        status: answer.status().as_u16(),
-        headers: pairs(answer.headers()),
-        item,
-    };
-    (request, answer)
+    headers.iter().map(pair).collect()
 }
 
 /// How `version` is named in telemetry.
@@ -354,55 +367,52 @@ fn request_span(way: Way) -> tracing::Span {
     )
 }
 
-/// The answer of the site to `asking`, and the item that it found, or why there is none. Blocks.
-fn look_up<A: Answers>(
+/// `answer` as it is sent to who asked `asking`, or why it cannot be. Blocks.
+fn reply<A: Answers>(
     answers: &A,
+    references: &References,
+    answer: Answer,
     asking: &Admitted,
-    moment: Timestamp,
-    piece: usize,
-) -> Result<(Reply<A::File>, Option<FoundItem>), String> {
-    let answer = answers
-        .answer(asking.path(), asking.query(), moment)
-        .map_err(|error| error.to_string())?;
-    let (file, media_type) = match page(answer)? {
-        (Found::Page(outcome, page), item) => {
-            return Ok(((outcome, page.map(Content::Ready)), item));
+    sizes: Sizes,
+) -> Result<Reply<A::File>, String> {
+    let ready = |outcome, page: Page| Ok((outcome, page.map(Content::Ready)));
+    let (file, media_type, lasting) = match answer {
+        Answer::Page(page) => {
+            let (outcome, page) = page::themed(page, asking);
+            return ready(outcome, page);
         }
-        (Found::File(file, media_type), _) => (file, media_type),
+        Answer::BuiltIn(page) => {
+            let (outcome, page) = page::built_in(page);
+            return ready(outcome, page);
+        }
+        Answer::ThemeFailed { reason } => {
+            return ready(Outcome::ThemeFailed, failed(references, &reason));
+        }
+        Answer::ThemeUnavailable { retry } => {
+            return ready(Outcome::ThemeUnavailable, pages::unavailable(retry));
+        }
+        Answer::NotFound => return ready(Outcome::NotFound, pages::not_found()),
+        Answer::Malformed => return ready(Outcome::Malformed, pages::malformed()),
+        Answer::Redirect {
+            location,
+            permanent,
+        } => return ready(Outcome::Redirect, pages::redirect(&location, permanent)?),
+        Answer::Media {
+            file,
+            media_type,
+            lasting,
+        } => (file, media_type, lasting),
     };
-    let delivery = deliver(&file, media_type, asking);
+    let delivery = deliver(&file, media_type, lasting, asking);
     let body = match delivery.bytes {
         Some(bytes) if !asking.head_only() => answers
             .open(&file)
             .map_err(|error| error.to_string())
-            .and_then(|file| Pieces::read(file, &bytes, piece).map_err(|error| error.to_string()))
+            .and_then(|file| Pieces::read(file, &bytes, sizes).map_err(|error| error.to_string()))
             .map(Content::File)?,
         _ => Content::Ready(delivery.answer.body().clone()),
     };
-    Ok(((delivery.outcome, delivery.answer.map(|_| body)), None))
-}
-
-/// What the site has at an address.
-enum Found {
-    Page(Outcome, Page),
-    File(application::serving::MediaFile, domain::media::MediaType),
-}
-
-/// How `answer` is said, and the item that it found.
-fn page(answer: Answer) -> Result<(Found, Option<FoundItem>), String> {
-    let found = match answer {
-        Answer::NoTheme { item } => {
-            return Ok((Found::Page(Outcome::NoTheme, pages::no_theme()), item));
-        }
-        Answer::NotFound => Found::Page(Outcome::NotFound, pages::not_found()),
-        Answer::Malformed => Found::Page(Outcome::Malformed, pages::malformed()),
-        Answer::Redirect {
-            location,
-            permanent,
-        } => Found::Page(Outcome::Redirect, pages::redirect(&location, permanent)?),
-        Answer::Media { file, media_type } => Found::File(file, media_type),
-    };
-    Ok((found, None))
+    Ok((delivery.outcome, delivery.answer.map(|_| body)))
 }
 
 /// The page for a request that failed for `reason`, which only the log has.

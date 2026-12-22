@@ -89,8 +89,6 @@ pub struct AnswerFacts {
     pub status: u16,
     /// Its headers, in their order, with their names in lower case. Only some are passed on.
     pub headers: Vec<(String, Vec<u8>)>,
-    /// The item that the request found, if any.
-    pub item: Option<FoundItem>,
 }
 
 /// What was sent.
@@ -116,59 +114,77 @@ pub struct Observed<S>(S);
 #[must_use]
 pub struct Proposed<S>(S);
 
+/// A request whose answer was made.
+#[derive(Debug)]
+#[must_use]
+pub struct Answered<S>(S);
+
 /// A request whose answer was applied.
 #[derive(Debug)]
 #[must_use]
 pub struct Applied<S>(S);
 
 /// The phases of every request that a server answers, in their order: `observe`, `propose`,
-/// `apply`, and after the answer was sent, `finalize`. Each phase can only be reached from the one
+/// `answer`, `apply`, and after the answer was sent, `finalize`. Each phase can only be reached from the one
 /// before, once, as each gives what only the next one takes.
 ///
 /// An implementation provides what happens in each phase; the phases themselves are given:
 ///
 /// ```
 /// use application::extensions::{AnswerFacts, RequestFacts, RequestPhases, SentFacts};
+/// use application::serving::FoundItem;
 ///
 /// struct Counted;
 ///
 /// impl RequestPhases for Counted {
 ///     type State = u8;
-///     fn observed(&self, _: impl FnOnce() -> (RequestFacts, AnswerFacts)) -> u8 {
+///     fn observed(&self, _: impl FnOnce() -> (RequestFacts, Option<FoundItem>)) -> u8 {
 ///         1
 ///     }
 ///     fn proposing(&self, state: &mut u8) {
 ///         *state += 1;
 ///     }
+///     fn answering(&self, state: &mut u8, _: impl FnOnce() -> AnswerFacts) {
+///         *state += 1;
+///     }
 ///     fn applying(&self, state: &mut u8) {
 ///         *state += 1;
 ///     }
+///     fn finalizes(&self) -> bool {
+///         false
+///     }
 ///     fn finalizing(&self, state: u8, _: SentFacts) {
-///         assert_eq!(state, 3);
+///         assert_eq!(state, 4);
 ///     }
 /// }
 ///
 /// let phases = Counted;
 /// let sent = SentFacts { status: 200, bytes: 0, complete: true, time: Default::default() };
 /// let observed = phases.observe(|| unreachable!("not asked for"));
-/// phases.finalize(phases.apply(phases.propose(observed)), sent);
+/// let proposed = phases.propose(observed);
+/// let (answered, page) = phases.answer(proposed, || "page", |_| unreachable!("nor this"));
+/// phases.finalize(phases.apply(answered), sent);
+/// assert_eq!(page, "page");
 /// ```
 ///
-/// A phase cannot be skipped (specs/022-event-bus-phases FR-009):
+/// No phase can be skipped (specs/022-event-bus-phases FR-009): not `propose`,
 ///
 /// ```compile_fail,E0308
-/// # use application::extensions::{AnswerFacts, RequestFacts, RequestPhases, SentFacts};
-/// # struct Counted;
-/// # impl RequestPhases for Counted {
-/// #     type State = u8;
-/// #     fn observed(&self, _: impl FnOnce() -> (RequestFacts, AnswerFacts)) -> u8 { 1 }
-/// #     fn proposing(&self, _: &mut u8) {}
-/// #     fn applying(&self, _: &mut u8) {}
-/// #     fn finalizing(&self, _: u8, _: SentFacts) {}
-/// # }
-/// let phases = Counted;
-/// let observed = phases.observe(|| unreachable!("not asked for"));
-/// let applied = phases.apply(observed);
+/// # use application::extensions::{AnswerFacts, RequestPhases};
+/// fn skipping<P: RequestPhases>(phases: &P, facts: fn(&()) -> AnswerFacts) {
+///     let observed = phases.observe(|| unreachable!("not asked for"));
+///     let answered = phases.answer(observed, || (), facts);
+/// }
+/// ```
+///
+/// and not `answer`, in which the theme answers (specs/025-theme-runtime research R10),
+///
+/// ```compile_fail,E0308
+/// # use application::extensions::RequestPhases;
+/// fn skipping<P: RequestPhases>(phases: &P) {
+///     let observed = phases.observe(|| unreachable!("not asked for"));
+///     let applied = phases.apply(phases.propose(observed));
+/// }
 /// ```
 ///
 /// nor made up:
@@ -182,23 +198,26 @@ pub trait RequestPhases: Send + Sync + 'static {
     /// What is kept of a request from one phase to the next.
     type State: Send + 'static;
 
-    /// Whether the facts of requests are wanted at all. When they are not, a server need not
-    /// gather them.
-    fn observes(&self) -> bool {
-        true
-    }
-
-    /// Gathers the request and its answer, which `facts` gives if they are needed.
-    fn observed(&self, facts: impl FnOnce() -> (RequestFacts, AnswerFacts)) -> Self::State;
+    /// Gathers the request and the item that was found at its address, if any, which `facts`
+    /// gives if they are needed.
+    fn observed(&self, facts: impl FnOnce() -> (RequestFacts, Option<FoundItem>)) -> Self::State;
 
     /// Runs the handlers that see the request before it is answered.
     fn proposing(&self, state: &mut Self::State);
+
+    /// Runs the handlers that see the answer before it is sent, which `answer` gives if it is
+    /// needed.
+    fn answering(&self, state: &mut Self::State, answer: impl FnOnce() -> AnswerFacts);
 
     /// Applies what was proposed to the answer.
     fn applying(&self, state: &mut Self::State);
 
     /// Runs the handlers that see what was sent.
     fn finalizing(&self, state: Self::State, sent: SentFacts);
+
+    /// Whether finalizing may take a while, because handlers run in it. If not, the server finalizes
+    /// where it is, without a thread that may block.
+    fn finalizes(&self) -> bool;
 
     /// The server takes no more requests and finishes those in progress. It is told once, on a
     /// thread of its own that may block, and waits for this as for the requests.
@@ -207,7 +226,7 @@ pub trait RequestPhases: Send + Sync + 'static {
     /// The phase `observe`.
     fn observe(
         &self,
-        facts: impl FnOnce() -> (RequestFacts, AnswerFacts),
+        facts: impl FnOnce() -> (RequestFacts, Option<FoundItem>),
     ) -> Observed<Self::State> {
         Observed(self.observed(facts))
     }
@@ -219,9 +238,22 @@ pub trait RequestPhases: Send + Sync + 'static {
         Proposed(state)
     }
 
-    /// The phase `apply`, after `propose`.
-    fn apply(&self, proposed: Proposed<Self::State>) -> Applied<Self::State> {
+    /// The phase `answer`, after `propose`: `make` makes the answer, which `facts` tells of.
+    fn answer<R>(
+        &self,
+        proposed: Proposed<Self::State>,
+        make: impl FnOnce() -> R,
+        facts: impl FnOnce(&R) -> AnswerFacts,
+    ) -> (Answered<Self::State>, R) {
         let Proposed(mut state) = proposed;
+        let answer = make();
+        self.answering(&mut state, || facts(&answer));
+        (Answered(state), answer)
+    }
+
+    /// The phase `apply`, after `answer`.
+    fn apply(&self, answered: Answered<Self::State>) -> Applied<Self::State> {
+        let Answered(mut state) = answered;
         self.applying(&mut state);
         Applied(state)
     }
@@ -397,15 +429,12 @@ where
 {
     type State = RequestEvents;
 
-    fn observes(&self) -> bool {
-        self.subscriptions.request_handlers() > 0
-    }
-
-    fn observed(&self, facts: impl FnOnce() -> (RequestFacts, AnswerFacts)) -> Self::State {
-        if !self.observes() {
+    fn observed(&self, facts: impl FnOnce() -> (RequestFacts, Option<FoundItem>)) -> Self::State {
+        let events = [EventName::RequestReceived, EventName::ContentResolved];
+        if !events.iter().any(|event| self.heard(*event)) {
             return RequestEvents::default();
         }
-        let (request, answer) = facts();
+        let (request, item) = facts();
         let received = self.heard(EventName::RequestReceived).then(|| {
             Event::request(
                 &request.method,
@@ -414,20 +443,10 @@ where
                 &pairs(&request.headers),
             )
         });
-        let resolved = answer
-            .item
-            .as_ref()
+        let resolved = item
             .filter(|_| self.heard(EventName::ContentResolved))
             .map(|item| Event::content(&item.kind, &item.address));
-        let answering = self
-            .heard(EventName::ResponseAnswering)
-            .then(|| Event::answering(answer.status, &pairs(&answer.headers)));
-        RequestEvents(
-            [received, resolved, answering]
-                .into_iter()
-                .flatten()
-                .collect(),
-        )
+        RequestEvents([received, resolved].into_iter().flatten().collect())
     }
 
     fn proposing(&self, state: &mut Self::State) {
@@ -437,12 +456,25 @@ where
         }
     }
 
+    fn answering(&self, _: &mut Self::State, answer: impl FnOnce() -> AnswerFacts) {
+        if self.heard(EventName::ResponseAnswering) {
+            let answer = answer();
+            let [share, _] = self.shares;
+            let event = Event::answering(answer.status, &pairs(&answer.headers));
+            self.dispatch(&event, share);
+        }
+    }
+
     fn applying(&self, _: &mut Self::State) {
         // Nothing is applied in this version: handlers only observe (research R6).
     }
 
     fn closing(&self) {
         self.stopping();
+    }
+
+    fn finalizes(&self) -> bool {
+        self.heard(EventName::ResponseSent)
     }
 
     fn finalizing(&self, _: Self::State, sent: SentFacts) {

@@ -52,13 +52,13 @@ workspace {
 
                 group "Inbound adapters" {
                     IngressController = component IngressController "Ingress Controller (adapter-http; encryption, rate limits, host, headers, sizes, CORS, methods)" "Rust" "Component,Adapter,Inbound"
-                    WebServer = component WebServer "HTTP Router (adapter-http; maps page routes to the active theme and endpoint routes to plugins)" "Rust" "Component,Adapter,Inbound"
+                    WebServer = component WebServer "HTTP Router (adapter-http; asks the core what each address answers, sends pages, media, and assets; endpoint routes of plugins later)" "Rust" "Component,Adapter,Inbound"
                 }
 
                 # Core (kernel), trusted
                 group "Core: domain + application" {
-                    CoreServices = component CoreServices "Domain and Application Services (domain + application crates: content, revisioning, change-proposal validation and policy decisions)" "Rust" "Component,Application"
-                    EventBus = component EventBus "Event Bus (application: implements RequestPhases; takes each request through observe, propose, apply, and finalize, and dispatches events to subscribed handlers in a fixed order within a shared budget)" "Rust" "Component,Application"
+                    CoreServices = component CoreServices "Domain and Application Services (domain + application crates: content, the pages of the active theme and the built-in ones, revisioning, change-proposal validation and policy decisions)" "Rust" "Component,Application"
+                    EventBus = component EventBus "Event Bus (application: implements RequestPhases; takes each request through observe, propose, answer, apply, and finalize, and dispatches events to subscribed handlers in a fixed order within a shared budget)" "Rust" "Component,Application"
                 }
 
                 # Stateful runtime services: adapters behind application ports
@@ -71,7 +71,7 @@ workspace {
                 # Extension code, untrusted; runs only inside the sandbox
                 group "WebAssembly sandbox (untrusted)" {
                     PluginHandlers = component PluginHandlers "Plugin handlers (observe events, return response proposals, serve plugin endpoints, submit change proposals)" "WebAssembly" "Component,Extension,Untrusted"
-                    ThemeHandlers = component ThemeHandlers "Theme handlers (handle page routes and visitor input, apply response proposals, write responses)" "WebAssembly" "Component,Extension,Untrusted"
+                    ThemeHandlers = component ThemeHandlers "Theme handlers (handle page routes and visitor input, apply response proposals, answer with a template and its context)" "WebAssembly" "Component,Extension,Untrusted"
                     Agents = component Agents "Agents of agentic extensions (run as agent tasks, never on the request path; can only submit change proposals)" "WebAssembly" "Component,Extension,Untrusted"
                 }
 
@@ -89,22 +89,22 @@ workspace {
                     ModuleChecker = component ModuleChecker "Module Checker (adapter-wasm; says whether a WebAssembly module is valid and within the limits; runs nothing)" "Rust" "Component,Adapter,Outbound,Security"
                     CertificateAuthorityAdapter = component CertificateAuthorityAdapter "Certificate Authority Adapter (adapter-acme; orders and renews certificates)" "Rust" "Component,Adapter,Outbound,Security"
                     ModelGateway = component ModelGateway "Model Gateway (adapter-models; the only route to a model; never a dependency of request-path crates)" "Rust" "Component,Adapter,Outbound,Security"
-                    ToolchainAdapter = component ToolchainAdapter "Toolchain Adapter (adapter-toolchain: compiles a plugin project with cargo, or Node.js with AssemblyScript and Binaryen, and writes its package folder; used only by whisper extension build)" "Rust" "Component,Adapter,Outbound"
+                    ToolchainAdapter = component ToolchainAdapter "Toolchain Adapter (adapter-toolchain: compiles an extension project with cargo, or Node.js with AssemblyScript and Binaryen, and writes its package folder; used only by whisper extension build)" "Rust" "Component,Adapter,Outbound"
                 }
 
                 # Request path (no model interaction)
                 IngressController -> WebServer "Forwards validated HTTP traffic" "HTTP"
                 WebServer -> EventBus "Takes each admitted request through its phases (RequestPhases, static dispatch); tells it of the stop"
                 EventBus -> ExtensionHost "Runs each subscribed handler with its event and its share of the budget (Sandbox port)"
-                ExtensionHost -> ThemeHandlers "Invokes route handlers (bounded); applies response proposals and takes render and write commands"
+                ExtensionHost -> ThemeHandlers "Invokes route handlers (bounded); takes their answers"
                 ExtensionHost -> PluginHandlers "Invokes event handlers (bounded); collects response proposals"
-                ExtensionHost -> TemplateEngine "Renders templates with the theme's context"
                 ExtensionHost -> CoreServices "Serves capability-gated host interfaces (content queries, change-proposal submission, outbound network)"
                 ExtensionHost -> PolicyEngine "Checks capabilities and policies"
                 CoreServices -> SignatureVerifier "Verifies the signatures of commits and extension packages"
                 CoreServices -> ModuleChecker "Checks the modules of extension packages"
-                CoreServices -> TemplateEngine "Compiles a theme's templates when its package is checked (TemplateEngine port)"
-                CoreServices -> ExtensionHost "Hands over the modules of checked extension packages at startup, and tries each once; runs a built plugin's tests with the server's budgets (harness)"
+                CoreServices -> TemplateEngine "Compiles a theme's templates when its package is checked, and renders pages (TemplateEngine port)"
+                CoreServices -> ExtensionHost "Hands over the modules of checked extension packages at startup, and tries each once; runs the active theme's route handlers; runs a built extension's tests with the server's budgets (harness)"
+                WebServer -> CoreServices "Asks what an address is and how it is shown (Answers, static dispatch)"
                 CoreServices -> EventBus "Hands over the loaded extensions and their subscriptions; emits system events"
                 CoreServices -> IndexAdapter "Updates and queries the content index"
                 CoreServices -> RenderedCache "Keeps and reuses rendered content"
@@ -122,7 +122,7 @@ workspace {
                 CoreServices -> Secrets "Keeps the automatic certificate"
 
                 # Extension development (on an author's computer; no site, server, network, or key)
-                CoreServices -> ToolchainAdapter "Compiles a plugin project and writes its package folder (Toolchain and PackageFolder ports)"
+                CoreServices -> ToolchainAdapter "Compiles an extension project and writes its package folder (Toolchain and PackageFolder ports)"
 
                 # Agent tasks (outside the request path)
                 EventBus -> AgentRuntime "Delivers agent triggers from outside the request path"
@@ -135,7 +135,7 @@ workspace {
             }
 
             # ===== Extension development =====
-            ExtensionSDK = container ExtensionSDK "Extension SDK: guest libraries compiled into plugin modules (whispercms for Rust, @whispercms/sdk for AssemblyScript) and whispercms-test for authors' Rust tests; never linked into WhisperCMS" "Rust, AssemblyScript" "Container,SDK"
+            ExtensionSDK = container ExtensionSDK "Extension SDK: guest libraries compiled into plugin and theme modules (whispercms for Rust, @whispercms/sdk for AssemblyScript) and whispercms-test for authors' Rust tests; never linked into WhisperCMS" "Rust, AssemblyScript" "Container,SDK"
 
             # Internal data stores (modeled as containers); engines are chosen per store in feature plans
             ContentIndex = container ContentIndex "Derived store: structured content, metadata, and search indexes; rebuildable from Git, never backed up" "Embedded store" "Container,Database,Derived"

@@ -111,6 +111,20 @@ fn each_failed_trial_doubles_the_wait_up_to_an_hour() {
 }
 
 #[test]
+fn answers_that_cannot_be_used_count_as_other_failures_do() {
+    let bad = Ending::BadAnswer {
+        reason: "there is none".to_owned(),
+    };
+    let health = (0..Health::FAILURES).fold(Health::default(), |health, _| {
+        once(health, &bad, Duration::ZERO).0
+    });
+    assert_eq!(health, resting(Duration::ZERO));
+    let (_, change) = once(health, &bad, MINUTE);
+    let wait = 2 * MINUTE;
+    assert_eq!(change, Ok(Some(QuarantineChange::Extended { wait })));
+}
+
+#[test]
 fn a_trial_without_a_place_is_none() {
     let (health, change) = once(resting(Duration::ZERO), &Ending::Busy, MINUTE);
     assert_eq!(change, Ok(None));

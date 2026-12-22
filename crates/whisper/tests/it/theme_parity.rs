@@ -1,0 +1,241 @@
+//! The two SDKs make the same themes (specs/025-theme-runtime SC-009, FR-025, FR-028).
+
+#![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use adapter_wasm::WasmModules;
+use application::extensions::ModuleReader as _;
+use domain::extension::{Capability, ExtensionKind, HostInterface};
+use serde_json::Value;
+use testkit::packages::Package;
+
+use crate::extension_load::commit;
+use crate::extensions::{Shop, acme, publishers};
+use crate::sdk::{LANGUAGES, build, fixture, test_report, tests_project};
+use crate::sdk_serve::{files_of, signed};
+use crate::serving::Serving;
+use crate::site::arg;
+use crate::site_repository::{ONE, Site};
+
+/// The folder of the site that the fixture themes show.
+pub fn example() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sdk/site")
+}
+
+/// The site in `folder`, shown through the theme `id`, which is `package` and is granted `grants`.
+pub fn site_of(folder: &Path, id: &str, package: &Package, grants: &str) -> Site {
+    let site = Site::new(ONE);
+    let publisher = id.split_once('/').unwrap().0;
+    let trusted = publishers(&[(publisher, &acme())]);
+    let grants =
+        format!("schema = 1\nkind = \"grants\"\n\n[grants.\"{id}\"]\ncapabilities = [{grants}]\n");
+    let mut files = files_of(folder);
+    for (path, bytes) in &mut files {
+        if path == "site.toml" {
+            let text = String::from_utf8(bytes.clone()).unwrap();
+            let named = format!("[site]\ntheme = \"{id}\"\n");
+            *bytes = text.replace("[site]\n", &named).into_bytes();
+        }
+    }
+    files.push(("policy/publishers.toml".to_owned(), trusted.into_bytes()));
+    files.push(("policy/grants.toml".to_owned(), grants.into_bytes()));
+    let files: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
+        .collect();
+    site.commit("main", &files);
+    commit(&site, id, package);
+    site
+}
+
+const PARITY: &str = "fixtures/theme-parity";
+
+/// The `theme-parity` fixture of `language`, built beside the site, and its report.
+fn parity(shop: &Shop, language: &str) -> (PathBuf, Value) {
+    let out = format!("parity-{language}");
+    let report = build(shop, &fixture(language, "theme-parity"), &out, 0);
+    (shop.work().join(out), report)
+}
+
+/// The pages that both themes show, and that were compared by hand with the files of the site: each
+/// after a line with its address, status, and `Location`. The line with the moment is left out.
+const PAGES: &str = include_str!("../fixtures/sdk/theme-parity.txt");
+
+/// Each address of [`PAGES`] with its status, its `Location`, and its page.
+fn pages() -> Vec<(&'static str, u16, Option<&'static str>, &'static str)> {
+    PAGES
+        .split("######## ")
+        .skip(1)
+        .map(|part| {
+            let (head, page) = part.split_once('\n').unwrap();
+            let mut words = head.split(' ');
+            let address = words.next().unwrap();
+            let status = words.next().unwrap().parse().unwrap();
+            (address, status, words.next(), page.trim_end())
+        })
+        .collect()
+}
+
+/// `page` without the line that says the moment.
+fn timeless(page: &str) -> String {
+    let lines: Vec<&str> = page
+        .lines()
+        .filter(|line| !line.starts_with("moment="))
+        .collect();
+    lines.join("\n").trim_end().to_owned()
+}
+
+/// Whether the theme answers `address`, and not the host.
+fn themed(address: &str) -> bool {
+    address != "/old/"
+}
+
+/// A test file that expects [`PAGES`] of the harness.
+fn harness_file() -> String {
+    let quoted = |text: &str| serde_json::to_string(text).unwrap();
+    let steps: Vec<String> = pages()
+        .iter()
+        .map(|(address, status, to, page)| {
+            let expect = match to {
+                _ if !themed(address) => "outcome = \"not-called\"".to_owned(),
+                Some(to) => format!("status = {status}\nredirect = {}", quoted(to)),
+                // The page before the moment, and after it.
+                None => {
+                    let parts: Vec<String> = page
+                        .split("\nfound=")
+                        .enumerate()
+                        .map(|(at, part)| {
+                            if at == 0 {
+                                quoted(part)
+                            } else {
+                                quoted(&format!("\nfound={part}"))
+                            }
+                        })
+                        .collect();
+                    format!(
+                        "status = {status}\npage = [{}]\n\
+                         headers = {{ cache-control = \"no-cache\" }}",
+                        parts.join(", ")
+                    )
+                }
+            };
+            format!(
+                "\n[[test.step]]\nget = {}\n[test.step.expect]\n{expect}\n",
+                quoted(address)
+            )
+        })
+        .collect();
+    format!(
+        "format = 1\nsite = {}\n\n[[test]]\nname = \"every page\"\n\
+         moment = 2026-12-21T09:00:00Z\n{}",
+        quoted(&example().display().to_string()),
+        steps.concat()
+    )
+}
+
+/// SC-009, and FR-028: what the harness shows is what a server shows.
+#[test]
+fn both_languages_show_the_same_pages_in_a_server_and_in_the_harness() {
+    let shop = Shop::new();
+    let project = tests_project(&shop, "every", &[("every.toml", &harness_file())]);
+    for language in LANGUAGES {
+        let (folder, _) = parity(&shop, language);
+        let args = [&arg(&project), "--package", &arg(&folder)];
+        let report = test_report(&shop, &args, 0);
+        assert_eq!(report["passed"], true, "{language}: {report}");
+        let site = site_of(
+            &example(),
+            PARITY,
+            &signed(&folder),
+            "\"log\", \"read-content\"",
+        );
+        let server = Serving::start(&site, &[]);
+        for (address, status, to, page) in pages() {
+            let reply = server.get_in_time(address, |reply| {
+                reply.status == status && timeless(&reply.text()) == page
+            });
+            let log = server.log();
+            assert_eq!(reply.status, status, "{language} {address}: {log}");
+            assert_eq!(reply.header("location"), to, "{language} {address}");
+            assert_eq!(timeless(&reply.text()), page, "{language} {address}: {log}");
+        }
+        let gone = server.get_in_time("/ask/status/", |reply| reply.status == 410);
+        assert_eq!(gone.header("content-language"), Some("pt"), "{language}");
+        assert_eq!(gone.header("x-robots-tag"), Some("none"), "{language}");
+    }
+}
+
+#[test]
+fn each_parity_theme_has_every_kind_of_route_and_imports_every_function() {
+    let shop = Shop::new();
+    let mut functions: Vec<(&str, &str)> = HostInterface::FUNCTIONS
+        .iter()
+        .filter(|function| {
+            function.only == Some(ExtensionKind::Theme)
+                || matches!(
+                    function.capability,
+                    Some(Capability::Log | Capability::ReadContent)
+                )
+        })
+        .map(|function| (function.module, function.name))
+        .collect();
+    functions.sort_unstable();
+    let mut routes = Vec::new();
+    for language in LANGUAGES {
+        let (folder, report) = parity(&shop, language);
+        let module = fs::read(folder.join("module.wasm")).unwrap();
+        let shape = WasmModules::default().check(&[&module]).remove(0).unwrap();
+        let mut imports: Vec<(&str, &str)> = shape
+            .imports
+            .iter()
+            .map(|import| (import.module.as_str(), import.name.as_str()))
+            .collect();
+        imports.sort_unstable();
+        assert_eq!(imports, functions, "{language}");
+        let mut listed: Vec<String> = report["manifest"]["routes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|route| route.as_str().unwrap().to_owned())
+            .collect();
+        listed.sort();
+        routes.push(listed);
+    }
+    let expected = [
+        "GET /ask/{what}/",
+        "GET archive:categories",
+        "GET author-archive",
+        "GET date-archive",
+        "GET fallback",
+        "GET home",
+        "GET item:recipes",
+        "GET listing:recipes",
+        "GET not-found",
+        "GET page",
+        "GET post",
+    ];
+    assert_eq!(routes, [expected, expected]);
+}
+
+/// A theme that may not look content up still has what was found (FR-011).
+#[test]
+fn a_denied_lookup_is_told_to_both_languages() {
+    let shop = Shop::new();
+    let text = format!(
+        "format = 1\nsite = {}\n\n[[test]]\nname = \"denied\"\ngrants = [\"log\"]\n\
+         moment = 2026-12-21T09:00:00Z\n\n\
+         [[test.step]]\nget = \"/ask/items/\"\nexpect.denied = {{ read-content = 8 }}\n\
+         expect.page = [\"\\nfields=refused\\n\", \"\\nunknown=refused\\n\"]\n\n\
+         [[test.step]]\nget = \"/about/\"\nexpect.denied = {{}}\n\
+         expect.page = [\"\\nitem.title=About\\n\"]\n",
+        serde_json::to_string(&example().display().to_string()).unwrap()
+    );
+    let project = tests_project(&shop, "denied", &[("denied.toml", &text)]);
+    for language in LANGUAGES {
+        let (folder, _) = parity(&shop, language);
+        let args = [&arg(&project), "--package", &arg(&folder)];
+        test_report(&shop, &args, 0);
+    }
+}

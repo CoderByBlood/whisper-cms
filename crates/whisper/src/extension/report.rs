@@ -12,6 +12,7 @@ use application::extensions::{
 use domain::extension::{Capability, HomePage, HostInterface, Manifest, ShownText};
 use domain::policy::PolicySet;
 use domain::template::{TemplateLanguage, TemplateName};
+use domain::theme::Routes;
 use serde_json::{Value, json};
 
 use crate::cli::ReportFormat;
@@ -58,6 +59,14 @@ impl Refusal {
         }
     }
 
+    /// The files that the command was given, `subject`, have problems.
+    pub fn invalid_files(reason: &'static str, invalid: Invalid, subject: &'static str) -> Self {
+        Self {
+            status: ExitStatus::InvalidInput,
+            ..Self::invalid_site(reason, invalid, subject)
+        }
+    }
+
     /// The project has problems, each with its code.
     pub fn invalid_project(invalid: Invalid) -> Self {
         let reason =
@@ -87,12 +96,7 @@ impl Refusal {
     pub fn of_check(folder: &Path, error: CheckError) -> Self {
         let reason = error.code().as_str();
         match error {
-            CheckError::Refused(invalid) => Self {
-                status: ExitStatus::InvalidInput,
-                reason,
-                message: invalid.summary("the package"),
-                invalid: Some((invalid, "the package")),
-            },
+            CheckError::Refused(invalid) => Self::invalid_files(reason, invalid, "the package"),
             error => Self::new(
                 ExitStatus::NoInput,
                 reason,
@@ -215,7 +219,28 @@ pub fn description(package: &CheckedPackage, policy: Option<&PolicySet>) -> Stri
     }
     text.push_str(&capabilities(package, policy));
     text.push_str(&events(package));
+    text.push_str(&routes(package));
     text
+}
+
+/// The routes that `package` answers, each with its method; nothing for a plugin.
+pub fn routes(package: &CheckedPackage) -> String {
+    routes_of(package.manifest())
+}
+
+/// The routes that `manifest` lists, as [`routes`] shows them.
+pub fn routes_of(manifest: &Manifest) -> String {
+    let routes = manifest.routes.as_ref();
+    let lines = routes.into_iter().flat_map(Routes::all);
+    let lines: String = lines.fold(String::new(), |mut text, route| {
+        let _ = writeln!(text, "  {route}");
+        text
+    });
+    if lines.is_empty() {
+        lines
+    } else {
+        format!("routes\n{lines}")
+    }
 }
 
 /// The events that `package` subscribes to, what each shows it, and what each needs
@@ -339,6 +364,9 @@ pub fn extension_json(package: &CheckedPackage, policy: Option<&PolicySet>) -> V
             "language": language.as_str(),
             "names": names.iter().map(TemplateName::as_str).collect::<Vec<_>>(),
         })),
+        "routes": manifest.routes.as_ref().map_or_default(|routes| {
+            routes.all().iter().map(ToString::to_string).collect::<Vec<_>>()
+        }),
         "events": manifest.events.iter().map(|event| json!({
             "name": event.as_str(),
             "shows": event.shows(),

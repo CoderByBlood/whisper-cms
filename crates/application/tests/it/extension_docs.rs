@@ -112,6 +112,7 @@ fn every_reason_to_refuse_a_package_is_documented_with_what_to_do() {
         ProblemCode::BadModule,
         ProblemCode::TooComplex,
         ProblemCode::PluginWithPresentation,
+        ProblemCode::AssetType,
         ProblemCode::StartSection,
         ProblemCode::MemoryTooLarge,
         ProblemCode::UnknownCapability,
@@ -119,6 +120,22 @@ fn every_reason_to_refuse_a_package_is_documented_with_what_to_do() {
         ProblemCode::DuplicateEvent,
         ProblemCode::ThemeEvents,
         ProblemCode::TemplateLanguage,
+        ProblemCode::PluginRoutes,
+        ProblemCode::RouteSyntax,
+        ProblemCode::RouteMethod,
+        ProblemCode::RouteKind,
+        ProblemCode::RouteTwice,
+        ProblemCode::RouteOverlap,
+        ProblemCode::RouteReserved,
+        ProblemCode::RouteTooMany,
+        ProblemCode::RouteFallback,
+        ProblemCode::RoutesWithoutHandler,
+        ProblemCode::ThemeNotInstalled,
+        ProblemCode::ThemeNotATheme,
+        ProblemCode::ThemeRefused,
+        ProblemCode::RouteTaken,
+        ProblemCode::AssetsTaken,
+        ProblemCode::NotForKind,
         ProblemCode::EventsWithoutHandler,
         ProblemCode::HandlerWithoutEvents,
         ProblemCode::UnknownImport,
@@ -302,24 +319,11 @@ fn the_events_phases_and_budgets_are_documented_as_they_are() {
     );
     assert!(DOCS.contains(&sizes), "{sizes}");
 
-    let function = |call: HostCall| {
-        let name = HostInterface::FUNCTIONS
-            .iter()
-            .find(|one| {
-                format!(
-                    "{}.{}",
-                    one.module.trim_start_matches("whispercms:"),
-                    one.name
-                ) == call.as_str()
-            })
-            .map(|one| one.name);
-        code(name.unwrap())
-    };
     let phases: Vec<_> = Phase::ALL
         .iter()
         .map(|phase| {
             let calls = HostCall::ALL.iter().filter(|call| phase.allows(**call));
-            let calls: Vec<_> = calls.map(|call| function(*call)).collect();
+            let calls: Vec<_> = calls.map(|call| code(call.as_str())).collect();
             let calls = if calls.is_empty() {
                 "—".to_owned()
             } else {
@@ -407,6 +411,7 @@ fn every_problem_of_templates_and_reason_a_rendering_stops_is_documented() {
         ProblemCode::TemplateTooMany,
         ProblemCode::TemplateEncoding,
         ProblemCode::TemplateNotHtml,
+        ProblemCode::TemplateAssetMissing,
         ProblemCode::TemplateLanguage,
     ];
     let problems = template_rows("\n## Problems\n");

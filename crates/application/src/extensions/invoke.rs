@@ -7,7 +7,8 @@ use domain::extension::{Access, Ending, EntryPoint, InvocationLimits, Manifest, 
 use domain::policy::ExtensionId;
 
 use super::{
-    Call, ExtensionState, ExtensionStates, Invocation, LineLevel, LoadedExtension, LogLine, Sandbox,
+    Call, ExtensionState, ExtensionStates, Invocation, LineLevel, LoadedExtension, LogLine,
+    NoSurroundings, Sandbox, Surroundings,
 };
 use crate::configuration::walk::shown_up_to;
 use crate::telemetry::catalogue::{
@@ -75,30 +76,53 @@ where
     T: ExtensionStates,
     M: Metrics,
 {
-    let unsealed = Unsealed {
-        manifest: extension.package.manifest(),
-        module: &extension.module,
-        access: &extension.access,
-    };
-    invoke_unsealed(ports, &unsealed, call, now)
+    invoke_unsealed(ports, &extension.as_invocable(), call, now)
+}
+
+/// What came of wanting an answer of an extension.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Judged<R> {
+    /// It came to its end, and this was made of its answer.
+    Done(R),
+    /// It failed, or its answer cannot be used.
+    Failed(Ending),
+    /// There was no free place for it. It did not run.
+    Busy,
+    /// It is in quarantine. It did not run.
+    Quarantined {
+        /// When it is tried again, on the clock of `now`.
+        until: Duration,
+    },
 }
 
 /// An extension as invoking it needs it, sealed or not: the harness tests packages that are built
 /// but not sealed.
 #[derive(Debug)]
-pub(super) struct Unsealed<'a, L> {
+pub struct Invocable<'a, L> {
     /// What it is.
-    pub(super) manifest: &'a Manifest,
+    pub manifest: &'a Manifest,
     /// Its module, ready to run.
-    pub(super) module: &'a L,
+    pub module: &'a L,
     /// What it may use.
-    pub(super) access: &'a Access,
+    pub access: &'a Access,
+}
+
+impl<L, C> LoadedExtension<L, C> {
+    /// This, as invoking it needs it.
+    #[must_use]
+    pub const fn as_invocable(&self) -> Invocable<'_, L> {
+        Invocable {
+            manifest: self.package.manifest(),
+            module: &self.module,
+            access: &self.access,
+        }
+    }
 }
 
 /// As [`invoke_observed`], for `extension` sealed or not.
 pub(super) fn invoke_unsealed<S, T, M>(
     ports: &InvokePorts<'_, S, T, M>,
-    extension: &Unsealed<'_, S::Module>,
+    extension: &Invocable<'_, S::Module>,
     call: &Call,
     now: Duration,
 ) -> (Invoked, Option<Invocation>)
@@ -106,6 +130,37 @@ where
     S: Sandbox,
     T: ExtensionStates,
     M: Metrics,
+{
+    let none = &mut NoSurroundings;
+    let (judged, result) = invoke_judged(ports, extension, call, none, now, |_, _| Ok(()));
+    let invoked = match judged {
+        Judged::Done(()) => Invoked::Completed,
+        Judged::Failed(ending) => Invoked::Failed(ending),
+        Judged::Busy => Invoked::Busy,
+        Judged::Quarantined { until } => Invoked::Quarantined { until },
+    };
+    (invoked, result)
+}
+
+/// As [`invoke`], for a call that has an answer (specs/025-theme-runtime research R9). When the
+/// extension came to its end, `judge` makes the result of what the sandbox gave and of
+/// `surroundings`, which answered what the extension asked; or it says why it cannot, without any
+/// value of the answer. Then the ending is [`Ending::BadAnswer`], one failure as any other: it
+/// counts towards quarantine, and is logged once. Gives also what the sandbox gave, when it was asked
+/// to run the extension.
+pub fn invoke_judged<S, T, M, W, R>(
+    ports: &InvokePorts<'_, S, T, M>,
+    extension: &Invocable<'_, S::Module>,
+    call: &Call,
+    surroundings: &mut W,
+    now: Duration,
+    judge: impl FnOnce(&Invocation, &W) -> Result<R, String>,
+) -> (Judged<R>, Option<Invocation>)
+where
+    S: Sandbox,
+    T: ExtensionStates,
+    M: Metrics,
+    W: Surroundings,
 {
     let id = extension.manifest.id();
     let entry = call.entry;
@@ -126,12 +181,25 @@ where
             Err(until) => {
                 span.record("outcome", QUARANTINED);
                 count(ports.metrics, entry, QUARANTINED, None);
-                return (Invoked::Quarantined { until }, None);
+                return (Judged::Quarantined { until }, None);
             }
         };
         let started = Instant::now();
-        let result = ports.sandbox.run(extension.module, call, extension.access);
+        let sandbox = ports.sandbox;
+        let mut result = sandbox.run(extension.module, call, extension.access, surroundings);
         let time = started.elapsed();
+        let judged = match &result.ending {
+            Ending::Completed => match judge(&result, surroundings) {
+                Ok(done) => Judged::Done(done),
+                Err(reason) => {
+                    let ending = Ending::BadAnswer { reason };
+                    result.ending = ending.clone();
+                    Judged::Failed(ending)
+                }
+            },
+            Ending::Busy => Judged::Busy,
+            failure => Judged::Failed(failure.clone()),
+        };
         let end = now + time;
         span.record("outcome", result.ending.as_str());
         span.record("work", result.work);
@@ -146,12 +214,7 @@ where
         if let Some(change) = change {
             tell_change(ports.metrics, extension.manifest, change, &result.ending);
         }
-        let invoked = match &result.ending {
-            Ending::Completed => Invoked::Completed,
-            Ending::Busy => Invoked::Busy,
-            failure => Invoked::Failed(failure.clone()),
-        };
-        (invoked, Some(result))
+        (judged, Some(result))
     })
 }
 

@@ -1,9 +1,11 @@
 //! The fake of the `RequestPhases` port.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use application::extensions::{AnswerFacts, RequestFacts, RequestPhases, SentFacts};
+use application::serving::FoundItem;
 
 use super::Gate;
 
@@ -11,15 +13,17 @@ use super::Gate;
 /// they were observed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Driven {
-    /// The request was observed with what it asked and what it is answered.
+    /// The request was observed with what it asked and what was found.
     Observed {
         /// What it asked.
         request: RequestFacts,
-        /// What it is answered.
-        answer: AnswerFacts,
+        /// What was found.
+        item: Option<FoundItem>,
     },
     /// Request number `0` was proposed.
     Proposed(usize),
+    /// Request number `0` is answered `1`.
+    Answered(usize, AnswerFacts),
     /// Request number `0` was applied.
     Applied(usize),
     /// Request number `0` was finalized after `1` was sent.
@@ -37,6 +41,8 @@ pub struct FakeRequestPhases {
     finalized: Condvar,
     /// What requests wait for before they are finalized.
     gate: Mutex<Option<Gate>>,
+    /// Whether finalizing takes no time.
+    quick: AtomicBool,
 }
 
 impl FakeRequestPhases {
@@ -67,6 +73,11 @@ impl FakeRequestPhases {
         *self.gate.lock().unwrap_or_else(PoisonError::into_inner) = Some(gate.clone());
     }
 
+    /// From now on, finalizing takes no time, as when nobody hears what was sent.
+    pub fn finalize_quickly(&self) {
+        self.quick.store(true, Ordering::Relaxed);
+    }
+
     fn lock(&self) -> MutexGuard<'_, Vec<Driven>> {
         self.driven.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -75,14 +86,14 @@ impl FakeRequestPhases {
 impl RequestPhases for FakeRequestPhases {
     type State = usize;
 
-    fn observed(&self, facts: impl FnOnce() -> (RequestFacts, AnswerFacts)) -> usize {
-        let (request, answer) = facts();
+    fn observed(&self, facts: impl FnOnce() -> (RequestFacts, Option<FoundItem>)) -> usize {
+        let (request, item) = facts();
         let mut driven = self.lock();
         let number = driven
             .iter()
             .filter(|one| matches!(one, Driven::Observed { .. }))
             .count();
-        driven.push(Driven::Observed { request, answer });
+        driven.push(Driven::Observed { request, item });
         number
     }
 
@@ -90,8 +101,16 @@ impl RequestPhases for FakeRequestPhases {
         self.lock().push(Driven::Proposed(*state));
     }
 
+    fn answering(&self, state: &mut usize, answer: impl FnOnce() -> AnswerFacts) {
+        self.lock().push(Driven::Answered(*state, answer()));
+    }
+
     fn applying(&self, state: &mut usize) {
         self.lock().push(Driven::Applied(*state));
+    }
+
+    fn finalizes(&self) -> bool {
+        !self.quick.load(Ordering::Relaxed)
     }
 
     fn finalizing(&self, state: usize, sent: SentFacts) {

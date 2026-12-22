@@ -91,6 +91,7 @@ fn only_the_folder_is_written_and_the_sdk_is_this_version_by_default() {
     );
     assert_eq!(written["outcome"], "written");
     assert_eq!(written["id"], "acme/seo");
+    assert_eq!(written["kind"], "plugin");
     assert_eq!(written["language"], "rust");
     assert_eq!(
         written["files"],
@@ -160,9 +161,9 @@ fn lock(folder: &Path) {
     fs::write(folder.join("package-lock.json"), lock.to_string()).unwrap();
 }
 
-/// Writes a project of `language` named `fixtures/starter-<language>` beside the site, and
+/// Writes a project of `kind` in `language` named `fixtures/starter-<language>` beside the site, and
 /// installs what it needs, without the network.
-fn project(shop: &Shop, language: &str) -> PathBuf {
+pub fn project(shop: &Shop, kind: &str, language: &str) -> PathBuf {
     let folder = shop.work().join(format!("starter-{language}"));
     let id = format!("fixtures/starter-{language}");
     let sdk = repository();
@@ -171,6 +172,8 @@ fn project(shop: &Shop, language: &str) -> PathBuf {
         &arg(&folder),
         "--id",
         &id,
+        "--kind",
+        kind,
         "--language",
         language,
         "--sdk",
@@ -194,7 +197,7 @@ fn project(shop: &Shop, language: &str) -> PathBuf {
 }
 
 /// Builds the project at `folder` without the network, and gives its module.
-fn build(shop: &Shop, folder: &Path) -> Vec<u8> {
+pub fn build(shop: &Shop, folder: &Path) -> Vec<u8> {
     let output = shop.whisper(
         &["extension", "build", &arg(folder)],
         &[("CARGO_NET_OFFLINE", "true")],
@@ -213,7 +216,7 @@ fn build(shop: &Shop, folder: &Path) -> Vec<u8> {
 fn starts_and_runs(language: &str) {
     let shop = Shop::new();
     shop.trust(&publishers(&[("fixtures", &acme())]));
-    let folder = project(&shop, language);
+    let folder = project(&shop, "plugin", language);
     let module = build(&shop, &folder);
     assert_eq!(build(&shop, &folder), module, "{language}");
     assert!(

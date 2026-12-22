@@ -111,6 +111,7 @@ fn each_step_is_told_and_an_address_that_is_taken_is_named() {
         text(&output.stdout),
         format!(
             "repository  production  main  {}\nintegrity   no problems\n\
+             theme       none; the built-in pages are shown\n\
              index       built, 1 post, 0 pages\n",
             short(&commit)
         )

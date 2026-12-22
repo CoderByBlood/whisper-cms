@@ -143,8 +143,13 @@ impl SiteConfiguration {
                 )
             })
         });
+        // Likewise the theme (specs/025-theme-runtime).
+        let theme = self
+            .theme()
+            .map(|id| ("site.theme".to_owned(), Some(id.to_string())));
         let owned: Vec<(String, Option<String>)> = default_category
             .into_iter()
+            .chain(theme)
             .chain(declared)
             .chain(types)
             .chain(fields_of)

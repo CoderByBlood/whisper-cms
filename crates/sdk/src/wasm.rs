@@ -1,5 +1,5 @@
-//! The bridge to the host on `wasm32`: the two imports of host interface 0.3.0, and what the
-//! exports of `plugin!` call (specs/024-extension-sdk research R3, R9). It is the only code of the
+//! The bridge to the host on `wasm32`: the imports of host interface 0.3.1, and what the exports of
+//! `plugin!` and `theme!` call (specs/024-extension-sdk research R3, R9; specs/025-theme-runtime). It is the only code of the
 //! SDK that is not safe Rust, because calling an import is reachable only through FFI.
 
 #![expect(
@@ -8,6 +8,7 @@
 )]
 
 use crate::dispatch::panic_line;
+use crate::theme::{RouteHandler, Site};
 use crate::{Handlers, Host, Level};
 
 #[link(wasm_import_module = "whispercms:log")]
@@ -22,6 +23,37 @@ unsafe extern "C" {
     /// `read(address, capacity) -> length`.
     #[link_name = "read"]
     fn events_read(address: *mut u8, capacity: i32) -> i32;
+}
+
+#[link(wasm_import_module = "whispercms:theme")]
+unsafe extern "C" {
+    /// `request(address, capacity) -> length`.
+    #[link_name = "request"]
+    fn theme_request(address: *mut u8, capacity: i32) -> i32;
+    /// `found(address, capacity) -> length`.
+    #[link_name = "found"]
+    fn theme_found(address: *mut u8, capacity: i32) -> i32;
+    /// `asset(name, length, address, capacity) -> length`.
+    #[link_name = "asset"]
+    fn theme_asset(name: *const u8, length: i32, address: *mut u8, capacity: i32) -> i32;
+    /// `answer(address, length) -> result`.
+    #[link_name = "answer"]
+    fn theme_answer(address: *const u8, length: i32) -> i32;
+}
+
+#[link(wasm_import_module = "whispercms:content")]
+unsafe extern "C" {
+    /// `find(address, length) -> length`.
+    #[link_name = "find"]
+    fn content_find(address: *const u8, length: i32) -> i32;
+    /// `read(address, capacity) -> length`.
+    #[link_name = "read"]
+    fn content_read(address: *mut u8, capacity: i32) -> i32;
+}
+
+/// The length of `bytes` for the host; a shorter one is still within them.
+fn length(bytes: &[u8]) -> i32 {
+    i32::try_from(bytes.len()).unwrap_or(i32::MAX)
 }
 
 /// The host that a module runs in.
@@ -49,6 +81,50 @@ impl Host for Wasm {
     }
 }
 
+impl Site for Wasm {
+    fn read_request(&self, into: &mut [u8]) -> i32 {
+        // SAFETY: the host writes at most `length(into)` bytes at `into.as_mut_ptr()`, which `into`
+        // owns exclusively here, in this module's memory, and only when all of them fit; it faults the
+        // invocation for any byte outside the memory (host interface 0.3.1). Any bytes are a valid `u8`.
+        unsafe { theme_request(into.as_mut_ptr(), length(into)) }
+    }
+
+    fn read_found(&self, into: &mut [u8]) -> i32 {
+        // SAFETY: as in `read_request`.
+        unsafe { theme_found(into.as_mut_ptr(), length(into)) }
+    }
+
+    fn read_asset(&self, name: &str, into: &mut [u8]) -> i32 {
+        let bytes = name.as_bytes();
+        // SAFETY: the host reads only the bytes of `name`, which are borrowed here, keeps no reference
+        // to them, and writes into `into` as in `read_request`.
+        unsafe {
+            theme_asset(
+                bytes.as_ptr(),
+                length(bytes),
+                into.as_mut_ptr(),
+                length(into),
+            )
+        }
+    }
+
+    fn answer(&self, answer: &[u8]) -> i32 {
+        // SAFETY: the host reads only the bytes of `answer`, which are borrowed here, and keeps no
+        // reference to them.
+        unsafe { theme_answer(answer.as_ptr(), length(answer)) }
+    }
+
+    fn find(&self, lookup: &[u8]) -> i32 {
+        // SAFETY: as in `answer`.
+        unsafe { content_find(lookup.as_ptr(), length(lookup)) }
+    }
+
+    fn read_lookup(&self, into: &mut [u8]) -> i32 {
+        // SAFETY: as in `read_request`.
+        unsafe { content_read(into.as_mut_ptr(), length(into)) }
+    }
+}
+
 /// Makes a panic write where it happened and its message at the error level.
 fn report_panics() {
     std::panic::set_hook(Box::new(|info| {
@@ -72,6 +148,15 @@ pub fn start_export(handlers: &Handlers<Wasm>) {
 pub fn event_export(event: i32, length: i32, handlers: &Handlers<Wasm>) {
     report_panics();
     if crate::dispatch::dispatch(&Wasm, event, length, handlers).is_err() {
+        core::arch::wasm32::unreachable();
+    }
+}
+
+/// The body of `whispercms_route`: traps when the request cannot be answered.
+#[doc(hidden)]
+pub fn route_export(route: i32, length: i32, handlers: &[RouteHandler<Wasm>]) {
+    report_panics();
+    if crate::theme::route(&Wasm, route, length, handlers).is_err() {
         core::arch::wasm32::unreachable();
     }
 }

@@ -4,12 +4,14 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
+use application::extensions::RequestFacts;
 use application::index::IndexError;
-use application::serving::{Answer, AnswerError, Answers, MediaFile};
+use application::serving::{Answer, AnswerError, Answers, Finding, FoundItem, MediaFile, Place};
+use application::themes::SitePage;
 use domain::media::MediaType;
 use jiff::Timestamp;
 
-use super::media_files::file;
+use super::site_files::file;
 
 /// What a request at one path gets.
 #[derive(Clone, Debug)]
@@ -59,6 +61,7 @@ impl Gate {
 #[derive(Debug, Default)]
 pub struct FakeAnswers {
     scripts: BTreeMap<String, Scripted>,
+    items: BTreeMap<String, FoundItem>,
     /// Each file, and the bytes that reading it gives.
     files: Vec<(MediaFile, Vec<u8>)>,
     asked: Mutex<Vec<(String, Option<String>, Timestamp)>>,
@@ -74,6 +77,13 @@ impl FakeAnswers {
     #[must_use]
     pub fn with(self, path: &str, answer: Answer) -> Self {
         self.script(path, Scripted::Answer(answer))
+    }
+
+    /// The same answers with `item` found at `path`.
+    #[must_use]
+    pub fn finding(mut self, path: &str, item: FoundItem) -> Self {
+        self.items.insert(path.to_owned(), item);
+        self
     }
 
     /// The same answers with a file of `bytes` at `path`.
@@ -95,7 +105,25 @@ impl FakeAnswers {
         let file = file(bytes);
         let there = bytes.iter().take(left).copied().collect();
         self.files.push((file.clone(), there));
-        self.with(path, Answer::Media { file, media_type })
+        let answer = Answer::Media {
+            file,
+            media_type,
+            lasting: false,
+        };
+        self.with(path, answer)
+    }
+
+    /// The same answers with an asset of `bytes` at `path`, asked for by the address of its version.
+    #[must_use]
+    pub fn with_lasting_file(mut self, path: &str, bytes: &[u8], media_type: MediaType) -> Self {
+        let file = file(bytes);
+        self.files.push((file.clone(), bytes.to_vec()));
+        let answer = Answer::Media {
+            file,
+            media_type,
+            lasting: true,
+        };
+        self.with(path, answer)
     }
 
     /// The same answers with an error at `path`.
@@ -110,7 +138,7 @@ impl FakeAnswers {
         self.script(path, Scripted::Panic)
     }
 
-    /// The same answers with [`Answer::NoTheme`] without an item at `path`, once `gate` is open.
+    /// The same answers with an empty page of the theme at `path`, once `gate` is open.
     #[must_use]
     pub fn waiting(self, path: &str, gate: &Gate) -> Self {
         self.script(path, Scripted::Wait(gate.clone()))
@@ -127,29 +155,50 @@ impl FakeAnswers {
     }
 }
 
+/// A page of a theme that is `html`, with no headers.
+#[must_use]
+pub fn page(html: &str) -> Answer {
+    Answer::Page(SitePage {
+        status: 200,
+        headers: Vec::new(),
+        html: html.to_owned(),
+    })
+}
+
 impl Answers for FakeAnswers {
     type File = Cursor<Vec<u8>>;
 
-    fn answer(
-        &self,
-        path: &str,
-        query: Option<&str>,
-        moment: Timestamp,
-    ) -> Result<Answer, AnswerError> {
-        self.lock()
-            .push((path.to_owned(), query.map(str::to_owned), moment));
+    /// Has the item that was set, and says of every place that it is outside.
+    fn find(&self, path: &str, _: Timestamp) -> Result<Finding, AnswerError> {
         match self.scripts.get(path) {
-            None => Ok(Answer::NotFound),
-            Some(Scripted::Answer(answer)) => Ok(answer.clone()),
             Some(Scripted::Fail) => Err(AnswerError::Index(IndexError::Damaged {
                 reason: "the fake was told to fail".to_owned(),
             })),
+            _ => Ok(Finding {
+                item: self.items.get(path).cloned(),
+                place: Place::Outside,
+            }),
+        }
+    }
+
+    fn answer(
+        &self,
+        _: Finding,
+        asked: impl FnOnce() -> RequestFacts,
+        moment: Timestamp,
+    ) -> Result<Answer, AnswerError> {
+        let RequestFacts { path, query, .. } = asked();
+        let script = self.scripts.get(&path);
+        self.lock().push((path, query, moment));
+        match script {
+            None | Some(Scripted::Fail) => Ok(Answer::NotFound),
+            Some(Scripted::Answer(answer)) => Ok(answer.clone()),
             Some(Scripted::Panic) => {
                 std::panic::resume_unwind(Box::new("the fake was told to panic"))
             }
             Some(Scripted::Wait(gate)) => {
                 gate.pass();
-                Ok(Answer::NoTheme { item: None })
+                Ok(page(""))
             }
         }
     }

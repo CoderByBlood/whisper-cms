@@ -1,14 +1,19 @@
-//! The test files of plugins (specs/024-extension-sdk/contracts/test-file.md): TOML read into a
-//! [`TestFile`], with every problem at its line and column.
+//! The test files of extensions (specs/024-extension-sdk/contracts/test-file.md,
+//! specs/025-theme-runtime/contracts/test-file.md): TOML read into a [`TestFile`], with every problem
+//! at its line and column.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use application::configuration::{Key, Node, Position, Value};
 use domain::content::{ContentKind, TypeSlug};
-use domain::extension::trial::{Expectation, Inputs, Level, Line, Outcome, Step, TestFile, Trial};
-use domain::extension::{Capability, EventName, HostCall, Manifest};
+use domain::extension::trial::{
+    Expectation, ExpectedAnswer, Get, Inputs, Level, Line, Outcome, Sent, Step, TestFile, Trial,
+};
+use domain::extension::{Capability, EventName, ExtensionKind, HostCall, Manifest};
 use domain::repository::CommitId;
+use domain::template::{Decimal, Value as Shown};
+use jiff::Timestamp;
 
 use crate::parse::parse;
 
@@ -28,12 +33,12 @@ impl fmt::Display for TestFileProblem {
     }
 }
 
-/// Reads `text` as a test file of the plugin that `manifest` describes.
+/// Reads `text` as a test file of the extension that `manifest` describes.
 ///
 /// # Errors
 ///
 /// Every problem of the file, in the order of their positions: what is not TOML, a key that is
-/// not in contracts/test-file.md or not valid for its step's event, a value of the wrong type or
+/// not in the contracts or not valid for its step's event, a value of the wrong type or
 /// out of its range, a `format` other than 1, two tests of the same name, an unknown event, and a
 /// grant that the manifest does not request.
 pub fn test_file(text: &str, manifest: &Manifest) -> Result<TestFile, Vec<TestFileProblem>> {
@@ -58,8 +63,8 @@ pub fn test_file(text: &str, manifest: &Manifest) -> Result<TestFile, Vec<TestFi
 }
 
 /// The keys of a file, a test, and an expectation.
-const FILE_KEYS: [&str; 2] = ["format", "test"];
-const TEST_KEYS: [&str; 4] = ["name", "grants", "start", "step"];
+const FILE_KEYS: [&str; 3] = ["format", "site", "test"];
+const TEST_KEYS: [&str; 5] = ["name", "moment", "grants", "start", "step"];
 const EXPECT_KEYS: [&str; 6] = [
     "outcome",
     "fault",
@@ -67,6 +72,17 @@ const EXPECT_KEYS: [&str; 6] = [
     "lines-left-out",
     "denied",
     "out-of-phase",
+];
+/// What only a step that asks for an address expects as well.
+const ANSWER_KEYS: [&str; 8] = [
+    "route",
+    "status",
+    "template",
+    "headers",
+    "context",
+    "page",
+    "page-without",
+    "redirect",
 ];
 
 /// The inputs of `event`.
@@ -253,8 +269,9 @@ impl Reader<'_> {
         let Some(tests) = get(entries, "test") else {
             let message = "the file has no tests; add one with `[[test]]`".to_owned();
             self.problem(root.position, message);
-            return TestFile { tests: Vec::new() };
+            return TestFile::default();
         };
+        let site = get(entries, "site").and_then(|node| self.site(node));
         let items = self.array(tests, "`test`");
         let mut names = BTreeSet::new();
         let tests = items
@@ -268,7 +285,43 @@ impl Reader<'_> {
                 trial
             })
             .collect();
-        TestFile { tests }
+        let file = TestFile { site, tests };
+        if get(entries, "site").is_none() && file.asks() {
+            let message = "a file with a `get` step must name the folder of its site with `site`";
+            self.problem(root.position, message.to_owned());
+        }
+        file
+    }
+
+    /// Whether the extension is a theme.
+    fn theme(&self) -> bool {
+        self.manifest.kind == ExtensionKind::Theme
+    }
+
+    /// The folder of a site, which only a theme shows.
+    fn site(&mut self, node: &Node) -> Option<String> {
+        let site = self.string(node, "`site`")?;
+        if !self.theme() {
+            let message = "`site` is only for the tests of a theme".to_owned();
+            self.problem(node.position, message);
+        } else if site.trim().is_empty() {
+            self.problem(node.position, "`site` must not be empty".to_owned());
+        }
+        Some(site)
+    }
+
+    /// The moment of `node`: a date and a time with an offset.
+    fn moment(&mut self, node: &Node) -> Option<Timestamp> {
+        let moment = match &node.value {
+            Value::DateTime(text) => text.parse().ok(),
+            _ => None,
+        };
+        if moment.is_none() {
+            let message = "`moment` must be a date and a time with an offset, such as \
+                           2026-12-21T09:00:00Z";
+            self.problem(node.position, message.to_owned());
+        }
+        moment
     }
 
     fn trial(&mut self, node: &Node) -> Trial {
@@ -286,16 +339,24 @@ impl Reader<'_> {
             });
         let grants = get(entries, "grants").map(|grants| self.grants(grants));
         let start = get(entries, "start").map(|start| self.expectation(start, "`start`"));
+        let moment = get(entries, "moment").and_then(|moment| self.moment(moment));
         let steps = get(entries, "step").map_or_else(Vec::new, |steps| {
             let items = self.array(steps, "`step`");
             items.iter().map(|item| self.step(item)).collect()
         });
-        Trial {
+        let trial = Trial {
             name,
+            moment,
             grants,
             start,
             steps,
+        };
+        if get(entries, "moment").is_none() && trial.asks() {
+            let message = "a test with a `get` step must say when it is asked with `moment`, such as \
+                           `moment = 2026-12-21T09:00:00Z`";
+            self.problem(node.position, message.to_owned());
         }
+        trial
     }
 
     fn grants(&mut self, node: &Node) -> BTreeSet<Capability> {
@@ -328,8 +389,20 @@ impl Reader<'_> {
 
     fn step(&mut self, node: &Node) -> Step {
         let entries = self.table(node, "a step");
+        if let Some(address) = get(entries, "get") {
+            return self.get(entries, address);
+        }
         let names: Vec<&str> = EventName::ALL.iter().map(|one| one.as_str()).collect();
-        let missing = "a step must name the event it sends with `send`";
+        let missing = "a step must name the event it sends with `send`, or the address that a theme \
+                       answers with `get`";
+        if let Some(send) = get(entries, "send").filter(|_| self.theme()) {
+            let message = "a theme handles no events; ask for an address with `get`".to_owned();
+            self.problem(send.position, message);
+            return Step {
+                sent: Sent::Event(Inputs::defaults(EventName::RequestReceived)),
+                expect: Expectation::default(),
+            };
+        }
         let event = self
             .required(entries, "send", node.position, missing)
             .and_then(|send| self.named(send, "`send`", &names, EventName::named));
@@ -357,7 +430,35 @@ impl Reader<'_> {
             self.expectation(expect, "`expect`")
         });
         Step {
-            inputs: self.inputs(name, entries),
+            sent: Sent::Event(self.inputs(name, entries)),
+            expect,
+        }
+    }
+
+    /// The step with `entries` that asks for `address`.
+    fn get(&mut self, entries: &[(Key, Node)], address: &Node) -> Step {
+        self.keys(entries, &["get", "headers", "expect"], "a `get` step");
+        let text = self.string(address, "`get`").unwrap_or_default();
+        if !self.theme() {
+            let message = "only a theme answers addresses; send an event with `send`".to_owned();
+            self.problem(address.position, message);
+        } else if !text.starts_with('/') {
+            let message = format!("`get` must be a path that begins with `/`, not `{text}`");
+            self.problem(address.position, message);
+        }
+        let headers = get(entries, "headers").map(|headers| self.headers(headers));
+        let expect = get(entries, "expect").map_or_else(Expectation::default, |expect| {
+            self.expectation_with(
+                expect,
+                "`expect`",
+                &[&EXPECT_KEYS[..], &ANSWER_KEYS].concat(),
+            )
+        });
+        Step {
+            sent: Sent::Get(Get {
+                address: text,
+                headers: headers.unwrap_or_default(),
+            }),
             expect,
         }
     }
@@ -454,15 +555,23 @@ impl Reader<'_> {
     }
 
     fn expectation(&mut self, node: &Node, what: &str) -> Expectation {
+        self.expectation_with(node, what, &EXPECT_KEYS)
+    }
+
+    /// The expectation of `node`, which may have `keys`.
+    fn expectation_with(&mut self, node: &Node, what: &str, keys: &[&str]) -> Expectation {
         let entries = self.table(node, what);
-        self.keys(entries, &EXPECT_KEYS, what);
+        self.keys(entries, keys, what);
         let outcomes: Vec<&str> = Outcome::ALL.iter().map(|one| one.as_str()).collect();
         let outcome = get(entries, "outcome")
             .and_then(|node| self.named(node, "`outcome`", &outcomes, Outcome::named));
         let fault = get(entries, "fault").and_then(|fault| {
             let text = self.string(fault, "`fault`");
-            if outcome.is_some_and(|outcome| outcome != Outcome::Fault) {
-                let message = "`fault` is only for `outcome = \"fault\"`".to_owned();
+            let reasons = [Outcome::Fault, Outcome::BadAnswer];
+            if outcome.is_some_and(|outcome| !reasons.contains(&outcome)) {
+                let message = "`fault` is only for `outcome = \"fault\"` and \
+                               `outcome = \"bad-answer\"`"
+                    .to_owned();
                 self.problem(fault.position, message);
             }
             text
@@ -492,7 +601,66 @@ impl Reader<'_> {
             lines_left_out,
             denied,
             out_of_phase,
+            answer: self.answer(entries),
         }
+    }
+
+    /// What `entries` expect of the answer of a theme.
+    fn answer(&mut self, entries: &[(Key, Node)]) -> ExpectedAnswer {
+        let mut text = |name: &str| {
+            get(entries, name).and_then(|node| self.string(node, &format!("`{name}`")))
+        };
+        let (route, template, redirect) = (text("route"), text("template"), text("redirect"));
+        let mut texts = |name: &str| {
+            let node = get(entries, name);
+            node.map_or_else(Vec::new, |node| {
+                let items = self.array(node, &format!("`{name}`"));
+                let what = format!("a text of `{name}`");
+                items
+                    .iter()
+                    .filter_map(|item| self.string(item, &what))
+                    .collect()
+            })
+        };
+        let (page, page_without) = (texts("page"), texts("page-without"));
+        ExpectedAnswer {
+            route,
+            status: get(entries, "status").map(|node| self.status(node)),
+            template,
+            headers: get(entries, "headers").map_or_default(|node| self.headers(node)),
+            context: get(entries, "context").map_or_default(|node| self.context(node)),
+            page,
+            page_without,
+            redirect,
+        }
+    }
+
+    /// The values that a template must get, by their places.
+    fn context(&mut self, node: &Node) -> BTreeMap<String, Shown> {
+        let entries = self.table(node, "`context`");
+        entries
+            .iter()
+            .filter_map(|(key, node)| {
+                let value = match &node.value {
+                    Value::String(text) => Some(Shown::text(text)),
+                    Value::Integer(number) => Some(Shown::Integer(*number)),
+                    Value::Float(number) => Decimal::new(*number).ok().map(Shown::Decimal),
+                    Value::Boolean(value) => Some(Shown::Bool(*value)),
+                    _ => None,
+                };
+                if value.is_none() {
+                    let message = format!(
+                        "`{}` must be a string, a number, or a boolean, not {}; name a part of it, \
+                         such as `\"{}.title\"`",
+                        key.name,
+                        node.value.kind(),
+                        key.name
+                    );
+                    self.problem(node.position, message);
+                }
+                value.map(|value| (key.name.clone(), value))
+            })
+            .collect()
     }
 
     fn line(&mut self, node: &Node) -> Option<Line> {

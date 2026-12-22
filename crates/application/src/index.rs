@@ -28,7 +28,7 @@ pub use ports::{
 pub use query::{
     Condition, Direction, FieldQuery, MAX_CONDITIONS, QueryError, Test, order, sort_bytes,
 };
-pub use rebuild::{RebuildError, Rebuilt, index_commit, rebuild_index};
+pub use rebuild::{RebuildError, Rebuilt, index_commit, index_files, rebuild_index};
 pub use snapshot::{
     Archive, AtMoment, AuthorsAtMoment, Children, Filtered, IndexSnapshot, Queried,
     QueriesAtMoment, TermsAtMoment, ancestors, snapshot,

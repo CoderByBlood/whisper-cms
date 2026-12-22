@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{{ site.title }}{% endblock %}</title>
+<style>
+:root { color-scheme: light dark; --page: #ffffff; --text: #1f2328; --quiet: #57606a; --link: #0550ae; --line: #d0d7de; }
+@media (prefers-color-scheme: dark) {
+  :root { --page: #14171c; --text: #e6e8eb; --quiet: #a3abb5; --link: #8ab8ff; --line: #3a414b; }
+}
+body { margin: 0 auto; max-width: 42rem; padding: 1.5rem; background: var(--page); color: var(--text); font: 1.0625rem/1.6 system-ui, sans-serif; overflow-wrap: anywhere; }
+a { color: var(--link); text-decoration: underline; }
+a:focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
+header, footer { border: solid var(--line); border-width: 0 0 1px; padding-bottom: 1rem; }
+footer { border-width: 1px 0 0; margin-top: 3rem; padding: 1rem 0 0; }
+h1, h2, h3 { line-height: 1.25; }
+.quiet { color: var(--quiet); }
+img, video, svg { max-width: 100%; height: auto; }
+pre, table { display: block; max-width: 100%; overflow-x: auto; }
+blockquote { border-left: 4px solid var(--line); margin-left: 0; padding-left: 1rem; }
+nav a { display: inline-block; margin-right: 1.5rem; padding: 0.25rem 0; }
+</style>
+</head>
+<body>
+<header>
+{%- block header %}
+<p><a href="{{ site.home }}">{{ site.title }}</a></p>
+{%- endblock %}
+</header>
+<main>
+{%- block main %}{% endblock %}
+</main>
+{%- block footer %}{% endblock %}
+</body>
+</html>

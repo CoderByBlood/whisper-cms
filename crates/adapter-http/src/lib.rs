@@ -12,6 +12,7 @@ mod budget;
 mod connection;
 mod ingress;
 mod media;
+mod page;
 mod pages;
 mod plain;
 mod range;

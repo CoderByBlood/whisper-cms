@@ -3,31 +3,51 @@
 use std::io::Read;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use application::serving::{Answer, AnswerError, Answers, MediaFile};
+use application::extensions::RequestFacts;
+use application::serving::{Answer, AnswerError, Answers, FoundItem, MediaFile};
+use domain::content::ContentKind;
 use domain::media::MediaType;
 use jiff::Timestamp;
-use testkit::fakes::{FakeAnswers, Gate};
+use testkit::fakes::{FakeAnswers, Gate, page};
 
 const NOW: Timestamp = Timestamp::UNIX_EPOCH;
 
+/// What visitors get at `path` with `query`.
+fn ask(answers: &FakeAnswers, path: &str, query: Option<&str>) -> Result<Answer, AnswerError> {
+    let asked = || RequestFacts {
+        method: "GET".to_owned(),
+        path: path.to_owned(),
+        query: query.map(str::to_owned),
+        headers: Vec::new(),
+    };
+    answers.answer(answers.find(path, NOW)?, asked, NOW)
+}
+
 #[test]
 fn each_path_gets_what_was_set_and_is_remembered() {
+    let item = FoundItem {
+        kind: ContentKind::Page,
+        address: "/a/".to_owned(),
+    };
     let answers = FakeAnswers::default()
         .with("/a/", Answer::Malformed)
+        .finding("/a/", item.clone())
         .with_file("/media/a.txt", b"bytes", MediaType::UNKNOWN)
         .failing("/fail/")
         .panicking("/panic/");
-    assert_eq!(
-        answers.answer("/a/", Some("q=1"), NOW),
-        Ok(Answer::Malformed)
-    );
-    assert_eq!(answers.answer("/b/", None, NOW), Ok(Answer::NotFound));
+    assert_eq!(ask(&answers, "/a/", Some("q=1")), Ok(Answer::Malformed));
+    let found = |path| answers.find(path, NOW).unwrap().item;
+    assert_eq!((found("/a/"), found("/b/")), (Some(item), None));
+    assert_eq!(ask(&answers, "/b/", None), Ok(Answer::NotFound));
     assert!(matches!(
-        answers.answer("/fail/", None, NOW),
+        ask(&answers, "/fail/", None),
         Err(AnswerError::Index(_))
     ));
-    assert!(catch_unwind(AssertUnwindSafe(|| answers.answer("/panic/", None, NOW))).is_err());
-    let Ok(Answer::Media { file, media_type }) = answers.answer("/media/a.txt", None, NOW) else {
+    assert!(catch_unwind(AssertUnwindSafe(|| ask(&answers, "/panic/", None))).is_err());
+    let Ok(Answer::Media {
+        file, media_type, ..
+    }) = ask(&answers, "/media/a.txt", None)
+    else {
         panic!("no file");
     };
     assert_eq!((file.size, media_type), (5, MediaType::UNKNOWN));
@@ -41,7 +61,8 @@ fn each_path_gets_what_was_set_and_is_remembered() {
     let unknown = MediaFile { size: 9, ..file };
     assert!(matches!(answers.open(&unknown), Err(AnswerError::Media(_))));
     let asked = answers.asked();
-    assert_eq!(asked.len(), 5);
+    // The one that failed was not answered.
+    assert_eq!(asked.len(), 4);
     assert_eq!(asked[0], ("/a/".to_owned(), Some("q=1".to_owned()), NOW));
 }
 
@@ -50,14 +71,11 @@ fn a_gate_holds_an_answer_back_until_it_opens() {
     let gate = Gate::default();
     let answers = FakeAnswers::default().waiting("/slow/", &gate);
     std::thread::scope(|scope| {
-        let slow = scope.spawn(|| answers.answer("/slow/", None, NOW));
+        let slow = scope.spawn(|| ask(&answers, "/slow/", None));
         gate.reached(1);
         assert!(!slow.is_finished());
         gate.open();
-        assert_eq!(slow.join().unwrap(), Ok(Answer::NoTheme { item: None }));
+        assert_eq!(slow.join().unwrap(), Ok(page("")));
     });
-    assert_eq!(
-        answers.answer("/slow/", None, NOW),
-        Ok(Answer::NoTheme { item: None })
-    );
+    assert_eq!(ask(&answers, "/slow/", None), Ok(page("")));
 }

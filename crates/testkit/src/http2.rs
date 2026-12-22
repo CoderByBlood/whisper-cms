@@ -5,7 +5,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use h2::client::{ResponseFuture, SendRequest, handshake};
+use h2::client::{Builder as Client, ResponseFuture, SendRequest};
 use hyper::body::Bytes;
 use hyper::{Request, Response};
 use rustls::ClientConfig;
@@ -24,17 +24,47 @@ pub struct Http2 {
     sender: SendRequest<Bytes>,
 }
 
+/// How many bytes a client takes before the server must wait to hear that it read some.
+#[derive(Clone, Copy, Debug)]
+pub struct Windows {
+    /// Of one answer.
+    pub answer: u32,
+    /// Of all answers of the connection together.
+    pub connection: u32,
+}
+
+impl Windows {
+    /// Those of a client that says nothing about it (RFC 9113, section 6.9.2).
+    pub const DEFAULT: Self = Self {
+        answer: 65_535,
+        connection: 65_535,
+    };
+
+    /// Those of Chromium (`net/http/http_network_session.cc`); Firefox takes 12 MB
+    /// (`network.http.http2.pull-allowance`).
+    pub const BROWSER: Self = Self {
+        answer: 6 << 20,
+        connection: 15 << 20,
+    };
+}
+
 /// A request whose answer was not read yet. Dropped, it is cancelled.
 #[derive(Debug)]
 pub struct Pending(ResponseFuture);
 
 impl Http2 {
-    /// Connects to the server at `address`, as `config` says, and asks for `name`.
+    /// Connects to the server at `address`, as `config` says, asks for `name`, and takes as much at once
+    /// as `windows` says.
     ///
     /// # Errors
     ///
     /// The system's error, or why there was no agreement.
-    pub fn open(address: SocketAddr, name: &str, config: &Arc<ClientConfig>) -> io::Result<Self> {
+    pub fn open(
+        address: SocketAddr,
+        name: &str,
+        config: &Arc<ClientConfig>,
+        windows: Windows,
+    ) -> io::Result<Self> {
         let name = ServerName::try_from(name.to_owned()).map_err(io::Error::other);
         let runtime = Builder::new_multi_thread()
             .worker_threads(1)
@@ -49,7 +79,12 @@ impl Http2 {
                     // sent before it, 40 milliseconds on Linux.
                     let _ = stream.set_nodelay(true);
                     let stream = connector.connect(name, stream).await?;
-                    let agreed = handshake(stream).await.map_err(io::Error::other);
+                    let agreed = Client::new()
+                        .initial_window_size(windows.answer)
+                        .initial_connection_window_size(windows.connection)
+                        .handshake(stream)
+                        .await
+                        .map_err(io::Error::other);
                     agreed.map(|(sender, connection)| {
                         tokio::spawn(connection);
                         sender

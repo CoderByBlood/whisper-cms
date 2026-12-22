@@ -2,9 +2,10 @@
 //! research R5). A hidden item is answered exactly as a missing one, so no answer tells a visitor
 //! that an unpublished item exists (FR-007, SC-004).
 
-use domain::address::Address;
+use domain::address::{Address, Target};
 use domain::content::{
-    ContentId, ContentKind, ContentPath, Fields, Slug, Sticky, TaxonomySlug, TermId, TermPath,
+    ContentId, ContentKind, ContentPath, Fields, Slug, Sticky, Taxonomy, TaxonomySlug, TermId,
+    TermPath,
 };
 use jiff::Timestamp;
 
@@ -226,17 +227,22 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
     ///
     /// [`IndexError::Damaged`].
     pub fn fields(&self, id: &ContentId) -> Result<Option<Fields>, IndexError> {
-        self.index.get(id).map(|found| {
-            self.visible(found).map(|item| {
-                let given = item.item.details().fields.clone();
-                self.index
-                    .build()
-                    .types
-                    .iter()
-                    .filter(|declared| declared.kind() == id.kind())
-                    .fold(given, |fields, declared| declared.complete(&fields))
-            })
-        })
+        self.item(id)
+            .map(|found| found.map(|item| self.completed(&item)))
+    }
+
+    /// The visible item `id`; `None` for a hidden one, as for a missing one.
+    pub(crate) fn item(&self, id: &ContentId) -> Result<Option<IndexedItem>, IndexError> {
+        self.index.get(id).map(|found| self.visible(found))
+    }
+
+    /// The custom fields of `item`, each field it does not give with its default.
+    pub(crate) fn completed(&self, item: &IndexedItem) -> Fields {
+        let given = &item.item.details().fields;
+        let types = &self.index.build().types;
+        types
+            .get(item.item.kind())
+            .map_or_else(|| given.clone(), |declared| declared.complete(given))
     }
 
     /// At most `limit` visible items of `kind` meeting `query`, from position `offset`, as
@@ -391,6 +397,63 @@ impl<'a, I: ContentIndex> Visitors<'a, I> {
         self.index
             .filtered(self.moment, ContentKind::Post, terms, offset, limit)
             .map_err(FilterError::from)
+    }
+
+    /// The kinds whose items the archive or listing `target` shows, each paged on its own: every
+    /// kind that a term's taxonomy classifies, and else the one that it is of. An item has none.
+    #[must_use]
+    pub fn kinds(&self, target: &Target) -> Vec<ContentKind> {
+        match target {
+            Target::Item(_) => Vec::new(),
+            Target::Term(term) => {
+                let taxonomy = self.index.build().taxonomies.get(term.taxonomy());
+                let kinds = taxonomy.into_iter().flat_map(Taxonomy::kinds);
+                kinds.copied().collect()
+            }
+            Target::Listing(kind) | Target::Date { kind, .. } | Target::Author { kind, .. } => {
+                vec![*kind]
+            }
+        }
+    }
+
+    /// At most `limit` of the visible items of `kind` that the archive or listing `target` holds, from
+    /// position `offset`, in its order (specs/025-theme-runtime research R6). Those of a listing, a
+    /// date, and an author are of the kind that it is of, whatever `kind` says.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    pub fn held(
+        &self,
+        target: &Target,
+        kind: ContentKind,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<ContentId>, IndexError> {
+        match target {
+            Target::Item(_) => Ok(Vec::new()),
+            Target::Term(term) => self.archive(term, kind, offset, limit),
+            Target::Listing(kind) => self.items(*kind, offset, limit),
+            Target::Date { kind, date } => {
+                let (from, until) = date.range(&self.index.build().zone);
+                self.index
+                    .between(self.moment, *kind, from, until, offset, limit)
+            }
+            Target::Author { kind, name } => {
+                self.index
+                    .by_author(self.moment, *kind, name, offset, limit)
+            }
+        }
+    }
+
+    /// How many items [`Self::held`] gives in all.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Damaged`].
+    pub fn count(&self, target: &Target, kind: ContentKind) -> Result<u64, IndexError> {
+        self.held(target, kind, 0, u64::MAX)
+            .map(|items| u64::try_from(items.len()).unwrap_or(u64::MAX))
     }
 
     /// The canonical address of the visible item `id`; `None` for a hidden or missing item, as

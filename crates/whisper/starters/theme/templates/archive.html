@@ -1,0 +1,30 @@
+{% extends "layout" %}
+
+{% block main %}
+<h1>{{ heading }}</h1>
+{%- if about %}
+<p>{{ about }}</p>
+{%- endif %}
+{%- for item in list.items %}
+<article>
+<h2><a href="{{ item.address }}">{{ item.title }}</a></h2>
+{%- if item.date %}
+<p class="quiet"><time datetime="{{ item.date }}">{{ item.date|date("%-d %B %Y") }}</time> · {{ item.author }}</p>
+{%- endif %}
+<p>{{ item.excerpt }}</p>
+</article>
+{%- else %}
+<p>There is nothing here yet.</p>
+{%- endfor %}
+{%- if list.pages > 1 %}
+<nav aria-label="Pages">
+{%- if list.previous %}
+<a href="{{ list.previous }}" rel="prev">Previous page</a>
+{%- endif %}
+<span>Page {{ list.page }} of {{ list.pages }}</span>
+{%- if list.next %}
+<a href="{{ list.next }}" rel="next">Next page</a>
+{%- endif %}
+</nav>
+{%- endif %}
+{% endblock %}

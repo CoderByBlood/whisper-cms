@@ -69,6 +69,7 @@ fn the_starter_site_configuration_explains_every_setting_and_shows_examples() {
     assert!(text.contains("# description = "));
     assert!(text.contains("# staging = \"staging\""));
     assert!(text.contains("# default_category = "));
+    assert!(text.contains("# theme = \"publisher/name\"\n"));
     assert!(text.contains("# [taxonomies.series]"));
     assert!(text.contains("# [types.recipes]"));
     assert!(text.contains("# [permalinks]\n"));
@@ -257,6 +258,17 @@ fn a_site_s_own_permalinks_and_bases_read_back_equal() {
         let set = permalinks != Permalinks::default();
         assert_eq!(text.contains("\n[permalinks]\n"), set, "{text}");
     }
+}
+
+#[test]
+fn a_site_s_theme_reads_back_equal() {
+    let theme = domain::policy::ExtensionId::parse("acme/plain").unwrap();
+    let site = site(None).unwrap().with_theme(Some(theme));
+    let text = render_site_configuration(&site);
+    let read = validate_site(&file("/s/site.toml", &text).unwrap()).unwrap();
+    assert_eq!(read, site, "{text}");
+    assert_eq!(read.fingerprint(), site.fingerprint());
+    assert!(!text.contains("# theme = "), "{text}");
 }
 
 #[test]

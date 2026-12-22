@@ -242,6 +242,26 @@
   `docs/schemas/extension-test.schema.json` describes the JSON of `whisper extension test`, and
   `docs/schemas/extension-report.schema.json` that of `new` and `build`.
 
+- Themes: the theme that the new setting `site.theme` names shows the site. Its handlers, written in Rust or
+  AssemblyScript, choose a template and its values for each kind of page: the front page, posts, pages, items and
+  listings of declared types, archives, and *not found*. A theme can answer addresses of its own, look up published
+  content with the new capability `read-content`, set the status and listed headers, and redirect. Without one, or when
+  it fails, visitors get the content on built-in pages; *This site has no theme installed yet* is gone. See
+  `docs/themes.md`.
+- A theme's `assets/` are served at `/assets/`. `asset("site.css")` in a template gives an address with a version, which
+  browsers keep for a year.
+- The host interface is 0.3.1: `whispercms_route`, `whispercms:theme`, and `whispercms:content`. A theme lists its `routes` in
+  the manifest, and always has `GET fallback`; themes made before need both. Requests have a new phase, *answer*: handlers
+  of `request.received` and `content.resolved` now run before the page is made, and those of `response.answering` after.
+- Pages have an `ETag`, `Cache-Control: no-cache` unless the theme says otherwise, and a `Content-Security-Policy` that a theme
+  can only make stricter.
+- `whisper validate` reports a named theme that cannot show the site (`theme-not-installed`, `theme-not-a-theme`,
+  `theme-refused`), addresses of a theme that the site needs (`route-taken`, `assets-taken`), and, as a notice, that
+  themes are installed and none is named. `whisper serve` has a line `theme`.
+- `whisper extension new --kind theme` writes a whole theme with a light and a dark mode. `whisper extension build` packs
+  templates and assets, and `whisper extension test` asks a theme for addresses of a small site, as a server would.
+- New metrics: `whisper.theme.answers`, `whisper.theme.answer.duration`, and `whisper.theme.lookups`.
+
 ## v0.0.1
 
 - Initial Version

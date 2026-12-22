@@ -154,11 +154,12 @@ fn hostile_extensions_take_little_memory_at_a_start() {
 fn the_largest_package_is_validated_in_two_seconds_and_little_memory() {
     let _measuring = MEASURING.lock();
     let shop = Shop::new();
-    let module = modules::greedy(16 * 1024 * 1024 - 400_000, 10_000, 50_000);
+    let size = 16 * 1024 * 1024 - 400_000;
+    let module = modules::greedy_theme(size, 10_000, 50_000, "whispercms_route");
     let asset = vec![b'x'; 8 * 1024 * 1024 - 1];
     let mut package = Package::theme("acme/gallery", "1.0.0").with("module.wasm", &module);
     for number in 0..5 {
-        package = package.with(&format!("assets/{number}.bin"), &asset);
+        package = package.with(&format!("assets/{number}.pdf"), &asset);
     }
     // As many templates as a theme may have, with its own `post`, and the other files small assets.
     for number in 0..999 {

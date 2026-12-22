@@ -646,3 +646,74 @@ fn the_guardrail_reads_the_assemblyscript_sdk_and_its_fixtures() -> Result<(), S
     );
     Ok(())
 }
+
+/// specs/025-theme-runtime T074: what themes use are mostly methods of classes.
+#[test]
+fn every_method_of_a_class_that_authors_use_is_documented_and_reached() {
+    let sdk = "\
+/** An answer. */
+export class Answer {
+  /** Its fields. */
+  fields: string[] = [];
+
+  constructor(public template: string) {}
+
+  /** A page. */
+  static page(template: string): Answer {
+    if (template == \"\") return new Answer(\"\");
+    return new Answer(template);
+  }
+
+  /** A value. */
+  with<T>(name: string, value: T): Answer {
+    return this.put(name);
+  }
+
+  private put(name: string): Answer {
+    return this;
+  }
+
+  status(status: i32): Answer {
+    return this;
+  }
+
+  /** What the host reads. */
+  json(): string {
+    return \"\";
+  }
+}
+
+/** Not exported classes and functions have no methods for authors. */
+class Hidden {
+  shown(): void {}
+}
+
+/** What sends an answer. */
+export function send(answer: Answer): void {
+  answer.json();
+}
+";
+    let status = finding(
+        "undocumented AssemblyScript export",
+        "sdk/assemblyscript/assembly/a.ts:23",
+    );
+    let page = "Answer.page(\"a\").with(\"b\", 1)";
+    assert_eq!(
+        sdk_findings(&[("a.ts", sdk)], &[&format!("{page}.status(200);")]),
+        std::slice::from_ref(&status)
+    );
+    let unreached = |line| {
+        finding(
+            "AssemblyScript export in no fixture",
+            &format!("sdk/assemblyscript/assembly/a.ts:{line}"),
+        )
+    };
+    assert_eq!(
+        sdk_findings(&[("a.ts", sdk)], &[page]),
+        [status.clone(), unreached(23)]
+    );
+    assert_eq!(
+        sdk_findings(&[("a.ts", sdk)], &["status page"]),
+        [status, unreached(15)]
+    );
+}

@@ -359,7 +359,8 @@ const DECLARATIONS: [&str; 7] = [
 /// Every export in `sdk` (its sources) has a documentation comment, `/** … */`, above it and its
 /// decorators. Every name that plugins can use is named in one of `fixtures` (the sources of its
 /// fixture plugins), as a whole word: the exports of `index.ts`, and the members of the namespaces
-/// of every source.
+/// of every source. So is every method of a class that is exported, but not those that the SDK itself
+/// calls, such as the one that writes a value for the host.
 #[must_use]
 pub fn assemblyscript_findings(sdk: &[ConfigFile], fixtures: &[ConfigFile]) -> Vec<Finding> {
     sdk.iter()
@@ -367,11 +368,15 @@ pub fn assemblyscript_findings(sdk: &[ConfigFile], fixtures: &[ConfigFile]) -> V
             let lines: Vec<&str> = file.text.lines().collect();
             let index = file.path.rsplit('/').next() == Some(ASSEMBLYSCRIPT_INDEX);
             let at = |line: usize| format!("{}:{}", file.path, line + 1);
+            let methods = methods(&lines);
             let undocumented = lines
                 .iter()
                 .enumerate()
-                .filter(|(number, line)| declared(line).is_some() && !documented(&lines, *number))
-                .map(|(number, _)| {
+                .filter(|(_, line)| declared(line).is_some())
+                .map(|(number, _)| number)
+                .chain(methods.iter().map(|(number, _)| *number))
+                .filter(|number| !documented(&lines, *number))
+                .map(|number| {
                     Finding::new(
                         "source-rules: undocumented AssemblyScript export",
                         at(number),
@@ -380,8 +385,14 @@ pub fn assemblyscript_findings(sdk: &[ConfigFile], fixtures: &[ConfigFile]) -> V
                     )
                 })
                 .collect::<Vec<_>>();
+            let called = |name: &str| {
+                let call = format!(".{name}(");
+                sdk.iter().any(|source| source.text.contains(&call))
+            };
+            let methods = methods.into_iter().filter(|(_, name)| !called(name));
             let unnamed = usable(&lines, index)
                 .into_iter()
+                .chain(methods.map(|(number, name)| (number, name.to_owned())))
                 .filter(|(_, name)| !fixtures.iter().any(|fixture| names(&fixture.text, name)))
                 .map(|(number, name)| {
                     Finding::new(
@@ -413,6 +424,32 @@ fn declared(line: &str) -> Option<&str> {
         .unwrap_or(rest);
     let end = rest.find(|c: char| !is_identifier(c)).unwrap_or(rest.len());
     Some(&rest[..end])
+}
+
+/// The methods of the exported classes in `lines` that others may call, each with its line. The
+/// formatting of the SDK has a class at the start of a line, and its members two spaces in.
+fn methods<'a>(lines: &[&'a str]) -> Vec<(usize, &'a str)> {
+    let mut exported = false;
+    let mut found = Vec::new();
+    for (number, line) in lines.iter().enumerate() {
+        if !line.starts_with([' ', '}']) && !line.is_empty() {
+            exported = line.starts_with("export class ");
+        }
+        let member = line.strip_prefix("  ").filter(|_| exported);
+        let member = member.map(|member| member.strip_prefix("static ").unwrap_or(member));
+        found.extend(member.and_then(method).map(|name| (number, name)));
+    }
+    found
+}
+
+/// The name of the method that `member` begins, if it is one that others may call.
+fn method(member: &str) -> Option<&str> {
+    member
+        .split_once(['(', '<'])
+        .map(|(name, _)| name)
+        .filter(|name| {
+            !name.is_empty() && *name != "constructor" && name.chars().all(is_identifier)
+        })
 }
 
 /// Whether the declaration on line `number` of `lines` has a documentation comment above it and its

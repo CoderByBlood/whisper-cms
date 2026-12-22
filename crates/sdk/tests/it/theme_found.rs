@@ -1,0 +1,223 @@
+//! What was found and what lookups give, as the host writes it (specs/025-theme-runtime
+//! data-model.md *The data that a theme gets*).
+
+use whispercms::theme::{
+    Answer, FieldValue, Found, Html, Item, Items, Link, Listing, LookupError, Period, Request,
+    Site, Term, route,
+};
+use whispercms::{Host, Level, Recorder};
+
+/// A site whose request and whose found data are both `0`, and which writes to a recorder.
+struct Given(&'static str, Recorder);
+
+impl Host for Given {
+    fn write(&self, level: Level, text: &str) -> i32 {
+        self.1.write(level, text)
+    }
+    fn read(&self, into: &mut [u8]) -> i32 {
+        self.1.read(into)
+    }
+}
+
+impl Site for Given {
+    fn read_request(&self, into: &mut [u8]) -> i32 {
+        self.read_found(into)
+    }
+    fn read_found(&self, into: &mut [u8]) -> i32 {
+        let data = self.0.as_bytes();
+        if let Some(room) = into.get_mut(..data.len()) {
+            room.copy_from_slice(data);
+        }
+        i32::try_from(data.len()).unwrap_or(-1)
+    }
+    fn read_asset(&self, name: &str, into: &mut [u8]) -> i32 {
+        self.1.read_asset(name, into)
+    }
+    fn answer(&self, answer: &[u8]) -> i32 {
+        self.1.answer(answer)
+    }
+    fn find(&self, lookup: &[u8]) -> i32 {
+        self.1.find(lookup)
+    }
+    fn read_lookup(&self, into: &mut [u8]) -> i32 {
+        self.1.read_lookup(into)
+    }
+}
+
+fn found(json: &'static str) -> Found {
+    let site = Given(json, Recorder::new());
+    let found = site.found();
+    assert_eq!(site.1.lines(), []);
+    found
+}
+
+#[test]
+fn a_request_that_cannot_be_read_is_not_answered() {
+    fn handler(_: &Request, _: &Given) -> Answer {
+        Answer::page("index")
+    }
+    let site = Given("[1]", Recorder::new());
+    assert!(route(&site, 0, 0, &[handler]).is_err());
+    assert_eq!(site.1.answers(), Vec::<Vec<u8>>::new());
+    let lines = site.1.lines();
+    assert!(
+        lines[0].1.starts_with("route 0 could not be answered: "),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn an_item_has_every_field_that_the_host_gives() {
+    let found = found(
+        r#"{"kind":"item","new":1,"item":{"address":"/recipes/soup/","author":"ana",
+        "body":{"$value":"found.item.body"},"date":"2026-01-02T00:00:00Z","excerpt":"Short.",
+        "fields":{"vegan":true,"servings":4,"rating":4.5,"cuisine":"thai","with":["lime","rice"],
+        "best":{"address":"/recipes/curry/","title":"Curry"}},"image":"/media/a.jpg","kind":"item",
+        "parent":{"address":"/about/","title":"About"},"slug":"soup","sticky":false,"new":[],
+        "terms":{"tags":[{"address":"/tag/new/","name":"New","path":"new","slug":"new"}]},
+        "title":"Soup","type":"recipes","updated":"2026-01-05T00:00:00Z"}}"#,
+    );
+    assert_eq!(found.kind(), "item");
+    assert_eq!(found.clone().listing(), None);
+    let item = found.item().unwrap();
+    let text = |text: &str| Some(text.to_owned());
+    let link = |title: &str, address| Link {
+        title: title.to_owned(),
+        address: text(address),
+    };
+    assert_eq!(
+        (item.type_name.as_str(), item.sticky),
+        ("recipes", Some(false))
+    );
+    assert_eq!(
+        (item.date, item.image),
+        (text("2026-01-02T00:00:00Z"), text("/media/a.jpg"))
+    );
+    assert_eq!(item.parent, Some(link("About", "/about/")));
+    assert_eq!(item.body, Some(Html::example("found.item.body")));
+    let tag = Term {
+        name: "New".to_owned(),
+        slug: "new".to_owned(),
+        path: "new".to_owned(),
+        address: "/tag/new/".to_owned(),
+        ..Term::default()
+    };
+    assert_eq!(item.terms["tags"], [tag]);
+    let list = ["lime", "rice"].map(|one| FieldValue::Text(one.to_owned()));
+    let fields: Vec<_> = item.fields.into_values().collect();
+    let expected = [
+        FieldValue::Link(link("Curry", "/recipes/curry/")),
+        FieldValue::Text("thai".to_owned()),
+        FieldValue::Decimal(4.5),
+        FieldValue::Integer(4),
+        FieldValue::Bool(true),
+        FieldValue::List(list.to_vec()),
+    ];
+    assert_eq!(fields, expected);
+}
+
+#[test]
+fn a_listing_knows_its_pages_and_what_it_is_of() {
+    let archive = found(
+        r#"{"items":[{"title":"A"}],"kind":"archive","next":"/category/a/page/3/","page":2,"pages":3,
+        "previous":"/category/a/","term":{"address":"/category/a/","description":"First.","name":"A",
+        "parents":[],"path":"a","slug":"a","taxonomy":"categories"},"total":25}"#,
+    );
+    assert_eq!(archive.clone().item(), None);
+    let list = archive.listing().unwrap();
+    assert_eq!((list.page, list.pages, list.total), (2, 3, 25));
+    assert_eq!(list.next.as_deref(), Some("/category/a/page/3/"));
+    assert_eq!(list.term.unwrap().taxonomy.as_deref(), Some("categories"));
+    let days =
+        found(r#"{"items":[],"kind":"date-archive","date":{"year":2026,"month":1},"total":0}"#);
+    let period = Period {
+        year: 2026,
+        month: Some(1),
+        day: None,
+    };
+    assert_eq!(days.listing().unwrap().date, Some(period));
+}
+
+#[test]
+fn nothing_was_found_at_an_address_of_the_theme_s_own() {
+    for json in [r#"{"kind":"address"}"#, r#"{"kind":"not-found"}"#] {
+        let found = found(json);
+        assert_eq!(
+            (found.clone().item(), found.listing()),
+            (None, None),
+            "{json}"
+        );
+    }
+}
+
+/// A later host may write what this SDK does not know: then there is nothing, and the log says so.
+#[test]
+fn what_cannot_be_read_is_nothing_and_is_told() {
+    for json in ["", "7", r#"{"kind":"home","items":7}"#] {
+        let site = Given(json, Recorder::new());
+        assert_eq!(site.found(), Found::default());
+        let lines = site.1.lines();
+        assert_eq!(lines.len(), 1, "{json}");
+        assert!(lines[0].1.starts_with("the host's data is malformed: "));
+    }
+}
+
+fn named(title: &str) -> Item {
+    Item {
+        title: title.to_owned(),
+        ..Item::default()
+    }
+}
+
+#[test]
+fn a_recorder_has_the_content_that_a_test_gives() {
+    let listing = Listing {
+        items: vec![named("A")],
+        page: 1,
+        pages: 1,
+        total: 1,
+        ..Listing::default()
+    };
+    let found = Found::of_listing("home", listing);
+    let posts = ["A", "B", "C"].map(named).to_vec();
+    let site = Recorder::new()
+        .with_found(&found)
+        .with_item("/about/", named("About"))
+        .with_items("post", posts)
+        .with_asset("site.css", "/assets/site.css?v=1");
+    assert_eq!(site.found(), found);
+    assert_eq!(site.item("/about/"), Ok(Some(named("About"))));
+    assert_eq!(site.item("/none/"), Ok(None));
+    assert_eq!(
+        site.asset("site.css").as_deref(),
+        Some("/assets/site.css?v=1")
+    );
+    assert_eq!(site.asset("other.css"), None);
+    let second = site.items(&Items::of("post").per_page(2).page(2)).unwrap();
+    assert_eq!(
+        (second.items, second.pages, second.total),
+        (vec![named("C")], 2, 3)
+    );
+    let past = site.items(&Items::of("post").page(9)).unwrap();
+    assert_eq!((past.items.len(), past.total), (0, 3));
+    assert_eq!(site.items(&Items::of("recipes")), Ok(Listing::default()));
+    let denied = Recorder::new().denying_content();
+    assert_eq!(denied.items(&Items::of("post")), Err(LookupError::Denied));
+    let over = Recorder::new().over_lookups();
+    assert_eq!(over.item("/"), Err(LookupError::TooMany));
+}
+
+/// An item goes back to the host as it came, its body by name.
+#[test]
+fn an_item_can_be_passed_on() {
+    let item = Item {
+        body: Some(Html::example("lookup.1.body")),
+        ..named("A")
+    };
+    let answer = format!("{:?}", Answer::page("a").with("item", item));
+    assert!(
+        answer.contains(r#""body":{"$value":"lookup.1.body"}"#),
+        "{answer}"
+    );
+    assert!(!answer.contains("null"), "{answer}");
+}

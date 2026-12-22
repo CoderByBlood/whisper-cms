@@ -4,12 +4,17 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
+use application::templates::RenderSettings;
 use domain::template::Value;
+use domain::theme::AssetAddresses;
 use minijinja::value::{Enumerator, Object, ObjectRepr};
 
 /// The name under which the time zone of a rendering is kept; templates cannot reach names that
 /// begin with `__`.
 pub(crate) const ZONE: &str = "__zone";
+
+/// The name under which the addresses of the theme's assets are kept.
+pub(crate) const ASSETS: &str = "__assets";
 
 /// HTML that WhisperCMS cleaned, shared with the context. Only the formatter of text outputs it
 /// unchanged; anywhere else it is its text, and it is escaped as text is.
@@ -121,6 +126,13 @@ pub(crate) struct Zone(pub(crate) jiff::tz::TimeZone);
 /// Only the `date` filter reads it, by a name that templates cannot write.
 impl Object for Zone {}
 
+/// The addresses of the theme's assets.
+#[derive(Debug)]
+pub(crate) struct Addresses(pub(crate) AssetAddresses);
+
+/// Only the function `asset` reads it, by a name that templates cannot write.
+impl Object for Addresses {}
+
 /// `value` as the engine's value, which reads it where it is: text, lists, fields, and HTML are
 /// shared, not copied.
 pub(crate) fn convert(value: &Value) -> minijinja::Value {
@@ -135,10 +147,10 @@ pub(crate) fn convert(value: &Value) -> minijinja::Value {
     }
 }
 
-/// The root of a rendering: the fields of `context`, and the time zone. A context that is not
+/// The root of a rendering: the fields of `context`, the time zone, and the addresses of assets. A context that is not
 /// fields gives no names. Its own fields are the engine's values once for the rendering, since
 /// templates read them most; what they hold is read where it is.
-pub(crate) fn root(context: &Value, zone: jiff::tz::TimeZone) -> minijinja::Value {
+pub(crate) fn root(context: &Value, settings: &RenderSettings<'_>) -> minijinja::Value {
     let none = BTreeMap::new();
     let fields = match context {
         Value::Fields(fields) => fields.as_ref(),
@@ -146,11 +158,17 @@ pub(crate) fn root(context: &Value, zone: jiff::tz::TimeZone) -> minijinja::Valu
     };
     let mut root: BTreeMap<minijinja::Value, minijinja::Value> = fields
         .iter()
+        // Templates cannot name these, and they must not take the place of the guard's functions.
+        .filter(|(name, _)| !name.starts_with("__"))
         .map(|(name, value)| (minijinja::Value::from(name.as_str()), convert(value)))
         .collect();
     root.insert(
         minijinja::Value::from(ZONE),
-        minijinja::Value::from_object(Zone(zone)),
+        minijinja::Value::from_object(Zone(settings.time_zone.zone())),
+    );
+    root.insert(
+        minijinja::Value::from(ASSETS),
+        minijinja::Value::from_object(Addresses(settings.assets.clone())),
     );
     minijinja::Value::from_object(root)
 }

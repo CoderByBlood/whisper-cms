@@ -7,6 +7,7 @@ use std::path::Path;
 use application::extensions::{RawSettings, Toolchain, ToolchainError};
 use domain::extension::project::Language;
 use domain::extension::{EventName, HostInterface};
+use domain::theme::Routes;
 
 use super::verdict;
 
@@ -19,7 +20,7 @@ pub struct Projects<'a> {
     pub both: &'a Path,
     /// A folder with neither.
     pub neither: &'a Path,
-    /// A plugin of the SDK that compiles.
+    /// A plugin or a theme of the SDK that compiles.
     pub good: &'a Path,
     /// Its language.
     pub language: Language,
@@ -27,6 +28,8 @@ pub struct Projects<'a> {
     pub settings: &'a RawSettings,
     /// The events that it handles.
     pub handled: &'a BTreeSet<EventName>,
+    /// The routes that it answers, when it is a theme.
+    pub routes: Option<&'a Routes>,
 }
 
 /// Checks that `toolchain` tells no project from one of the wrong shape, and the language,
@@ -64,6 +67,9 @@ pub fn check(toolchain: &impl Toolchain, projects: &Projects<'_>) -> Result<(), 
     let handled = built
         .as_ref()
         .is_ok_and(|built| &built.handled == projects.handled);
+    let routes = built
+        .as_ref()
+        .is_ok_and(|built| built.routes.as_ref() == projects.routes);
     let host = built
         .as_ref()
         .is_ok_and(|built| built.host_interface.check(&HostInterface::CURRENT).is_ok());
@@ -91,6 +97,10 @@ pub fn check(toolchain: &impl Toolchain, projects: &Projects<'_>) -> Result<(), 
             (
                 handled,
                 "the module must handle the events that the project handles",
+            ),
+            (
+                routes,
+                "the module must answer the routes of a theme, in their order",
             ),
             (
                 host,

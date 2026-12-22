@@ -5,6 +5,7 @@ mod address;
 mod anchor;
 mod names;
 mod permitted;
+mod text;
 
 pub use address::AddressUse;
 pub(crate) use address::{absolute, plain};

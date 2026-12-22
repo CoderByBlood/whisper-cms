@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use adapter_templates::{Compiled, Templates};
-use application::templates::{TemplateEngine, TemplateSource};
+use application::templates::{RenderSettings, TemplateEngine, TemplateSource};
 use domain::configuration::TimeZoneName;
 use domain::template::{RenderReason, TemplateLanguage, TemplateName, Value};
 
@@ -40,7 +40,7 @@ fn compiled(theme: Theme<'_>) -> Compiled {
         })
         .collect();
     Templates
-        .compile(TemplateLanguage::Jinja, &sources)
+        .compile(TemplateLanguage::Jinja, &sources, &[])
         .unwrap()
 }
 
@@ -52,7 +52,7 @@ fn render(templates: &Compiled, name: &str, context: &Value) -> Result<String, R
             templates,
             &TemplateName::new(name).unwrap(),
             context,
-            &TimeZoneName::utc(),
+            &RenderSettings::new(&TimeZoneName::utc()),
             &mut out,
         )
         .map(|()| out)
@@ -149,7 +149,7 @@ fn a_template_that_works_too_long_stops_within_a_tenth_of_a_second() {
             &templates,
             &TemplateName::new(name).unwrap(),
             &context,
-            &TimeZoneName::utc(),
+            &RenderSettings::new(&TimeZoneName::utc()),
             &mut out,
         );
         let elapsed = started.elapsed();

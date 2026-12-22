@@ -7,6 +7,7 @@ use adapter_toolchain::{Compilers, Folders};
 use application::extensions::RawSettings;
 use domain::extension::EventName;
 use domain::extension::project::Language;
+use domain::theme::{Route, Routes};
 use testkit::conformance::{folder, toolchain};
 
 use crate::support::{fixture, scratch, write};
@@ -23,6 +24,16 @@ fn hello(description: &str) -> RawSettings {
     }
 }
 
+/// The routes of the fixture `theme-small`, `first` before the others.
+fn small_routes(first: [&str; 3]) -> Result<Routes, String> {
+    let all = first
+        .into_iter()
+        .chain(["GET archive:categories", "GET /hello/{name}/"]);
+    let routes: Result<Vec<Route>, _> = all.map(Route::parse).collect();
+    let routes = routes.map_err(|error| error.to_string())?;
+    Routes::new(routes).map_err(|problems| format!("{problems:?}"))
+}
+
 #[test]
 fn the_compilers_conform_in_both_languages() -> Result<(), String> {
     let root = scratch()?;
@@ -32,23 +43,41 @@ fn the_compilers_conform_in_both_languages() -> Result<(), String> {
     fs::create_dir_all(&neither).map_err(|error| error.to_string())?;
     let handled = BTreeSet::from([EventName::RequestReceived]);
     let settings = hello("Logs the path of each request.");
-    for (language, folder) in [
-        (Language::Rust, "rust"),
-        (Language::AssemblyScript, "assemblyscript"),
+    // Those of Rust are in the order of the source, and those of AssemblyScript in that of the
+    // documentation, before those of `package.json`.
+    let in_rust = small_routes(["GET fallback", "GET home", "GET post"])?;
+    let in_assemblyscript = small_routes(["GET home", "GET post", "GET fallback"])?;
+    let small = RawSettings {
+        id: Some("fixtures/theme-small".to_owned()),
+        name: Some("Small theme".to_owned()),
+        ..hello("Answers the front page, posts, categories, and an address of its own.")
+    };
+    for (language, folder, routes) in [
+        (Language::Rust, "rust", &in_rust),
+        (
+            Language::AssemblyScript,
+            "assemblyscript",
+            &in_assemblyscript,
+        ),
     ] {
-        let good = fixture(folder, "hello");
-        toolchain::check(
-            &Compilers::new(),
-            &toolchain::Projects {
-                missing: &root.path().join("missing"),
-                both: &both,
-                neither: &neither,
-                good: &good,
-                language,
-                settings: &settings,
-                handled: &handled,
-            },
-        )?;
+        for (name, settings, handled, routes) in [
+            ("hello", &settings, &handled, None),
+            ("theme-small", &small, &BTreeSet::new(), Some(routes)),
+        ] {
+            toolchain::check(
+                &Compilers::new(),
+                &toolchain::Projects {
+                    missing: &root.path().join("missing"),
+                    both: &both,
+                    neither: &neither,
+                    good: &fixture(folder, name),
+                    language,
+                    settings,
+                    handled,
+                    routes,
+                },
+            )?;
+        }
     }
     Ok(())
 }

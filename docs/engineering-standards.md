@@ -252,7 +252,8 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   crate that depends on `opentelemetry-proto` and `prost` directly. Conventions for using them are in [observability.md](observability.md).
 - **Configuration and Git:** `domain` uses `url` (base and repository addresses), `jiff` with its
   bundled time zone database (so every platform accepts the same names), and `sha2` (the
-  configuration fingerprint); `application` uses `strsim` for "did you mean" suggestions. Only
+  configuration fingerprint); `domain` also uses `serde_json`, for the JSON that themes and the host
+  exchange (specs/025-theme-runtime); `application` uses `strsim` for "did you mean" suggestions. Only
   `adapter-config` parses TOML (`toml`), and only `adapter-git` uses Git (`gix`, default features
   off, with `sha1`, `index`, `fsck`, `credentials`, and the blocking network client over
   `reqwest` with rustls, `aws-lc-rs`, and the platform's trust store), so the file format and the

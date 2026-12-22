@@ -1,4 +1,4 @@
-# The Rust fixture plugins of the SDK's tests: one workspace, outside the repository's own, built for
+# The Rust fixture plugins and themes of the SDK's tests: one workspace, outside the repository's own, built for
 # `wasm32-unknown-unknown` by `whisper extension build` (specs/024-extension-sdk/research.md R19).
 # The projects named `broken-*` must fail to compile.
 [workspace]
@@ -17,6 +17,11 @@ members = [
     "broken-unknown-event",
     "broken-wrong-data",
     "broken-twice",
+    "theme-parity",
+    "theme-small",
+    "broken-theme-name",
+    "broken-theme-fallback",
+    "broken-theme-route",
 ]
 resolver = "3"
 

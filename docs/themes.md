@@ -1,0 +1,570 @@
+# Themes
+
+A **theme** decides how a site looks. It is an [extension](extensions.md): a signed package with a WebAssembly
+module, [templates](templates.md), and assets, such as style sheets. The module's **handlers** choose, for each kind
+of page, which template shows it and which values the template gets. WhisperCMS finds the content, runs the handler
+in a sandbox, renders the template, and sends the page.
+
+Exactly one theme shows a site, the **active** theme, which `site.toml` names. Without one, or when it fails, visitors
+get the site's content on WhisperCMS's [built-in pages](#the-built-in-pages).
+
+- To use a theme: [Choose a theme](#choose-a-theme).
+- To write one: [Write a theme](#write-a-theme), in Rust or in AssemblyScript.
+
+## Choose a theme
+
+1. Install the theme's package in the working copy of the site, as [Use an extension](extensions.md#use-an-extension)
+   describes. `whisper extension install` lists the theme's routes, what it requests, and the lines that grant that.
+2. Name it in `site.toml`:
+
+   ```toml
+   [site]
+   theme = "acme/plain"
+   ```
+
+3. Run `whisper validate`. It reports a theme that is not installed, is refused, or has addresses that the site
+   needs itself ([Problems](#problems)).
+4. Commit the changes with your signature, and start the server with that commit. Its line `theme` names the theme.
+
+Other themes may be installed. They are checked, and never run. To go back to the built-in pages, delete the setting.
+A server keeps its theme until it is started again.
+
+## Write a theme
+
+You need `whisper`, and for Rust the target `wasm32-unknown-unknown`, or for AssemblyScript Node.js, as for a
+[plugin](extensions.md#start-a-project).
+
+### Start
+
+```sh
+whisper extension new plain --id acme/plain --kind theme --language rust
+cd plain
+whisper extension build
+whisper extension test
+```
+
+With `--language assemblyscript`, run `npm install` before you build. The new project is a whole theme:
+
+| Files | What they are |
+| ----- | ------------- |
+| `src/lib.rs`, or `assembly/index.ts` | A handler for each kind of page. |
+| `templates/` | The pages. `layout.html` is what is around each of them. |
+| `assets/` | The style sheet, and the script of the [light and dark modes](#light-and-dark-modes). |
+| `tests/pages.toml` | A test that asks for every kind of page. |
+| `tests/site/` | The small site that the tests show. |
+
+Change the templates and the style sheet for another look. For that alone you need no line of Rust or AssemblyScript.
+
+### See it on your site
+
+Seal and sign the package, install it in a site, and choose it there:
+
+```sh
+whisper extension seal package
+ssh-keygen -Y sign -f ~/.ssh/your-key -n whispercms-extension package/files.sha256
+whisper extension install package --site path/to/site
+```
+
+After a change, build, seal, sign, and install again with `--replace`, commit, and start the server again.
+`whisper extension test` is quicker while you work: it needs no key, no server, and no commit.
+
+### Handlers
+
+A handler gets the request, and gives an **answer**. This theme shows posts with others of the same author, has
+addresses of its own, `/topics/<name>/`, and shows everything else with one template. In the new project, put it in the
+place of the starter's handlers, and delete the starter's tests, `tests/pages.toml` and, in Rust, `tests/pages.rs`.
+
+In Rust, `src/lib.rs`:
+
+<!-- example: rust src/lib.rs -->
+```rust
+//! Posts with others of their author, and a page for each topic.
+
+use whispercms::theme::{Answer, Items, Request, Site};
+
+/// A post, and at most five of its author's.
+fn post(_: &Request, site: &impl Site) -> Answer {
+    let answer = Answer::page("post").value("item", "found.item");
+    let author = site.found().item().map(|item| item.author);
+    let latest = Items::of("post").author(&author.unwrap_or_default());
+    match site.items(&latest.per_page(5)) {
+        Ok(_) => answer.value("others", "lookup.1.items"),
+        // The site does not grant `read-content`.
+        Err(_) => answer,
+    }
+}
+
+/// `/topics/<name>/`: the posts of the category `<name>`.
+fn topic(request: &Request, site: &impl Site) -> Answer {
+    let name = request.segment("name").unwrap_or_default();
+    match site.items(&Items::of("post").term("categories", name)) {
+        Ok(list) if list.total > 0 => Answer::page("topic")
+            .with("heading", name)
+            .with("total", list.total)
+            .value("posts", "lookup.1.items")
+            .header("cache-control", "max-age=300"),
+        _ => Answer::page("not-found")
+            .status(404)
+            .with("heading", "No such topic"),
+    }
+}
+
+/// Everything else.
+fn any(_: &Request, _: &impl Site) -> Answer {
+    Answer::page("any").value("found", "found")
+}
+
+whispercms::theme! {
+    fallback: any,
+    post: post,
+    address("/topics/{name}/"): topic,
+}
+```
+
+In AssemblyScript, `assembly/index.ts`:
+
+<!-- example: assemblyscript assembly/index.ts -->
+```ts
+// Posts with others of their author, and a page for each topic.
+
+import { Answer, Items, Request, site } from "@whispercms/sdk";
+
+/** A post, and at most five of its author's. */
+export function post(request: Request): Answer {
+  const answer = Answer.page("post").value("item", "found.item");
+  const item = site.found().item;
+  const latest = Items.of("post").author(item != null ? item.author : "");
+  // Without the capability `read-content`, there is no list.
+  if (site.items(latest.perPage(5)) == null) return answer;
+  return answer.value("others", "lookup.1.items");
+}
+
+/** `/topics/<name>/`: the posts of the category `<name>`. */
+export function topic(request: Request): Answer {
+  const segment = request.segment("name");
+  const name = segment != null ? segment : "";
+  const list = site.items(Items.of("post").term("categories", name));
+  if (list == null || list.total == 0) {
+    return Answer.page("not-found").status(404).with("heading", "No such topic");
+  }
+  return Answer.page("topic")
+    .with("heading", name)
+    .with("total", list.total)
+    .value("posts", "lookup.1.items")
+    .header("cache-control", "max-age=300");
+}
+
+/** Everything else. */
+export function fallback(request: Request): Answer {
+  return Answer.page("any").value("found", "found");
+}
+```
+
+There, a function's name says what it answers, and `package.json` binds the others. Both themes also run where a site
+does not grant them `read-content`, because their settings name it in `optional`. In `package.json`:
+
+<!-- example: assemblyscript package.json -->
+```json
+{
+  "whispercms": {
+    "kind": "theme",
+    "routes": { "/topics/{name}/": "topic" },
+    "optional": ["read-content"]
+  }
+}
+```
+
+In `Cargo.toml`:
+
+<!-- example: rust Cargo.toml -->
+```toml
+[package.metadata.whispercms]
+optional = ["read-content"]
+```
+
+The templates are the same in both languages. `templates/any.html`:
+
+<!-- example: both templates/any.html -->
+```html
+{% extends "layout" %}
+
+{% block title %}{{ found.item.title|default(site.title) }}{% endblock %}
+
+{% block main %}
+{%- if found.item %}
+<h1>{{ found.item.title }}</h1>
+{{ found.item.body }}
+{%- elif found.kind == "not-found" %}
+<h1>Not found</h1>
+{%- else %}
+<h1>{{ found.term.name|default(site.title) }}</h1>
+{%- for item in found.items %}
+<p><a href="{{ item.address }}">{{ item.title }}</a></p>
+{%- endfor %}
+{%- endif %}
+{% endblock %}
+```
+
+`templates/topic.html`:
+
+<!-- example: both templates/topic.html -->
+```html
+{% extends "layout" %}
+
+{% block main %}
+<h1>{{ heading }}: {{ total }}</h1>
+{%- for post in posts %}
+<p><a href="{{ post.address }}">{{ post.title }}</a></p>
+{%- endfor %}
+{% endblock %}
+```
+
+### Test it
+
+`tests/topics.toml` asks for addresses of the site beside it, as a visitor would, and says what each must give:
+
+<!-- example: both tests/topics.toml -->
+```toml
+format = 1
+site = "site"
+
+[[test]]
+name = "a topic has its posts"
+moment = 2026-12-21T09:00:00Z
+
+[[test.step]]
+get = "/topics/boats/"
+[test.step.expect]
+outcome = "completed"
+route = "/topics/{name}/"
+status = 200
+template = "topic"
+headers = { cache-control = "max-age=300" }
+context = { heading = "boats", total = 2 }
+page = ["<h1>boats: 2</h1>", ">First</a>"]
+page-without = ["Third"]
+
+[[test.step]]
+get = "/topics/cars/"
+expect = { status = 404, page = ["No such topic"] }
+
+[[test]]
+name = "a post is shown without the right to look up others"
+moment = 2026-12-21T09:00:00Z
+grants = ["log"]
+
+[[test.step]]
+get = "/2026/12/17/first/"
+expect = { route = "post", context = { "item.title" = "First" }, denied = { read-content = 1 } }
+```
+
+```sh
+whisper extension build
+whisper extension test
+```
+
+The harness answers as a server does, with the same checks, limits, and capabilities. Only the package is run: a
+`theme` in the `site.toml` of the test's site is ignored. The second test runs the theme as on a site that does not grant
+it `read-content`.
+
+These keys come beside those of [plugins' tests](extensions.md#test):
+
+| Key | Type | Meaning |
+| --- | ---- | ------- |
+| `site` | text | The folder of a site, relative to the test file: `site.toml`, `content/`, and `media/`. Required. |
+| `[[test]]` `moment` | date and time | The moment of every request of the test. Required. |
+| `[[test.step]]` `get` | text | The address to ask for, with its query. A theme has `get`, and a plugin `send`. |
+| `headers` | table of texts | The headers of the request. |
+| `expect.route` | text | What the route answers, without its method: `post`, `item:recipes`, `/topics/{name}/`, `fallback`. |
+| `expect.status` | integer | The status of the answer. |
+| `expect.template` | text | The template that was rendered. |
+| `expect.headers` | table of texts | Headers of the answer; two of one name are joined with `, `. |
+| `expect.context` | table | Values that the template got, by their paths, such as `"item.title"`: texts, numbers, and booleans. |
+| `expect.page` | array of texts | Texts that the page has. |
+| `expect.page-without` | array of texts | Texts that it does not have. |
+| `expect.redirect` | text | The address that visitors are sent to. |
+
+Besides the outcomes of plugins, `expect.outcome` may be `bad-answer`, for an [answer](#answers) that cannot be used, and
+`not-called`, for an address that WhisperCMS answers without the theme, such as a redirect of the site. When a theme
+fails, the step has no page: a test never passes on a built-in page.
+
+In Rust, `whispercms-test` has the same: `Plugin::build(…).test(…).site(…).moment(…).send(Step::get(…))`, with
+`Expect::route`, `status`, `template`, `header`, `context`, `page`, `page_without`, and `redirect`.
+
+## Routes
+
+A **route** says which addresses a handler answers. The build writes them into the [manifest](extensions.md#the-manifest),
+as `GET` and one of these:
+
+| Route | What it answers | Rust: `theme!` | AssemblyScript |
+| ----- | --------------- | -------------- | -------------- |
+| `home` | the listing of posts, each page of it | `home` | `home` |
+| `post` | a post | `post` | `post` |
+| `page` | a page | `page` | `page` |
+| `item:recipes` | an item of the declared type `recipes` | `item("recipes")` | `routes` |
+| `listing:recipes` | the listing of that type | `listing("recipes")` | `routes` |
+| `archive:categories` | the archive of a term of a taxonomy: `categories`, `tags`, or a declared one | `archive("categories")` | `routes` |
+| `author-archive` | the archive of an author | `author_archive` | `authorArchive` |
+| `date-archive` | the archive of a year, a month, or a day | `date_archive` | `dateArchive` |
+| `not-found` | an address with nothing that visitors see | `not_found` | `notFound` |
+| `/topics/{name}/` | addresses of the theme's own | `address("/topics/{name}/")` | `routes` |
+| `fallback` | every page that no other route answers | `fallback` | `fallback` |
+
+- Every theme has the route `fallback`. A page kind that a site has and the theme does not know goes there.
+- `routes` are those that `package.json` binds to a function, as in the example above.
+- WhisperCMS finds out what is at an address, as `whisper address resolve` shows. A theme cannot change it: it cannot make a
+  draft visible or put another page in the place of a post.
+- A handler for `GET` also answers `HEAD`. Other methods are refused (405) before a handler runs.
+- Redirects, `media/`, the theme's assets, and `/_whisper/health` are answered without the theme.
+- `start` may also be registered, as for a plugin. It runs once when a server starts. Nothing stays in the module's memory
+  from it, or from one request to the next.
+
+An **address of the theme's own** has at most 8 segments, and each is either fixed text or a name in braces, which any
+one segment matches. No two may match the same address, and none may be below `/_whisper/` or `/assets/`. Content comes
+first: `whisper validate` reports an address that content, a listing, an archive, a redirect, or media of the site
+could have (`route-taken`), and visitors would see that instead. Like the site's own addresses, they end in `/`, and an
+address without it is redirected.
+
+## What a handler gets
+
+### The request
+
+| Rust | AssemblyScript | What it is |
+| ---- | -------------- | ---------- |
+| `route` | `route` | the route, without its method |
+| `method` | `method` | `GET`, also for `HEAD` |
+| `path` | `path` | the path, as the visitor asked for it |
+| `query`, `query("q")` | `queries`, `query("q")` | the values of the query, decoded; and the first of one name |
+| `segments`, `segment("name")` | `segments`, `segment("name")` | what the named segments of the address matched |
+| `headers` | `headers` | the [headers that events show](extensions.md#the-data-of-an-event), and no other |
+| `cut` | `cut` | which values were too long and are cut |
+| `moment` | `moment` | the moment of the request, in RFC 3339 |
+| `site` | `site` | the site |
+| `found` | `found` | the kind of what was found |
+
+`site` has `title`, `description` if there is one, `address`, `home` (the path of the front page), and `time_zone`
+(`timeZone` in AssemblyScript). A handler never gets the visitor's address, a cookie, or a password. All of an answer is for
+`moment`: a post scheduled for later is not there yet, whatever else is asked.
+
+### What was found
+
+`site.found()` gives what is at the address. In a template it is a value of the answer: with `.value("found", "found")`, the
+template has `found.item.title`. These are the names in templates and in the paths of `value`. In Rust they are the same, but
+`type` is `type_name`; in AssemblyScript they are written `perPage` instead of `per_page`. A value that is not set is not there: a template
+shows nothing for it, Rust has `None`, and AssemblyScript `null`.
+
+`found.kind` is `home`, `post`, `page`, `item`, `listing`, `archive`, `author-archive`, `date-archive`, or `not-found`. An item is in
+`found.item`:
+
+| Of an item | What it is |
+| ---------- | ---------- |
+| `kind` | `post`, `page`, or `item` |
+| `type` | `post`, `page`, or the name of the declared type |
+| `title` | its title |
+| `address` | its address on the site, if it has one |
+| `slug` | its name in addresses |
+| `date` | when it was published, if it is dated |
+| `updated` | when it was last updated, if it says so |
+| `author` | its author |
+| `excerpt` | its excerpt, or the first 55 words of its text |
+| `sticky` | whether it stays at the top of listings, if it is dated |
+| `image` | the address of its featured image, if it has one |
+| `parent` | the `title` and `address` of the page above it, if visitors see that |
+| `terms` | its terms by taxonomy, such as `terms.categories`: each with `name`, `slug`, `path`, and `address` |
+| `fields` | the values of its declared fields, such as `fields.servings`; a reference to an item has `title` and `address` |
+| `body` | its body, as cleaned HTML; not in listings |
+
+The kinds of listings and archives have their values in `found` itself:
+
+| Of a listing | What it is |
+| ------------ | ---------- |
+| `items` | the items of this page |
+| `page` | the number of this page, from 1 |
+| `pages` | how many pages there are |
+| `total` | how many items there are on all pages |
+| `previous` | the address of the page before, if there is one |
+| `next` | the address of the page after, if there is one |
+| `type` | the type of the items, of `home` and `listing` |
+| `term` | the term of an `archive`: `taxonomy`, `name`, `slug`, `path`, `description` if there is one, `address`, and `parents`, the highest first |
+| `author` | the author, of an `author-archive` |
+| `date` | the `year`, `month`, and `day` of a `date-archive`, as far as it has them |
+
+### Lookups
+
+A handler can ask for more published content, up to 20 times. This needs the capability `read-content`, which the build
+writes into the manifest when the module uses it, and which a site grants or not.
+
+| Rust | AssemblyScript | What it gives |
+| ---- | -------------- | ------------- |
+| `site.item("/about/")` | `site.item("/about/")` | the item at an address, with its body |
+| `site.items(&Items::of("post"))` | `site.items(Items.of("post"))` | a page of the items of a type, as a listing |
+| `.term("categories", "guides/rust")` | the same | only those with a term, or one below it |
+| `.author("ana")` | the same | only those of an author |
+| `.date("2026-12")` | the same | only those of a year, a month, or a day |
+| `.field("servings", Test::AtLeast, 4)` | `.field("servings", ">=", 4)` | only those with such a value; also `Is` `=`, `AtMost` `<=`, and `Contains` `contains`; at most 8 |
+| `.ascending("price")`, `.descending("price")` | the same | in the order of a field |
+| `.page(2)`, `.per_page(10)` | `.page(2)`, `.perPage(10)` | another page, and its size: the site's own without it |
+| `.with_bodies()` | `.withBodies()` | with the bodies |
+
+One lookup uses one of `term`, `author`, `date`, and fields. The site must declare the fields
+[`queryable`](configuration.md). What visitors do not see is not found, as if it did not exist.
+What the first lookup gave is in the answer's paths as `lookup.1`, such as `lookup.1.items`, that of the second as `lookup.2`, and so
+on. When a lookup is not granted, or was one too many, Rust gives a `LookupError`, and AssemblyScript `null` with the
+reason in `site.lastError`.
+
+## Answers
+
+| Rust and AssemblyScript | What it does |
+| ----------------------- | ------------ |
+| `Answer::page("post")`, `Answer.page("post")` | shows the template `post` |
+| `.with("heading", value)` | gives the template a value of the handler's own: text, a number, a boolean, a list, or fields |
+| `.value("item", "found.item")` | gives it a value of WhisperCMS, by its path in `found` or `lookup.<n>` |
+| `.status(410)` | sets the status: 200 to 203, or 400 to 599; without it, 404 for `not-found`, and 200 otherwise |
+| `.header("cache-control", "max-age=300")` | sets a header |
+| `Answer::redirect("/about/")`, `Answer.redirect("/about/")` | sends the visitor to an address of the site (302), or for good with `.permanent()` (301) |
+
+**HTML** comes only from templates and from WhisperCMS. A handler can pass a body on, with `value` or as the `body` of an item, and
+cannot read or make one; every text that it gives is [escaped](templates.md#escaping). The template also has `site`, unless the
+handler gives a value of that name.
+
+A handler that fails, takes too long, or gives an answer that cannot be used fails alone. The visitor gets the
+[built-in page](#the-built-in-pages) of what they asked for, whole, or a short error page (500) at an address of the theme's
+own. The log says why, with the route, and the failure counts towards [quarantine](extensions.md#quarantine).
+
+### Headers
+
+A theme can set these, and an answer with another cannot be used:
+
+| Header | Note |
+| ------ | ---- |
+| `cache-control` | Without it, `no-cache`: caches ask again before they use a page. |
+| `content-language` | |
+| `content-security-policy` | Sent beside `base-uri 'none'; object-src 'none'; frame-ancestors 'self'`, which every page has: it can only be stricter. |
+| `cross-origin-opener-policy` | |
+| `link` | May be given more than once. |
+| `permissions-policy` | |
+| `referrer-policy` | |
+| `retry-after` | |
+| `vary` | May be given more than once. |
+| `x-robots-tag` | |
+
+`Content-Type` is always `text/html; charset=utf-8`, and browsers are told not to guess. There is no `Set-Cookie`: what a page keeps, it
+keeps in the browser. The theme's own scripts and styles run, in its templates and its assets.
+
+## Assets
+
+The files in `assets/` are served as they were signed, at `/assets/` below the site's base address. `asset("site.css")` in a
+template, or `site.asset("site.css")` in a handler, gives such an address with a version, `/assets/site.css?v=b4d5deb2f19a59cc`,
+which changes when the file does, so browsers keep it for a year. The name is the path below `assets/`. A template that names a file that is
+not there is a problem of the theme (`template-asset-missing`). Without the version, the address works too, and browsers ask
+again each time.
+
+The name of a file must end in one of these:
+
+| Of | Endings |
+| -- | ------- |
+| Styles and scripts | `css`, `js`, `mjs`, `wasm`, `json`, `map`, `webmanifest`, `xml`, `xsl`, `xslt`, `rss`, `atom` |
+| Images | `jpg`, `jpeg`, `jfif`, `png`, `gif`, `webp`, `avif`, `apng`, `bmp`, `ico`, `tif`, `tiff`, `heic`, `svg` |
+| Fonts | `woff`, `woff2`, `ttf`, `otf` |
+| Sound and video | `mp3`, `m4a`, `aac`, `oga`, `ogg`, `opus`, `wav`, `flac`, `weba`, `mp4`, `m4v`, `webm`, `ogv`, `mov`, `vtt` |
+| Documents | `pdf`, `txt`, `md`, `csv`, `ics`, `epub`, `rtf`, `doc`, `docx`, `xls`, `xlsx`, `ppt`, `pptx`, `odt`, `ods`, `odp`, `zip`, `gz`, `tar`, `7z` |
+
+## Light and dark modes
+
+A new project shows how a theme has both without cookies and without help from the server, so that pages stay the same
+for everyone and can be cached.
+
+1. `assets/site.css` has a pair of colours for each use. `color-scheme: light dark` lets the device choose, and the attribute
+   `data-mode` of the page overrules it:
+
+   <!-- part: theme/assets/site.css -->
+   ```css
+   :root {
+     color-scheme: light dark;
+     --page: light-dark(#ffffff, #14171c);
+   ```
+
+   <!-- part: theme/assets/site.css -->
+   ```css
+   :root[data-mode="dark"] {
+     color-scheme: dark;
+   }
+   ```
+
+2. `assets/mode.js` keeps the visitor's choice in the browser's local storage, and sets the attribute from it:
+
+   <!-- part: theme/assets/mode.js -->
+   ```js
+   const choice = kept();
+   if (choice === "light" || choice === "dark") root.dataset.mode = choice;
+   ```
+
+3. `templates/layout.html` loads the script in the `<head>`, without `defer` or `async`, so that it runs before the page is
+   drawn. Otherwise a dark page would flash white first:
+
+   <!-- part: theme/templates/layout.html -->
+   ```html
+   <script src="{{ asset("mode.js") }}"></script>
+   <link rel="stylesheet" href="{{ asset("site.css") }}">
+   ```
+
+4. The switch is a button that the layout hides, and the script shows: without scripts, the device's mode is used, and
+   there is no button that does nothing.
+
+## The built-in pages
+
+WhisperCMS shows the site on plain pages of its own when no theme is named, when the named one cannot be loaded, and whenever the theme
+gives no answer: its handler failed, it is in quarantine, or no place was free for it.
+
+- They are there for the front page, every post, page, and item of a declared type, listings, archives, and *not found*. They have
+  the site's title, the content with its title, date, author, and body, and links to the other pages of a listing.
+- They do not show declared fields: only a theme knows what those mean.
+- They follow the device's light or dark mode, need no script, and cannot be configured.
+- Caches do not keep them, so visitors see the theme again as soon as it answers.
+- An address of the theme's own has none. While the theme fails, visitors get a short error page there: 500, or 503 while the
+  theme is in quarantine or has no free place, with the seconds to wait in `Retry-After`.
+
+A theme that answers 404 for a published item hides it only while the theme works: a built-in page shows it. Keep what must not be
+seen as a draft.
+
+## Limits
+
+An invocation of a handler has [the limits of every invocation](extensions.md#what-an-invocation-may-take), and themes have 16 places of their
+own, apart from those of plugins. Rendering has [the limits of templates](templates.md#limits). Besides these:
+
+| What | At most |
+| ---- | ------- |
+| Routes of a theme | 200 |
+| Segments of an address of a theme's own | 8 |
+| An answer | 1 MiB |
+| Values inside each other in an answer | 32 |
+| Headers of an answer | 20 |
+| Names and values of all headers of an answer | 8 KiB |
+| The value of a header | 4,096 characters |
+| Parts of a path of `value` | 16 |
+| Lookups of a call | 20 |
+| Items of a lookup | 100 |
+| Items of a lookup with bodies | 20 |
+| Bodies of all lookups of a call | 8 MiB |
+| Conditions on fields in a lookup | 8 |
+
+A lookup takes 10,000 units of an invocation's work.
+
+## Problems
+
+[Extensions](extensions.md#problems) lists every problem of a package and what to do, and [Templates](templates.md#problems) those of
+templates. These are of themes only:
+
+| Code | Reported by | When |
+| ---- | ----------- | ---- |
+| `route-syntax`, `route-method`, `route-kind` | the build, and every check of the package | a route is not written as one, has another method than `GET`, or names a page kind that does not exist |
+| `route-twice`, `route-overlap` | the same | two routes answer the same |
+| `route-reserved` | the same | an address below `/_whisper/` or `/assets/` |
+| `route-too-many`, `route-fallback` | the same | more than 200 routes, or none for `fallback` |
+| `routes-without-handler`, `not-for-kind`, `theme-events` | every check of the package | the module does not answer routes, uses what only plugins may, or subscribes to events |
+| `asset-type` | the same | a file in `assets/` with another ending than those above |
+| `template-asset-missing` | the same | a template names a file that is not in `assets/` |
+| `theme-not-installed`, `theme-not-a-theme`, `theme-refused` | `whisper validate` | what `site.theme` names cannot show the site |
+| `route-taken`, `assets-taken` | `whisper validate` | the site needs an address of the theme itself; `whisper serve` warns, and content comes first |
+
+`whisper validate` also gives the notice `theme-not-chosen` when themes are installed and `site.toml` names none.

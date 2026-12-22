@@ -81,7 +81,7 @@ fn the_shipped_lists_name_the_clients_for_models_and_the_places_of_the_gateway()
     let path = parse_request_path(REQUEST_PATH).map_err(|f| format!("{f:?}"))?;
     assert!(path.gateway_modules.contains("application::models"));
     assert!(path.gateway_crates.contains("adapter-models"));
-    for name in ["domain", "application", "adapter-http"] {
+    for name in ["domain", "application", "adapter-http", "adapter-sandbox"] {
         assert!(path.crates.contains(name), "{name}");
     }
     Ok(())

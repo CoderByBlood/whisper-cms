@@ -167,8 +167,34 @@ impl LinkTarget {
     /// below the base address, percent-encoded.
     #[must_use]
     pub fn media_address(path: &RepositoryPath, suffix: &str, base: &BaseAddress) -> String {
+        Self::address_of(path.components(), suffix, base)
+    }
+
+    /// The address of a featured image, whose `path` is one inside `media/`, on a site at `base`.
+    ///
+    /// ```
+    /// use domain::configuration::BaseAddress;
+    /// use domain::content::LinkTarget;
+    /// use domain::repository::RepositoryPath;
+    ///
+    /// let base = BaseAddress::parse("https://example.com/blog/").unwrap();
+    /// let path = RepositoryPath::new("2026/a b.jpg").unwrap();
+    /// assert_eq!(LinkTarget::image_address(&path, &base), "/blog/media/2026/a%20b.jpg");
+    /// ```
+    #[must_use]
+    pub fn image_address(path: &RepositoryPath, base: &BaseAddress) -> String {
+        let parts = std::iter::once("media").chain(path.components());
+        Self::address_of(parts, "", base)
+    }
+
+    /// The address of `parts` below `base`, with `suffix` after it.
+    fn address_of<'a>(
+        parts: impl Iterator<Item = &'a str>,
+        suffix: &str,
+        base: &BaseAddress,
+    ) -> String {
         let mut address = base.path().to_owned();
-        for (index, part) in path.components().enumerate() {
+        for (index, part) in parts.enumerate() {
             if index > 0 {
                 address.push('/');
             }

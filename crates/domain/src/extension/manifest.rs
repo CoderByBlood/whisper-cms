@@ -13,6 +13,7 @@ use crate::configuration::{InvalidValue, text};
 use crate::policy::ExtensionId;
 use crate::repository::RepositoryPath;
 use crate::template::TemplateLanguage;
+use crate::theme::Routes;
 
 /// What an extension is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -172,6 +173,8 @@ pub struct Manifest {
     pub capabilities: Requests,
     /// The events it subscribes to.
     pub events: BTreeSet<EventName>,
+    /// The routes it answers: every theme has some, and no plugin (feature 25).
+    pub routes: Option<Routes>,
     /// The language its templates are written in; themes only (feature 23).
     pub template_language: Option<TemplateLanguage>,
 }
@@ -200,6 +203,7 @@ impl Manifest {
             homepage: None,
             capabilities: Requests::new(),
             events: BTreeSet::new(),
+            routes: None,
             template_language: None,
         })
     }
@@ -249,6 +253,10 @@ impl Manifest {
             .iter()
             .map(|event| quoted(event.as_str()))
             .collect();
+        let routes = self.routes.as_ref().map(|routes| {
+            let routes = routes.all().iter().map(|route| quoted(&route.to_string()));
+            format!("[{}]", routes.collect::<Vec<_>>().join(", "))
+        });
         let lines = [
             ("id", Some(quoted(&self.id.to_string()))),
             ("version", Some(quoted(&self.version.to_string()))),
@@ -266,6 +274,7 @@ impl Manifest {
                 "events",
                 (!events.is_empty()).then(|| format!("[{}]", events.join(", "))),
             ),
+            ("routes", routes),
             (
                 "template_language",
                 self.template_language

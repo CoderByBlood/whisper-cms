@@ -14,7 +14,7 @@ use rustls::ClientConfig;
 use testkit::acme::AcmeServer;
 use testkit::certificates::TestAuthority;
 use testkit::http::Connection;
-use testkit::http2::{Frames, Http2, frame, head, kind};
+use testkit::http2::{Frames, Http2, Windows, frame, head, kind};
 
 use crate::serve_automatic::Scene;
 use crate::serve_https::{BASE, visit};
@@ -68,7 +68,13 @@ impl Encrypted {
 
     /// How `visitor` asks with HTTP/2.
     fn http2(&self, visitor: usize) -> impl Ask + use<> {
-        let browser = Http2::open(self.server.address, HOST, &self.client("h2")).unwrap();
+        let browser = Http2::open(
+            self.server.address,
+            HOST,
+            &self.client("h2"),
+            Windows::BROWSER,
+        )
+        .unwrap();
         move |target: &str| {
             let from = address(visitor).to_string();
             let address = format!("https://{HOST}{target}");
@@ -102,8 +108,8 @@ fn an_idle_server_takes_little_memory() {
         let (mut first, mut second) = (site.http1(round), site.http2(round));
         for index in 0..50 {
             let target = format!("/2026/01/01/p{}/", round * 50 + index);
-            assert_eq!(first(&target).status, 503);
-            assert_eq!(second(&target).status, 503);
+            assert_eq!(first(&target).status, 200);
+            assert_eq!(second(&target).status, 200);
         }
     }
     thread::sleep(Duration::from_secs(1));
@@ -183,10 +189,22 @@ struct Attack {
     round: fn(u32) -> Vec<u8>,
 }
 
+/// Asks for as many answers as a connection may carry, in the first rounds.
+fn many_answers(round: u32) -> Vec<u8> {
+    if round < 100 {
+        frame(kind::HEADERS, 0x5, round * 2 + 1, &asks())
+    } else {
+        thread::sleep(Duration::from_millis(50));
+        Vec::new()
+    }
+}
+
 /// Every attack of research R15.
 fn attacks() -> Vec<Attack> {
     const NOTHING: &[(u16, u32)] = &[];
     const UNREAD: &[(u16, u32)] = &[(4, 0)];
+    /// Three pieces of a file, and a byte of the next.
+    const IN_PART: &[(u16, u32)] = &[(4, 80 * 1024 + 1)];
     let attack = |name, settings, round| Attack {
         name,
         settings,
@@ -223,14 +241,12 @@ fn attacks() -> Vec<Attack> {
         attack("settings", NOTHING, |_| {
             frame(kind::SETTINGS, 0, 0, &[]).repeat(100)
         }),
-        attack("unread answers", UNREAD, |round| {
-            if round < 100 {
-                frame(kind::HEADERS, 0x5, round * 2 + 1, &asks())
-            } else {
-                thread::sleep(Duration::from_millis(50));
-                Vec::new()
-            }
-        }),
+        attack("unread answers", UNREAD, many_answers),
+        Attack {
+            // As much for the whole connection as can be.
+            first: frame(kind::WINDOW_UPDATE, 0, 0, &0x7fff_0000_u32.to_be_bytes()),
+            ..attack("answers read in part", IN_PART, many_answers)
+        },
     ]
 }
 

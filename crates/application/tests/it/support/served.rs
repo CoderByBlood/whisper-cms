@@ -2,26 +2,67 @@
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
+use std::time::Instant;
+
+use application::extensions::RequestFacts;
 use application::index::{IndexBuild, IndexStore, IndexedItem, IndexedTerm};
 use application::serving::{Answer, AnswerError, Answers as _, ServedSite};
+use application::themes::{BuiltInPages, Themes};
 use domain::address::Permalinks;
-use domain::configuration::BaseAddress;
+use domain::configuration::{BaseAddress, SiteConfiguration};
 use domain::content::{ContentId, ContentItem, ContentKind, ContentPath};
 use domain::redirect::StoredRedirect;
 use jiff::Timestamp;
 use testkit::content::{GeneratedPost, sample_indexed_items};
 use testkit::fakes::{
-    FakeIndex, FakeIndexStore, FakeMarkup, FakeMediaFiles, FakeMetrics, FakeRenderedItems,
+    FakeExtensionStates, FakeIndex, FakeIndexStore, FakeMarkup, FakeMetrics, FakeRenderedItems,
+    FakeSandbox, FakeSiteFiles, FakeTemplates,
 };
 use testkit::resolution::{Site, addressed_items, generated_redirects, generated_site};
 
 use crate::history::{SITE, settings};
+use crate::nth::Nth;
 
 /// The base address with a path.
 pub const BLOG: &str = "https://example.com/blog/";
 
-pub type Served =
-    ServedSite<FakeIndex, FakeMediaFiles, FakeRenderedItems, FakeMarkup, &'static FakeMetrics>;
+pub type Served = ServedSite<
+    Nth<FakeIndex>,
+    FakeSiteFiles,
+    FakeRenderedItems,
+    FakeMarkup,
+    &'static FakeMetrics,
+    FakeSandbox,
+    FakeExtensionStates,
+    FakeTemplates,
+>;
+
+/// The site of `settings`, from the index of `store`, without a theme. The built-in pages say what
+/// they are.
+pub fn serve(store: &FakeIndexStore, settings: SiteConfiguration) -> Served {
+    let engine = FakeTemplates::default();
+    let sources = [
+        ("item", "built-in item"),
+        ("listing", "built-in listing"),
+        ("not-found", "built-in not found"),
+    ];
+    ServedSite {
+        index: Nth::never(store.open().unwrap()),
+        site: settings,
+        files: FakeSiteFiles::default(),
+        rendered: FakeRenderedItems::new(1 << 20),
+        markup: FakeMarkup,
+        metrics: Box::leak(Box::default()),
+        themes: Themes {
+            sandbox: FakeSandbox::default(),
+            states: FakeExtensionStates::default(),
+            built_in: BuiltInPages::compile(&engine, &sources),
+            engine,
+            active: None,
+            began: Instant::now(),
+        },
+    }
+}
 
 /// What a site is served from.
 pub struct Sample {
@@ -83,14 +124,7 @@ impl Sample {
             .with_taxonomies(self.build.taxonomies.clone())
             .with_content_types(self.build.types.clone())
             .unwrap();
-        ServedSite {
-            index: store.open().unwrap(),
-            site,
-            media: FakeMediaFiles::default(),
-            rendered: FakeRenderedItems::new(1 << 20),
-            markup: FakeMarkup,
-            metrics: Box::leak(Box::default()),
-        }
+        serve(store, site)
     }
 
     pub fn served(&self) -> Served {
@@ -107,5 +141,11 @@ pub fn ask(served: &Served, request: &str, moment: Timestamp) -> Result<Answer, 
     let (path, query) = request
         .split_once('?')
         .map_or((request, None), |(path, query)| (path, Some(query)));
-    served.answer(path, query, moment)
+    let asked = || RequestFacts {
+        method: "GET".to_owned(),
+        path: path.to_owned(),
+        query: query.map(str::to_owned),
+        headers: Vec::new(),
+    };
+    served.answer(served.find(path, moment)?, asked, moment)
 }

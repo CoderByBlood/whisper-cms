@@ -1,0 +1,17 @@
+# The site that the tests show with the theme. It is never served.
+schema = 1
+
+[site]
+title = "Sea & Salt"
+description = "Boats, and what to eat on them"
+base_address = "https://example.com/"
+time_zone = "UTC"
+
+[environments]
+production = "main"
+
+[permalinks]
+per_page = 2
+
+[types.recipes]
+name = "Recipes"

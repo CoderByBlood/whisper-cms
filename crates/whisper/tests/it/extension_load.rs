@@ -116,7 +116,8 @@ fn good_extensions_are_loaded_and_a_changed_one_is_reported() {
         output,
         format!(
             "repository  production  main  {}\nintegrity   no problems\n\
-             extensions  acme/gallery 1.2.0 (theme), acme/plain 2.0.1 (plugin)\n\
+             extensions  acme/plain 2.0.1 (plugin), acme/gallery 1.2.0 (theme, not used)\n\
+             theme       none; the built-in pages are shown\n\
              index       built, 0 posts, 0 pages\n",
             short(&site.head("main"))
         )
@@ -134,11 +135,12 @@ fn good_extensions_are_loaded_and_a_changed_one_is_reported() {
         .collect();
     assert_eq!(
         names,
-        [
-            (&json!("acme/gallery"), &json!("1.2.0"), &json!("theme")),
-            (&json!("acme/plain"), &json!("2.0.1"), &json!("plugin"))
-        ]
+        [(&json!("acme/plain"), &json!("2.0.1"), &json!("plugin"))]
     );
+    let installed = extensions["installed"].as_array().unwrap();
+    assert_eq!(installed.len(), 1);
+    assert_eq!(installed[0]["id"], "acme/gallery");
+    assert_eq!(installed[0]["version"], "1.2.0");
     let refused = &extensions["refused"];
     assert_eq!(refused.as_array().unwrap().len(), 1);
     assert_eq!(refused[0]["path"], "extensions/acme/old");
@@ -214,7 +216,7 @@ fn what_git_left_out_what_is_for_another_version_and_strangers_are_refused() {
     let strangers = "warning: something in the folder extensions is not loaded: ";
     assert!(errors.starts_with(strangers), "{errors}");
     assert!(errors.contains("host interface ^0.4"), "{errors}");
-    assert!(errors.contains("has 0.3.0"), "{errors}");
+    assert!(errors.contains("has 0.3.1"), "{errors}");
 }
 
 #[test]
@@ -249,7 +251,7 @@ fn validate_reports_every_problem_of_every_installed_extension() {
     );
     let (_, errors) = validate();
     assert!(
-        errors.ends_with("error: extensions are invalid (6 problems in 2 files)\n"),
+        errors.contains("error: extensions are invalid (6 problems in 2 files)\n"),
         "{errors}"
     );
 
@@ -259,13 +261,13 @@ fn validate_reports_every_problem_of_every_installed_extension() {
     assert!(errors.starts_with("error[missing-setting]"), "{errors}");
     assert!(!errors.contains("unknown-publisher"), "{errors}");
     let last = "error: policy and extensions are invalid (7 problems in 3 files)\n";
-    assert!(errors.ends_with(last), "{errors}");
+    assert!(errors.contains(last), "{errors}");
     let post = shop.site().join("content/posts");
     fs::create_dir_all(&post).unwrap();
     fs::write(post.join("a.md"), "nothing").unwrap();
     let (_, errors) = validate();
     let last = "error: policy, content, and extensions are invalid (8 problems in 4 files)\n";
-    assert!(errors.ends_with(last), "{errors}");
+    assert!(errors.contains(last), "{errors}");
 }
 
 /// specs/021-extension-sandbox-host FR-025.

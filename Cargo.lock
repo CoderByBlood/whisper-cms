@@ -34,6 +34,7 @@ version = "0.1.0"
 dependencies = [
  "application",
  "domain",
+ "jiff 1.1.1",
  "proptest",
  "saphyr-parser",
  "tempfile",

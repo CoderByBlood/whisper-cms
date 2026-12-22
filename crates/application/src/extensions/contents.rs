@@ -43,6 +43,12 @@ impl Contents {
         &self.templates
     }
 
+    /// The paths of the assets that were read, in order.
+    pub(super) fn assets(&self) -> impl Iterator<Item = &PackagePath> {
+        let role = |path: &&PackagePath| path.role() == Some(FileRole::Asset);
+        self.digests.keys().filter(role)
+    }
+
     /// Whether there is an entry at `path`, usable or not.
     pub(super) fn has(&self, path: &str) -> bool {
         self.present.iter().any(|present| present.as_str() == path)
@@ -166,16 +172,7 @@ pub(super) fn read_contents(
         .filter(|(_, role)| !matches!(role, FileRole::List | FileRole::Signature))
         .count();
     if !entries.complete || counted > PackageLimits::FILES {
-        return Err(refuse(
-            ProblemCode::TooManyFiles,
-            folder,
-            format!(
-                "the package has more than {} files or folders",
-                PackageLimits::FILES
-            ),
-            "check that this is the folder of the package; a package has only what the extension \
-             needs to run",
-        ));
+        return Err(CheckError::Refused(too_many(folder)));
     }
     for (path, role) in usable {
         contents.read(files, folder, &path, role, &mut problems)?;
@@ -197,6 +194,80 @@ pub(super) fn read_contents(
     Ok((contents, problems))
 }
 
+/// The refusal of a package with too many files.
+fn too_many(folder: &Path) -> Invalid {
+    refuse(
+        ProblemCode::TooManyFiles,
+        folder,
+        format!(
+            "the package has more than {} files or folders",
+            PackageLimits::FILES
+        ),
+        "check that this is the folder of the package; a package has only what the extension needs \
+         to run",
+    )
+}
+
+/// The folders of a theme's project that are in its package as they are.
+const PRESENTATION: [&str; 2] = ["templates", "assets"];
+
+/// The files of a package, each with its path in it.
+pub(super) type PackageFileList = Vec<(PackagePath, Vec<u8>)>;
+
+/// Reads the templates and the assets of the project of a theme at `project`, as its package would
+/// have them beside `others` bytes, and gives the problems of its entries and of reading them.
+///
+/// # Errors
+///
+/// [`Invalid`] when there is too much to go on.
+pub(super) fn read_presentation(
+    files: &impl PackageFiles,
+    project: &Path,
+    others: u64,
+) -> Result<(Contents, PackageFileList, Vec<Problem>), Invalid> {
+    let mut problems = Vec::new();
+    let mut contents = Contents {
+        size: others,
+        ..Contents::default()
+    };
+    let mut usable = Vec::new();
+    for name in PRESENTATION {
+        match files.entries(&project.join(name), PackageLimits::FILES) {
+            Ok(entries) if entries.complete => {
+                usable.extend(entries.found.into_iter().filter_map(|entry| {
+                    let entry = ContentEntry {
+                        path: Path::new(name).join(&entry.path),
+                        ..entry
+                    };
+                    contents.entry(project, &entry, &mut problems)
+                }));
+            }
+            Ok(_) => return Err(too_many(&project.join(name))),
+            Err(ReadError::NotFound) => {}
+            Err(error) => problems.push(
+                Problem::new(
+                    ProblemCode::Unreadable,
+                    &project.join(name),
+                    format!("the folder cannot be read: {}", why_unreadable(error)),
+                )
+                .help(Some("put the folder itself in its place".to_owned())),
+            ),
+        }
+    }
+    // The manifest and the module are files of the package too.
+    if usable.len() + 2 > PackageLimits::FILES {
+        return Err(too_many(project));
+    }
+    let mut kept = Vec::new();
+    for (path, role) in usable {
+        let most = contents.most(role);
+        let read = files.read(&at(project, path.as_str()), most);
+        kept.extend(read.iter().map(|bytes| (path.clone(), bytes.clone())));
+        contents.take(project, &path, role, (most, read), &mut problems)?;
+    }
+    Ok((contents, kept, problems))
+}
+
 /// Why a folder that is there was not listed: it is a link, unless `error` has a reason.
 pub(super) fn why_unreadable(error: ReadError) -> String {
     if let ReadError::Unreadable { reason } = error {
@@ -207,10 +278,8 @@ pub(super) fn why_unreadable(error: ReadError) -> String {
 }
 
 /// The refusal of the package at `folder` for a single reason.
-fn refuse(code: ProblemCode, folder: &Path, message: String, help: &str) -> CheckError {
-    CheckError::Refused(Invalid::one(
-        Problem::new(code, folder, message).help(Some(help.to_owned())),
-    ))
+fn refuse(code: ProblemCode, folder: &Path, message: String, help: &str) -> Invalid {
+    Invalid::one(Problem::new(code, folder, message).help(Some(help.to_owned())))
 }
 
 impl Contents {
@@ -291,16 +360,19 @@ impl Contents {
         role: FileRole,
         problems: &mut Vec<Problem>,
     ) -> Result<(), CheckError> {
-        let file = at(folder, path.as_str());
-        let counted = !matches!(role, FileRole::List | FileRole::Signature);
-        let left = PackageLimits::PACKAGE - self.size;
-        let most = if counted {
-            limit(role).min(left)
-        } else {
-            limit(role)
-        };
-        let read = files.read(&file, most);
+        let most = self.most(role);
+        let read = files.read(&at(folder, path.as_str()), most);
         self.take(folder, path, role, (most, read), problems)
+            .map_err(CheckError::Refused)
+    }
+
+    /// The most bytes that the next file may have, with its `role` and what was read already.
+    fn most(&self, role: FileRole) -> u64 {
+        if matches!(role, FileRole::List | FileRole::Signature) {
+            limit(role)
+        } else {
+            limit(role).min(PackageLimits::PACKAGE - self.size)
+        }
     }
 
     /// Takes in what reading at most `most` bytes of the file at `path` gave.
@@ -311,7 +383,7 @@ impl Contents {
         role: FileRole,
         (most, read): (u64, Result<Vec<u8>, ReadError>),
         problems: &mut Vec<Problem>,
-    ) -> Result<(), CheckError> {
+    ) -> Result<(), Invalid> {
         let file = at(folder, path.as_str());
         let counted = !matches!(role, FileRole::List | FileRole::Signature);
         match read {
@@ -356,7 +428,7 @@ impl Contents {
 }
 
 /// The refusal of a package with too many bytes.
-fn too_large(folder: &Path) -> CheckError {
+fn too_large(folder: &Path) -> Invalid {
     refuse(
         ProblemCode::TooLarge,
         folder,

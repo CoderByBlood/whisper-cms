@@ -4,13 +4,14 @@ use std::path::Path;
 
 use domain::extension::{ExtensionKind, Manifest, PackagePath};
 use domain::template::{TemplateLanguage, TemplateName};
+use domain::theme::AssetPath;
 
 use super::contents::{Contents, at};
 use crate::configuration::{Problem, ProblemCode};
 use crate::templates::{TemplateEngine, TemplateSource};
 
 /// The compiled templates of the theme in `folder` whose manifest is `manifest`, and the problems
-/// of its templates. A package that is no theme, has no templates, or whose manifest could not be
+/// of its assets and templates. A package that is no theme, has no templates, or whose manifest could not be
 /// read compiles nothing; a plugin with templates is refused elsewhere.
 pub(super) fn compile_templates<E: TemplateEngine>(
     engine: &E,
@@ -19,13 +20,23 @@ pub(super) fn compile_templates<E: TemplateEngine>(
     folder: &Path,
 ) -> (Option<E::Templates>, Vec<Problem>) {
     let theme = manifest.filter(|manifest| manifest.kind == ExtensionKind::Theme);
-    let Some(theme) = theme.filter(|_| !contents.templates().is_empty()) else {
+    let Some(theme) = theme else {
         return (None, Vec::new());
     };
+    let (mut assets, mut problems) = (Vec::new(), Vec::new());
+    for path in contents.assets() {
+        match AssetPath::of(path) {
+            Some(asset) => assets.push(asset),
+            None => problems.push(unknown_type(folder, path)),
+        }
+    }
+    if contents.templates().is_empty() {
+        return (None, problems);
+    }
     let Some(language) = theme.template_language else {
-        return (None, vec![unnamed(folder)]);
+        problems.push(unnamed(folder));
+        return (None, problems);
     };
-    let mut problems = Vec::new();
     let named: Vec<(TemplateName, &PackagePath, &[u8])> = contents
         .templates()
         .iter()
@@ -46,7 +57,8 @@ pub(super) fn compile_templates<E: TemplateEngine>(
         .zip(&files)
         .map(|((name, _, text), file)| TemplateSource { name, file, text })
         .collect();
-    match engine.compile(language, &sources) {
+    let assets: Vec<&str> = assets.iter().map(AssetPath::name).collect();
+    match engine.compile(language, &sources, &assets) {
         Ok(compiled) if problems.is_empty() => (Some(compiled), problems),
         Ok(_) => (None, problems),
         Err(found) => {
@@ -72,6 +84,19 @@ fn unnamed(folder: &Path) -> Problem {
         "add `template_language = \"jinja\"` to `extension.toml`; the languages are {}",
         languages.join(", ")
     )))
+}
+
+/// The problem of a file in `assets/` that visitors could not be given.
+fn unknown_type(folder: &Path, path: &PackagePath) -> Problem {
+    Problem::new(
+        ProblemCode::AssetType,
+        &at(folder, path.as_str()),
+        "the name of the asset ends as that of no type that assets may have",
+    )
+    .help(Some(
+        "rename it to end as files of its type do, such as `.css`, `.js`, or `.woff2`, or delete it"
+            .to_owned(),
+    ))
 }
 
 /// The problem of a file in `templates/` that is not a template.

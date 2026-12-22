@@ -94,10 +94,21 @@ fn a_document_has_the_values_at_their_places() {
 fn modules_have_the_size_and_shape_asked_for() {
     assert_eq!(modules::number(300), [0xac, 2]);
     assert!(modules::small().len() < 2_200);
+    assert!(modules::answering(&["{}"], &["", "{}"]).starts_with(b"\0asm"));
+    let routed = Package::theme("a/b", "1.0.0").routing(&["GET post", "GET fallback"], b"m");
+    assert!(
+        routed
+            .text("extension.toml")
+            .contains("routes = [\"GET post\", \"GET fallback\"]\n")
+    );
+    assert_eq!(routed.text("module.wasm"), "m");
     let size = modules::ordinary(1 << 20).len();
     assert!((1 << 20..(1 << 20) + 2_100).contains(&size), "{size}");
     let size = modules::greedy(1 << 20, 100, 100).len();
     assert!((1_000_000..=1 << 20).contains(&size), "{size}");
+    let theme = modules::greedy_theme(1 << 20, 100, 100, "handler").len();
+    assert!((1_000_000..=1 << 20).contains(&theme), "{theme}");
+    assert!(modules::ordinary_theme(100).len() < modules::ordinary(100).len() + 40);
     assert!(modules::component() != modules::module(&[]));
     assert!(modules::types(300) != modules::exports(300));
     assert!(modules::branch_tables(2, 3, 4).len() < 100);

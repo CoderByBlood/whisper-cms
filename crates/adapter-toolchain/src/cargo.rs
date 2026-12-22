@@ -131,10 +131,11 @@ pub fn compile(cargo: &Path, project: &Path) -> Result<Built, ToolchainError> {
         })
         .and_then(|(name, module)| {
             let found = facts(&module);
-            sdk_section(&name, found.sdk.as_deref()).map(|(host_interface, handled)| Built {
+            sdk_section(&name, found.sdk.as_deref()).map(|section| Built {
                 module,
-                handled,
-                host_interface,
+                handled: section.handled,
+                routes: section.routes,
+                host_interface: section.host_interface,
             })
         })
 }

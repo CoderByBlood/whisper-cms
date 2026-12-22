@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use domain::configuration::Fingerprint;
 use domain::extension::{
-    Access, Ending, EntryPoint, InvocationLimits, ModuleLimits, Need, PackagePath,
+    Access, Ending, EntryPoint, ExtensionKind, InvocationLimits, ModuleLimits, Need, PackagePath,
 };
 use domain::policy::{ExtensionId, PolicySet};
 
@@ -18,7 +18,7 @@ use super::invoke::{Told, count};
 use super::review::not_granted;
 use super::{
     Call, CheckError, CheckPorts, CheckedPackage, ExtensionState, Invocation, ModuleReader,
-    PackageFiles, RefusedPackage, Sandbox,
+    NoSurroundings, PackageFiles, RefusedPackage, Sandbox,
 };
 use crate::configuration::walk::shown_up_to;
 use crate::configuration::{ConfigurationFiles, Invalid, Problem, ProblemCode};
@@ -62,6 +62,9 @@ impl<L, T> LoadedExtension<L, T> {
 pub struct LoadedExtensions<L, T = ()> {
     /// Those that may be invoked, in the order of their names.
     pub loaded: Vec<LoadedExtension<L, T>>,
+    /// The themes that passed every check and do not show the site, in the order of their names. They
+    /// are not prepared, tried, or kept in memory.
+    pub installed: Vec<CheckedPackage>,
     /// Those that are not loaded, in the order of their folders, after anything that is no package.
     pub refused: Vec<RefusedPackage>,
 }
@@ -70,6 +73,7 @@ impl<L, T> Default for LoadedExtensions<L, T> {
     fn default() -> Self {
         Self {
             loaded: Vec::new(),
+            installed: Vec::new(),
             refused: Vec::new(),
         }
     }
@@ -90,6 +94,7 @@ impl<L, T> LoadedExtensions<L, T> {
                     templates: None,
                 })
                 .collect(),
+            installed: self.installed,
             refused: self.refused,
         }
     }
@@ -118,11 +123,15 @@ impl<L, T> LoadedExtensions<L, T> {
 ///
 /// A package that does not pass one of these steps is refused with the reason, and nothing more is
 /// done with it. Never fails because of a package. Several are tried at a time.
+///
+/// Of the themes, only `theme`, the one that shows the site, is prepared and tried
+/// (specs/025-theme-runtime research R14).
 #[must_use]
 pub fn load_installed<F, D, V, W, M, T, S>(
     ports: &LoadPorts<'_, F, D, V, W, M, T, S>,
     top: &Path,
     policy: &PolicySet,
+    theme: Option<&ExtensionId>,
 ) -> LoadedExtensions<S::Module, T::Templates>
 where
     F: PackageFiles,
@@ -144,24 +153,32 @@ where
                 checked,
             } = candidate;
             let tried = checked.map(|(package, module, templates)| {
-                try_once(
+                let manifest = package.manifest();
+                if manifest.kind == ExtensionKind::Theme && Some(manifest.id()) != theme {
+                    return Err(Box::new(package));
+                }
+                Ok(try_once(
                     ports.sandbox,
                     &folder,
                     policy,
                     (package, templates),
                     &module,
-                )
+                ))
             });
             (place, watch, tried)
         });
         let mut refused = Vec::new();
         for (place, watch, tried) in tried {
-            let result = watch
-                .span
-                .in_scope(|| tried.and_then(|tried| tried.tell(metrics)));
+            let result = watch.span.in_scope(|| {
+                tried.and_then(|tried| match tried {
+                    Ok(tried) => tried.tell(metrics).map(Ok),
+                    Err(unused) => Ok(Err(unused)),
+                })
+            });
             watch.stop(metrics, result.as_ref().err());
             match result {
-                Ok(extension) => found.loaded.push(extension),
+                Ok(Ok(extension)) => found.loaded.push(extension),
+                Ok(Err(unused)) => found.installed.push(*unused),
                 Err(error) => refused.push(RefusedPackage::of(place, error)),
             }
         }
@@ -214,7 +231,12 @@ fn try_once<S: Sandbox, T>(
         }
     };
     let started = Instant::now();
-    let trial = sandbox.run(&module, &Call::start(&InvocationLimits::STANDARD), &access);
+    let trial = sandbox.run(
+        &module,
+        &Call::start(&InvocationLimits::STANDARD),
+        &access,
+        &mut NoSurroundings,
+    );
     let time = started.elapsed();
     if trial.ending != Ending::Completed {
         let what = format!("when it was tried, it {}", trial.ending);

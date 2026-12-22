@@ -8,8 +8,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use application::extensions::{
-    Call, Invocation, InvokePorts, LineLevel, LoadPorts, LoadedExtension, LogLine, invoke,
-    load_installed,
+    Call, Invocation, InvokePorts, Judged, LineLevel, LoadPorts, LoadedExtension, LogLine,
+    NoSurroundings, invoke, invoke_judged, load_installed,
 };
 use domain::extension::{Capability, Ending, InvocationLimits, Need, Voice};
 use testkit::fakes::{FakeExtensionStates, FakeMetrics, FakePackageFiles, FakeSandbox};
@@ -40,7 +40,7 @@ fn load(
             check: shop.ports(),
             sandbox: &sandbox,
         };
-        load_installed(&ports, Path::new("/x"), &granting(grants)).without_templates()
+        load_installed(&ports, Path::new("/x"), &granting(grants), None).without_templates()
     });
     captured.metrics = shop.metrics.recorded();
     (found.loaded.into_iter().next(), captured)
@@ -318,4 +318,39 @@ fn the_end_of_a_quarantine_is_told() {
     assert_eq!(ended[0].level.as_str(), "INFO");
     let changes = counted(&captured, "whisper.extension.quarantines", "change");
     assert_eq!(changes, BTreeMap::from([("began", 1.0), ("ended", 1.0)]));
+}
+
+/// specs/025-theme-runtime research R9.
+#[test]
+fn an_answer_that_is_refused_is_told_and_counted_once_as_the_failure_it_is() {
+    let (extension, _) = load(Need::Optional, true, Invocation::ended(Ending::Completed));
+    let extension = extension.unwrap();
+    let metrics = FakeMetrics::default();
+    let (judged, mut captured) = capture(|_| {
+        let ports = InvokePorts {
+            sandbox: &FakeSandbox::default(),
+            states: &FakeExtensionStates::default(),
+            metrics: &metrics,
+        };
+        let call = Call::start(&InvocationLimits::STANDARD);
+        let around = &mut NoSurroundings;
+        invoke_judged(
+            &ports,
+            &extension.as_invocable(),
+            &call,
+            around,
+            Duration::ZERO,
+            |_, _| Err::<(), _>("it is none".to_owned()),
+        )
+        .0
+    });
+    captured.metrics = metrics.recorded();
+    assert!(matches!(judged, Judged::Failed(Ending::BadAnswer { .. })));
+    let told = events(&captured, "failed");
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].fields.get("outcome").unwrap(), "bad-answer");
+    let outcomes = counted(&captured, "whisper.extension.invocations", "outcome");
+    assert_eq!(outcomes, BTreeMap::from([("bad-answer", 1.0)]));
+    let fields = &captured.spans[0].fields;
+    assert_eq!(fields.get("outcome").unwrap(), "bad-answer");
 }

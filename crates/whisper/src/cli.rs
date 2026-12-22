@@ -419,6 +419,15 @@ pub enum StarterLanguage {
     Assemblyscript,
 }
 
+/// The kinds of `extension new`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum StarterKind {
+    /// A plugin, which changes how the site behaves.
+    Plugin,
+    /// A theme, which shows the site's pages.
+    Theme,
+}
+
 /// Options of `extension new`.
 #[derive(Args)]
 pub struct ExtensionNewArgs {
@@ -426,9 +435,13 @@ pub struct ExtensionNewArgs {
     #[arg(value_name = "FOLDER")]
     pub folder: PathBuf,
 
-    /// The plugin's identity, `publisher/name`.
+    /// The extension's identity, `publisher/name`.
     #[arg(long, value_name = "PUBLISHER/NAME")]
     pub id: String,
+
+    /// What the project makes.
+    #[arg(long, value_name = "KIND", default_value = "plugin")]
+    pub kind: StarterKind,
 
     /// The language of the project.
     #[arg(long, value_name = "LANGUAGE")]

@@ -11,10 +11,14 @@ use application::extensions::{
 };
 use domain::extension::project::{Built, Language};
 use domain::extension::{
-    Capability, EventName, HostRequirement, Import, Item, ModuleShape, Need, PackagePath,
+    Capability, EventName, ExtensionKind, HostRequirement, Import, Item, ModuleShape, Need,
+    PackageLimits, PackagePath,
 };
+use domain::template::TemplateLanguage;
+use domain::theme::{Route, Routes};
 use testkit::fakes::{
-    FakeConfigurationFiles, FakeModuleReader, FakeProject, FakeToolchain, MemoryFolder,
+    FakeConfigurationFiles, FakeModuleReader, FakePackageFiles, FakeProject, FakeTemplates,
+    FakeToolchain, MemoryFolder,
 };
 use testkit::packages::modules;
 
@@ -42,6 +46,7 @@ fn project(language: Language, settings: RawSettings, host: &str) -> FakeProject
             .map(|host_interface| Built {
                 module: modules::echoing(1),
                 handled: BTreeSet::from([EventName::RequestReceived]),
+                routes: None,
                 host_interface,
             })
             .map_err(|error| ToolchainError::Refused {
@@ -56,6 +61,8 @@ struct Bench {
     documents: FakeConfigurationFiles,
     modules: FakeModuleReader,
     folder: MemoryFolder,
+    files: FakePackageFiles,
+    templates: FakeTemplates,
 }
 
 impl Bench {
@@ -66,6 +73,8 @@ impl Bench {
             modules: FakeModuleReader::default()
                 .shaping(&modules::echoing(1), modules::echoing_shape()),
             folder: MemoryFolder::default(),
+            files: FakePackageFiles::default(),
+            templates: FakeTemplates::default(),
         }
     }
 
@@ -75,6 +84,8 @@ impl Bench {
             documents: &self.documents,
             modules: &self.modules,
             folder: &self.folder,
+            files: &self.files,
+            templates: &self.templates,
         };
         build(&ports, Path::new(PROJECT), Path::new(OUT))
     }
@@ -380,4 +391,162 @@ fn a_manifest_that_does_not_read_back_is_not_written() {
     let error = bench.build().err();
     assert!(matches!(error, Some(BuildError::Invalid(_))), "{error:?}");
     assert_eq!(bench.folder.paths(Path::new(OUT)), Vec::<String>::new());
+}
+
+/// The project of a theme that answers everything on one route.
+fn theme() -> Bench {
+    let module = modules::answering(&[], &["{}"]);
+    let routes = Route::parse("GET fallback").map(|route| Routes::new(vec![route]));
+    let mut project = project(Language::Rust, raw(), "^0.3.1");
+    project.compiled = project.compiled.map(|built| Built {
+        module: module.clone(),
+        handled: BTreeSet::new(),
+        routes: routes.ok().and_then(Result::ok),
+        ..built
+    });
+    let mut bench = Bench::new(project);
+    bench.modules = FakeModuleReader::default().shaping(&module, modules::answering_shape());
+    bench
+}
+
+/// `files` in the project, each with its name as its text.
+fn holding(files: &[&str]) -> FakePackageFiles {
+    files.iter().fold(FakePackageFiles::default(), |all, file| {
+        all.with_file(&Path::new(PROJECT).join(file), file.as_bytes())
+    })
+}
+
+#[test]
+fn a_theme_is_built_with_its_routes_templates_and_assets() -> Result<(), BuildError> {
+    let mut bench = theme();
+    bench.files = holding(&[
+        "templates/page.html",
+        "templates/parts/head.html",
+        "assets/site.css",
+        "src/lib.rs",
+    ]);
+    let report = bench.build()?;
+    assert_eq!(report.presentation, 3);
+    let manifest = &report.manifest;
+    assert_eq!(manifest.kind, ExtensionKind::Theme);
+    assert_eq!(manifest.template_language, Some(TemplateLanguage::Jinja));
+    let text = bench.file(PackagePath::MANIFEST).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    assert!(
+        text.contains("kind = \"theme\"\nhost_interface = \"^0.3.1\"\n"),
+        "{text}"
+    );
+    assert!(text.contains("routes = [\"GET fallback\"]\n"), "{text}");
+    assert!(text.contains("template_language = \"jinja\"\n"), "{text}");
+    assert_eq!(
+        bench.folder.paths(Path::new(OUT)),
+        [
+            "assets/site.css",
+            "extension.toml",
+            "module.wasm",
+            "templates/page.html",
+            "templates/parts/head.html"
+        ]
+    );
+    assert_eq!(
+        bench.file("assets/site.css"),
+        Some(b"assets/site.css".to_vec())
+    );
+    assert_eq!(bench.templates.compiled().len(), 1);
+    // One without either has only its module, and no language.
+    let bare = theme();
+    let report = bare.build()?;
+    assert_eq!(
+        (report.presentation, report.manifest.template_language),
+        (0, None)
+    );
+    Ok(())
+}
+
+#[test]
+fn the_folders_of_a_plugin_s_project_are_its_own() -> Result<(), BuildError> {
+    let mut bench = Bench::new(project(Language::Rust, raw(), "^0.3"));
+    bench.files = holding(&["templates/mail.txt", "assets/notes.xyz"]);
+    assert_eq!(bench.build()?.presentation, 0);
+    assert_eq!(
+        bench.folder.paths(Path::new(OUT)),
+        ["extension.toml", "module.wasm"]
+    );
+    Ok(())
+}
+
+#[test]
+fn templates_and_assets_that_the_host_would_refuse_are_named_in_the_project() {
+    let at = |path: &str| Path::new(PROJECT).join(path);
+    let large = vec![b'x'; usize::try_from(PackageLimits::FILE).unwrap_or_default() + 1];
+    let cases = [
+        (
+            holding(&["templates/a.txt"]),
+            "template-not-html",
+            "templates/a.txt",
+        ),
+        (holding(&["assets/a.xyz"]), "asset-type", "assets/a.xyz"),
+        (
+            holding(&["assets/con.css"]),
+            "bad-file-name",
+            "assets/con.css",
+        ),
+        (
+            FakePackageFiles::default().with_link(&at("assets/a.css")),
+            "is-link",
+            "assets/a.css",
+        ),
+        (
+            FakePackageFiles::default().with_link(&at("templates")),
+            "unreadable",
+            "templates",
+        ),
+        (
+            FakePackageFiles::default().with_file(&at("assets/a.css"), large.clone()),
+            "too-large",
+            "assets/a.css",
+        ),
+    ];
+    for (files, code, file) in cases {
+        let mut bench = theme();
+        bench.files = files;
+        let error = bench
+            .build()
+            .err()
+            .unwrap_or(BuildError::Invalid(Invalid::new(Vec::new())));
+        assert_eq!(problems(&error), [(code.to_owned(), at(file), None)]);
+        assert_eq!(bench.folder.paths(Path::new(OUT)), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn a_theme_has_no_more_files_and_bytes_than_a_package_may() {
+    let count = PackageLimits::FILES - 1;
+    let both = |assets: usize, templates: usize| {
+        let assets = (0..assets).map(|number| format!("assets/{number}.css"));
+        let templates = (0..templates).map(|number| format!("templates/{number}.html"));
+        let files: Vec<String> = assets.chain(templates).collect();
+        holding(&files.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    let refused = |files: FakePackageFiles| {
+        let mut bench = theme();
+        bench.files = files;
+        bench.build().err().map(|error| error.reason().to_owned())
+    };
+    assert_eq!(refused(both(count - 2, 1)), None);
+    assert_eq!(
+        refused(both(count - 1, 1)).as_deref(),
+        Some("too-many-files")
+    );
+    assert_eq!(
+        refused(both(count + 2, 0)).as_deref(),
+        Some("too-many-files")
+    );
+    let file = usize::try_from(PackageLimits::FILE).unwrap_or_default();
+    let needed = usize::try_from(PackageLimits::PACKAGE / PackageLimits::FILE).unwrap_or_default();
+    let large = (0..=needed).fold(FakePackageFiles::default(), |all, number| {
+        let path = Path::new(PROJECT).join(format!("assets/{number}.css"));
+        all.with_file(&path, vec![b'x'; file])
+    });
+    assert_eq!(refused(large).as_deref(), Some("too-large"));
 }

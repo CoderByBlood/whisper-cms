@@ -1,17 +1,16 @@
 //! Rendering a template, with what it records (specs/023-template-engine FR-022).
 
+use std::fmt::Display;
 use std::time::Instant;
 
-use domain::configuration::TimeZoneName;
-use domain::policy::ExtensionId;
 use domain::template::{RenderFailure, TemplateName, Value};
 
-use super::TemplateEngine;
+use super::{RenderSettings, TemplateEngine};
 use crate::telemetry::catalogue::{TEMPLATE_RENDER_DURATION, TEMPLATE_RENDERINGS};
 use crate::telemetry::{Label, Metrics};
 
-/// Renders `name` of the compiled `templates` of `theme` with `context`, showing dates in
-/// `time_zone`.
+/// Renders `name` of the compiled `templates` of `theme` with `context`, as
+/// `settings` say.
 ///
 /// Runs in the span `whisper.template.render` with the theme, the template, the outcome, and the
 /// reason; counts the rendering in `whisper.template.renderings` and times it in
@@ -25,11 +24,11 @@ use crate::telemetry::{Label, Metrics};
 pub fn render<E: TemplateEngine, M: Metrics>(
     engine: &E,
     metrics: &M,
-    theme: &ExtensionId,
+    theme: &impl Display,
     templates: &E::Templates,
     name: &TemplateName,
     context: &Value,
-    time_zone: &TimeZoneName,
+    settings: &RenderSettings<'_>,
 ) -> Result<String, RenderFailure> {
     let span = tracing::info_span!(
         "whisper.template.render",
@@ -42,7 +41,7 @@ pub fn render<E: TemplateEngine, M: Metrics>(
         let started = Instant::now();
         let mut out = String::new();
         let result = engine
-            .render(templates, name, context, time_zone, &mut out)
+            .render(templates, name, context, settings, &mut out)
             .map(|()| out);
         record(metrics, &span, theme, result.as_ref().err(), started);
         result
@@ -53,7 +52,7 @@ pub fn render<E: TemplateEngine, M: Metrics>(
 fn record(
     metrics: &impl Metrics,
     span: &tracing::Span,
-    theme: &ExtensionId,
+    theme: &impl Display,
     failure: Option<&RenderFailure>,
     started: Instant,
 ) {

@@ -53,7 +53,7 @@ fn site(base: &str, later: Timestamp) -> Site {
 /// `report`.
 fn expected(report: &Value) -> (u16, Option<String>) {
     match report["outcome"].as_str().unwrap() {
-        "found" => (503, None),
+        "found" => (200, None),
         "redirect" => {
             let to = report["address"].as_str().unwrap();
             let path = to.strip_prefix("http://localhost:8080").unwrap_or(to);
@@ -114,12 +114,15 @@ fn agrees(base: &str) {
         );
         statuses.push(reply.status);
     }
-    for status in [301, 302, 404, 503] {
+    for status in [200, 301, 302, 404] {
         assert!(statuses.contains(&status), "{status}");
     }
+    // Below the base address the site says that nothing is there, and elsewhere only the server.
     let outside = server.get("/nothing/");
     let missing = server.get(&format!("{base}nothing/"));
-    assert_eq!((outside.status, &outside.body), (404, &missing.body));
+    assert_eq!((outside.status, missing.status), (404, 404));
+    assert!(missing.text().contains("<h1>Not found</h1>"));
+    assert_eq!(outside.body == missing.body, base == "/");
 }
 
 #[test]
@@ -166,7 +169,7 @@ fn a_post_appears_at_its_moment_and_nothing_else_changes_while_it_runs() {
         if after < moment {
             assert_eq!(status, 404);
         } else if before >= moment {
-            assert_eq!(status, 503);
+            assert_eq!(status, 200);
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
@@ -177,7 +180,7 @@ fn a_post_appears_at_its_moment_and_nothing_else_changes_while_it_runs() {
     fs::write(&drawing, "another").unwrap();
 
     let next = Serving::start(&site, &[]);
-    assert_eq!(next.get("/new/").status, 503);
+    assert_eq!(next.get("/new/").status, 200);
     assert_eq!(next.get("/media/drawing.svg").text(), "another");
 }
 

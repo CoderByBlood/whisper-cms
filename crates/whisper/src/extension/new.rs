@@ -1,5 +1,6 @@
-//! `whisper extension new`: writes a new plugin project from the starter of its language
-//! (specs/024-extension-sdk/contracts/whisper-cli.md, research R15).
+//! `whisper extension new`: writes the project of a new plugin or theme from the starter of its
+//! language (specs/024-extension-sdk/contracts/whisper-cli.md, research R15,
+//! specs/025-theme-runtime FR-027).
 
 use std::fmt::Write as _;
 use std::fs;
@@ -8,89 +9,238 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use application::extensions::starter::{StarterError, files};
+use domain::extension::ExtensionKind;
 use domain::extension::project::Language;
 use domain::extension::starter::{SdkSource, StarterFile, StarterSpec};
 use domain::policy::ExtensionId;
 use serde_json::json;
 
 use super::report::{Done, Refusal};
-use crate::cli::{ExtensionNewArgs, StarterLanguage};
+use crate::cli::{ExtensionNewArgs, StarterKind, StarterLanguage};
 use crate::instance::current_directory;
 use crate::report::ExitStatus;
 
 /// How `--sdk` names a tag or a commit of the repository.
 const GIT: &str = "git:";
 
-/// The templates, embedded in `whisper`: each language, path, and text.
-const TEMPLATES: [(Language, &str, &str); 12] = [
+/// The templates, embedded in `whisper`: each kind, language, path, and text.
+const TEMPLATES: [(ExtensionKind, Language, &str, &str); 22] = [
     (
+        ExtensionKind::Plugin,
         Language::Rust,
         "Cargo.toml",
         include_str!("../../starters/rust/Cargo.toml"),
     ),
     (
+        ExtensionKind::Plugin,
         Language::Rust,
         "src/lib.rs",
         include_str!("../../starters/rust/src/lib.rs"),
     ),
     (
+        ExtensionKind::Plugin,
         Language::Rust,
         "tests/hello.toml",
         include_str!("../../starters/rust/tests/hello.toml"),
     ),
     (
+        ExtensionKind::Plugin,
         Language::Rust,
         "tests/hello.rs",
         include_str!("../../starters/rust/tests/hello.rs"),
     ),
     (
+        ExtensionKind::Plugin,
         Language::Rust,
         "README.md",
         include_str!("../../starters/rust/README.md"),
     ),
     (
+        ExtensionKind::Plugin,
         Language::Rust,
         ".gitignore",
         include_str!("../../starters/rust/.gitignore"),
     ),
     (
+        ExtensionKind::Plugin,
         Language::AssemblyScript,
         "package.json",
         include_str!("../../starters/assemblyscript/package.json"),
     ),
     (
+        ExtensionKind::Plugin,
         Language::AssemblyScript,
         "assembly/index.ts",
         include_str!("../../starters/assemblyscript/assembly/index.ts"),
     ),
     (
+        ExtensionKind::Plugin,
         Language::AssemblyScript,
         "assembly/tsconfig.json",
         include_str!("../../starters/assemblyscript/assembly/tsconfig.json"),
     ),
     (
+        ExtensionKind::Plugin,
         Language::AssemblyScript,
         "tests/hello.toml",
         include_str!("../../starters/assemblyscript/tests/hello.toml"),
     ),
     (
+        ExtensionKind::Plugin,
         Language::AssemblyScript,
         "README.md",
         include_str!("../../starters/assemblyscript/README.md"),
     ),
     (
+        ExtensionKind::Plugin,
+        Language::AssemblyScript,
+        ".gitignore",
+        include_str!("../../starters/assemblyscript/.gitignore"),
+    ),
+    (
+        ExtensionKind::Theme,
+        Language::Rust,
+        "Cargo.toml",
+        include_str!("../../starters/rust-theme/Cargo.toml"),
+    ),
+    (
+        ExtensionKind::Theme,
+        Language::Rust,
+        "src/lib.rs",
+        include_str!("../../starters/rust-theme/src/lib.rs"),
+    ),
+    (
+        ExtensionKind::Theme,
+        Language::Rust,
+        "tests/pages.rs",
+        include_str!("../../starters/rust-theme/tests/pages.rs"),
+    ),
+    (
+        ExtensionKind::Theme,
+        Language::Rust,
+        "README.md",
+        include_str!("../../starters/rust-theme/README.md"),
+    ),
+    (
+        ExtensionKind::Theme,
+        Language::Rust,
+        ".gitignore",
+        include_str!("../../starters/rust/.gitignore"),
+    ),
+    (
+        ExtensionKind::Theme,
+        Language::AssemblyScript,
+        "package.json",
+        include_str!("../../starters/assemblyscript-theme/package.json"),
+    ),
+    (
+        ExtensionKind::Theme,
+        Language::AssemblyScript,
+        "assembly/index.ts",
+        include_str!("../../starters/assemblyscript-theme/assembly/index.ts"),
+    ),
+    (
+        ExtensionKind::Theme,
+        Language::AssemblyScript,
+        "assembly/tsconfig.json",
+        include_str!("../../starters/assemblyscript/assembly/tsconfig.json"),
+    ),
+    (
+        ExtensionKind::Theme,
+        Language::AssemblyScript,
+        "README.md",
+        include_str!("../../starters/assemblyscript-theme/README.md"),
+    ),
+    (
+        ExtensionKind::Theme,
         Language::AssemblyScript,
         ".gitignore",
         include_str!("../../starters/assemblyscript/.gitignore"),
     ),
 ];
 
-/// The template of `path` in a project in `language`.
-fn template(language: Language, path: &str) -> Option<&'static str> {
-    TEMPLATES
+/// The templates that a theme has in every language: each path and text.
+const THEME: [(&str, &str); 17] = [
+    (
+        "templates/layout.html",
+        include_str!("../../starters/theme/templates/layout.html"),
+    ),
+    (
+        "templates/home.html",
+        include_str!("../../starters/theme/templates/home.html"),
+    ),
+    (
+        "templates/archive.html",
+        include_str!("../../starters/theme/templates/archive.html"),
+    ),
+    (
+        "templates/post.html",
+        include_str!("../../starters/theme/templates/post.html"),
+    ),
+    (
+        "templates/page.html",
+        include_str!("../../starters/theme/templates/page.html"),
+    ),
+    (
+        "templates/not-found.html",
+        include_str!("../../starters/theme/templates/not-found.html"),
+    ),
+    (
+        "assets/site.css",
+        include_str!("../../starters/theme/assets/site.css"),
+    ),
+    (
+        "assets/mode.js",
+        include_str!("../../starters/theme/assets/mode.js"),
+    ),
+    (
+        "tests/pages.toml",
+        include_str!("../../starters/theme/tests/pages.toml"),
+    ),
+    (
+        "tests/site/site.toml",
+        include_str!("../../starters/theme/tests/site/site.toml"),
+    ),
+    (
+        "tests/site/content/posts/first.md",
+        include_str!("../../starters/theme/tests/site/content/posts/first.md"),
+    ),
+    (
+        "tests/site/content/posts/second.md",
+        include_str!("../../starters/theme/tests/site/content/posts/second.md"),
+    ),
+    (
+        "tests/site/content/posts/third.md",
+        include_str!("../../starters/theme/tests/site/content/posts/third.md"),
+    ),
+    (
+        "tests/site/content/pages/about.md",
+        include_str!("../../starters/theme/tests/site/content/pages/about.md"),
+    ),
+    (
+        "tests/site/content/pages/team.md",
+        include_str!("../../starters/theme/tests/site/content/pages/team.md"),
+    ),
+    (
+        "tests/site/content/recipes/soup.md",
+        include_str!("../../starters/theme/tests/site/content/recipes/soup.md"),
+    ),
+    (
+        "tests/site/content/taxonomies/categories.toml",
+        include_str!("../../starters/theme/tests/site/content/taxonomies/categories.toml"),
+    ),
+];
+
+/// The template of `path` in a project of `kind` in `language`.
+fn template(kind: ExtensionKind, language: Language, path: &str) -> Option<&'static str> {
+    let own = TEMPLATES
         .iter()
-        .find(|(of, at, _)| *of == language && *at == path)
-        .map(|&(_, _, text)| text)
+        .filter(|(of, by, _, _)| *of == kind && *by == language)
+        .map(|(_, _, at, text)| (*at, *text));
+    let shared = THEME.into_iter().filter(|_| kind == ExtensionKind::Theme);
+    own.chain(shared)
+        .find(|(at, _)| *at == path)
+        .map(|(_, text)| text)
 }
 
 /// Why nothing was written.
@@ -120,8 +270,17 @@ pub fn run(args: &ExtensionNewArgs) -> Result<Done, Refusal> {
         StarterLanguage::Rust => Language::Rust,
         StarterLanguage::Assemblyscript => Language::AssemblyScript,
     };
+    let kind = match args.kind {
+        StarterKind::Plugin => ExtensionKind::Plugin,
+        StarterKind::Theme => ExtensionKind::Theme,
+    };
     let sdk = sdk(args.sdk.as_deref())?;
-    let spec = StarterSpec { language, id, sdk };
+    let spec = StarterSpec {
+        kind,
+        language,
+        id,
+        sdk,
+    };
     let folder = current_directory().join(&args.folder);
     let made = files(&spec, template)
         .map_err(NotWritten::Starter)
@@ -133,6 +292,7 @@ pub fn run(args: &ExtensionNewArgs) -> Result<Done, Refusal> {
         fields: json!({
             "folder": folder.display().to_string(),
             "id": spec.id.to_string(),
+            "kind": kind.as_str(),
             "language": language.as_str(),
             "files": made.iter().map(|file| file.path).collect::<Vec<_>>(),
         }),
@@ -237,7 +397,8 @@ fn text(spec: &StarterSpec, folder: &Path, made: &[StarterFile]) -> String {
         Language::AssemblyScript => "AssemblyScript",
     };
     let mut text = format!(
-        "wrote the plugin {}, in {language}, in {}:\n",
+        "wrote the {} {}, in {language}, in {}:\n",
+        spec.kind.as_str(),
         spec.id,
         folder.display()
     );

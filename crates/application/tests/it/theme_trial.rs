@@ -1,0 +1,327 @@
+//! Testing a theme: each address is answered as the server answers it (specs/025-theme-runtime US5,
+//! FR-024, research R16).
+
+#![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use application::extensions::{
+    Invocation, TrialLoadPorts, TrialPorts, TrialReport, TrialSite, load_trial, run_theme_trial,
+    run_trial,
+};
+use application::serving::Answer;
+use domain::extension::trial::{
+    Answered, Expectation, ExpectedAnswer, Get, Inputs, Outcome, Sent, Step, StepResult, TestFile,
+    Trial,
+};
+use domain::extension::{Capability, Ending, EventName, Health, Need};
+use domain::template::Value;
+use testkit::fakes::{
+    FakeConfigurationFiles, FakeExtensionStates, FakeMetrics, FakeModuleReader, FakePackageFiles,
+    FakeSandbox, FakeTemplates,
+};
+use testkit::packages::{Package, modules};
+
+use crate::history::published;
+use crate::served::{BLOG, Served, ask};
+use crate::themed::{PLAIN, now, post, says, site, site_at, theme_module, themed};
+
+const FOLDER: &str = "/p";
+
+fn files() -> [(&'static str, String); 3] {
+    [
+        ("content/posts/a.md", post("A", 2, "", "Hi\n")),
+        ("content/pages/about.md", published("", "Us\n")),
+        ("content/recipes/soup.md", post("Soup", 3, "", "Hot\n")),
+    ]
+}
+
+fn example() -> Served {
+    let files = files();
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    site(&files)
+}
+
+/// The built theme with `routes`, subscribed to requests, with an asset.
+fn package(routes: &[&str]) -> Package {
+    Package::theme(PLAIN, "1.0.0")
+        .routing(routes, &theme_module())
+        .requesting(Capability::Log, Need::Optional)
+        .with("templates/other.html", b"other")
+        .with("templates/broken.html", b"broken")
+}
+
+/// A step that asks for `address`.
+fn get(address: &str, expect: ExpectedAnswer) -> Step {
+    Step {
+        sent: Sent::Get(Get {
+            address: address.to_owned(),
+            headers: BTreeMap::from([("cookie".to_owned(), "theme=dark".to_owned())]),
+        }),
+        expect: Expectation {
+            answer: expect,
+            ..Expectation::default()
+        },
+    }
+}
+
+/// `answers`, after a start that does nothing.
+fn started(answers: impl IntoIterator<Item = Invocation>) -> Vec<Invocation> {
+    let start = Invocation::ended(Ending::Completed);
+    std::iter::once(start).chain(answers).collect()
+}
+
+fn plain(address: &str) -> Step {
+    get(address, ExpectedAnswer::default())
+}
+
+/// What the theme in `package`, run by `sandbox`, does in the test with `steps` on `served`.
+fn run(package: &Package, sandbox: &FakeSandbox, served: &Served, steps: Vec<Step>) -> TrialReport {
+    let files = package.add_to(FakePackageFiles::default(), Path::new(FOLDER));
+    let shape = modules::answering_shape();
+    let load = TrialLoadPorts {
+        files: &files,
+        documents: &FakeConfigurationFiles::default().with_flat_documents(),
+        modules: &FakeModuleReader::default().shaping(&theme_module(), shape),
+        sandbox,
+        templates: &served.themes.engine,
+    };
+    let loaded = load_trial(&load, Path::new(FOLDER)).unwrap();
+    let ports = TrialPorts {
+        sandbox,
+        states: FakeExtensionStates::default,
+        metrics: &FakeMetrics::default(),
+    };
+    let media = ["media/logo.png".to_owned()].into();
+    let site = TrialSite {
+        engine: &served.themes.engine,
+        index: &served.index,
+        site: &served.site,
+        rendered: &served.rendered,
+        markup: &served.markup,
+        media: &media,
+    };
+    let tests = vec![Trial {
+        name: "t".to_owned(),
+        moment: Some(now()),
+        steps,
+        ..Trial::default()
+    }];
+    let file = TestFile {
+        site: Some("s".to_owned()),
+        tests,
+    };
+    run_theme_trial(&ports, &loaded, &site, &file).remove(0)
+}
+
+fn results(report: &TrialReport) -> Vec<&StepResult> {
+    let asked = report.steps.iter().filter(|step| step.sent.is_some());
+    asked.map(|step| &step.result).collect()
+}
+
+fn outcomes(report: &TrialReport) -> Vec<Outcome> {
+    results(report)
+        .iter()
+        .map(|result| result.outcome)
+        .collect()
+}
+
+const PAGE: &str = r#"{"template":"post","context":{"title":{"$value":"found.item.title"}},
+    "headers":[["Cache-Control","max-age=60"],["Content-Security-Policy","img-src 'self'"]]}"#;
+
+#[test]
+fn an_address_has_the_page_that_visitors_get() {
+    let routes = ["GET post", "GET fallback"];
+    let sandbox = FakeSandbox::default().running(&theme_module(), started([says(PAGE)]));
+    let expected = ExpectedAnswer {
+        route: Some("post".to_owned()),
+        status: Some(200),
+        template: Some("post".to_owned()),
+        context: [("title".to_owned(), Value::text("A"))].into(),
+        page: vec!["{{ title }}".to_owned()],
+        ..ExpectedAnswer::default()
+    };
+    let step = get("/2026/01/02/a/?x=1", expected);
+    let report = run(&package(&routes), &sandbox, &example(), vec![step]);
+    assert!(report.passed(), "{report:?}");
+    let answer = results(&report)[0].answer.clone().unwrap();
+    let policy = "base-uri 'none'; object-src 'none'; frame-ancestors 'self', img-src 'self'";
+    let headers = [
+        ("cache-control", "max-age=60"),
+        ("content-security-policy", policy),
+        ("content-type", "text/html; charset=utf-8"),
+    ];
+    assert_eq!(
+        answer.headers,
+        headers
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .into()
+    );
+    let sandbox = FakeSandbox::default().running(&theme_module(), [says(PAGE)]);
+    let served = themed(example(), &routes, sandbox);
+    let Ok(Answer::Page(page)) = ask(&served, "/2026/01/02/a/", now()) else {
+        panic!("the server has a page");
+    };
+    assert_eq!(answer.page, Some(page.html));
+}
+
+#[test]
+fn a_redirect_of_the_theme_has_its_target_and_status() {
+    let redirects = [
+        says(r#"{"redirect":"/about/"}"#),
+        says(r#"{"redirect":"/about/","permanent":true}"#),
+    ];
+    let sandbox = FakeSandbox::default().running(&theme_module(), started(redirects));
+    let steps = vec![plain("/nothing/"), plain("/nothing/")];
+    let report = run(&package(&["GET fallback"]), &sandbox, &example(), steps);
+    let moved = |status| {
+        Some(Answered {
+            route: "fallback".to_owned(),
+            status,
+            headers: BTreeMap::new(),
+            template: None,
+            page: None,
+            redirect: Some("/about/".to_owned()),
+        })
+    };
+    let answers: Vec<_> = results(&report)
+        .iter()
+        .map(|one| one.answer.clone())
+        .collect();
+    assert_eq!(answers, [moved(302), moved(301)]);
+}
+
+#[test]
+fn what_the_host_answers_itself_does_not_call_the_theme() {
+    let sandbox = FakeSandbox::default().running(&theme_module(), started([says(PAGE)]));
+    let steps = [
+        // Another way to write an address, a former one, a file of the site, one of the theme, and no
+        // path at all.
+        "/about",
+        "/ask/one",
+        "/media/logo.png",
+        "/assets/css/site.css",
+        "/%zz/",
+    ];
+    let steps: Vec<Step> = steps.map(plain).into();
+    let report = run(
+        &package(&["GET /ask/{what}/", "GET fallback"]),
+        &sandbox,
+        &example(),
+        steps,
+    );
+    assert_eq!(outcomes(&report), [Outcome::NotCalled; 5]);
+    // Only the start ran.
+    assert_eq!(sandbox.runs().len(), 1);
+    let served = {
+        let files = files();
+        let files: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(path, text)| (*path, text.as_str()))
+            .collect();
+        site_at(BLOG, &files)
+    };
+    let report = run(
+        &package(&["GET fallback"]),
+        &sandbox,
+        &served,
+        vec![plain("/about/"), plain("/blog/about/")],
+    );
+    assert_eq!(outcomes(&report)[0], Outcome::NotCalled);
+    assert_ne!(outcomes(&report)[1], Outcome::NotCalled);
+}
+
+#[test]
+fn an_address_of_the_themes_own_is_answered() {
+    let json = r#"{"template":"other"}"#;
+    let sandbox = FakeSandbox::default().running(&theme_module(), started([says(json)]));
+    let report = run(
+        &package(&["GET /ask/{what}/", "GET fallback"]),
+        &sandbox,
+        &example(),
+        vec![plain("/ask/one/")],
+    );
+    let answer = results(&report)[0].answer.clone().unwrap();
+    assert_eq!(answer.route, "/ask/{what}/");
+}
+
+#[test]
+fn a_failure_is_told_and_never_a_built_in_page() {
+    let results_of = |invocations: Vec<Invocation>, steps: usize| {
+        let sandbox = FakeSandbox::default().running(&theme_module(), started(invocations));
+        let steps = vec![plain("/about/"); steps];
+        run(&package(&["GET fallback"]), &sandbox, &example(), steps)
+    };
+    let report = results_of(vec![says("{}")], 1);
+    let bad = results(&report)[0];
+    assert_eq!((bad.outcome, &bad.answer), (Outcome::BadAnswer, &None));
+    assert!(bad.fault.is_some());
+    let boom = Ending::Fault {
+        reason: "boom".to_owned(),
+    };
+    let faults = Health::FAILURES;
+    let report = results_of(vec![Invocation::ended(boom); faults], faults + 1);
+    let found = outcomes(&report);
+    assert_eq!(found[..faults], vec![Outcome::Fault; faults]);
+    assert_eq!(found[faults], Outcome::Quarantined);
+}
+
+#[test]
+fn a_site_that_cannot_be_read_is_told() {
+    let sandbox = FakeSandbox::default().running(&theme_module(), started([says(PAGE)]));
+    let mut served = example();
+    served.index = crate::themed::damaged(&files(), "a");
+    let report = run(
+        &package(&["GET fallback"]),
+        &sandbox,
+        &served,
+        // Neither what is at an address, nor what a listing shows.
+        vec![plain("/2026/01/02/a/"), plain("/")],
+    );
+    for found in results(&report) {
+        assert_eq!(found.outcome, Outcome::Fault);
+        let reason = found.fault.clone().unwrap();
+        assert!(reason.starts_with("the site cannot be read: "), "{reason}");
+    }
+}
+
+#[test]
+fn events_are_sent_to_a_theme_as_to_a_plugin_and_addresses_need_a_site() {
+    let sandbox = FakeSandbox::default();
+    let send = Step {
+        sent: Sent::Event(Inputs::defaults(EventName::RequestReceived)),
+        expect: Expectation::default(),
+    };
+    let served = example();
+    let theme = package(&["GET fallback"]);
+    let report = run(&theme, &sandbox, &served, vec![send.clone()]);
+    assert_eq!(outcomes(&report), [Outcome::NotSubscribed]);
+    let files = theme.add_to(FakePackageFiles::default(), Path::new(FOLDER));
+    let shape = modules::answering_shape();
+    let load = TrialLoadPorts {
+        files: &files,
+        documents: &FakeConfigurationFiles::default().with_flat_documents(),
+        modules: &FakeModuleReader::default().shaping(&theme_module(), shape),
+        sandbox: &sandbox,
+        templates: &FakeTemplates::default(),
+    };
+    let loaded = load_trial(&load, Path::new(FOLDER)).unwrap();
+    let ports = TrialPorts {
+        sandbox: &sandbox,
+        states: FakeExtensionStates::default,
+        metrics: &FakeMetrics::default(),
+    };
+    let file = TestFile {
+        site: None,
+        tests: vec![Trial {
+            steps: vec![plain("/")],
+            ..Trial::default()
+        }],
+    };
+    let report = run_trial(&ports, &loaded, &file).remove(0);
+    assert_eq!(outcomes(&report), [Outcome::NotCalled]);
+}

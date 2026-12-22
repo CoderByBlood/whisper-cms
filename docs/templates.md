@@ -6,7 +6,8 @@ escapes every value for the place where it appears, so a value can never add mar
 link that the template does not have.
 
 This version of WhisperCMS checks and compiles a theme's templates whenever it checks the theme, and
-`whisper theme render` renders them for their author. Visitors are not shown them yet.
+`whisper theme render` renders them for their author. The theme's handlers choose which one shows a page to
+visitors, and with which values: [Themes](themes.md).
 
 ## Templates in a theme
 
@@ -47,7 +48,7 @@ filters.
 - `a ~ b` joins text.
 - Filters, `title|upper` or `title|truncate(40)`, and tests, `post.image is defined`, as the tables
   below list them.
-- Calls: only `range(n)`, `range(a, b)`, `super()`, and `loop.cycle(a, b)`.
+- Calls: only `asset("css/site.css")`, `range(n)`, `range(a, b)`, `super()`, and `loop.cycle(a, b)`.
 
 Text is shown as it is, numbers in decimal, booleans as `True` and `False` (as in Jinja), and a
 missing value as nothing. A missing value is false in a condition and empty in a loop, and its
@@ -186,6 +187,7 @@ without it.
 | `template-too-many` | A theme of more than 1,000 templates. | Merge templates, or delete those the theme does not use. |
 | `template-encoding` | A template that is not UTF-8. | Save it as UTF-8. |
 | `template-not-html` | A file in `templates/` whose name does not end in `.html`. | Rename it, or move it to `assets/`. |
+| `template-asset-missing` | `asset("…")` names a file that the theme does not have in `assets/`. | Check the name: it is the path below `assets/`. |
 | `template-language` | A theme has templates and names no language, or one that this version does not have; or a plugin names one. | Name `jinja`, or delete `template_language` from a plugin. |
 
 A rendering that stops says why, with the template, line, and column where it stopped:
@@ -209,6 +211,7 @@ version = "1.0.0"
 kind = "theme"
 host_interface = "^0.3"
 template_language = "jinja"
+routes = ["GET fallback"]
 ```
 
 The layout, `templates/base.html`:
@@ -219,7 +222,7 @@ The layout, `templates/base.html`:
 <head>
 <meta charset="utf-8">
 <title>{% block title %}{{ site.title }}{% endblock %}</title>
-<link rel="stylesheet" href="/assets/site.css">
+<link rel="stylesheet" href="{{ asset("site.css") }}">
 </head>
 <body>
 {% include "parts/nav" %}
@@ -229,6 +232,9 @@ The layout, `templates/base.html`:
 </body>
 </html>
 ```
+
+Its style sheet, `assets/site.css`, is the one line `body { margin: 0 }`. `asset("site.css")` gives its
+address, with a version that changes when the file does, so that browsers may keep it for a year.
 
 The menu, `templates/parts/nav.html`:
 
@@ -289,7 +295,7 @@ body = { "$html" = "<p>Hot <em>soup</em>, fresh bread.</p>" }
 <head>
 <meta charset="utf-8">
 <title>Soup &amp; bread – Ana&#39;s notes</title>
-<link rel="stylesheet" href="/assets/site.css">
+<link rel="stylesheet" href="/assets/site.css?v=b4d5deb2f19a59cc">
 </head>
 <body>
 <nav>

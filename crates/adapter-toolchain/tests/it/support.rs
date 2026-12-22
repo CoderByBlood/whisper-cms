@@ -61,7 +61,9 @@ pub fn shape(module: &[u8]) -> (Vec<String>, Vec<String>, bool) {
 
 /// The imports that the host interface has, as [`shape`] names them.
 pub fn host_functions() -> Vec<String> {
-    let all = HostInterface::FUNCTIONS.iter();
+    let all = HostInterface::FUNCTIONS
+        .iter()
+        .filter(|one| one.only.is_none());
     let mut names: Vec<String> = all
         .map(|one| format!("{}.{}", one.module, one.name))
         .collect();

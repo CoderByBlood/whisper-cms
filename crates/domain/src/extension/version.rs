@@ -56,8 +56,9 @@ impl fmt::Display for ExtensionVersion {
 pub struct HostInterface(Version);
 
 impl HostInterface {
-    /// What this version of WhisperCMS offers: 0.3.0, which is the log, the start, and events.
-    pub const CURRENT: Self = Self::new(0, 3, 0);
+    /// What this version of WhisperCMS offers: 0.3.1, which is the log, the start, events, and
+    /// what themes answer routes with.
+    pub const CURRENT: Self = Self::new(0, 3, 1);
 
     /// The host interface with the version `major.minor.patch`.
     #[must_use]

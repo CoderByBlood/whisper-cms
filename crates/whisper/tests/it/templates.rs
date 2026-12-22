@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use serde_json::{Value, json};
-use testkit::packages::Package;
+use testkit::packages::{Package, modules};
 
 use crate::extension_load::{codes, site, told};
 use crate::extensions::{Shop, acme};
@@ -144,15 +144,17 @@ fn the_small_theme_of_the_documentation_renders_as_it_says() {
     let sandbox = crate::site::Sandbox::new().unwrap();
     let folder = sandbox.work().join("plain");
     std::fs::create_dir_all(folder.join("templates").join("parts")).unwrap();
+    std::fs::create_dir_all(folder.join("assets")).unwrap();
     for (path, text) in [
         ("extension.toml", manifest),
+        ("assets/site.css", &"body { margin: 0 }\n"),
         ("templates/base.html", base),
         ("templates/parts/nav.html", nav),
         ("templates/post.html", post),
     ] {
         std::fs::write(folder.join(path), text).unwrap();
     }
-    std::fs::write(folder.join("module.wasm"), b"\0asm\x01\0\0\0").unwrap();
+    std::fs::write(folder.join("module.wasm"), modules::theme()).unwrap();
     std::fs::write(sandbox.work().join("context.toml"), context).unwrap();
     let args = [
         "theme",

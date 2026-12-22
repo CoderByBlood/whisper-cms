@@ -31,6 +31,17 @@ impl Kept {
     }
 }
 
+/// The address of each item, term, and listing, if it has one.
+pub(super) type Present = BTreeMap<Target, Option<AddressKey>>;
+
+/// The redirects that a site with `rules` declares, where `present` has the addresses.
+pub(super) fn declared_redirects(rules: SiteRules<'_>, present: &Present) -> Kept {
+    Kept {
+        redirects: merged(rules.redirects, Vec::new(), present),
+        page_bases: Vec::new(),
+    }
+}
+
 /// The redirects of the site with `rules` at `commit`, where each item, term, and listing of
 /// `present` has the address given, if any. The history of `repository` is read only when changed
 /// addresses redirect. Runs in the span `whisper.redirects.derive`, with the numbers of commits
@@ -41,13 +52,10 @@ pub(super) fn kept_redirects(
     front_matter: &impl FrontMatter,
     commit: &CommitId,
     rules: SiteRules<'_>,
-    present: &BTreeMap<Target, Option<AddressKey>>,
+    present: &Present,
 ) -> Result<Kept, GitError> {
     if !rules.redirects.automatic() {
-        return Ok(Kept {
-            redirects: merged(rules.redirects, Vec::new(), present),
-            page_bases: Vec::new(),
-        });
+        return Ok(declared_redirects(rules, present));
     }
     let span = tracing::info_span!(
         "whisper.redirects.derive",
@@ -74,7 +82,7 @@ pub(super) fn kept_redirects(
 fn merged(
     declared: &Redirects,
     former: Vec<(Address, Vec<Holder>)>,
-    present: &BTreeMap<Target, Option<AddressKey>>,
+    present: &Present,
 ) -> Vec<StoredRedirect> {
     let mut found: BTreeMap<AddressKey, (Address, Option<Declared>, Vec<Holder>)> = declared
         .declared()

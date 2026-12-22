@@ -1,0 +1,13 @@
+{
+  "name": "broken-theme-name",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Names a route that there is not.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/broken-theme-name",
+    "name": "Broken",
+    "kind": "theme",
+    "optional": []
+  }
+}

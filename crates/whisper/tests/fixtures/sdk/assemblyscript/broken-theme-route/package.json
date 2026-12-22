@@ -1,0 +1,17 @@
+{
+  "name": "broken-theme-route",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Has two routes for the same addresses.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/broken-theme-route",
+    "name": "Broken",
+    "kind": "theme",
+    "routes": {
+      "/a/{one}/": "one",
+      "/a/{two}/": "two"
+    },
+    "optional": []
+  }
+}

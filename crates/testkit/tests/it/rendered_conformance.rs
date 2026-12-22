@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use application::serving::{Kept, RenderedItems, Validity};
+use domain::address::Target;
 use domain::content::{ContentId, ContentKind, ContentPath};
 use domain::html::RenderedContent;
 use jiff::Timestamp;
@@ -27,6 +28,7 @@ enum Rule {
     StaysPoisoned,
     MakesTogether,
     NoLimit,
+    CountsAgain,
 }
 
 /// Breaks one rule on purpose.
@@ -34,6 +36,7 @@ struct Broken {
     rule: Rule,
     kept: Mutex<BTreeMap<ContentId, Kept>>,
     failed: Mutex<Vec<ContentId>>,
+    counts: FakeRenderedItems,
 }
 
 impl Broken {
@@ -42,6 +45,7 @@ impl Broken {
             rule,
             kept: Mutex::default(),
             failed: Mutex::default(),
+            counts: FakeRenderedItems::new(LIMIT),
         }
     }
 
@@ -104,6 +108,20 @@ impl RenderedItems for Broken {
         }
         Ok((content, true))
     }
+
+    /// Counts as the fake does, unless the rule is broken.
+    fn get_or_count<E>(
+        &self,
+        target: &Target,
+        kind: ContentKind,
+        moment: Timestamp,
+        count: impl FnOnce() -> Result<(u64, Validity), E>,
+    ) -> Result<u64, E> {
+        if self.rule == Rule::CountsAgain {
+            return count().map(|(count, _)| count);
+        }
+        self.counts.get_or_count(target, kind, moment, count)
+    }
 }
 
 #[test]
@@ -118,6 +136,7 @@ fn an_implementation_breaking_any_rule_fails_with_a_message() {
         (Rule::MakesTogether, "make the content once"),
         (Rule::NoLimit, "over the limit"),
         (Rule::NoLimit, "no more than the limit"),
+        (Rule::CountsAgain, "counted once while it is valid"),
     ] {
         let found = check(&Broken::new(rule)).err().unwrap_or_default();
         assert!(found.contains(message), "{rule:?}: {found}");

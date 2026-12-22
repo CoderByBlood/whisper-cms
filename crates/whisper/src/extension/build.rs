@@ -1,16 +1,17 @@
-//! `whisper extension build`: builds a plugin project into its package folder
+//! `whisper extension build`: builds the project of a plugin or a theme into its package folder
 //! (specs/024-extension-sdk/contracts/whisper-cli.md, research R11).
 
 use std::fmt::Write as _;
 
-use adapter_config::TomlFiles;
+use adapter_config::{PackageFolder, TomlFiles};
+use adapter_templates::Templates;
 use adapter_toolchain::{Compilers, Folders};
 use adapter_wasm::WasmModules;
 use application::extensions::{BuildError, BuildPorts, BuildReport, ToolchainError, build};
-use domain::extension::{Capability, HomePage, Manifest, ShownText};
+use domain::extension::{Capability, ExtensionKind, HomePage, Manifest, ShownText};
 use serde_json::{Value, json};
 
-use super::report::{Done, Refusal, events_of};
+use super::report::{Done, Refusal, events_of, routes_of};
 use super::resolved;
 use crate::cli::ExtensionBuildArgs;
 use crate::instance::current_directory;
@@ -29,6 +30,8 @@ pub fn run(args: &ExtensionBuildArgs) -> Result<Done, Refusal> {
         documents: &TomlFiles,
         modules: &WasmModules::default(),
         folder: &Folders,
+        files: &PackageFolder,
+        templates: &Templates,
     };
     let report = build(&ports, &project, &out).map_err(refusal)?;
     Ok(Done {
@@ -38,6 +41,7 @@ pub fn run(args: &ExtensionBuildArgs) -> Result<Done, Refusal> {
             "package": report.package.display().to_string(),
             "manifest": manifest_json(&report.manifest),
             "module_bytes": report.module_bytes,
+            "presentation_files": report.presentation,
         }),
     })
 }
@@ -83,6 +87,10 @@ fn text(report: &BuildReport) -> String {
         );
     }
     text.push_str(&events_of(manifest));
+    text.push_str(&routes_of(manifest));
+    if manifest.kind == ExtensionKind::Theme {
+        let _ = writeln!(text, "templates and assets  {}", report.presentation);
+    }
     let _ = write!(
         text,
         "\nIt is not sealed or signed. Seal it, sign its list of files as sealing shows, and check \
@@ -113,5 +121,8 @@ fn manifest_json(manifest: &Manifest) -> Value {
             "shows": event.shows(),
             "needs": event.needs().map(Capability::as_str),
         })).collect::<Vec<_>>(),
+        "routes": manifest.routes.as_ref().map_or_default(|routes| {
+            routes.all().iter().map(ToString::to_string).collect::<Vec<_>>()
+        }),
     })
 }

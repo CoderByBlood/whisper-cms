@@ -103,6 +103,12 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-088 | A plugin's manifest is generated from its handlers, its module's imports, and its project's settings | A plugin never subscribes to or requests less or more than its code uses |
 | AD-089 | The harness is the server's own check, sandbox, invocation, and budget path, with language-neutral test files | A plugin behaves in a test as it does on a server, in either language |
 | AD-090 | The SDKs are used from the repository by Git address until the first release | Authors can start now, and nothing is published before it is ready |
+| AD-091 | The host resolves addresses, and themes bind handlers to page kinds; content wins over a theme's own addresses | An address has one owner, and no theme can hide or uncover content |
+| AD-092 | A theme's answer is data: a template and a context that refers to the host's values | HTML never passes through a theme, so it can show only what was escaped or cleaned |
+| AD-093 | Lookups are host functions that borrow the request's index and moment, under `read-content` | A whole page is of one moment and one commit, and nothing is gathered that no one asked for |
+| AD-094 | Requests get the phase *answer* between *propose* and *apply* | Plugins see a request before its page is made, and the answer after |
+| AD-095 | Assets are served from the verified commit, at addresses with a version | Browsers may keep them for a year, and nothing unsigned is served |
+| AD-096 | Built-in pages, rendered by the host without any extension, show the content when the active theme gives no page | A broken theme never takes the site down |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -1228,7 +1234,7 @@ The server needs routing of its own, since every address is resolved by the inde
 An item's HTML is the same for every visitor until the commit changes or an item it depends on appears. Rendering it for each request would waste most of the latency budget.
 
 **Decision:**  
-Rendering also gives the *validity* of its result: the interval between the latest change of visibility, of the item or of one it links to, at or before the moment, and the earliest after it. The port `RenderedItems` keeps results with their validity; `adapter-cache` implements it in memory, at most 32 MiB, dropping what was not used for longest. Those who ask for the same item at once wait for the one that makes it.
+Rendering also gives the *validity* of its result: the interval between the latest change of visibility, of the item or of one it links to, at or before the moment, and the earliest after it. The port `RenderedItems` keeps results with their validity; `adapter-cache` implements it in memory, at most 4 MiB, dropping what was not used for longest. Those who ask for the same item at once wait for the one that makes it.
 
 **Rationale:**  
 - A scheduled post appears in the links of others at its very moment, with no timer and no clearing.  
@@ -1237,6 +1243,7 @@ Rendering also gives the *validity* of its result: the interval between the late
 
 **Consequences:**  
 - The content of a restarted server is rendered again as it is asked for.  
+- The limit was 32 MiB until themes began to ask for rendered content (feature 25). An idle server then took more than its 50 MB (P-03), so the limit is 4 MiB, and an item whose HTML is over 512 KiB is rendered for each request.  
 - Mutable state stays in an adapter: the core has none (Principle XV).
 
 ## 9.68 AD-067 — The Build Refuses a Way from a Request to a Model
@@ -1491,7 +1498,8 @@ Plugins see each request at fixed moments: when it arrives, when its content is 
 - 20 handlers that use all they may delay an answer by at most 50 ms (P-18), and 20 that do nothing by at most 2 ms.  
 - A share that is not used, because the extension is in quarantine or no place is free, is given to no one.  
 - With many handlers each gets little, and a heavy one fails and is quarantined sooner.  
-- The theme (feature 25) and proposals (feature 26) fill *apply*; today it does nothing.
+- Proposals (feature 26) fill *apply*; today it does nothing.  
+- AD-094 adds the phase *answer*, in which `response.answering` is handled, and replaces the question whether the trait `observes` with facts that are gathered when a handler needs them.
 
 ## 9.83 AD-082 — A Handler Reads Its Event as Canonical JSON Through One Host Call
 **Context:**  
@@ -1648,3 +1656,101 @@ Until the first release, the SDKs are used from the repository by its Git addres
 **Consequences:**  
 - The repository's root is an npm package without dependencies of its own, so it needs no `node_modules`.  
 - The first release adds tags and registry publishing.
+
+## 9.92 AD-091 — The Host Resolves Addresses, and Themes Bind Handlers to Page Kinds
+**Context:**  
+AD-056 gives every item, archive, and listing one address, computed from the settings. A theme must decide how each looks, and may want addresses of its own, such as `/projects/<name>/`.
+
+**Decision:**  
+The host resolves an address, and what it finds is a page kind: `home`, `post`, `page`, an item or the listing of a declared type, an archive, or *not found*. The manifest lists `routes`, such as `GET post` or `GET /projects/{name}/`, and the module is called with the number of one. `GET fallback` is required. The order at serving is fixed: the health address, media, assets, the content index with its redirects, the theme's own addresses, *not found*. `whisper validate` reports an address of a theme that the site could need (`route-taken`).
+
+**Rationale:**  
+- Content wins because it is asked first, with no rule of its own.  
+- The routes can be read before the module runs, by a reviewer and by `install`.  
+- Rejected: patterns that themes declare for content, as rewrite rules do (two owners of one address, and links that change with the theme); asking the module for its routes (it would run before it is trusted).
+
+**Consequences:**  
+- Another theme changes the look of a site, and none of its addresses.  
+- A page kind that a theme does not know goes to its `fallback`.  
+- At a start only routes with a fixed address are compared with the content, as a warning; patterns are compared by `whisper validate`.  
+- `GET` is the only method today. Forms come with a later feature.
+
+## 9.93 AD-092 — A Theme's Answer Is Data
+**Context:**  
+A handler decides what a page shows, and is untrusted. If it wrote HTML, no rule of the host could say what is in it. Copying bodies into the module and out again would also take most of an invocation's work.
+
+**Decision:**  
+An answer is JSON: a status, listed headers, and a template with its context, or a redirect within the site. In a context, `{"$value": "found.item.body"}` stands for the host's own value at that path, and other fields whose names begin with `$` are refused. What a handler reads has the same references in place of HTML.
+
+**Rationale:**  
+- A theme can only point at HTML that the host cleaned; there is no way to write some.  
+- A handler that passes on what was found reads a short request, and nothing of the body.  
+- Rejected: HTML with a signature (keys and copies for the same effect); a response stream written by the theme (half a page when it fails).
+
+**Consequences:**  
+- Nothing is sent before the whole answer is known to be good.  
+- A theme cannot take a body apart, for example to put something after its second paragraph.
+
+## 9.94 AD-093 — Lookups Borrow the Request's Index and Moment
+**Context:**  
+Pages show more than what is at their address: other posts of an author, the newest items, a page's text in a footer. All of it must be what visitors see, at one moment.
+
+**Decision:**  
+`find` and `read` of `whispercms:content`, under the capability `read-content`, answer a lookup while the handler runs: an item by its address, or a page of items by type, term, author, date, and queryable fields. `Sandbox::run` takes the call's *surroundings*, a generic parameter that borrows the request's `Visitors` query. A call has at most 20 lookups, 100 items each (20 with bodies), and 8 MiB of bodies.
+
+**Rationale:**  
+- The same index and moment serve the resolution, the handler, and the rendering, so a page never mixes two states.  
+- Static dispatch and a borrow, with no copy of the site for each call.  
+- Rejected: gathering every datum that a theme might want (work for nothing); pausing the module at each lookup (more states to be wrong in).
+
+**Consequences:**  
+- What is hidden cannot be told from what does not exist.  
+- The time of lookups counts towards the invocation's limit.
+
+## 9.95 AD-094 — Requests Get the Phase *Answer*
+**Context:**  
+AD-081 had plugins handle all events before an answer is sent, after it was worked out. With themes, working out the answer is the expensive part, and plugins are to add to what a page shows (feature 26).
+
+**Decision:**  
+`RequestPhases` has five phases: `observe`, `propose`, `answer`, `apply`, and `finalize`. In *propose*, `request.received` and `content.resolved` are handled. In *answer*, the theme's handler runs and the page is rendered, or the host answers itself; then `response.answering` is handled. The budget of the handlers, their shares, and their data stay as they were. The facts of an event are gathered through closures, only when a handler subscribes. When no handler hears `response.sent`, which `finalizes` tells, `finalize` runs at once instead of on a blocking thread.
+
+**Rationale:**  
+- An event tells of what is about to happen, and not of what is over.  
+- The order stays one of types, which the compiler checks.  
+- Rejected: the theme's handler in *observe* (`request.received` would come after the page was made).
+
+**Consequences:**  
+- This changes AD-081. Plugins made before need no change.
+
+## 9.96 AD-095 — Assets Are Served From the Verified Commit, at Versioned Addresses
+**Context:**  
+Style sheets, scripts, and fonts are part of a theme's signed package. Browsers should keep them for long, and take a new one at once when the theme changes.
+
+**Decision:**  
+A file of the active theme's `assets/` is read from the served commit, as media is, through the port `SiteFiles`. `asset("site.css")` in a template gives `/assets/site.css?v=…`, with 16 digits of the file's SHA-256 from the signed list. With the right version the answer may be kept for a year; otherwise it is `no-cache` with an `ETag`. A template that names an asset that is not there is a problem of the package. HTML is not a type that assets may have.
+
+**Rationale:**  
+- The package was checked against that commit, and the bytes of a commit cannot change.  
+- Nothing is held in memory but the list of the package.  
+- Rejected: the version in the path (relative addresses in a style sheet would carry the version of another file).
+
+**Consequences:**  
+- Content cannot be at `/assets/` or below it while a theme has assets (`assets-taken`).  
+- A style sheet that names another asset by a relative address gets it without a version, and browsers ask again for it.
+
+## 9.97 AD-096 — Built-in Pages Show the Content Without a Theme
+**Context:**  
+A theme is untrusted code that can fail, be quarantined as a whole (IX.8), or be missing. Visitors come for the content.
+
+**Decision:**  
+Four templates in the `whisper` program show an item, a listing, and *not found*. They are compiled at the start by the engine that themes use, and rendered with the same data. They are shown whenever `themes::answer` has no page for a page kind, whatever the reason, with `Cache-Control: no-store`. An address of the theme's own has none: it gets a short error page. Every such answer is counted and, for a failure, logged with the route and the reason.
+
+**Rationale:**  
+- What breaks a theme cannot break them: no untrusted code, no budget, no files of the site.  
+- One rule for a failure, a quarantine, no free place, and no theme.  
+- Rejected: a default theme behind the active one (it is a module too, and can fail); the theme's last good pages (only those seen before, and old); a quarantine for each route (IX.8 quarantines the extension).
+
+**Consequences:**  
+- A site needs no theme to be read.  
+- A page that a theme hides from visitors is shown while the theme fails (R-30). Hiding is what drafts are for.  
+- Declared fields are not shown, as only a theme knows what they mean.

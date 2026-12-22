@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use domain::configuration::TimeZoneName;
 use domain::template::{RenderFailure, TemplateLanguage, TemplateName, Value};
+use domain::theme::AssetAddresses;
 
 use crate::configuration::{Position, Problem, ProblemCode};
 
@@ -16,6 +17,26 @@ pub struct TemplateSource<'a> {
     pub file: &'a Path,
     /// Its bytes, which may not be UTF-8.
     pub text: &'a [u8],
+}
+
+/// What a rendering needs besides its context.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RenderSettings<'a> {
+    /// The time zone in which dates are shown.
+    pub time_zone: &'a TimeZoneName,
+    /// The addresses of the theme's assets.
+    pub assets: &'a AssetAddresses,
+}
+
+impl<'a> RenderSettings<'a> {
+    /// Those of a theme without assets.
+    #[must_use]
+    pub const fn new(time_zone: &'a TimeZoneName) -> Self {
+        Self {
+            time_zone,
+            assets: AssetAddresses::none(),
+        }
+    }
 }
 
 /// A problem of a template, at its place in the file. It never holds a value of a context.
@@ -48,13 +69,14 @@ impl From<TemplateProblem> for Problem {
 }
 
 /// Compiles and renders the templates of a theme. Implementations are pure: the same sources give
-/// the same templates or problems, and the same templates, name, context, and time zone give the
+/// the same templates or problems, and the same templates, name, context, and settings give the
 /// same bytes or failure, on every machine.
 pub trait TemplateEngine {
     /// A theme's compiled templates, shared by every rendering.
     type Templates: Send + Sync + 'static;
 
-    /// The compiled templates, or every problem of every template (research R10 of
+    /// The compiled templates of a theme that has `assets`, each by its path below `assets/`, or
+    /// every problem of every template (research R10 of
     /// specs/023-template-engine), in the order of the files and of their places in them.
     ///
     /// # Errors
@@ -64,10 +86,11 @@ pub trait TemplateEngine {
         &self,
         language: TemplateLanguage,
         sources: &[TemplateSource<'_>],
+        assets: &[&str],
     ) -> Result<Self::Templates, Vec<TemplateProblem>>;
 
     /// Appends the template `name`, rendered with `context`, to `out`, within
-    /// [`domain::template::TemplateLimits`]. Dates are shown in `time_zone`.
+    /// [`domain::template::TemplateLimits`], as `settings` say.
     ///
     /// # Errors
     ///
@@ -77,10 +100,39 @@ pub trait TemplateEngine {
         templates: &Self::Templates,
         name: &TemplateName,
         context: &Value,
-        time_zone: &TimeZoneName,
+        settings: &RenderSettings<'_>,
         out: &mut String,
     ) -> Result<(), RenderFailure>;
 
     /// The names of the compiled templates, in order.
     fn names<'t>(&self, templates: &'t Self::Templates) -> impl Iterator<Item = &'t TemplateName>;
+}
+
+/// An engine that is lent.
+impl<E: TemplateEngine> TemplateEngine for &E {
+    type Templates = E::Templates;
+
+    fn compile(
+        &self,
+        language: TemplateLanguage,
+        sources: &[TemplateSource<'_>],
+        assets: &[&str],
+    ) -> Result<Self::Templates, Vec<TemplateProblem>> {
+        E::compile(self, language, sources, assets)
+    }
+
+    fn render(
+        &self,
+        templates: &Self::Templates,
+        name: &TemplateName,
+        context: &Value,
+        settings: &RenderSettings<'_>,
+        out: &mut String,
+    ) -> Result<(), RenderFailure> {
+        E::render(self, templates, name, context, settings, out)
+    }
+
+    fn names<'t>(&self, templates: &'t Self::Templates) -> impl Iterator<Item = &'t TemplateName> {
+        E::names(self, templates)
+    }
 }

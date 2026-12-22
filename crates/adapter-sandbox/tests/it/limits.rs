@@ -6,10 +6,14 @@ use std::thread;
 use std::time::Duration;
 
 use adapter_sandbox::{PreparedModule, WasmSandbox};
-use application::extensions::{Call, Invocation, Sandbox};
+use application::extensions::{
+    Call, Invocation, LookupRefusal, NoSurroundings, Sandbox, Surroundings,
+};
 use domain::extension::{Ending, InvocationLimits};
 use testkit::attackers::attackers;
 use testkit::conformance::sandbox::{Samples, log_access};
+use testkit::conformance::surroundings::{content_access, route};
+use testkit::packages::modules::answering;
 
 use crate::support::{PATIENT, is_fault, module, run, run_within, texts};
 
@@ -67,7 +71,14 @@ fn portions_change_nothing_about_the_work() {
 fn the_first_call_does_the_same_work_as_later_ones() {
     let sandbox = WasmSandbox::new(PATIENT);
     let module = sandbox.prepare(&module(BUSY)).unwrap();
-    let once = || sandbox.run(&module, &Call::start(&PATIENT), &log_access(true));
+    let once = || {
+        sandbox.run(
+            &module,
+            &Call::start(&PATIENT),
+            &log_access(true),
+            &mut NoSurroundings,
+        )
+    };
     let first = once();
     assert_eq!([once(), once()], [first.clone(), first]);
 }
@@ -235,8 +246,14 @@ fn only_so_many_run_at_once_and_one_more_waits_for_its_time() {
     let sandbox = WasmSandbox::new(limits);
     let endless = sandbox.prepare(&samples.endless).unwrap();
     let silent = sandbox.prepare(&samples.silent).unwrap();
-    let run =
-        |module: &PreparedModule| sandbox.run(module, &Call::start(&limits), &log_access(true));
+    let run = |module: &PreparedModule| {
+        sandbox.run(
+            module,
+            &Call::start(&limits),
+            &log_access(true),
+            &mut NoSurroundings,
+        )
+    };
     let (sender, results) = mpsc::channel();
     let begin = Barrier::new(4);
     thread::scope(|scope| {
@@ -277,8 +294,43 @@ fn a_server_stops_every_attacker_within_its_limits() {
             &module,
             &Call::start(&InvocationLimits::STANDARD),
             &log_access(true),
+            &mut NoSurroundings,
         );
         assert!(result.work <= InvocationLimits::STANDARD.work);
         assert!(result.lines.len() <= InvocationLimits::STANDARD.lines);
     }
+}
+
+/// Answers a lookup only when the time of the call is over.
+struct Slow(Duration);
+
+impl Surroundings for Slow {
+    fn find(&mut self, _: &[u8]) -> Result<&str, LookupRefusal> {
+        thread::sleep(self.0);
+        Ok("null")
+    }
+
+    fn asset(&self, _: &str) -> Option<&str> {
+        None
+    }
+}
+
+/// The time is looked at after each lookup, not only at the end of a portion of the work.
+#[test]
+fn a_lookup_that_takes_too_long_is_the_last_one() {
+    let sandbox = WasmSandbox::new(PATIENT);
+    let module = sandbox
+        .prepare(&answering(&["{}", "{}"], &["", "{}"]))
+        .unwrap();
+    let access = content_access(true);
+    let run = |time: Duration, slow: Duration| {
+        let limits = InvocationLimits { time, ..PATIENT };
+        let call = Call::route(route(), &limits);
+        sandbox.run(&module, &call, &access, &mut Slow(slow))
+    };
+    let late = run(Duration::from_millis(200), Duration::from_millis(250));
+    assert_eq!((late.ending, late.answer), (Ending::OutOfTime, None));
+    let early = run(PATIENT.time, Duration::ZERO);
+    assert_eq!(early.ending, Ending::Completed);
+    assert_eq!(early.answer.as_deref(), Some(b"{}".as_slice()));
 }

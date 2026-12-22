@@ -8,7 +8,7 @@ use application::serving::Answer;
 use domain::configuration::BaseAddress;
 use domain::ingress::{CorsRule, CorsRules, Origin, RateLimit, TrustedProxies};
 use domain::media::MediaType;
-use testkit::fakes::FakeAnswers;
+use testkit::fakes::{FakeAnswers, page};
 use testkit::http::Reply;
 
 use crate::support::{Encrypted, HOST, Running, limits, rules};
@@ -32,7 +32,7 @@ fn sharing(base: &str, everyone: &str, named: &str) -> IngressRules {
 
 fn answers() -> FakeAnswers {
     FakeAnswers::default()
-        .with("/named/post/", Answer::NoTheme { item: None })
+        .with("/named/post/", page("hello"))
         .with("/named/bad/", Answer::Malformed)
         .with_file("/open/a.jpg", b"0123456789", MediaType::UNKNOWN)
         .with_file("/named/a.jpg", b"0123456789", MediaType::UNKNOWN)
@@ -98,7 +98,7 @@ fn a_rule_that_names_a_website_permits_only_it() {
     for headers in [&[][..], &[FROM_OTHER], &["Origin: null"]] {
         let reply = site.ask("GET", "/named/post/", headers);
         // The same answer, without permission.
-        assert_eq!((reply.status, &reply.body), (503, &permitted.body));
+        assert_eq!((reply.status, &reply.body), (200, &permitted.body));
         assert_eq!(shared(&reply), [VARY], "{headers:?}");
     }
 }
@@ -224,7 +224,7 @@ fn the_rules_hold_over_https_with_both_protocols() {
     let asks = "Access-Control-Request-Method: GET";
     let allowed = [(ORIGIN, APP), EXPOSED, VARY];
     for (method, host, target, headers, status) in [
-        ("GET", HOST, "/named/post/", &[FROM_APP][..], 503),
+        ("GET", HOST, "/named/post/", &[FROM_APP][..], 200),
         ("GET", HOST, "/named/a.jpg", &[FROM_APP], 200),
         ("GET", HOST, "/named/a.jpg", &[FROM_OTHER], 200),
         ("GET", HOST, "/open/a.jpg", &[FROM_OTHER], 200),
@@ -263,7 +263,7 @@ fn the_rules_hold_over_https_with_both_protocols() {
         assert_eq!((before.status, now.status), (status, status), "{text}");
         assert_eq!(shared(&before), shared(&now), "{text}");
         // A refusal can be read too.
-        if status == 503 || (status == 421 && method == "GET") {
+        if method == "GET" && target == "/named/post/" {
             assert_eq!(shared(&now), allowed, "{text}");
         }
     }

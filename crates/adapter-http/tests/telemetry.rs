@@ -7,19 +7,24 @@ use std::time::Duration;
 use adapter_http::{IngressRules, Limits, Listening, Server};
 use application::serving::Answer;
 use application::telemetry::MetricKind;
+use application::themes::SitePage;
 use domain::configuration::BaseAddress;
 use domain::ingress::{CorsRules, RateLimit, TrustedProxies};
 use domain::media::MediaType;
 use jiff::Timestamp;
-use testkit::fakes::{FakeAnswers, FakeMetrics, FakeRequestPhases, Recorded};
+use testkit::fakes::{FakeAnswers, FakeMetrics, FakeRequestPhases, Recorded, page};
 use testkit::http::{Connection, ask, get};
 use testkit::telemetry::capture_process;
 use tracing::Level;
 
 /// Requests, and how each is recorded.
-const REQUESTS: [(&str, &str, &[&str], &str); 13] = [
+const REQUESTS: [(&str, &str, &[&str], &str); 17] = [
     ("GET", "/_whisper/health", &[], "health"),
-    ("GET", "/secret-post?secret=2", &[], "no_theme"),
+    ("GET", "/secret-post?secret=2", &[], "page"),
+    ("GET", "/secret-post", &["If-None-Match: *"], "not_modified"),
+    ("GET", "/secret-built-in", &[], "built_in"),
+    ("GET", "/secret-own", &[], "theme_failed"),
+    ("GET", "/secret-later", &[], "theme_unavailable"),
     ("HEAD", "/secret-old", &[], "redirect"),
     ("GET", "/secret-file", &[], "media"),
     ("GET", "/secret-file", &["If-None-Match: *"], "not_modified"),
@@ -35,7 +40,27 @@ const REQUESTS: [(&str, &str, &[&str], &str); 13] = [
 
 fn answers() -> FakeAnswers {
     FakeAnswers::default()
-        .with("/secret-post", Answer::NoTheme { item: None })
+        .with("/secret-post", page("secret"))
+        .with(
+            "/secret-built-in",
+            Answer::BuiltIn(SitePage {
+                status: 200,
+                headers: Vec::new(),
+                html: "secret".to_owned(),
+            }),
+        )
+        .with(
+            "/secret-own",
+            Answer::ThemeFailed {
+                reason: "it made no page".to_owned(),
+            },
+        )
+        .with(
+            "/secret-later",
+            Answer::ThemeUnavailable {
+                retry: Duration::from_secs(9),
+            },
+        )
         .with(
             "/secret-old",
             Answer::Redirect {
@@ -173,11 +198,11 @@ fn each_request_is_recorded_without_what_the_visitor_sent() {
             .all(|event| event.level == Level::INFO && event.spans == ["whisper.http.request"])
     );
     let failed = events("a request could not be answered");
-    assert_eq!(failed.len(), 3);
+    assert_eq!(failed.len(), 4);
     assert!(failed.iter().all(|event| event.level == Level::ERROR
         && event.spans == ["whisper.http.request"]
         && !event.fields["reason"].is_empty()));
-    assert!(shown.contains(&failed[2].fields["reference"]), "{shown}");
+    assert!(shown.contains(&failed[3].fields["reference"]), "{shown}");
     assert_eq!(events("request refused").len(), 1);
 
     let recorded = metrics.recorded();

@@ -4,9 +4,8 @@
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
 use adapter_http::{IngressRules, Limits};
-use application::serving::Answer;
 use domain::ingress::{Network, RateLimit, TrustedProxies};
-use testkit::fakes::FakeAnswers;
+use testkit::fakes::{FakeAnswers, page};
 
 use crate::support::{Running, limits, rules};
 
@@ -22,19 +21,15 @@ fn site(proxies: &[&str]) -> Running {
         visitor_connections: 1,
         ..limits()
     };
-    Running::by(
-        rules,
-        one,
-        FakeAnswers::default().with("/", Answer::NoTheme { item: None }),
-    )
+    Running::by(rules, one, FakeAnswers::default().with("/", page("hello")))
 }
 
 impl Running {
     /// Whether a request with `headers` is admitted.
     fn admits(&self, headers: &[&str]) -> bool {
         let status = self.ask("GET", "/", headers).status;
-        assert!(matches!(status, 429 | 503), "{status}");
-        status == 503
+        assert!(matches!(status, 429 | 200), "{status}");
+        status == 200
     }
 }
 
@@ -80,6 +75,6 @@ fn a_trusted_proxy_may_have_any_number_of_connections() {
     let site = site(&["127.0.0.0/8"]);
     let mut open: Vec<_> = (0..5).map(|_| site.asking("/")).collect();
     for connection in &mut open {
-        assert_eq!(connection.answer().unwrap().status, 503);
+        assert_eq!(connection.answer().unwrap().status, 200);
     }
 }

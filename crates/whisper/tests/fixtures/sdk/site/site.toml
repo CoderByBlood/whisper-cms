@@ -1,0 +1,47 @@
+# The site that the theme fixtures are tested on, and that a server serves for SC-009.
+schema = 1
+
+[site]
+title = "Sea & Salt"
+description = "Boats, and what to eat on them"
+base_address = "https://example.com/"
+time_zone = "UTC"
+
+[environments]
+production = "main"
+
+[permalinks]
+posts = "/{year}/{month}/{slug}/"
+per_page = 2
+
+[types.recipes]
+name = "Recipes"
+
+[fields.recipes.servings]
+type = "integer"
+queryable = true
+
+[fields.recipes.price]
+type = "decimal"
+queryable = true
+
+[fields.recipes.vegetarian]
+type = "boolean"
+queryable = true
+
+[fields.recipes.labels]
+type = "text"
+list = true
+queryable = true
+
+[fields.recipes.steps]
+type = "text"
+list = true
+
+[fields.recipes.goes_with]
+type = "reference"
+kinds = ["recipes", "pages"]
+
+[[redirects]]
+from = "/old/"
+to = "/about/"

@@ -15,7 +15,6 @@ pub mod front_matter;
 pub mod index_store;
 pub mod key_source;
 pub mod markup;
-pub mod media_files;
 pub mod metrics;
 pub mod module_reader;
 pub mod package_files;
@@ -28,6 +27,8 @@ pub mod repository_initializer;
 pub mod sandbox;
 pub mod secrets_store;
 pub mod signature_verifier;
+pub mod site_files;
+pub mod surroundings;
 pub mod template_engine;
 pub mod toolchain;
 

@@ -13,7 +13,7 @@ use domain::redirect::{Declared, Destination, StoredRedirect};
 use domain::repository::EntryKind;
 use jiff::{SignedDuration, Timestamp};
 use proptest::prelude::*;
-use testkit::fakes::FakeMediaFiles;
+use testkit::fakes::FakeSiteFiles;
 use testkit::resolution::{Site, moments, requests};
 
 use crate::served::{BLOG, Sample, Served, ask, id};
@@ -91,20 +91,25 @@ fn a_redirect_keeps_the_query_unless_it_has_its_own() {
 fn a_site_below_a_path_answers_only_there() {
     let site = redirecting(&[("/blog/old/", "/blog/about/", true)], BLOG);
     assert_eq!(location(&site, "/blog/old/").0, "/blog/about/");
-    assert_eq!(ask(&site, "/blog/about/", LATE), Ok(page("/about/")));
+    assert!(is_page(&site, "/blog/about/", "/about/"));
     for outside in ["/about/", "/", "/blogs/about/"] {
         assert_eq!(ask(&site, outside, LATE), Ok(Answer::NotFound), "{outside}");
     }
 }
 
-/// What visitors get at the page at `address`.
-fn page(address: &str) -> Answer {
-    Answer::NoTheme {
-        item: Some(FoundItem {
-            kind: ContentKind::Page,
-            address: address.to_owned(),
-        }),
-    }
+/// Whether `answer` is the built-in page of an item.
+fn shows_item(answer: &Answer) -> bool {
+    matches!(answer, Answer::BuiltIn(page) if page.status == 200 && page.html == "built-in item")
+}
+
+/// The page at `address` is what `request` finds, and visitors get it.
+fn is_page(served: &Served, request: &str, address: &str) -> bool {
+    let item = FoundItem {
+        kind: ContentKind::Page,
+        address: address.to_owned(),
+    };
+    served.find(request, LATE).unwrap().item == Some(item)
+        && shows_item(&ask(served, request, LATE).unwrap())
 }
 
 #[test]
@@ -125,14 +130,16 @@ fn an_item_is_seen_from_its_moment_on_and_before_it_as_if_there_were_none() {
         scheduled += 1;
         let before = from.checked_sub(SignedDuration::from_nanos(1)).unwrap();
         let address = address.to_string();
-        let found = Answer::NoTheme {
-            item: Some(FoundItem {
-                kind: item.item.id().kind(),
-                address: address.clone(),
-            }),
+        let found = FoundItem {
+            kind: item.item.id().kind(),
+            address: address.clone(),
         };
-        assert_eq!(ask(&site, &address, from), Ok(found.clone()), "{address}");
-        assert_eq!(ask(&site, &address, LATE), Ok(found));
+        for moment in [from, LATE] {
+            let finding = site.find(&address, moment).unwrap();
+            assert_eq!(finding.item.as_ref(), Some(&found), "{address}");
+            assert!(shows_item(&ask(&site, &address, moment).unwrap()));
+        }
+        assert_eq!(site.find(&address, before).unwrap().item, None);
         assert_eq!(
             ask(&site, &address, before),
             ask(&site, "/no/such/", before)
@@ -172,7 +179,7 @@ fn a_media_file_is_found_before_anything_else_at_its_address() {
         ],
         ROOT,
     );
-    site.media = FakeMediaFiles::default()
+    site.files = FakeSiteFiles::default()
         .with("media/a.jpg", EntryKind::File, b"a")
         .with("media/caf\u{e9}.PNG", EntryKind::File, b"png")
         .with("media/.hidden", EntryKind::File, b"no")
@@ -185,7 +192,10 @@ fn a_media_file_is_found_before_anything_else_at_its_address() {
         ("/media/cafe%CC%81.PNG", "image/png", 3),
         ("/media/folder/b.bin", "application/octet-stream", 1),
     ] {
-        let Ok(Answer::Media { file, media_type }) = ask(&site, request, LATE) else {
+        let Ok(Answer::Media {
+            file, media_type, ..
+        }) = ask(&site, request, LATE)
+        else {
             panic!("{request}");
         };
         assert_eq!((media_type.name(), file.size), (name, size), "{request}");
@@ -214,7 +224,7 @@ fn a_media_file_is_found_before_anything_else_at_its_address() {
     let Ok(Answer::Media { file, .. }) = ask(&site, "/media/a.jpg", LATE) else {
         panic!("no file");
     };
-    site.media = site.media.failing(broken.clone());
+    site.files = site.files.failing(broken.clone());
     let failed = AnswerError::Media(broken);
     assert_eq!(ask(&site, "/media/a.jpg", LATE), Err(failed.clone()));
     assert_eq!(site.open(&file).unwrap_err(), failed);
@@ -223,7 +233,7 @@ fn a_media_file_is_found_before_anything_else_at_its_address() {
         "the site's media cannot be read: broken"
     );
     // Pages do not need the files.
-    assert_eq!(ask(&site, "/about/", LATE), Ok(page("/about/")));
+    assert!(is_page(&site, "/about/", "/about/"));
 }
 
 proptest! {
@@ -251,9 +261,10 @@ proptest! {
                 let commit = &sample.build.commit;
                 let report =
                     resolve_address(&store, commit, SiteRules::of(&served.site), path, moment).unwrap();
-                let answer = served.answer(path, None, moment).unwrap();
+                let item = served.find(path, moment).unwrap().item;
+                let answer = ask(&served, path, moment).unwrap();
                 let agrees = match (&report.resolution, &answer) {
-                    (Resolution::Found { target, address }, Answer::NoTheme { item }) => {
+                    (Resolution::Found { target, address }, Answer::BuiltIn(page)) if page.status == 200 => {
                         let found = match target {
                             Paged {
                                 target: Target::Item(id),
@@ -264,9 +275,10 @@ proptest! {
                             }),
                             _ => None,
                         };
-                        *item == found
+                        item == found
                     }
-                    (Resolution::NotFound, Answer::NotFound) => true,
+                    (Resolution::NotFound, Answer::BuiltIn(page)) => page.status == 404,
+                    (Resolution::NotFound, Answer::NotFound) => !path.starts_with(base.path()),
                     (Resolution::NotFound, Answer::Malformed) => {
                         RequestPath::parse(path, base).is_err()
                     }
@@ -291,7 +303,7 @@ proptest! {
 fn nothing_of_the_site_is_at_the_server_s_own_addresses() {
     let site = Sample::new(ROOT, &[]).served();
     for own in ["/_whisper/", "/_whisper/health", "/_whisper/health/"] {
-        assert_eq!(ask(&site, own, LATE), Ok(Answer::NotFound));
+        assert!(matches!(ask(&site, own, LATE), Ok(Answer::BuiltIn(page)) if page.status == 404));
     }
     assert!(Address::new(["_whisper", "health"]).unwrap().is_servers());
 }

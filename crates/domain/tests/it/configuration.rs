@@ -12,6 +12,7 @@ use domain::configuration::{
     SiteConfiguration, SiteDescription, SiteDirectory, SiteTitle, TimeZoneName, time_zone_names,
 };
 use domain::ingress::{CorsRule, CorsRules, Network, Origin, RateLimit, TrustedProxies};
+use domain::policy::ExtensionId;
 use domain::repository::CommitId;
 
 type TestResult = Result<(), InvalidValue>;
@@ -1003,6 +1004,22 @@ fn ingress_rules_are_part_of_a_site_and_of_its_fingerprint_only_when_changed() -
         print(vec![app.clone(), other.clone()])?,
         print(vec![other, app])?
     );
+    Ok(())
+}
+
+#[test]
+fn a_theme_is_part_of_a_site_and_of_its_fingerprint_only_when_named() -> TestResult {
+    let base = site("Example", None, "UTC", &[("production", "main")])?;
+    assert_eq!(base.theme(), None);
+    let none = base.clone().with_theme(None);
+    assert_eq!(none.fingerprint(), base.fingerprint());
+    let mut prints = BTreeSet::from([base.fingerprint().to_string()]);
+    for name in ["acme/plain", "acme/other"] {
+        let theme = ExtensionId::parse(name)?;
+        let shown = base.clone().with_theme(Some(theme.clone()));
+        assert_eq!(shown.theme(), Some(&theme));
+        assert!(prints.insert(shown.fingerprint().to_string()), "{name}");
+    }
     Ok(())
 }
 

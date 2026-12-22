@@ -67,9 +67,17 @@ impl PackageFolder for MemoryFolder {
         }
         let mut folders = self.folders.lock().unwrap_or_else(PoisonError::into_inner);
         let held = folders.entry(folder.to_path_buf()).or_default();
+        let is_package = held.contains_key(PackagePath::MANIFEST);
+        let presentation =
+            |path: &str| path.starts_with("templates/") || path.starts_with("assets/");
         let ours = |path: &str| {
-            [PackagePath::LIST, PackagePath::SIGNATURE].contains(&path)
-                || files.iter().any(|(own, _)| own.as_str() == path)
+            let single = [
+                PackagePath::MANIFEST,
+                PackagePath::MODULE,
+                PackagePath::LIST,
+                PackagePath::SIGNATURE,
+            ];
+            single.contains(&path) || (is_package && presentation(path))
         };
         let others: Vec<String> = held.keys().filter(|path| !ours(path)).cloned().collect();
         if !others.is_empty() {
@@ -78,6 +86,7 @@ impl PackageFolder for MemoryFolder {
                 files: others,
             });
         }
+        held.retain(|path, _| !presentation(path));
         held.remove(PackagePath::LIST);
         held.remove(PackagePath::SIGNATURE);
         for (path, bytes) in files {

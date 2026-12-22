@@ -124,6 +124,7 @@ fn dispatch(rounds: u32) -> Result<Duration, String> {
     });
     let extensions = LoadedExtensions {
         loaded: loaded.collect::<Result<_, String>>()?,
+        installed: Vec::new(),
         refused: Vec::new(),
     };
     let commit = CommitId::parse(&"a".repeat(40)).map_err(text)?;
@@ -146,12 +147,11 @@ fn dispatch(rounds: u32) -> Result<Duration, String> {
             query: None,
             headers: vec![("user-agent".to_owned(), b"bench".to_vec())],
         };
-        let answer = AnswerFacts {
-            status: 200,
-            headers: vec![("content-type".to_owned(), b"text/html".to_vec())],
-            item: Some(item.clone()),
-        };
-        (request, answer)
+        (request, Some(item.clone()))
+    };
+    let answer = |(): &()| AnswerFacts {
+        status: 200,
+        headers: vec![("content-type".to_owned(), b"text/html".to_vec())],
     };
     let sent = SentFacts {
         status: 200,
@@ -160,8 +160,8 @@ fn dispatch(rounds: u32) -> Result<Duration, String> {
         time: Duration::from_millis(1),
     };
     timed(rounds, |round| {
-        let applied = bus.apply(bus.propose(bus.observe(facts)));
-        bus.finalize(applied, sent);
+        let (answered, ()) = bus.answer(bus.propose(bus.observe(facts)), || (), answer);
+        bus.finalize(bus.apply(answered), sent);
         let count = completed.0.load(Ordering::Relaxed);
         expect(count == HEARD * u64::from(round + 1), count)
     })
@@ -225,7 +225,7 @@ fn invocations(rounds: u32) -> Result<Duration, String> {
 fn check(rounds: u32) -> Result<Duration, String> {
     let folder = Path::new("/package");
     let package = Package::theme("acme/gallery", "1.0.0")
-        .with("module.wasm", &modules::ordinary(100_000))
+        .with("module.wasm", &modules::ordinary_theme(100_000))
         .signed(&Signer::new(1)?)
         .map_err(text)?;
     let files = package.add_to(FakePackageFiles::default(), folder);

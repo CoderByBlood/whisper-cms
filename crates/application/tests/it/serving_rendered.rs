@@ -86,13 +86,13 @@ fn content_is_rendered_once_however_often_it_is_asked_for() {
     let served = linking().served();
     let about = id(ContentKind::Page, "about");
     let moment = Timestamp::MAX;
-    let first = served.rendered(&about, moment).unwrap().unwrap();
+    let first = served.view(moment).rendered(&about).unwrap().unwrap();
     assert_eq!(
         first.html,
         "<a href=\"/blog/2026/12/17/hello-world/\">it</a>\n"
     );
     for _ in 1..1_000 {
-        let again = served.rendered(&about, moment).unwrap().unwrap();
+        let again = served.view(moment).rendered(&about).unwrap().unwrap();
         assert!(Arc::ptr_eq(&first, &again));
     }
     assert_eq!(counted(&served), (1, 999));
@@ -100,7 +100,7 @@ fn content_is_rendered_once_however_often_it_is_asked_for() {
     let served = linking().served();
     std::thread::scope(|scope| {
         for _ in 0..8 {
-            scope.spawn(|| assert!(served.rendered(&about, moment).unwrap().is_some()));
+            scope.spawn(|| assert!(served.view(moment).rendered(&about).unwrap().is_some()));
         }
     });
     assert_eq!(counted(&served), (1, 7));
@@ -117,7 +117,8 @@ fn a_linked_post_that_appears_changes_the_content_at_once() {
     let before = appears.checked_sub(SignedDuration::from_nanos(1)).unwrap();
     let html = |moment| {
         served
-            .rendered(&about, moment)
+            .view(moment)
+            .rendered(&about)
             .unwrap()
             .unwrap()
             .html
@@ -140,11 +141,11 @@ fn an_item_that_visitors_do_not_see_has_no_content_also_after_it_was_kept() {
     let found = sample.items.iter().find(|item| item.item.id() == post);
     let appears = found.unwrap().visible_from.instant().unwrap();
     let before = appears.checked_sub(SignedDuration::from_nanos(1)).unwrap();
-    assert!(served.rendered(&post, appears).unwrap().is_some());
-    assert_eq!(served.rendered(&post, before), Ok(None));
-    assert!(served.rendered(&post, appears).unwrap().is_some());
+    assert!(served.view(appears).rendered(&post).unwrap().is_some());
+    assert_eq!(served.view(before).rendered(&post), Ok(None));
+    assert!(served.view(appears).rendered(&post).unwrap().is_some());
     let gone = id(ContentKind::Page, "gone");
-    assert_eq!(served.rendered(&gone, appears), Ok(None));
+    assert_eq!(served.view(appears).rendered(&gone), Ok(None));
     assert_eq!(counted(&served), (1, 1));
 }
 
@@ -154,7 +155,7 @@ fn what_cannot_be_rendered_is_an_error_each_time() {
     let deep = Sample::new(BLOG, &[]).with_body(&about, &">".repeat(101));
     let served = deep.served();
     for _ in 0..2 {
-        let error = served.rendered(&about, Timestamp::MAX).unwrap_err();
+        let error = served.view(Timestamp::MAX).rendered(&about).unwrap_err();
         assert!(matches!(error, AnswerError::Excess(_)), "{error:?}");
         assert!(error.to_string().starts_with("an item's body "), "{error}");
     }
@@ -163,7 +164,7 @@ fn what_cannot_be_rendered_is_an_error_each_time() {
     for unreadable in [&about, &post] {
         let store = linking().store().failing_get(unreadable.clone());
         let served = linking().served_from(&store);
-        let error = served.rendered(&about, Timestamp::MAX).unwrap_err();
+        let error = served.view(Timestamp::MAX).rendered(&about).unwrap_err();
         assert!(
             matches!(error, AnswerError::Index(IndexError::Damaged { .. })),
             "{error:?}"
@@ -207,7 +208,7 @@ proptest! {
                     .unwrap()
                     .unwrap()
             });
-            let given = served.rendered(id, moment).unwrap();
+            let given = served.view(moment).rendered(id).unwrap();
             prop_assert_eq!(given.as_deref(), expected.as_ref(), "{} at {}", id, moment);
         }
     }

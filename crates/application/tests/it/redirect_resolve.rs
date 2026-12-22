@@ -3,6 +3,8 @@
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
+use std::sync::atomic::Ordering;
+
 use application::index::IndexStore;
 use application::visibility::Visitors;
 use domain::address::{RequestPath, Resolution};
@@ -440,10 +442,10 @@ fn a_read_that_fails_fails_the_answer_whichever_it_is() {
             left: usize::MAX.into(),
         };
         let expected = Visitors::new(&index, moment).resolve(&request).unwrap();
-        let reads = usize::MAX - index.left.get();
+        let reads = usize::MAX - index.left.load(Ordering::Relaxed);
         assert!(reads > 1);
         for left in 0..reads {
-            index.left.set(left);
+            index.left.store(left, Ordering::Relaxed);
             assert_eq!(
                 Visitors::new(&index, moment).resolve(&request),
                 Err(Nth::<()>::failure())

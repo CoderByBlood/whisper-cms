@@ -1,0 +1,274 @@
+//! Answers every kind of route, asks every lookup, and shows each value it receives as `name=value`: an
+//! absent value is `null`. The AssemblyScript fixture of the same name shows the same lines
+//! (specs/025-theme-runtime SC-009).
+
+use serde::Serialize;
+use whispercms::theme::{
+    Answer, FieldValue, Item, Items, Link, Listing, Request, Site, SiteFacts, Term, Test,
+};
+
+/// Values of each kind that a template can get.
+#[derive(Serialize)]
+struct Shown<'a> {
+    text: &'a str,
+    nothing: Option<&'a str>,
+    yes: bool,
+    whole: i64,
+    part: f64,
+    site: &'a SiteFacts,
+    list: Vec<&'a str>,
+}
+
+/// The values, as lines.
+#[derive(Default)]
+struct Said(Vec<String>);
+
+impl Said {
+    fn say(&mut self, name: &str, value: impl ToString) {
+        self.0.push(format!("{name}={}", value.to_string()));
+    }
+
+    fn optional(&mut self, name: &str, value: Option<impl ToString>) {
+        let value = value.map(|value| value.to_string());
+        self.say(name, value.unwrap_or_else(|| "null".to_owned()));
+    }
+
+    fn link(&mut self, name: &str, link: Option<&Link>) {
+        self.optional(
+            &format!("{name}.title"),
+            link.map(|link| link.title.as_str()),
+        );
+        let address = link.and_then(|link| link.address.as_deref());
+        self.optional(&format!("{name}.address"), address);
+    }
+
+    fn term(&mut self, name: &str, term: &Term) {
+        self.optional(&format!("{name}.taxonomy"), term.taxonomy.as_deref());
+        self.say(&format!("{name}.name"), &term.name);
+        self.say(&format!("{name}.slug"), &term.slug);
+        self.say(&format!("{name}.path"), &term.path);
+        self.optional(&format!("{name}.description"), term.description.as_deref());
+        self.say(&format!("{name}.address"), &term.address);
+        for parent in &term.parents {
+            self.term(&format!("{name}.parent"), parent);
+        }
+    }
+
+    fn field(&mut self, name: &str, value: &FieldValue) {
+        match value {
+            FieldValue::Bool(value) => self.say(name, value),
+            FieldValue::Integer(value) => self.say(name, value),
+            FieldValue::Decimal(value) => self.say(name, value),
+            FieldValue::Text(value) => self.say(name, value),
+            FieldValue::List(values) => {
+                for value in values {
+                    self.field(name, value);
+                }
+            }
+            FieldValue::Link(link) => self.link(name, Some(link)),
+        }
+    }
+
+    fn item(&mut self, name: &str, item: &Item) {
+        self.say(&format!("{name}.kind"), &item.kind);
+        self.say(&format!("{name}.type"), &item.type_name);
+        self.say(&format!("{name}.title"), &item.title);
+        self.optional(&format!("{name}.address"), item.address.as_deref());
+        self.say(&format!("{name}.slug"), &item.slug);
+        self.optional(&format!("{name}.date"), item.date.as_deref());
+        self.optional(&format!("{name}.updated"), item.updated.as_deref());
+        self.say(&format!("{name}.author"), &item.author);
+        self.optional(&format!("{name}.excerpt"), item.excerpt.as_deref());
+        self.say(&format!("{name}.sticky"), item.sticky == Some(true));
+        self.optional(&format!("{name}.image"), item.image.as_deref());
+        self.link(&format!("{name}.parent"), item.parent.as_ref());
+        for (taxonomy, terms) in &item.terms {
+            for term in terms {
+                self.term(&format!("{name}.terms.{taxonomy}"), term);
+            }
+        }
+        for (field, value) in &item.fields {
+            self.field(&format!("{name}.fields.{field}"), value);
+        }
+        self.say(&format!("{name}.body"), item.body.is_some());
+    }
+
+    fn listing(&mut self, name: &str, listing: &Listing) {
+        for item in &listing.items {
+            self.item(&format!("{name}.items"), item);
+        }
+        self.say(&format!("{name}.page"), listing.page);
+        self.say(&format!("{name}.pages"), listing.pages);
+        self.say(&format!("{name}.total"), listing.total);
+        self.optional(&format!("{name}.previous"), listing.previous.as_deref());
+        self.optional(&format!("{name}.next"), listing.next.as_deref());
+        self.optional(&format!("{name}.type"), listing.type_name.as_deref());
+        if let Some(term) = &listing.term {
+            self.term(&format!("{name}.term"), term);
+        }
+        self.optional(&format!("{name}.author"), listing.author.as_deref());
+        if let Some(date) = listing.date {
+            self.say(&format!("{name}.date.year"), date.year);
+            self.say(&format!("{name}.date.month"), date.month.unwrap_or(0));
+            self.say(&format!("{name}.date.day"), date.day.unwrap_or(0));
+        }
+    }
+
+    fn request(&mut self, request: &Request) {
+        self.say("route", &request.route);
+        self.say("method", &request.method);
+        self.say("path", &request.path);
+        self.say("moment", &request.moment);
+        self.say("found", &request.found);
+        self.say("cut", request.cut.join(","));
+        for (name, values) in &request.query {
+            self.say(&format!("query.{name}"), values.join(","));
+        }
+        self.optional("query q", request.query("q"));
+        for (name, value) in &request.segments {
+            self.say(&format!("segments.{name}"), value);
+        }
+        self.optional("segment what", request.segment("what"));
+        let headers = &request.headers;
+        self.optional("headers.accept", headers.accept.as_deref());
+        self.optional(
+            "headers.accept-language",
+            headers.accept_language.as_deref(),
+        );
+        self.optional("headers.content-length", headers.content_length.as_deref());
+        self.optional("headers.content-type", headers.content_type.as_deref());
+        self.optional(
+            "headers.if-modified-since",
+            headers.if_modified_since.as_deref(),
+        );
+        self.optional("headers.if-none-match", headers.if_none_match.as_deref());
+        self.optional("headers.origin", headers.origin.as_deref());
+        self.optional("headers.referer", headers.referer.as_deref());
+        self.optional("headers.user-agent", headers.user_agent.as_deref());
+        self.say("site.title", &request.site.title);
+        self.optional("site.description", request.site.description.as_deref());
+        self.say("site.address", &request.site.address);
+        self.say("site.home", &request.site.home);
+        self.say("site.time_zone", &request.site.time_zone);
+    }
+
+    /// What `items` gives, and whether it may be looked up.
+    fn items(&mut self, site: &impl Site, name: &str, items: &Items) -> bool {
+        let listing = site.items(items);
+        match &listing {
+            Ok(listing) => self.listing(name, listing),
+            Err(_) => self.say(name, "refused"),
+        }
+        listing.is_ok()
+    }
+}
+
+fn start(host: &impl whispercms::Host) {
+    let _ = host.info("the parity theme is ready");
+}
+
+/// Shows the request and what was found.
+fn show(request: &Request, site: &impl Site) -> Answer {
+    let mut said = Said::default();
+    said.request(request);
+    let found = site.found();
+    said.say("found.kind", found.kind());
+    let mut answer = Answer::page("page").value("found", "found");
+    if let Some(item) = found.clone().item() {
+        said.item("item", &item);
+        answer = answer.with("item", &item);
+    }
+    if let Some(listing) = found.listing() {
+        said.listing("listing", &listing);
+        answer = answer.with("list", &listing);
+    }
+    answer.with("said", said.0)
+}
+
+/// Does what the address says.
+fn ask(request: &Request, site: &impl Site) -> Answer {
+    let mut said = Said::default();
+    let mut answer = Answer::page("page");
+    match request.segment("what").unwrap_or_default() {
+        "item" => {
+            let item = site.item("/2026/12/second/").ok().flatten();
+            if let Some(item) = &item {
+                said.item("item", item);
+            }
+            answer = answer.with("item", &item);
+            said.say("missing", site.item("/nothing/") == Ok(None));
+            said.optional("asset", site.asset("site.css"));
+            said.optional("no asset", site.asset("nothing.css"));
+        }
+        "items" => {
+            let fields = Items::of("recipes")
+                .field("servings", Test::AtLeast, 2)
+                .field("price", Test::AtMost, 9.75)
+                .field("vegetarian", Test::Is, true)
+                .field("servings", Test::Is, 4);
+            said.items(site, "fields", &fields);
+            let tagged = Items::of("recipes").field("labels", Test::Contains, "hot");
+            said.items(site, "contains", &tagged);
+            said.items(site, "least", &Items::of("recipes").ascending("servings"));
+            let most = Items::of("recipes")
+                .descending("servings")
+                .per_page(1)
+                .page(2);
+            said.items(site, "most", &most);
+            said.items(site, "author", &Items::of("post").author("ana"));
+            said.items(site, "date", &Items::of("post").date("2026-12"));
+            let bodies = Items::of("post").term("categories", "guides").with_bodies();
+            if said.items(site, "bodies", &bodies) {
+                answer = answer.value("bodies", "lookup.7.items");
+            }
+            said.items(site, "unknown", &Items::of("nothing"));
+        }
+        "many" => {
+            for _ in 0..20 {
+                let _ = site.items(&Items::of("page"));
+            }
+            let refused = site.items(&Items::of("page")).err();
+            said.optional("refused", refused.map(|error| error.to_string()));
+        }
+        "values" => {
+            let list = vec!["a \"quoted\" \\ text", "two\nlines\u{1}", "\u{1f600} é"];
+            answer = answer.with(
+                "values",
+                Shown {
+                    text: "<b>",
+                    nothing: None,
+                    yes: true,
+                    whole: -9_007_199_254_740_991,
+                    part: 0.25,
+                    site: &request.site,
+                    list,
+                },
+            );
+        }
+        "status" => {
+            answer = answer
+                .status(410)
+                .header("content-language", "pt")
+                .header("x-robots-tag", "none");
+        }
+        "redirect" => return Answer::redirect("/about/"),
+        "permanent" => return Answer::redirect("/about/").permanent(),
+        _ => said.say("what", "unknown"),
+    }
+    answer.with("said", said.0)
+}
+
+whispercms::theme! {
+    start: start,
+    fallback: show,
+    home: show,
+    post: show,
+    page: show,
+    author_archive: show,
+    date_archive: show,
+    not_found: show,
+    item("recipes"): show,
+    listing("recipes"): show,
+    archive("categories"): show,
+    address("/ask/{what}/"): ask,
+}

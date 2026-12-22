@@ -1,0 +1,351 @@
+//! What a handler may ask the host for (contracts/host-interface.md *A lookup*).
+
+use serde_json::{Map, Value as Json};
+
+use super::SitePath;
+use crate::address::{ArchiveDate, PageNumber};
+use crate::content::{ContentKind, FieldName, TaxonomySlug, TypeSlug};
+use crate::policy::IdentityName;
+use crate::template::Decimal;
+
+/// The most that the lookups of one call may be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LookupLimits;
+
+impl LookupLimits {
+    /// The lookups of a call.
+    pub const LOOKUPS: usize = 20;
+    /// The items of one.
+    pub const ITEMS: u8 = 100;
+    /// The items of one that gives their bodies.
+    pub const BODIES: u8 = 20;
+    /// The bytes of the bodies of a call together.
+    pub const BODY_BYTES: usize = 8 << 20;
+    /// The bytes of a lookup, as it is written.
+    pub const BYTES: usize = 16 << 10;
+    /// The conditions on fields of one lookup.
+    pub const CONDITIONS: usize = 8;
+}
+
+/// Why a lookup is refused, which ends the call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum LookupProblem {
+    /// It is not an object of JSON, or longer than [`LookupLimits::BYTES`].
+    #[error("a lookup must be an object of JSON of at most 16 KiB")]
+    NotJson,
+    /// It has a field that lookups do not have, or both `item` and `items`, or neither.
+    #[error("a lookup must have either `item` or `items`, and no field that lookups do not have")]
+    UnknownField,
+    /// It asks for items by more than one thing.
+    #[error("a lookup may have only one of `term`, `author`, `date`, and `fields` with `order`")]
+    Combined,
+    /// One of its fields is not what it has to be.
+    #[error("`{field}` of a lookup must be {expected}")]
+    Field {
+        /// The field.
+        field: &'static str,
+        /// What it has to be.
+        expected: &'static str,
+    },
+}
+
+/// A question for published content.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Lookup {
+    /// The item at an address.
+    Item {
+        /// The address on the site's host, as the host gives them.
+        address: SitePath,
+        /// Whether its body is wanted.
+        body: bool,
+    },
+    /// Items of a kind.
+    Items(LookupItems),
+}
+
+/// A question for a page of items.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LookupItems {
+    /// Their kind.
+    pub kind: ContentKind,
+    /// Which of them.
+    pub selection: Selection,
+    /// Which page.
+    pub page: PageNumber,
+    /// How many are on a page, never more than a lookup may give; `None` for as many as the site's
+    /// listings have, or fewer.
+    pub per_page: Option<u8>,
+    /// Whether their bodies are wanted.
+    pub bodies: bool,
+}
+
+impl LookupItems {
+    /// How many items a page has on a site whose listings have `site`.
+    #[must_use]
+    pub fn size(&self, site: u8) -> u8 {
+        let most = if self.bodies {
+            LookupLimits::BODIES
+        } else {
+            LookupLimits::ITEMS
+        };
+        self.per_page.unwrap_or(site).min(most)
+    }
+}
+
+/// Which items of a kind are asked for: one thing, as the content index can answer.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Selection {
+    /// All of them, as in the kind's listing.
+    All,
+    /// Those that hold a term, or one below it.
+    Term {
+        /// The taxonomy.
+        taxonomy: TaxonomySlug,
+        /// The term: its whole path, or the last slug of only one.
+        term: String,
+    },
+    /// Those of an author.
+    Author(IdentityName),
+    /// Those dated in a period.
+    Date(ArchiveDate),
+    /// Those whose fields meet every condition, sorted by a field if one is given.
+    Fields {
+        /// The conditions.
+        conditions: Vec<LookupCondition>,
+        /// The field, and whether the least comes first.
+        order: Option<(FieldName, bool)>,
+    },
+}
+
+/// A condition on a custom field.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LookupCondition {
+    /// The field.
+    pub field: FieldName,
+    /// How it is compared.
+    pub test: LookupTest,
+    /// With what.
+    pub value: LookupValue,
+}
+
+/// How a field is compared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LookupTest {
+    /// Equal, written `=`.
+    Equal,
+    /// At least, written `>=`.
+    AtLeast,
+    /// At most, written `<=`.
+    AtMost,
+    /// A list that has it, written `contains`.
+    Contains,
+}
+
+/// A value that a field is compared with. Which one a field can have, its declaration says.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LookupValue {
+    /// Text, a date, a choice, or an address.
+    Text(String),
+    /// A whole number.
+    Integer(i64),
+    /// A number.
+    Decimal(Decimal),
+    /// True or false.
+    Bool(bool),
+}
+
+/// What `items` can be, for problems.
+const KIND: &str = "`post`, `page`, or a declared type";
+
+impl Lookup {
+    /// Reads the lookup that a module asks, of which nothing is to be trusted.
+    ///
+    /// ```
+    /// use domain::theme::{Lookup, LookupProblem};
+    ///
+    /// assert!(Lookup::parse(br#"{"items":"post","term":"tags:boats","page":2}"#).is_ok());
+    /// assert_eq!(
+    ///     Lookup::parse(br#"{"items":"post","term":"tags:boats","author":"ana"}"#),
+    ///     Err(LookupProblem::Combined)
+    /// );
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The first [`LookupProblem`].
+    pub fn parse(bytes: &[u8]) -> Result<Self, LookupProblem> {
+        if bytes.len() > LookupLimits::BYTES {
+            return Err(LookupProblem::NotJson);
+        }
+        let Ok(Json::Object(mut fields)) = serde_json::from_slice(bytes) else {
+            return Err(LookupProblem::NotJson);
+        };
+        let lookup = match (fields.remove("item"), fields.remove("items")) {
+            (Some(item), None) => Self::Item {
+                address: item
+                    .as_str()
+                    .and_then(SitePath::new)
+                    .ok_or(LookupProblem::Field {
+                        field: "item",
+                        expected: "an address on the site that begins with `/`",
+                    })?,
+                body: flag(&mut fields, "body")?,
+            },
+            (None, Some(kind)) => Self::Items(items(&kind, &mut fields)?),
+            _ => return Err(LookupProblem::UnknownField),
+        };
+        if fields.is_empty() {
+            Ok(lookup)
+        } else {
+            Err(LookupProblem::UnknownField)
+        }
+    }
+}
+
+/// The field `name` of `fields` if it is there and not null, as `read` reads it.
+fn take<T>(
+    fields: &mut Map<String, Json>,
+    field: &'static str,
+    expected: &'static str,
+    read: impl FnOnce(&Json) -> Option<T>,
+) -> Result<Option<T>, LookupProblem> {
+    fields
+        .remove(field)
+        .filter(|json| !json.is_null())
+        .map(|json| read(&json).ok_or(LookupProblem::Field { field, expected }))
+        .transpose()
+}
+
+fn flag(fields: &mut Map<String, Json>, field: &'static str) -> Result<bool, LookupProblem> {
+    take(fields, field, "true or false", Json::as_bool).map(Option::unwrap_or_default)
+}
+
+/// Reads a question for items of `kind`, with the other `fields`.
+fn items(kind: &Json, fields: &mut Map<String, Json>) -> Result<LookupItems, LookupProblem> {
+    let kind = match kind.as_str() {
+        Some("post") => Some(ContentKind::Post),
+        Some("page") => Some(ContentKind::Page),
+        Some(slug) => TypeSlug::new(slug).ok().map(ContentKind::Custom),
+        None => None,
+    };
+    let kind = kind.ok_or(LookupProblem::Field {
+        field: "items",
+        expected: KIND,
+    })?;
+    let term = take(
+        fields,
+        "term",
+        "a taxonomy, `:`, and a term, such as `categories:guides`",
+        |json| {
+            let (taxonomy, term) = json.as_str()?.split_once(':')?;
+            Some(Selection::Term {
+                taxonomy: TaxonomySlug::new(taxonomy).ok()?,
+                term: term.to_owned(),
+            })
+        },
+    )?;
+    let author = take(fields, "author", "the name of an author", |json| {
+        let name = json.as_str()?;
+        IdentityName::new(name).ok().map(Selection::Author)
+    })?;
+    let date = take(
+        fields,
+        "date",
+        "a year, a month, or a day, such as `2026-12`",
+        |json| period(json.as_str()?).map(Selection::Date),
+    )?;
+    let conditions = take(
+        fields,
+        "fields",
+        "at most 8 lists of a field, one of `=`, `>=`, `<=`, and `contains`, and a value",
+        |json| {
+            let conditions = json.as_array()?;
+            (conditions.len() <= LookupLimits::CONDITIONS)
+                .then(|| conditions.iter().map(condition).collect::<Option<Vec<_>>>())
+                .flatten()
+        },
+    )?;
+    let order = take(
+        fields,
+        "order",
+        "a field, and `ascending` or `descending`",
+        |json| match json.as_array()?.as_slice() {
+            [field, direction] => {
+                let field = FieldName::new(field.as_str()?).ok()?;
+                match direction.as_str()? {
+                    "ascending" => Some((field, true)),
+                    "descending" => Some((field, false)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        },
+    )?;
+    let by_fields = (conditions.is_some() || order.is_some()).then(|| Selection::Fields {
+        conditions: conditions.unwrap_or_default(),
+        order,
+    });
+    let mut selections = [term, author, date, by_fields].into_iter().flatten();
+    let selection = selections.next().unwrap_or(Selection::All);
+    if selections.next().is_some() {
+        return Err(LookupProblem::Combined);
+    }
+    Ok(LookupItems {
+        kind,
+        selection,
+        page: take(fields, "page", "1 to 999999", |json| {
+            PageNumber::parse(&json.as_u64()?.to_string())
+        })?
+        .unwrap_or(PageNumber::FIRST),
+        per_page: take(fields, "per_page", "1 or more", |json| {
+            let number = json.as_u64().filter(|number| *number > 0)?;
+            Some(u8::try_from(number).unwrap_or(u8::MAX))
+        })?,
+        bodies: flag(fields, "bodies")?,
+    })
+}
+
+/// Reads a year, a month, or a day, such as `2026`, `2026-12`, or `2026-12-21`.
+fn period(text: &str) -> Option<ArchiveDate> {
+    let digits = |text: &str, length| {
+        (text.len() == length && text.bytes().all(|byte| byte.is_ascii_digit())).then(|| {
+            text.bytes()
+                .fold(0, |number, digit| number * 10 + i16::from(digit - b'0'))
+        })
+    };
+    let small = |text: &str| digits(text, 2).and_then(|number| i8::try_from(number).ok());
+    let parts: Vec<&str> = text.split('-').collect();
+    let (year, month, day) = match parts.as_slice() {
+        [year] => (digits(year, 4)?, None, None),
+        [year, month] => (digits(year, 4)?, Some(small(month)?), None),
+        [year, month, day] => (digits(year, 4)?, Some(small(month)?), Some(small(day)?)),
+        _ => return None,
+    };
+    ArchiveDate::new(year, month, day).ok()
+}
+
+/// Reads a condition on a field.
+fn condition(json: &Json) -> Option<LookupCondition> {
+    let [field, test, value] = json.as_array()?.as_slice() else {
+        return None;
+    };
+    let field = FieldName::new(field.as_str()?).ok()?;
+    let test = match test.as_str()? {
+        "=" => LookupTest::Equal,
+        ">=" => LookupTest::AtLeast,
+        "<=" => LookupTest::AtMost,
+        "contains" => LookupTest::Contains,
+        _ => return None,
+    };
+    let value = match value {
+        Json::String(string) => Some(LookupValue::Text(string.clone())),
+        Json::Bool(truth) => Some(LookupValue::Bool(*truth)),
+        Json::Number(number) => number.as_i64().map(LookupValue::Integer).or_else(|| {
+            // A number of JSON is finite.
+            let number = Decimal::new(number.as_f64().unwrap_or_default());
+            number.ok().map(LookupValue::Decimal)
+        }),
+        Json::Null | Json::Array(_) | Json::Object(_) => None,
+    };
+    value.map(|value| LookupCondition { field, test, value })
+}

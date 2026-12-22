@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use application::templates::{TemplateEngine, TemplateSource, render};
+use application::templates::{RenderSettings, TemplateEngine, TemplateSource, render};
 use domain::configuration::TimeZoneName;
 use domain::policy::ExtensionId;
 use domain::template::{RenderReason, TemplateLanguage, TemplateName, Value};
@@ -29,7 +29,9 @@ fn rendering(name: &str) -> (Result<String, String>, Captured) {
         file,
         text: b"",
     });
-    let templates = engine.compile(TemplateLanguage::Jinja, &sources).unwrap();
+    let templates = engine
+        .compile(TemplateLanguage::Jinja, &sources, &[])
+        .unwrap();
     let theme = ExtensionId::parse("acme/theme").unwrap();
     let context = Value::fields([("secret", Value::text("SECRET-VALUE"))]);
     let metrics = FakeMetrics::default();
@@ -42,7 +44,7 @@ fn rendering(name: &str) -> (Result<String, String>, Captured) {
             &templates,
             &name,
             &context,
-            &TimeZoneName::utc(),
+            &RenderSettings::new(&TimeZoneName::utc()),
         )
     });
     captured.metrics = metrics.recorded();

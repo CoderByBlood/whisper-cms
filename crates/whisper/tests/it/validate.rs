@@ -181,7 +181,7 @@ fn positions_expectations_and_help_are_shown() {
     let stderr = text(&sandbox.run(&["validate"], &[]).unwrap().stderr);
     assert!(
         stderr.contains(&format!(
-            "error[unknown-setting]: unknown setting `site.titel`\n  --> {}:4:1\n  = expected: one of `title`, `description`, `base_address`, `time_zone`, `default_category`\n  = help: did you mean `site.title`?\n",
+            "error[unknown-setting]: unknown setting `site.titel`\n  --> {}:4:1\n  = expected: one of `title`, `description`, `base_address`, `time_zone`, `default_category`, `theme`\n  = help: did you mean `site.title`?\n",
             site_toml.display()
         )),
         "{stderr}"

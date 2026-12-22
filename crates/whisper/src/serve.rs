@@ -5,10 +5,11 @@ use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Instant;
 
 use adapter_cache::MemoryItems;
 use adapter_config::{DocumentFrontMatter, TomlFiles};
-use adapter_git::CommitMedia;
+use adapter_git::CommitFiles;
 use adapter_http::{IngressRules, Limits, Listening, Server, ServingCertificates, Stopped};
 use adapter_index::RedbIndex;
 use adapter_markup::Markdown;
@@ -23,20 +24,22 @@ use application::certificates::Step;
 use application::configuration::ProblemCode;
 use application::configuration::{Overrides, load_settings};
 use application::content::Formats;
-use application::extensions::{EventBus, LoadedExtensions, subscriptions};
+use application::extensions::{CheckedPackage, EventBus, LoadedExtensions, subscriptions};
 use application::index::{IndexStore, RebuildError};
 use application::repository::SecretCredentials;
 use application::serving::{
     IndexUse, ServedSite, ServedState, StartError, StartPorts, StartStep, StartWarning, Started,
     start,
 };
+use application::themes::{ActiveTheme, BuiltInPages, NotShown, Themes};
 use domain::certificate::CertificateFacts;
 use domain::configuration::{Environments, InstanceSettings};
-use domain::extension::{Capability, EXTENSIONS_DIRECTORY, EventName};
+use domain::extension::{Capability, EXTENSIONS_DIRECTORY, EventName, FileRole};
 use domain::ingress::TrustedProxies;
 use domain::policy::ExtensionId;
 use domain::repository::{BranchUpdate, IntegrityReport};
 use domain::serving_way::{CertificateSource, ServingWay, WayProblem};
+use domain::theme::Routes;
 use jiff::Timestamp;
 use serde_json::{Value, json};
 
@@ -49,8 +52,17 @@ use crate::repository::{git_status, problem_lines, repositories, token_environme
 use crate::secret::key_source;
 use crate::validate::detail;
 
-/// The most memory that rendered content is kept in, in bytes.
-const RENDERED_BYTES: usize = 32 * 1024 * 1024;
+/// The most memory that rendered content is kept in, in bytes. More would take an idle server over its
+/// 50 MB (specs/025-theme-runtime research R20).
+const RENDERED_BYTES: usize = 4 * 1024 * 1024;
+
+/// The built-in pages, which show a site when no theme does (specs/025-theme-runtime research R19).
+const PAGES: [(&str, &str); 4] = [
+    ("layout", include_str!("../pages/layout.html")),
+    ("item", include_str!("../pages/item.html")),
+    ("listing", include_str!("../pages/listing.html")),
+    ("not-found", include_str!("../pages/not-found.html")),
+];
 
 /// The index as a server reads it.
 type Index = <RedbIndex as IndexStore>::Index;
@@ -62,7 +74,16 @@ type Extensions = LoadedExtensions<PreparedModule, Compiled>;
 type Bus = EventBus<WasmSandbox, MemoryStates, OtelMetrics, Compiled>;
 
 /// The site as this server answers from it.
-type Site = ServedSite<Index, CommitMedia, MemoryItems, Markdown, OtelMetrics>;
+type Site = ServedSite<
+    Index,
+    CommitFiles,
+    MemoryItems,
+    Markdown,
+    OtelMetrics,
+    WasmSandbox,
+    MemoryStates,
+    Templates,
+>;
 
 /// `whisper serve`.
 pub fn run(args: &ServeArgs, metrics: &OtelMetrics) -> ExitStatus {
@@ -124,7 +145,8 @@ pub struct Announcement {
     address: SocketAddr,
     state: ServedState,
     index: IndexUse,
-    /// The installed extensions, as JSON has them.
+    /// The theme that shows the site, and the installed extensions, as JSON has them.
+    theme: Value,
     extensions: Value,
 }
 
@@ -171,6 +193,7 @@ impl Announcement {
                 "ends": facts.not_after().to_string(),
             })),
             "index": index_word(self.index),
+            "theme": self.theme,
             "extensions": self.extensions,
         })
     }
@@ -193,7 +216,7 @@ fn prepare(
         index,
         site,
         state,
-        extensions,
+        mut extensions,
         ..
     } = start(
         &StartPorts {
@@ -228,7 +251,7 @@ fn prepare(
         },
     )
     .map_err(|error| refuse_start(format, &error))?;
-    let media = CommitMedia::open(
+    let files = CommitFiles::open(
         &directory.repository(),
         &state.commit,
         &directory.media_cache(),
@@ -238,15 +261,29 @@ fn prepare(
         refuse(format, "unwritable", &render(&error), &error.to_string());
         ExitStatus::CannotCreate
     })?;
+    let named = site.theme().cloned();
+    let told = (
+        theme_json(named.as_ref(), &extensions),
+        extensions_json(&extensions),
+    );
+    let themes = Themes {
+        sandbox: WasmSandbox::default(),
+        states: MemoryStates::default(),
+        engine: Templates,
+        active: named
+            .and_then(|named| ActiveTheme::of(&mut extensions, &named, site.base_address())),
+        built_in: BuiltInPages::compile(&Templates, &PAGES),
+        began: Instant::now(),
+    };
     let site = ServedSite {
         index,
         site,
-        media,
+        files,
         rendered: MemoryItems::new(RENDERED_BYTES),
         markup: Markdown,
         metrics: metrics.clone(),
+        themes,
     };
-    let told = extensions_json(&extensions);
     let events = EventBus::new(
         WasmSandbox::default(),
         MemoryStates::default(),
@@ -268,7 +305,7 @@ fn open(
     format: ReportFormat,
     settings: &InstanceSettings,
     site: Site,
-    ((state, index, told), events): ((ServedState, IndexUse, Value), Bus),
+    ((state, index, (theme, extensions)), events): ((ServedState, IndexUse, (Value, Value)), Bus),
     (store, keys): (FileSecretsStore, AnyKeySource),
 ) -> Result<Ready, ExitStatus> {
     let base_address = site.site.base_address();
@@ -325,7 +362,8 @@ fn open(
             address,
             state,
             index,
-            extensions: told,
+            theme,
+            extensions,
         },
         keeper,
         events,
@@ -451,6 +489,7 @@ fn tell(format: ReportFormat, step: &StartStep<'_, PreparedModule, Compiled>) {
             Some(line) => line,
             None => return,
         },
+        StartStep::Theme { named, extensions } => theme_line(*named, extensions),
         StartStep::Content { build, index } => {
             format!("index       {}, {}\n", index_word(*index), items(build))
         }
@@ -489,6 +528,25 @@ fn warning_text(warning: &StartWarning) -> String {
                 needed.join(", ")
             )
         }
+        StartWarning::Theme { theme, why } => {
+            let why = match why {
+                NotShown::NotInstalled => "is not installed",
+                NotShown::NotATheme => "is a plugin",
+                NotShown::Refused => "is not loaded",
+            };
+            format!(
+                "warning: the theme {theme} {why}, so the site is shown on the built-in pages; \
+                 `whisper validate` tells more\n"
+            )
+        }
+        StartWarning::RoutesHidden { theme, routes } => {
+            let routes: Vec<_> = routes.iter().map(|route| format!("`{route}`")).collect();
+            format!(
+                "warning: visitors do not get to {} of the theme {theme}, as the site has something \
+                 else there; `whisper validate` tells more\n",
+                routes.join(", ")
+            )
+        }
         StartWarning::Extension(package) => {
             let what = if package.place == EXTENSIONS_DIRECTORY {
                 "something in the folder extensions".to_owned()
@@ -524,7 +582,58 @@ fn registered(found: &Extensions, extension: &ExtensionId) -> Vec<&'static str> 
         .collect()
 }
 
-/// The loaded extensions of `found`, if the site has any at all.
+/// The theme `named` of `found`, if it is loaded and is one, with its routes.
+fn shown<'a>(
+    named: Option<&ExtensionId>,
+    found: &'a Extensions,
+) -> Option<(&'a CheckedPackage, &'a Routes)> {
+    let named = named?;
+    let mut loaded = found.loaded.iter();
+    let theme = loaded.find(|extension| extension.id() == named)?;
+    let routes = theme.package.manifest().routes.as_ref()?;
+    Some((&theme.package, routes))
+}
+
+/// How the site is shown: through the theme `named`, or on the built-in pages.
+fn theme_line(named: Option<&ExtensionId>, found: &Extensions) -> String {
+    match (named, shown(named, found)) {
+        (_, Some((package, routes))) => {
+            let manifest = package.manifest();
+            let assets = package.files().iter();
+            let assets = assets.filter(|(path, _)| path.role() == Some(FileRole::Asset));
+            format!(
+                "theme       {} {}; routes {}; assets {}\n",
+                manifest.id(),
+                manifest.version,
+                routes.all().len(),
+                assets.count()
+            )
+        }
+        (Some(named), None) => {
+            format!("theme       {named}, not loaded; the built-in pages are shown\n")
+        }
+        (None, None) => "theme       none; the built-in pages are shown\n".to_owned(),
+    }
+}
+
+/// The same as docs/schemas/serve.schema.json describes it.
+fn theme_json(named: Option<&ExtensionId>, found: &Extensions) -> Value {
+    let shown = shown(named, found);
+    let routes = shown.map_or_default(|(_, routes)| routes.all());
+    let state = match (named, shown) {
+        (_, Some(_)) => "active",
+        (Some(_), None) => "not-loaded",
+        (None, None) => "none",
+    };
+    json!({
+        "state": state,
+        "id": named.map(ToString::to_string),
+        "version": shown.map(|(package, _)| package.manifest().version.to_string()),
+        "routes": routes.iter().map(ToString::to_string).collect::<Vec<_>>(),
+    })
+}
+
+/// The extensions of `found` that are not refused, if the site has any at all.
 fn extensions_line(found: &Extensions) -> Option<String> {
     let loaded: Vec<String> = found
         .loaded
@@ -547,6 +656,10 @@ fn extensions_line(found: &Extensions) -> Option<String> {
                 granted.concat()
             )
         })
+        .chain(found.installed.iter().map(|package| {
+            let manifest = package.manifest();
+            format!("{} {} (theme, not used)", manifest.id(), manifest.version)
+        }))
         .collect();
     match (loaded.as_slice(), found.refused.as_slice()) {
         ([], []) => None,
@@ -587,7 +700,18 @@ fn extensions_json(found: &Extensions) -> Value {
             })
         })
         .collect();
-    json!({ "loaded": loaded, "refused": refused })
+    let installed: Vec<Value> = found
+        .installed
+        .iter()
+        .map(|package| {
+            json!({
+                "id": package.manifest().id().to_string(),
+                "version": package.manifest().version.to_string(),
+                "package": package.fingerprint().to_string(),
+            })
+        })
+        .collect();
+    json!({ "loaded": loaded, "installed": installed, "refused": refused })
 }
 
 /// Why the branch of `update` was not moved to the remote's commit.

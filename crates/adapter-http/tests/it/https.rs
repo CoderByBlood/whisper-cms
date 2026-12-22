@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 
 use adapter_http::{IngressRules, Limits, Listening, Server, ServingCertificates};
 use application::certificates::{CertificateUse, Proof};
-use application::serving::Answer;
 use domain::address::HEALTH_ADDRESS;
 use domain::configuration::BaseAddress;
 use domain::ingress::{Network, TrustedProxies};
@@ -16,7 +15,7 @@ use domain::media::MediaType;
 use rustls::version::{TLS12, TLS13};
 use rustls::{AlertDescription, ProtocolVersion};
 use testkit::certificates::TestAuthority;
-use testkit::fakes::{FakeAnswers, Gate};
+use testkit::fakes::{FakeAnswers, Gate, page};
 use testkit::http::Connection;
 
 use crate::ingress::{address, invalid_requests, request};
@@ -26,7 +25,7 @@ const YEAR: Option<&str> = Some("max-age=31536000");
 
 fn answers() -> FakeAnswers {
     FakeAnswers::default()
-        .with("/", Answer::NoTheme { item: None })
+        .with("/", page("hello"))
         .with_file("/file", b"0123456789", MediaType::UNKNOWN)
         .failing("/failing")
 }
@@ -176,7 +175,7 @@ fn nothing_may_be_sent_before_the_handshake_ends() {
         connection
             .send("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n")
             .unwrap();
-        assert_eq!(connection.answer().unwrap().status, 503);
+        assert_eq!(connection.answer().unwrap().status, 200);
     };
     ask(&mut connect());
     let mut again = connect();
@@ -240,7 +239,7 @@ fn other_hosts_are_misdirected_except_for_the_health() {
         "example.com.",
         "example.com:8443",
     ] {
-        assert_eq!(ask(host, "/").status, 503, "{host}");
+        assert_eq!(ask(host, "/").status, 200, "{host}");
     }
     // It comes after the headers, and before the length of the address.
     let long = request(
@@ -274,8 +273,8 @@ fn every_answer_tells_browsers_to_come_back_encrypted() {
     let site = Encrypted::new(answers());
     let host = "Host: example.com";
     for (line, headers, status) in [
-        ("GET / HTTP/1.1", &[host][..], 503),
-        ("HEAD / HTTP/1.1", &[host], 503),
+        ("GET / HTTP/1.1", &[host][..], 200),
+        ("HEAD / HTTP/1.1", &[host], 200),
         ("GET /file HTTP/1.1", &[host], 200),
         ("GET /file HTTP/1.1", &[host, "Range: bytes=0-1"], 206),
         ("GET /none HTTP/1.1", &[host], 404),
@@ -382,7 +381,7 @@ fn behind_a_proxy_only_the_proxy_and_this_machine_are_answered() {
     for (proxies, answered) in [(vec![], false), (vec![network.to_string()], true)] {
         let site = trusting(&proxies);
         let port = site.address.port();
-        assert_eq!(get(([127, 0, 0, 1], port).into()).unwrap(), 503);
+        assert_eq!(get(([127, 0, 0, 1], port).into()).unwrap(), 200);
         let other = SocketAddr::from((network, port));
         assert_eq!(get(other).is_ok(), answered);
         let mut connection = Connection::open(other).unwrap();
@@ -405,6 +404,6 @@ fn requests_over_https_finish_when_the_server_stops() {
     site.site.stopper.stop();
     while Connection::open(site.site.address).is_ok() {}
     gate.open();
-    assert_eq!(slow.answer().unwrap().status, 503);
+    assert_eq!(slow.answer().unwrap().status, 200);
     assert_eq!(site.site.stopped().closed, 0);
 }

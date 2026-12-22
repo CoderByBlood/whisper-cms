@@ -20,7 +20,7 @@ use rustls::ClientConfig;
 use testkit::certificates::TestAuthority;
 use testkit::fakes::{FakeAnswers, FakeMetrics, FakeRequestPhases};
 use testkit::http::{self, Connection, Reply};
-use testkit::http2::Http2;
+use testkit::http2::{Http2, Windows};
 
 /// Any free port of this machine.
 pub const ANY: &str = "127.0.0.1:0";
@@ -95,7 +95,13 @@ impl Encrypted {
 
     /// A connection of HTTP/2.
     pub fn http2(&self) -> Http2 {
-        Http2::open(self.site.address, HOST, &self.client(&["h2"])).unwrap()
+        Http2::open(
+            self.site.address,
+            HOST,
+            &self.client(&["h2"]),
+            Windows::DEFAULT,
+        )
+        .unwrap()
     }
 
     /// The answer over HTTPS to `text`, sent as it is.

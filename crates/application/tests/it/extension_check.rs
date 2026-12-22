@@ -20,6 +20,7 @@ use domain::extension::{
 };
 use domain::policy::{ExtensionId, SigningKey};
 use domain::template::TemplateName;
+use domain::theme::Assets;
 use testkit::fakes::{FakeCompiled, FakePackageFiles, FakeSignatures, FakeTemplates};
 use testkit::packages::{Package, modules};
 
@@ -271,7 +272,17 @@ fn a_plugin_must_not_have_templates_and_a_theme_need_not() {
 }
 
 fn plugin_of_kind_theme() -> Package {
-    plugin().manifest_with("\"plugin\"", "\"theme\"")
+    as_theme(plugin())
+}
+
+/// The plugin `package` as a theme, which then has a route and answers it.
+fn as_theme(package: Package) -> Package {
+    package
+        .manifest_with(
+            "kind = \"plugin\"\n",
+            "kind = \"theme\"\nroutes = [\"GET fallback\"]\n",
+        )
+        .with("module.wasm", &modules::theme())
 }
 
 #[test]
@@ -332,7 +343,7 @@ fn what_another_host_interface_needs_is_refused_with_who_must_be_updated() {
         assert_eq!(found[0].position.map(|at| at.line), Some(5));
         let message = &found[0].message;
         assert!(
-            message.contains(range) && message.contains("0.3.0"),
+            message.contains(range) && message.contains("0.3.1"),
             "{message}"
         );
         assert!(
@@ -406,7 +417,7 @@ fn each_file_may_be_as_large_as_its_limit_and_no_larger() {
     for (path, limit) in [
         ("extension.toml", PackageLimits::MANIFEST),
         ("module.wasm", PackageLimits::MODULE),
-        ("assets/a", PackageLimits::FILE),
+        ("assets/a.css", PackageLimits::FILE),
     ] {
         let shop = Shop::with(&signed(of_size(path, limit)));
         assert!(shop.check(None, None).is_ok(), "{path}");
@@ -447,7 +458,7 @@ fn the_files_together_may_be_as_large_as_the_limit_and_no_larger() {
     let package = |left: usize| {
         (0..=left / file).fold(theme(), |package, index| {
             let size = left.saturating_sub(index * file).min(file);
-            package.with(&format!("assets/z{index}"), &vec![0; size])
+            package.with(&format!("assets/z{index}.css"), &vec![0; size])
         })
     };
     let accepted = Shop::with(&signed(package(left))).check(None, None);
@@ -462,7 +473,7 @@ fn the_files_together_may_be_as_large_as_the_limit_and_no_larger() {
     // Files that are too large count as far as they were read, so the check ends with them too.
     let large = vec![0; file + 1];
     let many = (0..9).fold(theme(), |package, index| {
-        package.with(&format!("assets/{index}"), &large)
+        package.with(&format!("assets/{index}.css"), &large)
     });
     let shop = Shop::with(&many);
     assert_eq!(
@@ -477,10 +488,10 @@ fn the_files_together_may_be_as_large_as_the_limit_and_no_larger() {
 fn there_may_be_as_many_files_as_the_limit_and_no_more() {
     let with = |count: usize| {
         (0..count).fold(Package::plugin("a/b", "1.0.0"), |package, index| {
-            package.with(&format!("assets/{index:04}"), b"")
+            package.with(&format!("assets/{index:04}.css"), b"")
         })
     };
-    let theme = |count| with(count).manifest_with("\"plugin\"", "\"theme\"");
+    let theme = |count| as_theme(with(count));
     let most = PackageLimits::FILES - 2;
     assert!(Shop::with(&signed(theme(most))).check(None, None).is_ok());
     let shop = Shop::with(&signed(theme(most + 1)));
@@ -925,7 +936,7 @@ fn a_theme_without_templates_needs_no_language() {
 fn tried(
     package: &Package,
     templates: FakeTemplates,
-) -> Result<(Manifest, Option<FakeCompiled>), CheckError> {
+) -> Result<(Manifest, Option<FakeCompiled>, Assets), CheckError> {
     let mut shop = Shop::new(package.add_to(FakePackageFiles::default(), Path::new(FOLDER)));
     shop.templates = templates;
     try_templates(&shop.ports(), Path::new(FOLDER))
@@ -936,7 +947,8 @@ fn tried(
 #[test]
 fn templates_are_tried_in_a_folder_that_is_not_signed() {
     let engine = FakeTemplates::default();
-    let (manifest, templates) = tried(&theme(), engine.clone()).unwrap();
+    let (manifest, templates, assets) = tried(&theme(), engine.clone()).unwrap();
+    assert_eq!(assets.len(), 1);
     assert_eq!(manifest.id().to_string(), "acme/plain");
     let names: Vec<_> = templates
         .iter()
@@ -944,12 +956,13 @@ fn templates_are_tried_in_a_folder_that_is_not_signed() {
         .map(ToString::to_string)
         .collect();
     assert_eq!(names, ["post"]);
-    let (manifest, templates) = tried(&plugin(), FakeTemplates::default()).unwrap();
+    let (manifest, templates, assets) = tried(&plugin(), FakeTemplates::default()).unwrap();
+    assert!(assets.is_empty());
     assert_eq!(manifest.id().to_string(), "acme/gallery");
     assert!(templates.is_none());
     assert!(matches!(
         tried(&signed(theme()), FakeTemplates::default()),
-        Ok((_, Some(_)))
+        Ok((_, Some(_), _))
     ));
 }
 
@@ -982,4 +995,43 @@ fn templates_that_do_not_compile_are_refused_with_every_other_problem() {
         Path::new(FOLDER),
     );
     assert!(matches!(error, Err(CheckError::NotFound)), "{error:?}");
+}
+
+/// specs/025-theme-runtime FR-024, FR-025.
+#[test]
+fn the_assets_of_a_theme_have_known_types_and_templates_name_only_those() {
+    let package = theme()
+        .with("assets/js/site.js", b"")
+        .with("assets/page.html", b"")
+        .with("assets/NOTICE", b"")
+        .with(
+            "templates/post.html",
+            b"{{ asset(\"js/site.js\") }}\n{{ asset(\"site.js\") }}{{ asset(\"page.html\") }}",
+        );
+    let kind = ProblemCode::AssetType;
+    let found = problems(Shop::with(&signed(package)).check(None, None));
+    let spots: Vec<_> = found
+        .iter()
+        .map(|problem| {
+            let at = problem.position.map(|at| (at.line, at.column));
+            (place(problem), at)
+        })
+        .collect();
+    let file = |path: &str| path.to_owned();
+    let missing = ProblemCode::TemplateAssetMissing;
+    assert_eq!(
+        spots,
+        [
+            ((file("assets/NOTICE"), kind), None),
+            ((file("assets/page.html"), kind), None),
+            ((file("templates/post.html"), missing), Some((2, 10))),
+            ((file("templates/post.html"), missing), Some((2, 32))),
+        ]
+    );
+    assert!(found.iter().all(|problem| problem.help.is_some()));
+    // Also without any template.
+    let bare = theme()
+        .without("templates/post.html")
+        .with("assets/NOTICE", b"");
+    assert_eq!(refused(&signed(bare)), one("assets/NOTICE", kind));
 }

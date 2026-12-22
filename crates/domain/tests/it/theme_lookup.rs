@@ -1,0 +1,310 @@
+//! Contract tests of what a handler may ask for (specs/025-theme-runtime
+//! contracts/host-interface.md, research R7).
+
+use domain::address::{ArchiveDate, PageNumber};
+use domain::content::{ContentKind, FieldName, TaxonomySlug, TypeSlug};
+use domain::policy::IdentityName;
+use domain::template::Decimal;
+use domain::theme::{
+    Lookup, LookupCondition, LookupItems, LookupLimits, LookupProblem, LookupTest, LookupValue,
+    Selection, SitePath,
+};
+use proptest::prelude::*;
+use serde_json::json;
+
+fn parse(lookup: &serde_json::Value) -> Result<Lookup, LookupProblem> {
+    Lookup::parse(lookup.to_string().as_bytes())
+}
+
+/// The items that `lookup` asks for.
+fn items(lookup: &serde_json::Value) -> Option<LookupItems> {
+    match parse(lookup) {
+        Ok(Lookup::Items(items)) => Some(items),
+        _ => None,
+    }
+}
+
+fn selection(lookup: &serde_json::Value) -> Option<Selection> {
+    items(lookup).map(|items| items.selection)
+}
+
+/// The field that `lookup` is refused for.
+fn wrong(lookup: &serde_json::Value) -> &'static str {
+    match parse(lookup) {
+        Err(LookupProblem::Field { field, .. }) => field,
+        _ => "",
+    }
+}
+
+#[test]
+fn an_item_is_asked_for_by_its_address() {
+    let address = SitePath::new("/about/").unwrap();
+    for (lookup, body) in [
+        (json!({"item": "/about/"}), false),
+        (json!({"item": "/about/", "body": true}), true),
+        (json!({"item": "/about/", "body": null}), false),
+    ] {
+        assert_eq!(
+            parse(&lookup),
+            Ok(Lookup::Item {
+                address: address.clone(),
+                body
+            })
+        );
+    }
+    assert_eq!(wrong(&json!({"item": "about"})), "item");
+    assert_eq!(wrong(&json!({"item": 1})), "item");
+    assert_eq!(wrong(&json!({"item": "/a/", "body": 1})), "body");
+}
+
+#[test]
+fn items_are_asked_for_by_kind_and_page() {
+    let least = items(&json!({"items": "post"})).unwrap();
+    assert_eq!(
+        least,
+        LookupItems {
+            kind: ContentKind::Post,
+            selection: Selection::All,
+            page: PageNumber::FIRST,
+            per_page: None,
+            bodies: false,
+        }
+    );
+    let most =
+        items(&json!({"items": "recipes", "page": 3, "per_page": 7, "bodies": true})).unwrap();
+    assert_eq!(
+        most.kind,
+        ContentKind::Custom(TypeSlug::new("recipes").unwrap())
+    );
+    assert_eq!(
+        (most.page.get(), most.per_page, most.bodies),
+        (3, Some(7), true)
+    );
+    assert_eq!(
+        items(&json!({"items": "page"})).unwrap().kind,
+        ContentKind::Page
+    );
+    for bad in [json!("Posts!"), json!(1), json!("")] {
+        assert_eq!(wrong(&json!({"items": bad})), "items");
+    }
+    for bad in [json!(0), json!(1_000_000), json!("1"), json!(1.5)] {
+        assert_eq!(
+            wrong(&json!({"items": "post", "page": bad})),
+            "page",
+            "{bad}"
+        );
+    }
+    for bad in [json!(0), json!(-1), json!("1")] {
+        assert_eq!(
+            wrong(&json!({"items": "post", "per_page": bad})),
+            "per_page",
+            "{bad}"
+        );
+    }
+    assert_eq!(wrong(&json!({"items": "post", "bodies": 1})), "bodies");
+}
+
+#[test]
+fn a_page_is_never_larger_than_a_lookup_may_give() {
+    let size = |per_page: Option<u64>, bodies: bool, site: u8| {
+        let lookup = json!({"items": "post", "per_page": per_page, "bodies": bodies});
+        items(&lookup).map(|items| items.size(site))
+    };
+    assert_eq!(size(None, false, 10), Some(10));
+    assert_eq!(size(None, true, 50), Some(LookupLimits::BODIES));
+    assert_eq!(size(Some(5), true, 50), Some(5));
+    assert_eq!(size(Some(1_000), false, 10), Some(LookupLimits::ITEMS));
+    assert_eq!(size(Some(21), true, 10), Some(LookupLimits::BODIES));
+}
+
+#[test]
+fn items_are_chosen_by_one_thing() {
+    let term = |term: &str| Selection::Term {
+        taxonomy: TaxonomySlug::categories(),
+        term: term.to_owned(),
+    };
+    let by =
+        |name: &str, value: serde_json::Value| selection(&json!({"items": "post", name: value}));
+    assert_eq!(
+        by("term", json!("categories:guides/rust")),
+        Some(term("guides/rust"))
+    );
+    assert_eq!(
+        by("author", json!("ana")),
+        Some(Selection::Author(IdentityName::new("ana").unwrap()))
+    );
+    let date =
+        |year, month, day| Some(Selection::Date(ArchiveDate::new(year, month, day).unwrap()));
+    assert_eq!(by("date", json!("2026")), date(2026, None, None));
+    assert_eq!(by("date", json!("2026-12")), date(2026, Some(12), None));
+    assert_eq!(
+        by("date", json!("2026-12-21")),
+        date(2026, Some(12), Some(21))
+    );
+
+    for bad in [
+        "2026-13",
+        "2026-02-30",
+        "26",
+        "2026-1",
+        "2026-12-1",
+        "2026-12-21-1",
+        "+026",
+        "",
+        "x",
+        "2026-aa",
+        "2026-aa-01",
+        "2026-12-aa",
+        "aaaa-12",
+        "aaaa-12-21",
+    ] {
+        assert_eq!(
+            wrong(&json!({"items": "post", "date": bad})),
+            "date",
+            "{bad}"
+        );
+    }
+    assert_eq!(wrong(&json!({"items": "post", "date": 2026})), "date");
+    for bad in [json!("guides"), json!("A b:guides"), json!(1)] {
+        assert_eq!(
+            wrong(&json!({"items": "post", "term": bad})),
+            "term",
+            "{bad}"
+        );
+    }
+    for bad in [json!("no such name!"), json!(1)] {
+        assert_eq!(
+            wrong(&json!({"items": "post", "author": bad})),
+            "author",
+            "{bad}"
+        );
+    }
+
+    let ways = [
+        ("term", json!("tags:a")),
+        ("author", json!("ana")),
+        ("date", json!("2026")),
+        ("order", json!(["price", "ascending"])),
+    ];
+    for (at, (one, value)) in ways.iter().enumerate() {
+        for (another, other) in ways.iter().skip(at + 1) {
+            let both = json!({"items": "post", *one: value, *another: other});
+            assert_eq!(parse(&both), Err(LookupProblem::Combined), "{both}");
+        }
+    }
+}
+
+#[test]
+fn items_are_chosen_and_sorted_by_their_fields() {
+    let field = |name| FieldName::new(name).unwrap();
+    let chosen = selection(&json!({
+        "items": "recipes",
+        "fields": [
+            ["price", "<=", 20], ["price", ">=", 1.5], ["name", "=", "Soup"], ["vegan", "=", true],
+            ["tags", "contains", "hot"],
+        ],
+        "order": ["price", "descending"],
+    }));
+    let condition = |name, test, value| LookupCondition {
+        field: field(name),
+        test,
+        value,
+    };
+    let text = |text: &str| LookupValue::Text(text.to_owned());
+    assert_eq!(
+        chosen,
+        Some(Selection::Fields {
+            conditions: vec![
+                condition("price", LookupTest::AtMost, LookupValue::Integer(20)),
+                condition(
+                    "price",
+                    LookupTest::AtLeast,
+                    LookupValue::Decimal(Decimal::new(1.5).unwrap())
+                ),
+                condition("name", LookupTest::Equal, text("Soup")),
+                condition("vegan", LookupTest::Equal, LookupValue::Bool(true)),
+                condition("tags", LookupTest::Contains, text("hot")),
+            ],
+            order: Some((field("price"), false)),
+        })
+    );
+    assert_eq!(
+        selection(&json!({"items": "recipes", "order": ["price", "ascending"]})),
+        Some(Selection::Fields {
+            conditions: Vec::new(),
+            order: Some((field("price"), true))
+        })
+    );
+    for bad in [
+        json!(1),
+        json!(["price"]),
+        json!([["price", "<="]]),
+        json!([["Bad name", "=", 1]]),
+        json!([[1, "=", 1]]),
+        json!([["price", "<", 1]]),
+        json!([["price", 1, 1]]),
+        json!([["price", "=", null]]),
+        json!([["price", "=", [1]]]),
+        json!([["price", "=", {}]]),
+        json!(vec![json!(["price", "=", 1]); LookupLimits::CONDITIONS + 1]),
+    ] {
+        assert_eq!(
+            wrong(&json!({"items": "post", "fields": bad})),
+            "fields",
+            "{bad}"
+        );
+    }
+    for bad in [
+        json!("price"),
+        json!(["price"]),
+        json!(["price", "up"]),
+        json!(["price", 1]),
+        json!([1, "ascending"]),
+        json!(["Bad name", "ascending"]),
+    ] {
+        assert_eq!(
+            wrong(&json!({"items": "post", "order": bad})),
+            "order",
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn a_lookup_of_another_shape_is_refused() {
+    let long = format!("{{\"item\":\"/{}\"}}", "a".repeat(LookupLimits::BYTES));
+    for bytes in [&b""[..], b"[]", b"{\"item\":\"\xff\"}", long.as_bytes()] {
+        assert_eq!(Lookup::parse(bytes), Err(LookupProblem::NotJson));
+    }
+    for unknown in [
+        json!({}),
+        json!({"item": "/a/", "items": "post"}),
+        json!({"item": "/a/", "page": 1}),
+        json!({"items": "post", "drafts": true}),
+    ] {
+        assert_eq!(
+            parse(&unknown),
+            Err(LookupProblem::UnknownField),
+            "{unknown}"
+        );
+    }
+    for problem in [
+        LookupProblem::NotJson,
+        LookupProblem::UnknownField,
+        LookupProblem::Combined,
+    ] {
+        assert!(problem.to_string().contains("lookup"));
+    }
+    let field = LookupProblem::Field {
+        field: "page",
+        expected: "a number",
+    };
+    assert_eq!(field.to_string(), "`page` of a lookup must be a number");
+}
+
+proptest! {
+    #[test]
+    fn no_bytes_make_reading_a_lookup_panic(bytes in prop::collection::vec(any::<u8>(), 0..200)) {
+        let _ = Lookup::parse(&bytes);
+    }
+}

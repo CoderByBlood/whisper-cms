@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::extension::{
-    Access, Capability, Ending, EntryPoint, HostInterface, Import, InvocationLimits, Item, Misuse,
-    ModuleShape, Need, Requests, Voice,
+    Access, Capability, Ending, EntryPoint, ExtensionKind, HostInterface, Import, InvocationLimits,
+    Item, Misuse, ModuleShape, Need, Requests, Voice,
 };
 
 /// The type of `whispercms:log.write`.
@@ -50,6 +50,8 @@ fn every_capability_has_its_own_name_and_import_module() {
     assert_eq!(Capability::Log.import_module(), Some("whispercms:log"));
     // It decides which events an extension receives, and is imported from nowhere.
     assert_eq!(Capability::ObserveRequests.import_module(), None);
+    let content = Capability::ReadContent.import_module();
+    assert_eq!(content, Some("whispercms:content"));
     for function in HostInterface::FUNCTIONS {
         if let Some(capability) = function.capability {
             assert_eq!(capability.import_module(), Some(function.module));
@@ -104,18 +106,22 @@ fn a_grant_that_is_not_requested_gives_nothing() {
 fn a_module_that_uses_what_it_requests_fits() {
     for need in [Need::Required, Need::Optional] {
         assert_eq!(
-            HostInterface::misuses(&writing(), &requests(need)),
+            HostInterface::misuses(&writing(), Some(ExtensionKind::Plugin), &requests(need)),
             BTreeSet::new()
         );
     }
     // Nothing is fine too, with or without a request.
     let empty = ModuleShape::default();
     assert_eq!(
-        HostInterface::misuses(&empty, &Requests::new()),
+        HostInterface::misuses(&empty, Some(ExtensionKind::Plugin), &Requests::new()),
         BTreeSet::new()
     );
     assert_eq!(
-        HostInterface::misuses(&empty, &requests(Need::Required)),
+        HostInterface::misuses(
+            &empty,
+            Some(ExtensionKind::Plugin),
+            &requests(Need::Required)
+        ),
         BTreeSet::new()
     );
 }
@@ -123,7 +129,7 @@ fn a_module_that_uses_what_it_requests_fits() {
 #[test]
 fn what_is_used_has_to_be_requested() {
     assert_eq!(
-        HostInterface::misuses(&writing(), &Requests::new()),
+        HostInterface::misuses(&writing(), Some(ExtensionKind::Plugin), &Requests::new()),
         BTreeSet::from([Misuse::NotRequested {
             capability: Capability::Log
         }])
@@ -158,7 +164,11 @@ fn every_misuse_of_a_module_is_found() {
     };
     let write = "whispercms:log.write";
     assert_eq!(
-        HostInterface::misuses(&shape, &requests(Need::Optional)),
+        HostInterface::misuses(
+            &shape,
+            Some(ExtensionKind::Plugin),
+            &requests(Need::Optional)
+        ),
         BTreeSet::from([
             unknown("whispercms:log", "wrote"),
             unknown("wasi_snapshot_preview1", "fd_write"),
@@ -188,7 +198,7 @@ fn reading_events_and_handling_them_need_no_capability() {
         ],
     };
     assert_eq!(
-        HostInterface::misuses(&shape, &Requests::new()),
+        HostInterface::misuses(&shape, Some(ExtensionKind::Plugin), &Requests::new()),
         BTreeSet::new()
     );
     let wrong = ModuleShape {
@@ -198,14 +208,86 @@ fn reading_events_and_handling_them_need_no_capability() {
             ("whispercms_event".to_owned(), function("() -> ()")),
         ],
     };
-    let names: Vec<_> = HostInterface::misuses(&wrong, &Requests::new())
-        .into_iter()
-        .map(|misuse| match misuse {
-            Misuse::WrongType { name, .. } => name,
-            other => format!("{other:?}"),
-        })
-        .collect();
+    let names: Vec<_> =
+        HostInterface::misuses(&wrong, Some(ExtensionKind::Plugin), &Requests::new())
+            .into_iter()
+            .map(|misuse| match misuse {
+                Misuse::WrongType { name, .. } => name,
+                other => format!("{other:?}"),
+            })
+            .collect();
     assert_eq!(names, ["whispercms:events.read", "whispercms_event"]);
+}
+
+/// A module that imports every function of `whispercms:theme` and `whispercms:content`.
+fn answering() -> ModuleShape {
+    let functions = HostInterface::FUNCTIONS.iter();
+    ModuleShape {
+        imports: functions
+            .filter(|one| one.only == Some(ExtensionKind::Theme))
+            .map(|one| import(one.module, one.name, function(one.signature)))
+            .collect(),
+        exports: vec![
+            ("memory".to_owned(), Item::Memory),
+            ("whispercms_route".to_owned(), function("(i32, i32) -> ()")),
+        ],
+    }
+}
+
+#[test]
+fn a_theme_answers_routes_and_reads_content_that_it_requests() {
+    let theme = Some(ExtensionKind::Theme);
+    let requested = BTreeMap::from([(Capability::ReadContent, Need::Required)]);
+    let shape = answering();
+    assert_eq!(shape.imports.len(), 6);
+    assert_eq!(
+        HostInterface::misuses(&shape, theme, &requested),
+        BTreeSet::new()
+    );
+    assert_eq!(
+        HostInterface::misuses(&shape, theme, &Requests::new()),
+        BTreeSet::from([Misuse::NotRequested {
+            capability: Capability::ReadContent
+        }])
+    );
+    // A theme's module without the function answers nothing.
+    let empty = ModuleShape::default();
+    assert_eq!(
+        HostInterface::misuses(&empty, theme, &Requests::new()),
+        BTreeSet::from([Misuse::NoRoute])
+    );
+}
+
+#[test]
+fn a_plugin_answers_no_routes_and_reads_no_content() {
+    let requested = BTreeMap::from([(Capability::ReadContent, Need::Required)]);
+    let shape = answering();
+    let expected: BTreeSet<_> = [
+        "whispercms:theme.request",
+        "whispercms:theme.found",
+        "whispercms:theme.asset",
+        "whispercms:theme.answer",
+        "whispercms:content.find",
+        "whispercms:content.read",
+        "whispercms_route",
+    ]
+    .map(|name| Misuse::NotForKind {
+        name: name.to_owned(),
+        only: ExtensionKind::Theme,
+    })
+    .into();
+    let plugin = Some(ExtensionKind::Plugin);
+    for requests in [&requested, &Requests::new()] {
+        assert_eq!(HostInterface::misuses(&shape, plugin, requests), expected);
+    }
+    // Of a kind that is not known, nothing is said.
+    assert_eq!(
+        HostInterface::misuses(&shape, None, &requested),
+        BTreeSet::new()
+    );
+    let empty = ModuleShape::default();
+    let none = HostInterface::misuses(&empty, None, &Requests::new());
+    assert_eq!(none, BTreeSet::new());
 }
 
 #[test]
@@ -224,15 +306,18 @@ fn only_what_the_extension_did_is_a_failure() {
     let fault = Ending::Fault {
         reason: "unreachable".to_owned(),
     };
-    let failures = [fault, Ending::OutOfWork, Ending::OutOfTime];
+    let answer = Ending::BadAnswer {
+        reason: "there is none".to_owned(),
+    };
+    let failures = [fault, answer, Ending::OutOfWork, Ending::OutOfTime];
     let others = [Ending::Completed, Ending::Busy];
     assert!(failures.iter().all(Ending::is_failure));
     assert!(!others.iter().any(Ending::is_failure));
     let all = failures.iter().chain(&others);
     let names: BTreeSet<_> = all.clone().map(Ending::as_str).collect();
-    assert_eq!(names.len(), 5);
+    assert_eq!(names.len(), 6);
     let texts: BTreeSet<_> = all.map(ToString::to_string).collect();
-    assert_eq!(texts.len(), 5);
+    assert_eq!(texts.len(), 6);
     assert!(texts.contains("failed: unreachable"));
 }
 

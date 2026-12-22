@@ -10,10 +10,11 @@ use std::path::{Path, PathBuf};
 use application::extensions::{RawSettings, ToolchainError};
 use domain::extension::project::Built;
 use domain::extension::{EventName, HostInterface, HostRequirement};
+use domain::theme::Routes;
 use serde_json::Value;
 
 use crate::cargo::{names, text};
-use crate::module::facts;
+use crate::module::{facts, routes};
 use crate::run::{failed, replace_file, run, unique};
 
 /// The version of the generated entry that this build writes, which the SDK's `package.json`
@@ -25,6 +26,17 @@ const SOURCE: &str = "assembly/index.ts";
 
 /// The export of a plugin's start.
 const START: &str = "start";
+
+/// The functions of a theme's entry file that answer a page kind by their names, and that page kind.
+const PAGES: [(&str, &str); 7] = [
+    ("home", "home"),
+    ("post", "post"),
+    ("page", "page"),
+    ("authorArchive", "author-archive"),
+    ("dateArchive", "date-archive"),
+    ("notFound", "not-found"),
+    ("fallback", "fallback"),
+];
 
 /// The function that `asc` exports to run top-level code, and `wasm-ctor-eval` runs at build time.
 const INITIALIZE: &str = "_initialize";
@@ -47,6 +59,54 @@ pub fn settings(project: &Path) -> Result<RawSettings, ToolchainError> {
             license: text(at("license")),
             homepage: text(at("homepage")),
             optional: names(ours("optional")),
+        }
+    })
+}
+
+/// What a project says that it is, `whispercms.kind` of its `package.json`.
+#[derive(Clone, Debug)]
+enum Project {
+    /// A plugin, also when it says nothing.
+    Plugin,
+    /// A theme, with each route that `whispercms.routes` binds, and its function.
+    Theme(Vec<(String, String)>),
+}
+
+/// What the project at `project` is.
+fn kind(project: &Path) -> Result<Project, ToolchainError> {
+    let refused = |reason: &str| {
+        Err(ToolchainError::Refused {
+            reason: reason.to_owned(),
+        })
+    };
+    json(&project.join("package.json")).and_then(|package| {
+        let ours = |name: &str| package.get("whispercms").and_then(|ours| ours.get(name));
+        let bound = ours("routes").map_or_else(
+            || Some(Vec::new()),
+            |bound| {
+                let bound = bound.as_object()?.iter();
+                bound
+                    .map(|(route, function)| {
+                        function
+                            .as_str()
+                            .map(|function| (route.clone(), function.to_owned()))
+                    })
+                    .collect()
+            },
+        );
+        let kind = ours("kind").map_or(Some("plugin"), Value::as_str);
+        match (kind, bound) {
+            (Some("theme"), Some(bound)) => Ok(Project::Theme(bound)),
+            (Some("plugin"), Some(bound)) if bound.is_empty() => Ok(Project::Plugin),
+            (Some("plugin" | "theme"), None) => refused(
+                "`whispercms.routes` of `package.json` must bind each route to the name of a \
+                 function, such as `{ \"archive:categories\": \"category\" }`",
+            ),
+            (Some("plugin"), _) => refused(
+                "`package.json` has `whispercms.routes`, which only themes have; delete it, or say \
+                 `\"kind\": \"theme\"` in `whispercms`",
+            ),
+            _ => refused("`whispercms.kind` of `package.json` must be `plugin` or `theme`"),
         }
     })
 }
@@ -74,8 +134,9 @@ struct Tools {
 }
 
 /// What a module of the project at `project` is built with, found as Node.js finds packages: in
-/// `node_modules` of the project's folder or of a folder above it.
-fn tools(project: &Path) -> Result<Tools, ToolchainError> {
+/// `node_modules` of the project's folder or of a folder above it. The SDK's `package.json` names the
+/// host interface that it works with as `range`.
+fn tools(project: &Path, range: &str) -> Result<Tools, ToolchainError> {
     let find = |relative: &str| {
         project
             .ancestors()
@@ -112,7 +173,7 @@ fn tools(project: &Path) -> Result<Tools, ToolchainError> {
                 .and_then(Value::as_u64)
                 .filter(|version| *version == ENTRY_VERSION);
             let host = ours
-                .and_then(|ours| ours.get("hostInterface"))
+                .and_then(|ours| ours.get(range))
                 .and_then(Value::as_str)
                 .and_then(|range| HostRequirement::parse(range).ok());
             known
@@ -156,25 +217,32 @@ pub fn compile(node: &Path, project: &Path) -> Result<Built, ToolchainError> {
     let unwritable = ToolchainError::Failed {
         output: format!("`{}` cannot be written", project.join(&place).display()),
     };
-    tools(project)
-        .and_then(|tools| {
+    kind(project)
+        .and_then(|kind| {
+            let range = match kind {
+                Project::Plugin => "hostInterface",
+                Project::Theme(_) => "themeHostInterface",
+            };
+            tools(project, range).map(|tools| (kind, tools))
+        })
+        .and_then(|(kind, tools)| {
             fs::create_dir_all(project.join(&place))
                 .or(Err(unwritable))
-                .map(|()| tools)
+                .map(|()| (kind, tools))
         })
-        .and_then(|tools| {
+        .and_then(|(kind, tools)| {
             let output = place.join(unique("exports", "wasm"));
             let flags = ["--runtime", "stub", "--noAssert"];
             asc(node, project, &tools, Path::new(SOURCE), &output, &flags)
-                .and_then(|exported| handled(&exported))
-                .map(|handled| (tools, handled))
+                .and_then(|exported| Entry::of(&kind, &exported))
+                .map(|entry| (tools, entry))
         })
-        .and_then(|(tools, (handled, start))| {
+        .and_then(|(tools, exported)| {
             let entry = place.join("entry.ts");
             let unwritten = ToolchainError::Failed {
                 output: format!("`{}` cannot be written", project.join(&entry).display()),
             };
-            replace_file(&project.join(&entry), generated(&handled, start).as_bytes())
+            replace_file(&project.join(&entry), exported.text.as_bytes())
                 .or(Err(unwritten))
                 .and_then(|()| {
                     let output = place.join(unique("entry", "wasm"));
@@ -190,12 +258,13 @@ pub fn compile(node: &Path, project: &Path) -> Result<Built, ToolchainError> {
                     ];
                     asc(node, project, &tools, &entry, &output, &flags)
                 })
-                .map(|module| (tools, handled, module))
+                .map(|module| (tools, exported, module))
         })
-        .and_then(|(tools, handled, module)| {
+        .and_then(|(tools, exported, module)| {
             evaluated(node, project, &tools.ctor_eval, &place, &module).map(|module| Built {
                 module,
-                handled,
+                handled: exported.handled,
+                routes: exported.routes,
                 host_interface: tools.host_interface,
             })
         })
@@ -226,6 +295,95 @@ fn taken(path: &Path) -> Result<Vec<u8>, ToolchainError> {
     // A file left behind is in the target directory, and harms nothing.
     fs::remove_file(path).ok();
     bytes
+}
+
+/// What the project's entry file exports, and the generated entry that registers it.
+struct Entry {
+    /// The events that a plugin handles.
+    handled: BTreeSet<EventName>,
+    /// The routes that a theme answers.
+    routes: Option<Routes>,
+    /// The text of the generated entry.
+    text: String,
+}
+
+impl Entry {
+    /// The entry of a project of `kind` whose entry file compiled to `module` alone.
+    fn of(kind: &Project, module: &[u8]) -> Result<Self, ToolchainError> {
+        match kind {
+            Project::Plugin => handled(module).map(|(handled, start)| Self {
+                text: generated(&handled, start),
+                handled,
+                routes: None,
+            }),
+            Project::Theme(bound) => answered(module, bound),
+        }
+    }
+}
+
+/// The entry of a theme whose entry file compiled to `module` alone: its functions with the names of
+/// page kinds answer these, and those of `bound` their routes. Any other export is refused.
+fn answered(module: &[u8], bound: &[(String, String)]) -> Result<Entry, ToolchainError> {
+    let exports = facts(module).exports;
+    let exported = |name: &str| exports.iter().any(|export| export == name);
+    let known = |name: &str| {
+        [HostInterface::MEMORY, START].contains(&name)
+            || PAGES.iter().any(|(page, _)| *page == name)
+            || bound.iter().any(|(_, function)| function == name)
+    };
+    let pages: Vec<String> = PAGES.iter().map(|(name, _)| format!("`{name}`")).collect();
+    let others = exports.iter().filter(|name| !known(name)).map(|name| {
+        format!(
+            "`{SOURCE}` exports `{name}`, which answers nothing; bind it to a route in \
+             `whispercms.routes` of `package.json`, or give it one of the names {}, and `{START}`",
+            pages.join(", ")
+        )
+    });
+    let missing = bound.iter().filter(|(_, function)| !exported(function));
+    let missing = missing.map(|(route, function)| {
+        format!(
+            "`whispercms.routes` of `package.json` binds `{route}` to `{function}`, which \
+             `{SOURCE}` does not export"
+        )
+    });
+    let refused: Vec<String> = others.chain(missing).collect();
+    if !refused.is_empty() {
+        return Err(ToolchainError::Refused {
+            reason: refused.join("\n"),
+        });
+    }
+    let named = PAGES.iter().filter(|(name, _)| exported(name));
+    let named = named.map(|(name, page)| (format!("GET {page}"), *name));
+    let bound = bound.iter();
+    let bound = bound.map(|(route, function)| (format!("GET {route}"), function.as_str()));
+    let (texts, functions): (Vec<String>, Vec<&str>) = named.chain(bound).unzip();
+    routes(&texts).map(|routes| Entry {
+        handled: BTreeSet::new(),
+        routes: Some(routes),
+        text: generated_theme(&functions, exported(START)),
+    })
+}
+
+/// The generated entry of a theme whose routes the `functions` of its entry file answer.
+fn generated_theme(functions: &[&str], start: bool) -> String {
+    let functions: Vec<String> = functions
+        .iter()
+        .map(|name| format!("  theme.{name},\n"))
+        .collect();
+    let functions = functions.concat();
+    let start = if start {
+        "\nexport function whispercms_start(): void {\n  theme.start();\n}\n"
+    } else {
+        ""
+    };
+    format!(
+        "// Written by `whisper extension build`: it registers the functions of `assembly/index.ts`.\n\
+         import * as theme from \"../../assembly/index\";\n\
+         import {{ RouteHandler, route }} from \"@whispercms/sdk/entry\";\n\n\
+         const routes: RouteHandler[] = [\n{functions}];\n\n\
+         export function whispercms_route(number: i32, length: i32): void {{\n  \
+         route(number, length, routes);\n}}\n{start}"
+    )
 }
 
 /// The events that the module, which the project's entry file compiled to alone, has handlers

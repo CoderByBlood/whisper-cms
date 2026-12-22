@@ -23,6 +23,11 @@ index       reused, 1000 posts, 0 pages
 serving     http://127.0.0.1:8080/  fingerprint sha256:4be1…
 ```
 
+The line `theme` names the theme that shows the site, with how many routes and assets it has: `theme       acme/plain
+1.0.0; routes 11; assets 2`. Otherwise it says `none; the built-in pages are shown`, or `acme/plain, not loaded; the
+built-in pages are shown`, with a warning that says why. A route of the theme at an address that content has is a
+warning too: visitors see the content.
+
 The line `extensions` is there only when the site has any. It names the loaded ones, what each may use, and the
 [events](extensions.md#events) that each was registered for. A plugin that subscribes to events of requests but
 is not granted `observe-requests`, which it can do without, gets a warning that names the events it does not get.
@@ -40,7 +45,7 @@ in this order, and listens only when all of it has succeeded:
 4. It checks every [extension](extensions.md) of the commit completely, its signature too, loads those
    that pass and are granted what they require, and tries each once. One that is refused or fails is a warning:
    the site is served without it. What a loaded extension may use, and where it runs, is in
-   [Extensions](extensions.md#the-sandbox).
+   [Extensions](extensions.md#the-sandbox). Of the themes, only the one that `site.theme` names is loaded.
 5. It checks the content of the commit, and indexes it, unless the index is already that of the commit.
 
 What to serve and where are settings ([Configuration](configuration.md#local-instance-settings)):
@@ -65,9 +70,11 @@ the index or the folder for media cannot be written.
 
 ### What visitors get
 
-- Themes come with a later version. Until then every address of something visitors may see answers *This
-  site has no theme installed yet* (503), and any other is not found (404), a draft or scheduled post
-  included. A scheduled post appears at its moment without a restart.
+- The [theme](themes.md) that `site.theme` names shows every page. Without one, and whenever it gives no answer, the
+  content is shown on WhisperCMS's [built-in pages](themes.md#the-built-in-pages). What visitors may not see, such as a
+  draft or a scheduled post, is not found (404), as an address with nothing is. A scheduled post appears at its
+  moment without a restart.
+- The files of the theme's `assets/` are at `/assets/…`, for a year when the address has their version.
 - [Redirects](#addresses), declared and automatic, keep the query of the request, unless the target has one.
 - Files in the repository's `media/` folder are delivered at `/media/…`, below the site's base address:
   whole, in part, or not at all when the browser has them already. Names that start with `.` are not found.
@@ -492,7 +499,8 @@ when it has none and `rules` holding only the rules it declares. A refusal is th
 ## Extensions
 
 What extensions and packages are, how to make and publish one, and every problem with what to do about it
-are in [Extensions](extensions.md), and how to write a plugin in [Write a plugin](extensions.md#write-a-plugin).
+are in [Extensions](extensions.md), how to write a plugin in [Write a plugin](extensions.md#write-a-plugin), and a theme in [Write a
+theme](themes.md#write-a-theme).
 With `--format json`, each command prints one document, as `docs/schemas/extension-report.schema.json`
 describes, or `docs/schemas/extension-test.schema.json` for `whisper extension test`.
 
@@ -532,7 +540,7 @@ package is run.
 ```text
 $ whisper extension validate gallery
 acme/gallery 1.2.0, a plugin by acme
-requires   host interface ^0.3; this version of WhisperCMS has 0.3.0
+requires   host interface ^0.3; this version of WhisperCMS has 0.3.1
 files      14, 1.3 MB
 signed by  SHA256:OFQ/ueQbrVt02DGMQdRjRubNIMqML7xSQLKEWcTyb24
 package    sha256:7b1912ea579f9ec27edb35d5c1a535076c6384e569778d9f645cacd638c26633
@@ -545,7 +553,8 @@ events
 
 The list `events` is there only when the plugin subscribes to any. It says what each event shows the plugin, and
 the capability that it needs, if any. For a theme with [templates](templates.md), a line after `files` names their
-language and how many there are, such as `templates  jinja, 12 templates`, and the JSON report lists their names.
+language and how many there are, such as `templates  jinja, 12 templates`, and the JSON report lists their names. The list
+`routes` has the [routes](themes.md#routes) that a theme answers.
 A problem of a template is reported with its file, line, and column, and what to do, as every other problem is.
 
 ### `whisper extension seal <FOLDER> [--format human|json]`
@@ -565,11 +574,12 @@ the line that signs it. It never reads a private key. A signature that no longer
 | 75 | Another install is running. |
 | 78 | The site's settings or policy are invalid. |
 
-### `whisper extension new <FOLDER> --id PUBLISHER/NAME --language rust|assemblyscript [--sdk SOURCE] [--format human|json]`
+### `whisper extension new <FOLDER> --id PUBLISHER/NAME --language rust|assemblyscript [--kind plugin|theme] [--sdk SOURCE] [--format human|json]`
 
-For authors: writes a new plugin project in `FOLDER`, which must not exist or must be empty. The plugin logs
+For authors: writes the project of a new plugin, or of a theme with `--kind theme`, in `FOLDER`, which must not exist or must be empty. The plugin logs
 the path of each request, and the project has a test file, a `README.md` with the next commands, and a
-`.gitignore`; in Rust, also a test in Rust. [Start a project](extensions.md#start-a-project) describes it.
+`.gitignore`; in Rust, also a test in Rust. [Start a project](extensions.md#start-a-project) describes it. A theme shows
+every kind of page, in a light and a dark mode: [Write a theme](themes.md#start).
 
 ```text
 $ whisper extension new hello --id acme/hello --language rust
@@ -590,12 +600,12 @@ next:
   whisper extension install package --site path/to/site
 ```
 
-`--id` is the plugin's identity, `publisher/name`. `--sdk` says where the project gets the SDK: a folder that
+`--id` is the extension's identity, `publisher/name`. `--sdk` says where the project gets the SDK: a folder that
 holds a checkout of WhisperCMS, or `git:<tag-or-commit>` of its repository. Without it, the project uses the
 tag of this version of `whisper`, such as `git:v0.1.0`. Cargo or npm fetches the SDK when the project is first
 built. All of the project is written, or nothing: when a file cannot be written, nothing of it is left.
 
-With `--format json`, the report's `outcome` is `written`, with the `folder`, `id`, `language`, and `files`. A
+With `--format json`, the report's `outcome` is `written`, with the `folder`, `id`, `kind`, `language`, and `files`. A
 refusal's `reason` is `invalid-value`, `not-empty`, or `cannot-write`.
 
 | Status | Meaning |
@@ -606,9 +616,9 @@ refusal's `reason` is `invalid-value`, `not-empty`, or `cannot-write`.
 
 ### `whisper extension build [PROJECT] [--out FOLDER] [--format human|json]`
 
-For authors: compiles the plugin project in `PROJECT`, the current folder without one, with `cargo` or with the
+For authors: compiles the project of a plugin or a theme in `PROJECT`, the current folder without one, with `cargo` or with the
 AssemblyScript compiler, and writes its package folder: `extension.toml` and `module.wasm` in `PROJECT/package`,
-or in `--out`. The manifest comes from the project's settings and from what the module uses, as
+or in `--out`, with the `templates/` and `assets/` of a theme. The manifest comes from the project's settings and from what the module uses, as
 [Build](extensions.md#build) and [The settings of a project](extensions.md#the-settings-of-a-project) describe.
 The package is checked as every site will check it; it is not sealed or signed.
 
@@ -634,8 +644,8 @@ a build writes is refused, but not for the temporary files of another build; a l
 named, with how to install it, such as Rust, its target `wasm32-unknown-unknown`, Node.js, or the project's
 packages with `npm install`.
 
-With `--format json`, the report's `outcome` is `built`, with the `package` folder, the `manifest`, and
-`module_bytes`. A refusal's `reason` is the code of the project's first problem, as for
+With `--format json`, the report's `outcome` is `built`, with the `package` folder, the `manifest`,
+`module_bytes`, and `presentation_files`, the number of templates and assets. A refusal's `reason` is the code of the project's first problem, as for
 [`whisper extension validate`](extensions.md#problems), or `not-found`, `unreadable`, `no-project`, `missing-tool`,
 `compile-failed`, `refused`, `occupied`, or `io`.
 
@@ -643,7 +653,7 @@ With `--format json`, the report's `outcome` is `built`, with the `package` fold
 | ------ | ------- |
 | 0 | Built. |
 | 2 | Bad options. |
-| 65 | The project or its module is refused: the compiler stopped, the settings have problems, the folder has both or neither of `Cargo.toml` and `package.json`, an export is no event, the host would refuse the module, or `optional` names a capability that the module does not use. |
+| 65 | The project or its module is refused: the compiler stopped, the settings have problems, the folder has both or neither of `Cargo.toml` and `package.json`, an export is no event or route, a route is refused, the host would refuse the module, or `optional` names a capability that the module does not use. |
 | 66 | The project's folder does not exist or cannot be read. |
 | 69 | A compiler is missing. |
 | 73 | The package folder holds other files, or cannot be written. |
@@ -663,6 +673,9 @@ tests/hello.toml
 1 test, 0 failed
 ```
 
+For a theme, each step asks for an address of a small site, and the harness answers it as a server does:
+[Test it](themes.md#test-it).
+
 A failed test is marked `FAIL`, with each difference under it, named by its step and event:
 
 ```text
@@ -677,7 +690,7 @@ Each test starts afresh, with its own grants, quarantine, and start. The lines t
 such as for an unknown key, is reported with its file, line, and column, and no test runs.
 
 With `--format json`, the report's `outcome` is `passed` or `failed`, with `passed` and the results of each step of
-each test in `files`. A refusal's `reason` is `not-built`, `no-tests`, `unreadable-test-file`, `invalid-test-file`,
+each test in `files`. A refusal's `reason` is `not-built`, `no-tests`, `unreadable-test-file`, `invalid-test-file`, `invalid-site`,
 `not-found`, `unreadable`, or the code of the package's first problem.
 
 | Status | Meaning |
@@ -685,7 +698,7 @@ each test in `files`. A refusal's `reason` is `not-built`, `no-tests`, `unreadab
 | 0 | Every test passed. |
 | 1 | A test failed. |
 | 2 | Bad options. |
-| 65 | Nothing ran: the package is refused, or a test file is refused or cannot be read. |
+| 65 | Nothing ran: the package is refused, a test file is refused or cannot be read, or the site of a theme's tests has problems. |
 | 66 | Nothing ran: the project's folder or a test file does not exist, there is no built package, or there are no test files. |
 
 ### `whisper theme render <FOLDER> <TEMPLATE> [--context FILE] [--time-zone ZONE] [--format human|json]`

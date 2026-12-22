@@ -1133,6 +1133,29 @@ fn fields_are_answered_with_their_defaults_only_while_visible() {
     assert_eq!(hello.get(&cuisine), None);
 }
 
+/// An index whose build does not declare the type of an item it holds has no defaults for it.
+#[test]
+fn fields_of_a_type_that_is_not_declared_are_those_given() {
+    let items: Vec<_> = custom_items()
+        .into_iter()
+        .filter(|item| item.item.kind() == recipes())
+        .collect();
+    let undeclared = IndexBuild {
+        types: domain::content::ContentTypes::default(),
+        ..typed_index().build().clone()
+    };
+    let store = FakeIndexStore::default().with_index(undeclared, &items);
+    let index = store.open().unwrap();
+    for item in &items {
+        for moment in custom_moments() {
+            let fields = Visitors::new(&index, moment).fields(&item.item.id());
+            let given = item.item.details().fields.clone();
+            let expected = item.visible_from.at(moment).then_some(given);
+            assert_eq!(fields, Ok(expected));
+        }
+    }
+}
+
 #[test]
 fn custom_items_are_in_their_archives_and_counted_only_while_visible() {
     let index = typed_index();

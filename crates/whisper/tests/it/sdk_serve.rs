@@ -36,12 +36,29 @@ fn built(language: &str, name: &str) -> Package {
 /// The package built in `folder`, sealed, and signed by the key that the sites below trust for
 /// the publisher `fixtures`.
 pub fn signed(folder: &Path) -> Package {
-    let read = |file: &str| fs::read(folder.join(file)).unwrap();
-    Package::plugin("fixtures/unused", "0.0.0")
-        .with("extension.toml", &read("extension.toml"))
-        .with("module.wasm", &read("module.wasm"))
-        .signed(&acme())
-        .unwrap()
+    let package = Package::plugin("fixtures/unused", "0.0.0");
+    let files = files_of(folder);
+    let package = files
+        .iter()
+        .fold(package, |package, (path, bytes)| package.with(path, bytes));
+    package.signed(&acme()).unwrap()
+}
+
+/// Every file of `folder` but a list and its signature: its path from there, with `/`, and its bytes.
+pub fn files_of(folder: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if path.is_dir() {
+            let below = files_of(&path).into_iter();
+            found.extend(below.map(|(inner, bytes)| (format!("{name}/{inner}"), bytes)));
+        } else if !name.starts_with("files.sha256") {
+            found.push((name, fs::read(&path).unwrap()));
+        }
+    }
+    found.sort();
+    found
 }
 
 /// A site with a page, the plugins `plugins` of `language`, and `grants`, each a plugin with the
@@ -119,24 +136,33 @@ pub fn said_by(shown: &str, id: &str) -> Vec<String> {
 
 pub const BOTH: &[&str] = &["log", "observe-requests"];
 
+/// Two plugins of `language` each hear only what they subscribe to.
+/// Each language has a test of its own, as the builds take a while.
+fn hears_what_it_subscribes_to(language: &str) {
+    let site = site(
+        language,
+        &["hello", "two"],
+        &[("hello", BOTH), ("two", BOTH)],
+    );
+    // `two` logs each path too, so the last thing said for a request is its path.
+    let shown = served(&site, &[("/hello", &[])], "text=\"/hello\"");
+    let commit = site.head("main");
+    assert_eq!(said_by(&shown, "fixtures/hello"), ["/hello"], "{language}");
+    assert_eq!(
+        said_by(&shown, "fixtures/two"),
+        [commit.as_str(), "/hello"],
+        "{language}"
+    );
+}
+
 #[test]
-fn each_plugin_hears_only_what_it_subscribes_to() {
-    for language in LANGUAGES {
-        let site = site(
-            language,
-            &["hello", "two"],
-            &[("hello", BOTH), ("two", BOTH)],
-        );
-        // `two` logs each path too, so the last thing said for a request is its path.
-        let shown = served(&site, &[("/hello", &[])], "text=\"/hello\"");
-        let commit = site.head("main");
-        assert_eq!(said_by(&shown, "fixtures/hello"), ["/hello"], "{language}");
-        assert_eq!(
-            said_by(&shown, "fixtures/two"),
-            [commit.as_str(), "/hello"],
-            "{language}"
-        );
-    }
+fn each_plugin_hears_only_what_it_subscribes_to_in_rust() {
+    hears_what_it_subscribes_to("rust");
+}
+
+#[test]
+fn each_plugin_hears_only_what_it_subscribes_to_in_assemblyscript() {
+    hears_what_it_subscribes_to("assemblyscript");
 }
 
 #[test]
@@ -174,29 +200,38 @@ fn a_handler_per_event_hears_each_in_its_phase_and_what_was_cut() {
     }
 }
 
-#[test]
-fn an_optional_log_that_is_not_granted_is_denied_to_the_handler_and_logged() {
-    for language in LANGUAGES {
-        let granted = site(language, &["optional"], &[("optional", BOTH)]);
-        let shown = served(&granted, &[("/a", &[])], "text=\"/a\"");
-        assert_eq!(said_by(&shown, "fixtures/optional"), ["/a"], "{language}");
+/// A plugin of `language` goes on without its optional log.
+/// Each language has a test of its own, as the builds take a while.
+fn optional_log_is_denied(language: &str) {
+    let granted = site(language, &["optional"], &[("optional", BOTH)]);
+    let shown = served(&granted, &[("/a", &[])], "text=\"/a\"");
+    assert_eq!(said_by(&shown, "fixtures/optional"), ["/a"], "{language}");
 
-        let denied = site(
-            language,
-            &["optional"],
-            &[("optional", &["observe-requests"])],
-        );
-        let shown = served(
-            &denied,
-            &[("/a", &[]), ("/b", &[])],
-            "was denied a capability",
-        );
-        assert_eq!(said_by(&shown, "fixtures/optional"), Vec::<String>::new());
-        let denials = shown.matches("was denied a capability").count();
-        assert_eq!(denials, 2, "{language}: {shown}");
-        assert!(
-            !shown.contains("an invocation of an extension failed"),
-            "{language}: {shown}"
-        );
-    }
+    let denied = site(
+        language,
+        &["optional"],
+        &[("optional", &["observe-requests"])],
+    );
+    let shown = served(
+        &denied,
+        &[("/a", &[]), ("/b", &[])],
+        "was denied a capability",
+    );
+    assert_eq!(said_by(&shown, "fixtures/optional"), Vec::<String>::new());
+    let denials = shown.matches("was denied a capability").count();
+    assert_eq!(denials, 2, "{language}: {shown}");
+    assert!(
+        !shown.contains("an invocation of an extension failed"),
+        "{language}: {shown}"
+    );
+}
+
+#[test]
+fn an_optional_log_that_is_not_granted_is_denied_to_the_handler_and_logged_in_rust() {
+    optional_log_is_denied("rust");
+}
+
+#[test]
+fn an_optional_log_that_is_not_granted_is_denied_to_the_handler_and_logged_in_assemblyscript() {
+    optional_log_is_denied("assemblyscript");
 }

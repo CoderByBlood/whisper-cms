@@ -1,0 +1,141 @@
+//! What a handler answers.
+
+use std::fmt;
+
+use serde::Serialize;
+use serde_json::{Map, Value};
+
+/// What a handler answers: a page that is rendered from one of the theme's templates, or a redirect.
+///
+/// The host checks it, and a page that it refuses is the theme's failure. What a handler gives as
+/// text is escaped wherever a template shows it.
+///
+/// ```
+/// use whispercms::theme::Answer;
+///
+/// let page = Answer::page("archive")
+///     .with("heading", "Guides")
+///     .value("posts", "found.items")
+///     .header("cache-control", "max-age=300");
+/// assert_ne!(page, Answer::page("archive"));
+///
+/// let moved = Answer::redirect("/projects/").permanent();
+/// assert_ne!(moved, Answer::redirect("/projects/"));
+/// ```
+#[derive(Clone, PartialEq)]
+pub struct Answer {
+    /// What the answer is, and what it says besides.
+    fields: Map<String, Value>,
+    /// Each a name and a value.
+    headers: Vec<Value>,
+    /// What the template gets.
+    context: Map<String, Value>,
+    /// The values that could not be written, each with why.
+    refused: Vec<String>,
+}
+
+impl Answer {
+    fn new(name: &str, value: &str) -> Self {
+        let fields = std::iter::once((name.to_owned(), Value::from(value)));
+        Self {
+            fields: fields.collect(),
+            headers: Vec::new(),
+            context: Map::new(),
+            refused: Vec::new(),
+        }
+    }
+
+    /// A page rendered from `template`, such as `post` for `templates/post.html`. Its status is 404
+    /// for what was not found, and otherwise 200.
+    #[must_use]
+    pub fn page(template: &str) -> Self {
+        Self::new("template", template)
+    }
+
+    /// Another address of the site to ask at, such as `/projects/`, for now.
+    #[must_use]
+    pub fn redirect(address: &str) -> Self {
+        Self::new("redirect", address)
+    }
+
+    /// The same redirect, for good.
+    #[must_use]
+    pub fn permanent(mut self) -> Self {
+        self.fields
+            .insert("permanent".to_owned(), Value::from(true));
+        self
+    }
+
+    /// The same page with `status`: 200 to 203, or 400 to 599.
+    #[must_use]
+    pub fn status(mut self, status: u16) -> Self {
+        self.fields.insert("status".to_owned(), Value::from(status));
+        self
+    }
+
+    /// The same page with the header `name`, one of those that a theme may set.
+    #[must_use]
+    pub fn header(mut self, name: &str, value: &str) -> Self {
+        self.headers.push(Value::from(vec![name, value]));
+        self
+    }
+
+    /// The same page, whose template gets `value` as `name`.
+    #[must_use]
+    pub fn with(self, name: &str, value: impl Serialize) -> Self {
+        self.written(name, serde_json::to_value(value))
+    }
+
+    fn written(mut self, name: &str, value: serde_json::Result<Value>) -> Self {
+        match value {
+            Ok(value) => self.put(name, value),
+            Err(error) => {
+                self.refused
+                    .push(format!("`{name}` cannot be written: {error}"));
+                self
+            }
+        }
+    }
+
+    /// The same page, whose template gets the host's own value at `path` as `name`: `found` is what
+    /// was found at the address, `found.item.body` its body, and `lookup.1` what the first lookup
+    /// gave. A value that is not there is missing in the template too.
+    #[must_use]
+    pub fn value(self, name: &str, path: &str) -> Self {
+        let value = std::iter::once(("$value".to_owned(), Value::from(path)));
+        self.put(name, Value::Object(value.collect()))
+    }
+
+    fn put(mut self, name: &str, value: Value) -> Self {
+        self.context.insert(name.to_owned(), value);
+        self
+    }
+
+    /// Everything that it says.
+    fn whole(&self) -> Map<String, Value> {
+        let headers = (!self.headers.is_empty())
+            .then(|| ("headers".to_owned(), Value::Array(self.headers.clone())));
+        let context = (!self.context.is_empty())
+            .then(|| ("context".to_owned(), Value::Object(self.context.clone())));
+        let mut whole = self.fields.clone();
+        whole.extend(headers.into_iter().chain(context));
+        whole
+    }
+
+    /// The answer as the host takes it, or why it cannot be written.
+    pub(super) fn to_json(&self) -> Result<Vec<u8>, String> {
+        if self.refused.is_empty() {
+            Ok(super::json(&self.whole()))
+        } else {
+            Err(self.refused.join("; "))
+        }
+    }
+}
+
+impl fmt::Debug for Answer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let fields = Value::Object(self.whole());
+        let refused = self.refused.iter().map(|why| format!(" ({why})"));
+        write!(f, "{fields}{}", refused.collect::<String>())
+    }
+}

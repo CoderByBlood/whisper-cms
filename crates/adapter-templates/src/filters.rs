@@ -8,12 +8,12 @@ use minijinja::value::{Value, ValueKind};
 use minijinja::{Environment, Error, ErrorKind, State};
 
 use crate::escape::{charge, percent, text};
-use crate::object::{Html, Pair, ZONE, Zone};
+use crate::object::{ASSETS, Addresses, Html, Pair, ZONE, Zone};
 
 /// The most decimals that `number` shows.
 const DECIMALS: usize = 20;
 
-/// Adds the filters, tests, and `range` to `environment`.
+/// Adds the filters, tests, `range`, and `__asset` to `environment`.
 pub(crate) fn register(environment: &mut Environment<'_>) {
     environment.add_filter("default", default);
     environment.add_filter("length", length);
@@ -50,6 +50,7 @@ pub(crate) fn register(environment: &mut Environment<'_>) {
     });
     environment.add_test("in", within);
     environment.add_function("range", range);
+    environment.add_function("__asset", asset);
 }
 
 /// The error of a value of the wrong kind.
@@ -213,6 +214,16 @@ fn within(value: &Value, other: &Value) -> bool {
             .try_iter()
             .is_ok_and(|mut items| items.any(|item| item == *value)),
     }
+}
+
+/// The address of the asset `name`, which the guard found among those of the theme; nothing when the
+/// rendering was not given it.
+fn asset(state: &State<'_, '_>, name: &str) -> Value {
+    let address = state
+        .lookup(ASSETS)
+        .and_then(|assets| assets.downcast_object::<Addresses>())
+        .and_then(|assets: Arc<Addresses>| assets.0.get(name).map(Value::from));
+    address.unwrap_or_default()
 }
 
 /// `range(n)` is 0 to `n` − 1, and `range(a, b)` is `a` to `b` − 1, of at most

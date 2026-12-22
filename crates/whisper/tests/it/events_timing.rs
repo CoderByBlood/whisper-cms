@@ -64,7 +64,7 @@ fn times(server: &Serving, count: usize) -> Vec<Duration> {
     let mut ask = over(Connection::open(server.address).unwrap(), 0);
     let mut timed = |number: usize| {
         let (target, status) = if number.is_multiple_of(2) {
-            ("/about/".to_owned(), 503)
+            ("/about/".to_owned(), 200)
         } else {
             (format!("/missing/{number}/"), 404)
         };
@@ -98,22 +98,28 @@ fn best<const N: usize>(servers: [&Serving; N], rounds: usize) -> [Duration; N] 
     best
 }
 
-/// SC-001.
+/// SC-001. One start of a server is up to 4 % faster or slower than another of the same kind, for as
+/// long as it runs: that is more than the bound, so three starts of each kind are compared.
 #[test]
 fn extensions_without_subscriptions_cost_requests_nothing() {
     let _measuring = MEASURING.lock();
-    let (_a, without) = site_of(0, None);
-    let (_b, idle) = site_of(3, None);
-    // A second server like the first: how far the two differ is what measuring alone adds, which
-    // is about as much as the bound.
-    let (_c, again) = site_of(0, None);
-    let [without, idle, again] = best([&without, &idle, &again], 21);
+    let sites: Vec<(Site, Serving)> = [0, 3, 0, 3, 0, 3]
+        .into_iter()
+        .map(|count| site_of(count, None))
+        .collect();
+    let servers: [&Serving; 6] = std::array::from_fn(|at| &sites.get(at).unwrap().1);
+    let [first, idle_first, second, idle_second, third, idle_third] = best(servers, 11);
+    let without = [first, second, third];
+    let idle = [idle_first, idle_second, idle_third];
     println!(
-        "95th percentile: without extensions {without:?} and {again:?}, with three that subscribe \
-         to nothing {idle:?}"
+        "95th percentile: without extensions {without:?}, with three that subscribe to nothing \
+         {idle:?}"
     );
-    let baseline = without.min(again);
-    let allowed = baseline + baseline * 2 * SLACK / 100 + without.abs_diff(again);
+    let fastest = first.min(second).min(third);
+    let slowest = first.max(second).max(third);
+    // How far servers of the same kind differ is what measuring alone adds.
+    let allowed = fastest + fastest * 2 * SLACK / 100 + slowest.abs_diff(fastest);
+    let idle = idle_first.min(idle_second).min(idle_third);
     assert!(idle <= allowed, "{idle:?} is more than {allowed:?}");
 }
 

@@ -5,6 +5,9 @@
 use std::io::{BufRead as _, BufReader, Read as _};
 use std::net::SocketAddr;
 use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
 
 use testkit::http::{Reply, get};
 
@@ -32,6 +35,9 @@ pub fn whisper(site: &Site, args: &[&str], env: &[(&str, &str)]) -> Command {
     command
 }
 
+/// How the log says that a call of an extension took longer than it may.
+pub const OUT_OF_TIME: &str = "outcome=\"out-of-time\"";
+
 /// A running server, ended when it is dropped.
 pub struct Serving {
     pub child: Child,
@@ -39,6 +45,8 @@ pub struct Serving {
     /// The line of `--format json`.
     pub report: serde_json::Value,
     output: BufReader<ChildStdout>,
+    /// What it logged so far.
+    log: Arc<Mutex<String>>,
 }
 
 impl Serving {
@@ -59,24 +67,56 @@ impl Serving {
         let report: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
         let address = report.get("address").and_then(|address| address.as_str());
         let address = address.and_then(|address| address.parse().ok());
-        let mut errors = String::new();
+        let log = Arc::new(Mutex::new(String::new()));
+        let (errors, shared) = (child.stderr.take().unwrap(), Arc::clone(&log));
+        let reading = thread::spawn(move || {
+            for line in BufReader::new(errors).lines().map_while(Result::ok) {
+                shared.lock().unwrap().extend([line.as_str(), "\n"]);
+            }
+        });
         if address.is_none() {
-            let mut stream = child.stderr.take().unwrap();
-            stream.read_to_string(&mut errors).unwrap();
+            reading.join().unwrap();
             child.wait().unwrap();
         }
+        let errors = log.lock().unwrap().clone();
         assert!(address.is_some(), "it did not start: {line}{errors}");
         Self {
             child,
             address: address.unwrap(),
             report,
             output,
+            log,
         }
     }
 
     /// What it answers to a `GET` of `target`.
     pub fn get(&self, target: &str) -> Reply {
         get(self.address, target).unwrap()
+    }
+
+    /// What it logged so far.
+    pub fn log(&self) -> String {
+        self.log.lock().unwrap().clone()
+    }
+
+    /// What it answers to a `GET` of `target`, which should be as `expected`. On a busy machine a call
+    /// of an extension may be over its time without any fault of its own: only if the log says so, this
+    /// asks again, twice at most.
+    pub fn get_in_time(&self, target: &str, expected: impl Fn(&Reply) -> bool) -> Reply {
+        let late = || self.log().matches(OUT_OF_TIME).count();
+        for _ in 0..2 {
+            let before = late();
+            let reply = self.get(target);
+            if expected(&reply) {
+                return reply;
+            }
+            // The log is read beside this.
+            thread::sleep(Duration::from_millis(200));
+            if late() == before {
+                return reply;
+            }
+        }
+        self.get(target)
     }
 
     /// Ends it at once, as a power failure would.

@@ -15,8 +15,8 @@ use crate::tables::damaged;
 pub const INDEX_FILE: &str = "content.redb";
 
 /// The most memory the database keeps pages in. Its own default, 1 GiB, lets a server of 10,000 posts
-/// grow to 200 MB without answering faster (specs/018-server-runtime research R12).
-const MEMORY: usize = 8 * 1024 * 1024;
+/// grow to 200 MB without answering faster (specs/018-server-runtime research R12, specs/025-theme-runtime research R20).
+const MEMORY: usize = 4 * 1024 * 1024;
 
 /// What opens and creates databases.
 fn databases() -> Builder {

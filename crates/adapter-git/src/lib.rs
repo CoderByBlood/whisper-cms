@@ -6,8 +6,8 @@
 
 mod branches;
 mod changes;
+mod files;
 mod history;
-mod media;
 mod package;
 mod references;
 mod remote;
@@ -31,7 +31,7 @@ use domain::repository::{
     TreeEntry, UncommittedChange, VerifiedRecord, WorkingCopyUpdate,
 };
 
-pub use media::CommitMedia;
+pub use files::CommitFiles;
 
 /// Creates, opens, and clones site repositories with `gix`.
 #[derive(Clone, Debug, Default)]

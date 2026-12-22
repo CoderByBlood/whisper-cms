@@ -1,13 +1,14 @@
 //! Running tests, every builder, and the reports.
 
+use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::process::Command;
 
 use serde_json::Value;
 use whispercms_test::{
-    Difference, Error, Expect, Level, Line, Outcome, Plugin, Report, Step, StepResult, Test,
-    Whisper,
+    Answer, Difference, Error, Expect, Level, Line, Outcome, Plugin, Report, Step, StepResult,
+    Test, Whisper,
 };
 
 use crate::support::{built, whisper};
@@ -237,10 +238,12 @@ fn every_value_is_written_as_test_files_write_it() {
         Outcome::OutOfWork,
         Outcome::OutOfTime,
         Outcome::OverBudget,
+        Outcome::BadAnswer,
         Outcome::Busy,
         Outcome::NotLoaded,
         Outcome::NotSubscribed,
         Outcome::Quarantined,
+        Outcome::NotCalled,
     ];
     let all = outcomes.iter().fold(plugin.test("all"), |test, outcome| {
         test.send(Step::request("GET", "/").expect(Expect::outcome(*outcome)))
@@ -304,4 +307,88 @@ fn a_test_written_here_gives_what_the_same_test_as_a_file_gives() {
     let steps: Vec<StepResult> =
         serde_json::from_value(json["files"][0]["tests"][0]["steps"].clone()).unwrap();
     assert_eq!(report.steps(), steps);
+}
+
+/// The site of the fixture themes, and the moment that they are asked at.
+const SITE: &str = "../whisper/tests/fixtures/sdk/site";
+const MOMENT: &str = "2026-12-21T09:00:00Z";
+
+/// specs/025-theme-runtime FR-028.
+#[test]
+fn a_theme_is_asked_for_the_addresses_of_a_site() {
+    let theme = built("rust", "theme-small");
+    let post = Expect::outcome(Outcome::Completed)
+        .route("post")
+        .status(200)
+        .template("page")
+        .header("cache-control", "no-cache")
+        .context("title", "First & <best>")
+        .page("<em>first</em>")
+        .page_without("Guides");
+    let test = theme
+        .test("a post")
+        .site(SITE)
+        .moment(MOMENT)
+        .send(
+            Step::get("/2026/12/first/?from=home")
+                .header("accept-language", "en")
+                .expect(post),
+        )
+        .send(Step::get("/old/").expect(Expect::outcome(Outcome::NotCalled)));
+    let report = run(&test);
+    report.assert_passed();
+    let [asked, moved] = report.steps() else {
+        panic!("{:?}", report.steps());
+    };
+    assert_eq!(asked.get.as_deref(), Some("/2026/12/first/?from=home"));
+    let answer = asked.answer.as_ref().unwrap();
+    assert_eq!(answer.headers["cache-control"], "no-cache");
+    assert_eq!(
+        Answer {
+            headers: BTreeMap::new(),
+            ..answer.clone()
+        },
+        Answer {
+            route: "post".to_owned(),
+            status: 200,
+            headers: BTreeMap::new(),
+            template: Some("page".to_owned()),
+            redirect: None,
+        }
+    );
+    assert_eq!(moved.answer, None);
+    let wrong = theme
+        .test("wrong")
+        .site(SITE)
+        .moment(MOMENT)
+        .send(Step::get("/").expect(Expect::nothing().redirect("/about/")));
+    let report = run(&wrong);
+    assert!(
+        report
+            .human()
+            .contains("        step 1 (GET /) redirect: expected /about/, found nothing\n"),
+        "{}",
+        report.human()
+    );
+}
+
+#[test]
+fn each_value_of_a_context_is_written_as_its_type() {
+    let theme = Plugin::at_with(whisper(), "/p");
+    let expect = Expect::nothing()
+        .context("item.title", "say \"hi\"")
+        .context("item.fields.servings", 4)
+        .context("item.fields.price", 4.0)
+        .context("item.sticky", true);
+    let text = theme
+        .test("values")
+        .send(Step::get("/").expect(expect))
+        .to_file();
+    assert!(
+        text.contains(
+            "context = { \"item.title\" = \"say \\\"hi\\\"\", \"item.fields.servings\" = 4, \
+             \"item.fields.price\" = 4.0, \"item.sticky\" = true }"
+        ),
+        "{text}"
+    );
 }

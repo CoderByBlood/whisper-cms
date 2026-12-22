@@ -125,6 +125,18 @@ impl Instance {
         instance
     }
 
+    /// Makes the commit's site name `theme`.
+    fn names(&self, theme: &str) {
+        let mut entries = site_toml("Committed").root;
+        if let Value::Table(entries) = &mut entries.value
+            && let Some((_, site)) = entries.iter_mut().find(|(key, _)| key.name == "site")
+            && let Value::Table(site) = &mut site.value
+        {
+            site.push(entry(5, "theme", text(theme)));
+        }
+        self.site.files.register("title = 1\n", entries);
+    }
+
     /// The same instance, whose checked-out `site.toml` is `document`.
     fn checked_out(mut self, document: SourceFile) -> Self {
         let path = clone_path().join("site.toml");
@@ -198,6 +210,10 @@ fn shown(step: &StartStep<'_, Vec<u8>, FakeCompiled>) -> String {
         StartStep::Extensions(found) => {
             format!("extensions {} {}", found.loaded.len(), found.refused.len())
         }
+        StartStep::Theme { named, extensions } => {
+            let named = named.map_or_default(ToString::to_string);
+            format!("theme {named} of {}", extensions.loaded.len())
+        }
         StartStep::Content { build, index } => format!("content {} {index:?}", build.commit),
         StartStep::Warning(StartWarning::RemoteUnavailable(error)) => {
             format!("remote {}", error.kind())
@@ -212,6 +228,11 @@ fn shown(step: &StartStep<'_, Vec<u8>, FakeCompiled>) -> String {
         StartStep::Warning(StartWarning::EventsLeftOut(left)) => {
             let events: Vec<_> = left.events.iter().map(|event| event.as_str()).collect();
             format!("{} left out {}", left.extension, events.join(" "))
+        }
+        StartStep::Warning(StartWarning::Theme { theme, why }) => format!("{theme} {why:?}"),
+        StartStep::Warning(StartWarning::RoutesHidden { theme, routes }) => {
+            let routes: Vec<_> = routes.iter().map(ToString::to_string).collect();
+            format!("{theme} hidden {}", routes.join(", "))
         }
     }
 }
@@ -228,6 +249,7 @@ fn a_first_start_clones_and_indexes_and_a_second_reuses_both() {
             "integrity".to_owned(),
             "configuration".to_owned(),
             "extensions 0 0".to_owned(),
+            "theme  of 0".to_owned(),
             format!("content {commit} {index}"),
         ]
     };
@@ -268,7 +290,7 @@ fn without_a_configured_remote_nothing_is_contacted() {
     let called = instance.site.fakes.calls().len();
     let (started, told) = instance.start();
     assert_eq!(started.unwrap().state, before);
-    assert_eq!(told.len(), 5);
+    assert_eq!(told.len(), 6);
     let calls = instance.site.fakes.calls().split_off(called);
     assert!(
         !calls.contains(&"fetch") && !calls.contains(&"clone"),
@@ -298,7 +320,7 @@ fn a_remote_that_cannot_be_used_stops_only_a_first_start() {
         let (started, told) = instance.start();
         assert_eq!(started.unwrap().state, before);
         assert_eq!(told.first(), Some(&format!("remote {kind}")));
-        assert_eq!(told.len(), 6);
+        assert_eq!(told.len(), 7);
     }
 }
 
@@ -449,7 +471,7 @@ fn an_index_that_cannot_be_used_is_replaced_and_one_in_use_is_not() {
         let (started, told) = instance.start();
         assert_eq!(started.unwrap().state, built.started().state);
         assert!(
-            told[4].ends_with(&format!("{:?}", IndexUse::Built)),
+            told[5].ends_with(&format!("{:?}", IndexUse::Built)),
             "{told:?}"
         );
     }
@@ -522,7 +544,7 @@ fn installed_extensions_are_checked_and_one_that_is_refused_is_told() {
     let (first, told) = instance.start();
     let first = first.unwrap();
     assert_eq!(told[3], "extensions 1 0");
-    assert_eq!(told.len(), 5);
+    assert_eq!(told.len(), 6);
     let version = |started: &Ready| {
         let package = started.extensions.loaded.first();
         package.map(|one| one.package.manifest().version.to_string())
@@ -630,6 +652,12 @@ fn a_theme_whose_templates_do_not_compile_is_left_out() {
     let mut instance = Instance::with_publisher();
     let theme = Package::theme("acme/plain", "1.0.0").signed_for_fakes(&signer("acme"));
     let _ = instance.site.main(installed("acme/plain", &theme));
+    // Until the site names it, it is only checked (specs/025-theme-runtime US3).
+    let (started, told) = instance.start();
+    assert_eq!(told[3..5], ["extensions 0 0", "theme  of 0"]);
+    assert_eq!(started.unwrap().extensions.installed.len(), 1);
+    assert_eq!(instance.sandbox.prepared(), Vec::<Vec<u8>>::new());
+    instance.names("acme/plain");
     let started = instance.started();
     let names: Vec<_> = started.extensions.loaded[0]
         .templates
@@ -644,8 +672,36 @@ fn a_theme_whose_templates_do_not_compile_is_left_out() {
     let (started, told) = instance.start();
     let extensions = started.unwrap().extensions;
     assert_eq!(
-        told[3..5],
-        ["extensions 0 1", "extensions/acme/plain template-syntax"]
+        told[3..7],
+        [
+            "extensions 0 1",
+            "extensions/acme/plain template-syntax",
+            "theme acme/plain of 0",
+            "acme/plain Refused"
+        ]
     );
     assert_eq!(extensions.refused[0].reason, ProblemCode::TemplateSyntax);
+}
+
+/// specs/025-theme-runtime FR-007: content wins over a route of the theme's own, and the start says so.
+#[test]
+fn a_route_that_content_hides_is_told_of() {
+    let mut instance = Instance::with_publisher();
+    let routes = ["GET /about/", "GET /free/", "GET fallback"];
+    let theme = Package::theme("acme/plain", "1.0.0")
+        .routing(&routes, &modules::theme())
+        .signed_for_fakes(&signer("acme"));
+    let history = crate::history::History::new();
+    let about = crate::history::published("", "Us\n");
+    let content = history.changes(0, &[("content/pages/about.md", &about)]);
+    instance.front_matter = history.front_matter;
+    let _ = instance.site.main(content.signed_by(&signer("ana")));
+    let _ = instance.site.main(installed("acme/plain", &theme));
+    instance.names("acme/plain");
+    let (started, told) = instance.start();
+    started.unwrap();
+    assert_eq!(
+        told.last().map(String::as_str),
+        Some("acme/plain hidden GET /about/")
+    );
 }
