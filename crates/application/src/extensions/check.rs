@@ -117,9 +117,10 @@ const BEFORE_MANIFEST: [ProblemCode; 15] = [
 ];
 
 /// The problems after those of the manifest, in the order of the checks.
-const AFTER_MANIFEST: [ProblemCode; 28] = [
+const AFTER_MANIFEST: [ProblemCode; 30] = [
     ProblemCode::WrongPlace,
     ProblemCode::IncompatibleHost,
+    ProblemCode::AssetType,
     ProblemCode::TemplateNotHtml,
     ProblemCode::TemplateTooMany,
     ProblemCode::TemplateTooLarge,
@@ -128,6 +129,7 @@ const AFTER_MANIFEST: [ProblemCode; 28] = [
     ProblemCode::TemplateUnknownTag,
     ProblemCode::TemplateUnsafeOutput,
     ProblemCode::TemplateMissing,
+    ProblemCode::TemplateAssetMissing,
     ProblemCode::TemplateCircle,
     ProblemCode::TemplateTooDeep,
     ProblemCode::TemplateBlockTwice,
@@ -432,7 +434,7 @@ pub(super) fn module_problems(
                 .events
                 .as_ref()
                 .and_then(|events| handler(path, &shape, events));
-            let mut problems = misuses(path, &shape, wanted.requests.as_ref());
+            let mut problems = misuses(path, &shape, wanted.kind, wanted.requests.as_ref());
             problems.extend(handler);
             problems
         },
@@ -511,6 +513,7 @@ where
     }));
     let manifest = described.manifest.clone();
     let wanted = Wanted {
+        kind: described.kind,
         requests: described.requests.clone(),
         events: described.events.clone(),
     };

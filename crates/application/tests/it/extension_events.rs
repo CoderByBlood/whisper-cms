@@ -8,8 +8,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use application::extensions::{
-    AnswerFacts, EventBus, Invocation, LoadPorts, LoadedExtensions, RequestFacts, RequestPhases,
-    SentFacts, load_installed, subscriptions,
+    AnswerFacts, Applied, EventBus, Invocation, LoadPorts, LoadedExtensions, RequestEvents,
+    RequestFacts, RequestPhases, SentFacts, load_installed, subscriptions,
 };
 use application::serving::FoundItem;
 use domain::content::ContentKind;
@@ -59,7 +59,7 @@ fn load(packages: &[(&str, Package)], policy: &PolicySet) -> LoadedExtensions<Ve
         check: shop.ports(),
         sandbox: &FakeSandbox::default(),
     };
-    load_installed(&ports, Path::new("/x"), policy).without_templates()
+    load_installed(&ports, Path::new("/x"), policy, None).without_templates()
 }
 
 const IDS: [&str; 5] = ["acme/d", "acme/a", "acme/c", "acme/b", "acme/e"];
@@ -126,9 +126,9 @@ fn the_fingerprint_changes_with_the_subscriptions() {
     );
 }
 
-fn bus(
-    found: LoadedExtensions<Vec<u8>>,
-) -> EventBus<FakeSandbox, FakeExtensionStates, FakeMetrics> {
+type Bus = EventBus<FakeSandbox, FakeExtensionStates, FakeMetrics>;
+
+fn bus(found: LoadedExtensions<Vec<u8>>) -> Bus {
     EventBus::new(
         FakeSandbox::default(),
         FakeExtensionStates::default(),
@@ -157,7 +157,7 @@ fn ran(
         .collect()
 }
 
-fn facts(item: bool) -> (RequestFacts, AnswerFacts) {
+fn facts(item: bool) -> (RequestFacts, Option<FoundItem>) {
     let request = RequestFacts {
         method: "GET".to_owned(),
         path: "/2026/hello/".to_owned(),
@@ -167,15 +167,25 @@ fn facts(item: bool) -> (RequestFacts, AnswerFacts) {
             ("cookie".to_owned(), b"secret".to_vec()),
         ],
     };
-    let answer = AnswerFacts {
+    let item = item.then(|| FoundItem {
+        kind: ContentKind::Post,
+        address: "/2026/hello/".to_owned(),
+    });
+    (request, item)
+}
+
+fn answer() -> AnswerFacts {
+    AnswerFacts {
         status: 200,
         headers: vec![("content-type".to_owned(), b"text/html".to_vec())],
-        item: item.then(|| FoundItem {
-            kind: ContentKind::Post,
-            address: "/2026/hello/".to_owned(),
-        }),
-    };
-    (request, answer)
+    }
+}
+
+/// A request up to the moment before it is sent: with an item, or without.
+fn up_to_sending(bus: &Bus, item: bool) -> Applied<RequestEvents> {
+    let proposed = bus.propose(bus.observe(|| facts(item)));
+    let (answered, ()) = bus.answer(proposed, || (), |()| answer());
+    bus.apply(answered)
 }
 
 const SENT: SentFacts = SentFacts {
@@ -188,7 +198,6 @@ const SENT: SentFacts = SentFacts {
 #[test]
 fn each_phase_runs_its_handlers_in_order_with_their_shares() {
     let bus = bus(site());
-    assert!(bus.observes());
     let observed = bus.observe(|| facts(true));
     let proposed = bus.propose(observed);
     let share = (10_000_000, Duration::from_micros(12_500));
@@ -201,10 +210,16 @@ fn each_phase_runs_its_handlers_in_order_with_their_shares() {
             event("acme/a", "request.received", share),
             event("acme/b", "request.received", share),
             event("acme/d", "content.resolved", share),
-            event("acme/a", "response.answering", share),
         ]
     );
-    let applied = bus.apply(proposed);
+    // The answer is made after these, and before anyone hears of it.
+    let (answered, before) = bus.answer(proposed, || ran(&bus).len(), |_| answer());
+    assert_eq!(before, 3);
+    assert_eq!(
+        ran(&bus).last(),
+        Some(&event("acme/a", "response.answering", share))
+    );
+    let applied = bus.apply(answered);
     assert_eq!(ran(&bus).len(), 4, "nothing runs in apply");
     bus.finalize(applied, SENT);
     let all = ran(&bus);
@@ -237,9 +252,8 @@ fn each_phase_runs_its_handlers_in_order_with_their_shares() {
 #[test]
 fn content_is_resolved_only_for_a_found_item() {
     let bus = bus(site());
-    let applied = bus.apply(bus.propose(bus.observe(|| facts(false))));
     bus.finalize(
-        applied,
+        up_to_sending(&bus, false),
         SentFacts {
             complete: false,
             ..SENT
@@ -293,14 +307,22 @@ fn without_subscriptions_nothing_is_gathered_or_run() {
     );
     assert_eq!(found.loaded.len(), 1);
     let bus = bus(found);
-    assert!(bus.subscriptions().is_empty() && !bus.observes());
+    assert!(bus.subscriptions().is_empty());
     assert_eq!(bus.extensions().loaded.len(), 1);
     let asked = Cell::new(false);
     let observed = bus.observe(|| {
         asked.set(true);
         facts(true)
     });
-    bus.finalize(bus.apply(bus.propose(observed)), SENT);
+    let (answered, ()) = bus.answer(
+        bus.propose(observed),
+        || (),
+        |()| {
+            asked.set(true);
+            answer()
+        },
+    );
+    bus.finalize(bus.apply(answered), SENT);
     bus.started();
     bus.closing();
     assert!(!asked.get());
@@ -320,7 +342,15 @@ fn only_what_was_sent_is_heard_without_handlers_before_the_answer() {
         asked.set(true);
         facts(true)
     });
-    bus.finalize(bus.apply(bus.propose(observed)), SENT);
+    let (answered, ()) = bus.answer(
+        bus.propose(observed),
+        || (),
+        |()| {
+            asked.set(true);
+            answer()
+        },
+    );
+    bus.finalize(bus.apply(answered), SENT);
     assert!(!asked.get());
     let events: Vec<_> = ran(&bus).into_iter().map(|(_, event, ..)| event).collect();
     assert_eq!(events, ["response.sent"]);
@@ -329,17 +359,20 @@ fn only_what_was_sent_is_heard_without_handlers_before_the_answer() {
 #[test]
 fn nothing_of_one_request_reaches_the_handlers_of_the_next() {
     let bus = bus(site());
-    let first = bus.apply(bus.propose(bus.observe(|| facts(true))));
+    let first = up_to_sending(&bus, true);
     let second = bus.observe(|| {
-        let (mut request, mut answer) = facts(false);
+        let (mut request, item) = facts(false);
         request.path = "/other/".to_owned();
         request.query = None;
         request.headers.clear();
-        answer.status = 404;
-        answer.headers.clear();
-        (request, answer)
+        (request, item)
     });
-    let second = bus.apply(bus.propose(second));
+    let missing = |(): &()| AnswerFacts {
+        status: 404,
+        headers: Vec::new(),
+    };
+    let (second, ()) = bus.answer(bus.propose(second), || (), missing);
+    let second = bus.apply(second);
     bus.finalize(first, SENT);
     let before = bus.sandbox().calls().len();
     bus.finalize(
@@ -407,8 +440,7 @@ fn a_failing_handler_ends_only_its_call_and_then_is_left_out_without_its_share_g
     };
     let bus = ending_bus(site(), &[("acme/a", fault)]);
     for _ in 0..3 {
-        let applied = bus.apply(bus.propose(bus.observe(|| facts(true))));
-        bus.finalize(applied, SENT);
+        bus.finalize(up_to_sending(&bus, true), SENT);
     }
     let ran: Vec<_> = ran(&bus)
         .into_iter()
@@ -449,8 +481,7 @@ fn a_failing_handler_ends_only_its_call_and_then_is_left_out_without_its_share_g
 fn a_busy_handler_is_counted_and_not_held_against_it() {
     let bus = ending_bus(site(), &[("acme/b", Ending::Busy)]);
     for _ in 0..10 {
-        let applied = bus.apply(bus.propose(bus.observe(|| facts(false))));
-        bus.finalize(applied, SENT);
+        bus.finalize(up_to_sending(&bus, false), SENT);
     }
     let b = ran(&bus)
         .into_iter()

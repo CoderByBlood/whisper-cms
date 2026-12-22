@@ -22,14 +22,17 @@ pub enum NoticeCode {
     GrantWithoutExtension,
     /// An extension that does without a capability that it requests.
     OptionalNotGranted,
+    /// Themes are installed, and the site names none.
+    ThemeNotChosen,
 }
 
 impl NoticeCode {
     /// Every kind of notice.
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 4] = [
         Self::NeedlessGrant,
         Self::GrantWithoutExtension,
         Self::OptionalNotGranted,
+        Self::ThemeNotChosen,
     ];
 
     /// The stable name in reports.
@@ -39,6 +42,7 @@ impl NoticeCode {
             Self::NeedlessGrant => "needless-grant",
             Self::GrantWithoutExtension => "grant-without-extension",
             Self::OptionalNotGranted => "optional-not-granted",
+            Self::ThemeNotChosen => "theme-not-chosen",
         }
     }
 }

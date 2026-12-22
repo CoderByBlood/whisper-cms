@@ -133,7 +133,10 @@ impl Health {
                 Ending::Completed => (Self::default(), Some(QuarantineChange::Ended)),
                 // It was none: the next invocation is the trial.
                 Ending::Busy => (Self(State::Resting { until: now, wait }), None),
-                Ending::Fault { .. } | Ending::OutOfWork | Ending::OutOfTime => {
+                Ending::Fault { .. }
+                | Ending::OutOfWork
+                | Ending::OutOfTime
+                | Ending::BadAnswer { .. } => {
                     let wait = Self::LONGEST_WAIT.min(wait * 2);
                     (rest(wait), Some(QuarantineChange::Extended { wait }))
                 }

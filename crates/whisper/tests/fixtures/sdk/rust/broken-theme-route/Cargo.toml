@@ -1,0 +1,18 @@
+[package]
+name = "broken-theme-route"
+version = "0.1.0"
+edition = "2024"
+description = "Has two routes for the same addresses."
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+whispercms.workspace = true
+
+[package.metadata.whispercms]
+id = "fixtures/broken-theme-route"
+name = "Broken"
+optional = []

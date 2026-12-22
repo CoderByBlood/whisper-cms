@@ -15,7 +15,7 @@ const EVENTS: [(&str, &str); 6] = [
 ];
 
 /// How the first line begins.
-const HOST_KEY: &str = "host-interface=";
+pub(crate) const HOST_KEY: &str = "host-interface=";
 
 /// The length of the section of a plugin whose table names `handled`, `start` among them or not.
 ///
@@ -83,7 +83,7 @@ const fn names(mut handled: &[&str], name: &str) -> bool {
 }
 
 /// Writes `text` at the beginning of `section`, as far as it has room, and gives the rest.
-const fn put<'a>(mut section: &'a mut [u8], text: &str) -> &'a mut [u8] {
+pub(crate) const fn put<'a>(mut section: &'a mut [u8], text: &str) -> &'a mut [u8] {
     let mut text = text.as_bytes();
     loop {
         match (section, text) {
@@ -98,7 +98,7 @@ const fn put<'a>(mut section: &'a mut [u8], text: &str) -> &'a mut [u8] {
 }
 
 /// Whether `a` and `b` are the same bytes.
-const fn same(mut a: &[u8], mut b: &[u8]) -> bool {
+pub(crate) const fn same(mut a: &[u8], mut b: &[u8]) -> bool {
     loop {
         match (a, b) {
             ([], []) => return true,

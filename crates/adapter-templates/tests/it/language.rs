@@ -8,10 +8,11 @@ use std::path::PathBuf;
 
 use adapter_templates::Templates;
 use application::configuration::ProblemCode;
-use application::templates::{TemplateEngine, TemplateSource};
+use application::templates::{RenderSettings, TemplateEngine, TemplateSource};
 use domain::configuration::TimeZoneName;
 use domain::html::RenderedContent;
 use domain::template::{CleanedHtml, Decimal, RenderReason, TemplateLanguage, TemplateName, Value};
+use domain::theme::AssetAddresses;
 
 /// What a theme gives for its first template.
 #[derive(Debug, PartialEq, Eq)]
@@ -28,6 +29,9 @@ use Outcome::{Page, Problems, Stopped};
 
 /// What escaping `<"'&>` gives.
 const ESCAPED: &str = "&lt;&quot;&#39;&amp;&gt;";
+
+/// The assets of the theme.
+const ASSETS: [&str; 2] = ["css/a.css", "b.png"];
 
 /// The values that the cases show.
 fn context() -> Value {
@@ -75,7 +79,7 @@ fn theme_with(templates: &[(&str, &str)], context: &Value) -> Outcome {
             text: text.as_bytes(),
         })
         .collect();
-    let compiled = match Templates.compile(TemplateLanguage::Jinja, &sources) {
+    let compiled = match Templates.compile(TemplateLanguage::Jinja, &sources, &ASSETS) {
         Ok(compiled) => compiled,
         Err(problems) => {
             return Problems(
@@ -92,7 +96,12 @@ fn theme_with(templates: &[(&str, &str)], context: &Value) -> Outcome {
     let mut out = String::new();
     let first = named.first().map(|(name, _, _)| name.clone());
     let first = first.unwrap();
-    match Templates.render(&compiled, &first, context, &TimeZoneName::utc(), &mut out) {
+    let addresses = ASSETS.map(|name| (name.to_owned(), format!("/assets/{name}?v=1&2")));
+    let settings = RenderSettings {
+        time_zone: &TimeZoneName::utc(),
+        assets: &AssetAddresses::new(addresses),
+    };
+    match Templates.render(&compiled, &first, context, &settings, &mut out) {
         Ok(()) => Page(out),
         Err(failure) => Stopped(
             failure.reason,
@@ -405,6 +414,85 @@ fn compiled_templates_name_themselves_when_debugged() {
         file: &file,
         text: b"x",
     }];
-    let compiled = Templates.compile(TemplateLanguage::Jinja, &sources);
+    let compiled = Templates.compile(TemplateLanguage::Jinja, &sources, &[]);
     assert!(format!("{compiled:?}").contains("page"));
+}
+
+/// specs/025-theme-runtime research R13.
+#[test]
+fn an_asset_is_named_by_one_string_and_escaped_for_its_place() {
+    check(&[
+        (
+            "<link href=\"{{ asset(\"css/a.css\") }}\">",
+            text("<link href=\"/assets/css/a.css?v=1&amp;2\">"),
+        ),
+        ("{{ asset('b.png') }}", text("/assets/b.png?v=1&amp;2")),
+        (
+            "{% set icon = asset(\"b.png\") %}{% if asset(\"b.png\") == icon %}{{ x ~ asset(\"b.png\")|upper }}{% endif %}",
+            Page(format!("{ESCAPED}/ASSETS/B.PNG?V=1&amp;2")),
+        ),
+        (
+            "{% for one in [asset(\"b.png\"), \"c\"] %}{{ one }},{% endfor %}",
+            text("/assets/b.png?v=1&amp;2,c,"),
+        ),
+        // A place after a call is still that of the file.
+        (
+            "{{ asset(\"b.png\") }}{{ asset(\"css/a.css\") }}{{ xs|upper }}",
+            Stopped(RenderReason::WrongKind, "page".to_owned(), 1, 51),
+        ),
+        // Every missing one is a problem, wherever it is named.
+        (
+            "{{ asset(\"a.css\") }}\n{% if x == asset(\"none\") %}{% endif %}",
+            problems(&[
+                (ProblemCode::TemplateAssetMissing, 1, 10),
+                (ProblemCode::TemplateAssetMissing, 2, 18),
+            ]),
+        ),
+        // A name that is only like it is something else.
+        ("{{ f.asset }}{{ asset }}", text("")),
+    ]);
+    let unknown = |column| problems(&[(ProblemCode::TemplateUnknownTag, 1, column)]);
+    check(&[
+        ("{{ asset(x) }}", unknown(9)),
+        ("{{ asset() }}", unknown(9)),
+        ("{{ asset(\"b.png\", 1) }}", unknown(9)),
+        ("{{ asset(\"b\" ~ \".png\") }}", unknown(9)),
+        ("{{ asset(\"b\\u002epng\") }}", unknown(9)),
+        ("{{ f.asset(\"b.png\") }}", unknown(11)),
+        ("{{ x|asset(\"b.png\") }}", unknown(6)),
+        ("{{ __asset(\"b.png\") }}", unknown(4)),
+        (
+            "{% set asset = x %}",
+            problems(&[(ProblemCode::TemplateSyntax, 1, 1)]),
+        ),
+    ]);
+}
+
+/// A field of the context cannot take the place of the call.
+#[test]
+fn a_field_does_not_hide_the_call_of_an_asset() {
+    let context = Value::fields([
+        ("asset", Value::text("mine")),
+        ("__asset", Value::text("x")),
+    ]);
+    let gave = theme_with(&[("page", "{{ asset }} {{ asset(\"b.png\") }}")], &context);
+    assert_eq!(gave, text("mine /assets/b.png?v=1&amp;2"));
+}
+
+/// A template that is rendered without the addresses of its theme shows none.
+#[test]
+fn an_asset_without_an_address_shows_nothing() {
+    let name = TemplateName::new("page").unwrap();
+    let sources = [TemplateSource {
+        name: &name,
+        file: "templates/page.html".as_ref(),
+        text: b"[{{ asset(\"b.png\") }}]",
+    }];
+    let compiled = Templates.compile(TemplateLanguage::Jinja, &sources, &ASSETS);
+    let mut out = String::new();
+    let zone = TimeZoneName::utc();
+    let settings = RenderSettings::new(&zone);
+    let context = Value::fields([]);
+    let rendered = Templates.render(&compiled.unwrap(), &name, &context, &settings, &mut out);
+    assert_eq!((rendered, out.as_str()), (Ok(()), "[]"));
 }

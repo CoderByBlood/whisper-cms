@@ -321,7 +321,7 @@ adds its API to the SDK. This is the WordPress plugin developer experience, with
 
 ### 25. Theme runtime
 
-**Status:** Planned
+**Status:** Implemented — specs/025-theme-runtime/
 
 Let a theme own routing and presentation: route handlers for HTTP methods, rendering through the
 template engine, static assets, and response headers and status. Exactly one active theme serves

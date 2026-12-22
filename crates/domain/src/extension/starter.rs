@@ -1,6 +1,8 @@
-//! What `whisper extension new` writes: a plugin project that builds, tests, and runs unchanged
-//! (specs/024-extension-sdk data-model.md `StarterSpec` and `StarterFile`, research R15).
+//! What `whisper extension new` writes: the project of a plugin or a theme that builds, tests, and
+//! runs unchanged (specs/024-extension-sdk data-model.md `StarterSpec` and `StarterFile`, research
+//! R15; specs/025-theme-runtime FR-027).
 
+use crate::extension::ExtensionKind;
 use crate::extension::project::Language;
 use crate::policy::ExtensionId;
 
@@ -95,12 +97,14 @@ fn quoted(text: &str) -> String {
     quoted
 }
 
-/// What a new project is: its language, identity, and SDK.
+/// What a new project is: its kind, language, identity, and SDK.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StarterSpec {
+    /// Whether it is a plugin or a theme.
+    pub kind: ExtensionKind,
     /// The language.
     pub language: Language,
-    /// The plugin's identity.
+    /// The extension's identity.
     pub id: ExtensionId,
     /// Where the project gets the SDK.
     pub sdk: SdkSource,
@@ -110,10 +114,12 @@ impl StarterSpec {
     /// The name people see: the identity's name, capitalised.
     ///
     /// ```
+    /// # use domain::extension::ExtensionKind;
     /// # use domain::extension::project::Language;
     /// # use domain::extension::starter::{SdkSource, StarterSpec};
     /// # use domain::policy::ExtensionId;
     /// let spec = StarterSpec {
+    ///     kind: ExtensionKind::Plugin,
     ///     language: Language::Rust,
     ///     id: ExtensionId::parse("acme/seo-tools").unwrap(),
     ///     sdk: SdkSource::Path("/src".to_owned()),

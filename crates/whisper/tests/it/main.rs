@@ -14,6 +14,8 @@ mod site;
 mod site_repository;
 #[path = "support/terminal.rs"]
 mod terminal;
+#[path = "support/themes.rs"]
+mod themes;
 
 mod address_resolve;
 mod cli;
@@ -60,7 +62,18 @@ mod signers_timing;
 mod starter;
 mod taxonomy_list;
 mod templates;
+mod theme_addresses;
+mod theme_assets;
+mod theme_built_in;
+mod theme_docs;
+mod theme_failures;
+mod theme_parity;
 mod theme_render;
+mod theme_sdk;
+mod theme_serve;
+mod theme_starter;
+mod theme_timing;
+mod theme_validate;
 mod type_list;
 mod validate;
 mod validate_content;

@@ -1,14 +1,19 @@
 //! The tests of plugins: the inputs of each event, and how a step compares with what it expects
 //! (specs/024-extension-sdk/data-model.md, *Tests*).
 
+#![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::content::{ContentKind, TypeSlug};
 use domain::extension::trial::{
-    Difference, Expectation, Inputs, Level, Line, Outcome, Step, StepResult, TestFile, Trial,
+    Answered, Difference, Expectation, ExpectedAnswer, Get, Inputs, Level, Line, Outcome, Sent,
+    Step, StepResult, TestFile, Trial,
 };
 use domain::extension::{Capability, Ending, Event, EventName, HostCall, Need, Requests};
+use domain::html::RenderedContent;
 use domain::repository::CommitId;
+use domain::template::{Decimal, Value};
 
 fn text(value: &str) -> String {
     value.to_owned()
@@ -24,7 +29,7 @@ fn headers(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 #[test]
 fn a_test_file_holds_its_tests_in_order_in_format_one() {
     let step = Step {
-        inputs: Inputs::defaults(EventName::SystemStarted),
+        sent: Sent::Event(Inputs::defaults(EventName::SystemStarted)),
         expect: Expectation::default(),
     };
     let trial = |name: &str| Trial {
@@ -33,15 +38,14 @@ fn a_test_file_holds_its_tests_in_order_in_format_one() {
         ..Trial::default()
     };
     let file = TestFile {
+        site: None,
         tests: vec![trial("one"), trial("two")],
     };
     assert_eq!(TestFile::FORMAT, 1);
     let names: Vec<&str> = file.tests.iter().map(|one| one.name.as_str()).collect();
     assert_eq!(names, ["one", "two"]);
-    assert_eq!(
-        file.tests[0].steps[0].inputs.name(),
-        EventName::SystemStarted
-    );
+    let sent = Sent::Event(Inputs::defaults(EventName::SystemStarted));
+    assert_eq!(file.tests[0].steps[0].sent, sent);
     assert_eq!(file.tests[0].start, None);
 }
 
@@ -174,10 +178,12 @@ fn outcomes_have_names_and_over_budget_admits_either_limit() {
             "out-of-work",
             "out-of-time",
             "over-budget",
+            "bad-answer",
             "busy",
             "not-loaded",
             "not-subscribed",
             "quarantined",
+            "not-called",
         ]
     );
     assert!(Outcome::OverBudget.admits(Outcome::OutOfWork));
@@ -189,6 +195,7 @@ fn outcomes_have_names_and_over_budget_admits_either_limit() {
         (Ending::Fault { reason: text("x") }, Outcome::Fault),
         (Ending::OutOfWork, Outcome::OutOfWork),
         (Ending::OutOfTime, Outcome::OutOfTime),
+        (Ending::BadAnswer { reason: text("x") }, Outcome::BadAnswer),
         (Ending::Busy, Outcome::Busy),
     ];
     for (ending, outcome) in endings {
@@ -230,6 +237,7 @@ fn found() -> StepResult {
         denied: [(Capability::Log, 2)].into(),
         out_of_phase: [(HostCall::EventsRead, 1)].into(),
         work: 41,
+        answer: None,
     }
 }
 
@@ -251,6 +259,7 @@ fn only_what_is_expected_is_compared() {
         lines_left_out: Some(1),
         denied: Some([(Capability::Log, 2)].into()),
         out_of_phase: Some([(HostCall::EventsRead, 1)].into()),
+        ..Expectation::default()
     };
     assert_eq!(holds.compare(&found()), []);
 }
@@ -267,6 +276,7 @@ fn every_difference_comes_in_the_order_of_the_fields() {
         lines_left_out: Some(0),
         denied: Some([(Capability::ObserveRequests, 1)].into()),
         out_of_phase: Some(BTreeMap::new()),
+        ..Expectation::default()
     };
     assert_eq!(
         expected.compare(&found()),
@@ -312,4 +322,175 @@ fn a_fault_is_expected_of_a_step_that_has_none() {
         differences[0].to_string(),
         "outcome: expected over-budget, found not-subscribed"
     );
+}
+
+/// What a theme answered: a page with a title, a body, and a list.
+fn answered() -> StepResult {
+    let hot = RenderedContent {
+        html: text("<p>Hot</p>"),
+        outline: Vec::new(),
+    };
+    let context = Value::fields([
+        ("title", Value::text("Soup")),
+        ("body", Value::Html(hot.into())),
+        ("servings", Value::Integer(4)),
+        ("rating", Value::Decimal(Decimal::new(2.5).unwrap())),
+        ("vegan", Value::Bool(true)),
+        (
+            "items",
+            Value::list([Value::fields([("title", Value::text("One"))])]),
+        ),
+    ]);
+    StepResult {
+        answer: Some(Answered {
+            route: text("GET home"),
+            status: 200,
+            headers: headers(&[("cache-control", "no-cache")]),
+            template: Some((text("home"), context)),
+            page: Some(format!("{}<h1>Soup</h1>", "é".repeat(300))),
+            redirect: None,
+        }),
+        ..StepResult::not_run(Outcome::Completed)
+    }
+}
+
+fn expects(answer: ExpectedAnswer) -> Expectation {
+    Expectation {
+        answer,
+        ..Expectation::default()
+    }
+}
+
+#[test]
+fn an_answer_holds_when_each_part_that_is_expected_does() {
+    let context = [
+        ("title", Value::text("Soup")),
+        ("body", Value::text("<p>Hot</p>")),
+        ("servings", Value::Integer(4)),
+        ("rating", Value::Decimal(Decimal::new(2.5).unwrap())),
+        ("vegan", Value::Bool(true)),
+        ("items.0.title", Value::text("One")),
+    ];
+    let expected = expects(ExpectedAnswer {
+        route: Some(text("GET home")),
+        status: Some(200),
+        template: Some(text("home")),
+        headers: headers(&[("cache-control", "no-cache")]),
+        context: context.map(|(path, value)| (text(path), value)).into(),
+        page: vec![text("<h1>Soup</h1>")],
+        page_without: vec![text("<h2>")],
+        redirect: None,
+    });
+    assert_eq!(expected.compare(&answered()), []);
+    let moved = StepResult {
+        answer: Some(Answered {
+            route: text("GET home"),
+            status: 301,
+            headers: BTreeMap::new(),
+            template: None,
+            page: None,
+            redirect: Some(text("/new/")),
+        }),
+        ..StepResult::not_run(Outcome::Completed)
+    };
+    let redirect = expects(ExpectedAnswer {
+        status: Some(301),
+        redirect: Some(text("/new/")),
+        ..ExpectedAnswer::default()
+    });
+    assert_eq!(redirect.compare(&moved), []);
+    assert_eq!(
+        redirect.compare(&answered()),
+        [
+            difference("status", "301", "200"),
+            difference("redirect", "/new/", "nothing"),
+        ]
+    );
+}
+
+#[test]
+fn each_part_of_an_answer_that_differs_is_told_in_order() {
+    let context = [
+        ("body", Value::text("x")),
+        ("items", Value::Integer(1)),
+        ("items.7.title", Value::text("x")),
+        ("items.0", Value::Integer(1)),
+        ("title.more", Value::Integer(1)),
+        ("vegan", Value::Bool(false)),
+    ];
+    let expected = expects(ExpectedAnswer {
+        route: Some(text("GET post")),
+        status: Some(404),
+        template: Some(text("post")),
+        headers: headers(&[("cache-control", "no-store"), ("vary", "cookie")]),
+        context: context.map(|(path, value)| (text(path), value)).into(),
+        page: vec![text("<h1>Stew</h1>"), text("Soup")],
+        page_without: vec![text("Soup")],
+        redirect: Some(text("/new/")),
+    });
+    let differences = expected.compare(&answered());
+    let near = format!("\"{}<h1>Soup</h1>\"", "é".repeat(50));
+    let near_soup = format!("\"{}<h1>Soup</h1>\"", "é".repeat(46));
+    assert_eq!(
+        differences,
+        [
+            difference("route", "GET post", "GET home"),
+            difference("status", "404", "200"),
+            difference("template", "post", "home"),
+            difference("headers.cache-control", "no-store", "no-cache"),
+            difference("headers.vary", "cookie", "nothing"),
+            difference("context.body", "\"x\"", "\"<p>Hot</p>\""),
+            difference("context.items", "1", "a list of 1"),
+            difference("context.items.0", "1", "named values"),
+            difference("context.items.7.title", "\"x\"", "nothing"),
+            difference("context.title.more", "1", "nothing"),
+            difference("context.vegan", "false", "true"),
+            difference("page", "a page with \"<h1>Stew</h1>\"", &near),
+            difference("page-without", "a page without \"Soup\"", &near_soup),
+            difference("redirect", "/new/", "nothing"),
+        ]
+    );
+}
+
+#[test]
+fn a_page_is_expected_where_there_is_none() {
+    let expected = expects(ExpectedAnswer {
+        route: Some(text("GET home")),
+        context: [(text("title"), Value::text("Soup"))].into(),
+        page: vec![text("a")],
+        page_without: vec![text("b")],
+        ..ExpectedAnswer::default()
+    });
+    assert_eq!(
+        expected.compare(&StepResult::not_run(Outcome::NotCalled)),
+        [
+            difference("route", "GET home", "nothing"),
+            difference("context.title", "\"Soup\"", "nothing"),
+            difference("page", "a page with \"a\"", "no page"),
+            difference("page-without", "a page without \"b\"", "no page"),
+        ]
+    );
+}
+
+#[test]
+fn an_address_is_asked_for_by_its_path_and_its_query() {
+    let get = |address: &str| Get {
+        address: text(address),
+        headers: BTreeMap::new(),
+    };
+    assert_eq!(get("/a/?b=c?d").parts(), ("/a/", Some("b=c?d")));
+    assert_eq!(get("/a/").parts(), ("/a/", None));
+    let trial = |sent: Sent| Trial {
+        steps: vec![Step {
+            sent,
+            expect: Expectation::default(),
+        }],
+        ..Trial::default()
+    };
+    let asks = trial(Sent::Get(get("/")));
+    let sends = trial(Sent::Event(Inputs::defaults(EventName::SystemStarted)));
+    assert!(asks.asks() && !sends.asks());
+    let file = |tests| TestFile { site: None, tests };
+    assert!(file(vec![sends.clone(), asks]).asks());
+    assert!(!file(vec![sends]).asks());
 }

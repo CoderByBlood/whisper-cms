@@ -1,0 +1,412 @@
+//! The conformance suite of the `Surroundings` port, and the handlers of routes that every
+//! `Sandbox` must run alike in the surroundings [`here`].
+
+use std::collections::BTreeMap;
+
+use application::extensions::{Call, Invocation, LookupRefusal, RouteCall, Surroundings};
+use domain::extension::{Access, Capability, Ending, EntryPoint, HostCall, InvocationLimits, Need};
+use domain::theme::{AnswerLimits, LookupLimits};
+
+use super::verdict;
+use crate::fakes::FakeSurroundings;
+use crate::packages::modules;
+
+/// A lookup that [`check`] asks, and [`here`] has an answer to.
+pub const LOOKUP: &str = r#"{"item":"/a/"}"#;
+/// The asset that the surroundings under test must have.
+pub const ASSET: &str = "site.css";
+
+const FOUND: &str = r#"{"title":"A"}"#;
+const ADDRESS: &str = "/assets/site.css?v=0123456789abcdef";
+const REQUEST: &str = r#"{"path":"/"}"#;
+const HERE: &str = r#"{"kind":"home"}"#;
+
+/// The surroundings of [`route_samples`].
+#[must_use]
+pub fn here() -> FakeSurroundings {
+    FakeSurroundings::default()
+        .finding(LOOKUP, FOUND)
+        .asset_at(ASSET, ADDRESS)
+}
+
+/// Checks `surroundings`, which nothing was asked yet, and which have the asset [`ASSET`].
+///
+/// # Errors
+///
+/// A message naming each part of the contract that does not hold.
+pub fn check(surroundings: &mut impl Surroundings) -> Result<(), String> {
+    let asset = surroundings.asset(ASSET).map(str::to_owned);
+    let bad = surroundings.find(b"no lookup").map(str::to_owned);
+    let mut ask = || surroundings.find(LOOKUP.as_bytes()).map(str::to_owned);
+    let answers: Vec<_> = (0..LookupLimits::LOOKUPS).map(|_| ask()).collect();
+    let more = ask();
+    let again = surroundings.asset(ASSET).map(str::to_owned);
+    verdict(
+        "Surroundings",
+        [
+            (
+                matches!(bad, Err(LookupRefusal::Bad(_))),
+                "what is no lookup must be refused as that, and not count",
+            ),
+            (
+                answers.iter().all(|answer| {
+                    answer
+                        .as_ref()
+                        .is_ok_and(|json| serde_json::from_str::<serde_json::Value>(json).is_ok())
+                }),
+                "as many lookups as a call may ask must be answered in JSON",
+            ),
+            (
+                answers
+                    .windows(2)
+                    .all(|pair| matches!(pair, [a, b] if a == b)),
+                "the same lookup must have the same answer",
+            ),
+            (
+                more == Err(LookupRefusal::Enough),
+                "one lookup more must be refused",
+            ),
+            (
+                asset
+                    .as_ref()
+                    .is_some_and(|address| address.starts_with("/assets/")),
+                "an asset must have its address below /assets/",
+            ),
+            (asset == again, "an asset must keep its address"),
+            (
+                surroundings.asset("no such asset").is_none(),
+                "an asset that the theme does not have must have no address",
+            ),
+        ],
+    )
+}
+
+/// A handler that every sandbox must run alike.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RouteSample {
+    /// What it does.
+    pub name: &'static str,
+    /// Its module.
+    pub module: Vec<u8>,
+    /// Where the host calls it.
+    pub entry: EntryPoint,
+    /// Whether it may read content.
+    pub granted: bool,
+    /// What it must give. The work is the least that it must do; the reason of a fault is a part
+    /// of it.
+    pub expected: Invocation,
+}
+
+impl RouteSample {
+    /// The call of it.
+    #[must_use]
+    pub fn call(&self) -> Call {
+        let limits = InvocationLimits::STANDARD;
+        if self.entry == EntryPoint::Route {
+            Call::route(route(), &limits)
+        } else {
+            Call::start(&limits)
+        }
+    }
+
+    /// Its access.
+    #[must_use]
+    pub fn access(&self) -> Access {
+        content_access(self.granted)
+    }
+
+    /// Whether `result` is as expected.
+    #[must_use]
+    pub fn accepts(&self, result: &Invocation) -> bool {
+        let ending = match (&self.expected.ending, &result.ending) {
+            (Ending::Fault { reason: part }, Ending::Fault { reason }) => reason.contains(part),
+            (expected, ending) => expected == ending,
+        };
+        ending
+            && result.work >= self.expected.work
+            && result.answer == self.expected.answer
+            && result.denied == self.expected.denied
+            && result.out_of_phase == self.expected.out_of_phase
+    }
+}
+
+/// The request that the samples answer: that of route number 1.
+#[must_use]
+pub fn route() -> RouteCall {
+    RouteCall {
+        number: 1,
+        request: REQUEST.to_owned(),
+        found: HERE.to_owned(),
+    }
+}
+
+/// The access of an extension that requests to read content, and does or does not get it.
+#[must_use]
+pub fn content_access(granted: bool) -> Access {
+    let requests = BTreeMap::from([(Capability::ReadContent, Need::Optional)]);
+    let grants = granted.then_some(Capability::ReadContent);
+    Access::decide(&requests, &grants.into_iter().collect()).unwrap_or_default()
+}
+
+/// A module whose `entry` runs `body`. Its memory of `pages` has [`LOOKUP`] at 0, [`ASSET`] at 100,
+/// and a byte that is no UTF-8 at 200.
+fn module(entry: EntryPoint, pages: u32, body: &str) -> Vec<u8> {
+    let memory = if pages == 0 {
+        String::new()
+    } else {
+        format!(
+            r#"(memory (export "memory") {pages}) (data (i32.const 0) "{}")
+               (data (i32.const 100) "{ASSET}") (data (i32.const 200) "\ff")"#,
+            LOOKUP.replace('"', "\\\"")
+        )
+    };
+    let parameters = if entry == EntryPoint::Route {
+        "(param $number i32) (param $length i32)"
+    } else {
+        ""
+    };
+    modules::text(&format!(
+        r#"(module
+            (type $two (func (param i32 i32) (result i32)))
+            (import "whispercms:theme" "request" (func $request (type $two)))
+            (import "whispercms:theme" "found" (func $found (type $two)))
+            (import "whispercms:theme" "asset"
+                (func $asset (param i32 i32 i32 i32) (result i32)))
+            (import "whispercms:theme" "answer" (func $answer (type $two)))
+            (import "whispercms:content" "find" (func $find (type $two)))
+            (import "whispercms:content" "read" (func $read (type $two)))
+            (import "whispercms:events" "read" (func $event (type $two)))
+            {memory}
+            (func $is (param i32 i32)
+                (if (i32.ne (local.get 0) (local.get 1)) (then unreachable)))
+            (func (export "{}") {parameters} (local $i i32) {body}))"#,
+        entry.export()
+    ))
+}
+
+/// The call of `$name` with `arguments`, which must give `result`, or trap.
+fn gives(name: &str, arguments: &[i32], result: i32) -> String {
+    let arguments: Vec<_> = arguments
+        .iter()
+        .map(|argument| format!("(i32.const {argument})"))
+        .collect();
+    let arguments = arguments.join(" ");
+    format!("(call $is (call ${name} {arguments}) (i32.const {result}))")
+}
+
+/// The handlers that every sandbox must run alike in the surroundings [`here`]: each function of
+/// `whispercms:theme` and `whispercms:content` with each of its results
+/// (specs/025-theme-runtime contracts/host-interface.md).
+#[must_use]
+pub fn route_samples() -> Vec<RouteSample> {
+    [answering(), refused(), faulty()].concat()
+}
+
+/// A sample in a route, with a memory of one page.
+fn sample(name: &'static str, body: &str, expected: Invocation) -> RouteSample {
+    RouteSample {
+        name,
+        module: module(EntryPoint::Route, 1, body),
+        entry: EntryPoint::Route,
+        granted: true,
+        expected,
+    }
+}
+
+/// The end of a handler that answered `answer`, and did `work` at least.
+fn answered(answer: &[u8], work: u64) -> Invocation {
+    Invocation {
+        work,
+        answer: Some(answer.to_vec()),
+        ..Invocation::ended(Ending::Completed)
+    }
+}
+
+/// Handlers that get what they ask for.
+fn answering() -> Vec<RouteSample> {
+    let end = Invocation::ended(Ending::Completed);
+    let size = |text: &str| i32::try_from(text.len()).unwrap_or_default();
+    // Copies `text` with `$name`, and answers with the copy.
+    let copy = |name: &str, first: &[i32], text: &str| {
+        gives(name, &[first, &[1_000, size(text)]].concat(), size(text))
+            + &gives("answer", &[1_000, size(text)], 0)
+    };
+    let find = gives("find", &[0, size(LOOKUP)], size(FOUND));
+    let large = AnswerLimits::BYTES + 1;
+    vec![
+        sample(
+            "gets the number of its route and the length of the request",
+            "(call $is (local.get $number) (i32.const 1))
+             (call $is (local.get $length) (call $request (i32.const 0) (i32.const 0)))",
+            end.clone(),
+        ),
+        sample(
+            "reads the request",
+            &copy("request", &[], REQUEST),
+            answered(REQUEST.as_bytes(), 200),
+        ),
+        sample(
+            "reads what was found",
+            &copy("found", &[], HERE),
+            answered(HERE.as_bytes(), 200),
+        ),
+        sample(
+            "reads with too little room",
+            &[
+                gives("request", &[1_000, size(REQUEST) - 1], size(REQUEST)),
+                gives("found", &[1_000, 0], size(HERE)),
+                gives("asset", &[100, 8, 1_000, 5], size(ADDRESS)),
+                find.clone(),
+                gives("read", &[1_000, 1], size(FOUND)),
+                gives("answer", &[1_000, 4], 0),
+            ]
+            .concat(),
+            answered(&[0; 4], 10_600),
+        ),
+        sample(
+            "reads the address of an asset",
+            &copy("asset", &[100, 8], ADDRESS),
+            answered(ADDRESS.as_bytes(), 200),
+        ),
+        sample(
+            "asks for an asset that there is not",
+            &gives("asset", &[100, 3, 1_000, 100], -3),
+            end.clone(),
+        ),
+        sample(
+            "looks up an item",
+            &(gives("read", &[1_000, 100], 0) + &find + &copy("read", &[], FOUND)),
+            answered(FOUND.as_bytes(), 10_400),
+        ),
+        sample(
+            "looks up more than a call may",
+            &format!(
+                "(loop {find} (local.set $i (i32.add (local.get $i) (i32.const 1)))
+                    (br_if 0 (i32.lt_u (local.get $i) (i32.const {}))))
+                 {}",
+                LookupLimits::LOOKUPS,
+                gives("find", &[0, size(LOOKUP)], -3)
+            ),
+            Invocation {
+                work: 210_000,
+                ..end.clone()
+            },
+        ),
+        sample("gives no answer", "", end),
+        sample(
+            "answers twice",
+            &(gives("answer", &[0, 5], 0) + &gives("answer", &[100, 8], 0)),
+            answered(ASSET.as_bytes(), 200),
+        ),
+        RouteSample {
+            module: module(
+                EntryPoint::Route,
+                32,
+                &gives(
+                    "answer",
+                    &[1_000, i32::try_from(large + 99).unwrap_or(0)],
+                    0,
+                ),
+            ),
+            ..sample(
+                "gives a larger answer than it may",
+                "",
+                answered(&vec![0; large], 32_768),
+            )
+        },
+    ]
+}
+
+/// Handlers that ask for what they may not have.
+fn refused() -> Vec<RouteSample> {
+    let end = Invocation::ended(Ending::Completed);
+    let all = |result| {
+        let two = ["request", "found", "answer", "find", "read"];
+        two.map(|name| gives(name, &[0, 0], result)).concat()
+            + &gives("asset", &[0, 0, 0, 0], result)
+    };
+    vec![
+        RouteSample {
+            granted: false,
+            ..sample(
+                "looks up what it may not read",
+                &(gives("find", &[0, 0], -2) + &gives("read", &[0, 0], -2)),
+                Invocation {
+                    denied: BTreeMap::from([(Capability::ReadContent, 2)]),
+                    ..end.clone()
+                },
+            )
+        },
+        RouteSample {
+            module: module(EntryPoint::Start, 1, &all(-1)),
+            entry: EntryPoint::Start,
+            ..sample(
+                "answers when the server starts",
+                "",
+                Invocation {
+                    out_of_phase: [
+                        HostCall::ThemeRequest,
+                        HostCall::ThemeFound,
+                        HostCall::ThemeAsset,
+                        HostCall::ThemeAnswer,
+                        HostCall::ContentFind,
+                        HostCall::ContentRead,
+                    ]
+                    .map(|call| (call, 1))
+                    .into(),
+                    ..end.clone()
+                },
+            )
+        },
+        sample(
+            "reads an event in a route",
+            &gives("event", &[0, 0], -1),
+            Invocation {
+                out_of_phase: BTreeMap::from([(HostCall::EventsRead, 1)]),
+                ..end
+            },
+        ),
+    ]
+}
+
+/// Handlers that end in a fault.
+fn faulty() -> Vec<RouteSample> {
+    let fault = |reason: &str| {
+        Invocation::ended(Ending::Fault {
+            reason: reason.to_owned(),
+        })
+    };
+    let outside = "outside its memory";
+    let mut samples: Vec<_> = [
+        ("request", vec![65_530, 100]),
+        ("found", vec![-1, 1]),
+        ("answer", vec![65_530, 7]),
+        ("find", vec![70_000, 0]),
+        ("read", vec![16, -1]),
+        ("asset", vec![65_530, 7, 0, 0]),
+        ("asset", vec![100, 8, 65_530, 100]),
+    ]
+    .iter()
+    .map(|(name, arguments)| {
+        let name_of = "gives an address outside its memory";
+        sample(name_of, &gives(name, arguments, 0), fault(outside))
+    })
+    .collect();
+    samples.push(sample(
+        "asks what is no lookup",
+        &gives("find", &[100, 8], 0),
+        fault("cannot be asked"),
+    ));
+    samples.push(sample(
+        "names an asset in bytes that are no text",
+        &gives("asset", &[200, 1, 0, 0], 0),
+        fault("not UTF-8"),
+    ));
+    let without = ["request", "answer", "find"].map(|name| gives(name, &[0, 0], 0));
+    let asset = gives("asset", &[0, 0, 0, 0], 0);
+    samples.extend(without.into_iter().chain([asset]).map(|body| RouteSample {
+        module: module(EntryPoint::Route, 0, &body),
+        ..sample("has no memory", "", fault("no memory"))
+    }));
+    samples
+}

@@ -11,6 +11,7 @@ mod engine;
 mod host;
 mod places;
 mod states;
+mod theme;
 
 pub use engine::{PreparedModule, WasmSandbox};
 pub use states::MemoryStates;

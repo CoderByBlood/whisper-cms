@@ -148,7 +148,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Every post, page, custom item, term archive, date and author archive, and listing has one public address, computed from `site.toml`'s `[permalinks]` and each type's and taxonomy's `base` and `permalink`, with WordPress's settings as the defaults. Pages are at their parents' slugs, and every archive and listing has numbered pages.
   - Addresses are written percent-encoded in Unicode composed form and compared without capitals or how accents are stored. A request written otherwise than its target's canonical address is redirected there.
   - The content check reports every collision and reserved shape before publishing, and the rebuild stores each fixed address by key; archives of dates and authors are recognized by shape.
-  - Resolution answers from a moment like every other visitor query: a hidden item, an empty archive or listing, a page beyond the last, and a malformed request are not found alike. `whisper address resolve` shows it for administration, and themes (feature 31) build on it.
+  - Resolution answers from a moment like every other visitor query: a hidden item, an empty archive or listing, a page beyond the last, and a malformed request are not found alike. `whisper address resolve` shows it for administration, and themes build on it (AD-091).
 
 - **Redirects (AD-058, AD-059):**
   - An address that changed redirects to the present one by itself. The old addresses come from the site's Git history at each rebuild, never from a file the system keeps, so any index of one commit answers alike.
@@ -221,7 +221,16 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Limits: 1 MiB a template, 1,000 templates, 64 nested tags, 32 nested layouts and partials, 8 MiB a page, and a work budget that is counted, not timed, so every machine stops a template at the same point.
   - Templates are compiled when a package is checked, in validate, install, and serve alike, and a loaded theme keeps them for the life of the server (AD-086).
 
-- **Manifest-Driven:** Each extension declares the following. Today a manifest has the version, the required host interface, capabilities, event subscriptions, and, for a theme with templates, their language; the others come with the features that use them, and are refused until then:
+- **Theme runtime** ([docs/themes.md](../themes.md)):
+  - The manifest lists a theme's routes: page kinds, such as `GET post`, and addresses of its own. `GET fallback` is always there.
+  - A handler reads the request without the visitor's address, cookies, or credentials, and only the headers that events pass (AD-083). Its lookups need `read-content`, and find only what visitors see at the request's moment.
+  - An answer is checked whole before anything is sent: 1 MiB, 32 levels, 20 headers with 8 KiB, all from a fixed list without `Set-Cookie`.
+  - Every page has `X-Content-Type-Options: nosniff` and a `Content-Security-Policy` against framing, plug-ins, and a changed base address. A theme's own policy is a second header, so it can only forbid more. Pages are `no-cache` unless the theme says otherwise.
+  - Assets come from the served commit, whose package was checked, at addresses with a version made of their SHA-256 (AD-095).
+  - Pages being made or sent take at most 64 MiB together; a page waits until there is room.
+  - A failure is one of the theme, not of the site: visitors get the content on built-in pages (AD-096).
+
+- **Manifest-Driven:** Each extension declares the following. Today a manifest has the version, the required host interface, capabilities, event subscriptions, a theme's routes, and, for a theme with templates, their language; the others come with the features that use them, and are refused until then:
   - Capabilities (filesystem, outbound network, config access, extension data storage, endpoint routes, model access).
   - Version compatibility and required host interfaces.
   - Configuration schema.

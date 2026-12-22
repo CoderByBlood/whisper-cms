@@ -273,6 +273,18 @@ fn each_phase_allows_its_calls() {
             ("start", vec!["log.write"]),
             ("observe", vec![]),
             ("propose", vec!["log.write", "events.read"]),
+            (
+                "answer",
+                vec![
+                    "log.write",
+                    "theme.request",
+                    "theme.found",
+                    "theme.asset",
+                    "theme.answer",
+                    "content.find",
+                    "content.read",
+                ]
+            ),
             ("apply", vec![]),
             ("finalize", vec!["log.write", "events.read"]),
             ("system", vec!["log.write", "events.read"]),

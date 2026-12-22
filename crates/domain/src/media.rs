@@ -1,16 +1,19 @@
-//! The files of the site's `media/` folder as visitors ask for them
-//! (specs/018-server-runtime research R7): which file an address names, and as what type it is
-//! delivered.
+//! The files that visitors ask for: those of the site's `media/` folder
+//! (specs/018-server-runtime research R7) and a theme's assets. Which file an address names, and as
+//! what type it is delivered.
 
 use std::fmt;
 
 use unicode_normalization::UnicodeNormalization as _;
 
 use crate::address::RequestPath;
+use crate::extension::EXTENSIONS_DIRECTORY;
+use crate::policy::ExtensionId;
 use crate::repository::RepositoryPath;
+use crate::theme::AssetPath;
 
 /// The folder of the site's media, at the top of its repository and of its addresses.
-const FOLDER: &str = "media";
+pub const MEDIA_DIRECTORY: &str = "media";
 
 /// The path of a file below `media/` that visitors may ask for: no part of it starts with `.`, so
 /// files that tools keep for themselves are never delivered.
@@ -38,7 +41,9 @@ impl MediaPath {
     pub fn of(request: &RequestPath) -> Option<Self> {
         let segments = request.segments();
         let named = segments.len() > 1
-            && segments.first().is_some_and(|first| first == FOLDER)
+            && segments
+                .first()
+                .is_some_and(|first| first == MEDIA_DIRECTORY)
             && !request.ends_in_slash()
             && !segments.iter().any(|segment| segment.starts_with('.'));
         if named {
@@ -57,17 +62,55 @@ impl MediaPath {
     /// The type it is delivered as, by its name's extension.
     #[must_use]
     pub fn media_type(&self) -> MediaType {
-        let name = self.0.as_str().rsplit('/').next().unwrap_or_default();
-        let extension = name
-            .rsplit_once('.')
-            .map_or_default(|(_, extension)| extension.to_ascii_lowercase());
-        TYPES
-            .iter()
-            .find(|(extensions, ..)| extensions.contains(&extension.as_str()))
-            .map_or(MediaType::UNKNOWN, |(_, name, runs_script)| MediaType {
-                name,
-                runs_script: *runs_script,
-            })
+        MediaType::of(self.0.as_str()).unwrap_or(MediaType::UNKNOWN)
+    }
+}
+
+/// The path of a file that visitors may ask for, from the top of the repository: one below `media/`, or
+/// an asset of a theme. Nothing else in the repository can be named.
+///
+/// ```
+/// use domain::extension::PackagePath;
+/// use domain::media::ServedPath;
+/// use domain::policy::ExtensionId;
+/// use domain::theme::AssetPath;
+///
+/// let theme = ExtensionId::parse("acme/plain")?;
+/// let css = AssetPath::of(&PackagePath::new("assets/site.css")?);
+/// let css = css.and_then(|path| ServedPath::asset(&theme, &path));
+/// assert_eq!(
+///     css.map(|path| path.to_string()),
+///     Some("extensions/acme/plain/assets/site.css".to_owned())
+/// );
+/// # Ok::<(), domain::configuration::InvalidValue>(())
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ServedPath(RepositoryPath);
+
+impl ServedPath {
+    /// That of the asset `path` of `theme`.
+    #[must_use]
+    pub fn asset(theme: &ExtensionId, path: &AssetPath) -> Option<Self> {
+        let path = format!("{EXTENSIONS_DIRECTORY}/{theme}/{}", path.path());
+        RepositoryPath::new(path).ok().map(Self)
+    }
+
+    /// Its path from the top of the repository.
+    #[must_use]
+    pub const fn path(&self) -> &RepositoryPath {
+        &self.0
+    }
+}
+
+impl From<MediaPath> for ServedPath {
+    fn from(path: MediaPath) -> Self {
+        Self(path.0)
+    }
+}
+
+impl fmt::Display for ServedPath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.as_str())
     }
 }
 
@@ -104,6 +147,28 @@ impl MediaType {
         runs_script: false,
     };
 
+    /// The type of a file at `path`, by its name's extension, if that is known.
+    fn of(path: &str) -> Option<Self> {
+        let name = path.rsplit('/').next().unwrap_or_default();
+        let extension = name
+            .rsplit_once('.')
+            .map_or_default(|(_, extension)| extension.to_ascii_lowercase());
+        TYPES
+            .iter()
+            .find(|(extensions, ..)| extensions.contains(&extension.as_str()))
+            .map(|(_, name, runs_script)| Self {
+                name,
+                runs_script: *runs_script,
+            })
+    }
+
+    /// The type of a theme's asset at `path`, by its name's extension: every known one but HTML, which
+    /// themes make with templates. `None` for any other.
+    #[must_use]
+    pub fn of_asset(path: &str) -> Option<Self> {
+        Self::of(path).filter(|found| !HTML.contains(&found.name))
+    }
+
     /// Its name, as HTTP writes it.
     #[must_use]
     pub const fn name(&self) -> &'static str {
@@ -117,6 +182,9 @@ impl MediaType {
         self.runs_script
     }
 }
+
+/// The types of whole pages.
+const HTML: [&str; 2] = ["text/html; charset=utf-8", "application/xhtml+xml"];
 
 /// The types files are delivered as: their extensions in lowercase, the type, and whether a browser
 /// could run script in it.
@@ -158,7 +226,7 @@ const TYPES: &[(&[&str], &str, bool)] = &[
     (&["md"], "text/markdown; charset=utf-8", false),
     (&["csv"], "text/csv; charset=utf-8", false),
     (&["ics"], "text/calendar; charset=utf-8", false),
-    (&["json"], "application/json", false),
+    (&["json", "map"], "application/json", false),
     (&["epub"], "application/epub+zip", false),
     (&["rtf"], "application/rtf", false),
     (&["doc"], "application/msword", false),
@@ -199,6 +267,7 @@ const TYPES: &[(&[&str], &str, bool)] = &[
     (&["css"], "text/css; charset=utf-8", false),
     (&["js", "mjs"], "text/javascript; charset=utf-8", false),
     (&["wasm"], "application/wasm", false),
+    (&["webmanifest"], "application/manifest+json", false),
     (&["html", "htm"], "text/html; charset=utf-8", true),
     (&["xhtml", "xht"], "application/xhtml+xml", true),
     (&["xml", "xsl", "xslt"], "application/xml", true),

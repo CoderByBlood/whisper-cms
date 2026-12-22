@@ -61,6 +61,13 @@ pub fn render_site_configuration(site: &SiteConfiguration) -> String {
     comment(&mut text, SITE_SCHEMA, "site.default_category");
     text.push_str(&default_category);
     text.push('\n');
+    let theme = site.theme().map_or_else(
+        || "# theme = \"publisher/name\"".to_owned(),
+        |id| format!("theme = {}", quote(&id.to_string())),
+    );
+    comment(&mut text, SITE_SCHEMA, "site.theme");
+    text.push_str(&theme);
+    text.push('\n');
     comment(&mut text, SITE_SCHEMA, "environments");
     text.push_str("[environments]\n");
     for (name, branch) in site.environments().iter() {

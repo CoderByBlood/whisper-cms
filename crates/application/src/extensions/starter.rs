@@ -1,10 +1,11 @@
-//! The files of a new plugin project, filled from their templates as pure text (specs/024-extension-sdk
-//! research R15). `whisper extension new` writes them.
+//! The files of a new project, of a plugin or a theme, filled from their templates as pure text
+//! (specs/024-extension-sdk research R15, specs/025-theme-runtime FR-027). `whisper extension new` writes them.
 
+use domain::extension::ExtensionKind;
 use domain::extension::project::Language;
 use domain::extension::starter::{StarterFile, StarterSpec};
 
-/// The files of a Rust project, in the order they are written.
+/// The files of a plugin in Rust, in the order they are written.
 const RUST: [&str; 6] = [
     "Cargo.toml",
     "src/lib.rs",
@@ -14,12 +15,64 @@ const RUST: [&str; 6] = [
     ".gitignore",
 ];
 
-/// The files of an `AssemblyScript` project, in the order they are written.
+/// The files of a plugin in `AssemblyScript`, in the order they are written.
 const ASSEMBLYSCRIPT: [&str; 6] = [
     "package.json",
     "assembly/index.ts",
     "assembly/tsconfig.json",
     "tests/hello.toml",
+    "README.md",
+    ".gitignore",
+];
+
+/// The files of a theme in Rust, in the order they are written.
+const RUST_THEME: [&str; 22] = [
+    "Cargo.toml",
+    "src/lib.rs",
+    "templates/layout.html",
+    "templates/home.html",
+    "templates/archive.html",
+    "templates/post.html",
+    "templates/page.html",
+    "templates/not-found.html",
+    "assets/site.css",
+    "assets/mode.js",
+    "tests/pages.toml",
+    "tests/site/site.toml",
+    "tests/site/content/posts/first.md",
+    "tests/site/content/posts/second.md",
+    "tests/site/content/posts/third.md",
+    "tests/site/content/pages/about.md",
+    "tests/site/content/pages/team.md",
+    "tests/site/content/recipes/soup.md",
+    "tests/site/content/taxonomies/categories.toml",
+    "tests/pages.rs",
+    "README.md",
+    ".gitignore",
+];
+
+/// The files of a theme in `AssemblyScript`, in the order they are written.
+const ASSEMBLYSCRIPT_THEME: [&str; 22] = [
+    "package.json",
+    "assembly/index.ts",
+    "assembly/tsconfig.json",
+    "templates/layout.html",
+    "templates/home.html",
+    "templates/archive.html",
+    "templates/post.html",
+    "templates/page.html",
+    "templates/not-found.html",
+    "assets/site.css",
+    "assets/mode.js",
+    "tests/pages.toml",
+    "tests/site/site.toml",
+    "tests/site/content/posts/first.md",
+    "tests/site/content/posts/second.md",
+    "tests/site/content/posts/third.md",
+    "tests/site/content/pages/about.md",
+    "tests/site/content/pages/team.md",
+    "tests/site/content/recipes/soup.md",
+    "tests/site/content/taxonomies/categories.toml",
     "README.md",
     ".gitignore",
 ];
@@ -47,21 +100,24 @@ pub enum StarterError {
     },
 }
 
-/// The paths of the files of a project in `language`, with `/` between folders.
+/// The paths of the files of a `kind` in `language`, with `/` between folders.
 #[must_use]
-pub const fn paths(language: Language) -> &'static [&'static str] {
-    match language {
-        Language::Rust => &RUST,
-        Language::AssemblyScript => &ASSEMBLYSCRIPT,
+pub const fn paths(kind: ExtensionKind, language: Language) -> &'static [&'static str] {
+    match (kind, language) {
+        (ExtensionKind::Plugin, Language::Rust) => &RUST,
+        (ExtensionKind::Plugin, Language::AssemblyScript) => &ASSEMBLYSCRIPT,
+        (ExtensionKind::Theme, Language::Rust) => &RUST_THEME,
+        (ExtensionKind::Theme, Language::AssemblyScript) => &ASSEMBLYSCRIPT_THEME,
     }
 }
 
 /// The files of the project that `spec` describes: each of [`paths`] with the text of its
-/// template, which `template` gives for the language and the path, and its placeholders filled.
+/// template, which `template` gives for the kind, the language, and the path, and its placeholders filled.
 ///
 /// The placeholders are `{{id}}`, `{{name}}` (the name people see), `{{package}}` (the crate's
 /// or package's name), `{{sdk}}` (the dependency on the SDK, as the language's settings write
 /// it), and `{{sdk_test}}` (the dependency of a Rust project's tests on `whispercms-test`).
+/// `{{ title }}`, with spaces, is an expression of a theme's own templates, and stays.
 ///
 /// # Errors
 ///
@@ -69,7 +125,7 @@ pub const fn paths(language: Language) -> &'static [&'static str] {
 /// [`StarterError::Unfilled`] for a placeholder that is none of those.
 pub fn files(
     spec: &StarterSpec,
-    template: fn(Language, &str) -> Option<&'static str>,
+    template: fn(ExtensionKind, Language, &str) -> Option<&'static str>,
 ) -> Result<Vec<StarterFile>, StarterError> {
     let sdk = match spec.language {
         Language::Rust => spec.sdk.cargo("crates/sdk"),
@@ -82,10 +138,11 @@ pub fn files(
         ("sdk", sdk),
         ("sdk_test", spec.sdk.cargo("crates/sdk-test")),
     ];
-    paths(spec.language)
+    paths(spec.kind, spec.language)
         .iter()
         .map(|&path| {
-            let text = template(spec.language, path).ok_or(StarterError::Missing { path })?;
+            let text =
+                template(spec.kind, spec.language, path).ok_or(StarterError::Missing { path })?;
             let filled = values.iter().fold(text.to_owned(), |text, (name, value)| {
                 text.replace(&format!("{OPEN}{name}{CLOSE}"), value)
             });
@@ -99,7 +156,8 @@ pub fn files(
 
 /// The first placeholder left in `text`, with its braces.
 fn unfilled(text: &str) -> Option<String> {
-    let (_, after) = text.split_once(OPEN)?;
+    let mut opened = text.split(OPEN).skip(1);
+    let after = opened.find(|after| !after.starts_with(' '))?;
     let name = after.split_once(CLOSE).map_or(after, |(name, _)| name);
     Some(format!("{OPEN}{name}{CLOSE}"))
 }

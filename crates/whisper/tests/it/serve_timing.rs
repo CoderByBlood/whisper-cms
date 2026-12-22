@@ -90,7 +90,7 @@ fn a_site_of_a_thousand_posts_starts_in_a_second_and_then_idles() {
     // After some visits.
     for index in 0..1_000 {
         let reply = server.get(&format!("/2026/01/01/p{index}/"));
-        assert_eq!(reply.status, 503);
+        assert_eq!(reply.status, 200);
     }
     thread::sleep(Duration::from_secs(1));
     let (_, before) = usage(server.child.id());
@@ -135,9 +135,9 @@ fn visit(mut ask: impl Ask, visitor: usize) -> Vec<Duration> {
             let index = (visitor * 977 + at * 131) % 10_000;
             let (target, status) = match at % 5 {
                 0 => ("/media/picture.jpg".to_owned(), 200),
-                1 => (format!("/tag/t{}/", index % 50), 503),
+                1 => (format!("/tag/t{}/", index % 50), 200),
                 2 => (format!("/2026/01/01/nothing-{index}/"), 404),
-                _ => (format!("/2026/01/01/p{index}/"), 503),
+                _ => (format!("/2026/01/01/p{index}/"), 200),
             };
             let started = Instant::now();
             let reply = ask(&target);

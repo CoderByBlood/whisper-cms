@@ -8,10 +8,10 @@ mod support;
 
 mod clone;
 mod conformance;
+mod files;
 mod history;
 mod https;
 mod initialize;
-mod media;
 mod package;
 mod pull;
 mod read;

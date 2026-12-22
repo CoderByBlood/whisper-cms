@@ -14,5 +14,5 @@ plan = "specs/003-observability-errors/plan.md"
 [[unsafe]]
 crate = "sdk"
 module = "wasm"
-reason = "A plugin calls the host's functions, which are WebAssembly imports reachable only through FFI (`unsafe extern` and two calls)"
+reason = "A plugin calls the host's functions, which are WebAssembly imports reachable only through FFI (`unsafe extern` and the calls of its functions)"
 plan = "specs/024-extension-sdk/plan.md"

@@ -1,18 +1,31 @@
-//! `whisper extension test`: runs test files against a built plugin, as a server would run it
-//! (specs/024-extension-sdk/contracts/whisper-cli.md, contracts/test-file.md, research R12).
+//! `whisper extension test`: runs test files against a built extension, as a server would run it
+//! (specs/024-extension-sdk/contracts/whisper-cli.md, contracts/test-file.md, research R12), a theme on
+//! the site that its test file names (specs/025-theme-runtime research R16).
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
-use adapter_config::{PackageFolder, TomlFiles, test_file};
-use adapter_sandbox::{MemoryStates, WasmSandbox};
+use adapter_cache::MemoryItems;
+use adapter_config::{ContentDirectory, DocumentFrontMatter, PackageFolder, TomlFiles, test_file};
+use adapter_index::RedbIndex;
+use adapter_markup::Markdown;
+use adapter_sandbox::{MemoryStates, PreparedModule, WasmSandbox};
+use adapter_templates::{Compiled, Templates};
 use adapter_wasm::WasmModules;
+use application::configuration::{Invalid, load_site};
+use application::content::{ContentFiles as _, EntryKind, Formats, SiteRules};
 use application::extensions::{
-    CheckError, StepReport, TrialLoadPorts, TrialPorts, TrialReport, load_trial, run_trial,
+    CheckError, StepReport, TrialLoadPorts, TrialPackage, TrialPorts, TrialReport, TrialSite,
+    load_trial, run_theme_trial, run_trial,
 };
+use application::index::{IndexError, IndexStore as _, RebuildError, index_files};
 use application::telemetry::Metrics;
+use domain::extension::trial::{Answered, Sent, TestFile};
+use domain::media::MEDIA_DIRECTORY;
+use domain::repository::CommitId;
 use serde_json::{Map, Value, json};
 
 use super::report::{Done, Refusal};
@@ -24,9 +37,10 @@ use crate::report::ExitStatus;
 /// What `FILE` is when it reads standard input.
 const STANDARD_INPUT: &str = "-";
 
-/// A test file, as people know it, and its text.
+/// A test file, as people know it, the folder it is in, and its text.
 struct Source {
     shown: String,
+    folder: PathBuf,
     text: String,
 }
 
@@ -44,6 +58,7 @@ pub fn run(args: &ExtensionTestArgs, metrics: &impl Metrics) -> Result<Done, Ref
         documents: &TomlFiles,
         modules: &modules,
         sandbox: &sandbox,
+        templates: &Templates,
     };
     let package = load_trial(&load, &folder).map_err(|error| match error {
         CheckError::NotFound => Refusal::new(
@@ -61,7 +76,7 @@ pub fn run(args: &ExtensionTestArgs, metrics: &impl Metrics) -> Result<Done, Ref
     let mut files = Vec::new();
     for source in sources {
         match test_file(&source.text, package.manifest()) {
-            Ok(file) => files.push((source.shown, file)),
+            Ok(file) => files.push((source.shown, source.folder, file)),
             Err(found) => {
                 for problem in found {
                     let _ = writeln!(problems, "{}:{problem}", source.shown);
@@ -82,10 +97,12 @@ pub fn run(args: &ExtensionTestArgs, metrics: &impl Metrics) -> Result<Done, Ref
         states: MemoryStates::default,
         metrics,
     };
-    let results: Vec<(String, Vec<TrialReport>)> = files
-        .iter()
-        .map(|(shown, file)| (shown.clone(), run_trial(&ports, &package, file)))
-        .collect();
+    let results = files
+        .into_iter()
+        .map(|(shown, folder, file)| {
+            run_file(&ports, &package, &folder, &file).map(|reports| (shown, reports))
+        })
+        .collect::<Result<Vec<(String, Vec<TrialReport>)>, _>>()?;
     let passed = results
         .iter()
         .all(|(_, reports)| reports.iter().all(TrialReport::passed));
@@ -100,6 +117,83 @@ pub fn run(args: &ExtensionTestArgs, metrics: &impl Metrics) -> Result<Done, Ref
             })).collect::<Vec<_>>(),
         }),
     })
+}
+
+/// The memory that rendered bodies of a test's site may take.
+const RENDERED_BYTES: usize = 64 << 20;
+
+/// Runs the tests of `file`, which is in `folder`.
+fn run_file<M: Metrics>(
+    ports: &TrialPorts<'_, WasmSandbox, MemoryStates, M>,
+    package: &TrialPackage<PreparedModule, Compiled>,
+    folder: &Path,
+    file: &TestFile,
+) -> Result<Vec<TrialReport>, Refusal> {
+    let Some(site) = &file.site else {
+        return Ok(run_trial(ports, package, file));
+    };
+    let place = folder.join(site);
+    let (site, _) = load_site(&TomlFiles, ports.metrics, &place).map_err(of_the_site)?;
+    let formats = Formats {
+        front_matter: &DocumentFrontMatter,
+        markup: &Markdown,
+    };
+    let commit = CommitId::from_bytes([0; 20]);
+    let source = (&ContentDirectory, place.as_path());
+    let rules = SiteRules::of(&site);
+    // The folder of the index is removed when the tests are over.
+    let (_folder, index) = tempfile::tempdir()
+        .map_err(|error| {
+            RebuildError::Index(IndexError::Unwritable {
+                path: std::env::temp_dir(),
+                reason: error.to_string(),
+            })
+        })
+        .and_then(|folder| {
+            let store = RedbIndex::new(folder.path().to_path_buf());
+            index_files(source, &commit, formats, &store, ports.metrics, rules)
+                .and_then(|_| store.open().map_err(RebuildError::from))
+                .map(|index| (folder, index))
+        })
+        .map_err(|error| match error {
+            RebuildError::Invalid(invalid) => of_the_site(invalid),
+            other => Refusal::new(
+                ExitStatus::InvalidInput,
+                "invalid-site",
+                format!("{}: the site cannot be indexed: {other}", place.display()),
+            ),
+        })?;
+    let trial = TrialSite {
+        engine: &Templates,
+        index: &index,
+        site: &site,
+        rendered: &MemoryItems::new(RENDERED_BYTES),
+        markup: &Markdown,
+        media: &media(&place),
+    };
+    Ok(run_theme_trial(ports, package, &trial, file))
+}
+
+/// The media files of the site at `place`, each by its path from there.
+fn media(place: &Path) -> BTreeSet<String> {
+    let entries = ContentDirectory.entries(&place.join(MEDIA_DIRECTORY));
+    entries
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry.kind == EntryKind::File)
+        .map(|entry| {
+            let parts = entry.path.iter().map(|part| part.to_string_lossy());
+            let parts: Vec<_> = std::iter::once(MEDIA_DIRECTORY.into())
+                .chain(parts)
+                .collect();
+            parts.join("/")
+        })
+        .collect()
+}
+
+/// The refusal of the tests, as their site has the problems `invalid`.
+fn of_the_site(invalid: Invalid) -> Refusal {
+    Refusal::invalid_files("invalid-site", invalid, "the site of the tests")
 }
 
 /// The test files that `files` names, or else those in the project's `tests` folder in name
@@ -160,8 +254,11 @@ fn sources(project: &Path, files: &[PathBuf]) -> Result<Vec<Source>, Refusal> {
             } else {
                 shown
             };
+            // That of standard input is the current one, in which `path` is.
+            let folder = path.parent().unwrap_or(&path).to_path_buf();
             text.map(|text| Source {
                 shown: shown.clone(),
+                folder,
                 text,
             })
             .map_err(|error| {
@@ -205,12 +302,13 @@ fn text(results: &[(String, Vec<TrialReport>)]) -> String {
     text
 }
 
-/// `start`, or the step's number and event, such as `step 1 (request.received)`.
+/// `start`, or the step's number and what it sends, such as `step 1 (request.received)`.
 fn step_name(step: &StepReport) -> String {
-    step.send.map_or_else(
-        || "start".to_owned(),
-        |event| format!("step {} ({})", step.step, event.as_str()),
-    )
+    match &step.sent {
+        None => "start".to_owned(),
+        Some(Sent::Event(inputs)) => format!("step {} ({})", step.step, inputs.name().as_str()),
+        Some(Sent::Get(get)) => format!("step {} (GET {})", step.step, get.address),
+    }
 }
 
 /// The JSON of a test (docs/schemas/extension-test.schema.json).
@@ -232,7 +330,11 @@ fn step_json(step: &StepReport) -> Value {
     };
     json!({
         "step": step.step,
-        "send": step.send.map_or("start", |event| event.as_str()),
+        "send": match &step.sent {
+            None => "start",
+            Some(Sent::Event(inputs)) => inputs.name().as_str(),
+            Some(Sent::Get(_)) => "get",
+        },
         "outcome": result.outcome.as_str(),
         "fault": result.fault,
         "work": result.work,
@@ -250,5 +352,21 @@ fn step_json(step: &StepReport) -> Value {
             "expected": difference.expected,
             "found": difference.found,
         })).collect::<Vec<_>>(),
+        "get": match &step.sent {
+            Some(Sent::Get(get)) => Some(&get.address),
+            _ => None,
+        },
+        "answer": result.answer.as_ref().map(answer_json),
+    })
+}
+
+/// The JSON of what a theme answered, without the page.
+fn answer_json(answer: &Answered) -> Value {
+    json!({
+        "route": answer.route,
+        "status": answer.status,
+        "headers": answer.headers,
+        "template": answer.template.as_ref().map(|(name, _)| name),
+        "redirect": answer.redirect,
     })
 }

@@ -8,6 +8,7 @@ use domain::extension::{
     Access, Capability, Ending, EntryPoint, Event, Health, HostCall, InvocationLimits, Phase, Voice,
 };
 use domain::policy::ExtensionId;
+use domain::theme::LookupProblem;
 
 /// Why a module cannot be run.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -55,6 +56,10 @@ pub struct Invocation {
     pub denied: BTreeMap<Capability, u64>,
     /// How often it made each call that its phase does not allow (specs/022-event-bus-phases R6).
     pub out_of_phase: BTreeMap<HostCall, u64>,
+    /// What a theme's handler answered last, if it answered (specs/025-theme-runtime). It is as the
+    /// extension made it, but of one that is larger than
+    /// [`AnswerLimits::BYTES`](domain::theme::AnswerLimits::BYTES) only one byte more is kept.
+    pub answer: Option<Vec<u8>>,
 }
 
 impl Invocation {
@@ -68,8 +73,61 @@ impl Invocation {
             lines_left_out: 0,
             denied: BTreeMap::new(),
             out_of_phase: BTreeMap::new(),
+            answer: None,
         }
     }
+}
+
+/// Why a lookup of a theme's handler has no answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum LookupRefusal {
+    /// The call has asked as much as it may.
+    #[error("the call has asked for as much content as it may")]
+    Enough,
+    /// It is no lookup, which ends the call.
+    #[error(transparent)]
+    Bad(#[from] LookupProblem),
+}
+
+/// What the handler of a route can ask while it runs (specs/025-theme-runtime
+/// contracts/host-interface.md). It lives as long as one invocation.
+pub trait Surroundings {
+    /// The answer to `lookup`, as JSON. It has nothing that visitors do not see.
+    ///
+    /// # Errors
+    ///
+    /// [`LookupRefusal::Enough`] after
+    /// [`LookupLimits::LOOKUPS`](domain::theme::LookupLimits::LOOKUPS) answers, or when the bodies
+    /// given would be too large together; and [`LookupRefusal::Bad`].
+    fn find(&mut self, lookup: &[u8]) -> Result<&str, LookupRefusal>;
+
+    /// The versioned address of the asset `name`, a path below `assets/`, if the theme has it.
+    fn asset(&self, name: &str) -> Option<&str>;
+}
+
+/// The surroundings of every call but a route's: they have nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NoSurroundings;
+
+impl Surroundings for NoSurroundings {
+    fn find(&mut self, _: &[u8]) -> Result<&str, LookupRefusal> {
+        Err(LookupRefusal::Enough)
+    }
+
+    fn asset(&self, _: &str) -> Option<&str> {
+        None
+    }
+}
+
+/// A request that a route of a theme answers, as its handler gets it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RouteCall {
+    /// The number of the route, from 0.
+    pub number: usize,
+    /// The request, as JSON.
+    pub request: String,
+    /// What was found at its address, as JSON.
+    pub found: String,
 }
 
 /// What to run of a module, and how much it may take (specs/022-event-bus-phases research R8).
@@ -79,6 +137,8 @@ pub struct Call {
     pub entry: EntryPoint,
     /// The event that it handles, which `whispercms:events` `read` gives.
     pub event: Option<Event>,
+    /// The request that it answers, which `whispercms:theme` `request` and `found` give.
+    pub route: Option<RouteCall>,
     /// The most units of work that it may do, if the limits of an invocation allow as many.
     pub work: u64,
     /// The most time that it may take, the wait for a free place included, if the limits of an
@@ -93,6 +153,7 @@ impl Call {
         Self {
             entry: EntryPoint::Start,
             event: None,
+            route: None,
             work: limits.work,
             time: limits.time,
         }
@@ -104,26 +165,49 @@ impl Call {
         Self {
             entry: EntryPoint::Event,
             event: Some(event),
+            route: None,
             work,
             time,
+        }
+    }
+
+    /// The answering of `route`, with `limits`.
+    #[must_use]
+    pub const fn route(route: RouteCall, limits: &InvocationLimits) -> Self {
+        Self {
+            entry: EntryPoint::Route,
+            event: None,
+            route: Some(route),
+            work: limits.work,
+            time: limits.time,
         }
     }
 
     /// The phase in which it runs, which says what it may call.
     #[must_use]
     pub fn phase(&self) -> Phase {
+        let otherwise = if self.route.is_some() {
+            Phase::Answer
+        } else {
+            Phase::Start
+        };
         self.event
             .as_ref()
-            .map_or(Phase::Start, |event| event.name().phase())
+            .map_or(otherwise, |event| event.name().phase())
     }
 
-    /// The number of the event and the length of its data, which the entry point gets.
+    /// The number of the event or of the route, and the length of the event's or the request's data,
+    /// which the entry point gets. The start gets nothing.
     #[must_use]
-    pub fn arguments(&self) -> (i32, i32) {
-        self.event.as_ref().map_or((0, 0), |event| {
-            let length = i32::try_from(event.data().len()).unwrap_or(i32::MAX);
-            (event.name().number(), length)
-        })
+    pub fn arguments(&self) -> Option<(i32, i32)> {
+        let small = |number: usize| i32::try_from(number).unwrap_or(i32::MAX);
+        let event = self.event.as_ref();
+        event
+            .map(|event| (event.name().number(), small(event.data().len())))
+            .or_else(|| {
+                let route = self.route.as_ref();
+                route.map(|route| (small(route.number), small(route.request.len())))
+            })
     }
 }
 
@@ -144,12 +228,19 @@ pub trait Sandbox: Send + Sync {
     /// Runs `call` of `module` once, in a new instance that is gone afterwards, with the
     /// capabilities of `access`, and within the work and time of `call` and the limits of an
     /// invocation. A module without that entry point is only made an instance of. A call to the
-    /// host that the phase of `call` does not allow returns `-1` and is counted.
+    /// host that the phase of `call` does not allow returns `-1` and is counted. What it asks while
+    /// it runs, `surroundings` answer.
     ///
     /// Never panics and never waits for anything but a free place, within the limit of time. The
-    /// same module, call, and access give the same result on every platform, unless the time ran
+    /// same module, call, access, and surroundings give the same result on every platform, unless the time ran
     /// out or there was no place. Writes nothing to the log: the caller gets the lines.
-    fn run(&self, module: &Self::Module, call: &Call, access: &Access) -> Invocation;
+    fn run(
+        &self,
+        module: &Self::Module,
+        call: &Call,
+        access: &Access,
+        surroundings: &mut impl Surroundings,
+    ) -> Invocation;
 }
 
 /// What a server remembers about one extension while it runs.
@@ -159,6 +250,25 @@ pub struct ExtensionState {
     pub health: Health,
     /// How much of it got into the log.
     pub voice: Voice,
+}
+
+/// A sandbox that is lent.
+impl<S: Sandbox> Sandbox for &S {
+    type Module = S::Module;
+
+    fn prepare(&self, module: &[u8]) -> Result<Self::Module, SandboxError> {
+        S::prepare(self, module)
+    }
+
+    fn run(
+        &self,
+        module: &Self::Module,
+        call: &Call,
+        access: &Access,
+        surroundings: &mut impl Surroundings,
+    ) -> Invocation {
+        S::run(self, module, call, access, surroundings)
+    }
 }
 
 /// Remembers the state of each extension while the server runs, and no longer.
@@ -173,4 +283,15 @@ pub trait ExtensionStates: Send + Sync {
         extension: &ExtensionId,
         change: impl FnOnce(ExtensionState) -> (ExtensionState, T),
     ) -> T;
+}
+
+/// States that are lent.
+impl<S: ExtensionStates> ExtensionStates for &S {
+    fn update<T>(
+        &self,
+        extension: &ExtensionId,
+        change: impl FnOnce(ExtensionState) -> (ExtensionState, T),
+    ) -> T {
+        S::update(self, extension, change)
+    }
 }

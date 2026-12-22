@@ -61,6 +61,12 @@ pub enum Ending {
     OutOfWork,
     /// It reached the limit of its time.
     OutOfTime,
+    /// It came to its end, and what a theme's handler answered cannot be used
+    /// (specs/025-theme-runtime research R9).
+    BadAnswer {
+        /// Why, without anything of the answer.
+        reason: String,
+    },
     /// There was no free place for it in time. Nothing of it ran.
     Busy,
 }
@@ -71,7 +77,7 @@ impl Ending {
     pub const fn is_failure(&self) -> bool {
         match self {
             Self::Completed | Self::Busy => false,
-            Self::Fault { .. } | Self::OutOfWork | Self::OutOfTime => true,
+            Self::Fault { .. } | Self::OutOfWork | Self::OutOfTime | Self::BadAnswer { .. } => true,
         }
     }
 
@@ -83,6 +89,7 @@ impl Ending {
             Self::Fault { .. } => "fault",
             Self::OutOfWork => "out-of-work",
             Self::OutOfTime => "out-of-time",
+            Self::BadAnswer { .. } => "bad-answer",
             Self::Busy => "busy",
         }
     }
@@ -96,6 +103,7 @@ impl std::fmt::Display for Ending {
             Self::Fault { reason } => write!(f, "failed: {reason}"),
             Self::OutOfWork => f.write_str("did more work than an extension may at a time"),
             Self::OutOfTime => f.write_str("took longer than an extension may at a time"),
+            Self::BadAnswer { reason } => write!(f, "gave an answer that cannot be used: {reason}"),
             Self::Busy => f.write_str("found no free place, as too many extensions were running"),
         }
     }

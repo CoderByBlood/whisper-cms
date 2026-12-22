@@ -4,11 +4,11 @@
 use std::path::Path;
 
 use application::extensions::{TrialLoadPorts, TrialPorts, load_trial, run_trial};
-use domain::extension::trial::{Expectation, Inputs, Outcome, Step, TestFile, Trial};
+use domain::extension::trial::{Expectation, Inputs, Outcome, Sent, Step, TestFile, Trial};
 use domain::extension::{Capability, EventName, Need};
 use testkit::fakes::{
     FakeConfigurationFiles, FakeExtensionStates, FakeMetrics, FakeModuleReader, FakePackageFiles,
-    FakeSandbox,
+    FakeSandbox, FakeTemplates,
 };
 use testkit::packages::{Package, modules};
 use testkit::telemetry::capture;
@@ -31,6 +31,7 @@ fn a_run_records_the_plugin_and_its_tests() {
         documents: &documents,
         modules: &modules,
         sandbox: &sandbox,
+        templates: &FakeTemplates::default(),
     };
     let Ok(loaded) = load_trial(&load, folder) else {
         panic!("the package is refused");
@@ -44,7 +45,7 @@ fn a_run_records_the_plugin_and_its_tests() {
     let trial = |name: &str, outcome| Trial {
         name: name.to_owned(),
         steps: vec![Step {
-            inputs: Inputs::defaults(EventName::RequestReceived),
+            sent: Sent::Event(Inputs::defaults(EventName::RequestReceived)),
             expect: Expectation {
                 outcome: Some(outcome),
                 ..Expectation::default()
@@ -53,6 +54,7 @@ fn a_run_records_the_plugin_and_its_tests() {
         ..Trial::default()
     };
     let file = TestFile {
+        site: None,
         tests: vec![
             trial("passes", Outcome::Completed),
             trial("fails", Outcome::Fault),

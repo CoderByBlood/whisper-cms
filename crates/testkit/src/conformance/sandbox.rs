@@ -3,11 +3,12 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use application::extensions::{Call, Invocation, LineLevel, LogLine, Sandbox};
+use application::extensions::{Call, Invocation, LineLevel, LogLine, NoSurroundings, Sandbox};
 use domain::extension::{
     Access, Capability, Ending, EntryPoint, Event, HostCall, InvocationLimits, Need,
 };
 
+use super::surroundings::{here, route, route_samples};
 use super::verdict;
 use crate::attackers::{Expected, hostile_handlers};
 use crate::packages::modules;
@@ -121,7 +122,7 @@ fn handling(event: &Event) -> Call {
 /// the module was accepted and both gave the same, or the time ran out.
 fn twice(sandbox: &impl Sandbox, module: &[u8], call: &Call, granted: bool) -> Option<Invocation> {
     sandbox.prepare(module).ok().and_then(|module| {
-        let once = || sandbox.run(&module, call, &log_access(granted));
+        let once = || sandbox.run(&module, call, &log_access(granted), &mut NoSurroundings);
         let (first, second) = (once(), once());
         let late = [&first, &second].map(|one| one.ending == Ending::OutOfTime);
         // Time, unlike work, may run out on one machine and not on another.
@@ -147,6 +148,7 @@ pub fn check(sandbox: &impl Sandbox) -> Result<(), String> {
         starts(sandbox),
         events_are_read(sandbox),
         withstands(sandbox),
+        routes(sandbox),
     ]
     .into_iter()
     .filter_map(Result::err)
@@ -285,6 +287,7 @@ fn withstands(sandbox: &impl Sandbox) -> Result<(), String> {
         let call = match hostile.entry {
             EntryPoint::Start => Call::start(&limits),
             EntryPoint::Event => handling(&small),
+            EntryPoint::Route => Call::route(route(), &limits),
         };
         let ended = twice(sandbox, &hostile.module(), &call, true).is_some_and(|result| {
             let held = match (hostile.expected, &result.ending) {
@@ -310,4 +313,22 @@ fn withstands(sandbox: &impl Sandbox) -> Result<(), String> {
             ),
         ],
     )
+}
+
+/// The rules of `whispercms_route` and the functions for it (specs/025-theme-runtime
+/// contracts/host-interface.md): every sample ends as it must, each time.
+fn routes(sandbox: &impl Sandbox) -> Result<(), String> {
+    let failed: Vec<_> = route_samples()
+        .into_iter()
+        .filter(|sample| {
+            let conforms = sandbox.prepare(&sample.module).is_ok_and(|module| {
+                let run = || sandbox.run(&module, &sample.call(), &sample.access(), &mut here());
+                let first = run();
+                sample.accepts(&first) && first == run()
+            });
+            !conforms
+        })
+        .map(|sample| format!("a handler that {} must end as it must", sample.name))
+        .collect();
+    verdict("Sandbox", failed.iter().map(|rule| (false, rule.as_str())))
 }

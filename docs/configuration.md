@@ -78,6 +78,7 @@ kinds = ["posts"]
 | `site.time_zone` | string | no | `"UTC"` | An IANA time zone name, such as `Europe/London`. |
 | `environments` | table of strings | yes | — | 1–16 entries. Each name is 1–32 characters: a lowercase letter, then lowercase letters, digits, or `-`. Each value is a Git branch name of 1–100 ASCII letters, digits, `-`, `_`, `.`, and `/`, not starting with `-`, `.`, or `/`, not ending with `/`, `.`, or `.lock`, without `..`, `//`, or `/.`, and not `HEAD`. No two environments may name the same branch. |
 | `site.default_category` | string | no | — | The path of a category, such as `uncategorized` or `news/general`: 1–10 slugs separated by `/`. Posts that list no category are filed under it, and `content/taxonomies/categories.toml` must define it. |
+| `site.theme` | string | no | — | The name of a theme, `publisher/name`: the one [extension](extensions.md) that shows the site. Without it, or when it cannot be loaded, the site is shown on WhisperCMS's built-in pages. |
 | `taxonomies` | table | no | — | At most 32 entries, each a [custom taxonomy](#custom-taxonomies) keyed by its slug: 1–32 lowercase letters, digits, and `-`. A slug may not be `categories` or `tags`, which are built in, nor a front-matter field (`title`, `slug`, `status`, `author`, `date`, `updated`, `excerpt`, `featured_image`, `sticky`, `parent`). |
 | `types` | table | no | — | At most 32 entries, each a [custom content type](#custom-content-types) keyed by its slug: 1–32 lowercase ASCII letters, digits, and `-`. A slug may not be `posts`, `pages`, or `taxonomies`, which are folders of `content/` already, nor a taxonomy's slug. |
 | `fields` | table | no | — | The [custom fields](#custom-fields) of each kind: a table keyed by `posts`, `pages`, or a declared type's slug, each holding at most 64 fields keyed by name, 8 of them queryable. |
@@ -130,6 +131,9 @@ time_zone = "UTC"
 
 # The path of the category a post without any is filed under.
 # default_category = "uncategorized"
+
+# The theme that shows the site, `publisher/name`; the built-in pages do when none.
+# theme = "publisher/name"
 
 # Each environment's name and the branch that holds it.
 [environments]

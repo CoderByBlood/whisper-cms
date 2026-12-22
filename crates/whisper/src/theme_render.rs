@@ -14,7 +14,7 @@ use application::configuration::{Invalid, Position, Problem, ProblemCode};
 use application::extensions::{CheckError, try_templates};
 use application::markup::{ContentMarkup, LinkAnswer};
 use application::telemetry::Metrics;
-use application::templates::TemplateEngine;
+use application::templates::{RenderSettings, TemplateEngine};
 use domain::html::PermittedHtml;
 use domain::template::{CleanedHtml, Decimal, RenderFailure, RenderReason, Value};
 use serde_json::{Value as Json, json};
@@ -54,15 +54,13 @@ pub fn run(args: &ThemeRenderArgs, metrics: &impl Metrics) -> ExitStatus {
 fn render(args: &ThemeRenderArgs, metrics: &impl Metrics) -> Result<String, Stopped> {
     let folder = resolved(&args.folder).map_err(|error| unread(&args.folder, &error))?;
     let checked = try_templates(&ports(&WasmModules::default(), metrics), &folder);
-    let templates = checked
-        .map_err(|error| match error {
-            CheckError::Refused(invalid) => Stopped::Problems(invalid, "the theme"),
-            error => Stopped::Unread(
-                error.code().as_str(),
-                format!("{}: {error}", folder.display()),
-            ),
-        })?
-        .1;
+    let (_, templates, assets) = checked.map_err(|error| match error {
+        CheckError::Refused(invalid) => Stopped::Problems(invalid, "the theme"),
+        error => Stopped::Unread(
+            error.code().as_str(),
+            format!("{}: {error}", folder.display()),
+        ),
+    })?;
     let context = args
         .context
         .as_deref()
@@ -90,7 +88,10 @@ fn render(args: &ThemeRenderArgs, metrics: &impl Metrics) -> Result<String, Stop
                 templates,
                 &args.template,
                 &context,
-                &args.time_zone,
+                &RenderSettings {
+                    time_zone: &args.time_zone,
+                    assets: &assets.addresses("/"),
+                },
                 &mut out,
             )
         },

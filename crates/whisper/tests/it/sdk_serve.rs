@@ -36,12 +36,29 @@ fn built(language: &str, name: &str) -> Package {
 /// The package built in `folder`, sealed, and signed by the key that the sites below trust for
 /// the publisher `fixtures`.
 pub fn signed(folder: &Path) -> Package {
-    let read = |file: &str| fs::read(folder.join(file)).unwrap();
-    Package::plugin("fixtures/unused", "0.0.0")
-        .with("extension.toml", &read("extension.toml"))
-        .with("module.wasm", &read("module.wasm"))
-        .signed(&acme())
-        .unwrap()
+    let package = Package::plugin("fixtures/unused", "0.0.0");
+    let files = files_of(folder);
+    let package = files
+        .iter()
+        .fold(package, |package, (path, bytes)| package.with(path, bytes));
+    package.signed(&acme()).unwrap()
+}
+
+/// Every file of `folder` but a list and its signature: its path from there, with `/`, and its bytes.
+pub fn files_of(folder: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if path.is_dir() {
+            let below = files_of(&path).into_iter();
+            found.extend(below.map(|(inner, bytes)| (format!("{name}/{inner}"), bytes)));
+        } else if !name.starts_with("files.sha256") {
+            found.push((name, fs::read(&path).unwrap()));
+        }
+    }
+    found.sort();
+    found
 }
 
 /// A site with a page, the plugins `plugins` of `language`, and `grants`, each a plugin with the

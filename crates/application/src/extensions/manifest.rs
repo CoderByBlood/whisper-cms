@@ -12,6 +12,7 @@ use domain::policy::ExtensionId;
 use domain::template::TemplateLanguage;
 
 use super::requests::{events, requests};
+use super::routes::routes;
 use crate::configuration::walk::{Layer, Leaf, Walk, shown, suggestion, take};
 use crate::configuration::{Field, FieldKind, Position, Problem, ProblemCode, SourceFile};
 
@@ -95,6 +96,13 @@ pub const MANIFEST_SCHEMA: &[Field] = &[
         summary: "The events it subscribes to, such as `[\"request.received\"]`; plugins only.",
     },
     Field {
+        name: "routes",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: None,
+        summary: "The routes it answers, such as `[\"GET post\", \"GET fallback\"]`; themes only, which need `GET fallback`.",
+    },
+    Field {
         name: "template_language",
         kind: FieldKind::String,
         required: false,
@@ -105,7 +113,7 @@ pub const MANIFEST_SCHEMA: &[Field] = &[
 
 /// Settings that later versions of WhisperCMS will support. A manifest that has one is refused, as
 /// the extension would not work as its author meant.
-pub const RESERVED_MANIFEST_SETTINGS: &[&str] = &["routes", "configuration", "agents"];
+pub const RESERVED_MANIFEST_SETTINGS: &[&str] = &["configuration", "agents"];
 
 /// What could be read of a manifest.
 #[derive(Debug, Default)]
@@ -179,6 +187,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
         })),
         &mut problems,
     );
+    let routes = take(Some(routes(&walk, kind)), &mut problems);
     let template_language = take(
         walk.leaf("template_language")
             .map(|leaf| template_language(leaf, kind)),
@@ -199,6 +208,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
             manifest.homepage = homepage;
             manifest.capabilities = capabilities.clone().unwrap_or_default();
             manifest.events = events.clone().unwrap_or_default();
+            manifest.routes = routes.flatten();
             manifest.template_language = template_language;
             manifest
         });

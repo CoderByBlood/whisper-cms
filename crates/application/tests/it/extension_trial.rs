@@ -11,15 +11,15 @@ use application::extensions::{
     TrialReport, load_trial, run_trial,
 };
 use domain::extension::trial::{
-    Difference, Expectation, Inputs, Level, Line, Outcome, Step, StepResult, TestFile, Trial,
+    Difference, Expectation, Inputs, Level, Line, Outcome, Sent, Step, StepResult, TestFile, Trial,
 };
 use domain::extension::{
     Capability, Ending, EventName, Health, HostCall, InvocationLimits, Item, ModuleShape, Need,
-    RequestBudget,
+    PackageLimits, RequestBudget,
 };
 use testkit::fakes::{
-    FakeConfigurationFiles, FakeExtensionStates, FakeMetrics, FakeModuleReader, FakePackageFiles,
-    FakeSandbox,
+    FakeCompiled, FakeConfigurationFiles, FakeExtensionStates, FakeMetrics, FakeModuleReader,
+    FakePackageFiles, FakeSandbox, FakeTemplates,
 };
 use testkit::packages::{Package, modules};
 
@@ -78,12 +78,13 @@ impl Bench {
         }
     }
 
-    fn load(&self) -> Result<TrialPackage<Vec<u8>>, CheckError> {
+    fn load(&self) -> Result<TrialPackage<Vec<u8>, FakeCompiled>, CheckError> {
         let ports = TrialLoadPorts {
             files: &self.files,
             documents: &self.documents,
             modules: &self.modules,
             sandbox: &self.sandbox,
+            templates: &FakeTemplates::default(),
         };
         load_trial(&ports, Path::new(FOLDER))
     }
@@ -95,13 +96,13 @@ impl Bench {
             states: FakeExtensionStates::default,
             metrics: &self.metrics,
         };
-        run_trial(&ports, &package, &TestFile { tests })
+        run_trial(&ports, &package, &TestFile { site: None, tests })
     }
 }
 
 fn step(name: EventName, expect: Expectation) -> Step {
     Step {
-        inputs: Inputs::defaults(name),
+        sent: Sent::Event(Inputs::defaults(name)),
         expect,
     }
 }
@@ -180,6 +181,13 @@ fn what_a_server_refuses_is_refused() {
         code(&Bench::new(&later, FakeSandbox::default())),
         [ProblemCode::IncompatibleHost]
     );
+    let many = (0..PackageLimits::FILES).fold(hello(&module("handler")), |package, number| {
+        package.with(&format!("assets/{number}.css"), b"a {}")
+    });
+    assert_eq!(
+        code(&Bench::new(&many, FakeSandbox::default())),
+        [ProblemCode::TooManyFiles]
+    );
     let refusing = FakeSandbox::default().refusing(&module("handler"), "no");
     assert_eq!(
         code(&Bench::new(&hello(&module("handler")), refusing)),
@@ -230,7 +238,7 @@ fn a_failing_start_leaves_the_plugin_out() {
         [(0, Outcome::Fault), (1, Outcome::NotLoaded)]
     );
     assert!(reports[0].passed());
-    assert_eq!(reports[0].steps[0].send, None);
+    assert_eq!(reports[0].steps[0].sent, None);
     assert_eq!(
         reports[0].steps[0].result.fault.as_deref(),
         Some("panicked: boom")
@@ -335,6 +343,7 @@ fn what_an_invocation_gave_is_compared_with_what_the_step_expects() {
         lines_left_out: 2,
         denied: [(Capability::ObserveRequests, 1)].into(),
         out_of_phase: [(HostCall::EventsRead, 1)].into(),
+        answer: None,
     };
     // The start, which a server runs first, comes to its end.
     let started = Invocation::ended(Ending::Completed);
@@ -378,6 +387,7 @@ fn what_an_invocation_gave_is_compared_with_what_the_step_expects() {
             denied: [(Capability::ObserveRequests, 1)].into(),
             out_of_phase: [(HostCall::EventsRead, 1)].into(),
             work: 9,
+            answer: None,
         }
     );
     assert_eq!(

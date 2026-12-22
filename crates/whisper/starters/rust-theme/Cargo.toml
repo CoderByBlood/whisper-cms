@@ -1,0 +1,31 @@
+[package]
+name = "{{package}}"
+version = "0.1.0"
+edition = "2024"
+description = "Shows every kind of page, in a light and a dark mode."
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+whispercms = {{sdk}}
+
+[dev-dependencies]
+whispercms-test = {{sdk_test}}
+
+[lints.rust]
+# The SDK keeps what is unsafe in one place, so a theme needs none.
+unsafe_code = "deny"
+
+# What `whisper extension build` writes into the manifest, with the version, description, and
+# license above.
+[package.metadata.whispercms]
+id = "{{id}}"
+name = "{{name}}"
+# The capabilities the theme can do without, such as "log".
+optional = []
+
+# A project of its own, even in the folder of another.
+[workspace]

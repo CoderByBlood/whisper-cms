@@ -13,8 +13,8 @@ use adapter_sandbox::{MemoryStates, WasmSandbox};
 use adapter_signing::SshSignatures;
 use adapter_wasm::WasmModules;
 use application::extensions::{
-    Call, CheckPorts, InvokePorts, Invoked, LoadedExtension, Operation, Sandbox, check_package,
-    invoke,
+    Call, CheckPorts, InvokePorts, Invoked, LoadedExtension, NoSurroundings, Operation, Sandbox,
+    check_package, invoke,
 };
 use domain::extension::InvocationLimits;
 use testkit::attackers::attackers;
@@ -67,7 +67,12 @@ fn a_million_random_modules_do_no_harm() {
                         let started = Instant::now();
                         let module = sandbox.prepare(&random_modules::module(seed)).unwrap();
                         let access = log_access(seed.is_multiple_of(2));
-                        let ended = sandbox.run(&module, &Call::start(&limits), &access);
+                        let ended = sandbox.run(
+                            &module,
+                            &Call::start(&limits),
+                            &access,
+                            &mut NoSurroundings,
+                        );
                         slowest = slowest.max(started.elapsed());
                         assert!(ended.work <= limits.work, "{seed}");
                         assert!(ended.lines.len() <= limits.lines, "{seed}");
@@ -109,6 +114,7 @@ fn no_attacker_runs_longer_than_it_may() {
                 &module,
                 &Call::start(&InvocationLimits::STANDARD),
                 &log_access(false),
+                &mut NoSurroundings,
             );
             started.elapsed()
         });
@@ -143,6 +149,7 @@ fn visitors_are_answered_while_extensions_attack() {
                         module,
                         &Call::start(&InvocationLimits::STANDARD),
                         &log_access(true),
+                        &mut NoSurroundings,
                     );
                     attacks.fetch_add(1, Ordering::SeqCst);
                 }

@@ -1,10 +1,13 @@
 /**
  * The WhisperCMS extension SDK for AssemblyScript: the typed events and commands of host interface
- * 0.3.0 (specs/024-extension-sdk/contracts/sdk-assemblyscript.md).
+ * 0.3.1, and the theme API (specs/024-extension-sdk/contracts/sdk-assemblyscript.md,
+ * specs/025-theme-runtime/contracts/sdk-assemblyscript.md).
  *
  * A plugin's `assembly/index.ts` exports a function for each event that it handles, named after
  * it: `requestReceived`, `contentResolved`, `responseAnswering`, `responseSent`, `systemStarted`,
- * `systemStopping`; and `start`, if it has one. `whisper extension build` does the rest.
+ * `systemStopping`; and `start`, if it has one. A theme's exports a function for each route: `home`,
+ * `post`, `page`, `authorArchive`, `dateArchive`, `notFound`, and `fallback`, which every theme has, and
+ * those that `whispercms.routes` of its `package.json` binds. `whisper extension build` does the rest.
  */
 
 /** The versions of the host interface that this SDK works with. */
@@ -22,3 +25,18 @@ export {
   SystemStopping,
   events,
 } from "./events";
+export { Answer, Fields, Values } from "./answer";
+export {
+  FieldValue,
+  Found,
+  Html,
+  Item,
+  Link,
+  Listing,
+  Named,
+  Period,
+  Request,
+  SiteFacts,
+  Term,
+} from "./theme";
+export { Items, site } from "./site";

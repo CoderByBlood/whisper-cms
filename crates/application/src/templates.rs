@@ -4,5 +4,5 @@
 mod port;
 mod render;
 
-pub use port::{TemplateEngine, TemplateProblem, TemplateSource};
+pub use port::{RenderSettings, TemplateEngine, TemplateProblem, TemplateSource};
 pub use render::render;

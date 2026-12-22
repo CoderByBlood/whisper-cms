@@ -6,17 +6,20 @@ use std::cell::RefCell;
 use std::path::Path;
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use adapter_cache::MemoryItems;
-use adapter_git::{CommitMedia, GixRepositories};
+use adapter_git::{CommitFiles, GixRepositories};
 use adapter_http::{IngressRules, Limits, Listening, Server};
 use adapter_index::RedbIndex;
 use adapter_markup::Markdown;
+use adapter_sandbox::{MemoryStates, WasmSandbox};
+use adapter_templates::Templates;
 use application::extensions::{AnswerFacts, RequestFacts, RequestPhases, SentFacts};
 use application::index::IndexStore;
 use application::repository::{SiteRepositories, SiteRepository};
-use application::serving::{Answer, Answers, ServedSite};
+use application::serving::{Answer, Answers, FoundItem, ServedSite};
+use application::themes::{BuiltInPages, Themes};
 use domain::content::{ContentId, ContentKind, ContentPath};
 use domain::ingress::{RateLimit, TrustedProxies};
 use domain::serving_way::LoopbackAddress;
@@ -31,13 +34,11 @@ struct NoExtensions;
 impl RequestPhases for NoExtensions {
     type State = ();
 
-    fn observes(&self) -> bool {
-        false
-    }
-
-    fn observed(&self, _: impl FnOnce() -> (RequestFacts, AnswerFacts)) {}
+    fn observed(&self, _: impl FnOnce() -> (RequestFacts, Option<FoundItem>)) {}
 
     fn proposing(&self, (): &mut ()) {}
+
+    fn answering(&self, (): &mut (), _: impl FnOnce() -> AnswerFacts) {}
 
     fn applying(&self, (): &mut ()) {}
 
@@ -71,16 +72,27 @@ pub const BENCHMARKS: &[Benchmark] = &[
     },
 ];
 
-type Served = ServedSite<
+pub type Served = ServedSite<
     <RedbIndex as IndexStore>::Index,
-    CommitMedia,
+    CommitFiles,
     MemoryItems,
     Markdown,
     &'static Discarded,
+    WasmSandbox,
+    MemoryStates,
+    Templates,
 >;
 
+/// The built-in pages, as `whisper serve` has them.
+const PAGES: [(&str, &str); 4] = [
+    ("layout", include_str!("../../pages/layout.html")),
+    ("item", include_str!("../../pages/item.html")),
+    ("listing", include_str!("../../pages/listing.html")),
+    ("not-found", include_str!("../../pages/not-found.html")),
+];
+
 /// The site as `whisper serve` serves it.
-fn served(site: &Site, folder: &Path) -> Result<Served, String> {
+pub fn served(site: &Site, folder: &Path) -> Result<Served, String> {
     let path = site.repository();
     let repository = GixRepositories::default()
         .open(&path)
@@ -94,10 +106,18 @@ fn served(site: &Site, folder: &Path) -> Result<Served, String> {
     Ok(ServedSite {
         index: site.index().open().map_err(text)?,
         site: site.configuration()?,
-        media: CommitMedia::open(&path, &commit, &folder.join("media")).map_err(text)?,
+        files: CommitFiles::open(&path, &commit, &folder.join("media")).map_err(text)?,
         rendered: MemoryItems::new(32 * 1024 * 1024),
         markup: Markdown,
         metrics: &Discarded,
+        themes: Themes {
+            sandbox: WasmSandbox::default(),
+            states: MemoryStates::default(),
+            engine: Templates,
+            active: None,
+            built_in: BuiltInPages::compile(&Templates, &PAGES),
+            began: Instant::now(),
+        },
     })
 }
 
@@ -116,20 +136,30 @@ fn answer(folder: &Path, rounds: u32) -> Result<Duration, String> {
     timed(rounds, |round| {
         let place = usize::try_from(round / 4 % half).map_err(text)?;
         let (request, right): (String, fn(&Answer) -> bool) = match round % 4 {
-            0 => (post((MOVED + 2 * place) % ITEMS), |answer| {
-                matches!(answer, Answer::NoTheme { item: Some(_) })
-            }),
+            0 => (
+                post((MOVED + 2 * place) % ITEMS),
+                |answer| matches!(answer, Answer::BuiltIn(page) if page.status == 200),
+            ),
             1 => (post(2 * place), |answer| {
                 matches!(answer, Answer::Redirect { .. })
             }),
-            2 => (format!("/media/{place}.jpg"), |answer| {
-                *answer == Answer::NotFound
-            }),
-            _ => (format!("/nothing-{place}/"), |answer| {
-                *answer == Answer::NotFound
-            }),
+            rest => (
+                if rest == 2 {
+                    format!("/media/{place}.jpg")
+                } else {
+                    format!("/nothing-{place}/")
+                },
+                |answer| matches!(answer, Answer::BuiltIn(page) if page.status == 404),
+            ),
         };
-        let answer = served.answer(&request, None, moment).map_err(text)?;
+        let asked = || RequestFacts {
+            method: "GET".to_owned(),
+            path: request.clone(),
+            query: None,
+            headers: Vec::new(),
+        };
+        let finding = served.find(&request, moment).map_err(text)?;
+        let answer = served.answer(finding, asked, moment).map_err(text)?;
         expect(right(&answer), (request, &answer))
     })
 }
@@ -140,10 +170,10 @@ fn reuse(folder: &Path, rounds: u32) -> Result<Duration, String> {
     let moment = MOMENT.parse().map_err(text)?;
     let path = ContentPath::new("special/ordinary").map_err(text)?;
     let id = ContentId::new(ContentKind::Post, path);
-    let first = served.rendered(&id, moment).map_err(text)?;
+    let first = served.view(moment).rendered(&id).map_err(text)?;
     let first = first.ok_or("the post is missing")?;
     timed(rounds, |_| {
-        let again = served.rendered(&id, moment).map_err(text)?;
+        let again = served.view(moment).rendered(&id).map_err(text)?;
         let same = again.is_some_and(|again| Arc::ptr_eq(&first, &again));
         expect(same, same)
     })
@@ -180,7 +210,7 @@ fn request(folder: &Path, rounds: u32) -> Result<Duration, String> {
     let measured = timed(rounds, |round| {
         let place = usize::try_from(round / 3 % half).map_err(text)?;
         let (path, status) = match round % 3 {
-            0 => (post((MOVED + 2 * place) % ITEMS), 503),
+            0 => (post((MOVED + 2 * place) % ITEMS), 200),
             1 => (post(2 * place), 301),
             _ => ("/nothing/".to_owned(), 404),
         };

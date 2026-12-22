@@ -126,6 +126,13 @@ pub const SITE_SCHEMA: &[Field] = &[
         summary: "The path of the category a post without any is filed under.",
     },
     Field {
+        name: "site.theme",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The theme that shows the site, `publisher/name`; the built-in pages do when none.",
+    },
+    Field {
         name: "taxonomies",
         kind: FieldKind::Table,
         required: false,

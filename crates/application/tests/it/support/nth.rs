@@ -1,6 +1,6 @@
 //! An index one read of which fails.
 
-use std::cell::Cell;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use application::index::{
     ContentIndex, FieldQuery, IndexBuild, IndexError, IndexedItem, IndexedTerm,
@@ -14,7 +14,7 @@ use jiff::Timestamp;
 /// An index whose reads succeed `left` times, and then fail.
 pub struct Nth<I> {
     pub index: I,
-    pub left: Cell<usize>,
+    pub left: AtomicUsize,
 }
 
 impl<I> Nth<I> {
@@ -26,9 +26,20 @@ impl<I> Nth<I> {
     }
 
     fn read(&self) -> Result<&I, IndexError> {
-        let left = self.left.get().checked_sub(1).ok_or_else(Self::failure)?;
-        self.left.set(left);
-        Ok(&self.index)
+        self.left
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                left.checked_sub(1)
+            })
+            .map(|_| &self.index)
+            .map_err(|_| Self::failure())
+    }
+
+    /// `index`, whose reads all succeed.
+    pub const fn never(index: I) -> Self {
+        Self {
+            index,
+            left: AtomicUsize::new(usize::MAX),
+        }
     }
 }
 

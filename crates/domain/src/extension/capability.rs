@@ -10,11 +10,13 @@ pub enum Capability {
     Log,
     /// To receive the events of visitors' requests (specs/022-event-bus-phases research R3).
     ObserveRequests,
+    /// To ask for published content, for themes (specs/025-theme-runtime research R7).
+    ReadContent,
 }
 
 impl Capability {
     /// Every capability there is.
-    pub const ALL: &'static [Self] = &[Self::Log, Self::ObserveRequests];
+    pub const ALL: &'static [Self] = &[Self::Log, Self::ObserveRequests, Self::ReadContent];
 
     /// The name in manifests and in the policy.
     #[must_use]
@@ -22,6 +24,7 @@ impl Capability {
         match self {
             Self::Log => "log",
             Self::ObserveRequests => "observe-requests",
+            Self::ReadContent => "read-content",
         }
     }
 
@@ -45,6 +48,7 @@ impl Capability {
         match self {
             Self::Log => Some("whispercms:log"),
             Self::ObserveRequests => None,
+            Self::ReadContent => Some("whispercms:content"),
         }
     }
 
@@ -56,6 +60,7 @@ impl Capability {
             Self::ObserveRequests => {
                 "receive the method, path, query, and some headers of each visitor request"
             }
+            Self::ReadContent => "read all published content of the site",
         }
     }
 }

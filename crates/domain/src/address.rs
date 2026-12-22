@@ -8,8 +8,8 @@ mod site;
 mod structure;
 mod target;
 
-pub(crate) use path::encode;
 pub use path::{Address, AddressKey, HEALTH_ADDRESS, MAX_REQUEST};
+pub(crate) use path::{checked, encode, fold};
 pub(crate) use request::unescape;
 pub use request::{Malformed, RequestPath};
 pub use site::{AddressContext, Addresses};

@@ -22,6 +22,7 @@ mod manifest;
 mod ports;
 pub(crate) mod requests;
 mod review;
+mod routes;
 mod sandbox;
 mod seal;
 pub mod starter;
@@ -36,12 +37,12 @@ pub use check::{
 };
 pub use commit::CommitPackages;
 pub use events::{
-    AnswerFacts, Applied, EventBus, LeftOut, Observed, Proposed, RequestEvents, RequestFacts,
-    RequestPhases, SentFacts, subscriptions, subscriptions_left_out,
+    AnswerFacts, Answered, Applied, EventBus, LeftOut, Observed, Proposed, RequestEvents,
+    RequestFacts, RequestPhases, SentFacts, subscriptions, subscriptions_left_out,
 };
 pub use install::{InstallError, InstallOutcome, Installation, Installed, install_package};
 pub use installed::{InstalledExtensions, RefusedPackage, check_installed};
-pub use invoke::{InvokePorts, Invoked, invoke, invoke_observed};
+pub use invoke::{Invocable, InvokePorts, Invoked, Judged, invoke, invoke_judged, invoke_observed};
 pub use load::{LoadPorts, LoadedExtension, LoadedExtensions, load_installed};
 pub use manifest::{MANIFEST_SCHEMA, RESERVED_MANIFEST_SETTINGS};
 pub use ports::{
@@ -51,11 +52,12 @@ pub use ports::{
 pub use requests::CAPABILITY_SCHEMA;
 pub use review::{GrantAdvice, Notice, NoticeCode, grant_advice, review_grants};
 pub use sandbox::{
-    Call, ExtensionState, ExtensionStates, Invocation, LineLevel, LogLine, Sandbox, SandboxError,
+    Call, ExtensionState, ExtensionStates, Invocation, LineLevel, LogLine, LookupRefusal,
+    NoSurroundings, RouteCall, Sandbox, SandboxError, Surroundings,
 };
 pub use seal::{SealError, SealOutcome, Sealed, seal_package, try_templates};
 pub use toolchain::{RawSettings, Toolchain, ToolchainError};
 pub use trial::{
-    StepReport, TrialLoadPorts, TrialPackage, TrialPorts, TrialReport, load as load_trial,
-    run as run_trial,
+    StepReport, TrialLoadPorts, TrialPackage, TrialPorts, TrialReport, TrialSite,
+    load as load_trial, run as run_trial, run_theme as run_theme_trial,
 };

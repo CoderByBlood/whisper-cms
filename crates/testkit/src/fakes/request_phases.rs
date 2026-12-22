@@ -4,6 +4,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use application::extensions::{AnswerFacts, RequestFacts, RequestPhases, SentFacts};
+use application::serving::FoundItem;
 
 use super::Gate;
 
@@ -11,15 +12,17 @@ use super::Gate;
 /// they were observed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Driven {
-    /// The request was observed with what it asked and what it is answered.
+    /// The request was observed with what it asked and what was found.
     Observed {
         /// What it asked.
         request: RequestFacts,
-        /// What it is answered.
-        answer: AnswerFacts,
+        /// What was found.
+        item: Option<FoundItem>,
     },
     /// Request number `0` was proposed.
     Proposed(usize),
+    /// Request number `0` is answered `1`.
+    Answered(usize, AnswerFacts),
     /// Request number `0` was applied.
     Applied(usize),
     /// Request number `0` was finalized after `1` was sent.
@@ -75,19 +78,23 @@ impl FakeRequestPhases {
 impl RequestPhases for FakeRequestPhases {
     type State = usize;
 
-    fn observed(&self, facts: impl FnOnce() -> (RequestFacts, AnswerFacts)) -> usize {
-        let (request, answer) = facts();
+    fn observed(&self, facts: impl FnOnce() -> (RequestFacts, Option<FoundItem>)) -> usize {
+        let (request, item) = facts();
         let mut driven = self.lock();
         let number = driven
             .iter()
             .filter(|one| matches!(one, Driven::Observed { .. }))
             .count();
-        driven.push(Driven::Observed { request, answer });
+        driven.push(Driven::Observed { request, item });
         number
     }
 
     fn proposing(&self, state: &mut usize) {
         self.lock().push(Driven::Proposed(*state));
+    }
+
+    fn answering(&self, state: &mut usize, answer: impl FnOnce() -> AnswerFacts) {
+        self.lock().push(Driven::Answered(*state, answer()));
     }
 
     fn applying(&self, state: &mut usize) {

@@ -19,6 +19,7 @@ use application::extensions::{Notice, PackagePlace, check_installed, review_gran
 use application::policy::load_policy;
 use application::repository::SiteRepositories;
 use application::telemetry::Metrics;
+use application::themes::{check_addresses, check_site};
 use domain::configuration::{Fingerprint, SITE_CONFIGURATION_FILE, SiteConfiguration};
 use domain::content::ContentKind;
 use domain::extension::EXTENSIONS_DIRECTORY;
@@ -142,9 +143,10 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
                 let (files, rules) = (&ContentDirectory, SiteRules::of(site));
                 check_content(files, formats, metrics, &repository, rules, set)
             });
-            let extensions = site.as_ref().map(|_| {
+            let checked = site.as_ref().zip(content.as_ref());
+            let extensions = checked.map(|((site, _), content)| {
                 let set = policy.as_ref().ok().map(|policy| &policy.set);
-                let (count, invalid, found) = installed(&repository, set, metrics);
+                let (count, invalid, found) = installed(&repository, set, site, content, metrics);
                 notices = found;
                 (count, invalid)
             });
@@ -171,16 +173,23 @@ pub fn run(args: &ValidateArgs, metrics: &impl Metrics, check: Check) -> ExitSta
 }
 
 /// Checks the installed extensions in the working copy `repository`, with the policy `set` if it is
-/// valid, compares them with what it grants, and looks for one that an interrupted install took away:
-/// how many there are, every problem of any, and what else there is to know.
+/// valid, compares them with what it grants and with the theme that `site` names, that one's addresses
+/// with those of its `content`, and looks for one that an interrupted install took away: how many there are, every problem of any, and what else there
+/// is to know.
 fn installed(
     repository: &Path,
     set: Option<&PolicySet>,
+    site: &SiteConfiguration,
+    content: &CheckedContent,
     metrics: &impl Metrics,
 ) -> (usize, Option<Invalid>, Vec<Notice>) {
     let top = repository.join(EXTENSIONS_DIRECTORY);
     let found = check_installed(&ports(&WasmModules::default(), metrics), &top, set);
-    let (missing, notices) = set.map_or_default(|set| review_grants(&found, &top, set));
+    let (missing, mut notices) = set.map_or_default(|set| review_grants(&found, &top, set));
+    let file = repository.join(SITE_CONFIGURATION_FILE);
+    let (wrong, unchosen) = check_site(&file, site.theme(), &found);
+    let clashes = check_addresses((&file, repository), site, &found, content);
+    notices.extend(unchosen);
     let missing = Some(missing).filter(|missing| !missing.is_empty());
     let opened = GixRepositories::default().open(repository).ok().flatten();
     let interrupted = opened.and_then(|repository| repository.unfinished().transpose());
@@ -200,6 +209,8 @@ fn installed(
         .map(|package| package.problems)
         .chain(missing.map(Invalid::new))
         .chain(interrupted)
+        .chain(Some(Invalid::new(clashes)))
+        .chain(wrong.map(Invalid::one))
         .flat_map(|invalid| invalid.files)
         .collect();
     let invalid = Some(files).filter(|files| !files.is_empty());

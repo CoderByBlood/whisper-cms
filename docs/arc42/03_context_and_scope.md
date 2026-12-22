@@ -2,7 +2,7 @@
 ## Extensions: Plugins and Themes
 Extensibility is central to WhisperCMS, but never at the expense of security. It organizes add-ons into the category of extensions, which come in two types: plugins and themes. Extensions are architected with enforced boundaries that prevent them from compromising security or system integrity.
 - Plugins extend and modify functionality without altering how content is presented.
-- Themes own the site's page routes, request handling, and presentation.
+- Themes own the site's page routes, request handling, and presentation. Exactly one theme, named in `site.toml`, shows a site. Without one, or while it fails, visitors get the same content on built-in pages of WhisperCMS (AD-096).
 - Boundaries are enforced so that extensions cannot bleed across responsibilities. Plugins do not take over presentation, and no extension writes anything directly: persistent changes are change proposals that the core decides.
 
 This separation is central to keeping the system predictable and safe, while still giving developers powerful ways to extend behavior.

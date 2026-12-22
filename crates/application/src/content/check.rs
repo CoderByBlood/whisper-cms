@@ -1,6 +1,6 @@
 //! Checking every file under `content/` together (FR-014, FR-018 to FR-021).
 
-use super::addresses::{ItemPlace, address_problems};
+use super::addresses::{ItemPlace, address_problems, file_shown};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
@@ -75,19 +75,10 @@ fn page_paths(items: &[ContentItem], others: &[ContentId]) -> Vec<String> {
 fn item_places<'a>(read: &'a [Read], repository: &Path) -> BTreeMap<ContentId, ItemPlace<'a>> {
     read.iter()
         .map(|read| {
-            // Written with `/` on every platform, as other messages name files.
-            let shown = read
-                .file
-                .strip_prefix(repository)
-                .unwrap_or(&read.file)
-                .components()
-                .map(|part| part.as_os_str().to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("/");
             let place = ItemPlace {
                 entry: read.entry,
                 file: &read.file,
-                shown,
+                shown: file_shown(&read.file, repository),
                 slug: read.places.slug,
             };
             (read.id.clone(), place)

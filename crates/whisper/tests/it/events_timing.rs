@@ -64,7 +64,7 @@ fn times(server: &Serving, count: usize) -> Vec<Duration> {
     let mut ask = over(Connection::open(server.address).unwrap(), 0);
     let mut timed = |number: usize| {
         let (target, status) = if number.is_multiple_of(2) {
-            ("/about/".to_owned(), 503)
+            ("/about/".to_owned(), 200)
         } else {
             (format!("/missing/{number}/"), 404)
         };

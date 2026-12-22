@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<title>{{ site.title }}</title>
+<link rel="stylesheet" href="{{ asset("site.css") }}">
+<pre>
+{%- for line in said %}
+{{ line }}
+{%- endfor %}
+</pre>
+{%- if item %}
+<h1>{{ item.title }}, {{ item.address }}, {{ item.sticky }}, {{ item.parent.title }}</h1>
+{%- for term in item.terms.categories %}
+<p>{{ term.name }}, {{ term.path }}, {{ term.address }}, {{ term.description }}{% for parent in term.parents %}, below {{ parent.name }}{% endfor %}</p>
+{%- endfor %}
+<p>{{ item.fields.servings }}, {{ item.fields.price }}, {{ item.fields.vegetarian }}, {{ item.fields.goes_with.title }}{% for one in item.fields.steps %}, {{ one }}{% endfor %}</p>
+<div>{{ item.body }}</div>
+{%- endif %}
+{%- if list %}
+<h1>{{ list.page }} of {{ list.pages }}, {{ list.total }}, {{ list.previous }}, {{ list.next }}, {{ list.type }}, {{ list.term.name }}, {{ list.author }}, {{ list.date.year }}-{{ list.date.month }}-{{ list.date.day }}</h1>
+{%- for one in list.items %}
+<p>{{ one.title }}</p>
+{%- endfor %}
+{%- endif %}
+{%- if values %}
+<p>{{ values.text }}|{{ values.nothing }}|{{ values.yes }}|{{ values.whole }}|{{ values.part }}|{{ values.site.title }}{% for one in values.list %}|{{ one }}{% endfor %}</p>
+{%- endif %}
+{%- if found %}
+<p>{{ found.kind }}</p>
+{%- endif %}
+{%- for one in bodies %}
+<div>{{ one.body }}</div>
+{%- endfor %}

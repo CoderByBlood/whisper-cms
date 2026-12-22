@@ -12,6 +12,7 @@ use domain::extension::{
 };
 use domain::policy::ExtensionId;
 use domain::template::TemplateLanguage;
+use domain::theme::{Route, Routes};
 use proptest::prelude::*;
 use proptest::sample::subsequence;
 
@@ -96,6 +97,9 @@ fn manifest() -> impl Strategy<Value = Manifest> {
                 }
                 if theme {
                     manifest.template_language = jinja.then_some(TemplateLanguage::Jinja);
+                    let routes = ["GET fallback", "GET item:a-b", "GET /Caf\u{e9}/{name}/"];
+                    let routes = routes.into_iter().filter_map(|one| Route::parse(one).ok());
+                    manifest.routes = Routes::new(routes.collect()).ok();
                 } else {
                     manifest.events = events.into_iter().collect::<BTreeSet<_>>();
                     let needed = manifest.events.iter().any(|event| event.needs().is_some());

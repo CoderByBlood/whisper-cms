@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::path::Path;
 
 use application::configuration::ProblemCode;
-use application::templates::{TemplateEngine, TemplateProblem, TemplateSource};
+use application::templates::{RenderSettings, TemplateEngine, TemplateProblem, TemplateSource};
 use domain::configuration::TimeZoneName;
 use domain::template::{RenderFailure, RenderReason, TemplateLanguage, TemplateName, Value};
 use testkit::conformance::template_engine;
@@ -22,6 +22,7 @@ enum Rule {
     Missing,
     Encoding,
     Pure,
+    Asset,
 }
 
 /// The fake, but for one rule.
@@ -37,6 +38,7 @@ impl TemplateEngine for Broken {
         &self,
         language: TemplateLanguage,
         sources: &[TemplateSource<'_>],
+        assets: &[&str],
     ) -> Result<Self::Templates, Vec<TemplateProblem>> {
         self.calls.set(self.calls.get() + 1);
         if self.rule == Rule::Encoding {
@@ -47,12 +49,12 @@ impl TemplateEngine for Broken {
                     ..*source
                 })
                 .collect();
-            return self.compile_names(language, &plain);
+            return self.compile_names(language, &plain, assets);
         }
         if self.rule == Rule::Empty && sources.is_empty() {
             return Err(Vec::new());
         }
-        self.compile_names(language, sources)
+        self.compile_names(language, sources, assets)
     }
 
     fn render(
@@ -60,7 +62,7 @@ impl TemplateEngine for Broken {
         templates: &Self::Templates,
         name: &TemplateName,
         context: &Value,
-        time_zone: &TimeZoneName,
+        settings: &RenderSettings<'_>,
         out: &mut String,
     ) -> Result<(), RenderFailure> {
         match self.rule {
@@ -79,7 +81,7 @@ impl TemplateEngine for Broken {
                 out.push('!');
                 Ok(())
             }
-            _ => FakeTemplates::default().render(&templates.0, name, context, time_zone, out),
+            _ => FakeTemplates::default().render(&templates.0, name, context, settings, out),
         }
     }
 
@@ -95,13 +97,19 @@ impl Broken {
         &self,
         language: TemplateLanguage,
         sources: &[TemplateSource<'_>],
+        assets: &[&str],
     ) -> Result<<Self as TemplateEngine>::Templates, Vec<TemplateProblem>> {
         let mut names: Vec<_> = sources.iter().map(|source| source.name.clone()).collect();
         if self.rule != Rule::Order {
             names.sort();
         }
+        let assets = if self.rule == Rule::Asset {
+            &["a.png", "img/a.png"]
+        } else {
+            assets
+        };
         FakeTemplates::default()
-            .compile(language, sources)
+            .compile(language, sources, assets)
             .map(|compiled| (compiled, names, self.calls.get()))
     }
 }
@@ -120,6 +128,7 @@ fn each_broken_rule_is_named() {
         (Rule::Missing, "4: a name that the theme does not have"),
         (Rule::Encoding, "5: a template that is not UTF-8"),
         (Rule::Pure, "6: compiling and rendering twice"),
+        (Rule::Asset, "7: `asset` gives the address"),
     ] {
         let broken = Broken {
             rule,
@@ -154,14 +163,28 @@ fn the_fake_renders_what_it_is_told_and_records_what_it_compiled() {
             text: b"",
         },
     ];
-    let compiled = fake.compile(TemplateLanguage::Jinja, &sources).unwrap();
+    let compiled = fake
+        .compile(TemplateLanguage::Jinja, &sources, &[])
+        .unwrap();
     let mut out = String::new();
     let zone = TimeZoneName::utc();
-    fake.render(&compiled, &post, &Value::fields([]), &zone, &mut out)
-        .unwrap();
+    fake.render(
+        &compiled,
+        &post,
+        &Value::fields([]),
+        &RenderSettings::new(&zone),
+        &mut out,
+    )
+    .unwrap();
     assert_eq!(out, "<h1>Fixed</h1>");
     let failed = fake
-        .render(&compiled, &page, &Value::fields([]), &zone, &mut out)
+        .render(
+            &compiled,
+            &page,
+            &Value::fields([]),
+            &RenderSettings::new(&zone),
+            &mut out,
+        )
         .unwrap_err();
     assert_eq!(
         (failed.reason, failed.template, failed.line, failed.column),
@@ -182,7 +205,9 @@ fn the_fake_finds_the_problems_it_is_told_of() {
         file,
         text: b"{{",
     }];
-    let problems = fake.compile(TemplateLanguage::Jinja, &sources).unwrap_err();
+    let problems = fake
+        .compile(TemplateLanguage::Jinja, &sources, &[])
+        .unwrap_err();
     let found: Vec<_> = problems
         .iter()
         .map(|problem| {

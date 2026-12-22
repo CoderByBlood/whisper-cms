@@ -141,7 +141,8 @@
         "outcome",
         "package",
         "manifest",
-        "module_bytes"
+        "module_bytes",
+        "presentation_files"
       ],
       "additionalProperties": false,
       "properties": {
@@ -168,7 +169,8 @@
             "license",
             "homepage",
             "capabilities",
-            "events"
+            "events",
+            "routes"
           ],
           "additionalProperties": false,
           "properties": {
@@ -179,7 +181,10 @@
               "type": "string"
             },
             "kind": {
-              "const": "plugin"
+              "enum": [
+                "plugin",
+                "theme"
+              ]
             },
             "requires_host_interface": {
               "description": "The versions of the host interface that the SDK works with.",
@@ -222,6 +227,13 @@
               "items": {
                 "$ref": "#/$defs/event"
               }
+            },
+            "routes": {
+              "description": "The routes that the module answers, in the order of their numbers; empty for a plugin.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           }
         },
@@ -229,6 +241,11 @@
           "description": "The size of `module.wasm`, in bytes.",
           "type": "integer",
           "minimum": 1
+        },
+        "presentation_files": {
+          "description": "How many templates and assets the package has; none for a plugin.",
+          "type": "integer",
+          "minimum": 0
         }
       },
       "description": "`whisper extension build`: the package folder holds the manifest and the module, and is not sealed."
@@ -371,6 +388,7 @@
         "capabilities",
         "grant",
         "templates",
+        "routes",
         "events"
       ],
       "additionalProperties": false,
@@ -497,6 +515,13 @@
             }
           }
         },
+        "routes": {
+          "description": "The routes a theme answers, each with its method, in the order of its manifest, such as `GET post`. Empty for a plugin.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "events": {
           "description": "The events it subscribes to, in their order (docs/extensions.md, Events). Empty for one that subscribes to none.",
           "type": "array",
@@ -574,6 +599,7 @@
         "outcome",
         "folder",
         "id",
+        "kind",
         "language",
         "files"
       ],
@@ -590,8 +616,14 @@
           "type": "string"
         },
         "id": {
-          "description": "The plugin's identity, `publisher/name`.",
+          "description": "The extension's identity, `publisher/name`.",
           "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "plugin",
+            "theme"
+          ]
         },
         "language": {
           "enum": [

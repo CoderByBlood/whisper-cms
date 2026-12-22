@@ -1,0 +1,15 @@
+{% extends "layout" %}
+
+{% block title %}{{ found.item.title }} – {{ super() }}{% endblock %}
+
+{% block main %}
+<article>
+{%- if found.item.parent %}
+<p><a href="{{ found.item.parent.address }}">{{ found.item.parent.title }}</a></p>
+{%- endif %}
+<h1>{{ found.item.title }}</h1>
+<p class="quiet">
+{%- if found.item.date %}<time datetime="{{ found.item.date }}">{{ found.item.date|date("%-d %B %Y") }}</time> · {% endif %}{{ found.item.author }}</p>
+{{ found.item.body }}
+</article>
+{% endblock %}

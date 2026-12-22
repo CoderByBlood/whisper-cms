@@ -3,6 +3,27 @@
 version = 4
 
 [[package]]
+name = "broken-theme-fallback"
+version = "0.1.0"
+dependencies = [
+ "whispercms",
+]
+
+[[package]]
+name = "broken-theme-name"
+version = "0.1.0"
+dependencies = [
+ "whispercms",
+]
+
+[[package]]
+name = "broken-theme-route"
+version = "0.1.0"
+dependencies = [
+ "whispercms",
+]
+
+[[package]]
 name = "broken-twice"
 version = "0.1.0"
 dependencies = [
@@ -176,6 +197,21 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "theme-parity"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "whispercms",
+]
+
+[[package]]
+name = "theme-small"
+version = "0.1.0"
+dependencies = [
+ "whispercms",
 ]
 
 [[package]]

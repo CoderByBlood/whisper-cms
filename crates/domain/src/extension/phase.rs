@@ -12,9 +12,13 @@ pub enum Phase {
     Start,
     /// The host gathers a request, resolves it, and works out the answer. No extension code runs.
     Observe,
-    /// Handlers of `request.received`, `content.resolved`, and `response.answering` run.
+    /// Handlers of `request.received` and `content.resolved` run.
     Propose,
-    /// The theme decides what of the proposals is used. No extension code runs in this version.
+    /// The theme's handler answers the route, and its answer is checked and rendered. Handlers of
+    /// `response.answering` run then, with what *propose* allows
+    /// (specs/025-theme-runtime research R10).
+    Answer,
+    /// The answer is final. No extension code runs.
     Apply,
     /// The response is written; handlers of `response.sent` run, and everything of the request is
     /// discarded.
@@ -29,6 +33,7 @@ impl Phase {
         Self::Start,
         Self::Observe,
         Self::Propose,
+        Self::Answer,
         Self::Apply,
         Self::Finalize,
         Self::System,
@@ -41,6 +46,7 @@ impl Phase {
             Self::Start => "start",
             Self::Observe => "observe",
             Self::Propose => "propose",
+            Self::Answer => "answer",
             Self::Apply => "apply",
             Self::Finalize => "finalize",
             Self::System => "system",
@@ -61,11 +67,19 @@ impl Phase {
         matches!(
             (self, call),
             (
-                Self::Start | Self::Propose | Self::Finalize | Self::System,
+                Self::Start | Self::Propose | Self::Answer | Self::Finalize | Self::System,
                 HostCall::LogWrite
             ) | (
                 Self::Propose | Self::Finalize | Self::System,
                 HostCall::EventsRead
+            ) | (
+                Self::Answer,
+                HostCall::ThemeRequest
+                    | HostCall::ThemeFound
+                    | HostCall::ThemeAsset
+                    | HostCall::ThemeAnswer
+                    | HostCall::ContentFind
+                    | HostCall::ContentRead
             )
         )
     }
@@ -78,11 +92,32 @@ pub enum HostCall {
     LogWrite,
     /// `whispercms:events.read`.
     EventsRead,
+    /// `whispercms:theme.request`.
+    ThemeRequest,
+    /// `whispercms:theme.found`.
+    ThemeFound,
+    /// `whispercms:theme.asset`.
+    ThemeAsset,
+    /// `whispercms:theme.answer`.
+    ThemeAnswer,
+    /// `whispercms:content.find`.
+    ContentFind,
+    /// `whispercms:content.read`.
+    ContentRead,
 }
 
 impl HostCall {
     /// Every call there is.
-    pub const ALL: &'static [Self] = &[Self::LogWrite, Self::EventsRead];
+    pub const ALL: &'static [Self] = &[
+        Self::LogWrite,
+        Self::EventsRead,
+        Self::ThemeRequest,
+        Self::ThemeFound,
+        Self::ThemeAsset,
+        Self::ThemeAnswer,
+        Self::ContentFind,
+        Self::ContentRead,
+    ];
 
     /// The name in metrics and documentation.
     #[must_use]
@@ -90,6 +125,12 @@ impl HostCall {
         match self {
             Self::LogWrite => "log.write",
             Self::EventsRead => "events.read",
+            Self::ThemeRequest => "theme.request",
+            Self::ThemeFound => "theme.found",
+            Self::ThemeAsset => "theme.asset",
+            Self::ThemeAnswer => "theme.answer",
+            Self::ContentFind => "content.find",
+            Self::ContentRead => "content.read",
         }
     }
 }

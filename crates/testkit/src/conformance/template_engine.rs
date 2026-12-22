@@ -3,13 +3,14 @@
 use std::path::{Path, PathBuf};
 
 use application::configuration::ProblemCode;
-use application::templates::{TemplateEngine, TemplateSource};
+use application::templates::{RenderSettings, TemplateEngine, TemplateSource};
 use domain::configuration::TimeZoneName;
 use domain::html::RenderedContent;
 use domain::template::{
     CleanedHtml, Decimal, RenderFailure, RenderReason, TemplateLanguage, TemplateLimits,
     TemplateName, Value,
 };
+use domain::theme::AssetAddresses;
 
 use super::verdict;
 
@@ -26,7 +27,7 @@ fn rendered<E: TemplateEngine>(
             templates,
             name,
             &Value::fields([]),
-            &TimeZoneName::utc(),
+            &RenderSettings::new(&TimeZoneName::utc()),
             &mut out,
         )
         .map(|()| out)
@@ -40,6 +41,8 @@ fn rendered<E: TemplateEngine>(
 /// 4. A name that the theme does not have fails with `no-template`, at no place.
 /// 5. A template that is not UTF-8 is refused with `template-encoding` in its file.
 /// 6. Compiling and rendering twice gives the same.
+/// 7. `asset("…")` gives the address of an asset, and one that the theme does not have is refused with
+///    `template-asset-missing` at its name (specs/025-theme-runtime research R13).
 ///
 /// # Errors
 ///
@@ -75,9 +78,9 @@ fn rules<E: TemplateEngine>(
             text: b"About",
         },
     ];
-    let empty = engine.compile(TemplateLanguage::Jinja, &[]);
-    let compiled = engine.compile(TemplateLanguage::Jinja, &sources);
-    let again = engine.compile(TemplateLanguage::Jinja, &sources);
+    let empty = engine.compile(TemplateLanguage::Jinja, &[], &[]);
+    let compiled = engine.compile(TemplateLanguage::Jinja, &sources, &[]);
+    let again = engine.compile(TemplateLanguage::Jinja, &sources, &[]);
     let names: Vec<&TemplateName> = compiled
         .as_ref()
         .ok()
@@ -94,7 +97,7 @@ fn rules<E: TemplateEngine>(
         text: b"caf\xe9",
     }];
     let encoding = engine
-        .compile(TemplateLanguage::Jinja, &broken)
+        .compile(TemplateLanguage::Jinja, &broken, &[])
         .err()
         .unwrap_or_default();
     verdict(
@@ -136,8 +139,43 @@ fn rules<E: TemplateEngine>(
                     && output(&compiled, post) == output(&again, post),
                 "6: compiling and rendering twice gives the same",
             ),
+            (
+                asset(engine, post, file),
+                "7: `asset` gives the address of an asset, and refuses one that is not there",
+            ),
         ],
     )
+}
+
+/// Whether the template `name` in `file` can show the address of an asset that its theme has, and is
+/// refused for one that it does not have.
+fn asset<E: TemplateEngine>(engine: &E, name: &TemplateName, file: &Path) -> bool {
+    let sources = [TemplateSource {
+        name,
+        file,
+        text: b"<p>\n<img src=\"{{ asset(\"img/a.png\") }}\">",
+    }];
+    let address = "/blog/assets/img/a.png?v=0123456789abcdef";
+    let assets = AssetAddresses::new([("img/a.png".to_owned(), address.to_owned())]);
+    let compile = |assets: &[&str]| engine.compile(TemplateLanguage::Jinja, &sources, assets);
+    let mut out = String::new();
+    let shown = compile(&["img/a.png", "site.css"]).is_ok_and(|templates| {
+        let settings = RenderSettings {
+            time_zone: &TimeZoneName::utc(),
+            assets: &assets,
+        };
+        let context = Value::fields([]);
+        let rendered = engine.render(&templates, name, &context, &settings, &mut out);
+        rendered.is_ok()
+    });
+    let refused = compile(&["a.png"]).err().unwrap_or_default();
+    let spots: Vec<_> = refused
+        .iter()
+        .map(|problem| (problem.code, problem.line, problem.column))
+        .collect();
+    shown
+        && out == format!("<p>\n<img src=\"{address}\">")
+        && spots == [(ProblemCode::TemplateAssetMissing, 2, 20)]
 }
 
 /// Who renders the page of a case: the template's name and text.
@@ -401,7 +439,7 @@ fn case<E: TemplateEngine>(
         })
         .collect();
     let compiled = engine
-        .compile(TemplateLanguage::Jinja, &sources)
+        .compile(TemplateLanguage::Jinja, &sources, &[])
         .map_err(|problems| format!("{problems:?}"))?;
     let mut out = String::new();
     names
@@ -409,7 +447,13 @@ fn case<E: TemplateEngine>(
         .ok_or_else(String::new)
         .and_then(|(name, _, _)| {
             engine
-                .render(&compiled, name, &context(), zone, &mut out)
+                .render(
+                    &compiled,
+                    name,
+                    &context(),
+                    &RenderSettings::new(zone),
+                    &mut out,
+                )
                 .map_err(|failure| failure.to_string())
         })
         .map(|()| out)
@@ -713,7 +757,7 @@ fn problems<E: TemplateEngine>(
         .map(|(name, file, text)| TemplateSource { name, file, text })
         .collect();
     engine
-        .compile(TemplateLanguage::Jinja, &sources)
+        .compile(TemplateLanguage::Jinja, &sources, &[])
         .map_or_else(
             |problems| {
                 Ok(problems
@@ -870,14 +914,20 @@ fn every_template_renders<E: TemplateEngine>(engine: &E) -> bool {
         })
         .collect();
     engine
-        .compile(TemplateLanguage::Jinja, &sources)
+        .compile(TemplateLanguage::Jinja, &sources, &[])
         .is_ok_and(|compiled| {
             let all: Vec<&TemplateName> = engine.names(&compiled).collect();
             all.len() == theme.len()
                 && all.iter().all(|name| {
                     let mut out = String::new();
                     engine
-                        .render(&compiled, name, &context(), &utc, &mut out)
+                        .render(
+                            &compiled,
+                            name,
+                            &context(),
+                            &RenderSettings::new(&utc),
+                            &mut out,
+                        )
                         .is_ok()
                 })
         })
@@ -906,7 +956,7 @@ fn compile_theme<E: TemplateEngine>(
         })
         .collect();
     engine
-        .compile(TemplateLanguage::Jinja, &sources)
+        .compile(TemplateLanguage::Jinja, &sources, &[])
         .map_err(|problems| format!("{problems:?}"))
 }
 
@@ -925,7 +975,7 @@ fn bounded<E: TemplateEngine>(
                 templates,
                 &name,
                 &Value::fields([]),
-                &TimeZoneName::utc(),
+                &RenderSettings::new(&TimeZoneName::utc()),
                 &mut out,
             )
             .map_err(|failure| failure.reason)

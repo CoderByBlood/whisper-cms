@@ -19,6 +19,7 @@ use tokio::time::sleep;
 
 use crate::connection;
 use crate::ingress::{Ingress, IngressRules};
+use crate::page::Room;
 use crate::respond::{Site, Visit, connection_refused};
 use crate::signals::{Signals, stop_at};
 use crate::tls::ServingCertificates;
@@ -65,6 +66,8 @@ pub struct Limits {
     pub idle_bytes: u64,
     /// How long the answers over a connection of HTTP/2 may wait for the visitor to read more.
     pub unread: Duration,
+    /// The bytes of pages that are being sent, to all visitors together; more wait.
+    pub page_bytes: usize,
     /// The time that requests in progress have to finish when the server stops.
     pub finishing: Duration,
     /// The wait before accepting again after the system could not open a connection.
@@ -91,6 +94,7 @@ impl Default for Limits {
             own_resets: 100,
             idle_bytes: 256 * 1024,
             unread: Duration::from_secs(30),
+            page_bytes: 64 * 1024 * 1024,
             finishing: Duration::from_secs(30),
             pause: Duration::from_millis(100),
         }
@@ -328,7 +332,16 @@ impl Server {
         if let Some(forgetting) = ingress.forgetting() {
             self.runtime.spawn(forgetting.every(limits.forgetting));
         }
-        let site = Site::new(answers, phases, clock, metrics, asked.clone(), ingress);
+        let room = Room::new(limits.page_bytes);
+        let site = Site::new(
+            answers,
+            phases,
+            clock,
+            metrics,
+            asked.clone(),
+            ingress,
+            room,
+        );
         self.runtime.spawn(stop_at(self.signals, self.stopper));
         let closed = self
             .runtime

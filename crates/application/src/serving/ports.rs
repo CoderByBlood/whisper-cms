@@ -4,15 +4,20 @@
 use std::io::{Read, Seek};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
+use domain::address::{Address, Paged, RequestPath, Target};
 use domain::content::{ContentId, ContentKind, VisibleFrom};
 use domain::html::RenderedContent;
-use domain::media::{MediaPath, MediaType};
+use domain::media::{MediaType, ServedPath};
+use domain::redirect::Destination;
 use domain::repository::BlobId;
 use jiff::Timestamp;
 
+use crate::extensions::RequestFacts;
 use crate::index::IndexError;
 use crate::markup::Excess;
+use crate::themes::SitePage;
 
 /// A file of the site's media, found but not yet read.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -42,8 +47,9 @@ pub enum MediaError {
     },
 }
 
-/// The files of `media/` at the served commit, whatever the working copy holds.
-pub trait MediaFiles: Send + Sync {
+/// The files of `media/` and the assets of the theme at the served commit, whatever the working copy
+/// holds.
+pub trait SiteFiles: Send + Sync {
     /// An open file, read at its own pace by whoever opened it.
     type File: Read + Seek + Send + 'static;
 
@@ -53,7 +59,7 @@ pub trait MediaFiles: Send + Sync {
     /// # Errors
     ///
     /// [`MediaError::Damaged`].
-    fn find(&self, path: &MediaPath) -> Result<Option<MediaFile>, MediaError>;
+    fn find(&self, path: &ServedPath) -> Result<Option<MediaFile>, MediaError>;
 
     /// Opens `file`, which [`Self::find`] gave: it reads as exactly the bytes of the blob, from the
     /// first. Each call gives a file of its own, also when several are opened at the same time.
@@ -137,7 +143,8 @@ impl Kept {
     }
 }
 
-/// Rendered content kept for reuse in memory, within a limit, for one served commit.
+/// Rendered content, and the sizes of listings, kept for reuse in memory, within a limit, for one
+/// served commit.
 pub trait RenderedItems: Send + Sync {
     /// The content of the item `id` at `moment`, and whether it was made now: what was kept, when its
     /// validity holds `moment`, also when an earlier call was for a later moment; otherwise what
@@ -154,6 +161,20 @@ pub trait RenderedItems: Send + Sync {
         moment: Timestamp,
         make: impl FnOnce() -> Result<Kept, E>,
     ) -> Result<(Arc<RenderedContent>, bool), E>;
+
+    /// How many items of `kind` the listing or archive `target` holds at `moment`: what was kept, when
+    /// its validity holds `moment`, and otherwise what `count` gives, which is then kept.
+    ///
+    /// # Errors
+    ///
+    /// The error of `count`, which is not kept.
+    fn get_or_count<E>(
+        &self,
+        target: &Target,
+        kind: ContentKind,
+        moment: Timestamp,
+        count: impl FnOnce() -> Result<(u64, Validity), E>,
+    ) -> Result<u64, E>;
 }
 
 /// An item that a request names (specs/022-event-bus-phases research R9).
@@ -165,13 +186,69 @@ pub struct FoundItem {
     pub address: String,
 }
 
+/// What is at the address that a request names, before it is answered (specs/025-theme-runtime
+/// research R10).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Finding {
+    /// The item, when it is one, and not a listing or an archive.
+    pub item: Option<FoundItem>,
+    /// What is there.
+    pub place: Place,
+}
+
+/// What is at an address.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// Something visitors see.
+    Shown {
+        /// What it is.
+        target: Paged,
+        /// Its canonical address.
+        address: Address,
+    },
+    /// Nothing that visitors see: never why. The address may be one of the theme's own.
+    Nothing {
+        /// The address, below the base address.
+        path: RequestPath,
+    },
+    /// Another address to ask at, as [`Answer::Redirect`].
+    Redirect {
+        /// Where to, without the request's query.
+        to: Destination,
+        /// Whether it is for good.
+        permanent: bool,
+    },
+    /// A file, as [`Answer::Media`].
+    Media {
+        /// The file, to be opened.
+        file: MediaFile,
+        /// The type it is delivered as.
+        media_type: MediaType,
+        /// The version of it that an address may name, for an asset.
+        version: Option<String>,
+    },
+    /// It is not below the site's base address.
+    Outside,
+    /// It is not one a site can have.
+    Malformed,
+}
+
 /// What a visitor gets at an address.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
-    /// Something visitors see, which no theme can show yet.
-    NoTheme {
-        /// The item, when it is one and not a listing or an archive.
-        item: Option<FoundItem>,
+    /// A page of the theme.
+    Page(SitePage),
+    /// A built-in page, as the theme shows none.
+    BuiltIn(SitePage),
+    /// An address of the theme's own, whose handler failed, or a built-in page that cannot be made.
+    ThemeFailed {
+        /// Why, for the log and never for a visitor.
+        reason: String,
+    },
+    /// An address of the theme's own, while the theme cannot run.
+    ThemeUnavailable {
+        /// How long to wait before asking again.
+        retry: Duration,
     },
     /// Another address to ask at.
     Redirect {
@@ -187,6 +264,8 @@ pub enum Answer {
         file: MediaFile,
         /// The type it is delivered as.
         media_type: MediaType,
+        /// Whether the address names this version of the file, so that it never gives another.
+        lasting: bool,
     },
     /// Nothing that visitors see: never why.
     NotFound,
@@ -213,16 +292,23 @@ pub trait Answers: Send + Sync + 'static {
     /// An open media file.
     type File: Read + Seek + Send + 'static;
 
-    /// What visitors get at `path`, as the request wrote it, at `moment`; `query` is what followed its
-    /// `?`.
+    /// What is at `path`, as the request wrote it, at `moment`.
+    ///
+    /// # Errors
+    ///
+    /// [`AnswerError`].
+    fn find(&self, path: &str, moment: Timestamp) -> Result<Finding, AnswerError>;
+
+    /// What visitors get who found `finding` at `moment`, which is that of [`Self::find`]. `asked`
+    /// gives the request, if it is needed.
     ///
     /// # Errors
     ///
     /// [`AnswerError`].
     fn answer(
         &self,
-        path: &str,
-        query: Option<&str>,
+        finding: Finding,
+        asked: impl FnOnce() -> RequestFacts,
         moment: Timestamp,
     ) -> Result<Answer, AnswerError>;
 

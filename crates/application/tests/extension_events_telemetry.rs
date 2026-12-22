@@ -12,6 +12,7 @@ use application::extensions::{
     AnswerFacts, Call, EventBus, Invocation, InvokePorts, LoadPorts, LoadedExtensions,
     RequestFacts, RequestPhases, SentFacts, invoke, load_installed,
 };
+use application::serving::FoundItem;
 use domain::extension::{Capability, Ending, HostCall, InvocationLimits, Need};
 use domain::policy::Grants;
 use domain::repository::CommitId;
@@ -57,22 +58,17 @@ fn loaded(ids: &[&str]) -> LoadedExtensions<Vec<u8>> {
         check: shop.ports(),
         sandbox: &FakeSandbox::default(),
     };
-    load_installed(&ports, Path::new("/x"), &policy).without_templates()
+    load_installed(&ports, Path::new("/x"), &policy, None).without_templates()
 }
 
-fn facts() -> (RequestFacts, AnswerFacts) {
+fn facts() -> (RequestFacts, Option<FoundItem>) {
     let request = RequestFacts {
         method: "GET".to_owned(),
         path: SECRET.to_owned(),
         query: Some("q=private".to_owned()),
         headers: vec![("user-agent".to_owned(), b"Private".to_vec())],
     };
-    let answer = AnswerFacts {
-        status: 200,
-        headers: vec![],
-        item: None,
-    };
-    (request, answer)
+    (request, None)
 }
 
 /// What `requests` requests give to the extensions `ids`, whose runs end as `endings` say.
@@ -97,7 +93,12 @@ fn dispatching(ids: &[&str], endings: &[(&str, Ending)], requests: usize) -> Cap
     };
     let ((), mut captured) = capture(|_| {
         for _ in 0..requests {
-            bus.finalize(bus.apply(bus.propose(bus.observe(facts))), sent);
+            let answer = |(): &()| AnswerFacts {
+                status: 200,
+                headers: vec![],
+            };
+            let (answered, ()) = bus.answer(bus.propose(bus.observe(facts)), || (), answer);
+            bus.finalize(bus.apply(answered), sent);
         }
     });
     captured.metrics = bus.metrics().recorded();

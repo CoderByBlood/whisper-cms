@@ -13,6 +13,9 @@ import {
   events,
 } from "./events";
 import { log } from "./log";
+import { Answer } from "./answer";
+import { Request, readRequest } from "./theme";
+import { themeAnswer } from "./host";
 
 /** The version of the generated entry that this SDK works with. */
 export const ENTRY_VERSION: i32 = 1;
@@ -85,6 +88,27 @@ export function dispatch(event: i32, length: i32, handlers: Handlers): void {
     if (data == null) return fail(SystemStopping.NAME);
     handler(data);
   }
+}
+
+/** The function of a theme that answers a route. */
+export type RouteHandler = (request: Request) => Answer;
+
+/**
+ * Answers the request, whose data has `length` bytes, with the handler numbered `number` of
+ * `handlers`. A request that cannot be read is written to the log, and the invocation traps.
+ */
+export function route(number: i32, length: i32, handlers: RouteHandler[]): void {
+  if (number < 0 || number >= handlers.length) return refuse(number, "the theme has no such route");
+  const request = readRequest(length);
+  if (request == null) return refuse(number, "its request cannot be read");
+  const answer = String.UTF8.encode(handlers[number](request).json());
+  themeAnswer(changetype<usize>(answer), answer.byteLength);
+}
+
+/** Writes why the route `number` could not be answered at the error level, and traps. */
+function refuse(number: i32, why: string): void {
+  log.error("route " + number.toString() + " could not be answered: " + why);
+  unreachable();
 }
 
 /** Calls the handler of start, if there is one. */

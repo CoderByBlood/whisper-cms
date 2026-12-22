@@ -197,6 +197,31 @@ impl<'a> Addresses<'a> {
         }
     }
 
+    /// The segments of one address of each shape that [`Self::reserved`] knows, or the first of them,
+    /// for addresses with `count` segments.
+    pub(crate) fn reserved_examples(&self, count: usize) -> Vec<Vec<String>> {
+        let page_base = self.permalinks.page_base.as_str().to_owned();
+        let numbered = count.checked_sub(2).map(|before| {
+            let others = std::iter::repeat_n("a".to_owned(), before);
+            others.chain([page_base, "2".to_owned()]).collect()
+        });
+        let bases = self.taxonomies.iter().map(|taxonomy| {
+            let slug = taxonomy.slug();
+            self.permalinks.taxonomy_base(slug, self.taxonomies)
+        });
+        let firsts = bases.chain([self.permalinks.author_base.as_str(), "media"]);
+        let day = ArchiveDate::new(2026, Some(1), Some(1)).ok();
+        let days = day.into_iter().flat_map(|date| {
+            let kinds = self.types.kinds();
+            kinds.filter_map(move |kind| self.target(&Target::Date { kind, date }))
+        });
+        firsts
+            .map(|first| vec![first.to_owned()])
+            .chain(days.map(|day| day.segments().to_vec()))
+            .chain(numbered)
+            .collect()
+    }
+
     /// The date or author archive `segments` have the shape of, if any: a request's segments
     /// after a numbered page is split off (research R5 step 4).
     #[must_use]

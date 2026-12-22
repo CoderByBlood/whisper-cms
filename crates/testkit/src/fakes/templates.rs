@@ -4,12 +4,11 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use application::configuration::ProblemCode;
-use application::templates::{TemplateEngine, TemplateProblem, TemplateSource};
-use domain::configuration::TimeZoneName;
+use application::templates::{RenderSettings, TemplateEngine, TemplateProblem, TemplateSource};
 use domain::template::{RenderFailure, RenderReason, TemplateLanguage, TemplateName, Value};
 
-/// Renders each template as its own text, with no tags read, unless a fixed output or failure is set
-/// for its name. A template that is not UTF-8 is refused with `template-encoding`, and problems can be
+/// Renders each template as its own text, with no tags read but `{{ asset("…") }}`, unless a fixed
+/// output or failure is set for its name. A template that is not UTF-8 is refused with `template-encoding`, and problems can be
 /// set by name. It records the names of every theme it compiled.
 #[derive(Clone, Debug, Default)]
 pub struct FakeTemplates {
@@ -17,6 +16,7 @@ pub struct FakeTemplates {
     failures: BTreeMap<TemplateName, RenderReason>,
     problems: BTreeMap<TemplateName, Vec<(ProblemCode, u32, u32)>>,
     compiled: Arc<Mutex<Vec<Vec<TemplateName>>>>,
+    rendered: Arc<Mutex<Vec<(TemplateName, Value)>>>,
 }
 
 /// The templates that [`FakeTemplates`] compiled: what each renders as.
@@ -63,8 +63,17 @@ impl FakeTemplates {
             .clone()
     }
 
-    /// The problems of one template.
-    fn problems_of(&self, source: &TemplateSource<'_>) -> Vec<TemplateProblem> {
+    /// The template and the context of every rendering so far, in order.
+    #[must_use]
+    pub fn rendered(&self) -> Vec<(TemplateName, Value)> {
+        self.rendered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The problems of one template of a theme with `assets`.
+    fn problems_of(&self, source: &TemplateSource<'_>, assets: &[&str]) -> Vec<TemplateProblem> {
         let problem = |code, line, column, message: &str| TemplateProblem {
             code,
             file: source.file.to_path_buf(),
@@ -82,11 +91,39 @@ impl FakeTemplates {
             )
         });
         let set = self.problems.get(source.name).into_iter().flatten();
+        let text = String::from_utf8_lossy(source.text);
+        let missing = named_assets(&text)
+            .filter(|(_, name)| !assets.contains(name))
+            .map(|(at, _)| {
+                let before = text.get(..at).unwrap_or_default();
+                let line = before.matches('\n').count() + 1;
+                let column = before.rsplit('\n').next().map_or(0, str::len) + 1;
+                problem(
+                    ProblemCode::TemplateAssetMissing,
+                    u32::try_from(line).unwrap_or(u32::MAX),
+                    u32::try_from(column).unwrap_or(u32::MAX),
+                    "the theme has no such asset",
+                )
+            });
         encoding
             .into_iter()
+            .chain(missing)
             .chain(set.map(|&(code, line, column)| problem(code, line, column, "a set problem")))
             .collect()
     }
+}
+
+/// Before the name of an asset in a template, and after it.
+const ASSET: (&str, &str) = ("{{ asset(\"", "\") }}");
+
+/// The assets that `text` names, each with the offset of its name's quote.
+fn named_assets(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    text.match_indices(ASSET.0).filter_map(|(at, before)| {
+        let from = at + before.len();
+        text.get(from..)
+            .and_then(|rest| rest.split_once(ASSET.1))
+            .map(|(name, _)| (from - 1, name))
+    })
 }
 
 impl TemplateEngine for FakeTemplates {
@@ -96,10 +133,11 @@ impl TemplateEngine for FakeTemplates {
         &self,
         _language: TemplateLanguage,
         sources: &[TemplateSource<'_>],
+        assets: &[&str],
     ) -> Result<FakeCompiled, Vec<TemplateProblem>> {
         let problems: Vec<_> = sources
             .iter()
-            .flat_map(|source| self.problems_of(source))
+            .flat_map(|source| self.problems_of(source, assets))
             .collect();
         if !problems.is_empty() {
             return Err(problems);
@@ -126,10 +164,14 @@ impl TemplateEngine for FakeTemplates {
         &self,
         templates: &FakeCompiled,
         name: &TemplateName,
-        _context: &Value,
-        _time_zone: &TimeZoneName,
+        context: &Value,
+        settings: &RenderSettings<'_>,
         out: &mut String,
     ) -> Result<(), RenderFailure> {
+        self.rendered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((name.clone(), context.clone()));
         let failure = |reason, line| RenderFailure {
             reason,
             template: name.clone(),
@@ -140,7 +182,11 @@ impl TemplateEngine for FakeTemplates {
             None => Err(failure(RenderReason::NoTemplate, 0)),
             Some(Err(reason)) => Err(failure(*reason, 1)),
             Some(Ok(output)) => {
-                out.push_str(output);
+                let shown = named_assets(output).fold(output.clone(), |shown, (_, name)| {
+                    let address = settings.assets.get(name).unwrap_or_default();
+                    shown.replace(&format!("{}{name}{}", ASSET.0, ASSET.1), address)
+                });
+                out.push_str(&shown);
                 Ok(())
             }
         }

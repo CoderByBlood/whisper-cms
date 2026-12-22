@@ -1,167 +1,211 @@
 //! The site as a server answers from it (specs/018-server-runtime research R2 and R3): one commit's
-//! index, media files, and settings, which do not change while the server runs.
+//! index, files, and settings, which do not change while the server runs.
 
-use std::sync::Arc;
-
-use domain::address::{Malformed, Paged, RequestPath, Resolution, Target};
+use domain::address::{Malformed, RequestPath, Resolution, Target};
 use domain::configuration::{BaseAddress, SiteConfiguration};
-use domain::content::ContentId;
-use domain::html::RenderedContent;
 use domain::media::MediaPath;
 use domain::redirect::Destination;
+use domain::theme::Routes;
 use jiff::Timestamp;
 
 use super::ports::{
-    Answer, AnswerError, Answers, FoundItem, Kept, MediaFile, MediaFiles, RenderedItems,
+    Answer, AnswerError, Answers, Finding, FoundItem, MediaFile, Place, RenderedItems, SiteFiles,
 };
+use super::view::SiteView;
 use crate::configuration::redirects::site_path;
-use crate::content::SiteRules;
+use crate::extensions::{ExtensionStates, RequestFacts, Sandbox};
 use crate::index::ContentIndex;
 use crate::markup::ContentMarkup;
-use crate::telemetry::catalogue::CONTENT_RENDERS;
-use crate::telemetry::{Label, Metrics};
+use crate::telemetry::Metrics;
+use crate::templates::TemplateEngine;
+use crate::themes::{self, ActiveTheme, Shown, Themes, Wanted};
 use crate::visibility::Visitors;
 
 /// The site a server answers from: all of one commit, so that each answer agrees with every other.
-/// `F` gives its media files, `K` keeps rendered content, and `P` reads the bodies of its items.
-#[derive(Debug)]
-pub struct ServedSite<I, F, K, P, M> {
+/// `F` gives its files, `K` keeps rendered content, `P` reads the bodies of its items, and
+/// `S`, `T`, and `E` are what [`Themes`] needs.
+pub struct ServedSite<I, F, K, P, M, S: Sandbox, T, E: TemplateEngine> {
     /// The index of the commit.
     pub index: I,
     /// The configuration of the commit.
     pub site: SiteConfiguration,
-    /// The media files of the commit.
-    pub media: F,
+    /// The media files and assets of the commit.
+    pub files: F,
     /// What was rendered before.
     pub rendered: K,
     /// Reads the bodies of items.
     pub markup: P,
     /// Where renderings are counted.
     pub metrics: M,
+    /// What shows it.
+    pub themes: Themes<S, T, E>,
 }
 
-impl<I, F, K, P, M> ServedSite<I, F, K, P, M>
-where
-    I: ContentIndex,
-    F: MediaFiles,
-    K: RenderedItems,
-    P: ContentMarkup,
-    M: Metrics,
-{
-    /// The content of the item `id` as [`Visitors::render`] gives it at `moment`: made once, and then
-    /// reused for as long as it is the same. `None` for an item that visitors do not see, as for one
-    /// that does not exist.
-    ///
-    /// # Errors
-    ///
-    /// [`AnswerError::Index`], and [`AnswerError::Excess`].
-    pub fn rendered(
-        &self,
-        id: &ContentId,
-        moment: Timestamp,
-    ) -> Result<Option<Arc<RenderedContent>>, AnswerError> {
-        // `None` is an item that visitors do not see, which is not kept.
-        let fresh = || {
-            self.index
-                .get(id)
-                .map_err(|error| Some(error.into()))
-                .and_then(|item| item.filter(|item| item.visible_from.at(moment)).ok_or(None))
-                .and_then(|item| {
-                    Visitors::new(&self.index, moment)
-                        .render_noting(&self.markup, SiteRules::of(&self.site), &item)
-                        .map_err(|error| Some(error.into()))
-                })
-                .and_then(|rendering| {
-                    let validity = rendering.validity;
-                    rendering
-                        .content
-                        .map(|content| Kept {
-                            content: Arc::new(content),
-                            validity,
-                        })
-                        .map_err(|excess| Some(AnswerError::Excess(excess)))
-                })
-        };
-        match self.rendered.get_or_make(id, moment, fresh) {
-            Ok((content, made)) => {
-                count(&self.metrics, made);
-                Ok(Some(content))
-            }
-            Err(None) => Ok(None),
-            Err(Some(error)) => Err(error),
+impl<I, F, K, P, M, S: Sandbox, T, E: TemplateEngine> ServedSite<I, F, K, P, M, S, T, E> {
+    /// What visitors see at `moment`.
+    #[must_use]
+    pub const fn view(&self, moment: Timestamp) -> SiteView<'_, I, K, P, M> {
+        SiteView {
+            index: &self.index,
+            site: &self.site,
+            rendered: &self.rendered,
+            markup: &self.markup,
+            metrics: &self.metrics,
+            moment,
         }
     }
 }
 
-/// Counts an ask for rendered content, which was `made` or reused.
-fn count(metrics: &impl Metrics, made: bool) {
-    let outcome = if made { "made" } else { "reused" };
-    metrics.add(&CONTENT_RENDERS, 1, &[Label::new("outcome", outcome)]);
-}
-
-impl<I, F, K, P, M> Answers for ServedSite<I, F, K, P, M>
+impl<I, F, K, P, M, S, T, E> Answers for ServedSite<I, F, K, P, M, S, T, E>
 where
     I: ContentIndex + Send + Sync + 'static,
-    F: MediaFiles + 'static,
+    F: SiteFiles + 'static,
     K: RenderedItems + 'static,
     P: ContentMarkup + Send + Sync + 'static,
     M: Metrics + Send + Sync + 'static,
+    S: Sandbox + 'static,
+    T: ExtensionStates + 'static,
+    E: TemplateEngine + Send + Sync + 'static,
+    E::Templates: Send + Sync,
 {
     type File = F::File;
 
-    /// A file of `media/` when there is one, and otherwise what [`Visitors::resolve`] says, as
+    /// A file of `media/` or an asset of the theme when there is one, and otherwise what [`Visitors::resolve`] says, as
     /// `whisper address resolve` does. An address outside the site's base address has nothing.
+    fn find(&self, path: &str, moment: Timestamp) -> Result<Finding, AnswerError> {
+        let place = |place| Finding { item: None, place };
+        let request = match RequestPath::parse(path, self.site.base_address()) {
+            Ok(request) => request,
+            Err(Malformed::OutsideBase) => return Ok(place(Place::Outside)),
+            Err(_) => return Ok(place(Place::Malformed)),
+        };
+        if let Some(wanted) = MediaPath::of(&request)
+            && let media_type = wanted.media_type()
+            && let Some(file) = self.files.find(&wanted.into())?
+        {
+            return Ok(place(Place::Media {
+                file,
+                media_type,
+                version: None,
+            }));
+        }
+        let theme = self.themes.active.as_ref();
+        if let Some((wanted, media_type, version)) = theme.and_then(|theme| theme.asset(&request))
+            && let Some(file) = self.files.find(&wanted)?
+        {
+            return Ok(place(Place::Media {
+                file,
+                media_type,
+                version: Some(version.to_owned()),
+            }));
+        }
+        let resolution = Visitors::new(&self.index, moment).resolve(&request)?;
+        Ok(found(resolution, request))
+    }
+
     fn answer(
         &self,
-        path: &str,
-        query: Option<&str>,
+        finding: Finding,
+        asked: impl FnOnce() -> RequestFacts,
         moment: Timestamp,
     ) -> Result<Answer, AnswerError> {
         let base = self.site.base_address();
-        let request = match RequestPath::parse(path, base) {
-            Ok(request) => request,
-            Err(Malformed::OutsideBase) => return Ok(Answer::NotFound),
-            Err(_) => return Ok(Answer::Malformed),
+        let page = |wanted: &Wanted<'_>, asked: &RequestFacts| {
+            themes::answer(&self.themes, &self.view(moment), wanted, asked).map(Answer::from)
         };
-        if let Some(wanted) = MediaPath::of(&request)
-            && let Some(file) = self.media.find(&wanted)?
-        {
-            let media_type = wanted.media_type();
-            return Ok(Answer::Media { file, media_type });
-        }
-        Visitors::new(&self.index, moment)
-            .resolve(&request)
-            .map(|resolution| said(resolution, query, base))
-            .map_err(AnswerError::from)
+        let redirect = |to: &Destination, permanent, asked: &RequestFacts| Answer::Redirect {
+            location: location(to, asked.query.as_deref(), base),
+            permanent,
+        };
+        Ok(match finding.place {
+            Place::Shown { target, .. } => page(&Wanted::Page(Some(&target)), &asked())?,
+            Place::Nothing { path } => {
+                let routes = self.themes.active.as_ref().map(ActiveTheme::routes);
+                match without_content(routes, &path) {
+                    Ok(wanted) => page(&wanted, &asked())?,
+                    Err(to) => redirect(&to, true, &asked()),
+                }
+            }
+            Place::Outside => Answer::NotFound,
+            Place::Malformed => Answer::Malformed,
+            Place::Media {
+                file,
+                media_type,
+                version,
+            } => Answer::Media {
+                file,
+                media_type,
+                lasting: version.is_some_and(|version| {
+                    asked().query.as_deref() == Some(format!("v={version}").as_str())
+                }),
+            },
+            Place::Redirect { to, permanent } => redirect(&to, permanent, &asked()),
+        })
     }
 
     fn open(&self, file: &MediaFile) -> Result<Self::File, AnswerError> {
-        self.media.open(file).map_err(AnswerError::from)
+        self.files.open(file).map_err(AnswerError::from)
     }
 }
 
-/// What visitors get for `resolution`, when they asked with `query` on a site at `base`.
-fn said(resolution: Resolution, query: Option<&str>, base: &BaseAddress) -> Answer {
+/// What is wanted at `path`, where visitors see nothing of the content: the page of a route of the
+/// theme's own among `routes`, or that nothing is there.
+///
+/// # Errors
+///
+/// Where the page of such a route is, when `path` is written in another way.
+pub(crate) fn without_content<'a>(
+    routes: Option<&'a Routes>,
+    path: &RequestPath,
+) -> Result<Wanted<'a>, Destination> {
+    match routes.and_then(|routes| routes.address(path)) {
+        None => Ok(Wanted::Page(None)),
+        Some((number, target, matched)) if path.is_written_as(&matched.address) => {
+            Ok(Wanted::Own {
+                number,
+                target,
+                segments: matched.segments,
+            })
+        }
+        Some((_, _, matched)) => Err(Destination::Site {
+            address: matched.address,
+            slash: true,
+        }),
+    }
+}
+
+impl From<Shown> for Answer {
+    fn from(shown: Shown) -> Self {
+        match shown {
+            Shown::Page(page) => Self::Page(page),
+            Shown::BuiltIn { page, .. } => Self::BuiltIn(page),
+            Shown::Redirect { to, permanent } => Self::Redirect {
+                location: to,
+                permanent,
+            },
+            Shown::Failed { reason } => Self::ThemeFailed { reason },
+            Shown::Unavailable { retry } => Self::ThemeUnavailable { retry },
+        }
+    }
+}
+
+/// What `resolution` of `path` says is there.
+fn found(resolution: Resolution, path: RequestPath) -> Finding {
+    let place = |place| Finding { item: None, place };
     match resolution {
-        Resolution::Found {
-            target:
-                Paged {
-                    target: Target::Item(id),
-                    ..
-                },
-            address,
-        } => Answer::NoTheme {
-            item: Some(FoundItem {
-                kind: id.kind(),
-                address: address.to_string(),
-            }),
-        },
-        Resolution::Found { .. } => Answer::NoTheme { item: None },
-        Resolution::NotFound => Answer::NotFound,
-        Resolution::Redirect { to, permanent, .. } => Answer::Redirect {
-            location: location(&to, query, base),
-            permanent,
-        },
+        Resolution::Found { target, address } => {
+            let item = match &target.target {
+                Target::Item(id) => Some(FoundItem {
+                    kind: id.kind(),
+                    address: address.to_string(),
+                }),
+                _ => None,
+            };
+            let place = Place::Shown { target, address };
+            Finding { item, place }
+        }
+        Resolution::NotFound => place(Place::Nothing { path }),
+        Resolution::Redirect { to, permanent, .. } => place(Place::Redirect { to, permanent }),
     }
 }
 

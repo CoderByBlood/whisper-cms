@@ -46,18 +46,20 @@ impl Package {
         }
     }
 
-    /// A theme with a small module, a template, and an asset, not sealed.
+    /// A theme with the fallback as its only route, the module [`modules::theme`], a template, and
+    /// an asset, not sealed.
     #[must_use]
     pub fn theme(id: &str, version: &str) -> Self {
         Self::plugin(id, version)
             .with(
                 PackagePath::MANIFEST,
                 format!(
-                    "{}template_language = \"jinja\"\n",
+                    "{}template_language = \"jinja\"\nroutes = [\"GET fallback\"]\n",
                     manifest(id, version, "theme")
                 )
                 .as_bytes(),
             )
+            .with(PackagePath::MODULE, &modules::theme())
             .with("templates/post.html", b"<h1>{{ title }}</h1>\r\n")
             .with("assets/css/site.css", b"body { margin: 0 }\n")
     }
@@ -81,6 +83,16 @@ impl Package {
         let end = "host_interface = \"^0.3\"\n";
         self.manifest_with(end, &format!("{end}events = [{}]\n", listed.join(", ")))
             .with(PackagePath::MODULE, &modules::echoing(1))
+    }
+
+    /// This theme with `routes`, which are written as they are, in place of its own, and `module` to
+    /// answer them.
+    #[must_use]
+    pub fn routing(self, routes: &[&str], module: &[u8]) -> Self {
+        let listed: Vec<String> = routes.iter().map(|route| format!("\"{route}\"")).collect();
+        let to = format!("routes = [{}]\n", listed.join(", "));
+        self.manifest_with("routes = [\"GET fallback\"]\n", &to)
+            .with(PackagePath::MODULE, module)
     }
 
     /// This package with `bytes` as the file at `path`.

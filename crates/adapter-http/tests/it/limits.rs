@@ -5,9 +5,8 @@ use std::net::{TcpListener, UdpSocket};
 use std::time::{Duration, Instant};
 
 use adapter_http::{Limits, Server};
-use application::serving::Answer;
 use domain::media::MediaType;
-use testkit::fakes::{FakeAnswers, Gate};
+use testkit::fakes::{FakeAnswers, Gate, page};
 use testkit::http::Connection;
 
 use crate::support::{ANY, Running, limits};
@@ -15,10 +14,7 @@ use crate::support::{ANY, Running, limits};
 const SHORT: Duration = Duration::from_millis(300);
 
 fn site(limits: Limits) -> Running {
-    Running::within(
-        limits,
-        FakeAnswers::default().with("/", Answer::NoTheme { item: None }),
-    )
+    Running::within(limits, FakeAnswers::default().with("/", page("hello")))
 }
 
 #[test]
@@ -41,7 +37,7 @@ fn the_limits_are_those_that_are_documented() {
 fn a_head_that_is_too_large_or_not_http_is_refused() {
     let site = site(limits());
     let cookie = format!("Cookie: {}", "a".repeat(12 * 1024));
-    assert_eq!(site.ask("GET", "/", &[&cookie]).status, 503);
+    assert_eq!(site.ask("GET", "/", &[&cookie]).status, 200);
     let cookie = format!("Cookie: {}", "a".repeat(17 * 1024));
     for (sent, status) in [
         (format!("GET / HTTP/1.1\r\n{cookie}\r\n\r\n"), 431),
@@ -58,13 +54,13 @@ fn a_head_that_is_too_large_or_not_http_is_refused() {
         assert_eq!((reply.status, reply.body.len()), (status, 0));
         assert_eq!(reply.header("connection"), Some("close"));
     }
-    assert_eq!(site.get("/").status, 503);
+    assert_eq!(site.get("/").status, 200);
     // A server that is told to allow less than is possible still answers.
     let small = self::site(Limits {
         head_bytes: 0,
         ..limits()
     });
-    assert_eq!(small.get("/").status, 503);
+    assert_eq!(small.get("/").status, 200);
 }
 
 #[test]
@@ -82,7 +78,7 @@ fn a_slow_head_and_an_idle_connection_are_closed() {
         assert!(waited >= SHORT, "{begun:?}: {waited:?}");
         assert!(waited < Duration::from_secs(10), "{begun:?}: {waited:?}");
     }
-    assert_eq!(site.get("/").status, 503);
+    assert_eq!(site.get("/").status, 200);
 }
 
 #[test]
@@ -93,7 +89,7 @@ fn a_body_is_not_read_and_ends_the_connection() {
         .send("GET / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\n\r\nhello")
         .unwrap();
     let reply = connection.answer().unwrap();
-    assert_eq!(reply.status, 503);
+    assert_eq!(reply.status, 200);
     assert_eq!(reply.header("connection"), Some("close"));
     assert_eq!(connection.rest().unwrap(), b"");
     // Announced and never sent: the answer does not wait for it.
@@ -137,7 +133,7 @@ fn more_connections_than_allowed_wait_for_their_turn() {
             ..limits()
         },
         FakeAnswers::default()
-            .with("/", Answer::NoTheme { item: None })
+            .with("/", page("hello"))
             .waiting("/slow", &gate),
     );
     let mut waiting: Vec<_> = (0..2)
@@ -152,9 +148,9 @@ fn more_connections_than_allowed_wait_for_their_turn() {
     std::thread::sleep(SHORT);
     assert_eq!(site.answers.asked().len(), 2);
     gate.open();
-    assert_eq!(third.answer().unwrap().status, 503);
+    assert_eq!(third.answer().unwrap().status, 200);
     for connection in &mut waiting {
-        assert_eq!(connection.answer().unwrap().status, 503);
+        assert_eq!(connection.answer().unwrap().status, 200);
     }
 }
 

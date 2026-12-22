@@ -1,17 +1,24 @@
-//! Tests of a plugin, run as a server would run it: the test files of `whisper extension test`,
+//! Tests of an extension, run as a server would run it: the test files of `whisper extension test`,
 //! what each step expects, and how what happened compares
-//! (specs/024-extension-sdk/data-model.md, *Tests*; contracts/test-file.md).
+//! (specs/024-extension-sdk/data-model.md, *Tests*; contracts/test-file.md;
+//! specs/025-theme-runtime/contracts/test-file.md).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use jiff::Timestamp;
+
 use super::{Capability, Ending, Event, EventName, HostCall, Requests};
 use crate::content::ContentKind;
 use crate::repository::CommitId;
+use crate::template::Value;
 
 /// A file of tests.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct TestFile {
+    /// The folder of the site that a theme shows, from the folder of the file; every file that asks for
+    /// an address has it.
+    pub site: Option<String>,
     /// The tests, in the order of the file, with unique names.
     pub tests: Vec<Trial>,
 }
@@ -19,22 +26,37 @@ pub struct TestFile {
 impl TestFile {
     /// The only format there is.
     pub const FORMAT: i64 = 1;
+
+    /// Whether a test of this asks for an address.
+    #[must_use]
+    pub fn asks(&self) -> bool {
+        self.tests.iter().any(Trial::asks)
+    }
 }
 
-/// One test: what the site grants, and the events sent to the plugin, in order.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// One test: what the site grants, and what is sent to the extension, in order.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Trial {
     /// Its name, unique in its file.
     pub name: String,
+    /// The moment of every request; every test that asks for an address has it.
+    pub moment: Option<Timestamp>,
     /// What the site grants; `None` grants everything the manifest requests.
     pub grants: Option<BTreeSet<Capability>>,
     /// What the start invocation must give, for a module that has one.
     pub start: Option<Expectation>,
-    /// The events, in order.
+    /// The steps, in order.
     pub steps: Vec<Step>,
 }
 
 impl Trial {
+    /// Whether a step of this asks for an address.
+    #[must_use]
+    pub fn asks(&self) -> bool {
+        let asks = |step: &Step| matches!(step.sent, Sent::Get(_));
+        self.steps.iter().any(asks)
+    }
+
     /// What the site grants, when the manifest requests `requests`.
     #[must_use]
     pub fn granted(&self, requests: &Requests) -> BTreeSet<Capability> {
@@ -44,13 +66,48 @@ impl Trial {
     }
 }
 
-/// An event sent to the plugin, and what it must give.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What is sent to the extension, and what it must give.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Step {
-    /// The event's inputs, which also name it.
-    pub inputs: Inputs,
+    /// What is sent.
+    pub sent: Sent,
     /// What it must give.
     pub expect: Expectation,
+}
+
+/// What a step sends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Sent {
+    /// An event, with its inputs, which also name it.
+    Event(Inputs),
+    /// A visitor's request for a page, which a theme answers.
+    Get(Get),
+}
+
+/// A visitor's request for a page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Get {
+    /// The path, and the query after its `?` if there is one.
+    pub address: String,
+    /// The headers, any of them; the host passes only its own list.
+    pub headers: BTreeMap<String, String>,
+}
+
+impl Get {
+    /// The path and the query of the address.
+    ///
+    /// ```
+    /// use domain::extension::trial::Get;
+    ///
+    /// let get = Get { address: "/about/?q=a".to_owned(), headers: Default::default() };
+    /// assert_eq!(get.parts(), ("/about/", Some("q=a")));
+    /// ```
+    #[must_use]
+    pub fn parts(&self) -> (&str, Option<&str>) {
+        self.address
+            .split_once('?')
+            .map_or((&self.address, None), |(path, query)| (path, Some(query)))
+    }
 }
 
 /// The inputs of an event: those that a server takes from a request, a response, or itself.
@@ -206,6 +263,8 @@ pub enum Outcome {
     /// Either limit: only expected, never found, so that a test gives the same result on every
     /// machine (research R13).
     OverBudget,
+    /// It came to its end, and its answer cannot be used (specs/025-theme-runtime).
+    BadAnswer,
     /// There was no free place for it.
     Busy,
     /// The extension was not loaded: a required capability is not granted, or its start failed.
@@ -214,6 +273,8 @@ pub enum Outcome {
     NotSubscribed,
     /// It is in quarantine.
     Quarantined,
+    /// The host answers the address itself, such as with a redirect or a file (specs/025-theme-runtime).
+    NotCalled,
 }
 
 impl Outcome {
@@ -224,10 +285,12 @@ impl Outcome {
         Self::OutOfWork,
         Self::OutOfTime,
         Self::OverBudget,
+        Self::BadAnswer,
         Self::Busy,
         Self::NotLoaded,
         Self::NotSubscribed,
         Self::Quarantined,
+        Self::NotCalled,
     ];
 
     /// The name in test files and reports.
@@ -239,10 +302,12 @@ impl Outcome {
             Self::OutOfWork => "out-of-work",
             Self::OutOfTime => "out-of-time",
             Self::OverBudget => "over-budget",
+            Self::BadAnswer => "bad-answer",
             Self::Busy => "busy",
             Self::NotLoaded => "not-loaded",
             Self::NotSubscribed => "not-subscribed",
             Self::Quarantined => "quarantined",
+            Self::NotCalled => "not-called",
         }
     }
 
@@ -267,6 +332,7 @@ impl Outcome {
             Ending::Fault { .. } => Self::Fault,
             Ending::OutOfWork => Self::OutOfWork,
             Ending::OutOfTime => Self::OutOfTime,
+            Ending::BadAnswer { .. } => Self::BadAnswer,
             Ending::Busy => Self::Busy,
         }
     }
@@ -314,7 +380,7 @@ impl Level {
     }
 }
 
-/// A line that the plugin wrote.
+/// A line that the extension wrote.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
     /// How much it matters.
@@ -330,7 +396,7 @@ impl fmt::Display for Line {
 }
 
 /// What an invocation must give. Only what is given is compared.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Expectation {
     /// How it ends.
     pub outcome: Option<Outcome>,
@@ -344,16 +410,56 @@ pub struct Expectation {
     pub denied: Option<BTreeMap<Capability, u64>>,
     /// How often it makes each call that its phase does not allow; those not named, never.
     pub out_of_phase: Option<BTreeMap<HostCall, u64>>,
+    /// What a theme answers.
+    pub answer: ExpectedAnswer,
+}
+
+/// What a theme must answer. Only what is given is compared.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ExpectedAnswer {
+    /// The route, as the manifest has it without its method.
+    pub route: Option<String>,
+    /// The status.
+    pub status: Option<u16>,
+    /// The template.
+    pub template: Option<String>,
+    /// The values of these headers, by their names in lower case.
+    pub headers: BTreeMap<String, String>,
+    /// The values at these places in what the template got, such as `post.title`.
+    pub context: BTreeMap<String, Value>,
+    /// Texts that are in the page.
+    pub page: Vec<String>,
+    /// Texts that are not in the page.
+    pub page_without: Vec<String>,
+    /// The address that a redirect leads to.
+    pub redirect: Option<String>,
+}
+
+/// What a theme answered: a page, or a redirect.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answered {
+    /// The route, as the manifest has it without its method.
+    pub route: String,
+    /// The status.
+    pub status: u16,
+    /// The headers of the page, by their names in lower case, but for those that every answer has.
+    pub headers: BTreeMap<String, String>,
+    /// The template, and what it got.
+    pub template: Option<(String, Value)>,
+    /// The page.
+    pub page: Option<String>,
+    /// The address that a redirect leads to.
+    pub redirect: Option<String>,
 }
 
 /// What came of one step, as reports show it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct StepResult {
     /// How it came out.
     pub outcome: Outcome,
-    /// The reason of a fault.
+    /// The reason of a fault, or why an answer cannot be used.
     pub fault: Option<String>,
-    /// The lines that the plugin wrote.
+    /// The lines that the extension wrote.
     pub lines: Vec<Line>,
     /// How many more it wanted to write than it may.
     pub lines_left_out: u64,
@@ -363,6 +469,8 @@ pub struct StepResult {
     pub out_of_phase: BTreeMap<HostCall, u64>,
     /// The units of work that it did.
     pub work: u64,
+    /// What a theme answered; `None` for an event, and when it gave no answer that can be used.
+    pub answer: Option<Answered>,
 }
 
 impl StepResult {
@@ -377,6 +485,7 @@ impl StepResult {
             denied: BTreeMap::new(),
             out_of_phase: BTreeMap::new(),
             work: 0,
+            answer: None,
         }
     }
 }
@@ -468,8 +577,117 @@ impl Expectation {
             .flatten()
             .chain(denied)
             .chain(out_of_phase)
+            .chain(self.answer.compare(found.answer.as_ref()))
             .collect()
     }
+}
+
+impl ExpectedAnswer {
+    /// What of this does not hold for `found`, in the order of the fields.
+    fn compare(&self, found: Option<&Answered>) -> Vec<Difference> {
+        let route = found.map(|found| found.route.clone());
+        let status = found.map(|found| found.status);
+        let template = found.and_then(|found| found.template.as_ref());
+        let redirect = found.and_then(|found| found.redirect.clone());
+        let page = found.and_then(|found| found.page.as_deref());
+        let headers = self.headers.iter().filter_map(|(name, expected)| {
+            let value = found.and_then(|found| found.headers.get(name));
+            differs(format!("headers.{name}"), Some(expected), value)
+        });
+        let context = self.context.iter().filter_map(|(path, expected)| {
+            let value = template.and_then(|(_, context)| at(context, path));
+            let field = format!("context.{path}");
+            differs(field, Some(&shown(expected)), value.map(shown).as_ref())
+        });
+        let there = self
+            .page
+            .iter()
+            .filter(|text| page.is_none_or(|page| !page.contains(text.as_str())))
+            .map(|text| {
+                let near = page.map_or_else(|| NO_PAGE.to_owned(), |page| nearest(page, text));
+                Difference::new("page", &format!("a page with {text:?}"), &near)
+            });
+        let not_there = self
+            .page_without
+            .iter()
+            .filter(|text| page.is_none_or(|page| page.contains(text.as_str())))
+            .map(|text| {
+                let near = page.map_or_else(|| NO_PAGE.to_owned(), |page| nearest(page, text));
+                Difference::new("page-without", &format!("a page without {text:?}"), &near)
+            });
+        [
+            differs("route", self.route.as_ref(), route.as_ref()),
+            differs("status", self.status.as_ref(), status.as_ref()),
+            differs(
+                "template",
+                self.template.as_ref(),
+                template.map(|(name, _)| name),
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(headers)
+        .chain(context)
+        .chain(there)
+        .chain(not_there)
+        .chain(differs(
+            "redirect",
+            self.redirect.as_ref(),
+            redirect.as_ref(),
+        ))
+        .collect()
+    }
+}
+
+/// What a difference shows when there is no page.
+const NO_PAGE: &str = "no page";
+
+/// The difference of `field`, when something is `expected` and is not what was `found`.
+fn differs<T: fmt::Display + PartialEq>(
+    field: impl Into<String>,
+    expected: Option<&T>,
+    found: Option<&T>,
+) -> Option<Difference> {
+    expected
+        .filter(|expected| found != Some(expected))
+        .map(|expected| match found {
+            Some(found) => Difference::new(field, expected, found),
+            None => Difference::new(field, expected, &"nothing"),
+        })
+}
+
+/// The value at `path` in `context`: names of fields and positions in lists, joined by `.`.
+fn at<'a>(context: &'a Value, path: &str) -> Option<&'a Value> {
+    path.split('.').try_fold(context, Value::part)
+}
+
+/// `value` as a difference shows it: HTML as its text.
+fn shown(value: &Value) -> String {
+    match value {
+        Value::Text(text) => format!("{text:?}"),
+        Value::Html(html) => format!("{:?}", html.as_str()),
+        Value::Integer(number) => number.to_string(),
+        Value::Decimal(number) => number.get().to_string(),
+        Value::Bool(whether) => whether.to_string(),
+        Value::List(items) => format!("a list of {}", items.len()),
+        Value::Fields(_) => "named values".to_owned(),
+    }
+}
+
+/// The most characters of a page that a difference shows.
+const NEAR: usize = 200;
+
+/// The part of `page` around the longest beginning of `text` that is in it, or its own beginning.
+fn nearest(page: &str, text: &str) -> String {
+    let ends = text.char_indices().map(|(at, _)| at).rev();
+    let place = std::iter::once(text.len())
+        .chain(ends)
+        .find_map(|end| text.get(..end).and_then(|start| page.find(start)))
+        .unwrap_or_default();
+    let before = page.get(..place).map_or(0, |before| before.chars().count());
+    let skipped = before.saturating_sub(NEAR / 4);
+    let part: String = page.chars().skip(skipped).take(NEAR).collect();
+    format!("{part:?}")
 }
 
 /// `lines` as a report shows them.

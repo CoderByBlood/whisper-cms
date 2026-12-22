@@ -9,12 +9,12 @@
 
 use std::time::Duration;
 
-use application::extensions::SentFacts;
+use application::extensions::{AnswerFacts, SentFacts};
 use application::serving::{Answer, FoundItem};
 use domain::address::HEALTH_ADDRESS;
 use domain::content::ContentKind;
 use domain::media::MediaType;
-use testkit::fakes::{Driven, FakeAnswers};
+use testkit::fakes::{Driven, FakeAnswers, Gate, page};
 use testkit::http::Connection;
 
 use crate::support::Running;
@@ -31,7 +31,8 @@ fn site() -> Running {
     };
     Running::new(
         FakeAnswers::default()
-            .with("/post/", Answer::NoTheme { item: Some(item) })
+            .with("/post/", page("hello"))
+            .finding("/post/", item)
             .with(
                 "/old/",
                 Answer::Redirect {
@@ -46,21 +47,23 @@ fn site() -> Running {
     )
 }
 
-/// The phases of request `number`, once it was finalized: what it was observed with, and what was
-/// sent.
-fn phases(site: &Running, number: usize) -> (Driven, SentFacts) {
+/// The phases of request `number`, once it was finalized: what it was observed with, what it was
+/// answered, and what was sent.
+fn phases(site: &Running, number: usize) -> (Driven, AnswerFacts, SentFacts) {
     let driven = site.phases.after(number + 1, WAIT);
-    let mine = driven.get(4 * number..4 * number + 4).unwrap().to_vec();
-    let [observed, proposed, applied, finalized] = <[Driven; 4]>::try_from(mine).unwrap();
+    let mine = driven.get(5 * number..5 * number + 5).unwrap().to_vec();
+    let [observed, proposed, answered, applied, finalized] = <[Driven; 5]>::try_from(mine).unwrap();
     assert_eq!(
         (proposed, applied),
         (Driven::Proposed(number), Driven::Applied(number))
     );
-    let Driven::Finalized(finalized, sent) = finalized else {
-        panic!("{finalized:?}");
+    let (Driven::Answered(answered, answer), Driven::Finalized(finalized, sent)) =
+        (answered, finalized)
+    else {
+        panic!("request {number}");
     };
-    assert_eq!(finalized, number);
-    (observed, sent)
+    assert_eq!((answered, finalized), (number, number));
+    (observed, answer, sent)
 }
 
 #[test]
@@ -76,8 +79,8 @@ fn every_answer_drives_each_phase_once_in_order() {
     ];
     for (number, target) in targets.into_iter().enumerate() {
         let reply = site.ask("GET", target, &["User-Agent: Tester", "Cookie: secret=1"]);
-        let (observed, sent) = phases(&site, number);
-        let Driven::Observed { request, answer } = observed else {
+        let (observed, answer, sent) = phases(&site, number);
+        let Driven::Observed { request, item } = observed else {
             panic!("{observed:?}");
         };
         let (path, query) = target
@@ -104,7 +107,7 @@ fn every_answer_drives_each_phase_once_in_order() {
         };
         let named = answer.headers.iter().any(|(name, _)| name == header);
         assert!(named, "{target}");
-        assert_eq!(answer.item.is_some(), number == 0, "{target}");
+        assert_eq!(item.is_some(), number == 0, "{target}");
         assert_eq!(
             (sent.status, sent.bytes, sent.complete),
             (reply.status, reply.body.len() as u64, true),
@@ -130,12 +133,12 @@ fn heads_and_parts_report_the_bytes_that_were_written() {
     let site = site();
     let head = site.ask("HEAD", "/t", &[]);
     assert_eq!(head.status, 200);
-    let (observed, sent) = phases(&site, 0);
+    let (observed, _, sent) = phases(&site, 0);
     assert!(matches!(observed, Driven::Observed { request, .. } if request.method == "HEAD"));
     assert_eq!((sent.bytes, sent.complete), (0, true));
     let part = site.ask("GET", "/t", &["Range: bytes=2-4"]);
     assert_eq!((part.status, part.body.as_slice()), (206, &b"234"[..]));
-    let (_, sent) = phases(&site, 1);
+    let (_, _, sent) = phases(&site, 1);
     assert_eq!((sent.status, sent.bytes, sent.complete), (206, 3, true));
 }
 
@@ -150,7 +153,7 @@ fn a_body_that_is_not_read_to_its_end_is_finalized_as_incomplete() {
     assert_eq!(connection.head().unwrap().status, 200);
     let _ = connection.bytes(1_000).unwrap();
     drop(connection);
-    let (_, sent) = phases(&site, 0);
+    let (_, _, sent) = phases(&site, 0);
     assert!(
         !sent.complete && sent.bytes < large.len() as u64,
         "{sent:?}"
@@ -169,7 +172,7 @@ fn a_file_that_ends_too_early_is_finalized_as_incomplete() {
     let mut connection = site.asking("/cut");
     assert_eq!(connection.head().unwrap().status, 200);
     let _ = connection.rest();
-    let (_, sent) = phases(&site, 0);
+    let (_, _, sent) = phases(&site, 0);
     assert!(!sent.complete && sent.bytes <= 150_000, "{sent:?}");
 }
 
@@ -181,6 +184,30 @@ fn refused_requests_and_health_drive_nothing() {
     assert_eq!(site.ask("GET", "/t", &["Host: a b"]).status, 400);
     assert_eq!(site.get("/t").status, 200);
     let driven = site.phases.after(1, WAIT);
-    assert_eq!(driven.len(), 4, "{driven:?}");
+    assert_eq!(driven.len(), 5, "{driven:?}");
     assert!(matches!(&driven[0], Driven::Observed { request, .. } if request.path == "/t"));
+}
+
+/// The site answers a request only after its handlers were told that it came, and which content it
+/// found (specs/025-theme-runtime FR-023).
+#[test]
+fn an_answer_is_made_after_the_request_was_proposed() {
+    let gate = Gate::default();
+    let item = FoundItem {
+        kind: ContentKind::Post,
+        address: "/slow/".to_owned(),
+    };
+    let answers = FakeAnswers::default().finding("/slow/", item.clone());
+    let site = Running::new(answers.waiting("/slow/", &gate));
+    let mut connection = site.asking("/slow/");
+    gate.reached(1);
+    let driven = site.phases.driven();
+    let [Driven::Observed { item: found, .. }, Driven::Proposed(0)] = driven.as_slice() else {
+        panic!("{driven:?}");
+    };
+    assert_eq!(found, &Some(item));
+    gate.open();
+    assert_eq!(connection.head().unwrap().status, 200);
+    let (_, answer, _) = phases(&site, 0);
+    assert_eq!(answer.status, 200);
 }

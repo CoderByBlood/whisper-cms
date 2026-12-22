@@ -44,8 +44,10 @@ fn visitors_behind_a_proxy_on_this_machine_are_limited_each_without_any_setting(
 fn a_site_without_settings_has_the_usual_limit() {
     let site = site("");
     let server = Serving::start(&site, &[]);
-    // As fast as one after another is, the burst is used up after 600 and what refills meanwhile.
-    let refused = (0..20_000).position(|_| server.asked(&[FIRST]).status == 429);
+    // As fast as one after another is, the burst is used up after 600 and what refills meanwhile. A
+    // file that is not there is answered fastest, so little refills even on a busy machine.
+    let status = || ask(server.address, "GET", "/media/none", &[FIRST]).unwrap();
+    let refused = (0..20_000).position(|_| status().status == 429);
     assert!(refused.unwrap() >= 600, "{refused:?}");
 }
 

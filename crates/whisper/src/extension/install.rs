@@ -15,7 +15,7 @@ use application::repository::SiteRepositories;
 use application::telemetry::Metrics;
 use serde_json::json;
 
-use super::report::{Done, Refusal, capabilities, events, extension_json, origin, title};
+use super::report::{Done, Refusal, capabilities, events, extension_json, origin, routes, title};
 use super::{package_folder, ports, resolved};
 use crate::cli::ExtensionInstallArgs;
 use crate::instance::{current_directory, overrides, settings_location};
@@ -121,7 +121,8 @@ fn text(installed: &Installed, path: &str) -> String {
     let requests = match capabilities(package, Some(&installed.policy)) {
         none if none.is_empty() => none,
         some => format!("capabilities\n{some}"),
-    } + &events(package);
+    } + &events(package)
+        + &routes(package);
     let what = match &installed.outcome {
         InstallOutcome::Unchanged => {
             return format!("{id} {version} is already installed; nothing was changed\n{requests}");

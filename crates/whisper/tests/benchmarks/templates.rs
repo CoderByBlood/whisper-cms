@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use adapter_templates::{Compiled, Templates};
-use application::templates::{TemplateEngine, TemplateSource};
+use application::templates::{RenderSettings, TemplateEngine, TemplateSource};
 use domain::configuration::TimeZoneName;
 use domain::template::{TemplateLanguage, TemplateName};
 use testkit::blog::{BLOG, by_hand, post};
@@ -51,7 +51,7 @@ fn compiled() -> Result<Compiled, String> {
         })
         .collect();
     Templates
-        .compile(TemplateLanguage::Jinja, &sources)
+        .compile(TemplateLanguage::Jinja, &sources, &[])
         .map_err(text)
 }
 
@@ -64,7 +64,13 @@ fn render(rounds: u32) -> Result<Duration, String> {
     let zone = TimeZoneName::utc();
     timed(rounds, |_| {
         let mut page = String::new();
-        let rendered = Templates.render(&templates, &name, &context, &zone, &mut page);
+        let rendered = Templates.render(
+            &templates,
+            &name,
+            &context,
+            &RenderSettings::new(&zone),
+            &mut page,
+        );
         expect(rendered.is_ok() && page == expected, &rendered)
     })
 }

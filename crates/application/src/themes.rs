@@ -1,0 +1,19 @@
+//! Showing a site through its theme (specs/025-theme-runtime): which route answers, what its handler
+//! is given, what is made of its answer, and the built-in pages that are shown when there is none.
+//!
+//! Nothing here, and nothing it uses, may reach a model (Principle VI): the guardrails follow its
+//! imports (`crates/xtask/request-path.toml`).
+
+mod active;
+mod answer;
+mod built_in;
+mod check;
+mod facts;
+mod lookup;
+
+pub use active::{ActiveTheme, Themes};
+pub(crate) use answer::answer_watched;
+pub use answer::{Shown, SitePage, Wanted, WithoutTheme, answer};
+pub use built_in::BuiltInPages;
+pub(crate) use check::hidden_routes;
+pub use check::{NotShown, check_addresses, check_site};

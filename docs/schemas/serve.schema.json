@@ -6,7 +6,7 @@
   "$defs": {
     "serving": {
       "type": "object",
-      "required": ["outcome", "way", "url", "address", "environment", "commit", "fingerprint", "certificate", "index", "extensions"],
+      "required": ["outcome", "way", "url", "address", "environment", "commit", "fingerprint", "certificate", "index", "theme", "extensions"],
       "additionalProperties": false,
       "properties": {
         "outcome": { "const": "serving" },
@@ -53,10 +53,22 @@
           "description": "Whether the content index was already that of the commit, or had to be built.",
           "enum": ["reused", "built"]
         },
-        "extensions": {
-          "description": "The installed extensions of the commit, each checked completely and tried once at this start.",
+        "theme": {
+          "description": "How the site is shown: through its active theme, or on the built-in pages when it names none or the named one is not loaded (specs/025-theme-runtime contracts/whisper-cli.md).",
           "type": "object",
-          "required": ["loaded", "refused"],
+          "required": ["state", "id", "version", "routes"],
+          "additionalProperties": false,
+          "properties": {
+            "state": { "enum": ["active", "none", "not-loaded"] },
+            "id": { "description": "The theme that `site.theme` names, or `null`.", "type": ["string", "null"] },
+            "version": { "description": "The version of the active theme, or `null`.", "type": ["string", "null"] },
+            "routes": { "description": "The routes of the active theme, in the order of its manifest, such as `GET post`.", "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "extensions": {
+          "description": "The installed extensions of the commit, each checked completely, and those that run tried once at this start.",
+          "type": "object",
+          "required": ["loaded", "installed", "refused"],
           "additionalProperties": false,
           "properties": {
             "loaded": {
@@ -74,6 +86,20 @@
                   "capabilities": { "description": "What it requests and the policy grants it.", "type": "array", "items": { "type": "string" } },
                   "denied": { "description": "What it requests, can do without, and is not granted.", "type": "array", "items": { "type": "string" } },
                   "events": { "description": "The events it was registered for, in their order: those it subscribes to, without those it is not granted what they need for.", "type": "array", "items": { "type": "string" } }
+                }
+              }
+            },
+            "installed": {
+              "description": "Themes that are checked and do not show the site. They are not loaded.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["id", "version", "package"],
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "description": "Its name, `<publisher>/<name>`.", "type": "string" },
+                  "version": { "description": "Its version.", "type": "string" },
+                  "package": { "description": "Identifies everything in it, as for those that are loaded.", "type": "string" }
                 }
               }
             },

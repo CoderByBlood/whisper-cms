@@ -51,6 +51,7 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 4. **Extension Check**
    - Check every package in `extensions/<publisher>/<name>/` of the commit completely, as an install does: the digest of every file, the publisher's signature, the trust that the commit's policy gives the key, the manifest, the host interface, and the module (AD-073). Modules are checked four at a time, and only as many are held in memory as have 4 MiB together.
    - Compile a theme's templates: each is checked by the guard, given the escaper of every output's place, and compiled; a theme with any problem in its templates is refused with all of them, each at its file, line, and column (AD-085, AD-086). The compiled templates are kept for the life of the server.
+   - Of the themes, only the one that `site.theme` names goes further. Others are checked and reported as installed. When the named one is not installed, is no theme, or is refused, that is a warning, and the built-in pages show the site (AD-096).
    - Decide what each may use: what its manifest requests and the policy grants (AD-079). Without something that it requires, it is refused.
    - Prepare its module, and call its entry point `whispercms_start` once, if it has one, in the sandbox and under the ordinary limits. If that fails, it is refused.
    - A package that is refused is left out and reported as a warning with its reason; the site is served without it.
@@ -74,11 +75,11 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
    - The event bus is built from the loaded extensions: each subscription in a manifest, in the order of the extensions' names. A subscription to an event of requests is left out, with a warning, when the extension requests `observe-requests` as optional and is not granted it (AD-083).
 
 7. **Web Server Bootstrapping**
-   - Mount Theme page routes and Plugin endpoint routes in the web server.
+   - Give the web server the active theme with its routes, and later Plugin endpoint routes. A route of the theme at a fixed address that content has is a warning: content wins (AD-091).
    - Start the event bus and tracing layers. The handlers of `system.started` run, each within the limits of one invocation, before the server announces that it is ready and answers anyone.
    - Bind network ports and start the ingress controller. This comes last: until then nothing listens, so a server that cannot start never answers.
 
-`whisper serve` runs this sequence today, but for registering routes and agents (steps 6 and 7): it gets the repository, cloned or pulled; verifies every environment's commits; checks integrity; loads the configuration and the policy of the served commit; checks, prepares, and tries the extensions; builds the event bus from their subscriptions; opens the index, or rebuilds it when it is not of that commit; empties the folder media are delivered from; and listens (AD-064). Each step runs in a span and is reported, and the first that fails ends the start with the exit status of the command that checks the same thing. A remote that cannot be used is a warning when the repository is there: the site is served as it was last pulled. The report ends with the *state fingerprint*, over the environment, the commit, the configuration, the policy, the loaded extensions with what they are granted, and the content of the index, so two servers can show that they give the same answers.
+`whisper serve` runs this sequence today, but for registering endpoint routes and agents (steps 6 and 7): it gets the repository, cloned or pulled; verifies every environment's commits; checks integrity; loads the configuration and the policy of the served commit; checks, prepares, and tries the extensions; builds the event bus from their subscriptions; opens the index, or rebuilds it when it is not of that commit; empties the folder media are delivered from; and listens (AD-064). Each step runs in a span and is reported, and the first that fails ends the start with the exit status of the command that checks the same thing. A remote that cannot be used is a warning when the repository is there: the site is served as it was last pulled. The report ends with the *state fingerprint*, over the environment, the commit, the configuration, the policy, the loaded extensions with what they are granted, and the content of the index, so two servers can show that they give the same answers.
 
 8. **Ready State**
    - WhisperCMS listens for incoming requests.
@@ -125,7 +126,7 @@ Which of the four ways a site is served follows from the settings, and a way tha
 - **Persistence Layer (content index + Git)**
 
 ### **Sequence**
-Until themes (feature 25), step 2 ends the flow: `whisper serve` answers the health address, media, and redirects, and answers *no theme installed* (503) at every address where visitors see something. [The contract](../../specs/018-server-runtime/contracts/http.md) lists every answer.
+`whisper serve` runs this flow today for `GET` and `HEAD`. Response proposals, form submissions, and endpoint routes come with later features. [The contract](../../specs/025-theme-runtime/contracts/http.md) lists the answers of pages and assets.
 
 ![WhisperCMS Server Delivery](../diagrams/WhisperCMS-Flow-Server-Delivery.svg)
 
@@ -136,15 +137,15 @@ Until themes (feature 25), step 2 ends the flow: `whisper serve` answers the hea
    - What passes goes to the web server as `Admitted`; a request that was refused has asked the site for nothing (AD-068).
 
 2. **Routing**
-   - The web server matches request paths to the active Theme’s page routes and HTTP handlers (GET, POST, HEAD…), or to a Plugin's endpoint route.
-   - Theme selected based on site configuration and route patterns.
-   - The Theme decides whether request, content, and response events are dispatched to Plugins.
-   - A Theme handling a form submission validates the visitor input and may turn it into a change proposal; it never writes directly. Visitor personal data in the submission goes only to the operational store.
+   - The host resolves the address, in a fixed order: the health address, media, the theme's assets, what the content index has, redirects included, the addresses of the theme's own, and *not found* (AD-091). What it finds is a page kind, such as a post or an archive.
+   - The page kind chooses the route of the active theme, which its manifest lists; `fallback` answers every kind without a route of its own.
+   - Later, a Plugin's endpoint route is matched here too.
+   - A Theme handling a form submission, which comes with a later feature, validates the visitor input and may turn it into a change proposal; it never writes directly. Visitor personal data in the submission goes only to the operational store.
 
 3. **Event Dispatch (Request Stage)**
    - Event Bus emits typed request events.
    - Plugins subscribed to those events handle them in their sandboxes, under the host's execution budget.
-   - Today every admitted request is taken through the phases of `RequestPhases` (AD-081). In *observe*, the web server works out the answer and gives the event bus the facts of the request, its content, and its answer, but only when some handler subscribes; in *propose*, the handlers of `request.received`, `content.resolved`, and `response.answering` run, in this order, before the answer is sent. Their data passes only listed headers (AD-083). They share 40 million units and 50 ms in equal shares; what they do changes no answer yet.
+   - Today every admitted request is taken through the phases of `RequestPhases` (AD-081). In *observe*, the web server finds what is at the address; in *propose*, the handlers of `request.received` and `content.resolved` run, in this order, before the page is made; those of `response.answering` run at the end of *answer* (AD-094). Facts are gathered only when some handler subscribes. Their data passes only listed headers (AD-083). They share 40 million units and 50 ms in equal shares; what they do changes no answer yet.
 
 4. **Content Resolution**
    - The request's path is parsed and resolved against the content index at the current moment (AD-056): a malformed path is refused before any lookup; a trailing numbered page is split off; the rest is looked up by its folded key, or read as the shape of a date or author archive; the target is found only while visitors see it. A request written otherwise than the canonical address is redirected there. When visitors see nothing at the address, the redirect `site.toml` declares from it, or from the nearest address above it, applies; then what had the address in an earlier commit, if visitors see it; a chain is followed and answered with its last address (AD-059). Anything else is not found, a hidden item included. `whisper address resolve` runs this step today.
@@ -156,14 +157,17 @@ Until themes (feature 25), step 2 ends the flow: `whisper serve` answers the hea
 
 5. **Rendering**
    - The item's body becomes safe HTML at the current moment (AD-060, AD-061): the body is read from the index; its Markdown becomes HTML; limits are checked, each link to a content file is replaced by the item's address or, when visitors do not see the item, by its text alone, and headings get their anchors; the sanitizer comes last. The result is the same for the same commit, item, and moment. `whisper content render` runs this step today. A server keeps the result in memory with the interval in which it is valid, and reuses it for every moment inside (AD-066).
-   - The Theme supplies the rendering context (content + metadata).
-   - The host renders the associated precompiled template (AD-084): every value is escaped for its place, cleaned HTML is shown as it is, and a rendering stops with a reason, template, line, and column when it would be larger than 8 MiB or do more work than its budget. `whisper theme render` runs this step today, with a context from a file.
+   - The theme's handler gets the request and, when it asks, what was found. It may look up more published content, up to 20 times, from the same index and for the same moment (AD-093). It runs in a sandbox with places of its own, apart from those of plugins.
+   - It answers with a template and its context, or a redirect. A context refers to values of the host by their paths, such as `found.item.body`, so HTML never passes through the module (AD-092).
+   - The host renders the associated precompiled template (AD-084): every value is escaped for its place, cleaned HTML is shown as it is, and a rendering stops with a reason, template, line, and column when it would be larger than 8 MiB or do more work than its budget. `whisper theme render` runs this step alone, with a context from a file.
+   - A handler that fails, an answer that is refused, and a rendering that stops are one failure of the theme, and nothing of the page is sent. The visitor gets the built-in page of the same content, or a short error page at an address of the theme's own (AD-096). While the theme is in quarantine or has no free place, it is not called, with the same result.
+   - The page is sent with safe default headers, which the theme can only make stricter, and an `ETag`.
    - The host applies accepted transforms to the HTML stream.
 
 6. **Event Dispatch (Response Stage)**
    - Event Bus emits typed response events.
    - Plugins may return response proposals for header or body changes; the Theme decides which to apply.
-   - Today `response.answering` is handled in *propose*, and *apply* has nothing to apply: handlers that change answers come later.
+   - Today `response.answering` is handled at the end of *answer*, and *apply* has nothing to apply: handlers that change answers come later.
 
 7. **Response Completion**
    - Waits for all plugin event processing to finish or exhaust its budget.
@@ -371,7 +375,7 @@ The `whisper secret` commands find the instance and load its configuration as `w
 - **Re-keying (`whisper secret rekey`):** with the platform source, a new key is saved beside the current one as a pending entry, the store is re-sealed under it, and only then is the pending key made current. If the re-key is interrupted, the next command that opens the store finds that the pending key opens it and finishes the re-key. With `--new-key-file`, the store is re-sealed under the key in that file, and the operator then points the settings or variable at it. Either way the old key no longer opens the store.
 
 ## 6.9 Extension Development Flow
-**Summary:** An author builds a plugin into a package folder and tests it against the server's own checks and sandbox, on their own computer. No site, server, network, or key is used.
+**Summary:** An author builds a plugin or a theme into a package folder and tests it against the server's own checks and sandbox, on their own computer. No site, server, network, or key is used.
 
 ### **Actors**
 - **Author**
@@ -381,10 +385,10 @@ The `whisper secret` commands find the instance and load its configuration as `w
 
 ### **Sequence**
 
-![Building and Testing a Plugin](../diagrams/WhisperCMS-Flow-Extension-Build.svg)
+![Building and Testing an Extension](../diagrams/WhisperCMS-Flow-Extension-Build.svg)
 
 1. **Start**
-   - `whisper extension new FOLDER --id publisher/name --language rust|assemblyscript` writes a starter: the project's settings, a handler of `request.received` that logs the path, a test file, a README, and `.gitignore`. A folder that exists and is not empty, or an invalid identity, writes nothing.
+   - `whisper extension new FOLDER --id publisher/name --language rust|assemblyscript` writes a starter: the project's settings, a handler of `request.received` that logs the path, a test file, a README, and `.gitignore`. With `--kind theme` it is a theme with a handler for every page kind, templates, a light and a dark mode, and a small site to test with. A folder that exists and is not empty, or an invalid identity, writes nothing.
    - The starter's SDK is the repository at the tag of this version of `whisper`, or a local checkout with `--sdk PATH` (AD-090).
 
 2. **Build** (`whisper extension build`, in the span `whisper.extension.build`)
@@ -392,13 +396,14 @@ The `whisper secret` commands find the instance and load its configuration as `w
    - The settings are read: the identity, name, and optional capabilities from `[package.metadata.whispercms]` or the `"whispercms"` object, and the version, description, licence, and home page from the package itself. Each is checked as the manifest checks it.
    - The project is compiled through the `Toolchain` port. Rust is built with `cargo build --release --lib --target wasm32-unknown-unknown`, with `--locked` only when the project has a `Cargo.lock`, so a new project's first build writes one and later builds keep to it; flags from the environment and compiler wrappers are left out. AssemblyScript is compiled twice: once to find the handlers among its exports, then with generated entry points; Binaryen then runs its initializer at build time, so the module has no start section, which the host refuses. The compiler's own output is shown as it came.
    - The module is checked with the host's `ModuleReader` and the host interface's rules, so the build refuses what a site would, with the same reason.
-   - The manifest is composed (AD-088): its events from the handlers, its capabilities from the module's imports, plus `observe-requests` for events of requests, each `required` unless the settings name it optional. It is written in a fixed order, then parsed and checked as `whisper extension validate` does.
-   - `extension.toml` and `module.wasm` are written to the package folder, `package/` by default. A list of files and a signature there are removed, as they no longer match; any other file stops the build. It never seals or signs.
+   - The manifest is composed (AD-088): its events from the handlers, or a theme's routes, its capabilities from the module's imports, plus `observe-requests` for events of requests, each `required` unless the settings name it optional. It is written in a fixed order, then parsed and checked as `whisper extension validate` does.
+   - `extension.toml`, `module.wasm`, and a theme's `templates/` and `assets/` are written to the package folder, `package/` by default. A list of files and a signature there are removed, as they no longer match; any other file stops the build. It never seals or signs.
 
 3. **Test** (`whisper extension test`, in the span `whisper.extension.test`; or `cargo test` with `whispercms-test`, which runs the same command)
    - The package is checked as a server checks it, but for its list of files and its signature, and every test file is read and compared with the manifest. A refusal stops everything before anything runs.
    - Each test starts from a fresh state: its grants, decided by `Access::decide` as a server decides them, a new quarantine record, and `whispercms_start`, when the module exports it.
    - Each step's event is made by the host's own constructors and runs through the invocation path of a server, within the budget a server with this one plugin would give. The plugin's warning and error lines go to standard error, as a server writes them.
+   - A step of a theme's test asks for an address of the small site that the test file names. The harness checks and indexes the site as a server does, and answers through `themes::answer`.
    - What happened is compared with what the step expects, and only what it expects. Every difference is shown with its file, test, step, and field. The exit status is 0 when everything holds, and 1 when a test fails.
 
 4. **Publish**

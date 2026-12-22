@@ -1,4 +1,4 @@
-//! Plugins, and the tests written for them.
+//! Plugins and themes, and the tests written for them.
 
 use std::ffi::OsStr;
 use std::fmt::Write as _;
@@ -8,7 +8,7 @@ use crate::process::{Error, Whisper, failed};
 use crate::report::{Level, Outcome, Report};
 use crate::toml::{quoted, table};
 
-/// A built plugin.
+/// A built plugin or theme.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plugin {
     whisper: Whisper,
@@ -77,6 +77,8 @@ impl Plugin {
         Test {
             plugin: self.clone(),
             name: name.to_owned(),
+            site: None,
+            moment: None,
             grants: None,
             start: None,
             steps: Vec::new(),
@@ -84,17 +86,36 @@ impl Plugin {
     }
 }
 
-/// One test: what the site grants, and the events sent, in order.
+/// One test: what the site grants, and the events sent or the addresses asked for, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Test {
     plugin: Plugin,
     name: String,
+    site: Option<PathBuf>,
+    moment: Option<String>,
     grants: Option<Vec<String>>,
     start: Option<Expect>,
     steps: Vec<Step>,
 }
 
 impl Test {
+    /// Shows the site in the folder `site`, which has a `site.toml` and perhaps `content/` and `media/`:
+    /// a theme needs one to be asked for an address. It is relative to the current folder, which is the
+    /// project's in `cargo test`.
+    #[must_use]
+    pub fn site(mut self, site: impl AsRef<Path>) -> Self {
+        self.site = Some(site.as_ref().to_path_buf());
+        self
+    }
+
+    /// Asks for every address at `moment`, a date and a time with an offset, such as
+    /// `2026-12-21T09:00:00Z`: content that is dated later is not there yet.
+    #[must_use]
+    pub fn moment(mut self, moment: &str) -> Self {
+        self.moment = Some(moment.to_owned());
+        self
+    }
+
     /// Grants `capability`, such as `log`. A test that grants nothing this way grants everything
     /// the manifest requests.
     #[must_use]
@@ -129,7 +150,14 @@ impl Test {
     /// The test as a test file (contracts/test-file.md).
     #[must_use]
     pub fn to_file(&self) -> String {
-        let mut text = format!("format = 1\n\n[[test]]\nname = {}\n", quoted(&self.name));
+        let mut text = "format = 1\n".to_owned();
+        if let Some(site) = &self.site {
+            let _ = writeln!(text, "site = {}", quoted(&site.to_string_lossy()));
+        }
+        let _ = write!(text, "\n[[test]]\nname = {}\n", quoted(&self.name));
+        if let Some(moment) = &self.moment {
+            let _ = writeln!(text, "moment = {moment}");
+        }
         if let Some(grants) = &self.grants {
             let grants: Vec<String> = grants.iter().map(|grant| quoted(grant)).collect();
             let _ = writeln!(text, "grants = [{}]", grants.join(", "));
@@ -172,25 +200,37 @@ impl Test {
     }
 }
 
-/// An event sent to the plugin, with its inputs and what it must give.
+/// An event sent to a plugin or an address that a theme is asked for, with its inputs and what it must
+/// give.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {
-    send: &'static str,
+    key: &'static str,
+    of: String,
     inputs: Vec<(String, String)>,
     headers: Vec<(String, String)>,
     expect: Option<Expect>,
 }
 
 impl Step {
-    fn of(send: &'static str, inputs: Vec<(&str, String)>) -> Self {
+    fn of(send: &str, inputs: Vec<(&str, String)>) -> Self {
         Self {
-            send,
+            key: "send",
+            of: send.to_owned(),
             inputs: inputs
                 .into_iter()
                 .map(|(key, value)| (key.to_owned(), value))
                 .collect(),
             headers: Vec::new(),
             expect: None,
+        }
+    }
+
+    /// The page of a theme at `address`, a path and perhaps `?` and a query.
+    #[must_use]
+    pub fn get(address: &str) -> Self {
+        Self {
+            key: "get",
+            ..Self::of(address, Vec::new())
         }
     }
 
@@ -277,7 +317,7 @@ impl Step {
     }
 
     fn to_file(&self) -> String {
-        let mut text = format!("\n[[test.step]]\nsend = {}\n", quoted(self.send));
+        let mut text = format!("\n[[test.step]]\n{} = {}\n", self.key, quoted(&self.of));
         for (key, value) in &self.inputs {
             let _ = writeln!(text, "{key} = {value}");
         }
@@ -291,6 +331,35 @@ impl Step {
     }
 }
 
+/// A value that a template gets: `"Soup"`, `4`, `4.5`, or `true`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Given(String);
+
+impl From<&str> for Given {
+    fn from(text: &str) -> Self {
+        Self(quoted(text))
+    }
+}
+
+impl From<i64> for Given {
+    fn from(number: i64) -> Self {
+        Self(number.to_string())
+    }
+}
+
+impl From<f64> for Given {
+    fn from(number: f64) -> Self {
+        // `4.0`, never `4`, as Rust writes a number to read it again.
+        Self(format!("{number:?}"))
+    }
+}
+
+impl From<bool> for Given {
+    fn from(value: bool) -> Self {
+        Self(value.to_string())
+    }
+}
+
 /// What a step must give. Only what is given is compared.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Expect {
@@ -300,6 +369,14 @@ pub struct Expect {
     lines_left_out: Option<u64>,
     denied: Option<Vec<(String, u64)>>,
     out_of_phase: Option<Vec<(String, u64)>>,
+    route: Option<String>,
+    status: Option<u16>,
+    template: Option<String>,
+    headers: Vec<(String, String)>,
+    context: Vec<(String, String)>,
+    page: Vec<String>,
+    page_without: Vec<String>,
+    redirect: Option<String>,
 }
 
 impl Expect {
@@ -371,6 +448,62 @@ impl Expect {
         self
     }
 
+    /// That the route of `target` answers, such as `post`, `item:recipes`, or `/recipes/{name}/`.
+    #[must_use]
+    pub fn route(mut self, target: &str) -> Self {
+        self.route = Some(target.to_owned());
+        self
+    }
+
+    /// That the answer has `status`.
+    #[must_use]
+    pub const fn status(mut self, status: u16) -> Self {
+        self.status = Some(status);
+        self
+    }
+
+    /// That the page is made by `template`.
+    #[must_use]
+    pub fn template(mut self, template: &str) -> Self {
+        self.template = Some(template.to_owned());
+        self
+    }
+
+    /// That the page has the header `name` with `value`.
+    #[must_use]
+    pub fn header(mut self, name: &str, value: &str) -> Self {
+        self.headers.push((name.to_owned(), quoted(value)));
+        self
+    }
+
+    /// That the template gets `value` at `path`, such as `items.0.title`.
+    #[must_use]
+    pub fn context(mut self, path: &str, value: impl Into<Given>) -> Self {
+        self.context.push((path.to_owned(), value.into().0));
+        self
+    }
+
+    /// That `text` is in the page, as HTML.
+    #[must_use]
+    pub fn page(mut self, text: &str) -> Self {
+        self.page.push(quoted(text));
+        self
+    }
+
+    /// That `text` is not in the page.
+    #[must_use]
+    pub fn page_without(mut self, text: &str) -> Self {
+        self.page_without.push(quoted(text));
+        self
+    }
+
+    /// That the answer sends the visitor to `address`.
+    #[must_use]
+    pub fn redirect(mut self, address: &str) -> Self {
+        self.redirect = Some(address.to_owned());
+        self
+    }
+
     fn to_table(&self) -> String {
         let counts = |counts: &[(String, u64)]| {
             let pairs: Vec<(String, String)> = counts
@@ -392,6 +525,9 @@ impl Expect {
                 .collect();
             format!("[{}]", lines.join(", "))
         });
+        let texts =
+            |texts: &Vec<String>| (!texts.is_empty()).then(|| format!("[{}]", texts.join(", ")));
+        let named = |pairs: &Vec<(String, String)>| (!pairs.is_empty()).then(|| table(pairs));
         let pairs: Vec<(String, String)> = [
             (
                 "outcome",
@@ -405,6 +541,14 @@ impl Expect {
             ),
             ("denied", self.denied.as_deref().map(counts)),
             ("out-of-phase", self.out_of_phase.as_deref().map(counts)),
+            ("route", self.route.as_deref().map(quoted)),
+            ("status", self.status.map(|status| status.to_string())),
+            ("template", self.template.as_deref().map(quoted)),
+            ("headers", named(&self.headers)),
+            ("context", named(&self.context)),
+            ("page", texts(&self.page)),
+            ("page-without", texts(&self.page_without)),
+            ("redirect", self.redirect.as_deref().map(quoted)),
         ]
         .into_iter()
         .filter_map(|(key, value)| value.map(|value| (key.to_owned(), value)))

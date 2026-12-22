@@ -56,7 +56,8 @@ fn a_package_is_installed_replaced_and_left_alone() {
     let rest = |shop: &Shop| {
         format!(
             "in        {}\nIt takes effect once it is committed and a server starts with that \
-             commit.\nA signature says who made an extension, not that it is safe.\n",
+             commit.\nA signature says who made an extension, not that it is safe.\n\
+             routes\n  GET fallback\n",
             Shop::shown(&shop.installed())
         )
     };
@@ -69,7 +70,8 @@ fn a_package_is_installed_replaced_and_left_alone() {
     let before = contents(&shop.site());
     for args in [&[][..], &["--replace"]] {
         let (report, _) = shop.run(&install(&folder, args), 0);
-        let same = "acme/gallery 1.2.0 is already installed; nothing was changed\n";
+        let same = "acme/gallery 1.2.0 is already installed; nothing was changed\n\
+                    routes\n  GET fallback\n";
         assert_eq!(report, same);
     }
     assert_eq!(
@@ -239,7 +241,7 @@ fn a_package_of_another_host_interface_is_not_installed() {
             .unwrap();
         let folder = shop.offer("gallery", &package);
         let (_, errors) = shop.run(&install(&folder, &[]), 65);
-        for part in ["error[incompatible-host]", range, "0.3.0", who] {
+        for part in ["error[incompatible-host]", range, "0.3.1", who] {
             assert!(errors.contains(part), "{part} in {errors}");
         }
         assert!(!shop.installed().exists());

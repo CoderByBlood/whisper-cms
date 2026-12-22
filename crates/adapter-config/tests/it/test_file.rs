@@ -15,9 +15,12 @@ use adapter_config::{TestFileProblem, TomlFiles, test_file};
 use application::configuration::Position;
 use application::extensions::parse_manifest;
 use domain::content::{ContentKind, TypeSlug};
-use domain::extension::trial::{Expectation, Inputs, Level, Line, Outcome, Step, TestFile, Trial};
+use domain::extension::trial::{
+    Expectation, ExpectedAnswer, Get, Inputs, Level, Line, Outcome, Sent, Step, TestFile, Trial,
+};
 use domain::extension::{Capability, EventName, HostCall, Manifest};
 use domain::repository::CommitId;
+use domain::template::{Decimal, Value as Shown};
 
 /// The manifest of a plugin that subscribes to `event` and requests `capabilities` (TOML tables).
 fn manifest(event: &str, capabilities: &str) -> Manifest {
@@ -116,8 +119,10 @@ expect.outcome = "not-subscribed"
             .collect()
     };
     let expected = TestFile {
+        site: None,
         tests: vec![Trial {
             name: "everything".to_owned(),
+            moment: None,
             grants: Some([Capability::Log, Capability::ObserveRequests].into()),
             start: Some(Expectation {
                 outcome: Some(Outcome::Completed),
@@ -126,12 +131,12 @@ expect.outcome = "not-subscribed"
             }),
             steps: vec![
                 Step {
-                    inputs: Inputs::Request {
+                    sent: Sent::Event(Inputs::Request {
                         method: "POST".to_owned(),
                         path: "/hello".to_owned(),
                         query: Some("a=1".to_owned()),
                         headers: headers(&[("cookie", "x"), ("user-agent", "test")]),
-                    },
+                    }),
                     expect: Expectation {
                         outcome: Some(Outcome::Fault),
                         fault: Some("boom".to_owned()),
@@ -141,42 +146,43 @@ expect.outcome = "not-subscribed"
                         out_of_phase: Some(
                             [(HostCall::LogWrite, 1), (HostCall::EventsRead, 3)].into(),
                         ),
+                        ..Expectation::default()
                     },
                 },
                 Step {
-                    inputs: Inputs::Content {
+                    sent: Sent::Event(Inputs::Content {
                         kind: ContentKind::Custom(TypeSlug::new("gallery").unwrap()),
                         address: "/g/1/".to_owned(),
-                    },
+                    }),
                     expect: Expectation::default(),
                 },
                 Step {
-                    inputs: Inputs::Answering {
+                    sent: Sent::Event(Inputs::Answering {
                         status: 404,
                         headers: headers(&[("content-type", "text/html")]),
-                    },
+                    }),
                     expect: Expectation {
                         outcome: Some(Outcome::OverBudget),
                         ..Expectation::default()
                     },
                 },
                 Step {
-                    inputs: Inputs::Sent {
+                    sent: Sent::Event(Inputs::Sent {
                         status: 500,
                         bytes: 12,
                         complete: false,
                         milliseconds: 3,
-                    },
+                    }),
                     expect: Expectation::default(),
                 },
                 Step {
-                    inputs: Inputs::Started {
+                    sent: Sent::Event(Inputs::Started {
                         commit: commit.clone(),
-                    },
+                    }),
                     expect: Expectation::default(),
                 },
                 Step {
-                    inputs: Inputs::Stopping { commit },
+                    sent: Sent::Event(Inputs::Stopping { commit }),
                     expect: Expectation {
                         outcome: Some(Outcome::NotSubscribed),
                         ..Expectation::default()
@@ -199,7 +205,7 @@ fn what_is_not_given_is_its_default() {
     let steps: Vec<Step> = EventName::ALL
         .iter()
         .map(|name| Step {
-            inputs: Inputs::defaults(*name),
+            sent: Sent::Event(Inputs::defaults(*name)),
             expect: Expectation::default(),
         })
         .collect();
@@ -224,7 +230,10 @@ fn what_is_not_given_is_its_default() {
     let kinds: Vec<&Inputs> = pages.tests[0]
         .steps
         .iter()
-        .map(|step| &step.inputs)
+        .filter_map(|step| match &step.sent {
+            Sent::Event(inputs) => Some(inputs),
+            Sent::Get(_) => None,
+        })
         .collect();
     assert_eq!(
         kinds,
@@ -248,7 +257,7 @@ fn each_refusal_has_its_line_and_column() {
         // Line 4 is the first after the name.
         (
             "color = 1\n",
-            "4:1: `color` is not a key of a test; its keys are `name`, `grants`, `start`, and `step`",
+            "4:1: `color` is not a key of a test; its keys are `name`, `moment`, `grants`, `start`, and `step`",
         ),
         (
             "[[test.step]]\nsend = \"request.received\"\nstatus = 200\n",
@@ -264,7 +273,7 @@ fn each_refusal_has_its_line_and_column() {
         ),
         (
             "grants = [\"network\"]\n",
-            "4:11: a grant cannot be `network`; it is one of `log`, and `observe-requests`",
+            "4:11: a grant cannot be `network`; it is one of `log`, `observe-requests`, and `read-content`",
         ),
         (
             "[[test.step]]\nsend = \"response.sent\"\nbytes = -1\ncomplete = \"yes\"\n",
@@ -284,7 +293,7 @@ fn each_refusal_has_its_line_and_column() {
         ),
         (
             "[[test.step]]\nmethod = \"GET\"\n",
-            "4:1: a step must name the event it sends with `send`",
+            "4:1: a step must name the event it sends with `send`, or the address that a theme answers with `get`",
         ),
         (
             "[[test.step]]\nsend = 1\n",
@@ -300,7 +309,7 @@ fn each_refusal_has_its_line_and_column() {
         ),
         (
             "name2 = 1\nstart = 3\n",
-            "4:1: `name2` is not a key of a test; its keys are `name`, `grants`, `start`, and `step`",
+            "4:1: `name2` is not a key of a test; its keys are `name`, `moment`, `grants`, `start`, and `step`",
         ),
     ];
     for (test, expected) in cases {
@@ -331,7 +340,7 @@ fn each_refusal_has_its_line_and_column() {
     assert_eq!(
         refused_with("format = 1\nname = 1\ntest = 1\n"),
         [
-            "2:1: `name` is not a key of the file; its keys are `format`, and `test`",
+            "2:1: `name` is not a key of the file; its keys are `format`, `site`, and `test`",
             "3:8: `test` must be an array, not an integer",
         ]
     );
@@ -410,8 +419,8 @@ step = 2
 "#;
     let problems = refused(text, &hello());
     let expected = [
-        "4:11: a grant cannot be `root`; it is one of `log`, and `observe-requests`",
-        "5:21: `outcome` cannot be `fine`; it is one of `completed`, `fault`, `out-of-work`, `out-of-time`, `over-budget`, `busy`, `not-loaded`, `not-subscribed`, and `quarantined`",
+        "4:11: a grant cannot be `root`; it is one of `log`, `observe-requests`, and `read-content`",
+        "5:21: `outcome` cannot be `fine`; it is one of `completed`, `fault`, `out-of-work`, `out-of-time`, `over-budget`, `bad-answer`, `busy`, `not-loaded`, `not-subscribed`, `quarantined`, and `not-called`",
         "5:37: `fault` must be a string, not an integer",
         "5:49: a line must have a `text`",
         "5:59: `level` cannot be `loud`; it is one of `debug`, `info`, `warning`, and `error`",
@@ -420,11 +429,11 @@ step = 2
         "5:85: a line must have a `level`",
         "5:85: a line must have a `text`",
         "9:1: `path` is not a key of a `system.started` step; its keys are `send`, `expect`, and `commit`",
-        "11:16: `fault` is only for `outcome = \"fault\"`",
+        "11:16: `fault` is only for `outcome = \"fault\"` and `outcome = \"bad-answer\"`",
         "12:25: `lines-left-out` must be an integer, not a string",
-        "13:28: `root` is not a key of `denied`; its keys are `log`, and `observe-requests`",
+        "13:28: `root` is not a key of `denied`; its keys are `log`, `observe-requests`, and `read-content`",
         "14:39: `log.write` must be at least 0, not -1",
-        "14:43: `net.open` is not a key of `out-of-phase`; its keys are `log.write`, and `events.read`",
+        "14:43: `net.open` is not a key of `out-of-phase`; its keys are `log.write`, `events.read`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, and `content.read`",
         "15:8: `wish` is not a key of `expect`; its keys are `outcome`, `fault`, `lines`, `lines-left-out`, `denied`, and `out-of-phase`",
         "19:22: the header `accept` must be a string, not an integer",
         "20:10: `expect` must be a table, not an integer",
@@ -441,4 +450,185 @@ fn a_problem_shows_its_position_and_message() {
         message: "wrong".to_owned(),
     };
     assert_eq!(problem.to_string(), "3:7: wrong");
+}
+
+/// A theme that may read content.
+fn plain() -> Manifest {
+    let text = "schema = 1\nid = \"acme/plain\"\nversion = \"1.0.0\"\nkind = \"theme\"\n\
+                host_interface = \"^0.3\"\nroutes = [\"GET fallback\"]\n\
+                [capabilities.read-content]\nneed = \"required\"\n";
+    parse_manifest(&TomlFiles, Path::new("extension.toml"), text.as_bytes()).unwrap()
+}
+
+/// specs/025-theme-runtime/contracts/test-file.md.
+#[test]
+fn a_theme_is_asked_for_addresses_of_a_site() {
+    let text = r#"format = 1
+site = "../site"
+
+[[test]]
+name = "a page"
+moment = 2026-12-21T10:00:00+01:00
+
+[[test.step]]
+get = "/recipes/soup/?big=1"
+headers = { Cookie = "theme=dark" }
+
+[test.step.expect]
+outcome = "completed"
+route = "GET item:recipes"
+status = 200
+template = "recipe"
+headers = { Cache-Control = "no-cache" }
+page = ["<h1>Soup</h1>"]
+page-without = ["Draft"]
+redirect = "/new/"
+
+[test.step.expect.context]
+"item.title" = "Soup"
+"item.fields.servings" = 4
+"item.fields.rating" = 4.5
+"item.fields.vegan" = true
+"#;
+    let headers = |name: &str, value: &str| [(name.to_owned(), value.to_owned())].into();
+    let context = [
+        ("item.title", Shown::text("Soup")),
+        ("item.fields.servings", Shown::Integer(4)),
+        (
+            "item.fields.rating",
+            Shown::Decimal(Decimal::new(4.5).unwrap()),
+        ),
+        ("item.fields.vegan", Shown::Bool(true)),
+    ];
+    let expected = TestFile {
+        site: Some("../site".to_owned()),
+        tests: vec![Trial {
+            name: "a page".to_owned(),
+            moment: Some("2026-12-21T09:00:00Z".parse().unwrap()),
+            steps: vec![Step {
+                sent: Sent::Get(Get {
+                    address: "/recipes/soup/?big=1".to_owned(),
+                    headers: headers("cookie", "theme=dark"),
+                }),
+                expect: Expectation {
+                    outcome: Some(Outcome::Completed),
+                    answer: ExpectedAnswer {
+                        route: Some("GET item:recipes".to_owned()),
+                        status: Some(200),
+                        template: Some("recipe".to_owned()),
+                        headers: headers("cache-control", "no-cache"),
+                        context: context.map(|(path, value)| (path.to_owned(), value)).into(),
+                        page: vec!["<h1>Soup</h1>".to_owned()],
+                        page_without: vec!["Draft".to_owned()],
+                        redirect: Some("/new/".to_owned()),
+                    },
+                    ..Expectation::default()
+                },
+            }],
+            ..Trial::default()
+        }],
+    };
+    assert_eq!(test_file(text, &plain()), Ok(expected));
+}
+
+#[test]
+fn what_a_theme_is_asked_is_refused_at_its_place() {
+    let file = |step: &str| {
+        format!(
+            "format = 1\nsite = \"s\"\n[[test]]\nname = \"t\"\nmoment = 2026-12-21T09:00:00Z\n\
+             [[test.step]]\n{step}\n"
+        )
+    };
+    let cases = [
+        (
+            "get = \"about\"",
+            "7:7: `get` must be a path that begins with `/`, not `about`",
+        ),
+        ("get = 1", "7:7: `get` must be a string, not an integer"),
+        (
+            "get = \"/\"\nsend = \"request.received\"",
+            "8:1: `send` is not a key of a `get` step; its keys are `get`, `headers`, and `expect`",
+        ),
+        (
+            "get = \"/\"\nexpect.status = 99",
+            "8:17: `status` must be from 100 to 599, not 99",
+        ),
+        (
+            "get = \"/\"\nexpect.page = \"x\"",
+            "8:15: `page` must be an array, not a string",
+        ),
+        (
+            "get = \"/\"\nexpect.page = [1]",
+            "8:16: a text of `page` must be a string, not an integer",
+        ),
+        (
+            "get = \"/\"\nexpect.context = { item = [1] }",
+            "8:27: `item` must be a string, a number, or a boolean, not an array; name a part of it, such as `\"item.title\"`",
+        ),
+        (
+            "get = \"/\"\nexpect.context = { item = nan }",
+            "8:27: `item` must be a string, a number, or a boolean, not a floating-point number; name a part of it, such as `\"item.title\"`",
+        ),
+        (
+            "send = \"request.received\"",
+            "7:8: a theme handles no events; ask for an address with `get`",
+        ),
+    ];
+    for (step, expected) in cases {
+        let problems = refused(&file(step), &plain());
+        assert_eq!(
+            problems.first().map(String::as_str),
+            Some(expected),
+            "{step}"
+        );
+    }
+    let sends = "format = 1\n[[test]]\nname = \"t\"\n[[test.step]]\nsend = \"request.received\"\n\
+                 expect.route = \"post\"\n";
+    assert_eq!(
+        refused(sends, &hello()),
+        [
+            "6:8: `route` is not a key of `expect`; its keys are `outcome`, `fault`, `lines`, `lines-left-out`, `denied`, and `out-of-phase`",
+        ]
+    );
+    let asks = "[[test]]\nname = \"t\"\n[[test.step]]\nget = \"/\"\n";
+    assert_eq!(
+        refused(&format!("format = 1\n{asks}"), &plain()),
+        [
+            "1:1: a file with a `get` step must name the folder of its site with `site`",
+            "2:1: a test with a `get` step must say when it is asked with `moment`, such as `moment = 2026-12-21T09:00:00Z`",
+        ]
+    );
+    let test = "[[test]]\nname = \"t\"\n";
+    assert_eq!(
+        refused(&format!("format = 1\nsite = 5\n{test}"), &plain()),
+        ["2:8: `site` must be a string, not an integer"]
+    );
+    assert_eq!(
+        refused(
+            &format!("format = 1\nsite = \" \"\n{test}moment = 2026-12-21\n"),
+            &plain()
+        ),
+        [
+            "2:8: `site` must not be empty",
+            "5:10: `moment` must be a date and a time with an offset, such as 2026-12-21T09:00:00Z",
+        ]
+    );
+    assert_eq!(
+        refused(
+            &format!("format = 1\nsite = \"s\"\n{test}moment = 5\n"),
+            &plain()
+        ),
+        ["5:10: `moment` must be a date and a time with an offset, such as 2026-12-21T09:00:00Z",]
+    );
+    assert_eq!(
+        refused(
+            &format!("format = 1\nsite = \"s\"\n{test}[[test.step]]\nget = \"/\"\n"),
+            &hello()
+        ),
+        [
+            "2:8: `site` is only for the tests of a theme",
+            "3:1: a test with a `get` step must say when it is asked with `moment`, such as `moment = 2026-12-21T09:00:00Z`",
+            "6:7: only a theme answers addresses; send an event with `send`",
+        ]
+    );
 }

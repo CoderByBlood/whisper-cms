@@ -40,8 +40,9 @@ class Values {
     if (value != null) this.say("headers." + name, value);
   }
 
-  cut(names: string[]): void {
-    this.say("cut", names.join(","));
+  // `known` is whether the event's `wasCut` knows the first of `names`.
+  cut(names: string[], known: bool): void {
+    this.say(known ? "cut" : "cut, but not known", names.join(","));
   }
 
   // Writes the text in lines of at most `LINE` bytes of UTF-8, each cut at a character.
@@ -114,7 +115,7 @@ export function requestReceived(event: RequestReceived): void {
   values.say("path", event.path);
   values.optional("query", event.query);
   requestHeaders(values, event.headers);
-  values.cut(event.cut);
+  values.cut(event.cut, event.cut.length == 0 || event.wasCut(event.cut[0]));
   values.write();
 }
 
@@ -122,7 +123,7 @@ export function contentResolved(event: ContentResolved): void {
   const values = new Values();
   values.say("kind", event.kind);
   values.say("address", event.address);
-  values.cut(event.cut);
+  values.cut(event.cut, event.cut.length == 0 || event.wasCut(event.cut[0]));
   values.write();
 }
 
@@ -130,7 +131,7 @@ export function responseAnswering(event: ResponseAnswering): void {
   const values = new Values();
   values.say("status", event.status.toString());
   responseHeaders(values, event.headers);
-  values.cut(event.cut);
+  values.cut(event.cut, event.cut.length == 0 || event.wasCut(event.cut[0]));
   values.write();
 }
 
@@ -140,20 +141,20 @@ export function responseSent(event: ResponseSent): void {
   values.say("bytes", event.bytes.toString());
   values.say("complete", event.complete ? "true" : "false");
   values.say("milliseconds", event.milliseconds.toString());
-  values.cut(event.cut);
+  values.cut(event.cut, event.cut.length == 0 || event.wasCut(event.cut[0]));
   values.write();
 }
 
 export function systemStarted(event: SystemStarted): void {
   const values = new Values();
   values.say("commit", event.commit);
-  values.cut(event.cut);
+  values.cut(event.cut, event.cut.length == 0 || event.wasCut(event.cut[0]));
   values.write();
 }
 
 export function systemStopping(event: SystemStopping): void {
   const values = new Values();
   values.say("commit", event.commit);
-  values.cut(event.cut);
+  values.cut(event.cut, event.cut.length == 0 || event.wasCut(event.cut[0]));
   values.write();
 }

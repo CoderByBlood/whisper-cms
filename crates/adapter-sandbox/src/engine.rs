@@ -4,7 +4,7 @@
 use std::fmt;
 use std::time::Instant;
 
-use application::extensions::{Call, Invocation, Sandbox, SandboxError};
+use application::extensions::{Call, Invocation, Sandbox, SandboxError, Surroundings};
 use domain::extension::{Access, Ending, InvocationLimits};
 use wasmi::{
     CompilationMode, Config, CustomFuelCosts, Engine, Error, Func, Linker, Module, OperatorCost,
@@ -44,10 +44,14 @@ impl WasmSandbox {
 
 /// A module that is ready to run.
 ///
-/// It has an engine of its own, as an engine keeps everything that it ever translated.
+/// It has an engine of its own, as an engine keeps everything that it ever translated. Its clones share
+/// both.
+#[derive(Clone)]
 pub struct PreparedModule {
     engine: Engine,
     module: Module,
+    /// Whether it asks for the functions of themes, which cost every invocation if they are offered.
+    themed: bool,
 }
 
 impl fmt::Debug for PreparedModule {
@@ -65,17 +69,32 @@ impl Sandbox for WasmSandbox {
             .map_err(|error| SandboxError {
                 reason: reason(&error),
             })
-            .map(|module| PreparedModule { engine, module })
+            .map(|module| PreparedModule {
+                themed: module
+                    .imports()
+                    .any(|import| crate::theme::MODULES.contains(&import.module())),
+                engine,
+                module,
+            })
     }
 
-    fn run(&self, module: &Self::Module, call: &Call, access: &Access) -> Invocation {
+    fn run(
+        &self,
+        module: &Self::Module,
+        call: &Call,
+        access: &Access,
+        surroundings: &mut impl Surroundings,
+    ) -> Invocation {
         let deadline = Instant::now() + call.time.min(self.limits.time);
         let Some(_place) = self.places.take(deadline) else {
             return Invocation::ended(Ending::Busy);
         };
         let budget = call.work.min(self.limits.work);
         let mut run = Run {
-            store: Store::new(&module.engine, Host::new(self.limits, call)),
+            store: Store::new(
+                &module.engine,
+                Host::new(self.limits, call, surroundings, deadline),
+            ),
             limits: self.limits,
             budget,
             rest: budget,
@@ -91,6 +110,7 @@ impl Sandbox for WasmSandbox {
             lines_left_out: host.lines_left_out,
             denied: host.denied,
             out_of_phase: host.out_of_phase,
+            answer: host.answer,
         }
     }
 }
@@ -128,8 +148,8 @@ fn config(limits: &InvocationLimits) -> Config {
 }
 
 /// One invocation.
-struct Run {
-    store: Store<Host>,
+struct Run<'a, S> {
+    store: Store<Host<'a, S>>,
     limits: InvocationLimits,
     /// The work that the call may do.
     budget: u64,
@@ -138,12 +158,15 @@ struct Run {
     deadline: Instant,
 }
 
-impl Run {
+impl<S: Surroundings> Run<'_, S> {
     /// Makes an instance of `module` and calls the entry point of `call`, if it has that.
     fn play(&mut self, module: &PreparedModule, call: &Call, access: &Access) -> Ending {
         self.store.limiter(|host| host);
         let mut linker = Linker::new(&module.engine);
         link(&mut linker, access);
+        if module.themed {
+            crate::theme::link(&mut linker, access);
+        }
         // This cannot be interrupted, nor does the engine count it. Nothing of the module runs, and
         // no more data is copied than the module has.
         let instance = match linker.instantiate_and_start(&mut self.store, &module.module) {
@@ -161,8 +184,8 @@ impl Run {
         let first = self.limits.portion.min(self.rest);
         self.rest -= first;
         self.give(first);
-        match call.event {
-            Some(_) => self.call(function, call.arguments()),
+        match call.arguments() {
+            Some(arguments) => self.call(function, arguments),
             None => self.call(function, ()),
         }
     }
@@ -185,7 +208,9 @@ impl Run {
                         Ending::Completed
                     };
                 }
-                Ok(TypedResumableCall::HostTrap(trap)) => return ending(trap.host_error()),
+                Ok(TypedResumableCall::HostTrap(trap)) => {
+                    return trapped(self.store.data().late, trap.host_error());
+                }
                 Err(error) => return ending(&error),
             };
             let left = self.left();
@@ -221,6 +246,15 @@ impl Run {
     fn work(&self) -> u64 {
         let used = self.budget - self.rest - self.left() + self.store.data().debt;
         used.min(self.budget)
+    }
+}
+
+/// How a call ended that a function of the host stopped with `error`, as it was `late` or otherwise.
+fn trapped(late: bool, error: &Error) -> Ending {
+    if late {
+        Ending::OutOfTime
+    } else {
+        ending(error)
     }
 }
 

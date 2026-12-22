@@ -280,7 +280,7 @@ impl<I: ContentIndex> Visitors<'_, I> {
     }
 
     /// The address of `target`, if visitors see it.
-    pub(super) fn address_of(&self, target: &Target) -> Result<Option<Address>, IndexError> {
+    pub(crate) fn address_of(&self, target: &Target) -> Result<Option<Address>, IndexError> {
         self.shown(self.index.build().addresses(), target, PageNumber::FIRST)
     }
 
@@ -337,17 +337,9 @@ impl<I: ContentIndex> Visitors<'_, I> {
         let holds = match target {
             Target::Item(id) => return self.address(id).map(|address| address.filter(|_| first)),
             Target::Term(id) => self.term_holds(id, offset, first),
-            Target::Listing(kind) => self.items(*kind, offset, 1).map(any),
-            Target::Date { kind, date } => {
-                let (from, until) = date.range(&build.zone);
-                self.index
-                    .between(self.moment, *kind, from, until, offset, 1)
-                    .map(any)
+            Target::Listing(kind) | Target::Date { kind, .. } | Target::Author { kind, .. } => {
+                self.held(target, *kind, offset, 1).map(any)
             }
-            Target::Author { kind, name } => self
-                .index
-                .by_author(self.moment, *kind, name, offset, 1)
-                .map(any),
         };
         holds.map(|holds| {
             holds

@@ -1,11 +1,15 @@
 //! A host for native unit tests of handlers.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
+use serde::Deserialize;
+
+use crate::theme::{Found, Item, Listing, Request, Site};
 use crate::{Event, Host, Level};
 
-/// A [`Host`] for native unit tests: it records the lines that a handler writes, and gives the
-/// event that it was set up with.
+/// A [`Host`] and a [`Site`] for native unit tests: it records the lines that a handler writes, and
+/// gives the event, the request, and the content that it was set up with.
 ///
 /// It decides nothing as a server does: it neither checks phases, nor cuts lines, nor counts
 /// work. To run a plugin as a server would, use `whisper extension test` or the crate
@@ -28,6 +32,17 @@ pub struct Recorder {
     denying: bool,
     limit: Option<usize>,
     event: Option<Vec<u8>>,
+    request: Option<Vec<u8>>,
+    found: Option<Vec<u8>>,
+    assets: BTreeMap<String, String>,
+    /// The items by address, and by kind; `None` when the site does not grant `read-content`.
+    at: BTreeMap<String, Item>,
+    kinds: BTreeMap<String, Vec<Item>>,
+    refusing: Option<i32>,
+    /// What the last lookup gave.
+    lookup: RefCell<Vec<u8>>,
+    /// The answers that were given.
+    answers: RefCell<Vec<Vec<u8>>>,
     // Interior mutability: a handler writes through `&self`, as it does to the real host.
     lines: RefCell<Vec<(Level, String)>>,
 }
@@ -60,6 +75,80 @@ impl Recorder {
         self
     }
 
+    /// The same host, which is asked to answer `request`.
+    #[must_use]
+    pub fn with_request(mut self, request: &Request) -> Self {
+        self.request = serde_json::to_vec(request).ok();
+        self
+    }
+
+    /// The same host, which has `found` at the address.
+    #[must_use]
+    pub fn with_found(mut self, found: &Found) -> Self {
+        self.found = Some(found.to_json());
+        self
+    }
+
+    /// The same host, where a lookup finds `item` at `address`.
+    #[must_use]
+    pub fn with_item(mut self, address: &str, item: Item) -> Self {
+        self.at.insert(address.to_owned(), item);
+        self
+    }
+
+    /// The same host, where a lookup of items of `kind` finds `items`. It gives the page that is asked
+    /// for, 10 items when no number is, and heeds neither terms, authors, dates, fields, nor an order.
+    #[must_use]
+    pub fn with_items(mut self, kind: &str, items: Vec<Item>) -> Self {
+        self.kinds.insert(kind.to_owned(), items);
+        self
+    }
+
+    /// The same host, where the theme's file `path` below `assets/` has `address`.
+    #[must_use]
+    pub fn with_asset(mut self, path: &str, address: &str) -> Self {
+        self.assets.insert(path.to_owned(), address.to_owned());
+        self
+    }
+
+    /// The same host, as on a site that does not grant `read-content`.
+    #[must_use]
+    pub fn denying_content(mut self) -> Self {
+        self.refusing = Some(-2);
+        self
+    }
+
+    /// The same host, for a handler that has looked up as much as it may.
+    #[must_use]
+    pub fn over_lookups(mut self) -> Self {
+        self.refusing = Some(-3);
+        self
+    }
+
+    /// The answers that the host was given, in order, as JSON. Calling a handler gives its answer to
+    /// the test, not to the host.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn answers(&self) -> Vec<Vec<u8>> {
+        self.answers.borrow().clone()
+    }
+
+    /// The page of `items` that `asked` asks for.
+    fn listing(items: &[Item], asked: &Asked) -> Listing {
+        let size = usize::from(asked.per_page.unwrap_or(10).max(1));
+        let page = asked.page.unwrap_or(1).max(1);
+        let pages = items.chunks(size);
+        let at = usize::try_from(page - 1).unwrap_or(usize::MAX);
+        let shown = pages.clone().nth(at).unwrap_or_default();
+        Listing {
+            items: shown.to_vec(),
+            page,
+            pages: u64::try_from(pages.len()).unwrap_or(u64::MAX),
+            total: u64::try_from(items.len()).unwrap_or(u64::MAX),
+            ..Listing::default()
+        }
+    }
+
     /// The lines that were written, in order.
     #[must_use]
     pub fn lines(&self) -> Vec<(Level, String)> {
@@ -81,12 +170,68 @@ impl Host for Recorder {
     }
 
     fn read(&self, into: &mut [u8]) -> i32 {
-        let Some(data) = &self.event else {
-            return -1;
-        };
+        copy(self.event.as_deref(), into)
+    }
+}
+
+/// What the recorder heeds of a lookup.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Asked {
+    item: Option<String>,
+    items: String,
+    page: Option<u32>,
+    per_page: Option<u8>,
+}
+
+/// Copies `data` into `into`, if it fits, and gives its length; `-1` when there is none.
+fn copy(data: Option<&[u8]>, into: &mut [u8]) -> i32 {
+    data.map_or(-1, |data| {
         if let Some(room) = into.get_mut(..data.len()) {
             room.copy_from_slice(data);
         }
         i32::try_from(data.len()).unwrap_or(i32::MAX)
+    })
+}
+
+impl Site for Recorder {
+    fn read_request(&self, into: &mut [u8]) -> i32 {
+        copy(self.request.as_deref(), into)
+    }
+
+    fn read_found(&self, into: &mut [u8]) -> i32 {
+        copy(self.found.as_deref(), into)
+    }
+
+    fn read_asset(&self, name: &str, into: &mut [u8]) -> i32 {
+        let address = self.assets.get(name);
+        address.map_or(-3, |address| copy(Some(address.as_bytes()), into))
+    }
+
+    fn answer(&self, answer: &[u8]) -> i32 {
+        self.answers.borrow_mut().push(answer.to_vec());
+        0
+    }
+
+    fn find(&self, lookup: &[u8]) -> i32 {
+        if let Some(refused) = self.refusing {
+            return refused;
+        }
+        let asked: Asked = serde_json::from_slice(lookup).unwrap_or_default();
+        let found = asked.item.as_ref().map_or_else(
+            || {
+                let items = self.kinds.get(&asked.items);
+                let listing = items.map(|items| Self::listing(items, &asked));
+                serde_json::to_vec(&listing)
+            },
+            |address| serde_json::to_vec(&self.at.get(address)),
+        );
+        let mut last = self.lookup.borrow_mut();
+        *last = found.unwrap_or_default();
+        i32::try_from(last.len()).unwrap_or(i32::MAX)
+    }
+
+    fn read_lookup(&self, into: &mut [u8]) -> i32 {
+        copy(Some(&self.lookup.borrow()), into)
     }
 }

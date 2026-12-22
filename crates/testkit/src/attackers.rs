@@ -299,8 +299,8 @@ pub struct HostileHandler {
     pub name: &'static str,
     /// Where the host calls it: `$run` is exported as that.
     pub entry: EntryPoint,
-    /// The fields of the module, in text form, which can read events with `$read` and write to
-    /// the log with `$write`.
+    /// The fields of the module, in text form, which can read events with `$read`, write to the
+    /// log with `$write`, and in a route answer with `$answer`.
     fields: &'static str,
     /// How it must end.
     pub expected: Expected,
@@ -310,15 +310,17 @@ impl HostileHandler {
     /// The module.
     #[must_use]
     pub fn module(&self) -> Vec<u8> {
-        let export = match self.entry {
-            EntryPoint::Start => "whispercms_start",
-            EntryPoint::Event => "whispercms_event",
+        let export = self.entry.export();
+        let answer = if self.entry == EntryPoint::Route {
+            "(import \"whispercms:theme\" \"answer\" (func $answer (param i32 i32) (result i32)))"
+        } else {
+            ""
         };
         modules::text(&format!(
             "(module \
              (import \"whispercms:events\" \"read\" (func $read (param i32 i32) (result i32))) \
              (import \"whispercms:log\" \"write\" \
-             (func $write (param i32 i32 i32) (result i32))) \
+             (func $write (param i32 i32 i32) (result i32))) {answer} \
              {} (export \"{export}\" (func $run)))",
             self.fields
         ))
@@ -380,6 +382,13 @@ const HANDLERS: &[(&str, EntryPoint, &str, Expected)] = &[
             (drop (memory.grow (i32.const 1)))
             (drop (call $read (i32.const 131000) (i32.const 1000))))",
         Fault(ADDRESS),
+    ),
+    (
+        "answers again and again",
+        EntryPoint::Route,
+        "(memory (export \"memory\") 1) (func $run (param i32 i32)
+            (loop (drop (call $answer (i32.const 0) (i32.const 65536))) (br 0)))",
+        Stopped,
     ),
 ];
 

@@ -1,0 +1,283 @@
+//! What was found at an address, and what lookups give: items, listings, and terms.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+/// HTML of the site, such as the body of a post. It stays with the host, which puts it in its place
+/// when the template is rendered: a handler can only pass it on.
+///
+/// ```
+/// use whispercms::theme::{Answer, Html};
+///
+/// let body = Html::example("found.item.body");
+/// let answer = Answer::page("post").with("body", &body);
+/// assert_eq!(answer, Answer::page("post").value("body", "found.item.body"));
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Html {
+    #[serde(rename = "$value")]
+    path: String,
+}
+
+impl Html {
+    /// The HTML that the host has at `path`, for native tests.
+    #[must_use]
+    pub fn example(path: &str) -> Self {
+        Self {
+            path: path.to_owned(),
+        }
+    }
+}
+
+/// An item or a page that something refers to.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Link {
+    /// Its title.
+    pub title: String,
+    /// Its address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+}
+
+/// The value of a field that the site declares for a type.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum FieldValue {
+    /// True or false.
+    Bool(bool),
+    /// A whole number.
+    Integer(i64),
+    /// A number.
+    Decimal(f64),
+    /// Text, a choice, a date, or the address of a file or a page.
+    Text(String),
+    /// Several values.
+    List(Vec<FieldValue>),
+    /// Another item.
+    Link(Link),
+}
+
+/// A term of a taxonomy, such as a category.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Term {
+    /// Its taxonomy, such as `categories`; only what an archive is of has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub taxonomy: Option<String>,
+    /// Its name for people.
+    pub name: String,
+    /// Its name in addresses.
+    pub slug: String,
+    /// Its path in its taxonomy, such as `guides/rust`.
+    pub path: String,
+    /// What it is about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The address of its archive.
+    pub address: String,
+    /// The terms above it, the highest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub parents: Vec<Term>,
+}
+
+/// The period of an archive.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Period {
+    /// The year.
+    pub year: i32,
+    /// The month, from 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub month: Option<u8>,
+    /// The day, from 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub day: Option<u8>,
+}
+
+/// A published item: a post, a page, or an item of a type that the site declares.
+///
+/// ```
+/// use whispercms::theme::Item;
+///
+/// let item = Item { title: "Soup".to_owned(), ..Item::default() };
+/// assert_eq!(item.image, None);
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Item {
+    /// `post`, `page`, or `item`.
+    pub kind: String,
+    /// `post`, `page`, or the name of its type.
+    #[serde(rename = "type")]
+    pub type_name: String,
+    /// Its title.
+    pub title: String,
+    /// Its address.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// Its name in its address.
+    pub slug: String,
+    /// When it was published, such as `2026-12-21T09:00:00Z`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    /// When it was changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated: Option<String>,
+    /// Who wrote it.
+    pub author: String,
+    /// Its beginning, as text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub excerpt: Option<String>,
+    /// Whether it is kept before others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sticky: Option<bool>,
+    /// The address of its image.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// The page above it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<Link>,
+    /// Its terms, by taxonomy.
+    pub terms: BTreeMap<String, Vec<Term>>,
+    /// The fields that the site declares for its type.
+    pub fields: BTreeMap<String, FieldValue>,
+    /// Its body: that of the item at the address, and of items that were looked up with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<Html>,
+}
+
+/// A page of items: a listing, an archive, or what a lookup gave.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Listing {
+    /// The items.
+    pub items: Vec<Item>,
+    /// Which page it is, from 1.
+    pub page: u32,
+    /// How many pages there are.
+    pub pages: u64,
+    /// How many items there are on all pages.
+    pub total: u64,
+    /// The address of the page before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous: Option<String>,
+    /// The address of the page after.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+    /// The type of the items, in a listing.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub type_name: Option<String>,
+    /// The term, in an archive of one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub term: Option<Term>,
+    /// The author, in an archive of one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    /// The period, in an archive of one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<Period>,
+}
+
+/// What was found at the address.
+///
+/// ```
+/// use whispercms::theme::{Found, Item};
+///
+/// let found = Found::of_item("post", Item { title: "Soup".to_owned(), ..Item::default() });
+/// assert_eq!(found.kind(), "post");
+/// assert_eq!(found.item().map(|item| item.title), Some("Soup".to_owned()));
+/// ```
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Found {
+    kind: String,
+    item: Option<Item>,
+    listing: Option<Listing>,
+}
+
+/// The fields that every kind of page has.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Head {
+    kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    item: Option<Item>,
+}
+
+impl Found {
+    /// What was found at the address of an item: `kind` is `post`, `page`, or `item`.
+    #[must_use]
+    pub fn of_item(kind: &str, item: Item) -> Self {
+        Self {
+            kind: kind.to_owned(),
+            item: Some(item),
+            listing: None,
+        }
+    }
+
+    /// What was found at the address of a listing: `kind` is `home`, `listing`, `archive`,
+    /// `author-archive`, or `date-archive`.
+    #[must_use]
+    pub fn of_listing(kind: &str, listing: Listing) -> Self {
+        Self {
+            kind: kind.to_owned(),
+            item: None,
+            listing: Some(listing),
+        }
+    }
+
+    /// The kind of page: `home`, `post`, `page`, `item`, `listing`, `archive`, `author-archive`,
+    /// `date-archive`, `not-found`, or `address` for an address of the theme's own.
+    #[must_use]
+    pub fn kind(&self) -> &str {
+        &self.kind
+    }
+
+    /// The item, on a page of one.
+    #[must_use]
+    pub fn item(self) -> Option<Item> {
+        self.item
+    }
+
+    /// The listing, on a page of one.
+    #[must_use]
+    pub fn listing(self) -> Option<Listing> {
+        self.listing
+    }
+
+    /// Reads what the host found.
+    pub(super) fn from_json(data: &[u8]) -> Result<Self, serde_json::Error> {
+        let Head { kind, item } = serde_json::from_slice(data)?;
+        let single = item.is_some() || ["", "not-found", "address"].contains(&kind.as_str());
+        let listing = if single {
+            None
+        } else {
+            Some(serde_json::from_slice(data)?)
+        };
+        Ok(Self {
+            kind,
+            item,
+            listing,
+        })
+    }
+
+    /// The data as the host would give it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn to_json(&self) -> Vec<u8> {
+        let head = Head {
+            kind: self.kind.clone(),
+            item: self.item.clone(),
+        };
+        let parts = [
+            serde_json::to_value(head),
+            serde_json::to_value(&self.listing),
+        ];
+        let fields = parts.into_iter().flatten().filter_map(|part| match part {
+            serde_json::Value::Object(fields) => Some(fields),
+            _ => None,
+        });
+        let fields: serde_json::Map<_, _> = fields.flatten().collect();
+        super::json(&fields)
+    }
+}

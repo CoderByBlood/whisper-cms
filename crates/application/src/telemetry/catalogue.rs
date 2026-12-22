@@ -270,6 +270,32 @@ pub const TEMPLATE_RENDER_DURATION: Histogram = Histogram::new(
     &["outcome"],
 );
 
+/// Pages that a theme was wanted for; `outcome` is `page`, `redirect`, `unread` (the site itself could
+/// not be read), or why a built-in page or none was shown: `no-theme`, `failed`, `quarantined`, or
+/// `busy`.
+pub const THEME_ANSWERS: Counter = Counter::new(
+    "whisper.theme.answers",
+    Unit::Count,
+    "Pages that a theme was wanted for.",
+    &["outcome"],
+);
+
+/// Time until such a page was ready; `outcome` as for [`THEME_ANSWERS`].
+pub const THEME_ANSWER_DURATION: Histogram = Histogram::new(
+    "whisper.theme.answer.duration",
+    Unit::Seconds,
+    "Time until a page that a theme was wanted for was ready.",
+    &["outcome"],
+);
+
+/// What handlers of themes asked of the site; `outcome` is `found`, `nothing`, `refused`, or `failed`.
+pub const THEME_LOOKUPS: Counter = Counter::new(
+    "whisper.theme.lookups",
+    Unit::Count,
+    "What handlers of themes asked of the site.",
+    &["outcome"],
+);
+
 /// Every metric. A metric not listed here is not exported.
 pub const CATALOGUE: &[Metric] = &[
     COMMAND_DURATION.metric(),
@@ -303,6 +329,9 @@ pub const CATALOGUE: &[Metric] = &[
     CONTENT_RENDERS.metric(),
     TEMPLATE_RENDERINGS.metric(),
     TEMPLATE_RENDER_DURATION.metric(),
+    THEME_ANSWERS.metric(),
+    THEME_ANSWER_DURATION.metric(),
+    THEME_LOOKUPS.metric(),
 ];
 
 /// Name endings that repeat the unit, which the unit field already gives.

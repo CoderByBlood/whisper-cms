@@ -5,12 +5,11 @@ use std::net::SocketAddr;
 
 use adapter_http::{IngressRules, Listening, Server, ServingCertificates};
 use application::certificates::{CertificateUse, Proof};
-use application::serving::Answer;
 use domain::address::HEALTH_ADDRESS;
 use domain::configuration::BaseAddress;
 use domain::ingress::{RateLimit, TrustedProxies};
 use domain::serving_way::SiteHosts;
-use testkit::fakes::FakeAnswers;
+use testkit::fakes::{FakeAnswers, page};
 use testkit::http::{Connection, Reply};
 
 use crate::support::{ANY, Encrypted, limits, rules};
@@ -32,7 +31,7 @@ fn raw(address: SocketAddr, text: &str) -> Reply {
 
 #[test]
 fn everyone_is_sent_to_the_same_address_of_the_site() {
-    let site = Encrypted::new(FakeAnswers::default().with("/", Answer::NoTheme { item: None }));
+    let site = Encrypted::new(FakeAnswers::default().with("/", page("hello")));
     for (target, host) in [
         ("/", "example.com"),
         ("/a/b?c=d&e", "example.com:80"),

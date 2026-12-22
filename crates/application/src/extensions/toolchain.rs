@@ -1,4 +1,4 @@
-//! The port that builds plugin projects: it tells their language, reads their settings, and
+//! The port that builds the projects of plugins and themes: it tells their language, reads their settings, and
 //! compiles them (specs/024-extension-sdk/contracts/library-api.md).
 
 use std::path::{Path, PathBuf};
@@ -38,7 +38,7 @@ pub enum ToolchainError {
     },
 }
 
-/// Builds plugin projects with their own language's tools. Runs programs only in the project's
+/// Builds projects of plugins and themes with their own language's tools. Runs programs only in the project's
 /// folder and the folder where it builds.
 pub trait Toolchain {
     /// The language of the project at `project`: Rust when it has a `Cargo.toml`, `AssemblyScript` when
@@ -60,12 +60,14 @@ pub trait Toolchain {
     fn settings(&self, project: &Path, language: Language) -> Result<RawSettings, ToolchainError>;
 
     /// Compiles the project at `project`, in `language`, into a module, with the events that it
-    /// handles and the range of the host interface that its SDK works with.
+    /// handles, or the routes that it answers, and the range of the host interface that its SDK works
+    /// with.
     ///
     /// # Errors
     ///
     /// [`ToolchainError::Missing`] when a program is not installed, [`ToolchainError::Failed`] with
     /// the compiler's own output when it fails, and [`ToolchainError::Refused`] when the project
-    /// is not a plugin of the SDK, such as an export that is no event.
+    /// is not one of the SDK, such as an export that is no event, or a route that is none or
+    /// conflicts with another.
     fn compile(&self, project: &Path, language: Language) -> Result<Built, ToolchainError>;
 }

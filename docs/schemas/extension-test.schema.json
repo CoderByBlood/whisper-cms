@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "whisper extension test report",
-  "description": "What `whisper extension test --format json` reports (specs/024-extension-sdk contracts/whisper-cli.md and contracts/test-file.md). `outcome` says which of the reports it is.",
+  "description": "What `whisper extension test --format json` reports (specs/024-extension-sdk contracts/whisper-cli.md and contracts/test-file.md, specs/025-theme-runtime contracts/test-file.md). `outcome` says which of the reports it is.",
   "oneOf": [
     {
       "$ref": "#/$defs/tested"
@@ -91,7 +91,9 @@
         "lines_left_out",
         "denied",
         "out_of_phase",
-        "differences"
+        "differences",
+        "get",
+        "answer"
       ],
       "additionalProperties": false,
       "properties": {
@@ -101,9 +103,10 @@
           "minimum": 0
         },
         "send": {
-          "description": "The event sent, or `start`.",
+          "description": "The event sent, `get` for an address that a theme is asked for, or `start`.",
           "enum": [
             "start",
+            "get",
             "request.received",
             "content.resolved",
             "response.answering",
@@ -118,14 +121,16 @@
             "fault",
             "out-of-work",
             "out-of-time",
+            "bad-answer",
             "busy",
             "not-loaded",
             "not-subscribed",
-            "quarantined"
+            "quarantined",
+            "not-called"
           ]
         },
         "fault": {
-          "description": "The reason of a fault.",
+          "description": "The reason of a fault or of a bad answer.",
           "type": [
             "string",
             "null"
@@ -203,6 +208,60 @@
               }
             }
           }
+        },
+        "get": {
+          "description": "The address that a theme is asked for, with its query; null for any other step.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "answer": {
+          "description": "What the theme answered; null when it did not, and for any other step.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "route",
+            "status",
+            "headers",
+            "template",
+            "redirect"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "route": {
+              "description": "The target of the route that answered, such as `post` or `/recipes/{name}/`.",
+              "type": "string"
+            },
+            "status": {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 599
+            },
+            "headers": {
+              "description": "The headers of the page by their names in lower case; those with the same name are joined with `, `. Empty for a redirect.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "template": {
+              "description": "The template of the page; null for a redirect.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "redirect": {
+              "description": "Where it sends the visitor; null for a page.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
         }
       }
     },
@@ -225,7 +284,7 @@
           "const": "refused"
         },
         "reason": {
-          "description": "`not-built`, `no-tests`, `unreadable-test-file`, `invalid-test-file`, `not-found`, `unreadable`, or the code of the package's first problem, such as `incompatible-host`.",
+          "description": "`not-built`, `no-tests`, `unreadable-test-file`, `invalid-test-file`, `invalid-site`, `not-found`, `unreadable`, or the code of the package's first problem, such as `incompatible-host`.",
           "type": "string"
         },
         "message": {
@@ -233,7 +292,7 @@
           "type": "string"
         },
         "files": {
-          "description": "The package's files with problems, as `whisper extension validate` reports them; empty when the reason is none of the package.",
+          "description": "The files with problems of the package, or of the site of the tests, as `whisper extension validate` reports them; empty for any other reason.",
           "type": "array"
         }
       }

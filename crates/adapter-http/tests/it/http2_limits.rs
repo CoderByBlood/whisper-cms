@@ -6,9 +6,8 @@
 use std::time::{Duration, Instant};
 
 use adapter_http::Limits;
-use application::serving::Answer;
 use domain::media::MediaType;
-use testkit::fakes::{FakeAnswers, Gate};
+use testkit::fakes::{FakeAnswers, Gate, page};
 use testkit::http2::{Frame, Frames, frame, head, kind};
 
 use crate::support::{Encrypted, HOST, limits, rules};
@@ -21,11 +20,10 @@ fn site(limits: Limits) -> Encrypted {
 
 /// A site that has `answers` too.
 fn site_with(limits: Limits, answers: FakeAnswers) -> Encrypted {
-    let answers = answers.with("/", Answer::NoTheme { item: None }).with_file(
-        "/large",
-        &vec![7; 400_000],
-        MediaType::UNKNOWN,
-    );
+    let answers =
+        answers
+            .with("/", page("hello"))
+            .with_file("/large", &vec![7; 400_000], MediaType::UNKNOWN);
     Encrypted::by(
         adapter_http::IngressRules {
             rate_limit: None,
@@ -63,7 +61,7 @@ fn is_closed(site: &Encrypted, mut frames: Frames, more: impl Fn(u32) -> Vec<u8>
     }
     let browser = site.http2();
     let reply = browser.ask("GET", "https://example.com/", &[]).unwrap();
-    assert_eq!(reply.status, 503);
+    assert_eq!(reply.status, 200);
 }
 
 /// The number of the request in a round.
@@ -241,7 +239,7 @@ fn a_connection_without_requests_is_closed_after_its_time() {
 
     let browser = site.http2();
     let ask = || browser.ask("GET", "https://example.com/", &[]);
-    assert_eq!(ask().unwrap().status, 503);
+    assert_eq!(ask().unwrap().status, 200);
     std::thread::sleep(Duration::from_secs(2));
     assert!(ask().is_err());
 }
@@ -262,7 +260,7 @@ fn a_visitor_is_not_cut_off_for_an_answer_that_takes_long() {
     gate.reached(1);
     std::thread::sleep(Duration::from_secs(1));
     gate.open();
-    assert_eq!(browser.answer(pending).unwrap().status, 503);
+    assert_eq!(browser.answer(pending).unwrap().status, 200);
 }
 
 #[test]

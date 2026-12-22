@@ -6,6 +6,7 @@ use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
 use application::serving::{Kept, RenderedItems, Validity};
+use domain::address::Target;
 use domain::content::{ContentId, ContentKind, ContentPath};
 use domain::html::RenderedContent;
 use jiff::Timestamp;
@@ -71,6 +72,42 @@ fn at_once(items: &impl RenderedItems, id: &ContentId) -> (usize, bool) {
     (made.load(Ordering::SeqCst), alike)
 }
 
+/// What `items` says that the listing of posts holds of `kind` at `second`, which is counted as
+/// `number` if it must be.
+fn counts(items: &impl RenderedItems, kind: ContentKind, second: i64, number: u64) -> Option<u64> {
+    let target = Target::Listing(ContentKind::Post);
+    let validity = kept("").validity;
+    items
+        .get_or_count(&target, kind, at(second), || {
+            Ok::<_, ()>((number, validity))
+        })
+        .ok()
+}
+
+/// Whether the sizes of listings are kept for as long as they are valid, and no others are given.
+fn keeps_counts(items: &impl RenderedItems) -> bool {
+    let (post, page) = (ContentKind::Post, ContentKind::Page);
+    let target = Target::Listing(post);
+    let failed = items.get_or_count(&target, post, at(15), || Err("no"));
+    let other = Target::Listing(page);
+    let others = (0..5_000).all(|day| {
+        let date = domain::address::ArchiveDate::new(day, None, None);
+        date.is_ok_and(|date| {
+            let target = Target::Date { kind: post, date };
+            let count = || Ok::<_, ()>((7, kept("").validity));
+            items.get_or_count(&target, post, at(15), count) == Ok(7)
+        })
+    });
+    failed == Err("no")
+        && counts(items, post, 15, 1) == Some(1)
+        && counts(items, post, 10, 2) == Some(1)
+        && counts(items, page, 15, 3) == Some(3)
+        && items.get_or_count(&other, post, at(15), || Ok::<_, ()>((4, kept("").validity))) == Ok(4)
+        && counts(items, post, 20, 5) == Some(5)
+        && counts(items, post, 9, 6) == Some(6)
+        && others
+}
+
 /// Checks through the port only that `items`, which keeps nothing yet and at most [`LIMIT`] bytes,
 /// follows the rules of specs/018-server-runtime contracts/library-api.md.
 ///
@@ -126,6 +163,7 @@ fn check_items(
     for id in many {
         ask(items, id, 15, &part);
     }
+    let counted = keeps_counts(items);
     let held = many.iter().filter(|id| keeps(items, id)).count();
     verdict(
         "RenderedItems",
@@ -154,6 +192,10 @@ fn check_items(
             (large, "content over the limit must be given and not kept"),
             (held * size <= LIMIT, "no more than the limit may be kept"),
             (held > 0, "content within the limit must be kept"),
+            (
+                counted,
+                "the size of a listing must be counted once while it is valid",
+            ),
         ],
     )
 }

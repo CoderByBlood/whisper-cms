@@ -246,17 +246,20 @@ pub(super) fn handler(
 /// What a manifest asks for, as far as it could be read: what a module is checked against.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Wanted {
+    /// What it is.
+    pub(super) kind: Option<ExtensionKind>,
     /// The capabilities it requests.
     pub(super) requests: Option<Requests>,
     /// The events it subscribes to.
     pub(super) events: Option<BTreeSet<EventName>>,
 }
 
-/// How the module at `path`, of `shape`, does not fit the host interface and the requests of its
-/// manifest, if these could be read.
+/// How the module at `path`, of `shape`, does not fit the host interface, and the kind and the
+/// requests of its manifest, if these could be read.
 pub(super) fn misuses(
     path: &Path,
     shape: &ModuleShape,
+    kind: Option<ExtensionKind>,
     requests: Option<&Requests>,
 ) -> Vec<Problem> {
     // Without requests it cannot be told which are missing.
@@ -265,7 +268,7 @@ pub(super) fn misuses(
         all.map(|one| (*one, Need::Optional)).collect()
     };
     let requests = requests.cloned().unwrap_or_else(every);
-    let found: BTreeSet<Misuse> = HostInterface::misuses(shape, &requests);
+    let found: BTreeSet<Misuse> = HostInterface::misuses(shape, kind, &requests);
     found.iter().map(|misuse| problem(path, misuse)).collect()
 }
 
@@ -341,6 +344,23 @@ fn problem(path: &Path, misuse: &Misuse) -> Problem {
                 HostInterface::MEMORY
             ),
             format!("export the module's memory as `{}`", HostInterface::MEMORY),
+        ),
+        Misuse::NotForKind { name, only } => (
+            ProblemCode::NotForKind,
+            format!("the module uses or exports `{name}`, which only a {only} may"),
+            format!("build the module without it, or make the extension a {only}"),
+        ),
+        Misuse::NoRoute => (
+            ProblemCode::RoutesWithoutHandler,
+            format!(
+                "the module exports no `{}`, by which a theme answers its routes",
+                EntryPoint::Route.export()
+            ),
+            format!(
+                "export the function `{}` of type {}",
+                EntryPoint::Route.export(),
+                EntryPoint::Route.signature()
+            ),
         ),
     };
     Problem::new(code, path, message).help(Some(help))

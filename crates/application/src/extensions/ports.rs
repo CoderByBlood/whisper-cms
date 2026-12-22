@@ -131,13 +131,15 @@ pub enum FolderError {
 /// Writes the package folder that a build makes (specs/024-extension-sdk research R11).
 pub trait PackageFolder {
     /// Makes `folder` hold `files`, each at its path in the package, creating it if it is not
-    /// there. A list of files and a signature that it has are removed, as they no longer match;
-    /// nothing else is touched. Each file is wholly the old or the new one, wherever it stops.
+    /// there. A list of files and a signature that it has are removed, as they no longer match, and
+    /// so is everything else in the `templates/` and `assets/` of a package. Each file is wholly the
+    /// old or the new one, wherever it stops.
     ///
     /// # Errors
     ///
     /// [`FolderError::Occupied`], and nothing is written, when `folder` has any other file or
-    /// folder; [`FolderError::Io`].
+    /// folder, or `templates/` or `assets/` without a manifest beside them, which are then no
+    /// package's; [`FolderError::Io`].
     fn replace(&self, folder: &Path, files: &[(PackagePath, Vec<u8>)]) -> Result<(), FolderError>;
 }
 

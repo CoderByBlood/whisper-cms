@@ -64,7 +64,7 @@ fn loaded(
         },
         sandbox,
     };
-    load_installed(&ports, Path::new("/x"), &policy).without_templates()
+    load_installed(&ports, Path::new("/x"), &policy, None).without_templates()
 }
 
 #[test]

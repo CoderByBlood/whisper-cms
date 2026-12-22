@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use domain::address::{Address, AddressKey, Addresses, Target};
+use domain::address::{Address, Addresses, Target};
 use domain::configuration::{Fingerprint, SITE_CONFIGURATION_FILE};
 use domain::content::{
     ContentId, ContentItem, ContentKind, ContentPath, ContentSet, ContentTypes, MAX_PAGE_LEVELS,
@@ -22,7 +22,7 @@ use super::ports::{
     INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexRebuild, IndexStore, IndexedItem,
     IndexedTerm,
 };
-use super::redirects::{Kept, kept_redirects};
+use super::redirects::{Kept, Present, declared_redirects, kept_redirects};
 use crate::configuration::{ConfigurationFiles, Invalid};
 use crate::content::{
     CONTENT_DIRECTORY, ContentFiles, Formats, FrontMatter, SiteRules, check_content, split,
@@ -233,15 +233,9 @@ pub fn rebuild_index(
 ) -> Result<Rebuilt, RebuildError> {
     observed(metrics, || {
         let content = CommitContent::new(repository, ready(repository)?);
-        build(
-            &content,
-            configurations,
-            formats,
-            store,
-            metrics,
-            rules,
-            policy,
-        )
+        let kept = kept_of(&content, configurations, formats.front_matter, rules);
+        let source = (&content, Path::new(""), &content.commit);
+        build(source, formats, store, metrics, rules, policy, kept)
     })
 }
 
@@ -264,29 +258,66 @@ pub fn index_commit(
     policy: Option<&PolicySet>,
 ) -> Result<Rebuilt, RebuildError> {
     observed(metrics, || {
-        build(
-            content,
-            configurations,
-            formats,
-            store,
-            metrics,
-            rules,
-            policy,
-        )
+        let kept = kept_of(content, configurations, formats.front_matter, rules);
+        let source = (content, Path::new(""), &content.commit);
+        build(source, formats, store, metrics, rules, policy, kept)
     })
 }
 
-/// Checks and writes the index of `content`.
-fn build(
-    files: &CommitContent<'_, impl SiteRepository>,
+/// Builds the index of `store` from the site in the folder `top` as [`index_commit`] builds it from a
+/// commit with the same files and no history: only declared redirects are kept. The build record has
+/// `commit`, which the folder has none of (specs/025-theme-runtime research R16).
+///
+/// # Errors
+///
+/// As [`index_commit`].
+pub fn index_files(
+    (files, top): (&impl ContentFiles, &Path),
+    commit: &CommitId,
+    formats: Formats<'_, impl FrontMatter, impl ContentMarkup>,
+    store: &impl IndexStore,
+    metrics: &impl Metrics,
+    rules: SiteRules<'_>,
+) -> Result<Rebuilt, RebuildError> {
+    observed(metrics, || {
+        let kept = |present: &Present| Ok(declared_redirects(rules, present));
+        let source = (files, top, commit);
+        build(source, formats, store, metrics, rules, None, kept)
+    })
+}
+
+/// What finds the redirects that the history of `content` keeps.
+fn kept_of<R: SiteRepository>(
+    content: &CommitContent<'_, R>,
     configurations: &impl ConfigurationFiles,
+    front_matter: &impl FrontMatter,
+    rules: SiteRules<'_>,
+) -> impl FnOnce(&Present) -> Result<Kept, GitError> {
+    move |present| {
+        let (repository, commit) = (content.repository, &content.commit);
+        kept_redirects(
+            repository,
+            configurations,
+            front_matter,
+            commit,
+            rules,
+            present,
+        )
+    }
+}
+
+/// Checks and writes the index of the site whose files are in the folder that `source` names, of the
+/// commit it names. `kept` finds its redirects.
+fn build(
+    (files, top, commit): (&impl ContentFiles, &Path, &CommitId),
     formats: Formats<'_, impl FrontMatter, impl ContentMarkup>,
     store: &impl IndexStore,
     metrics: &impl Metrics,
     rules: SiteRules<'_>,
     policy: Option<&PolicySet>,
+    kept: impl FnOnce(&Present) -> Result<Kept, GitError>,
 ) -> Result<Rebuilt, RebuildError> {
-    let checked = check_content(files, formats, metrics, Path::new(""), rules, policy);
+    let checked = check_content(files, formats, metrics, top, rules, policy);
     if let Some(invalid) = checked.invalid {
         return Err(RebuildError::Invalid(invalid));
     }
@@ -302,18 +333,11 @@ fn build(
         .collect();
     let terms = indexed_terms(addresses, rules.taxonomies, &checked.terms);
     let targets = with_addresses(addresses, items, &terms, rules.types);
-    let present: BTreeMap<Target, Option<AddressKey>> = targets
+    let present: Present = targets
         .iter()
         .map(|(target, address)| (target.clone(), address.as_ref().map(Address::key)))
         .collect();
-    let kept = kept_redirects(
-        files.repository,
-        configurations,
-        formats.front_matter,
-        &files.commit,
-        rules,
-        &present,
-    )?;
+    let kept = kept(&present)?;
     let mut rebuild = Digested::new(store.rebuild()?);
     let stored_items = targets
         .iter()
@@ -337,7 +361,7 @@ fn build(
     for redirect in &kept.redirects {
         rebuild.put_redirect(redirect)?;
     }
-    let build = build_record(files.commit.clone(), rules, &checked.set, &kept);
+    let build = build_record(commit.clone(), rules, &checked.set, &kept);
     Ok(Rebuilt {
         build: rebuild.commit(build)?,
         terms: number(terms.len()),

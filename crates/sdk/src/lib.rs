@@ -1,5 +1,6 @@
-//! The WhisperCMS extension SDK for Rust: the typed events and commands of host interface 0.3.0,
-//! and [`plugin!`], which registers a plugin's handlers (specs/024-extension-sdk).
+//! The WhisperCMS extension SDK for Rust: the typed events and commands of host interface 0.3.1,
+//! [`plugin!`], which registers a plugin's handlers (specs/024-extension-sdk), and [`theme`], with which
+//! a theme answers visitors' requests (specs/025-theme-runtime).
 //!
 //! A plugin is a library crate of type `cdylib`, built for `wasm32-unknown-unknown` by
 //! `whisper extension build`, which also writes its manifest from the module:
@@ -27,6 +28,7 @@ mod plugin;
 #[cfg(not(target_arch = "wasm32"))]
 mod recorder;
 mod section;
+pub mod theme;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
@@ -53,5 +55,5 @@ pub mod __private {
     pub use crate::dispatch::{Failed, dispatch, panic_line, start};
     pub use crate::section::{section, section_len};
     #[cfg(target_arch = "wasm32")]
-    pub use crate::wasm::{Wasm, event_export, start_export};
+    pub use crate::wasm::{Wasm, event_export, route_export, start_export};
 }

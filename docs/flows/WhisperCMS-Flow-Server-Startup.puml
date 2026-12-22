@@ -84,7 +84,7 @@ partition "6. Extension registration (extension host)" {
     else (no)
     endif
     :Register plugin event subscriptions,
-    theme routes, and declared agents;
+    the active theme's routes, and declared agents;
   endwhile (no)
   :Build the event bus from the subscriptions,
   in the order of the extensions' names;
@@ -95,7 +95,9 @@ partition "6. Extension registration (extension host)" {
 }
 
 partition "7. Web server bootstrapping (adapter-http)" {
-  :Mount theme routes in the web server;
+  :Compile the built-in pages;
+  :Give the web server the active theme, and warn
+  of its addresses that content has;
   :Start the event bus and tracing layers;
   :Empty the media cache;
   :Bind network ports and start the ingress controller;

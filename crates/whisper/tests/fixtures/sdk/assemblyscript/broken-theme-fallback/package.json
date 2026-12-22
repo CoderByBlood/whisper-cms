@@ -1,0 +1,13 @@
+{
+  "name": "broken-theme-fallback",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Has no fallback.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/broken-theme-fallback",
+    "name": "Broken",
+    "kind": "theme",
+    "optional": []
+  }
+}

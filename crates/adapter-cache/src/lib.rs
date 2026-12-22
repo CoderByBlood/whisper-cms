@@ -1,11 +1,12 @@
-//! Keeping rendered content in memory for reuse, within a limit
-//! (specs/018-server-runtime research R6).
+//! Keeping rendered content, and the sizes of listings, in memory for reuse, within a limit
+//! (specs/018-server-runtime research R6, specs/025-theme-runtime research R6).
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use application::serving::{Kept, RenderedItems};
-use domain::content::ContentId;
+use application::serving::{Kept, RenderedItems, Validity};
+use domain::address::Target;
+use domain::content::{ContentId, ContentKind};
 use domain::html::RenderedContent;
 use jiff::Timestamp;
 
@@ -21,7 +22,13 @@ pub struct MemoryItems {
     /// Interior mutability: requests on every thread share what is kept. Held only to look up and to
     /// put in, never while content is made.
     shelf: Mutex<Shelf>,
+    /// How many items listings and archives hold. Interior mutability, for the same reason.
+    counts: Mutex<HashMap<(Target, ContentKind), (u64, Validity)>>,
 }
+
+/// The most sizes of listings that are kept, a few hundred bytes each. All are forgotten when there
+/// would be more.
+const COUNTS: usize = 4_096;
 
 /// What is kept, and the items whose content is being made.
 #[derive(Debug, Default)]
@@ -112,7 +119,12 @@ impl MemoryItems {
         Self {
             limit,
             shelf: Mutex::default(),
+            counts: Mutex::default(),
         }
+    }
+
+    fn counts(&self) -> MutexGuard<'_, HashMap<(Target, ContentKind), (u64, Validity)>> {
+        self.counts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn shelf(&self) -> MutexGuard<'_, Shelf> {
@@ -149,5 +161,28 @@ impl RenderedItems for MemoryItems {
         drop(mine);
         self.shelf().finish(id, turn);
         given
+    }
+
+    fn get_or_count<E>(
+        &self,
+        target: &Target,
+        kind: ContentKind,
+        moment: Timestamp,
+        count: impl FnOnce() -> Result<(u64, Validity), E>,
+    ) -> Result<u64, E> {
+        let key = (target.clone(), kind);
+        let kept = self.counts().get(&key).copied();
+        if let Some((number, _)) = kept.filter(|(_, validity)| validity.holds(moment)) {
+            return Ok(number);
+        }
+        // Counting is short, so those who ask at the same time do not wait for each other.
+        count().map(|counted| {
+            let mut counts = self.counts();
+            if counts.len() >= COUNTS {
+                counts.clear();
+            }
+            counts.insert(key, counted);
+            counted.0
+        })
     }
 }

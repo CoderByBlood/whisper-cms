@@ -43,6 +43,7 @@ impl FakeProject {
             compiled: Ok(Built {
                 module,
                 handled: handled.iter().copied().collect::<BTreeSet<_>>(),
+                routes: None,
                 host_interface,
             }),
         })

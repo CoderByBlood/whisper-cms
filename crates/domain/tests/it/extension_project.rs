@@ -11,6 +11,7 @@ use domain::extension::{
     Capability, EventName, ExtensionKind, HomePage, HostRequirement, Import, Item, ModuleShape,
     Need, ShownText,
 };
+use domain::theme::{Route, Routes};
 
 type TestResult = Result<(), String>;
 
@@ -49,6 +50,7 @@ fn built(handled: &[EventName]) -> Result<Built, String> {
     Ok(Built {
         module: b"\0asm".to_vec(),
         handled: handled.iter().copied().collect(),
+        routes: None,
         host_interface: HostRequirement::parse("^0.3").map_err(|error| error.to_string())?,
     })
 }
@@ -197,7 +199,7 @@ fn every_invalid_setting_is_reported_together() {
         unknown.as_deref(),
         Some(
             "`package.metadata.whispercms.optional` names `logs`, which is not a capability of \
-             this version of WhisperCMS; it has `log`, `observe-requests`"
+             this version of WhisperCMS; it has `log`, `observe-requests`, `read-content`"
         )
     );
     assert_eq!(
@@ -276,6 +278,42 @@ fn the_manifest_is_a_plugin_with_what_the_module_uses() -> TestResult {
         ]
     );
     assert_eq!(manifest.template_language, None);
+    Ok(())
+}
+
+/// specs/025-theme-runtime FR-026.
+#[test]
+fn the_manifest_of_a_module_with_routes_is_that_of_a_theme() -> TestResult {
+    let routes = ["GET fallback", "GET post"].map(Route::parse);
+    let routes: Result<Vec<_>, _> = routes.into_iter().collect();
+    let routes = Routes::new(routes.map_err(|error| error.to_string())?)
+        .map_err(|problems| format!("{problems:?}"))?;
+    let theme = Built {
+        routes: Some(routes.clone()),
+        ..built(&[])?
+    };
+    assert_eq!(theme.kind(), ExtensionKind::Theme);
+    assert_eq!(built(&[])?.kind(), ExtensionKind::Plugin);
+    let mut raw = raw();
+    raw.optional = vec!["read-content".to_owned()];
+    let find = Import {
+        module: "whispercms:content".to_owned(),
+        name: "find".to_owned(),
+        item: Item::Function("(i32, i32) -> (i32)".to_owned()),
+    };
+    let manifest = compose(&settings(&raw)?, &theme, &shape(vec![log_import(), find]))
+        .map_err(|problems| format!("{problems:?}"))?;
+    assert_eq!(manifest.kind, ExtensionKind::Theme);
+    assert_eq!(manifest.routes, Some(routes));
+    assert!(manifest.events.is_empty());
+    let requests: Vec<_> = manifest.capabilities.into_iter().collect();
+    assert_eq!(
+        requests,
+        [
+            (Capability::Log, Need::Required),
+            (Capability::ReadContent, Need::Optional),
+        ]
+    );
     Ok(())
 }
 

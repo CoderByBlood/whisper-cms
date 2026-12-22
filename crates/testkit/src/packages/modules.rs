@@ -58,6 +58,11 @@ pub fn function_type(parameters: usize, results: usize) -> Vec<u8> {
 /// instructions without the final `end`.
 #[must_use]
 pub fn functions(types: &[Vec<u8>], bodies: &[Vec<u8>]) -> Vec<u8> {
+    exporting(types, bodies, &[])
+}
+
+/// As [`functions`], with the section `exports`, if it is not empty.
+fn exporting(types: &[Vec<u8>], bodies: &[Vec<u8>], exports: &[u8]) -> Vec<u8> {
     let code: Vec<Vec<u8>> = bodies
         .iter()
         .map(|body| {
@@ -68,6 +73,7 @@ pub fn functions(types: &[Vec<u8>], bodies: &[Vec<u8>]) -> Vec<u8> {
     module(&[
         section(TYPES, &list(types)),
         section(FUNCTIONS, &list(&vec![vec![0]; bodies.len()])),
+        exports.to_vec(),
         section(CODE, &list(&code)),
     ])
 }
@@ -148,6 +154,78 @@ pub fn echoing_shape() -> ModuleShape {
     }
 }
 
+/// A theme's module whose route number `n` gives answer number `n` of `answers`, after asking every
+/// one of `lookups`. An empty answer, or a route beyond them, gives none. It imports only what it
+/// uses.
+#[must_use]
+pub fn answering(lookups: &[&str], answers: &[&str]) -> Vec<u8> {
+    let data = [lookups, answers].concat().concat();
+    let escaped: Vec<_> = data.bytes().map(|byte| format!("\\{byte:02x}")).collect();
+    let escaped = escaped.concat();
+    let mut at = 0;
+    let mut call = |function: &str, text: &str| {
+        let call = format!(
+            "(drop (call ${function} (i32.const {at}) (i32.const {})))",
+            text.len()
+        );
+        at += text.len();
+        call
+    };
+    let asked: String = lookups.iter().map(|text| call("find", text)).collect();
+    let answered: String = answers
+        .iter()
+        .enumerate()
+        .map(|(number, text)| {
+            let call = call("answer", text);
+            let equal = format!("(i32.eq (local.get $route) (i32.const {number}))");
+            if text.is_empty() {
+                String::new()
+            } else {
+                format!("(if {equal} (then {call}))")
+            }
+        })
+        .collect();
+    let find = if lookups.is_empty() {
+        ""
+    } else {
+        r#"(import "whispercms:content" "find" (func $find (param i32 i32) (result i32)))"#
+    };
+    text(&format!(
+        r#"(module
+            {find}
+            (import "whispercms:theme" "answer" (func $answer (param i32 i32) (result i32)))
+            (memory (export "memory") {})
+            (data (i32.const 0) "{escaped}")
+            (func (export "whispercms_route") (param $route i32) (param i32)
+                {asked} {answered}))"#,
+        data.len() / 65_536 + 1
+    ))
+}
+
+/// What a module of [`answering`] without lookups imports and exports.
+#[must_use]
+pub fn answering_shape() -> ModuleShape {
+    let function = |signature: &str| Item::Function(signature.to_owned());
+    ModuleShape {
+        imports: vec![Import {
+            module: "whispercms:theme".to_owned(),
+            name: "answer".to_owned(),
+            item: function("(i32, i32) -> (i32)"),
+        }],
+        exports: vec![
+            ("memory".to_owned(), Item::Memory),
+            ("whispercms_route".to_owned(), function("(i32, i32) -> ()")),
+        ],
+    }
+}
+
+/// The module of [`Package::theme`](super::Package::theme): it answers its only route with the
+/// template `post` and a title.
+#[must_use]
+pub fn theme() -> Vec<u8> {
+    answering(&[], &[r#"{"template":"post","context":{"title":"Hello"}}"#])
+}
+
 /// A small valid module.
 #[must_use]
 pub fn small() -> Vec<u8> {
@@ -158,10 +236,23 @@ pub fn small() -> Vec<u8> {
 /// differ in nothing but their number.
 #[must_use]
 pub fn ordinary(size: usize) -> Vec<u8> {
+    functions(&[function_type(0, 0)], &ordinary_bodies(size))
+}
+
+/// As [`ordinary`], for a theme: the first function is the handler of its routes.
+#[must_use]
+pub fn ordinary_theme(size: usize) -> Vec<u8> {
+    let name = b"whispercms_route";
+    let export = [number(name.len()), name.to_vec(), vec![0, 0]].concat();
+    let exports = section(EXPORTS, &list(&[export]));
+    exporting(&[function_type(2, 0)], &ordinary_bodies(size), &exports)
+}
+
+/// The bodies of the functions of [`ordinary`].
+fn ordinary_bodies(size: usize) -> Vec<Vec<u8>> {
     // i32.const 0, drop
     let body = [0x41, 0, 0x1a].repeat(670);
-    let count = size / 2_016 + 1;
-    functions(&[function_type(0, 0)], &vec![body; count])
+    vec![body; size / 2_016 + 1]
 }
 
 /// A component without anything in it.

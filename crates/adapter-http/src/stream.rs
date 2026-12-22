@@ -211,8 +211,9 @@ impl<F: Read + Seek + Send + 'static, P: RequestPhases> Body for AnswerBody<F, P
     ) -> Poll<Option<io::Result<Frame<Bytes>>>> {
         let this = self.get_mut();
         let piece = match &mut this.content {
-            Content::Ready(bytes) => Some(std::mem::take(bytes))
-                .filter(|bytes| !bytes.is_empty())
+            // In pieces, so that no more of it is copied for the connection than is soon sent.
+            Content::Ready(bytes) => Some(bytes.split_to(bytes.len().min(PIECE)))
+                .filter(|piece| !piece.is_empty())
                 .map(Ok),
             Content::File(pieces) => ready!(pieces.poll(context)),
         };

@@ -18,13 +18,12 @@ mod object;
 mod parse;
 mod rewrite;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::PathBuf;
 
 use application::configuration::ProblemCode;
-use application::templates::{TemplateEngine, TemplateProblem, TemplateSource};
-use domain::configuration::TimeZoneName;
+use application::templates::{RenderSettings, TemplateEngine, TemplateProblem, TemplateSource};
 use domain::template::{
     RenderFailure, RenderReason, TemplateLanguage, TemplateLimits, TemplateName, Value,
 };
@@ -67,6 +66,8 @@ struct Checked<'s> {
     file: PathBuf,
     text: &'s str,
     nodes: Vec<Node<'s>>,
+    /// The offset of each call of `asset`.
+    calls: Vec<usize>,
     found: Vec<Found>,
     analysis: Option<Analysis>,
 }
@@ -78,6 +79,7 @@ impl TemplateEngine for Templates {
         &self,
         language: TemplateLanguage,
         sources: &[TemplateSource<'_>],
+        assets: &[&str],
     ) -> Result<Compiled, Vec<TemplateProblem>> {
         let TemplateLanguage::Jinja = language;
         if let Some(beyond) = sources.get(TemplateLimits::TEMPLATES) {
@@ -91,10 +93,11 @@ impl TemplateEngine for Templates {
                 ),
             )]);
         }
+        let assets: BTreeSet<&str> = assets.iter().copied().collect();
         let mut problems = Vec::new();
         let mut checked: Vec<Checked<'_>> = Vec::new();
         for source in sources {
-            match read(source) {
+            match read(source, &assets) {
                 Ok(item) => checked.push(item),
                 Err(problem) => problems.push(problem),
             }
@@ -110,7 +113,8 @@ impl TemplateEngine for Templates {
                     .analysis
                     .as_ref()
                     .map_or_else(BTreeMap::new, |analysis| analysis.escapers.clone());
-                let (rewritten, additions) = rewrite(item.text, &item.nodes, &escapers);
+                let (rewritten, additions) =
+                    rewrite(item.text, &item.nodes, &item.calls, &escapers);
                 match environment.add_template_owned(item.name.as_str().to_owned(), rewritten) {
                     Ok(()) => {
                         compiled.insert(
@@ -150,7 +154,7 @@ impl TemplateEngine for Templates {
         templates: &Compiled,
         name: &TemplateName,
         context: &Value,
-        time_zone: &TimeZoneName,
+        settings: &RenderSettings<'_>,
         out: &mut String,
     ) -> Result<(), RenderFailure> {
         let template = templates
@@ -163,8 +167,7 @@ impl TemplateEngine for Templates {
                 column: 0,
             })?;
         let mut page = errors::Page::after(out);
-        let rendered =
-            template.render_captured_to(object::root(context, time_zone.zone()), &mut page);
+        let rendered = template.render_captured_to(object::root(context, settings), &mut page);
         let over = page.over;
         io::Write::flush(&mut page).unwrap_or_default();
         page.end(out);
@@ -211,8 +214,11 @@ fn problem(item: &Checked<'_>, found: Found) -> TemplateProblem {
     }
 }
 
-/// Reads one template into its tree, or the problem of its file.
-fn read<'s>(source: &TemplateSource<'s>) -> Result<Checked<'s>, TemplateProblem> {
+/// Reads one template of a theme with `assets` into its tree, or the problem of its file.
+fn read<'s>(
+    source: &TemplateSource<'s>,
+    assets: &BTreeSet<&str>,
+) -> Result<Checked<'s>, TemplateProblem> {
     if source.text.len() > usize::try_from(TemplateLimits::TEMPLATE).unwrap_or(usize::MAX) {
         return Err(whole(
             ProblemCode::TemplateTooLarge,
@@ -231,16 +237,29 @@ fn read<'s>(source: &TemplateSource<'s>) -> Result<Checked<'s>, TemplateProblem>
             "the template is not UTF-8".to_owned(),
         )
     })?;
-    let (nodes, found) = match lex::lex(text) {
-        Ok(items) => parse(items),
+    let (calls, (nodes, found)) = match lex::lex(text) {
+        Ok(items) => {
+            let named = parse::assets(&items);
+            let calls = named.iter().map(|asset| asset.at).collect();
+            let missing = named
+                .iter()
+                .filter(|asset| !assets.contains(asset.name))
+                .map(parse::Asset::missing);
+            let (nodes, mut found) = parse(items);
+            found.extend(missing);
+            (calls, (nodes, found))
+        }
         Err(error) => (
             Vec::new(),
-            vec![Found::new(
-                ProblemCode::TemplateSyntax,
-                error.at,
-                error.message,
-                parse::SYNTAX,
-            )],
+            (
+                Vec::new(),
+                vec![Found::new(
+                    ProblemCode::TemplateSyntax,
+                    error.at,
+                    error.message,
+                    parse::SYNTAX,
+                )],
+            ),
         ),
     };
     Ok(Checked {
@@ -248,6 +267,7 @@ fn read<'s>(source: &TemplateSource<'s>) -> Result<Checked<'s>, TemplateProblem>
         file: source.file.to_path_buf(),
         text,
         nodes,
+        calls,
         found,
         analysis: None,
     })

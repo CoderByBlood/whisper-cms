@@ -63,7 +63,8 @@ impl Sharing {
     /// Adds it to the `headers` of the answer.
     pub(crate) fn tell(self, headers: &mut HeaderMap) {
         if self.varies {
-            headers.insert(VARY, HeaderValue::from_static("Origin"));
+            // A page may vary by more.
+            headers.append(VARY, HeaderValue::from_static("Origin"));
         }
         if let Some(origin) = self.permitted {
             headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, origin);

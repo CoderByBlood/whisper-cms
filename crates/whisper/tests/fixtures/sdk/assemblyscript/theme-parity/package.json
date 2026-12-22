@@ -1,0 +1,21 @@
+{
+  "name": "theme-parity",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Answers every kind of route, asks every lookup, and shows each value it receives.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/theme-parity",
+    "name": "Parity theme",
+    "kind": "theme",
+    "routes": {
+      "item:recipes": "recipe",
+      "listing:recipes": "recipes",
+      "archive:categories": "category",
+      "/ask/{what}/": "ask"
+    },
+    "optional": [
+      "read-content"
+    ]
+  }
+}

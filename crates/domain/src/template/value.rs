@@ -68,6 +68,12 @@ impl Decimal {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CleanedHtml(Arc<str>);
 
+impl From<&RenderedContent> for CleanedHtml {
+    fn from(rendered: &RenderedContent) -> Self {
+        Self(rendered.html.as_str().into())
+    }
+}
+
 impl From<RenderedContent> for CleanedHtml {
     fn from(rendered: RenderedContent) -> Self {
         Self(rendered.html.into())
@@ -89,6 +95,24 @@ impl CleanedHtml {
 }
 
 impl Value {
+    /// The part of this called `name`: a field, or the item of a list at that position, from 0.
+    ///
+    /// ```
+    /// use domain::template::Value;
+    ///
+    /// let list = Value::List([Value::text("one"), Value::text("two")].into());
+    /// assert_eq!(list.part("1"), Some(&Value::text("two")));
+    /// assert_eq!(list.part("one"), None);
+    /// ```
+    #[must_use]
+    pub fn part(&self, name: &str) -> Option<&Self> {
+        match self {
+            Self::Fields(fields) => fields.get(name),
+            Self::List(items) => name.parse::<usize>().ok().and_then(|at| items.get(at)),
+            _ => None,
+        }
+    }
+
     /// Named fields from pairs; a later pair replaces an earlier one of the same name.
     ///
     /// ```

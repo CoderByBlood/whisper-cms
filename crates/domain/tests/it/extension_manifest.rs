@@ -9,6 +9,7 @@ use domain::extension::{
 };
 use domain::policy::ExtensionId;
 use domain::template::TemplateLanguage;
+use domain::theme::{Route, Routes};
 
 type TestResult = Result<(), InvalidValue>;
 
@@ -98,7 +99,10 @@ fn a_range_that_excludes_the_host_says_who_has_to_be_updated() -> TestResult {
 
 #[test]
 fn the_host_interface_has_a_version_of_its_own() {
-    assert_eq!(HostInterface::CURRENT.to_string(), "0.3.0");
+    assert_eq!(HostInterface::CURRENT.to_string(), "0.3.1");
+    // Plugins made for 0.3.0 still work.
+    let before = HostRequirement::parse("^0.3").map(|range| range.check(&HostInterface::CURRENT));
+    assert_eq!(before, Ok(Ok(())));
 }
 
 #[test]
@@ -227,10 +231,15 @@ fn a_manifest_is_written_in_the_order_of_its_schema() -> TestResult {
         HostRequirement::parse("^0.3")?,
     )?;
     theme.template_language = Some(TemplateLanguage::Jinja);
+    let routes = ["GET post", "GET /projects/{name}/", "GET fallback"];
+    let routes = routes.into_iter().filter_map(|one| Route::parse(one).ok());
+    theme.routes = Routes::new(routes.collect()).ok();
     assert_eq!(
         theme.to_toml(),
         "schema = 1\nid = \"acme/look\"\nversion = \"2.0.0\"\nkind = \"theme\"\n\
-         host_interface = \"^0.3\"\ntemplate_language = \"jinja\"\n"
+         host_interface = \"^0.3\"\n\
+         routes = [\"GET post\", \"GET /projects/{name}/\", \"GET fallback\"]\n\
+         template_language = \"jinja\"\n"
     );
     Ok(())
 }

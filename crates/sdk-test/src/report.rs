@@ -22,6 +22,8 @@ pub enum Outcome {
     /// Either limit. Only expected, never reported, so that a test gives the same result on every
     /// machine.
     OverBudget,
+    /// A theme answered something that is no answer.
+    BadAnswer,
     /// There was no free place for it.
     Busy,
     /// The plugin was not loaded: a required capability is not granted, or its start failed.
@@ -30,6 +32,8 @@ pub enum Outcome {
     NotSubscribed,
     /// It is in quarantine.
     Quarantined,
+    /// The host answers the address itself, such as a redirect, without the theme.
+    NotCalled,
 }
 
 impl Outcome {
@@ -42,10 +46,12 @@ impl Outcome {
             Self::OutOfWork => "out-of-work",
             Self::OutOfTime => "out-of-time",
             Self::OverBudget => "over-budget",
+            Self::BadAnswer => "bad-answer",
             Self::Busy => "busy",
             Self::NotLoaded => "not-loaded",
             Self::NotSubscribed => "not-subscribed",
             Self::Quarantined => "quarantined",
+            Self::NotCalled => "not-called",
         }
     }
 }
@@ -97,12 +103,27 @@ pub struct Difference {
     pub found: String,
 }
 
-/// What came of one step: the start, or an event.
+/// What a theme answered.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Answer {
+    /// The target of the route that answered, such as `post`.
+    pub route: String,
+    /// The status.
+    pub status: u16,
+    /// The headers of the page, by their names in lower case.
+    pub headers: BTreeMap<String, String>,
+    /// The template of the page; `None` for a redirect.
+    pub template: Option<String>,
+    /// Where it sends the visitor; `None` for a page.
+    pub redirect: Option<String>,
+}
+
+/// What came of one step: the start, an event, or an address.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct StepResult {
     /// 0 for the start, then the step's number from 1.
     pub step: u32,
-    /// The event sent, or `start`.
+    /// The event sent, `get` for an address, or `start`.
     pub send: String,
     /// How it came out.
     pub outcome: Outcome,
@@ -120,6 +141,10 @@ pub struct StepResult {
     pub out_of_phase: BTreeMap<String, u64>,
     /// What differs from what it expects.
     pub differences: Vec<Difference>,
+    /// The address that the theme was asked for.
+    pub get: Option<String>,
+    /// What the theme answered to it, if it did.
+    pub answer: Option<Answer>,
 }
 
 /// What came of a test.
@@ -193,7 +218,12 @@ impl Report {
             let name = if step.step == 0 {
                 "start".to_owned()
             } else {
-                format!("step {} ({})", step.step, step.send)
+                let asked = step.get.as_ref().map(|address| format!("GET {address}"));
+                format!(
+                    "step {} ({})",
+                    step.step,
+                    asked.as_ref().unwrap_or(&step.send)
+                )
             };
             for difference in &step.differences {
                 let _ = writeln!(

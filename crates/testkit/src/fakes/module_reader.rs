@@ -6,8 +6,11 @@ use std::sync::{Mutex, PoisonError};
 use application::extensions::{ModuleError, ModuleReader};
 use domain::extension::ModuleShape;
 
+use crate::packages::modules;
+
 /// Accepts everything that starts like a module, but for what it was told to refuse, and records how
-/// many bytes it was given at once. A module imports and exports nothing unless it was told what.
+/// many bytes it was given at once. A module imports and exports nothing unless it was told what, or
+/// it is that of [`Package::theme`](crate::packages::Package::theme).
 #[derive(Debug, Default)]
 pub struct FakeModuleReader {
     known: BTreeMap<Vec<u8>, Result<ModuleShape, ModuleError>>,
@@ -51,6 +54,7 @@ impl ModuleReader for FakeModuleReader {
             .iter()
             .map(|module| match self.known.get(*module) {
                 Some(known) => known.clone(),
+                None if *module == modules::theme() => Ok(modules::answering_shape()),
                 None if module.starts_with(b"\0asm\x01\0\0\0") => Ok(ModuleShape::default()),
                 None if module.starts_with(b"\0asm") => Err(ModuleError::Component),
                 None => Err(ModuleError::Invalid {

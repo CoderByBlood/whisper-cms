@@ -9,15 +9,15 @@ use std::time::Duration;
 
 use application::configuration::{Problem, ProblemCode};
 use application::extensions::{
-    Call, Invocation, LoadPorts, LoadedExtensions, Sandbox, SandboxError, load_installed,
-    subscriptions, subscriptions_left_out,
+    Call, Invocation, LoadPorts, LoadedExtensions, Sandbox, SandboxError, Surroundings,
+    load_installed, subscriptions, subscriptions_left_out,
 };
 use application::templates::TemplateEngine;
 use domain::extension::{Access, Capability, Ending, EventName, Need};
 use domain::policy::{Grants, PolicySet};
 use domain::template::TemplateName;
 use testkit::fakes::{FakeCompiled, FakePackageFiles, FakeSandbox, FakeTemplates};
-use testkit::packages::Package;
+use testkit::packages::{Package, modules};
 
 use crate::support::packages::{Shop, all, extension, granting, module, policy, signed};
 
@@ -44,7 +44,8 @@ fn load<S: Sandbox>(shop: &Shop, sandbox: &S, policy: &PolicySet) -> LoadedExten
         check: shop.ports(),
         sandbox,
     };
-    load_installed(&ports, Path::new(TOP), policy).without_templates()
+    let plain = extension("acme/plain");
+    load_installed(&ports, Path::new(TOP), policy, Some(&plain)).without_templates()
 }
 
 fn loaded<L>(found: &LoadedExtensions<L>) -> Vec<String> {
@@ -226,7 +227,7 @@ impl Sandbox for Counting {
         Ok(module.to_vec())
     }
 
-    fn run(&self, _: &Self::Module, _: &Call, _: &Access) -> Invocation {
+    fn run(&self, _: &Self::Module, _: &Call, _: &Access, _: &mut impl Surroundings) -> Invocation {
         let present = self.present.fetch_add(1, Ordering::SeqCst) + 1;
         self.most.fetch_max(present, Ordering::SeqCst);
         thread::sleep(Duration::from_millis(5));
@@ -389,7 +390,12 @@ fn a_loaded_theme_keeps_its_compiled_templates_and_a_plugin_has_none() {
         check: shop.ports(),
         sandbox: &FakeSandbox::default(),
     };
-    let found = load_installed(&ports, Path::new(TOP), &granting(&[]));
+    let found = load_installed(
+        &ports,
+        Path::new(TOP),
+        &granting(&[]),
+        Some(&extension("acme/plain")),
+    );
     assert_eq!(
         kept(&shop, &found),
         [
@@ -449,4 +455,47 @@ fn the_fingerprint_stands_for_the_templates() {
         fingerprint(&theme("acme/plain"))
     );
     assert_ne!(fingerprint(&theme("acme/plain")), fingerprint(&changed));
+}
+
+/// specs/025-theme-runtime FR-001, SC-010: a theme that does not show the site costs no more than its
+/// check.
+#[test]
+fn only_the_theme_that_shows_the_site_is_prepared_tried_and_kept() {
+    let mut shop = installed(&[
+        ("acme/a", plugin("acme/a")),
+        ("acme/other", theme("acme/other")),
+        ("acme/plain", theme("acme/plain")),
+    ]);
+    shop.modules = shop
+        .modules
+        .shaping(&module("acme/other"), modules::answering_shape());
+    let names = |packages: &[application::extensions::CheckedPackage]| -> Vec<String> {
+        let packages = packages.iter();
+        packages
+            .map(|one| one.manifest().id().to_string())
+            .collect()
+    };
+    let plain = extension("acme/plain");
+    for (theme, there, kept) in [
+        (None, &["acme/other", "acme/plain"][..], &["acme/a"][..]),
+        (Some(&plain), &["acme/other"], &["acme/a", "acme/plain"]),
+        // A plugin is none, and shows nothing.
+        (
+            Some(&extension("acme/a")),
+            &["acme/other", "acme/plain"],
+            &["acme/a"],
+        ),
+    ] {
+        let sandbox = FakeSandbox::default();
+        let ports = LoadPorts {
+            check: shop.ports(),
+            sandbox: &sandbox,
+        };
+        let found = load_installed(&ports, Path::new(TOP), &granting(&[]), theme);
+        assert_eq!(names(&found.installed), there);
+        assert_eq!(loaded(&found.clone().without_templates()), kept);
+        assert_eq!(names(&found.without_templates().installed), there);
+        assert_eq!(sandbox.prepared().len(), kept.len());
+        assert_eq!(sandbox.runs().len(), kept.len());
+    }
 }

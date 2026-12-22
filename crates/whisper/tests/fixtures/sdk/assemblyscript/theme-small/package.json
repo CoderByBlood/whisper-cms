@@ -1,0 +1,17 @@
+{
+  "name": "theme-small",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Answers the front page, posts, categories, and an address of its own.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/theme-small",
+    "name": "Small theme",
+    "kind": "theme",
+    "routes": {
+      "archive:categories": "category",
+      "/hello/{name}/": "hello"
+    },
+    "optional": []
+  }
+}

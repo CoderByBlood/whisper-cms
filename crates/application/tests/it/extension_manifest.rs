@@ -7,7 +7,8 @@ use std::collections::BTreeSet;
 
 use domain::extension::{Capability, EventName, ExtensionKind, HomePage, Need, Requests};
 use domain::template::TemplateLanguage;
-use testkit::packages::Package;
+use domain::theme::Routes;
+use testkit::packages::{Package, modules};
 
 use crate::support::packages::{Shop, place, problems, signed};
 
@@ -21,13 +22,17 @@ fn refused(from: &str, to: &str) -> Vec<Problem> {
 fn every_setting_is_read() {
     let more = "kind = \"theme\"\nname = \"Gallery\"\ndescription = \"Shows pictures.\"\n\
                 license = \"Apache-2.0\"\nhomepage = \"https://acme.example/gallery\"\n\
-                [capabilities.log]\nneed = \"optional\"";
+                routes = [\"GET /{x}/\", \"GET fallback\"]\n[capabilities.log]\nneed = \"optional\"";
     let package = Package::plugin("acme/gallery", "1.2.0-rc.1").manifest_with(
         "kind = \"plugin\"\nhost_interface = \"^0.3\"\n",
         &format!("host_interface = \"^0.3\"\n{more}"),
     );
+    let package = package.with("module.wasm", &modules::theme());
     let checked = Shop::with(&signed(package)).check(None, None).unwrap();
     let manifest = checked.manifest();
+    let routes = manifest.routes.as_ref().map(Routes::all).unwrap();
+    let routes: Vec<_> = routes.iter().map(ToString::to_string).collect();
+    assert_eq!(routes, ["GET /{x}/", "GET fallback"]);
     assert_eq!(manifest.id().to_string(), "acme/gallery");
     assert_eq!(manifest.place().as_str(), "extensions/acme/gallery");
     assert_eq!(manifest.version.to_string(), "1.2.0-rc.1");
@@ -302,7 +307,9 @@ fn a_theme_does_not_subscribe_to_events() {
         .requesting(Capability::Log, Need::Required);
     let found = problems(Shop::with(&signed(theme)).check(None, None));
     let codes: Vec<_> = found.iter().map(|problem| problem.code).collect();
-    assert_eq!(codes, [ProblemCode::ThemeEvents]);
+    // Its module handles events, and no routes.
+    let handler = ProblemCode::RoutesWithoutHandler;
+    assert_eq!(codes, [ProblemCode::ThemeEvents, handler]);
     assert_eq!(found[0].setting.as_deref(), Some("events"));
     // An empty list says nothing.
     let empty = Package::theme("acme/plain", "1.0.0").manifest_with(
@@ -367,4 +374,87 @@ fn a_plugin_names_no_template_language() {
         assert_eq!(codes, [ProblemCode::TemplateLanguage], "{name}");
         assert!(found[0].message.contains("plugin"), "{}", found[0].message);
     }
+}
+
+/// The setting, line, column, and code of each problem of a theme whose `routes` are `text`.
+fn routed(text: &str) -> Vec<(u32, u32, ProblemCode)> {
+    let theme =
+        Package::theme("acme/plain", "1.0.0").manifest_with("routes = [\"GET fallback\"]\n", text);
+    problems(Shop::with(&signed(theme)).check(None, None))
+        .into_iter()
+        .map(|found| {
+            assert_eq!(found.setting.as_deref(), Some("routes"), "{found:?}");
+            assert!(found.help.is_some() || found.code == ProblemCode::WrongType);
+            let at = found.position.map_or((0, 0), |at| (at.line, at.column));
+            (at.0, at.1, found.code)
+        })
+        .collect()
+}
+
+/// specs/025-theme-runtime data-model.md *Problems*, at the place of each.
+#[test]
+fn every_problem_of_the_routes_is_reported_where_it_is() {
+    let list = |routes: &str| routed(&format!("routes = [{routes}, \"GET fallback\"]\n"));
+    for (route, code) in [
+        ("\"post\"", ProblemCode::RouteSyntax),
+        ("\"GET /a\"", ProblemCode::RouteSyntax),
+        ("\"POST post\"", ProblemCode::RouteMethod),
+        ("\"GET posts\"", ProblemCode::RouteKind),
+        ("\"GET /assets/x/\"", ProblemCode::RouteReserved),
+        ("1", ProblemCode::WrongType),
+    ] {
+        assert_eq!(list(route), [(7, 11, code)], "{route}");
+    }
+    assert_eq!(
+        list("\"GET post\", \"GET post\""),
+        [(7, 23, ProblemCode::RouteTwice)]
+    );
+    assert_eq!(
+        list("\"GET /a/{x}/\", \"GET /{y}/b/\""),
+        [(7, 26, ProblemCode::RouteOverlap)]
+    );
+    let many: Vec<_> = (0..200).map(|n| format!("\"GET /a{n}/\"")).collect();
+    assert_eq!(list(&many.join(", ")), [(7, 10, ProblemCode::RouteTooMany)]);
+    // All of them at once; a route that cannot be read may be the fallback.
+    assert_eq!(
+        routed("routes = [\"GET posts\", \"GET post\", \"GET post\"]\n"),
+        [
+            (7, 11, ProblemCode::RouteKind),
+            (7, 36, ProblemCode::RouteTwice)
+        ]
+    );
+    assert_eq!(routed("routes = 1\n"), [(7, 10, ProblemCode::WrongType)]);
+}
+
+#[test]
+fn a_theme_must_answer_what_no_route_of_it_does() {
+    let fallback = ProblemCode::RouteFallback;
+    assert_eq!(routed("routes = [\"GET post\"]\n"), [(7, 10, fallback)]);
+    assert_eq!(routed("routes = []\n"), [(7, 10, fallback)]);
+    // Without the setting, the place is that of the kind.
+    assert_eq!(routed(""), [(4, 8, fallback)]);
+}
+
+#[test]
+fn a_plugin_has_no_routes_and_no_handler_of_them() {
+    let found = with("routes = [\"GET fallback\"]\n");
+    let codes: Vec<_> = found.iter().map(|problem| problem.code).collect();
+    assert_eq!(codes, [ProblemCode::PluginRoutes]);
+    assert_eq!(found[0].position.map(|at| at.line), Some(6));
+
+    let plugin = Package::plugin("acme/a", "1.0.0").with("module.wasm", &modules::theme());
+    let found = problems(Shop::with(&signed(plugin)).check(None, None));
+    let codes: Vec<_> = found.iter().map(|problem| problem.code).collect();
+    assert_eq!(codes, [ProblemCode::NotForKind; 2]);
+    assert!(found[0].message.contains("`whispercms:theme.answer`"));
+    assert!(found[1].message.contains("`whispercms_route`"));
+}
+
+#[test]
+fn a_theme_exports_a_handler_of_its_routes() {
+    let theme = Package::theme("acme/plain", "1.0.0").with("module.wasm", &modules::small());
+    let found = problems(Shop::with(&signed(theme)).check(None, None));
+    let codes: Vec<_> = found.iter().map(|problem| problem.code).collect();
+    assert_eq!(codes, [ProblemCode::RoutesWithoutHandler]);
+    assert!(found[0].help.as_ref().unwrap().contains("(i32, i32) -> ()"));
 }

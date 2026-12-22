@@ -9,6 +9,7 @@ use crate::content::{ContentKind, ContentTypes, Taxonomies};
 use crate::extension::MANIFEST_SCHEMA;
 use crate::html::PermittedHtml;
 use crate::ingress::{CorsRules, RateLimit};
+use crate::policy::ExtensionId;
 use crate::redirect::Redirects;
 
 /// A schema version this release reads.
@@ -450,6 +451,7 @@ pub struct SiteConfiguration {
     html: PermittedHtml,
     rate_limit: Option<RateLimit>,
     cors: CorsRules,
+    theme: Option<ExtensionId>,
 }
 
 impl SiteConfiguration {
@@ -476,6 +478,7 @@ impl SiteConfiguration {
             html: PermittedHtml::built_in(),
             rate_limit: Some(RateLimit::default()),
             cors: CorsRules::default(),
+            theme: None,
         }
     }
 
@@ -541,6 +544,19 @@ impl SiteConfiguration {
     #[must_use]
     pub const fn cors(&self) -> &CorsRules {
         &self.cors
+    }
+
+    /// The same configuration shown through `theme` (specs/025-theme-runtime research R14), or on the
+    /// built-in pages when `None`.
+    #[must_use]
+    pub fn with_theme(self, theme: Option<ExtensionId>) -> Self {
+        Self { theme, ..self }
+    }
+
+    /// The theme that the site names, if any. Whether it is installed is not known here.
+    #[must_use]
+    pub const fn theme(&self) -> Option<&ExtensionId> {
+        self.theme.as_ref()
     }
 
     /// The site's permalink settings.

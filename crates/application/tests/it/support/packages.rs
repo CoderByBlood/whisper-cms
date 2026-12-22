@@ -48,13 +48,15 @@ pub type Ports<'a> = CheckPorts<
 >;
 
 impl Shop {
-    /// With `files` to read. The modules know the shape of [`modules::echoing`].
+    /// With `files` to read. The modules know the shape of [`modules::echoing`], and that the
+    /// [`module`] of `acme/plain` is that of a theme.
     pub fn new(files: FakePackageFiles) -> Self {
         Self {
             files,
             documents: FakeConfigurationFiles::default().with_flat_documents(),
             modules: FakeModuleReader::default()
-                .shaping(&modules::echoing(1), modules::echoing_shape()),
+                .shaping(&modules::echoing(1), modules::echoing_shape())
+                .shaping(&module("acme/plain"), modules::answering_shape()),
             metrics: FakeMetrics::default(),
             templates: FakeTemplates::default(),
         }

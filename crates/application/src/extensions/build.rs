@@ -1,20 +1,29 @@
-//! Building a plugin project into its package folder: its settings, its module, and the manifest
-//! that the module's use of the host interface gives (specs/024-extension-sdk research R10, R11).
+//! Building the project of a plugin or a theme into its package folder: its settings, its module, the
+//! manifest that the module's use of the host interface gives, and a theme's templates and assets
+//! (specs/024-extension-sdk research R10, R11; specs/025-theme-runtime research R15).
 
 use std::path::{Path, PathBuf};
 
 use domain::extension::project::{Built, Language, ProjectSettings, SettingsProblem, compose};
-use domain::extension::{HostInterface, Incompatible, Manifest, ModuleShape, PackagePath};
+use domain::extension::{
+    ExtensionKind, HostInterface, Incompatible, Manifest, ModuleShape, PackagePath,
+};
+use domain::template::TemplateLanguage;
 
 use super::check::{module_problems, parse_manifest};
+use super::contents::{PackageFileList, read_presentation};
 use super::requests::Wanted;
-use super::{FolderError, ModuleError, ModuleReader, PackageFolder, Toolchain, ToolchainError};
+use super::templates::compile_templates;
+use super::{
+    FolderError, ModuleError, ModuleReader, PackageFiles, PackageFolder, Toolchain, ToolchainError,
+};
 use crate::configuration::walk::shown_up_to;
 use crate::configuration::{ConfigurationFiles, Invalid, Problem, ProblemCode};
+use crate::templates::TemplateEngine;
 
 /// What a build uses.
 #[derive(Debug)]
-pub struct BuildPorts<'a, T, D, W, F> {
+pub struct BuildPorts<'a, T, D, W, F, P, E> {
     /// Reads and compiles projects.
     pub toolchain: &'a T,
     /// Parses the manifest that is written, as the check of packages does.
@@ -23,6 +32,10 @@ pub struct BuildPorts<'a, T, D, W, F> {
     pub modules: &'a W,
     /// Writes the package folder.
     pub folder: &'a F,
+    /// Reads the templates and the assets of a theme's project.
+    pub files: &'a P,
+    /// Compiles the templates, as the host does.
+    pub templates: &'a E,
 }
 
 /// What a build wrote.
@@ -36,6 +49,8 @@ pub struct BuildReport {
     pub manifest: Manifest,
     /// The size of `module.wasm`, in bytes.
     pub module_bytes: usize,
+    /// How many templates and assets the package has.
+    pub presentation: usize,
 }
 
 /// Why a project was not built. Nothing was written, unless the folder could not be written.
@@ -69,10 +84,11 @@ impl BuildError {
     }
 }
 
-/// Builds the plugin project at `project` into the package folder `out`: reads its settings,
+/// Builds the project at `project` into the package folder `out`: reads its settings,
 /// compiles it, checks the module as the host checks it, writes the manifest from what the module
 /// uses, and replaces `extension.toml` and `module.wasm` in `out`, removing a list of files and a
-/// signature that no longer fit. Never seals or signs.
+/// signature that no longer fit. The templates and the assets of a theme are checked and compiled as
+/// the host does, and the package gets them as they are. Never seals or signs.
 ///
 /// Runs in the span `whisper.extension.build`, with the `language`, the `outcome`, `built` or
 /// `refused`, and the `reason`, `none` or why.
@@ -80,8 +96,8 @@ impl BuildError {
 /// # Errors
 ///
 /// [`BuildError`].
-pub fn build<T, D, W, F>(
-    ports: &BuildPorts<'_, T, D, W, F>,
+pub fn build<T, D, W, F, P, E>(
+    ports: &BuildPorts<'_, T, D, W, F, P, E>,
     project: &Path,
     out: &Path,
 ) -> Result<BuildReport, BuildError>
@@ -90,6 +106,8 @@ where
     D: ConfigurationFiles,
     W: ModuleReader,
     F: PackageFolder,
+    P: PackageFiles,
+    E: TemplateEngine,
 {
     let span = tracing::info_span!(
         "whisper.extension.build",
@@ -110,7 +128,12 @@ where
         let built = toolchain
             .compile(project, language)
             .map_err(BuildError::Toolchain)?;
-        let manifest = check(ports, &settings, &built, &settings_file, out)?;
+        let mut manifest = check(ports, &settings, &built, &settings_file, out)?;
+        let presentation = if manifest.kind == ExtensionKind::Theme {
+            present(ports, project, &built, &mut manifest).map_err(BuildError::Invalid)?
+        } else {
+            Vec::new()
+        };
         let text = manifest.to_toml();
         parse_manifest(
             ports.documents,
@@ -126,6 +149,8 @@ where
             .into_iter()
             .filter_map(|(path, bytes)| PackagePath::new(path).ok().zip(Some(bytes)))
             .collect();
+        let added = presentation.len();
+        let files = [files, presentation].concat();
         ports
             .folder
             .replace(out, &files)
@@ -135,6 +160,7 @@ where
             language,
             manifest,
             module_bytes: built.module.len(),
+            presentation: added,
         })
     });
     let (outcome, reason) = result.as_ref().map_or_else(
@@ -148,8 +174,8 @@ where
 
 /// The manifest of the module `built`, with `settings`, if the host would load the module with
 /// it; the module's problems otherwise.
-fn check<T, D, W, F>(
-    ports: &BuildPorts<'_, T, D, W, F>,
+fn check<T, D, W, F, P, E>(
+    ports: &BuildPorts<'_, T, D, W, F, P, E>,
     settings: &ProjectSettings,
     built: &Built,
     settings_file: &Path,
@@ -179,6 +205,7 @@ where
     let manifest = compose(settings, built, &shape)
         .map_err(|problems| settings_invalid(settings_file, &problems))?;
     let wanted = Wanted {
+        kind: Some(manifest.kind),
         requests: Some(manifest.capabilities.clone()),
         events: Some(manifest.events.clone()),
     };
@@ -188,6 +215,32 @@ where
         Ok(manifest)
     } else {
         Err(BuildError::Invalid(Invalid::new(problems)))
+    }
+}
+
+/// The templates and the assets of the theme at `project`, which its `manifest` then names the language
+/// of, if the host would accept them; their problems otherwise.
+fn present<T, D, W, F, P, E>(
+    ports: &BuildPorts<'_, T, D, W, F, P, E>,
+    project: &Path,
+    built: &Built,
+    manifest: &mut Manifest,
+) -> Result<PackageFileList, Invalid>
+where
+    P: PackageFiles,
+    E: TemplateEngine,
+{
+    let others = u64::try_from(built.module.len()).unwrap_or(u64::MAX);
+    let (contents, files, mut problems) = read_presentation(ports.files, project, others)?;
+    if !contents.templates().is_empty() {
+        manifest.template_language = Some(TemplateLanguage::Jinja);
+    }
+    let (_, found) = compile_templates(ports.templates, Some(manifest), &contents, project);
+    problems.extend(found);
+    if problems.is_empty() {
+        Ok(files)
+    } else {
+        Err(Invalid::new(problems))
     }
 }
 

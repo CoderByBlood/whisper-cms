@@ -1,5 +1,5 @@
 /**
- * The two functions of host interface 0.3.0 that a plugin imports (docs/extensions.md,
+ * The functions of host interface 0.3.1 that a plugin or a theme imports (docs/extensions.md,
  * *Functions*). Only the SDK calls them.
  */
 
@@ -19,3 +19,42 @@ export declare function write(level: i32, address: usize, length: i32): i32;
 // @ts-ignore: decorator
 @external("whispercms:events", "read")
 export declare function read(address: usize, capacity: i32): i32;
+
+/**
+ * `whispercms:theme.request`: copies the data of the request to `address` when `capacity` is enough,
+ * and returns its length either way; -1 when no route is answered.
+ */
+// @ts-ignore: decorator
+@external("whispercms:theme", "request")
+export declare function themeRequest(address: usize, capacity: i32): i32;
+
+/** `whispercms:theme.found`: does so with what was found at the address. */
+// @ts-ignore: decorator
+@external("whispercms:theme", "found")
+export declare function themeFound(address: usize, capacity: i32): i32;
+
+/**
+ * `whispercms:theme.asset`: does so with the address of the asset whose name has `length` bytes at
+ * `name`; -3 when there is none.
+ */
+// @ts-ignore: decorator
+@external("whispercms:theme", "asset")
+export declare function themeAsset(name: usize, length: i32, address: usize, capacity: i32): i32;
+
+/** `whispercms:theme.answer`: takes the answer of `length` bytes at `address`; the last one counts. */
+// @ts-ignore: decorator
+@external("whispercms:theme", "answer")
+export declare function themeAnswer(address: usize, length: i32): i32;
+
+/**
+ * `whispercms:content.find`: asks the lookup of `length` bytes at `address`, and returns the length of
+ * what it gives; -2 when the site does not grant `read-content`, and -3 after too many.
+ */
+// @ts-ignore: decorator
+@external("whispercms:content", "find")
+export declare function contentFind(address: usize, length: i32): i32;
+
+/** `whispercms:content.read`: copies what the last lookup gave to `address`, when it fits. */
+// @ts-ignore: decorator
+@external("whispercms:content", "read")
+export declare function contentRead(address: usize, capacity: i32): i32;

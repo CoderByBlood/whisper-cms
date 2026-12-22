@@ -1,6 +1,7 @@
 //! Where a new project gets the SDK, and its names (specs/024-extension-sdk data-model.md
 //! `StarterSpec`, research R16).
 
+use domain::extension::ExtensionKind;
 use domain::extension::project::Language;
 use domain::extension::starter::{REPOSITORY, SdkSource, StarterSpec};
 use domain::policy::ExtensionId;
@@ -64,6 +65,7 @@ fn a_path_is_escaped_for_toml_and_json() {
 #[test]
 fn the_names_come_from_the_identity() {
     let spec = StarterSpec {
+        kind: ExtensionKind::Plugin,
         language: Language::AssemblyScript,
         id: ExtensionId::parse("acme/seo-tools").unwrap(),
         sdk: SdkSource::Path("/src".to_owned()),

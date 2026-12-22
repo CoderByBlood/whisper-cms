@@ -16,7 +16,7 @@ use adapter_signing::SshSignatures;
 use adapter_wasm::WasmModules;
 use application::extensions::{
     Call, CheckPorts, EventBus, Invocation, LoadedExtension, LoadedExtensions, LogLine, Operation,
-    Sandbox, SandboxError, check_package,
+    Sandbox, SandboxError, Surroundings, check_package,
 };
 use application::serving::{Answer, FoundItem};
 use domain::configuration::BaseAddress;
@@ -28,7 +28,7 @@ use domain::repository::CommitId;
 use domain::serving_way::LoopbackAddress;
 use jiff::Timestamp;
 use serde_json::json;
-use testkit::fakes::{FakeAnswers, FakeMetrics, FakePackageFiles};
+use testkit::fakes::{FakeAnswers, FakeMetrics, FakePackageFiles, page};
 
 use domain::extension::PackagePath;
 use domain::extension::{Capability, Need};
@@ -160,13 +160,17 @@ fn a_plugin_hears_every_event_of_requests_and_of_the_server() {
     let (mut terminal, address) = serving(&site);
     assert_eq!(get(address, "/_whisper/health").unwrap().status, 200);
     let headers = ["User-Agent: tester", "Cookie: secret=1"];
-    for (target, status) in [("/about/?a=1", 503), ("/old/", 301), ("/media/a.txt", 200)] {
+    for (target, status, times) in [
+        ("/about/?a=1", 200, 1),
+        ("/old/", 301, 1),
+        ("/media/a.txt", 200, 2),
+    ] {
         assert_eq!(
             ask(address, "GET", target, &headers).unwrap().status,
             status
         );
         // What was sent is heard after the answer, so the next request waits for it.
-        terminal.wait_for(&format!(r#"\"status\":{status},\"bytes\""#));
+        terminal.wait_for_times(&format!(r#"\"status\":{status},\"bytes\""#), times);
     }
     terminal.type_keys(CTRL_C);
     let (succeeded, shown) = terminal.finish();
@@ -188,7 +192,7 @@ fn a_plugin_hears_every_event_of_requests_and_of_the_server() {
     let said: Vec<String> = said(&shown).iter().map(|text| timeless(text)).collect();
     let answering = |at: usize| said.get(at).map_or("", String::as_str);
     assert!(
-        answering(3).starts_with("{\"status\":503,\"headers\":{"),
+        answering(3).starts_with("{\"status\":200,\"headers\":{"),
         "{said:?}"
     );
     assert!(
@@ -207,7 +211,7 @@ fn a_plugin_hears_every_event_of_requests_and_of_the_server() {
         received("/about/", "\"a=1\""),
         "{\"kind\":\"page\",\"address\":\"/about/\",\"cut\":[]}".to_owned(),
         answering(3).to_owned(),
-        sent(503, page),
+        sent(200, page),
         received("/old/", "null"),
         "{\"status\":301,\"headers\":{\"cache-control\":\"max-age=3600\",\"content-length\":\"0\",\
          \"location\":\"/about/\"},\"cut\":[]}"
@@ -244,7 +248,7 @@ fn stopping_ends_in_time_with_twenty_handlers_that_use_all_they_may() {
     let packages: Vec<(&str, &Package)> = packages.iter().map(|(id, p)| (*id, p)).collect();
     let site = listened(&packages);
     let (terminal, address) = serving(&site);
-    assert_eq!(get(address, "/about/").unwrap().status, 503);
+    assert_eq!(get(address, "/about/").unwrap().status, 200);
     let asked = Instant::now();
     terminal.type_keys(CTRL_C);
     let (succeeded, shown) = terminal.finish();
@@ -299,8 +303,14 @@ impl Sandbox for Recording {
         self.sandbox.prepare(module)
     }
 
-    fn run(&self, module: &PreparedModule, call: &Call, access: &Access) -> Invocation {
-        let result = self.sandbox.run(module, call, access);
+    fn run(
+        &self,
+        module: &PreparedModule,
+        call: &Call,
+        access: &Access,
+        around: &mut impl Surroundings,
+    ) -> Invocation {
+        let result = self.sandbox.run(module, call, access, around);
         let event = call
             .event
             .as_ref()
@@ -377,7 +387,8 @@ fn heard(requests: u64) -> (Record, Record) {
         permanent: true,
     };
     let answers = FakeAnswers::default()
-        .with("/about/", Answer::NoTheme { item: Some(item) })
+        .with("/about/", page("hello"))
+        .finding("/about/", item)
         .with("/old/", redirect)
         .with_file("/media/a.txt", b"some text", MediaType::UNKNOWN);
     let listen = LoopbackAddress::new("127.0.0.1:0".parse().unwrap()).unwrap();

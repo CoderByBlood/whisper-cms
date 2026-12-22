@@ -8,9 +8,11 @@ use domain::configuration::{
     StateFingerprint,
 };
 use domain::extension::EXTENSIONS_DIRECTORY;
+use domain::policy::ExtensionId;
 use domain::repository::{
     BranchUpdate, CommitId, EnvironmentHead, IntegrityReport, PullOutcome, UpdateStatus,
 };
+use domain::theme::Route;
 use tracing::Span;
 
 use crate::configuration::{ConfigurationFiles, Invalid, load_site, load_site_at};
@@ -30,6 +32,7 @@ use crate::repository::{
 };
 use crate::telemetry::Metrics;
 use crate::templates::TemplateEngine;
+use crate::themes::{NotShown, hidden_routes};
 use crate::visibility::same_site;
 
 /// What starting needs.
@@ -89,6 +92,21 @@ pub enum StartWarning {
     /// A loaded extension does not get some of the events it subscribes to, as the policy does not
     /// grant what they need (specs/022-event-bus-phases US4).
     EventsLeftOut(LeftOut),
+    /// The theme that the site names does not show it (specs/025-theme-runtime US3).
+    Theme {
+        /// Its name.
+        theme: ExtensionId,
+        /// Why.
+        why: NotShown,
+    },
+    /// Content or a redirect has the addresses of these routes of the theme's own, and wins
+    /// (specs/025-theme-runtime US6).
+    RoutesHidden {
+        /// The theme.
+        theme: ExtensionId,
+        /// Its routes that visitors never get to.
+        routes: Vec<Route>,
+    },
 }
 
 /// What an observer is told, as it happens.
@@ -110,6 +128,13 @@ pub enum StartStep<'a, L, T = ()> {
     /// Every installed extension of the commit is loaded or refused. Each that is refused is also
     /// told of as a warning.
     Extensions(&'a LoadedExtensions<L, T>),
+    /// Which theme shows the site, if any, is known.
+    Theme {
+        /// The theme that the site names.
+        named: Option<&'a ExtensionId>,
+        /// The packages, among which it may be.
+        extensions: &'a LoadedExtensions<L, T>,
+    },
     /// The content is valid and indexed.
     Content {
         /// What the index holds.
@@ -241,8 +266,9 @@ where
         let (site, configuration, policy) = step_span("configuration")
             .in_scope(|| load_settled(ports, &repository, &served.commit))?;
         observer(StartStep::Configuration);
-        let extensions = step_span("extensions")
-            .in_scope(|| load_extensions(ports, &repository, &served.commit, &policy))?;
+        let extensions = step_span("extensions").in_scope(|| {
+            load_extensions(ports, &repository, &served.commit, &policy, site.theme())
+        })?;
         observer(StartStep::Extensions(&extensions));
         for package in &extensions.refused {
             observer(StartStep::Warning(&StartWarning::Extension(
@@ -252,14 +278,44 @@ where
         for left_out in subscriptions_left_out(&extensions) {
             observer(StartStep::Warning(&StartWarning::EventsLeftOut(left_out)));
         }
-        let (index, index_use) = step_span("content").in_scope(|| {
+        let theme = site.theme();
+        observer(StartStep::Theme {
+            named: theme,
+            extensions: &extensions,
+        });
+        let not_shown = theme.and_then(|theme| {
+            let why = NotShown::at_start(theme, &extensions);
+            why.map(|why| (theme.clone(), why))
+        });
+        if let Some((theme, why)) = not_shown {
+            observer(StartStep::Warning(&StartWarning::Theme { theme, why }));
+        }
+        let mut loaded = extensions.loaded.iter().map(|one| one.package.manifest());
+        let active = loaded.find(|manifest| Some(manifest.id()) == site.theme());
+        let routes = active.and_then(|manifest| manifest.routes.as_ref());
+        let ((index, index_use), hidden) = step_span("content").in_scope(|| {
             open_index(ports, &repository, &served.commit, &site, &policy)
+                .and_then(|opened| {
+                    let hidden = routes.map_or(Ok(Vec::new()), |routes| {
+                        hidden_routes(routes, &opened.0, &site)
+                    });
+                    hidden
+                        .map(|hidden| (opened, hidden))
+                        .map_err(RebuildError::from)
+                })
                 .map_err(StartError::Index)
         })?;
         observer(StartStep::Content {
             build: index.build(),
             index: index_use,
         });
+        let theme = theme.cloned().filter(|_| !hidden.is_empty());
+        if let Some(theme) = theme {
+            observer(StartStep::Warning(&StartWarning::RoutesHidden {
+                theme,
+                routes: hidden,
+            }));
+        }
         let fingerprint = StateFingerprint::of(
             &served.environment,
             &served.commit,
@@ -473,6 +529,7 @@ fn load_extensions<R, S, F, E, P, K, W, X, I, M, Y, C>(
     repository: &impl SiteRepository,
     commit: &CommitId,
     policy: &LoadedPolicy<C>,
+    theme: Option<&ExtensionId>,
 ) -> Result<LoadedExtensions<X::Module, Y::Templates>, GitError>
 where
     S: SignatureVerifier,
@@ -497,6 +554,7 @@ where
         },
         Path::new(EXTENSIONS_DIRECTORY),
         &policy.set,
+        theme,
     );
     packages.failure().map_or(Ok(installed), Err)
 }

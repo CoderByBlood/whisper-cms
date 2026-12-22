@@ -1,0 +1,553 @@
+/**
+ * What a handler of a theme is told: the request, what was found at its address, and what lookups give
+ * (specs/025-theme-runtime/data-model.md, *The data that a theme gets*). What the host does not set is
+ * `null`, and what this SDK does not know is left out.
+ */
+
+import { Fields, Values, encoded, reference } from "./answer";
+import { RequestHeaders } from "./events";
+import { themeRequest } from "./host";
+import { Json, Kind, parse } from "./json";
+
+/** The most bytes of what the host gives a theme at once. */
+export const MAX_GIVEN: i32 = 16 << 20;
+
+/** The text named `name` of `object`, or `null`. */
+function optional(object: Json, name: string): string | null {
+  const value = object.get(name);
+  return value != null && value.kind == Kind.String ? value.text : null;
+}
+
+/** The text named `name` of `object`, or nothing. */
+function text(object: Json, name: string): string {
+  const value = optional(object, name);
+  return value == null ? "" : value;
+}
+
+/** The whole number named `name` of `object`, or 0. */
+function number(object: Json, name: string): i32 {
+  const value = object.get(name);
+  return value != null && value.kind == Kind.Number && value.whole ? <i32>value.integer : 0;
+}
+
+/** The object named `name` of `object`, or `null`. */
+function inner(object: Json, name: string): Json | null {
+  const value = object.get(name);
+  return value != null && value.kind == Kind.Object ? value : null;
+}
+
+/** The items of the list named `name` of `object`; none when there is no list. */
+function list(object: Json, name: string): Json[] {
+  const value = object.get(name);
+  return value == null ? [] : value.items;
+}
+
+/** The texts of `items`. */
+function texts(items: Json[]): string[] {
+  const texts: string[] = [];
+  for (let index = 0; index < items.length; index++) texts.push(items[index].text);
+  return texts;
+}
+
+/** Values by names, in the order that the host gives them. */
+export class Named<T> {
+  /** The names. */
+  names: string[] = [];
+  /** The value of each name. */
+  values: T[] = [];
+
+  /** The value called `name`, or `otherwise`. */
+  get(name: string, otherwise: T): T {
+    const index = this.names.indexOf(name);
+    return index < 0 ? otherwise : this.values[index];
+  }
+
+  /** Whether there is a value called `name`. */
+  has(name: string): bool {
+    return this.names.includes(name);
+  }
+
+  /** Adds `value` as `name`. */
+  add(name: string, value: T): void {
+    this.names.push(name);
+    this.values.push(value);
+  }
+}
+
+/** The site that is shown. */
+export class SiteFacts {
+  /** Its title. */
+  title: string = "";
+  /** What it is about. */
+  description: string | null = null;
+  /** Its whole address, such as `https://example.com/`. */
+  address: string = "";
+  /** The path that all its addresses begin with, such as `/`. */
+  home: string = "";
+  /** Its time zone, such as `Europe/Lisbon`. */
+  timeZone: string = "";
+
+  /** The facts as JSON. */
+  json(): string {
+    return new Fields()
+      .set("title", this.title)
+      .set("description", this.description)
+      .set("address", this.address)
+      .set("home", this.home)
+      .set("time_zone", this.timeZone)
+      .json();
+  }
+}
+
+/** A request that a route answers. It has nothing that tells who asked. */
+export class Request {
+  /** The route, without its method: a kind of page, `fallback`, or an address. */
+  route: string = "";
+  /** The method of the route, `GET`, also when a visitor asks only for the headers. */
+  method: string = "";
+  /** The path that was asked for, such as `/projects/boat/`. */
+  path: string = "";
+  /** The query, by names; a name may have several values. Use `query` for the first. */
+  queries: Named<string[]> = new Named<string[]>();
+  /** What the named segments of the route's address are, decoded. */
+  segments: Named<string> = new Named<string>();
+  /** The headers that the host passes. */
+  headers: RequestHeaders = new RequestHeaders();
+  /** The values that the host cut or left out, such as `query`. */
+  cut: string[] = [];
+  /** When it arrived, such as `2026-12-21T09:00:00Z`. What is published is as of this moment. */
+  moment: string = "";
+  /** The site. */
+  site: SiteFacts = new SiteFacts();
+  /** What was found: a kind of page, or `address` for an address of the theme's own. */
+  found: string = "";
+
+  /** The first value called `name` in the query, or `null`. */
+  query(name: string): string | null {
+    const values = this.queries.get(name, []);
+    return values.length > 0 ? values[0] : null;
+  }
+
+  /** The segment of the path that the route's address calls `name`, or `null`. */
+  segment(name: string): string | null {
+    return this.segments.has(name) ? this.segments.get(name, "") : null;
+  }
+}
+
+/** Reads the request, whose data has `length` bytes; `null` when no route is answered. */
+export function readRequest(length: i32): Request | null {
+  const object = given(length, (address, capacity) => themeRequest(address, capacity));
+  if (object == null) return null;
+  const request = new Request();
+  request.route = text(object, "route");
+  request.method = text(object, "method");
+  request.path = text(object, "path");
+  request.moment = text(object, "moment");
+  request.found = text(object, "found");
+  request.cut = texts(list(object, "cut"));
+  const query = inner(object, "query");
+  if (query != null) {
+    for (let index = 0; index < query.names.length; index++) {
+      request.queries.add(query.names[index], texts(query.values[index].items));
+    }
+  }
+  const segments = inner(object, "segments");
+  if (segments != null) {
+    for (let index = 0; index < segments.names.length; index++) {
+      request.segments.add(segments.names[index], segments.values[index].text);
+    }
+  }
+  const headers = inner(object, "headers");
+  if (headers != null) {
+    request.headers.accept = optional(headers, "accept");
+    request.headers.acceptLanguage = optional(headers, "accept-language");
+    request.headers.contentLength = optional(headers, "content-length");
+    request.headers.contentType = optional(headers, "content-type");
+    request.headers.ifModifiedSince = optional(headers, "if-modified-since");
+    request.headers.ifNoneMatch = optional(headers, "if-none-match");
+    request.headers.origin = optional(headers, "origin");
+    request.headers.referer = optional(headers, "referer");
+    request.headers.userAgent = optional(headers, "user-agent");
+  }
+  const site = inner(object, "site");
+  if (site != null) {
+    request.site.title = text(site, "title");
+    request.site.description = optional(site, "description");
+    request.site.address = text(site, "address");
+    request.site.home = text(site, "home");
+    request.site.timeZone = text(site, "time_zone");
+  }
+  return request;
+}
+
+/**
+ * What `read` copies, asked for with room for `length` bytes first: an object of JSON, or `null` when
+ * there is none.
+ */
+export function given(length: i32, read: (address: usize, capacity: i32) => i32): Json | null {
+  const data = bytes(length, read);
+  if (data == null) return null;
+  const object = parse(data, MAX_GIVEN);
+  return object != null && object.kind == Kind.Object ? object : null;
+}
+
+/** The bytes that `read` copies, asked for with room for `length` first; `null` when it has none. */
+export function bytes(length: i32, read: (address: usize, capacity: i32) => i32): Uint8Array | null {
+  const room = max(length, 0);
+  let data = new Uint8Array(room);
+  const size = read(data.dataStart, room);
+  if (size < 0) return null;
+  if (size > room) {
+    data = new Uint8Array(size);
+    read(data.dataStart, size);
+  }
+  return data.subarray(0, size);
+}
+
+/**
+ * HTML of the site, such as the body of a post. It stays with the host, which puts it in its place when
+ * the template is rendered: a handler can only pass it on.
+ */
+export class Html {
+  constructor(
+    /** Where the host has it. */
+    private path: string,
+  ) {}
+
+  /** The reference as JSON. */
+  json(): string {
+    return reference(this.path);
+  }
+}
+
+/** An item or a page that something refers to. */
+export class Link {
+  /** Its title. */
+  title: string = "";
+  /** Its address. */
+  address: string | null = null;
+
+  /** The link as JSON. */
+  json(): string {
+    return new Fields().set("title", this.title).set("address", this.address).json();
+  }
+}
+
+/** The link that `object` is. */
+function link(object: Json): Link {
+  const link = new Link();
+  link.title = text(object, "title");
+  link.address = optional(object, "address");
+  return link;
+}
+
+/** A term of a taxonomy, such as a category. */
+export class Term {
+  /** Its taxonomy, such as `categories`; only what an archive is of has it. */
+  taxonomy: string | null = null;
+  /** Its name for people. */
+  name: string = "";
+  /** Its name in addresses. */
+  slug: string = "";
+  /** Its path in its taxonomy, such as `guides/rust`. */
+  path: string = "";
+  /** What it is about. */
+  description: string | null = null;
+  /** The address of its archive. */
+  address: string = "";
+  /** The terms above it, the highest first. */
+  parents: Term[] = [];
+
+  /** The term as JSON. */
+  json(): string {
+    return new Fields()
+      .set("taxonomy", this.taxonomy)
+      .set("name", this.name)
+      .set("slug", this.slug)
+      .set("path", this.path)
+      .set("description", this.description)
+      .set("address", this.address)
+      .set("parents", all<Term>(this.parents))
+      .json();
+  }
+}
+
+/** The list of `values`. */
+function all<T>(values: T[]): Values {
+  const all = new Values();
+  for (let index = 0; index < values.length; index++) all.add<T>(values[index]);
+  return all;
+}
+
+/** The term that `object` is. */
+function term(object: Json): Term {
+  const term = new Term();
+  term.taxonomy = optional(object, "taxonomy");
+  term.name = text(object, "name");
+  term.slug = text(object, "slug");
+  term.path = text(object, "path");
+  term.description = optional(object, "description");
+  term.address = text(object, "address");
+  term.parents = terms(list(object, "parents"));
+  return term;
+}
+
+/** The terms that `objects` are. */
+function terms(objects: Json[]): Term[] {
+  const terms: Term[] = [];
+  for (let index = 0; index < objects.length; index++) terms.push(term(objects[index]));
+  return terms;
+}
+
+/** The period of an archive. */
+export class Period {
+  /** The year. */
+  year: i32 = 0;
+  /** The month, from 1; 0 in the archive of a year. */
+  month: i32 = 0;
+  /** The day, from 1; 0 in the archive of a year or a month. */
+  day: i32 = 0;
+
+  /** The period as JSON. */
+  json(): string {
+    const fields = new Fields().set("year", this.year);
+    if (this.month > 0) fields.set("month", this.month);
+    if (this.day > 0) fields.set("day", this.day);
+    return fields.json();
+  }
+}
+
+/** The value of a field that the site declares for a type. */
+export class FieldValue {
+  constructor(
+    /** The value as the host gave it. */
+    private value: Json,
+  ) {}
+
+  /** The value as text: text itself, and a number or a boolean as it is written. */
+  text(): string {
+    const value = this.value;
+    if (value.kind == Kind.Boolean) return value.boolean ? "true" : "false";
+    if (value.kind == Kind.Number && value.whole) return value.integer.toString();
+    return value.text;
+  }
+
+  /** The value as a number; `NaN` when it is none. */
+  number(): f64 {
+    const value = this.value;
+    if (value.kind != Kind.Number) return NaN;
+    return value.whole ? <f64>value.integer : parseFloat(value.text);
+  }
+
+  /** Whether it is true. */
+  boolean(): bool {
+    return this.value.boolean;
+  }
+
+  /** The values of a list; none when it is no list. */
+  items(): FieldValue[] {
+    const values: FieldValue[] = [];
+    const items = this.value.items;
+    for (let index = 0; index < items.length; index++) values.push(new FieldValue(items[index]));
+    return values;
+  }
+
+  /** The item that it refers to, or `null`. */
+  link(): Link | null {
+    return this.value.kind == Kind.Object ? link(this.value) : null;
+  }
+
+  /** The value as JSON. */
+  json(): string {
+    const value = this.value;
+    if (value.kind == Kind.String) return encoded<string>(value.text);
+    if (value.kind == Kind.Array) return all<FieldValue>(this.items()).json();
+    if (value.kind == Kind.Object) return link(value).json();
+    return this.text();
+  }
+}
+
+/** A published item: a post, a page, or an item of a type that the site declares. */
+export class Item {
+  /** `post`, `page`, or `item`. */
+  kind: string = "";
+  /** `post`, `page`, or the name of its type. */
+  type: string = "";
+  /** Its title. */
+  title: string = "";
+  /** Its address. */
+  address: string | null = null;
+  /** Its name in its address. */
+  slug: string = "";
+  /** When it was published, such as `2026-12-21T09:00:00Z`. */
+  date: string | null = null;
+  /** When it was changed. */
+  updated: string | null = null;
+  /** Who wrote it. */
+  author: string = "";
+  /** Its beginning, as text. */
+  excerpt: string | null = null;
+  /** Whether it is kept before others. */
+  sticky: bool = false;
+  /** The address of its image. */
+  image: string | null = null;
+  /** The page above it. */
+  parent: Link | null = null;
+  /** Its terms, by taxonomy. */
+  terms: Named<Term[]> = new Named<Term[]>();
+  /** The fields that the site declares for its type. */
+  fields: Named<FieldValue> = new Named<FieldValue>();
+  /** Its body: that of the item at the address, and of items that were looked up with it. */
+  body: Html | null = null;
+
+  /** The item as JSON. */
+  json(): string {
+    const terms = new Fields();
+    for (let index = 0; index < this.terms.names.length; index++) {
+      terms.set(this.terms.names[index], all<Term>(this.terms.values[index]));
+    }
+    const fields = new Fields();
+    for (let index = 0; index < this.fields.names.length; index++) {
+      fields.set(this.fields.names[index], this.fields.values[index]);
+    }
+    const item = new Fields().set("kind", this.kind);
+    if (this.date != null) item.set("sticky", this.sticky);
+    return item
+      .set("type", this.type)
+      .set("title", this.title)
+      .set("address", this.address)
+      .set("slug", this.slug)
+      .set("date", this.date)
+      .set("updated", this.updated)
+      .set("author", this.author)
+      .set("excerpt", this.excerpt)
+      .set("image", this.image)
+      .set("parent", this.parent)
+      .set("terms", terms)
+      .set("fields", fields)
+      .set("body", this.body)
+      .json();
+  }
+}
+
+/** The item that `object` is. */
+export function item(object: Json): Item {
+  const item = new Item();
+  item.kind = text(object, "kind");
+  item.type = text(object, "type");
+  item.title = text(object, "title");
+  item.address = optional(object, "address");
+  item.slug = text(object, "slug");
+  item.date = optional(object, "date");
+  item.updated = optional(object, "updated");
+  item.author = text(object, "author");
+  item.excerpt = optional(object, "excerpt");
+  const sticky = object.get("sticky");
+  item.sticky = sticky != null && sticky.boolean;
+  item.image = optional(object, "image");
+  const parent = inner(object, "parent");
+  if (parent != null) item.parent = link(parent);
+  const held = inner(object, "terms");
+  if (held != null) {
+    for (let index = 0; index < held.names.length; index++) {
+      item.terms.add(held.names[index], terms(held.values[index].items));
+    }
+  }
+  const fields = inner(object, "fields");
+  if (fields != null) {
+    for (let index = 0; index < fields.names.length; index++) {
+      item.fields.add(fields.names[index], new FieldValue(fields.values[index]));
+    }
+  }
+  const body = inner(object, "body");
+  if (body != null) item.body = new Html(text(body, "$value"));
+  return item;
+}
+
+/** A page of items: a listing, an archive, or what a lookup gave. */
+export class Listing {
+  /** The items. */
+  items: Item[] = [];
+  /** Which page it is, from 1. */
+  page: i32 = 0;
+  /** How many pages there are. */
+  pages: i32 = 0;
+  /** How many items there are on all pages. */
+  total: i32 = 0;
+  /** The address of the page before. */
+  previous: string | null = null;
+  /** The address of the page after. */
+  next: string | null = null;
+  /** The type of the items, in a listing. */
+  type: string | null = null;
+  /** The term, in an archive of one. */
+  term: Term | null = null;
+  /** The author, in an archive of one. */
+  author: string | null = null;
+  /** The period, in an archive of one. */
+  date: Period | null = null;
+
+  /** The listing as JSON. */
+  json(): string {
+    return new Fields()
+      .set("items", all<Item>(this.items))
+      .set("page", this.page)
+      .set("pages", this.pages)
+      .set("total", this.total)
+      .set("previous", this.previous)
+      .set("next", this.next)
+      .set("type", this.type)
+      .set("term", this.term)
+      .set("author", this.author)
+      .set("date", this.date)
+      .json();
+  }
+}
+
+/** The listing that `object` is. */
+export function listing(object: Json): Listing {
+  const listing = new Listing();
+  const items = list(object, "items");
+  for (let index = 0; index < items.length; index++) listing.items.push(item(items[index]));
+  listing.page = number(object, "page");
+  listing.pages = number(object, "pages");
+  listing.total = number(object, "total");
+  listing.previous = optional(object, "previous");
+  listing.next = optional(object, "next");
+  listing.type = optional(object, "type");
+  listing.author = optional(object, "author");
+  const about = inner(object, "term");
+  if (about != null) listing.term = term(about);
+  const date = inner(object, "date");
+  if (date != null) {
+    const period = new Period();
+    period.year = number(date, "year");
+    period.month = number(date, "month");
+    period.day = number(date, "day");
+    listing.date = period;
+  }
+  return listing;
+}
+
+/** What was found at the address. */
+export class Found {
+  /**
+   * The kind of page: `home`, `post`, `page`, `item`, `listing`, `archive`, `author-archive`,
+   * `date-archive`, `not-found`, or `address` for an address of the theme's own.
+   */
+  kind: string = "";
+  /** The item, on a page of one. */
+  item: Item | null = null;
+  /** The listing, on a page of one. */
+  listing: Listing | null = null;
+}
+
+/** What was found, which `object` is. */
+export function found(object: Json): Found {
+  const found = new Found();
+  found.kind = text(object, "kind");
+  const one = inner(object, "item");
+  if (one != null) found.item = item(one);
+  if (object.get("items") != null) found.listing = listing(object);
+  return found;
+}

@@ -9,7 +9,8 @@ use domain::extension::EventName;
 use domain::extension::HostRequirement;
 use domain::extension::project::{Built, Language};
 use testkit::fakes::{
-    FakeConfigurationFiles, FakeModuleReader, FakeProject, FakeToolchain, MemoryFolder,
+    FakeConfigurationFiles, FakeModuleReader, FakePackageFiles, FakeProject, FakeTemplates,
+    FakeToolchain, MemoryFolder,
 };
 use testkit::packages::modules;
 use testkit::telemetry::capture;
@@ -21,6 +22,7 @@ fn recorded(settings: RawSettings) -> Vec<[String; 3]> {
     let built = host_interface.map(|host_interface| Built {
         module: modules::echoing(1),
         handled: BTreeSet::from([EventName::RequestReceived]),
+        routes: None,
         host_interface,
     });
     let toolchain = FakeToolchain::default().with(
@@ -42,6 +44,8 @@ fn recorded(settings: RawSettings) -> Vec<[String; 3]> {
         documents: &documents,
         modules: &modules,
         folder: &folder,
+        files: &FakePackageFiles::default(),
+        templates: &FakeTemplates::default(),
     };
     let (_, captured) = capture(|_| build(&ports, project, &project.join("package")));
     let text = format!("{:?}{:?}", captured.spans, captured.events);

@@ -1,0 +1,183 @@
+/** What a handler of a theme can ask the host for: what was found, published content, and assets. */
+
+import { Fields, encoded, quoted } from "./answer";
+import { contentFind, contentRead, themeAsset, themeFound } from "./host";
+import { log } from "./log";
+import { Json, Kind, parse } from "./json";
+import {
+  Found,
+  Item,
+  Listing,
+  MAX_GIVEN,
+  bytes,
+  found as readFound,
+  given,
+  item as readItem,
+  listing as readListing,
+} from "./theme";
+
+/**
+ * A question for a page of published items, as `site.items` asks it. Only one of a term, an author, a
+ * date, and fields can be asked for; the host refuses more, and ends the call.
+ */
+export class Items {
+  /** What is asked, but for the conditions. */
+  private asked: Fields = new Fields();
+  /** The conditions on fields, each as JSON. */
+  private conditions: string[] = [];
+
+  /** The items of `kind`: `post`, `page`, or a type that the site declares. */
+  static of(kind: string): Items {
+    const items = new Items();
+    items.asked.set("items", kind);
+    return items;
+  }
+
+  /** Those that hold `term` of `taxonomy`, such as `guides/rust` of `categories`, or one below it. */
+  term(taxonomy: string, term: string): Items {
+    this.asked.set("term", taxonomy + ":" + term);
+    return this;
+  }
+
+  /** Those of `author`. */
+  author(author: string): Items {
+    this.asked.set("author", author);
+    return this;
+  }
+
+  /** Those of `period`: a year, a month, or a day, such as `2026-12`. */
+  date(period: string): Items {
+    this.asked.set("date", period);
+    return this;
+  }
+
+  /**
+   * Those whose field `name` is as `test`, one of `=`, `>=`, `<=`, and `contains`, says with `value`:
+   * text, a number, or a boolean. Every condition must be met. The site must declare the field
+   * `queryable`.
+   */
+  field<T>(name: string, test: string, value: T): Items {
+    this.conditions.push("[" + quoted(name) + "," + quoted(test) + "," + encoded<T>(value) + "]");
+    return this;
+  }
+
+  /** The least value of the field `name` first. */
+  ascending(name: string): Items {
+    return this.order(name, "ascending");
+  }
+
+  /** The greatest value of the field `name` first. */
+  descending(name: string): Items {
+    return this.order(name, "descending");
+  }
+
+  /** The order of the field `name`. */
+  private order(name: string, direction: string): Items {
+    this.asked.set("order", new Order(name, direction));
+    return this;
+  }
+
+  /** Page `page` of them, from 1. */
+  page(page: i32): Items {
+    this.asked.set("page", page);
+    return this;
+  }
+
+  /**
+   * `count` on a page: at most 100, or 20 with bodies. Without it there are as many as on the site's own
+   * listings.
+   */
+  perPage(count: i32): Items {
+    this.asked.set("per_page", count);
+    return this;
+  }
+
+  /** With their bodies. */
+  withBodies(): Items {
+    this.asked.set("bodies", true);
+    return this;
+  }
+
+  /** The question as the host takes it. */
+  json(): string {
+    const asked = this.asked.json();
+    if (this.conditions.length == 0) return asked;
+    return asked.substring(0, asked.length - 1) + ",\"fields\":[" + this.conditions.join(",") + "]}";
+  }
+}
+
+/** An order of items. */
+class Order {
+  constructor(public name: string, public direction: string) {}
+
+  /** The order as JSON. */
+  json(): string {
+    return "[" + quoted(this.name) + "," + quoted(this.direction) + "]";
+  }
+}
+
+/** The name of the asset that is asked for, in UTF-8. */
+let wanted: ArrayBuffer = new ArrayBuffer(0);
+
+/** What `lookup` gives: an object, or `null` when there is none, or `site.lastError` says why. */
+function lookUp(lookup: string): Json | null {
+  const question = String.UTF8.encode(lookup);
+  const length = contentFind(changetype<usize>(question), question.byteLength);
+  site.lastError = null;
+  if (length == -2) site.lastError = "the site does not grant `read-content`";
+  else if (length == -3) site.lastError = "the handler looked up as much as it may";
+  else if (length < 0) site.lastError = "content can be looked up only while a route is answered";
+  if (length < 0) return null;
+  const data = bytes(length, (address, capacity) => contentRead(address, capacity));
+  const value = data != null ? parse(data, MAX_GIVEN) : null;
+  if (value == null) log.error("the host's data is malformed: what a lookup gave is not JSON");
+  return value != null && value.kind == Kind.Object ? value : null;
+}
+
+/** What a handler can ask the host for. */
+export namespace site {
+  /** Why the last lookup gave `null`; `null` when it was answered. */
+  export let lastError: string | null = null;
+
+  /** What was found at the address. It is read when it is asked for. */
+  export function found(): Found {
+    const object = given(0, (address, capacity) => themeFound(address, capacity));
+    if (object == null) {
+      log.error("the host's data is malformed: what was found is not a JSON object");
+      return new Found();
+    }
+    return readFound(object);
+  }
+
+  /**
+   * The published item at `address`, such as `/about/`, with its body; `null` when visitors find none
+   * there, or `lastError` says why.
+   */
+  export function item(address: string): Item | null {
+    const object = lookUp(new Fields().set("item", address).set("body", true).json());
+    return object == null ? null : readItem(object);
+  }
+
+  /**
+   * A page of published items; one without items when visitors know no such type or term, and `null` when
+   * `lastError` says why.
+   */
+  export function items(items: Items): Listing | null {
+    const object = lookUp(items.json());
+    if (object != null) return readListing(object);
+    return lastError == null ? new Listing() : null;
+  }
+
+  /**
+   * The address of the theme's file `path` below `assets/`, such as `site.css`, with its version; `null`
+   * when the theme has none.
+   */
+  export function asset(path: string): string | null {
+    wanted = String.UTF8.encode(path);
+    const address = bytes(0, (address, capacity) =>
+      themeAsset(changetype<usize>(wanted), wanted.byteLength, address, capacity));
+    return address == null
+      ? null
+      : String.UTF8.decodeUnsafe(address.dataStart, address.byteLength);
+  }
+}

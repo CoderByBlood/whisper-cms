@@ -1,0 +1,282 @@
+//! What a theme is told of a request and of what was found (specs/025-theme-runtime FR-010, FR-011,
+//! data-model.md *The data that a theme gets*).
+
+use application::extensions::RequestFacts;
+use application::serving::Answers as _;
+
+use crate::history::published;
+use crate::served::{BLOG, Served, ask};
+use crate::themed::{asking, called, found, now, post, site, site_at};
+
+/// A site shown through a theme that answers everything.
+fn shown(files: &[(&str, &str)]) -> Served {
+    asking(site(files), &[])
+}
+
+const TERMS: &str = "[[terms]]\npath = \"guides\"\nname = \"Guides\"\ndescription = \"How to.\"\n\
+                     [[terms]]\npath = \"guides/rust\"\nname = \"Rust\"\n";
+
+#[test]
+fn a_post_has_all_its_fields() {
+    let fields = "updated = 2026-01-05\nexcerpt = \"Short.\"\nfeatured_image = \"2026/a b.jpg\"\n\
+                  sticky = true\ncategories = [\"guides/rust\"]\ntags = [\"new\"]";
+    let served = shown(&[
+        ("content/taxonomies/categories.toml", TERMS),
+        ("content/posts/hello.md", &post("Hello", 2, fields, "Hi\n")),
+    ]);
+    assert_eq!(
+        found(&served, "/2026/01/02/hello/"),
+        concat!(
+            r#"{"item":{"address":"/2026/01/02/hello/","author":"ana","#,
+            r#""body":{"$value":"found.item.body"},"date":"2026-01-02T00:00:00Z","#,
+            r#""excerpt":"Short.","fields":{},"image":"/media/2026/a%20b.jpg","kind":"post","#,
+            r#""slug":"hello","sticky":true,"terms":{"categories":[{"address":"#,
+            r#""/category/guides/rust/","name":"Rust","path":"guides/rust","slug":"rust"}],"#,
+            r#""tags":[{"address":"/tag/new/","name":"new","path":"new","slug":"new"}]},"#,
+            r#""title":"Hello","type":"post","updated":"2026-01-05T00:00:00Z"},"kind":"post"}"#
+        )
+    );
+}
+
+#[test]
+fn a_page_has_its_parent_and_no_field_that_is_not_set() {
+    let served = shown(&[
+        ("content/pages/about.md", &published("", "Us\n")),
+        (
+            "content/pages/team.md",
+            &published("parent = \"about\"", "We\n"),
+        ),
+    ]);
+    let team = found(&served, "/about/team/");
+    assert!(
+        team.contains(r#""parent":{"address":"/about/","title":"T"}"#),
+        "{team}"
+    );
+    for unset in ["date", "updated", "image", "sticky"] {
+        assert!(!team.contains(&format!("\"{unset}\"")), "{unset}: {team}");
+    }
+    assert!(!found(&served, "/about/").contains("parent"));
+}
+
+#[test]
+fn an_item_of_a_declared_type_has_its_custom_fields_with_defaults() {
+    let best = "\n[fields]\nservings = 4\nrating = 4\nvegan = true\nseason = 2026-03-01\n\
+                subtitle = \"Hot\"\ningredients = [\"lime\", \"rice\"]\nnotes = \"Long\"\n\
+                source = \"https://example.org/soup\"\nphoto = \"soup.jpg\"\n\
+                related = [\"recipes/curry\", \"recipes/secret\"]\nbest = \"recipes/secret\"";
+    let hidden = post("Secret", 3, "", "No\n").replace("published", "draft");
+    let served = shown(&[
+        ("content/recipes/soup.md", &post("Soup", 2, best, "Hi\n")),
+        ("content/recipes/curry.md", &post("Curry", 3, "", "Hi\n")),
+        ("content/recipes/secret.md", &hidden),
+    ]);
+    let soup = found(&served, "/recipes/soup/");
+    let fields = concat!(
+        r#""fields":{"cuisine":"thai","ingredients":["lime","rice"],"notes":"Long","#,
+        r#""photo":"/media/soup.jpg","rating":4.0,"#,
+        r#""related":[{"address":"/recipes/curry/","title":"Curry"}],"#,
+        r#""season":"2026-03-01T00:00:00Z","servings":4,"source":"https://example.org/soup","#,
+        r#""subtitle":"Hot","vegan":true}"#
+    );
+    assert!(soup.contains(fields), "{soup}");
+    assert!(soup.contains(r#""kind":"item""#) && soup.contains(r#""type":"recipes""#));
+    assert!(!soup.contains("ecret"), "{soup}");
+    assert_eq!(
+        called(&served)
+            .1
+            .matches(r#""found":"item:recipes""#)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn an_image_elsewhere_keeps_its_address() {
+    let image = "featured_image = \"https://example.org/a.jpg\"";
+    let served = shown(&[("content/posts/a.md", &post("A", 2, image, "Hi\n"))]);
+    let text = found(&served, "/2026/01/02/a/");
+    assert!(
+        text.contains(r#""image":"https://example.org/a.jpg""#),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_excerpt_that_is_not_given_is_the_first_55_words_of_the_text() {
+    let words = |count: usize| {
+        let words: Vec<String> = (1..=count).map(|number| format!("w{number}")).collect();
+        words.join(" ")
+    };
+    let served = shown(&[
+        ("content/posts/long.md", &post("Long", 2, "", &words(60))),
+        (
+            "content/posts/short.md",
+            &post("Short", 2, "", "One <b>two</b>\n"),
+        ),
+    ]);
+    let long = found(&served, "/2026/01/02/long/");
+    assert!(
+        long.contains(&format!("\"excerpt\":\"{}", words(55))),
+        "{long}"
+    );
+    assert!(!long.contains("w56"), "{long}");
+    // In a listing the excerpt is there, and the body is not.
+    let home = found(&served, "/");
+    assert!(home.contains(&words(55)) && !home.contains("w56"));
+    assert!(!home.contains("body"), "{home}");
+}
+
+/// Twenty-five posts, the newest `P25`.
+fn many() -> Vec<(String, String)> {
+    (1..=25)
+        .map(|day| {
+            let topic = if day > 13 {
+                "categories = [\"news\"]"
+            } else {
+                ""
+            };
+            (
+                format!("content/posts/p{day:02}.md"),
+                post(&format!("P{day:02}"), day, topic, "Hi\n"),
+            )
+        })
+        .collect()
+}
+
+/// The titles in `json`, in order.
+fn titles(json: &str) -> Vec<&str> {
+    json.split("\"title\":\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect()
+}
+
+#[test]
+fn a_listing_knows_its_pages() {
+    let files = many();
+    let mut files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let news = "[[terms]]\npath = \"news\"\nname = \"News\"\n";
+    files.push(("content/taxonomies/categories.toml", news));
+    let served = shown(&files);
+    let second = found(&served, "/page/2/");
+    let expected: Vec<String> = (6..=15).rev().map(|day| format!("P{day:02}")).collect();
+    assert_eq!(titles(&second), expected);
+    for part in [
+        r#""kind":"home""#,
+        r#""next":"/page/3/""#,
+        r#""page":2,"pages":3,"previous":"/","total":25,"type":"post""#,
+    ] {
+        assert!(second.contains(part), "{part}: {second}");
+    }
+    let first = found(&served, "/");
+    assert!(first.contains(r#""next":"/page/2/""#) && !first.contains("previous"));
+    let last = found(&served, "/page/3/");
+    assert!(last.contains(r#""previous":"/page/2/""#) && !last.contains("next"));
+    let archive = found(&served, "/category/news/page/2/");
+    assert_eq!(titles(&archive), ["P15", "P14"]);
+    assert!(
+        archive.contains(r#""previous":"/category/news/""#),
+        "{archive}"
+    );
+    assert!(archive.contains(r#""page":2,"pages":2"#) && archive.contains(r#""total":12"#));
+    // Counted once for each listing.
+    assert_eq!(found(&served, "/"), first);
+}
+
+#[test]
+fn each_kind_of_archive_says_what_it_is_of() {
+    let topics = "[[terms]]\npath = \"a\"\nname = \"A\"\ndescription = \"First.\"\n\
+                  [[terms]]\npath = \"a/b\"\nname = \"B\"\n";
+    let served = shown(&[
+        ("content/taxonomies/topics.toml", topics),
+        (
+            "content/posts/x.md",
+            &post("X", 2, "topics = [\"a/b\"]", "Hi\n"),
+        ),
+        ("content/pages/y.md", &published("topics = [\"a\"]", "Hi\n")),
+        (
+            "content/recipes/z.md",
+            &post("Z", 4, "topics = [\"a/b\"]", "Hi\n"),
+        ),
+    ]);
+    let top = found(&served, "/topics/a/");
+    assert!(
+        top.contains(concat!(
+            r#""term":{"address":"/topics/a/","description":"First.","name":"A","parents":[],"#,
+            r#""path":"a","slug":"a","taxonomy":"topics"}"#
+        )),
+        "{top}"
+    );
+    assert!(top.contains(r#""kind":"archive""#), "{top}");
+    assert!(
+        top.contains(r#""pages":1"#) && top.contains(r#""total":3"#),
+        "{top}"
+    );
+    let inner = found(&served, "/topics/a/b/");
+    let parents = r#""parents":[{"address":"/topics/a/","name":"A","path":"a","slug":"a"}]"#;
+    assert!(
+        inner.contains(parents) && !inner.contains("description"),
+        "{inner}"
+    );
+    for (request, kind, about) in [
+        ("/2026/", "date-archive", r#""date":{"year":2026}"#),
+        (
+            "/2026/01/",
+            "date-archive",
+            r#""date":{"month":1,"year":2026}"#,
+        ),
+        (
+            "/2026/01/02/",
+            "date-archive",
+            r#""date":{"day":2,"month":1,"year":2026}"#,
+        ),
+        ("/author/ana/", "author-archive", r#""author":"ana""#),
+        ("/recipes/", "listing", r#""type":"recipes""#),
+    ] {
+        let text = found(&served, request);
+        assert!(text.contains(&format!("\"kind\":\"{kind}\"")), "{text}");
+        assert!(text.contains(about), "{request}: {text}");
+        assert!(text.contains(r#""total":1"#), "{request}: {text}");
+    }
+    assert_eq!(found(&served, "/nothing/"), r#"{"kind":"not-found"}"#);
+}
+
+#[test]
+fn a_request_has_nothing_that_tells_who_asked() {
+    let served = asking(site_at(BLOG, &[]), &[]);
+    let asked = || RequestFacts {
+        method: "HEAD".to_owned(),
+        path: "/blog/x/".to_owned(),
+        query: Some("q=boats&q=2".to_owned()),
+        headers: vec![
+            ("cookie".to_owned(), b"secret".to_vec()),
+            ("authorization".to_owned(), b"secret".to_vec()),
+            ("x-forwarded-for".to_owned(), b"192.0.2.1".to_vec()),
+            ("accept-language".to_owned(), b"en".to_vec()),
+        ],
+    };
+    let finding = served.find("/blog/x/", now()).unwrap();
+    served.answer(finding, asked, now()).unwrap();
+    assert_eq!(
+        called(&served).1,
+        concat!(
+            r#"{"cut":[],"found":"not-found","headers":{"accept-language":"en"},"method":"GET","#,
+            r#""moment":"2026-06-01T00:00:00Z","path":"/blog/x/","query":{"q":["boats","2"]},"#,
+            r#""route":"fallback","segments":{},"site":{"address":"https://example.com/blog/","#,
+            r#""home":"/blog/","time_zone":"UTC","title":"Example"}}"#
+        )
+    );
+}
+
+#[test]
+fn a_request_is_never_larger_than_64_kib() {
+    let served = shown(&[]);
+    let long = "a=%00&".repeat(20_000);
+    ask(&served, &format!("/?{long}"), now()).unwrap();
+    let (_, request, _) = called(&served);
+    assert!(request.len() <= 64 << 10, "{}", request.len());
+    assert!(request.contains(r#""cut":["query"]"#));
+}

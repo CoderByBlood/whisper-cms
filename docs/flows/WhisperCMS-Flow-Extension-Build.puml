@@ -1,6 +1,6 @@
 @startuml WhisperCMS-Flow-Extension-Build
 !include _style.iuml
-title WhisperCMS - Building and Testing a Plugin (arc42 6.9)
+title WhisperCMS - Building and Testing an Extension (arc42 6.9)
 
 |Author|
 start
@@ -18,9 +18,9 @@ descriptions, and the capabilities it can do without;
 or AssemblyScript and Binaryen through Node.js;
 
 |whisper|
-:Read the handled events and the host interface
+:Read the handled events or routes and the host interface
 from the module, and check it as the host does;
-:Write the manifest: events from the handlers,
+:Write the manifest: events or routes from the handlers,
 capabilities from the imports, need from the settings;
 :Check the manifest as ""whisper extension validate"" does;
 
@@ -30,8 +30,8 @@ if (Is the project, the module, or the manifest refused?) then (yes)
   stop
 else (no)
   |whisper|
-  :Write ""extension.toml"" and ""module.wasm"" to the
-  package folder, and remove a seal that no longer matches;
+  :Write ""extension.toml"", ""module.wasm"", and a
+  theme's templates and assets to the package folder, and remove a seal that no longer matches;
 endif
 
 |Author|
@@ -49,11 +49,11 @@ repeat
   from a fresh state and quarantine record;
 
   |Sandbox|
-  :Run ""whispercms_start"", then each step's event, made by the
-  host's own constructors, within the budget a server gives;
+  :Run ""whispercms_start"", then each step's event, or a theme's
+  route for an address of the test's site, within the budget a server gives;
 
   |whisper|
-  :Compare each outcome, line, and denial
+  :Compare each outcome, line, denial, and page
   with what the step expects;
 repeat while (Is there another test?) is (yes) not (no)
 

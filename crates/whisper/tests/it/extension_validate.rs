@@ -46,7 +46,7 @@ fn a_good_package_is_described_with_and_without_a_site() {
     let tenths = (size * 10).div_ceil(1000);
     let described = format!(
         "acme/gallery 1.2.0, a theme by acme\n\
-         requires   host interface ^0.3; this version of WhisperCMS has 0.3.0\n\
+         requires   host interface ^0.3; this version of WhisperCMS has 0.3.1\n\
          files      4, {}.{} KB\n\
          templates  jinja, 1 template\n\
          signed by  {}\n\
@@ -57,8 +57,8 @@ fn a_good_package_is_described_with_and_without_a_site() {
         fingerprint(&package)
     );
     let (report, errors) = shop.run(&["validate", &folder], 0);
-    let unchecked =
-        "trust      not checked, like grants; name a site with --site\ncapabilities\n  none\n";
+    let unchecked = "trust      not checked, like grants; name a site with --site\ncapabilities\n  none\n\
+         routes\n  GET fallback\n";
     assert_eq!(
         (report, errors.as_str()),
         (format!("{described}{unchecked}"), "")
@@ -67,7 +67,8 @@ fn a_good_package_is_described_with_and_without_a_site() {
         &["validate", "../work/gallery", "--site", "site/repository"],
         0,
     );
-    let trusted = "trust      acme is a trusted publisher of this site\ncapabilities\n  none\n";
+    let trusted = "trust      acme is a trusted publisher of this site\ncapabilities\n  none\n\
+                   routes\n  GET fallback\n";
     assert_eq!(report, format!("{described}{trusted}"));
     assert_eq!(contents(&shop.work()), before, "nothing is written");
 
@@ -76,10 +77,11 @@ fn a_good_package_is_described_with_and_without_a_site() {
         "format": 1, "outcome": "valid", "extension": {
             "id": "acme/gallery", "version": "1.2.0", "kind": "theme", "publisher": "acme",
             "name": null, "description": null, "license": null, "homepage": null,
-            "requires_host_interface": "^0.3", "host_interface": "0.3.0", "files": 4,
+            "requires_host_interface": "^0.3", "host_interface": "0.3.1", "files": 4,
             "size": size, "signer": acme().key().fingerprint().to_string(),
             "package": fingerprint(&package), "trusted": true, "capabilities": [], "grant": null,
             "templates": { "language": "jinja", "names": ["post"] }, "events": [],
+            "routes": ["GET fallback"],
         }
     });
     assert_eq!(report, expected);
@@ -185,7 +187,7 @@ fn what_a_manifest_says_for_people_is_in_the_json_report() {
                 license = \"MIT\"\nhomepage = \"https://example.com/gallery\"";
     let package = Package::theme("acme/gallery", "1.0.0")
         .manifest_with("kind = \"theme\"", more)
-        .with("assets/large.bin", &vec![7; 1_500_000])
+        .with("assets/large.zip", &vec![7; 1_500_000])
         .signed(&acme())
         .unwrap();
     let folder = shop.offer("gallery", &package);
@@ -247,7 +249,7 @@ fn a_package_for_another_host_interface_says_who_has_to_be_updated() {
             .unwrap();
         let folder = shop.offer("gallery", &package);
         let (_, errors) = shop.run(&["validate", &folder], 65);
-        for part in ["error[incompatible-host]", range, "0.3.0", who] {
+        for part in ["error[incompatible-host]", range, "0.3.1", who] {
             assert!(errors.contains(part), "{part} in {errors}");
         }
     }

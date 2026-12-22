@@ -6,13 +6,14 @@
 use std::collections::BTreeMap;
 
 use application::extensions::{
-    Call, ExtensionState, ExtensionStates, Invocation, LineLevel, LogLine, Sandbox, SandboxError,
+    Call, ExtensionState, ExtensionStates, Invocation, LineLevel, LogLine, NoSurroundings, Sandbox,
+    SandboxError, Surroundings,
 };
 use domain::extension::{Access, Ending, HostCall, InvocationLimits};
 use domain::policy::ExtensionId;
 use testkit::attackers::{Expected, hostile_handlers};
-use testkit::conformance::{extension_states, sandbox};
-use testkit::fakes::{FakeExtensionStates, FakeSandbox};
+use testkit::conformance::{extension_states, sandbox, surroundings};
+use testkit::fakes::{FakeExtensionStates, FakeSandbox, FakeSurroundings};
 
 /// A fake that knows the samples of the suite.
 fn fake() -> FakeSandbox {
@@ -51,7 +52,12 @@ fn fake() -> FakeSandbox {
             };
             fake.running(&one.module(), [Invocation::ended(ending)])
         });
-    hostile
+    let routed = surroundings::route_samples()
+        .into_iter()
+        .fold(hostile, |fake, one| {
+            fake.running(&one.module, [one.expected.clone()])
+        });
+    routed
         .running(&samples.echoing, [writing(small.data())])
         .running(&samples.cramped, [writing("untouched")])
         .running(&samples.outside, [Invocation::ended(fault.clone())])
@@ -96,6 +102,7 @@ fn the_fake_gives_its_results_in_order_and_the_last_one_again() {
             &module,
             &Call::start(&InvocationLimits::STANDARD),
             &Access::default(),
+            &mut NoSurroundings,
         )
         .ending
     });
@@ -115,8 +122,14 @@ impl Sandbox for Wrong {
         self.1.prepare(module)
     }
 
-    fn run(&self, module: &Self::Module, call: &Call, access: &Access) -> Invocation {
-        let result = self.1.run(module, call, access);
+    fn run(
+        &self,
+        module: &Self::Module,
+        call: &Call,
+        access: &Access,
+        around: &mut impl Surroundings,
+    ) -> Invocation {
+        let result = self.1.run(module, call, access, around);
         let work = self.1.runs().len() as u64;
         self.0.clone().map_or(
             Invocation {
@@ -145,6 +158,9 @@ fn what_breaks_a_rule_does_not_conform() {
         "for each 32 bytes",
         "its own work",
         "hostile handler",
+        "reads the request",
+        "looks up what it may not",
+        "has no memory",
     ] {
         assert!(error.contains(rule), "{rule}: {error}");
     }
@@ -180,4 +196,22 @@ impl ExtensionStates for Forgetful {
 fn states_that_are_forgotten_do_not_conform() {
     let error = extension_states::check(&Forgetful, &extensions()).unwrap_err();
     assert!(error.contains("must be kept") && error.contains("may be lost"));
+}
+
+#[test]
+fn the_fake_surroundings_conform() {
+    let mut fake = surroundings::here();
+    assert_eq!(surroundings::check(&mut fake), Ok(()));
+    assert_eq!(fake.asked().len(), 20);
+    assert_eq!(fake.asked()[0], surroundings::LOOKUP);
+    let mut other = FakeSurroundings::default();
+    assert_eq!(other.find(br#"{"item":"/b/"}"#), Ok("null"));
+}
+
+#[test]
+fn surroundings_that_have_nothing_do_not_conform() {
+    let error = surroundings::check(&mut NoSurroundings).unwrap_err();
+    for rule in ["refused as that", "in JSON", "below /assets/"] {
+        assert!(error.contains(rule), "{rule}: {error}");
+    }
 }

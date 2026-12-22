@@ -4,9 +4,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use adapter_http::Limits;
-use application::serving::Answer;
 use domain::media::MediaType;
-use testkit::fakes::{Driven, FakeAnswers, Gate};
+use testkit::fakes::{Driven, FakeAnswers, Gate, page};
 use testkit::http::Connection;
 
 use crate::support::{Running, limits};
@@ -33,7 +32,7 @@ fn requests_in_progress_finish_and_new_connections_are_refused() {
     stop(&site);
     gate.open();
     let reply = slow.answer().unwrap();
-    assert_eq!(reply.status, 503);
+    assert_eq!(reply.status, 200);
     assert_eq!(reply.header("connection"), Some("close"));
     assert_eq!(download.rest().unwrap().len(), large.len());
     let phases = Arc::clone(&site.phases);
@@ -48,10 +47,10 @@ fn requests_in_progress_finish_and_new_connections_are_refused() {
 
 #[test]
 fn connections_that_wait_for_a_request_do_not_hold_up_a_stop() {
-    let site = Running::new(FakeAnswers::default().with("/", Answer::NoTheme { item: None }));
+    let site = Running::new(FakeAnswers::default().with("/", page("hello")));
     let mut unused = Connection::open(site.address).unwrap();
     let mut used = site.asking("/");
-    assert_eq!(used.answer().unwrap().status, 503);
+    assert_eq!(used.answer().unwrap().status, 200);
     let started = Instant::now();
     site.stopper.stop();
     assert_eq!(site.stopped().closed, 0);

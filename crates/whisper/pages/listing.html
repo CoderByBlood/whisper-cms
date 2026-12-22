@@ -1,0 +1,42 @@
+{% extends "layout" %}
+
+{% block title %}{% if found.kind != "home" %}{% if found.date %}{{ found.date.year }}{% if found.date.month %}-{% if found.date.month < 10 %}0{% endif %}{{ found.date.month }}{% endif %}{% if found.date.day %}-{% if found.date.day < 10 %}0{% endif %}{{ found.date.day }}{% endif %}{% else %}{{ found.term.name|default(found.author)|default(found.type) }}{% endif %} – {% endif %}{% if found.page > 1 %}Page {{ found.page }} – {% endif %}{{ super() }}{% endblock %}
+
+{% block header %}
+{%- if found.kind == "home" and found.page == 1 %}
+<p class="quiet">{{ site.description }}</p>
+{%- else %}{{ super() }}{% endif %}
+{%- endblock %}
+
+{% block main %}
+<h1>{% if found.kind == "home" %}{{ site.title }}{% else %}{% if found.date %}{{ found.date.year }}{% if found.date.month %}-{% if found.date.month < 10 %}0{% endif %}{{ found.date.month }}{% endif %}{% if found.date.day %}-{% if found.date.day < 10 %}0{% endif %}{{ found.date.day }}{% endif %}{% else %}{{ found.term.name|default(found.author)|default(found.type) }}{% endif %}{% endif %}</h1>
+{%- if found.term.description %}
+<p>{{ found.term.description }}</p>
+{%- endif %}
+{%- for item in found.items %}
+<article>
+<h2><a href="{{ item.address }}">{{ item.title }}</a></h2>
+<p class="quiet">
+{%- if item.date %}<time datetime="{{ item.date }}">{{ item.date|date("%-d %B %Y") }}</time> · {% endif %}{{ item.author }}</p>
+<p>{{ item.excerpt }}</p>
+</article>
+{%- else %}
+<p>There is nothing here yet.</p>
+{%- endfor %}
+{% endblock %}
+
+{% block footer %}
+{%- if found.pages > 1 %}
+<footer>
+<nav aria-label="Pages">
+<p>Page {{ found.page }} of {{ found.pages }}</p>
+{%- if found.previous %}
+<a href="{{ found.previous }}" rel="prev">Previous page</a>
+{%- endif %}
+{%- if found.next %}
+<a href="{{ found.next }}" rel="next">Next page</a>
+{%- endif %}
+</nav>
+</footer>
+{%- endif %}
+{%- endblock %}

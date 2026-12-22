@@ -102,8 +102,8 @@ fn an_idle_server_takes_little_memory() {
         let (mut first, mut second) = (site.http1(round), site.http2(round));
         for index in 0..50 {
             let target = format!("/2026/01/01/p{}/", round * 50 + index);
-            assert_eq!(first(&target).status, 503);
-            assert_eq!(second(&target).status, 503);
+            assert_eq!(first(&target).status, 200);
+            assert_eq!(second(&target).status, 200);
         }
     }
     thread::sleep(Duration::from_secs(1));

@@ -38,6 +38,12 @@ if (A media file of the served commit?) then (yes)
   stop
 else (no)
 endif
+if (An asset of the active theme?) then (yes)
+  :Send the file; with the right version
+  it may be kept for a year;
+  stop
+else (no)
+endif
 :Resolve the address against the content index
 at the current moment;
 if (It redirects?) then (yes)
@@ -45,30 +51,17 @@ if (It redirects?) then (yes)
   stop
 else (no)
 endif
-if (Path matches a route of the active theme?) then (no)
-  :Return a not-found response, or "no theme installed"
-  where visitors would see something;
-  stop
-else (yes)
-  :Emit the route's request event;
-endif
-
-|Event Bus|
-:Dispatch the request event to the theme's
-route handler through the extension host;
-
-|Theme (sandbox)|
-:Decide which request, content, and
-response events go to plugins;
+:Take the page kind of what was found,
+or the theme's own address, or "not found";
 
 |Event Bus|
 partition "Phase observe" {
-  :Take the facts of the request, its content,
-  and its answer, if any handler subscribes;
+  :Take the facts of the request and its content,
+  if any handler subscribes;
 }
 partition "Phase propose" {
-  :Emit request.received, content.resolved,
-  and response.answering, in this order;
+  :Emit request.received and
+  content.resolved, in this order;
 }
 
 |Plugins (sandbox)|
@@ -82,32 +75,37 @@ note right
 end note
 
 |Core Services|
-:Query the content index for content,
-metadata, and taxonomies;
-
-|Event Bus|
-:Emit typed content events;
+partition "Phase answer" {
+  if (Is there an active theme, not in\nquarantine, with a free place?) then (yes)
+    |Theme (sandbox)|
+    :Handle the route: read what was found,
+    look up more, and answer with a template
+    and its context, or a redirect;
+    |Core Services|
+    :Check the answer, and put the host's
+    values where it refers to them;
+    |Template Engine|
+    :Render the precompiled template;
+  else (no)
+  endif
+  |Core Services|
+  if (Is there a good page?) then (yes)
+  else (no)
+    :Count and log a failure;
+    :Render the built-in page of the same content,
+    or a short error page at the theme's own address;
+  endif
+  |Event Bus|
+  :Emit response.answering;
+}
 
 |Plugins (sandbox)|
-:Propose metadata enrichments or transforms;
-
-|Theme (sandbox)|
-:Accept or discard plugin response proposals;
-:Supply the rendering context (content + metadata);
-
-|Template Engine|
-:Render the precompiled template;
-:Apply accepted transforms to the HTML stream;
+:Handle it within the same budget;
 
 |Event Bus|
-:Emit typed response events;
-
-|Plugins (sandbox)|
-:Propose header or body changes;
-
-|Theme (sandbox)|
 partition "Phase apply" {
-  :Decide which changes to apply;
+  :Apply what the theme accepts of
+  plugins' proposals (later);
 }
 
 |Web Server|

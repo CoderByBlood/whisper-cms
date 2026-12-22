@@ -111,7 +111,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Additional Host** | Another host name that leads to the site, and whose visitors are sent to its base address. |
 | **Web Server** | HTTP server routing page requests to Theme handlers and endpoint routes to Plugins, and triggering event dispatch to Plugins. |
 | **Startup Flow** | Deterministic initialization sequence: read local instance settings → open or clone the Git repository and verify commit signers → validate site configuration → ingest content into the content index → verify and register extensions → start the web server. |
-| **Delivery Flow** | Request-handling lifecycle: ingress validation → theme route match → plugin events → template rendering → response streaming. |
+| **Delivery Flow** | Request-handling lifecycle: ingress validation → resolution to a page kind → plugin events → the theme's handler → template rendering → response streaming. |
 | **Request/Response Cycle** | The response-time-sensitive handling of a single visitor request, from ingress to the completed response. No model interaction takes place within it. |
 | **Request Path** | The code that executes within the request/response cycle, including the plugin and theme handlers invoked for a request. |
 | **Sandbox** | Isolated execution context for untrusted plugin or theme code, provided by WebAssembly. |
@@ -127,6 +127,12 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Extension** | External module extending or modifying system behavior — either a Plugin (behavior) or Theme (presentation). Delivered as a publisher-signed package containing a WebAssembly module and a manifest. |
 | **Plugin** | An extension that changes behavior by answering structured events with response proposals, and that may declare endpoint routes of its own. Plugins do not write page responses or modify presentation. |
 | **Theme** | An extension that owns the site's page routes, request handling (including form submissions), and presentation. It may turn validated visitor input into change proposals but never writes directly. |
+| **Active Theme** | The one theme that `site.theme` names. It shows the site; other installed themes are checked and never run. |
+| **Page Kind** | What the host found at an address: `home`, `post`, `page`, an item or the listing of a declared type, an archive, or *not found* (AD-091). |
+| **Route** | A line of a theme's manifest that binds a handler to a page kind or to an address of the theme's own, such as `GET post` or `GET /projects/{name}/`. |
+| **Lookup** | A question of a theme's handler for more published content, answered for the request's moment, under the capability `read-content` (AD-093). |
+| **Asset** | A file in a theme's `assets/`, served at `/assets/` as it was signed (AD-095). |
+| **Built-in Pages** | WhisperCMS's own plain pages, which show the content when the active theme gives no page or there is none (AD-096). |
 | **Template** | A file of a theme in `templates/`, HTML with places for values, named by its path without `.html`, such as `parts/nav` (AD-084). |
 | **Template Language** | The language of a theme's templates, which its manifest names in `template_language` and the host renders; this version has `jinja`. |
 | **Context** | The values a template is rendered with: text, numbers, true or false, lists, fields, and cleaned HTML. |

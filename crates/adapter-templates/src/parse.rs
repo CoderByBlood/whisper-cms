@@ -31,6 +31,81 @@ impl Found {
     }
 }
 
+/// A call of `asset` in a template.
+pub(crate) struct Asset<'s> {
+    /// The offset of the call.
+    pub(crate) at: usize,
+    /// The offset of the asset's name.
+    named: usize,
+    /// The name.
+    pub(crate) name: &'s str,
+}
+
+impl Asset<'_> {
+    /// The problem of a call for an asset that the theme does not have.
+    pub(crate) fn missing(&self) -> Found {
+        Found::new(
+            ProblemCode::TemplateAssetMissing,
+            self.named,
+            format!("the theme has no asset `{}`", self.name),
+            "check the name: it is the path below `assets/`, such as `css/site.css`",
+        )
+    }
+}
+
+/// Every call of `asset` in `items` that is written as one may be.
+pub(crate) fn assets<'s>(items: &[Item<'s>]) -> Vec<Asset<'s>> {
+    let tokens = items.iter().filter_map(|item| match item {
+        Item::Output(delimited) | Item::Tag(delimited) => Some(delimited.tokens.as_slice()),
+        Item::Text { .. } => None,
+    });
+    tokens
+        .flat_map(|tokens| tokens.iter().enumerate().map(move |(at, _)| (tokens, at)))
+        .filter_map(|(tokens, at)| asset(tokens, at))
+        .collect()
+}
+
+/// The call of `asset` that begins at the token `at`: with one string, and not the name of a field, a
+/// filter, or a test.
+fn asset<'s>(tokens: &[Token<'s>], at: usize) -> Option<Asset<'s>> {
+    let before = at.checked_sub(1).and_then(|before| tokens.get(before));
+    let other =
+        before.is_some_and(|token| matches!(token.kind, Kind::Op("." | "|") | Kind::Name("is")));
+    match tokens.get(at..at.saturating_add(4)) {
+        Some(
+            [
+                Token {
+                    kind: Kind::Name("asset"),
+                    at,
+                    ..
+                },
+                Token {
+                    kind: Kind::Op("("),
+                    ..
+                },
+                Token {
+                    kind:
+                        Kind::Text {
+                            text,
+                            escaped: false,
+                        },
+                    at: named,
+                    ..
+                },
+                Token {
+                    kind: Kind::Op(")"),
+                    ..
+                },
+            ],
+        ) if !other => Some(Asset {
+            at: *at,
+            named: *named,
+            name: text,
+        }),
+        _ => None,
+    }
+}
+
 /// The help of a problem of syntax.
 pub(crate) const SYNTAX: &str =
     "see how tags and outputs are written in the documentation of templates";
@@ -607,7 +682,7 @@ fn targets(tokens: &[Token<'_>], at: usize, found: &mut Vec<Found>) {
 fn is_free(name: &str) -> bool {
     !name.starts_with("__")
         && !WORDS.contains(&name)
-        && !["loop", "true", "false", "none", "super", "range"].contains(&name)
+        && !["loop", "true", "false", "none", "super", "range", "asset"].contains(&name)
 }
 
 /// The tokens with their indexes, without those inside brackets.
@@ -825,13 +900,20 @@ fn call(tokens: &[Token<'_>], index: usize, before: Option<Kind<'_>>) -> Rule {
             "use a filter, such as `items` for the fields of a value",
         ),
         Some(Kind::Name("range")) => None,
+        Some(Kind::Name("asset")) => match index.checked_sub(1).and_then(|at| asset(tokens, at)) {
+            Some(_) => None,
+            None => unknown(
+                "`asset(…)` names its asset other than by one string, such as `\"css/site.css\"`",
+                "write the asset's path below `assets/` in quotes",
+            ),
+        },
         Some(Kind::Name("super")) => unknown(
             "`super()` is used alone, as `{{ super() }}`",
             "write `{{ super() }}` where the layout's content goes",
         ),
         Some(Kind::Name(name)) if name.starts_with("__") => None,
         Some(Kind::Name(_)) => unknown(
-            "templates call only `range(…)`, `super()`, and `loop.cycle(…)`",
+            "templates call only `asset(…)`, `range(…)`, `super()`, and `loop.cycle(…)`",
             "use a filter, or give the template the value it needs",
         ),
         Some(Kind::Text { .. } | Kind::Number | Kind::Op(")" | "]" | "}")) => unknown(

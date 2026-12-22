@@ -7,3 +7,13 @@
 # benchmark = "rendering/many-links"
 # allow = 12            # percent; or `removed = true` for a benchmark that is gone
 # reason = "Links are now checked against the address of every translation"
+
+[[explanation]]
+benchmark = "serving/answer"
+allow = 130
+reason = "Half of its answers are now pages: the built-in item and not-found templates are rendered with the site's data, where there was only a decision before (feature 25)"
+
+[[explanation]]
+benchmark = "serving/request"
+allow = 60
+reason = "Two of three answers are now rendered pages, with the content's title, date, and body, instead of one constant page that no theme is installed (feature 25)"

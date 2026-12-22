@@ -1,0 +1,88 @@
+# Every kind of page, as a server would show it at this moment: `whisper extension test` runs it.
+format = 1
+site = "site"
+
+[[test]]
+name = "every kind of page"
+moment = 2026-12-21T09:00:00Z
+
+[[test.step]]
+get = "/"
+[test.step.expect]
+outcome = "completed"
+route = "home"
+template = "home"
+page = ["<h1>Sea &amp; Salt</h1>", ">Third</a>", "Page 1 of 2", "Next page"]
+page-without = [">First</a>"]
+
+[[test.step]]
+get = "/2026/12/17/first/"
+[test.step.expect]
+route = "post"
+template = "post"
+context = { "item.title" = "First" }
+page = ["<title>First – Sea &amp; Salt</title>", "17 December 2026", "The <em>first</em> one.", ">Boats</a>", ">wood</a>"]
+
+[[test.step]]
+get = "/about/team/"
+[test.step.expect]
+route = "page"
+template = "page"
+page = ["<h1>Team</h1>", ">About</a>"]
+
+[[test.step]]
+get = "/category/boats/"
+[test.step.expect]
+route = "archive:categories"
+template = "archive"
+page = ["<h1>Boats</h1>", "What floats", ">Second</a>", ">First</a>"]
+
+[[test.step]]
+get = "/tag/wood/"
+[test.step.expect]
+route = "archive:tags"
+page = ["<h1>wood</h1>", ">First</a>"]
+
+[[test.step]]
+get = "/author/bo/"
+[test.step.expect]
+route = "author-archive"
+page = ["<h1>By bo</h1>", ">Third</a>"]
+
+[[test.step]]
+get = "/2026/12/18/"
+[test.step.expect]
+route = "date-archive"
+page = ["<h1>2026-12-18</h1>", ">Second</a>"]
+
+# An item and a listing of a type of content that only some sites have.
+[[test.step]]
+get = "/recipes/soup/"
+[test.step.expect]
+route = "fallback"
+template = "post"
+page = ["<h1>Soup</h1>"]
+
+[[test.step]]
+get = "/recipes/"
+[test.step.expect]
+route = "fallback"
+template = "archive"
+page = ["<h1>recipes</h1>", ">Soup</a>"]
+
+[[test.step]]
+get = "/nothing/"
+[test.step.expect]
+route = "not-found"
+status = 404
+template = "not-found"
+page = ["<h1>Not found</h1>"]
+
+[[test]]
+name = "a page has the light and the dark mode"
+moment = 2026-12-21T09:00:00Z
+
+[[test.step]]
+get = "/about/"
+[test.step.expect]
+page = ["<script src=\"/assets/mode.js?v=", "<link rel=\"stylesheet\" href=\"/assets/site.css?v=", "id=\"mode\""]

@@ -6,8 +6,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use application::extensions::{
-    Call, Invocation, InvokePorts, Invoked, LoadPorts, LoadedExtension, invoke, invoke_observed,
-    load_installed,
+    Call, Invocation, InvokePorts, Invoked, Judged, LoadPorts, LoadedExtension, NoSurroundings,
+    invoke, invoke_judged, invoke_observed, load_installed,
 };
 use domain::extension::{Ending, Health, InvocationLimits};
 use testkit::fakes::{FakeExtensionStates, FakeMetrics, FakePackageFiles, FakeSandbox};
@@ -36,7 +36,8 @@ impl Server {
             check: shop.ports(),
             sandbox: &FakeSandbox::default(),
         };
-        let found = load_installed(&ports, Path::new("/x"), &granting(&[])).without_templates();
+        let found =
+            load_installed(&ports, Path::new("/x"), &granting(&[]), None).without_templates();
         let results = endings.iter().cloned().map(Invocation::ended);
         Self {
             sandbox: FakeSandbox::default().running(&module("acme/a"), results),
@@ -73,6 +74,31 @@ impl Server {
         let extension = self.extensions.get(index).unwrap();
         let call = Call::start(&InvocationLimits::STANDARD);
         invoke_observed(&ports, extension, &call, Duration::from_secs(seconds))
+    }
+
+    /// Asks `acme/a` for an answer at `seconds`, which is `judged`.
+    fn judge(&self, seconds: u64, judged: Result<u8, &str>) -> Judged<u8> {
+        let ports = InvokePorts {
+            sandbox: &self.sandbox,
+            states: &self.states,
+            metrics: &self.metrics,
+        };
+        let call = Call::start(&InvocationLimits::STANDARD);
+        let now = Duration::from_secs(seconds);
+        let around = &mut NoSurroundings;
+        let extension = self.extensions.first().unwrap();
+        invoke_judged(
+            &ports,
+            &extension.as_invocable(),
+            &call,
+            around,
+            now,
+            |result, _| {
+                assert_eq!(result.ending, Ending::Completed);
+                judged.map_err(str::to_owned)
+            },
+        )
+        .0
     }
 
     /// How often the sandbox ran anything.
@@ -191,4 +217,37 @@ fn observing_gives_what_the_sandbox_gave_exactly_when_it_ran() {
     let (invoked, ran) = server.observe(0, 2);
     assert_eq!((until(&invoked), ran), (Some(61), None));
     assert_eq!(server.runs(), runs);
+}
+
+#[test]
+fn an_answer_that_is_refused_is_one_failure_as_any_other() {
+    let bad = || {
+        let reason = "it is none".to_owned();
+        Judged::Failed(Ending::BadAnswer { reason })
+    };
+    let server = Server::new(&[Ending::Completed]);
+    assert_eq!(server.judge(0, Ok(7)), Judged::Done(7));
+    for _ in 0..Health::FAILURES {
+        assert_eq!(server.judge(10, Err("it is none")), bad());
+    }
+    let runs = server.runs();
+    assert!(
+        matches!(server.judge(11, Ok(7)), Judged::Quarantined { until } if until.as_secs() == 70)
+    );
+    assert_eq!(server.runs(), runs);
+    // A trial with a good answer ends the quarantine, and one with a bad answer does not.
+    assert_eq!(server.judge(71, Err("it is none")), bad());
+    assert!(matches!(
+        server.judge(72, Ok(7)),
+        Judged::Quarantined { .. }
+    ));
+    assert_eq!(server.judge(193, Ok(7)), Judged::Done(7));
+    assert_eq!(server.judge(193, Ok(8)), Judged::Done(8));
+}
+
+#[test]
+fn only_what_came_to_its_end_is_judged() {
+    let server = Server::new(&[Ending::OutOfWork, Ending::Busy]);
+    assert_eq!(server.judge(0, Ok(1)), Judged::Failed(Ending::OutOfWork));
+    assert_eq!(server.judge(0, Ok(1)), Judged::Busy);
 }

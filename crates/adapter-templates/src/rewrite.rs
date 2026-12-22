@@ -1,6 +1,8 @@
 //! The template that the engine compiles: each output that is not in text given its escaper,
-//! `{{ e }}` in an attribute becoming `{{ (e)|__attr }}`; the engine's formatter escapes text. Only text inside `{{ }}` is added, so the offsets of the additions map every
-//! position of the engine back to the file (research R10).
+//! `{{ e }}` in an attribute becoming `{{ (e)|__attr }}`; the engine's formatter escapes text. Calls of
+//! `asset` become calls of `__asset`, which no field of a context can hide. Only text inside tags is
+//! added, so the offsets of the additions map every position of the engine back to the file (research
+//! R10).
 
 use std::collections::BTreeMap;
 
@@ -10,10 +12,11 @@ use crate::parse::Node;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Additions(Vec<(usize, usize)>);
 
-/// `source` with the escapers of `escapers` written into its outputs.
+/// `source` with the escapers of `escapers` written into its outputs, and the `calls` of `asset` marked.
 pub(crate) fn rewrite(
     source: &str,
     nodes: &[Node<'_>],
+    calls: &[usize],
     escapers: &BTreeMap<usize, &'static str>,
 ) -> (String, Additions) {
     let mut inserts: Vec<(usize, String)> = Vec::new();
@@ -23,6 +26,7 @@ pub(crate) fn rewrite(
             inserts.push((close, format!(")|{escaper}")));
         }
     });
+    inserts.extend(calls.iter().map(|&at| (at, "__".to_owned())));
     inserts.sort_by_key(|(at, _)| *at);
     let mut rewritten = String::with_capacity(source.len() + inserts.len() * 8);
     let mut from = 0;

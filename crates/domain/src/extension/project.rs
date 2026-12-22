@@ -1,5 +1,6 @@
-//! A plugin project: the language it is written in, its settings, and the manifest that is made
-//! from them and its compiled module (specs/024-extension-sdk/data-model.md, research R10).
+//! The project of a plugin or a theme: the language it is written in, its settings, and the manifest
+//! that is made from them and its compiled module (specs/024-extension-sdk/data-model.md, research
+//! R10; specs/025-theme-runtime research R15).
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -10,6 +11,7 @@ use super::{
 };
 use crate::configuration::InvalidValue;
 use crate::policy::ExtensionId;
+use crate::theme::Routes;
 
 /// The language of a plugin project, which decides how it is built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -230,7 +232,8 @@ impl fmt::Display for SettingsProblem {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectSettings {
     language: Language,
-    /// The manifest without what the module decides: its host interface, events, and requests.
+    /// The manifest without what the module decides: its kind, host interface, events, routes, and
+    /// requests.
     manifest: Manifest,
     optional: BTreeSet<Capability>,
 }
@@ -387,18 +390,32 @@ impl Checked {
     }
 }
 
-/// What compiling a plugin gave.
+/// What compiling a project gave.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Built {
     /// The module.
     pub module: Vec<u8>,
-    /// The events that it has a handler for.
+    /// The events that it has a handler for: those of a plugin.
     pub handled: BTreeSet<EventName>,
+    /// The routes that it answers, each by its position; only a theme has them.
+    pub routes: Option<Routes>,
     /// The versions of the host interface that its SDK works with.
     pub host_interface: HostRequirement,
 }
 
-/// The manifest of the plugin with `settings`, which was `built` into a module of `shape`
+impl Built {
+    /// What was built: a theme if it has routes, and otherwise a plugin.
+    #[must_use]
+    pub const fn kind(&self) -> ExtensionKind {
+        if self.routes.is_some() {
+            ExtensionKind::Theme
+        } else {
+            ExtensionKind::Plugin
+        }
+    }
+}
+
+/// The manifest of the extension with `settings`, which was `built` into a module of `shape`
 /// (research R10): it requests the capability of each function that the module imports, and
 /// `observe-requests` when a handled event needs it; those of [`ProjectSettings::optional`] as
 /// optional, the others as required.
@@ -437,7 +454,9 @@ pub fn compose(
     }
     let mut manifest = settings.manifest.clone();
     manifest.host.clone_from(&built.host_interface);
+    manifest.kind = built.kind();
     manifest.events.clone_from(&built.handled);
+    manifest.routes.clone_from(&built.routes);
     manifest.capabilities = used
         .into_iter()
         .map(|capability| {

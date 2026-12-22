@@ -4,8 +4,7 @@
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
 use adapter_http::Limits;
-use application::serving::Answer;
-use testkit::fakes::FakeAnswers;
+use testkit::fakes::{FakeAnswers, page};
 use testkit::http::{Connection, Reply};
 
 use crate::support::{Running, limits, rules};
@@ -15,7 +14,7 @@ const ORIGIN: &str = "Origin: https://app.example.com";
 const ASKS: &str = "Access-Control-Request-Method: GET";
 
 fn site() -> Running {
-    Running::new(FakeAnswers::default().with("/", Answer::NoTheme { item: None }))
+    Running::new(FakeAnswers::default().with("/", page("hello")))
 }
 
 /// The request line `line` with `headers`.
@@ -139,7 +138,7 @@ fn what_is_at_a_limit_is_accepted() {
         ),
     ] {
         let reply = site.raw(&request(&line, &headers));
-        assert!(matches!(reply.status, 404 | 503), "{line:.40}");
+        assert!(matches!(reply.status, 404 | 200), "{line:.40}");
     }
     assert_eq!(site.asked(), 3);
     let many = |count: usize| {
@@ -148,7 +147,7 @@ fn what_is_at_a_limit_is_accepted() {
         let headers: Vec<&str> = headers.iter().map(String::as_str).collect();
         site.raw(&request("GET / HTTP/1.1", &headers)).status
     };
-    assert_eq!(many(100), 503);
+    assert_eq!(many(100), 200);
     assert_eq!(many(101), 431);
 }
 
@@ -180,11 +179,11 @@ fn every_valid_form_of_a_host_is_accepted() {
         "another.example",
     ] {
         let reply = site.raw(&request("GET / HTTP/1.1", &[&format!("Host: {host}")]));
-        assert_eq!(reply.status, 503, "{host}");
+        assert_eq!(reply.status, 200, "{host}");
     }
-    assert_eq!(site.raw("GET / HTTP/1.0\r\n\r\n").status, 503);
+    assert_eq!(site.raw("GET / HTTP/1.0\r\n\r\n").status, 200);
     let full = request("GET http://example.com/ HTTP/1.1", &[HOST]);
-    assert_eq!(site.raw(&full).status, 503);
+    assert_eq!(site.raw(&full).status, 200);
 }
 
 #[test]
@@ -277,6 +276,6 @@ fn requests_as_visitors_send_them_are_answered() {
     let feed_reader = request("GET / HTTP/1.1", &[HOST, "A-IM: feed", "Accept: */*"]);
     let monitor = "GET / HTTP/1.0\r\nUser-Agent: monitor\r\n\r\n";
     for sent in [&*browser, &feed_reader, monitor] {
-        assert_eq!(site.raw(sent).status, 503, "{sent}");
+        assert_eq!(site.raw(sent).status, 200, "{sent}");
     }
 }

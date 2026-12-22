@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 
 use application::serving::Answer;
 use jiff::Timestamp;
-use testkit::fakes::FakeAnswers;
+use testkit::fakes::{FakeAnswers, page};
 use testkit::http::{Connection, Reply};
 
 use crate::support::Running;
@@ -20,9 +20,9 @@ fn redirect(location: &str, permanent: bool) -> Answer {
 fn site() -> Running {
     Running::new(
         FakeAnswers::default()
-            .with("/post/", Answer::NoTheme { item: None })
+            .with("/post/", page("hello"))
             .with("/bad", Answer::Malformed)
-            .with("//two", Answer::NoTheme { item: None })
+            .with("//two", page("hello"))
             .with("/old", redirect("/new/?a=1", true))
             .with("/now", redirect("https://example.org/caf\u{e9}", false)),
     )
@@ -42,12 +42,6 @@ fn told(reply: &Reply) -> Vec<(&str, &str)> {
 fn each_answer_is_a_short_page_with_its_status() {
     let site = site();
     let rows = [
-        (
-            "/post/",
-            503,
-            "no-store",
-            "This site has no theme installed yet.",
-        ),
         (
             "/nothing",
             404,
@@ -167,10 +161,10 @@ fn a_connection_is_used_again_also_by_an_older_client() {
         connection
             .send("GET /post/ HTTP/1.1\r\nHost: a\r\n\r\n")
             .unwrap();
-        assert_eq!(connection.answer().unwrap().status, 503);
+        assert_eq!(connection.answer().unwrap().status, 200);
     }
     let mut old = Connection::open(site.address).unwrap();
     old.send("GET /post/ HTTP/1.0\r\n\r\n").unwrap();
-    assert_eq!(old.answer().unwrap().status, 503);
+    assert_eq!(old.answer().unwrap().status, 200);
     assert_eq!(old.rest().unwrap(), b"");
 }

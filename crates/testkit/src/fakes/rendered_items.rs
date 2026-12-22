@@ -3,8 +3,9 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use application::serving::{Kept, RenderedItems};
-use domain::content::ContentId;
+use application::serving::{Kept, RenderedItems, Validity};
+use domain::address::Target;
+use domain::content::{ContentId, ContentKind};
 use domain::html::RenderedContent;
 use jiff::Timestamp;
 
@@ -14,6 +15,7 @@ use jiff::Timestamp;
 pub struct FakeRenderedItems {
     limit: usize,
     kept: Mutex<BTreeMap<ContentId, Kept>>,
+    counts: Mutex<BTreeMap<(Target, ContentKind), (u64, Validity)>>,
 }
 
 impl FakeRenderedItems {
@@ -23,6 +25,7 @@ impl FakeRenderedItems {
         Self {
             limit,
             kept: Mutex::new(BTreeMap::new()),
+            counts: Mutex::new(BTreeMap::new()),
         }
     }
 }
@@ -48,6 +51,26 @@ impl RenderedItems for FakeRenderedItems {
                 kept.insert(id.clone(), fresh);
             }
             (content, true)
+        })
+    }
+
+    fn get_or_count<E>(
+        &self,
+        target: &Target,
+        kind: ContentKind,
+        moment: Timestamp,
+        count: impl FnOnce() -> Result<(u64, Validity), E>,
+    ) -> Result<u64, E> {
+        let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
+        let key = (target.clone(), kind);
+        if let Some((number, validity)) = counts.get(&key)
+            && validity.holds(moment)
+        {
+            return Ok(*number);
+        }
+        count().map(|counted| {
+            counts.insert(key, counted);
+            counted.0
         })
     }
 }

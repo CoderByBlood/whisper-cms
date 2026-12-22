@@ -106,6 +106,60 @@ fn mistakes_are_refused_naming_them() {
     );
 }
 
+/// specs/025-theme-runtime contracts/sdk-assemblyscript.md: what `package.json` says of routes.
+#[test]
+fn mistakes_in_the_routes_of_a_theme_are_refused_naming_them() -> Result<(), String> {
+    // Below the fixtures, where the compiler and the SDK are found.
+    let target = fixture("assemblyscript", "theme-small/target");
+    let root = fs::create_dir_all(&target)
+        .and_then(|()| tempfile::tempdir_in(&target))
+        .map_err(|error| error.to_string())?;
+    let page = "import { Answer, Request } from \"@whispercms/sdk\";\n\
+                export function fallback(request: Request): Answer {\n  \
+                return Answer.page(\"index\");\n}\n";
+    let of = |ours: &str| -> Result<String, String> {
+        let package = format!("{{\"whispercms\": {ours}}}");
+        write(
+            root.path(),
+            &[("package.json", &package), ("assembly/index.ts", page)],
+        )?;
+        Ok(said(compile(root.path())))
+    };
+    let unbound = "`whispercms.routes` of `package.json` must bind each route to the name of a \
+                   function, such as `{ \"archive:categories\": \"category\" }`";
+    for (ours, expected) in [
+        (r#"{"kind": "theme", "routes": ["home"]}"#, unbound),
+        (r#"{"kind": "theme", "routes": {"home": 1}}"#, unbound),
+        (r#"{"routes": 1}"#, unbound),
+        (
+            r#"{"routes": {"home": "fallback"}}"#,
+            "`package.json` has `whispercms.routes`, which only themes have; delete it, or say \
+             `\"kind\": \"theme\"` in `whispercms`",
+        ),
+        (
+            r#"{"kind": "tool"}"#,
+            "`whispercms.kind` of `package.json` must be `plugin` or `theme`",
+        ),
+        (
+            r#"{"kind": 1}"#,
+            "`whispercms.kind` of `package.json` must be `plugin` or `theme`",
+        ),
+        (
+            r#"{"kind": "theme", "routes": {"home": "front"}}"#,
+            "`whispercms.routes` of `package.json` binds `home` to `front`, which \
+             `assembly/index.ts` does not export",
+        ),
+    ] {
+        assert_eq!(of(ours)?, expected, "{ours}");
+    }
+    let unknown = of(r#"{"kind": "theme", "routes": {"front": "fallback"}}"#)?;
+    assert!(
+        unknown.starts_with("the route `GET front` is refused: "),
+        "{unknown}"
+    );
+    Ok(())
+}
+
 #[test]
 fn missing_tools_are_named_with_how_to_install_them() -> Result<(), String> {
     let missing = Compilers::with_programs("cargo", "/no/such/node").compile(

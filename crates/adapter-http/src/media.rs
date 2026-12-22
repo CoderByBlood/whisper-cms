@@ -20,6 +20,9 @@ use crate::respond::Outcome;
 /// origin of its own.
 const SANDBOX: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
 
+/// For the address of one version of a file, which never gives another: a browser may keep it for a year.
+const LASTING: &str = "public, max-age=31536000, immutable";
+
 /// How a file is answered.
 pub(crate) struct Delivery {
     /// What is recorded of it.
@@ -31,14 +34,20 @@ pub(crate) struct Delivery {
 }
 
 /// How `file` is answered to what `asking` wants of it. Its version is the blob's id, so it
-/// changes exactly when the file does.
-pub(crate) fn deliver(file: &MediaFile, media_type: MediaType, asking: &Admitted) -> Delivery {
+/// changes exactly when the file does. `lasting` tells that the address names that version.
+pub(crate) fn deliver(
+    file: &MediaFile,
+    media_type: MediaType,
+    lasting: bool,
+    asking: &Admitted,
+) -> Delivery {
+    let kept = if lasting { LASTING } else { NO_CACHE };
     let tag = format!("\"{}\"", file.blob);
     if names(asking.known().iter().map(String::as_str), &tag) {
         let mut answer = answer(
             StatusCode::NOT_MODIFIED,
             Bytes::new(),
-            &[(CACHE_CONTROL, NO_CACHE)],
+            &[(CACHE_CONTROL, kept)],
         );
         answer.headers_mut().remove(CONTENT_LENGTH);
         set_tag(&mut answer, &tag);
@@ -55,12 +64,17 @@ pub(crate) fn deliver(file: &MediaFile, media_type: MediaType, asking: &Admitted
         .map_or(Part::Whole, |range| part(range, file.size));
     match part {
         Part::Whole => {
-            let answer = found(StatusCode::OK, media_type, &tag, file.size);
+            let answer = found(StatusCode::OK, media_type, (&tag, kept), file.size);
             delivery(Outcome::Media, answer, 0..file.size)
         }
         Part::Bytes(bytes) => {
             let length = bytes.end.saturating_sub(bytes.start);
-            let mut answer = found(StatusCode::PARTIAL_CONTENT, media_type, &tag, length);
+            let mut answer = found(
+                StatusCode::PARTIAL_CONTENT,
+                media_type,
+                (&tag, kept),
+                length,
+            );
             let last = bytes.end.saturating_sub(1);
             let range = format!("bytes {}-{last}/{}", bytes.start, file.size);
             answer.headers_mut().insert(CONTENT_RANGE, written(&range));
@@ -93,15 +107,20 @@ fn delivery(outcome: Outcome, answer: Page, bytes: Range<u64>) -> Delivery {
     }
 }
 
-/// The head of an answer with `length` bytes of a file.
-fn found(status: StatusCode, media_type: MediaType, tag: &str, length: u64) -> Page {
+/// The head of an answer with `length` bytes of a file, of the version `tag`, which may be `kept`.
+fn found(
+    status: StatusCode,
+    media_type: MediaType,
+    (tag, kept): (&str, &'static str),
+    length: u64,
+) -> Page {
     let mut answer = answer(
         status,
         Bytes::new(),
         &[
             (CONTENT_TYPE, media_type.name()),
             (ACCEPT_RANGES, "bytes"),
-            (CACHE_CONTROL, NO_CACHE),
+            (CACHE_CONTROL, kept),
         ],
     );
     if media_type.runs_script() {

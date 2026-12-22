@@ -1,7 +1,7 @@
 /**
  * A small reader of JSON for the data of events: objects, arrays, strings with every escape of
  * RFC 8259, numbers, booleans, and `null` (specs/024-extension-sdk research R7). It refuses input
- * over 16 KiB, the host's limit, and nesting deeper than 32.
+ * over a limit, the 16 KiB of events unless another is given, and nesting deeper than 32.
  */
 
 /** The most bytes of an event's data. */
@@ -36,7 +36,7 @@ export class Json {
   whole: bool = false;
   /** Its value, when it is such a number. */
   integer: u64 = 0;
-  /** Its value, when it is a string. */
+  /** Its value, when it is a string, or a number that is not `whole`, as it is written. */
   text: string = "";
   /** Its items, when it is an array. */
   items: Json[] = [];
@@ -54,9 +54,9 @@ export class Json {
   }
 }
 
-/** Reads `bytes` as one value of JSON, or gives `null` when they are not one. */
-export function parse(bytes: Uint8Array): Json | null {
-  if (bytes.length > MAX_DATA) return null;
+/** Reads `bytes` as one value of JSON, or gives `null` when they are not one, or over `most`. */
+export function parse(bytes: Uint8Array, most: i32 = MAX_DATA): Json | null {
+  if (bytes.length > most) return null;
   const reader = new Reader(bytes);
   const value = reader.value(0);
   if (value == null) return null;
@@ -304,7 +304,8 @@ class Reader {
       if (this.peek() == 0x2b || this.peek() == 0x2d) this.at++;
       if (!this.digits()) return null;
     }
-    return this.at > start ? value : null;
+    if (!value.whole) value.text = this.decode(start, this.at, true);
+    return value;
   }
 
   /** Reads one or more digits. */

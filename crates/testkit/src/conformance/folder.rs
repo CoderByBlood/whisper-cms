@@ -8,9 +8,10 @@ use domain::extension::PackagePath;
 use super::verdict;
 
 /// Checks that writing a package to `folder`, where nothing is yet, makes it hold the files; that
-/// writing it again removes a list of files and a signature that `put` left there; and that a
-/// folder with any other file is refused, naming the folder and the file, and is left unchanged. `put` writes a file in `folder` as something
-/// other than the port would, and `read` reads one.
+/// writing it again removes a list of files and a signature that `put` left there, and every template
+/// and asset that is not written again; and that a folder with any other file is refused, naming the
+/// folder and the file, and is left unchanged. `put` writes a file in `folder` as something other than
+/// the port would, and `read` reads one.
 ///
 /// # Errors
 ///
@@ -39,6 +40,22 @@ pub fn check(
     put(PackagePath::SIGNATURE, b"stale");
     let replaced = writer.replace(folder, &package(b"\0asm2")) == Ok(()) && holds(b"\0asm2");
     let unsealed = read(PackagePath::LIST).is_none() && read(PackagePath::SIGNATURE).is_none();
+    let theme = |more: &[&str]| -> Vec<(PackagePath, Vec<u8>)> {
+        let more = more.iter().filter_map(|path| PackagePath::new(path).ok());
+        let more = more.map(|path| (path.clone(), path.as_str().as_bytes().to_vec()));
+        package(b"\0asm2").into_iter().chain(more).collect()
+    };
+    let has = |path: &str| read(path).as_deref() == Some(path.as_bytes());
+    let (page, part, style) = ("templates/a.html", "templates/parts/b.html", "assets/a.css");
+    let nested = writer.replace(folder, &theme(&[page, part, style])) == Ok(())
+        && [page, part, style].into_iter().all(has);
+    put("templates/old.html", b"stale");
+    let exact = writer.replace(folder, &theme(&[page])) == Ok(())
+        && has(page)
+        && [part, style, "templates/old.html"]
+            .into_iter()
+            .all(|path| read(path).is_none());
+    let bare = writer.replace(folder, &theme(&[])) == Ok(()) && read(page).is_none();
     put("notes.txt", b"mine");
     let occupied = writer.replace(folder, &package(b"\0asm3"))
         == Err(FolderError::Occupied {
@@ -54,6 +71,14 @@ pub fn check(
             (
                 unsealed,
                 "writing must remove a stale list of files and signature",
+            ),
+            (
+                nested,
+                "writing must make the folders of templates and assets",
+            ),
+            (
+                exact && bare,
+                "writing must remove the templates and assets that it is not given",
             ),
             (
                 occupied,

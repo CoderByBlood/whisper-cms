@@ -93,6 +93,7 @@ fn each_parity_plugin_subscribes_to_every_event_and_imports_every_function() {
     let all: Vec<&str> = EventName::ALL.iter().map(|event| event.as_str()).collect();
     let mut functions: Vec<(&str, &str)> = HostInterface::FUNCTIONS
         .iter()
+        .filter(|function| function.only.is_none())
         .map(|function| (function.module, function.name))
         .collect();
     functions.sort_unstable();

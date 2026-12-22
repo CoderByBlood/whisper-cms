@@ -1,0 +1,210 @@
+//! Whether a site can be shown through the theme it names (specs/025-theme-runtime research R14).
+
+use std::path::Path;
+
+use domain::address::{Address, Addresses};
+use domain::configuration::SiteConfiguration;
+use domain::extension::{EXTENSIONS_DIRECTORY, ExtensionKind, Manifest};
+use domain::policy::ExtensionId;
+use domain::theme::{Route, RoutePattern, RouteTarget, Routes};
+
+use crate::configuration::{Problem, ProblemCode};
+use crate::content::{CheckedContent, SiteRules, named_addresses, reserved_words};
+use crate::extensions::{
+    CheckedPackage, InstalledExtensions, LoadedExtensions, Notice, NoticeCode, RefusedPackage,
+};
+use crate::index::{ContentIndex, IndexError};
+
+/// Why the theme that a site names does not show it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NotShown {
+    /// There is no such package.
+    NotInstalled,
+    /// The package is a plugin.
+    NotATheme,
+    /// The package is not loaded.
+    Refused,
+}
+
+impl NotShown {
+    /// Why `theme` cannot show a site that has these packages, unless it can.
+    fn of<'a>(
+        theme: &ExtensionId,
+        mut installed: impl Iterator<Item = &'a Manifest>,
+        refused: &[RefusedPackage],
+    ) -> Option<Self> {
+        let place = format!("{EXTENSIONS_DIRECTORY}/{theme}");
+        match installed.find(|manifest| manifest.id() == theme) {
+            Some(manifest) if manifest.kind == ExtensionKind::Theme => None,
+            Some(_) => Some(Self::NotATheme),
+            None if refused.iter().any(|one| one.place == place) => Some(Self::Refused),
+            None => Some(Self::NotInstalled),
+        }
+    }
+
+    /// Why `theme` does not show a site whose server loaded `found`, unless it does.
+    #[must_use]
+    pub fn at_start<L, T>(theme: &ExtensionId, found: &LoadedExtensions<L, T>) -> Option<Self> {
+        let loaded = found.loaded.iter().map(|one| one.package.manifest());
+        Self::of(theme, loaded, &found.refused)
+    }
+}
+
+/// The first segment of the addresses of a theme's files.
+const ASSETS: &str = "assets";
+
+/// The routes for addresses of the theme's own, with those.
+fn own(routes: &Routes) -> impl Iterator<Item = (&Route, &RoutePattern)> {
+    routes.all().iter().filter_map(|route| match &route.target {
+        RouteTarget::Address(pattern) => Some((route, pattern)),
+        RouteTarget::Kind(_) | RouteTarget::Fallback => None,
+    })
+}
+
+/// The problems between the theme of `site`, if it is among the packages `installed`, and the
+/// addresses of the site's `content`, read from `repository` and configured in `file`: each route for
+/// an address of the theme's own that could match one of the site, and content at the address of the
+/// theme's files.
+#[must_use]
+pub fn check_addresses(
+    (file, repository): (&Path, &Path),
+    site: &SiteConfiguration,
+    installed: &InstalledExtensions,
+    content: &CheckedContent,
+) -> Vec<Problem> {
+    let mut manifests = installed.loaded.iter().map(CheckedPackage::manifest);
+    let active = manifests.find(|manifest| Some(manifest.id()) == site.theme());
+    let Some(routes) = active.and_then(|manifest| manifest.routes.as_ref()) else {
+        return Vec::new();
+    };
+    let rules = SiteRules::of(site);
+    let named = named_addresses(content, rules, repository);
+    let problem = |code, message| {
+        Problem::new(code, file, message)
+            .setting("site.theme")
+            .help(Some(
+                "give what is there another address, or choose another theme".to_owned(),
+            ))
+    };
+    let is_assets = |address: &Address| address.key().as_str().split('/').next() == Some(ASSETS);
+    let assets = named.iter().find(|(address, _)| is_assets(address));
+    let assets = assets.map(|(address, what)| {
+        let message =
+            format!("the files of the theme are below `/assets/`, and `{address}` is {what}");
+        problem(ProblemCode::AssetsTaken, message)
+    });
+    let taken = own(routes).filter_map(|(route, pattern)| {
+        let (address, why) = taken(pattern, rules, &named)?;
+        let message = format!("the theme's route `{route}` could match `{address}`, which {why}");
+        Some(problem(ProblemCode::RouteTaken, message))
+    });
+    taken.chain(assets).collect()
+}
+
+/// An address of the site that `pattern` matches, and why it is one: of content, which `named` has with
+/// what is there, of a declared redirect, or one that is reserved.
+fn taken(
+    pattern: &RoutePattern,
+    rules: SiteRules<'_>,
+    named: &[(Address, String)],
+) -> Option<(Address, String)> {
+    let content = named.iter().find(|(address, _)| pattern.covers(address));
+    let redirect = || {
+        rules.redirects.declared().iter().find_map(|redirect| {
+            let like = pattern.like(redirect.from().segments());
+            let covered = redirect.covers(&like.key());
+            covered.then(|| (like, "is redirected (`redirects`)".to_owned()))
+        })
+    };
+    let reserved = || {
+        let addresses = Addresses::new(rules.permalinks, rules.types, rules.taxonomies, rules.zone);
+        let (address, reserved) = pattern.reserved(&addresses)?;
+        Some((address, reserved_words(&reserved)))
+    };
+    content
+        .map(|(address, what)| (address.clone(), format!("is {what}")))
+        .or_else(redirect)
+        .or_else(reserved)
+}
+
+/// The routes among `routes` that visitors of `site` never get to, as `index` has something else at
+/// their one address. A route with named segments is not among them, as it answers other addresses;
+/// [`check_addresses`] tells of those too.
+///
+/// # Errors
+///
+/// [`IndexError::Damaged`].
+pub fn hidden_routes(
+    routes: &Routes,
+    index: &impl ContentIndex,
+    site: &SiteConfiguration,
+) -> Result<Vec<Route>, IndexError> {
+    let fixed = own(routes).filter_map(|(route, pattern)| Some((route, pattern.fixed()?.key())));
+    let hidden = fixed.map(|(route, key)| {
+        let declared = site.redirects().covering(&key).is_some();
+        let target = index.by_address(&key);
+        target.and_then(|target| {
+            let redirect = index.redirect(&key);
+            redirect.map(|redirect| {
+                let taken = declared || target.is_some() || redirect.is_some();
+                taken.then(|| route.clone())
+            })
+        })
+    });
+    hidden.filter_map(Result::transpose).collect()
+}
+
+/// Checks that the `theme` which the configuration `file` names can show the site that has the packages
+/// `installed`: the problem if it cannot, or a notice when there are themes and none is named.
+#[must_use]
+pub fn check_site(
+    file: &Path,
+    theme: Option<&ExtensionId>,
+    installed: &InstalledExtensions,
+) -> (Option<Problem>, Option<Notice>) {
+    let manifests = || installed.loaded.iter().map(CheckedPackage::manifest);
+    let themes: Vec<String> = manifests()
+        .filter(|manifest| manifest.kind == ExtensionKind::Theme)
+        .map(|manifest| format!("`{}`", manifest.id()))
+        .collect();
+    let Some(theme) = theme else {
+        let notice = themes.first().map(|first| Notice {
+            code: NoticeCode::ThemeNotChosen,
+            file: file.to_owned(),
+            message: "no theme is chosen, so the site is shown on the built-in pages".to_owned(),
+            help: format!(
+                "write `theme = {}` under `[site]`; installed: {}",
+                first.replace('`', "\""),
+                themes.join(", ")
+            ),
+        });
+        return (None, notice);
+    };
+    let choice = if themes.is_empty() {
+        "install it with `whisper extension install`, or delete `theme`".to_owned()
+    } else {
+        format!(
+            "install it, or choose one that is installed: {}",
+            themes.join(", ")
+        )
+    };
+    let problem = NotShown::of(theme, manifests(), &installed.refused).map(|why| {
+        let (code, what, help) = match why {
+            NotShown::NotInstalled => (ProblemCode::ThemeNotInstalled, "is not installed", choice),
+            NotShown::NotATheme => (
+                ProblemCode::ThemeNotATheme,
+                "is a plugin, which cannot show a site",
+                choice,
+            ),
+            NotShown::Refused => (
+                ProblemCode::ThemeRefused,
+                "cannot be loaded",
+                "correct the problems of its package, or choose another theme".to_owned(),
+            ),
+        };
+        Problem::new(code, file, format!("the theme `{theme}` {what}"))
+            .setting("site.theme")
+            .help(Some(help))
+    });
+    (problem, None)
+}

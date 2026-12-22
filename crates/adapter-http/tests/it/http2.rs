@@ -5,7 +5,7 @@ use application::serving::Answer;
 use domain::address::HEALTH_ADDRESS;
 use domain::ingress::{RateLimit, TrustedProxies};
 use domain::media::MediaType;
-use testkit::fakes::{FakeAnswers, Gate};
+use testkit::fakes::{FakeAnswers, Gate, page};
 use testkit::http::{Connection, Reply};
 use testkit::http2::{Frames, head, kind, status};
 
@@ -18,7 +18,7 @@ fn answers() -> FakeAnswers {
         permanent: true,
     };
     FakeAnswers::default()
-        .with("/", Answer::NoTheme { item: None })
+        .with("/", page("hello"))
         .with("/old", redirect)
         .with_file("/file", b"0123456789", MediaType::UNKNOWN)
         .with_file("/empty", b"", MediaType::UNKNOWN)
@@ -103,8 +103,8 @@ fn both_protocols_give_the_same_answers() {
     let asks = ("access-control-request-method", "GET");
     let origin = ("origin", "https://app.example.com");
     let cases: &[Case] = &[
-        ("GET", HOST, "/", &[], 503),
-        ("HEAD", HOST, "/", &[], 503),
+        ("GET", HOST, "/", &[], 200),
+        ("HEAD", HOST, "/", &[], 200),
         ("GET", HOST, "/none", &[], 404),
         ("GET", HOST, "/old", &[], 301),
         ("GET", HOST, "/file", &[], 200),
@@ -118,7 +118,7 @@ fn both_protocols_give_the_same_answers() {
         ("GET", "192.0.2.1", HEALTH_ADDRESS, &[], 200),
         ("GET", "other.example", "/", &[], 421),
         ("GET", "www.example.com", "/a?b", &[], 301),
-        ("GET", "example.com:8443", "/", &[], 503),
+        ("GET", "example.com:8443", "/", &[], 200),
         ("GET", HOST, &long, &[], 414),
         ("GET", HOST, "/", &[origin, origin], 400),
         ("GET", HOST, "/", &[("range", "a"), ("range", "b")], 400),
@@ -236,7 +236,7 @@ fn a_head_that_is_too_large_is_refused() {
     let names: Vec<String> = (0..101).map(|n| format!("x-{n}")).collect();
     let many: Vec<_> = names.iter().map(|name| (name.as_str(), "a")).collect();
     assert_eq!(ask(&many).unwrap().status, 431);
-    assert_eq!(ask(&many[..100]).unwrap().status, 503);
+    assert_eq!(ask(&many[..100]).unwrap().status, 200);
     assert_eq!(site.site.asked(), 1);
 }
 
@@ -270,7 +270,7 @@ fn requests_over_one_connection_use_the_allowance_of_their_visitor() {
     let site = Encrypted::by(few, limits(), answers());
     let browser = site.http2();
     let ask = || browser.ask("GET", "https://example.com/", &[]).unwrap();
-    assert_eq!([ask().status, ask().status, ask().status], [503; 3]);
+    assert_eq!([ask().status, ask().status, ask().status], [200; 3]);
     let refused = ask();
     assert_eq!(refused.status, 429);
     assert!(refused.header("retry-after").is_some());
@@ -297,7 +297,7 @@ fn requests_in_progress_finish_when_the_server_stops() {
     while Connection::open(site.site.address).is_ok() {}
     gate.open();
     for pending in slow {
-        assert_eq!(browser.answer(pending).unwrap().status, 503);
+        assert_eq!(browser.answer(pending).unwrap().status, 200);
     }
     assert!(idle.ask("GET", "https://example.com/", &[]).is_err());
     assert_eq!(site.site.stopped().closed, 0);

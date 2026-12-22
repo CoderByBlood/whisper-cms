@@ -12,11 +12,12 @@ crates = [
     "adapter-git",
     "adapter-markup",
     "adapter-templates",
+    "adapter-sandbox",
 ]
 
 # Where a request's code starts. A root is a module or a whole crate, with everything below it.
 # Nothing a root uses, directly or through other modules, may name one of `gateway_modules`.
-roots = ["application::serving", "adapter_http", "adapter_cache"]
+roots = ["application::serving", "application::themes", "adapter_http", "adapter_cache"]
 
 # The reserved places of the model gateway. They need not exist before feature 68.
 gateway_modules = ["application::models"]

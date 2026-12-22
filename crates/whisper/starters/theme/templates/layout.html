@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{{ heading }} – {{ site.title }}{% endblock %}</title>
+{#- It runs before the page is drawn, so that a dark page never flashes white. #}
+<script src="{{ asset("mode.js") }}"></script>
+<link rel="stylesheet" href="{{ asset("site.css") }}">
+</head>
+<body>
+<header>
+<p><a href="{{ site.home }}">{{ site.title }}</a></p>
+<button type="button" id="mode" aria-pressed="false" hidden>Dark mode</button>
+</header>
+<main>
+{%- block main %}{% endblock %}
+</main>
+</body>
+</html>

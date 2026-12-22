@@ -4,7 +4,7 @@
 use std::thread;
 
 use adapter_sandbox::{PreparedModule, WasmSandbox};
-use application::extensions::{Call, LineLevel, Sandbox};
+use application::extensions::{Call, LineLevel, NoSurroundings, Sandbox};
 use domain::extension::{Access, Ending, InvocationLimits};
 use testkit::attackers::{Expected, attackers};
 use testkit::conformance::sandbox::log_access;
@@ -32,8 +32,14 @@ const CLEAN: &str = r#"
 fn every_attacker_ends_as_it_must_and_harms_nobody() {
     let sandbox = WasmSandbox::new(PATIENT);
     let neighbour = sandbox.prepare(&module(CLEAN)).unwrap();
-    let run =
-        |module: &PreparedModule| sandbox.run(module, &Call::start(&PATIENT), &log_access(true));
+    let run = |module: &PreparedModule| {
+        sandbox.run(
+            module,
+            &Call::start(&PATIENT),
+            &log_access(true),
+            &mut NoSurroundings,
+        )
+    };
     let before = run(&neighbour);
     assert_eq!(texts(&before), ["clean"]);
     for attacker in attackers() {
@@ -56,7 +62,14 @@ fn every_attacker_ends_as_it_must_and_harms_nobody() {
 fn each_invocation_begins_anew() {
     let sandbox = WasmSandbox::new(PATIENT);
     let module = sandbox.prepare(&module(CLEAN)).unwrap();
-    let results = [0; 3].map(|_| sandbox.run(&module, &Call::start(&PATIENT), &log_access(true)));
+    let results = [0; 3].map(|_| {
+        sandbox.run(
+            &module,
+            &Call::start(&PATIENT),
+            &log_access(true),
+            &mut NoSurroundings,
+        )
+    });
     for result in &results {
         assert_eq!(result.ending, Ending::Completed);
         assert_eq!(texts(result), ["clean"]);
@@ -78,13 +91,15 @@ fn many_invocations_at_once_do_not_meet() {
         for _ in 0..4 {
             scope.spawn(|| {
                 for module in &hostile {
-                    let fault = sandbox.run(module, &Call::start(&PATIENT), &access);
+                    let fault =
+                        sandbox.run(module, &Call::start(&PATIENT), &access, &mut NoSurroundings);
                     assert!(fault.ending.is_failure());
                 }
             });
             scope.spawn(|| {
                 for _ in &hostile {
-                    let result = sandbox.run(&clean, &Call::start(&PATIENT), &access);
+                    let result =
+                        sandbox.run(&clean, &Call::start(&PATIENT), &access, &mut NoSurroundings);
                     assert_eq!(texts(&result), ["clean"]);
                 }
             });
@@ -131,6 +146,7 @@ fn what_is_denied_says_so_and_the_extension_goes_on() {
         &module,
         &Call::start(&InvocationLimits::STANDARD),
         &log_access(false),
+        &mut NoSurroundings,
     );
     assert_eq!(result.ending, Ending::Completed);
     assert_eq!(result.lines, []);
@@ -145,6 +161,7 @@ fn what_was_not_requested_is_not_there() {
         &module,
         &Call::start(&InvocationLimits::STANDARD),
         &Access::default(),
+        &mut NoSurroundings,
     );
     assert!(
         is_fault(&result.ending, "whispercms:log"),

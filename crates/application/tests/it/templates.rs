@@ -52,6 +52,8 @@ fn every_template_code_is_named_as_the_research_says() {
         (ProblemCode::TemplateTooMany, "template-too-many"),
         (ProblemCode::TemplateEncoding, "template-encoding"),
         (ProblemCode::TemplateNotHtml, "template-not-html"),
+        (ProblemCode::TemplateAssetMissing, "template-asset-missing"),
+        (ProblemCode::AssetType, "asset-type"),
         (ProblemCode::TemplateLanguage, "template-language"),
     ];
     for (code, name) in codes {
