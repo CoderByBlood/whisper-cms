@@ -1,7 +1,7 @@
 # Contract: `allowlist.toml`
 
 Reviewed exceptions to Principles II (`dyn`) and XIV (`unsafe`). Lives in the repository root and
-starts with no entries. This refines the example in `docs/engineering-standards.md`, which is
+starts with no entries. This refines the example in `docs/contributing/engineering-standards.md`, which is
 updated to match.
 
 ```toml

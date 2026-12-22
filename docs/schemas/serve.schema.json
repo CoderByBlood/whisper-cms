@@ -112,7 +112,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "path": { "description": "Its folder in the site repository.", "type": "string" },
-                  "reason": { "description": "The code of the first problem in the order of the checks, such as `changed-file` (docs/extensions.md lists them).", "type": "string" },
+                  "reason": { "description": "The code of the first problem in the order of the checks, such as `changed-file` (docs/guide/extensions.md lists them).", "type": "string" },
                   "message": { "description": "What is wrong, for people.", "type": "string" }
                 }
               }

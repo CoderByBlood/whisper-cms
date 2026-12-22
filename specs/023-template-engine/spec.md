@@ -246,9 +246,9 @@ escaped and how, the limits, and a complete example of a small theme's templates
 
 - **FR-022**: Each failed rendering MUST be logged with the theme, the template, line, and column, and the reason, and counted by reason;
   renderings MUST be timed. No value of the context is logged.
-- **FR-023**: `docs/templates.md` MUST document each language: every tag, test, and filter, escaping, layouts and partials, the limits,
+- **FR-023**: `docs/guide/templates.md` MUST document each language: every tag, test, and filter, escaping, layouts and partials, the limits,
   the problem codes, and a complete example in each language, which tests render;
-  `docs/extensions.md` MUST document `template_language`.
+  `docs/guide/extensions.md` MUST document `template_language`.
 
 ### Key Entities
 

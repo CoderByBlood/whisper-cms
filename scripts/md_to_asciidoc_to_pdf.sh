@@ -14,6 +14,7 @@ rsync -a -f"+ */" -f"- *" "$SRC"/ "$DST"/
 
 # 2) Copy .md files and sanitize ALL headings (#..######), also remove U+2028
 find "$SRC" -type f -name "*.md" \
+  -not -name "README.md" \
   -not -path "*/.git/*" \
   -not -path "*/node_modules/*" \
   -not -path "*/vendor/*" \

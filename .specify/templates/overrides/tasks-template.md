@@ -22,7 +22,7 @@ description: "Task list template for feature implementation (WhisperCMS override
 ## Path Conventions
 
 - Workspace crates live under `crates/` and are layered per Principle I: `domain` → `application` → `adapter-*` → binaries. Shared port fakes and conformance suites live in `crates/testkit/`, a dev-dependency only.
-- Tools, lints, and CI configuration follow `docs/engineering-standards.md`.
+- Tools, lints, and CI configuration follow `docs/contributing/engineering-standards.md`.
 - Source: `crates/[crate]/src/`
 - Tests: `crates/[crate]/tests/` (contract tests) and doctests on public items. `#[cfg(test)]` modules inside `src/` are not allowed (Principle XVI.5).
 - Paths shown below are examples; use the crates named in plan.md.
@@ -50,7 +50,7 @@ description: "Task list template for feature implementation (WhisperCMS override
 
 **Purpose**: Crate scaffolding and guardrails for this feature
 
-- [ ] T001 Create or extend crates named in plan.md under `crates/`, inheriting the workspace lint table (`[lints] workspace = true`; see `docs/engineering-standards.md`)
+- [ ] T001 Create or extend crates named in plan.md under `crates/`, inheriting the workspace lint table (`[lints] workspace = true`; see `docs/contributing/engineering-standards.md`)
 - [ ] T002 Register new dependency edges in the allowed list for the dependency-graph test (Principle I)
 - [ ] T003 [P] Add new dependencies with `cargo-deny` passing (Principle III)
 

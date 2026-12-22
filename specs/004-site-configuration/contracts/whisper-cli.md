@@ -150,7 +150,7 @@ Errors use the feature 03 report: `error:` with one `caused by:` line per cause.
 
 ## Exit status table
 
-`docs/observability.md` gains:
+`docs/contributing/observability.md` gains:
 
 | Status | Meaning |
 | ------ | ------- |

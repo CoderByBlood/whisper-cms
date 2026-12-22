@@ -83,7 +83,7 @@ pub(crate) fn term_file(
                     Problem::new(ProblemCode::Syntax, path, message)
                         .at(position)
                         .help(Some(
-                            "fix the TOML here; docs/content.md shows a term file".to_owned(),
+                            "fix the TOML here; docs/guide/content.md shows a term file".to_owned(),
                         ))
                 })
                 .collect::<Vec<_>>()

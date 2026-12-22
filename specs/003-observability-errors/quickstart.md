@@ -80,5 +80,5 @@ Expected: two findings, `untyped-error` and `direct-print`, each with
 
 ## 6. Instrumenting new code (US3)
 
-Follow the "Instrumenting a use case" section of `docs/observability.md`; its sample is the test
+Follow the "Instrumenting a use case" section of `docs/contributing/observability.md`; its sample is the test
 `crates/testkit/tests/telemetry.rs`, which runs with `cargo test -p testkit --test telemetry`.

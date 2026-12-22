@@ -1,0 +1,31 @@
+# WhisperCMS documentation
+
+## For people who run, write, or extend a site
+
+Start with [Using WhisperCMS](guide/usage.md).
+
+| Guide | What it covers |
+| ----- | -------------- |
+| [Usage](guide/usage.md) | The `whisper` commands, from creating a site to serving it. |
+| [Configuration](guide/configuration.md) | The site configuration and the settings of each machine. |
+| [Content](guide/content.md) | Posts, pages, custom content types, fields, and taxonomies. |
+| [HTTPS](guide/https.md) | Certificates, and how the server encrypts. |
+| [Secrets](guide/secrets.md) | The encrypted store for tokens and keys. |
+| [Policy](guide/policy.md) | Identities, roles, and what each may do. |
+| [Extensions](guide/extensions.md) | Installing, writing, and testing plugins. |
+| [Themes](guide/themes.md) | Writing and testing a theme. |
+| [Templates](guide/templates.md) | The language of a theme's templates. |
+
+[`schemas/`](schemas) has the JSON Schemas of what the commands print.
+
+## For people who work on WhisperCMS
+
+| Document | What it covers |
+| -------- | -------------- |
+| [Features](features.md) | The roadmap, in order, with the status of each feature. |
+| [Change log](changelog.md) | What changed, for users. |
+| [Engineering standards](contributing/engineering-standards.md) | Tools, lints, dependencies, and CI. |
+| [Observability](contributing/observability.md) | How code reports errors, logs, and metrics. |
+| [Architecture](arc42/README.md) | The arc42 documentation, with the C4 model in `workspace.dsl`. |
+
+`flows/` has the sources of the runtime flow diagrams. `diagrams/` is generated: never edit it by hand.

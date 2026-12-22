@@ -35,7 +35,7 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
    - Entry point via the WhisperCMS command-line binary.
    - Finds the local instance settings file (`--settings`, then `WHISPER_SETTINGS`, then the platform's default location) and applies overrides from options and environment variables, in that order. `whisper init` creates the file and a new site repository.
 
-   The full rules are in [docs/configuration.md](../configuration.md).
+   The full rules are in [docs/guide/configuration.md](../guide/configuration.md).
 
 2. **Repository Initialization**
    - If no local Git repo: clone from remote (a local path or an `https://` address; SSH is refused, TD-17).
@@ -46,7 +46,7 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
    - Parse and validate `site.toml` from the site repository against its schema. It is loaded once; the running instance never changes it.
    - Report every problem with its file, line, and column, and exit with status 78 before any other work if the configuration is missing or invalid.
    - Compute the configuration fingerprint, a hash of the values that does not depend on formatting, so instances of one site can show they run the same configuration.
-   - Load the policy in `policy/` the same way: validate the TOML and Cedar files, compile them once, and compute the policy fingerprint. Invalid policy also exits with status 78 before any other work. The rules are in [docs/policy.md](../policy.md).
+   - Load the policy in `policy/` the same way: validate the TOML and Cedar files, compile them once, and compute the policy fingerprint. Invalid policy also exits with status 78 before any other work. The rules are in [docs/guide/policy.md](../guide/policy.md).
 
 4. **Extension Check**
    - Check every package in `extensions/<publisher>/<name>/` of the commit completely, as an install does: the digest of every file, the publisher's signature, the trust that the commit's policy gives the key, the manifest, the host interface, and the module (AD-073). Modules are checked four at a time, and only as many are held in memory as have 4 MiB together.
@@ -59,7 +59,7 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
 5. **Content Ingestion**
    - Scan content directories: `content/posts/`, `content/pages/`, the folder of each content type `site.toml` declares, and the term files in `content/taxonomies/`, never following links and ignoring names that start with `.`; a folder of an undeclared type is refused.
    - Split metadata (front matter) from the content body: the first line chooses TOML (`+++`) or YAML (`---`), and sizes are checked before anything is parsed.
-   - Check each file against its kind's schema, then the whole set: unique slugs and paths, authors who are admins in the policy, and a page hierarchy without loops, at most 10 levels deep. Every problem is reported with its file, line, column, and fix; `whisper validate` runs these checks today (AD-050, [docs/content.md](../content.md)).
+   - Check each file against its kind's schema, then the whole set: unique slugs and paths, authors who are admins in the policy, and a page hierarchy without loops, at most 10 levels deep. Every problem is reported with its file, line, column, and fix; `whisper validate` runs these checks today (AD-050, [docs/guide/content.md](../guide/content.md)).
    - Update the content index with structured data and metadata. The index is derived: a full rebuild from Git is always possible and yields the same result as incremental ingestion.
    - `whisper rebuild-index` runs this step today, as a full rebuild (AD-051): it refuses unless the repository holds a verified checked-out commit with no unfinished update and no uncommitted change under `content/`, `policy/`, or in `site.toml`; checks the content of that commit, read from Git objects; writes every item into one write transaction of a new index; and commits it with the commit, the schema version, and the time zone. A refusal or failure leaves the previous index as it was. Each item is stored with the moment from which visitors see it, from its status, its date, and the pages above it (AD-052). Incremental updates of a running index arrive with live content updates (feature 39).
    - What visitors see is decided at query time: `application::visibility::Visitors` compares each item's visible-from moment with a moment the caller supplies, and answers a hidden item as a missing one. `whisper content list --at MOMENT` shows it for administration.
@@ -349,7 +349,7 @@ Which of the four ways a site is served follows from the settings, and a way tha
 These guarantees ensure no untrusted code can alter system behavior outside its declared scope.
 
 ### **Pull**
-`whisper pull` brings the site repository up to date (AD-048; [docs/usage.md](../usage.md)):
+`whisper pull` brings the site repository up to date (AD-048; [docs/guide/usage.md](../guide/usage.md)):
 
 1. Load the instance settings. If `<site directory>/repository` holds no repository, clone it from the `repository` setting into an empty or missing directory: fetch the remote's default branch and check out the instance's `trusted_commit` on it. Without that setting nothing is contacted, and a branch that lacks the commit is refused. A failed clone leaves nothing behind.
 2. Load `site.toml` from the repository; its `[environments]` name the branches to pull.
@@ -363,7 +363,7 @@ These guarantees ensure no untrusted code can alter system behavior outside its 
 `whisper integrity` runs only the checks: each environment branch exists, every object in their histories is present and hashes to its id, each branch is at a verified commit, and the working copy matches the checked-out commit. It writes nothing and never contacts the remote.
 
 ### **Secrets Store Operations**
-The `whisper secret` commands find the instance and load its configuration as `whisper validate` does, so environment names come from `site.toml`. The rules and exit statuses are in [docs/secrets.md](../secrets.md).
+The `whisper secret` commands find the instance and load its configuration as `whisper validate` does, so environment names come from `site.toml`. The rules and exit statuses are in [docs/guide/secrets.md](../guide/secrets.md).
 
 - **Storing a secret (`whisper secret set`):**
   1. Read the value from standard input, or from a prompt that does not echo; never from an argument.

@@ -251,7 +251,7 @@ pub fn dependency_graph_findings(metadata: &Metadata, banned: &BannedList) -> Ve
                 (*name).to_owned(),
                 "every workspace crate must be domain, application, testkit, xtask, an adapter-* \
                  library, a binary, or a guest SDK (whispercms, whispercms-test) \
-                 (docs/engineering-standards.md, layout table)",
+                 (docs/contributing/engineering-standards.md, layout table)",
             )
         });
     let roles_ref = &roles;
@@ -313,7 +313,7 @@ fn edge_finding(
         format!("{name} -> {dep_name} ({kind} dependency)"),
         format!(
             "{kind} dependencies of {name} may include only: {list} (Principle I; \
-             docs/engineering-standards.md, layout table)"
+             docs/contributing/engineering-standards.md, layout table)"
         ),
     ))
 }

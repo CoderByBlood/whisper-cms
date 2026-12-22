@@ -9,7 +9,7 @@ use whispercms::{
 
 type TestResult = Result<(), ReadError>;
 
-/// The example of docs/extensions.md, *The data of an event*.
+/// The example of docs/guide/extensions.md, *The data of an event*.
 const DOCUMENTED: &[u8] = br#"{"method":"GET","path":"/blog/","query":"page=2","headers":{"accept":"text/html","user-agent":"Browser/1.0"},"cut":[]}"#;
 
 fn request() -> Value {

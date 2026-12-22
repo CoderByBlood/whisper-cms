@@ -15,4 +15,4 @@ signature in `crates/<crate>/tests/` or doctests.
 | `validate_content_file(id, path, bytes, front_matter, zone)` | The `ContentFile`, or every problem of that file alone. Pure. |
 | `write_content_file(front_matter, &ContentFile) -> String` | Reads back as an equal `ContentFile`. |
 | `check_content(files, front_matter, metrics, repository, zone, policy)` | `policy: Option<&PolicySet>`. Every item and problem, in path order. Reads only under `content/`, writes nothing. Emits the span and counter of research R12. |
-| `POST_SCHEMA`, `PAGE_SCHEMA` | The tables in `docs/content.md` list the same fields, types, defaults, and allowed values (test). |
+| `POST_SCHEMA`, `PAGE_SCHEMA` | The tables in `docs/guide/content.md` list the same fields, types, defaults, and allowed values (test). |

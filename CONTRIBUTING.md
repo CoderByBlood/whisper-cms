@@ -148,7 +148,7 @@ failure so you see every problem at once, and exits with status 1 if anything
 failed. Run a subset with `--only`, for example
 `cargo xtask check --only fmt clippy`, or leave some out with `--except`, for
 example `cargo xtask check --except timing`. The guardrails and the tools behind them
-are listed in [`docs/engineering-standards.md`](docs/engineering-standards.md).
+are listed in [`docs/contributing/engineering-standards.md`](docs/contributing/engineering-standards.md).
 
 Before the first run, install the tools:
 
@@ -169,7 +169,7 @@ database, so they need a network connection.
 ### Errors, logging, and metrics
 
 Every crate follows the conventions in
-[`docs/observability.md`](docs/observability.md): typed errors with
+[`docs/contributing/observability.md`](docs/contributing/observability.md): typed errors with
 `thiserror`, spans and events with `tracing`, metrics declared in the catalogue
 and recorded through the `Metrics` port, and `Sensitive` for secrets. Library
 code never prints; the `source-rules` guardrail checks this.
@@ -178,7 +178,7 @@ code never prints; the `source-rules` guardrail checks this.
 
 A site has two layers of configuration: `site.toml` in the site repository, and the
 local instance settings file on each machine. Their schemas, locations, precedence,
-and problem codes are in [`docs/configuration.md`](docs/configuration.md), and a test
+and problem codes are in [`docs/guide/configuration.md`](docs/guide/configuration.md), and a test
 keeps its tables in step with the schemas in
 `crates/application/src/configuration/schema.rs`. To try them, run
 `whisper init <dir> --admin <name>` and then `whisper validate`.
@@ -188,7 +188,7 @@ keeps its tables in step with the schemas in
 Every privileged action is allowed only by the site's policy: the roles and identities in
 `policy/*.toml` in the site repository, and optional Cedar policies in `policy/*.cedar`. The
 files, the action catalogue, the default roles, and the problem codes are in
-[`docs/policy.md`](docs/policy.md), and a test keeps its tables in step with
+[`docs/guide/policy.md`](docs/guide/policy.md), and a test keeps its tables in step with
 `crates/application/src/policy/schema.rs` and the action catalogue in `domain`. Only
 `adapter-policy` uses Cedar. To try it, run `whisper policy validate`.
 
@@ -203,7 +203,7 @@ Tests sign commits with `testkit::git::Signer`, which needs no `ssh-keygen` and 
 Each instance keeps its credentials in an encrypted secrets store, `secrets/store` in its site
 directory, never in Git. Only `adapter-secrets` encrypts or reaches a credential store, and only
 trusted core components read values. The store, the key sources, the commands, and the exit
-statuses are in [`docs/secrets.md`](docs/secrets.md). To try it, run
+statuses are in [`docs/guide/secrets.md`](docs/guide/secrets.md). To try it, run
 `whisper secret set <name>`, `whisper secret list`, `whisper secret remove <name>`,
 `whisper secret rekey`, and `whisper secret new-key <path>`.
 

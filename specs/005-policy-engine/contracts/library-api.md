@@ -107,7 +107,7 @@ the other files. `domain`'s `InvalidValue` gains `DuplicateRole` and `DuplicateI
 ```rust
 pub struct CedarEngine;            // impl PolicyEngine; type Compiled = CedarPolicies
 pub struct CedarPolicies { .. }
-pub fn cedar_schema() -> &'static str;   // generated from Action::ALL; published in docs/policy.md
+pub fn cedar_schema() -> &'static str;   // generated from Action::ALL; published in docs/guide/policy.md
 ```
 
 Tests: translation of every default role is valid Cedar; the role matrix (SC-001) evaluated

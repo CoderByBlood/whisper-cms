@@ -21,7 +21,7 @@ new.
 
 ## Technical Context
 
-**Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV), functional style (Principle XV); tooling per `docs/engineering-standards.md`
+**Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV), functional style (Principle XV); tooling per `docs/contributing/engineering-standards.md`
 
 **Primary Dependencies**:
 - `gix` 0.91: features `blocking-network-client`, `blocking-http-transport-reqwest-rust-tls`,
@@ -71,7 +71,7 @@ environments; files up to 16 MiB through reads.
 | 2 | Evidence that new abstractions are zero-cost | VIII | Both ports are generic with an associated `Repository` type; `RemoteCredentials` is a generic parameter. No `dyn` in workspace code. Timing test for SC-004; benchmarks start with feature 10. |
 | 3 | Crates added or changed, circle of each, edges inward | I | `domain` (domain); `application` (→ domain); `adapter-git` (adapter → application, domain); `testkit` (→ application, domain); `whisper` (binary → adapters). All edges inward. `adapter-git` does not depend on `adapter-secrets`: the token reaches it through `RemoteCredentials`, implemented in `application` over the `SecretsStore` port, and composed in the binary. |
 | 4 | New `dyn` uses | II | None written in workspace code. `gix` takes its HTTP options and `configure_client` hook as trait objects; the adapter passes a concrete value and a closure, coerced implicitly, so the `allowlist` guardrail has nothing to match (as for `portable-pty` in feature 06). Recorded in the Dispatch Register. |
-| 5 | New dependencies | III | Dependency Register. The `gix` network features need three reviewed `deny.toml` entries (research R2): a one-crate licence exception for `webpki-root-certs` (CDLA-Permissive-2.0) and skips for `hashbrown@0.14` and `windows-link@0.100`. The licence exception changes `docs/engineering-standards.md`'s licence section in the same change, as `deny.toml` requires. |
+| 5 | New dependencies | III | Dependency Register. The `gix` network features need three reviewed `deny.toml` entries (research R2): a one-crate licence exception for `webpki-root-certs` (CDLA-Permissive-2.0) and skips for `hashbrown@0.14` and `windows-link@0.100`. The licence exception changes `docs/contributing/engineering-standards.md`'s licence section in the same change, as `deny.toml` requires. |
 | 6 | Data stores | IV | N/A: Git is the system of record (X); no store is added. The working-copy record is a marker inside `.git`, rebuilt by the next pull. |
 | 7 | Extension write paths | V | None added: this feature only reads and fetches. |
 | 8 | No model on the request path | VI | Yes: no model code. |
@@ -79,7 +79,7 @@ environments; files up to 16 MiB through reads.
 | 10 | Content/configuration only through Git | X | Yes: this is X's read side. Integrity checks (X enforcement) are added; signer checks follow in feature 08. |
 | 11 | Deterministic, no global mutable state | XI | Yes: no global TLS provider is installed (`reqwest`'s client is built per connection by `gix`), no environment-dependent Git configuration, and the pull decision is pure. |
 | 12 | Administration local-first | XII | N/A for this feature: server commands. Opening, verification, and reads work offline. |
-| 13 | Tracing, typed errors, containment | XIII | Span `whisper.git.operation`, counter `whisper.git.operations`, histogram `whisper.git.duration` (research R13). `GitError` uses `thiserror` and maps to exit statuses; 66 is new and goes into `docs/observability.md`. |
+| 13 | Tracing, typed errors, containment | XIII | Span `whisper.git.operation`, counter `whisper.git.operations`, histogram `whisper.git.duration` (research R13). `GitError` uses `thiserror` and maps to exit statuses; 66 is new and goes into `docs/contributing/observability.md`. |
 | 14 | New `unsafe` | XIV | None in workspace code. |
 | 15 | Pure logic, no panics, documented | XV | Yes: `CommitId`, `RepositoryPath`, reports, and the pull decision are pure; all I/O is in `adapter-git`. |
 | 16 | Contracts and their tests | XVI | contracts/library-api.md, contracts/whisper-cli.md. Two new ports plus `RemoteCredentials`, each with a `testkit` fake and a conformance suite run against the fake and `GixRepositories`. |

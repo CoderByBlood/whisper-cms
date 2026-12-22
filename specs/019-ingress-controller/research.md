@@ -410,7 +410,7 @@ On Linux (container, 4 processors) the others get 95 % of their answers within 1
 a small one, which browsers do not (`TCP_NODELAY`); that alone took 40 ms.
 
 **Found by them**: `h2` writes a warning to the log for hostile connections, as often as an attacker opens them. That fills the log, and stopped the server when nobody read its output any more. `h2` is now silent unless the log filter names it
-(`adapter-telemetry`, docs/observability.md). Our own code warns at most once for what visitors send.
+(`adapter-telemetry`, docs/contributing/observability.md). Our own code warns at most once for what visitors send.
 
 The checks with outside programs (SC-012), run by hand on 2026-12-19 in the Linux container (arm64) against a release build:
 

@@ -1,6 +1,6 @@
 # Quickstart: Event Bus and Request Phases
 
-1. Build the example of `docs/extensions.md` (host interface 0.3.0), seal it, and install it in a site: `whisper extension install`
+1. Build the example of `docs/guide/extensions.md` (host interface 0.3.0), seal it, and install it in a site: `whisper extension install`
    lists its events and says that `observe-requests` is not granted, with the lines to grant it.
 2. Start `whisper serve` without the grant: the extension is refused (`capability-not-granted`), with the lines.
 3. Commit the grant and start again: the report lists `request.received` for the extension, and the log has its line for

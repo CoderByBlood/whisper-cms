@@ -269,7 +269,7 @@ post scheduled for later, is not listed. Every other listing keeps date order.
 
 What visitors see depends only on the commit and the moment: the same commit at the same moment
 always gives the same answers. `whisper content list --at MOMENT` shows it for any moment
-(docs/usage.md).
+(docs/guide/usage.md).
 
 ## Dates
 
@@ -282,7 +282,7 @@ A date is written as TOML writes it, without quotes in either format:
 | Date-time with offset | `2026-12-17T09:30:00+01:00`, `2026-12-17T08:30:00Z` | That exact instant. |
 
 Seconds may be left out, and fractions of a second have at most nine digits. The site's time zone
-is `site.time_zone` in `site.toml` (docs/configuration.md). A local time that the time zone skips
+is `site.time_zone` in `site.toml` (docs/guide/configuration.md). A local time that the time zone skips
 when clocks go forward, or repeats when they go back, is refused: give its offset instead. A date
 is kept as written, so writing an item back gives the same text.
 
@@ -296,7 +296,7 @@ may not share a slug, and neither may two pages with the same parent.
 ## Addresses
 
 Every item that is not a draft has one public address, from its slug, its date, its author, its
-category, and its parents' slugs, as `site.toml` sets them (docs/configuration.md, Permalinks):
+category, and its parents' slugs, as `site.toml` sets them (docs/guide/configuration.md, Permalinks):
 `/2026/12/17/hello-world/` by default for a post, and `/about/team/` for a page below `about`. A
 draft without a date has none until it is given one. Addresses are compared without capitals and
 however accents are stored, so `/About/` names the page `about`, and is redirected to its
@@ -305,7 +305,7 @@ and the old one [redirects to it](#when-an-address-changes).
 No two items, and no item and an archive or listing, may share an address, and no item may take
 the shape of an archive or of a numbered page: `whisper validate` reports each with its fix.
 `whisper content list` shows each item's address, and `whisper address resolve` tells what any
-address names at a moment (docs/usage.md).
+address names at a moment (docs/guide/usage.md).
 
 ### When an address changes
 
@@ -332,14 +332,14 @@ scheduled item before its date, leaves no redirect.
   never been.
 - The home address and the archives of dates and authors never redirect by themselves.
 
-`whisper redirect list` shows every redirect and where it leads (docs/usage.md), and
+`whisper redirect list` shows every redirect and where it leads (docs/guide/usage.md), and
 `permalinks.automatic_redirects = false` turns automatic ones off.
 
 ## The body
 
 The body is [CommonMark](https://spec.commonmark.org/0.31.2/) with GitHub's additions: tables,
 strikethrough, task lists, footnotes, and bare web addresses as links. `whisper content render`
-prints what visitors get (docs/usage.md). Where a body holds HTML, GitHub's and CommonMark's rules
+prints what visitors get (docs/guide/usage.md). Where a body holds HTML, GitHub's and CommonMark's rules
 say what is HTML and what is text.
 
 ### Links and images
@@ -409,7 +409,7 @@ Each may have `dir`, `id`, `lang`, and `title`; `a` may have `href` and `aria-la
 | `time` | `datetime` |
 
 Anything else is a problem, and never reaches visitors. A site can permit more in
-`site.toml` (docs/configuration.md, HTML in content), except what would run script or change the
+`site.toml` (docs/guide/configuration.md, HTML in content), except what would run script or change the
 page as a whole. Text that looks like HTML, such as `Vec<String>`, is read as an element: write it
 between backticks, or write `&lt;` for `<`. Comments are dropped, and an element left open is
 closed where its part of the body ends.

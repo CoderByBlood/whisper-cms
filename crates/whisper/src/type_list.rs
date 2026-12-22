@@ -72,7 +72,7 @@ fn shown(value: &Value) -> String {
     }
 }
 
-/// The rules `field` declares, by their settings' names, in the order of docs/configuration.md.
+/// The rules `field` declares, by their settings' names, in the order of docs/guide/configuration.md.
 fn rules(field: &FieldDeclaration) -> Vec<(&'static str, Value)> {
     let rules = &field.options().rules;
     let count = |count: Option<usize>| count.map(|count| json!(count));

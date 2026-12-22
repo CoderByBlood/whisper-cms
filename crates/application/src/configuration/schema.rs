@@ -1,5 +1,5 @@
 //! The schemas of the two configuration layers, as data (research R2, R12). The reference tables
-//! in docs/configuration.md list the same fields, which a test checks. The policy file schemas
+//! in docs/guide/configuration.md list the same fields, which a test checks. The policy file schemas
 //! (`crate::policy`) use the same types.
 
 /// The kind of value a setting takes.

@@ -151,7 +151,7 @@ fn refused_html(file: &Path, what: Refused) -> Problem {
         Refused::Attribute(None) => ("an attribute is not permitted here".to_owned(), permit),
         Refused::StyleProperty => (
             "a property of an inline `style` is not permitted".to_owned(),
-            "use only those of text, colour, and size that docs/configuration.md lists",
+            "use only those of text, colour, and size that docs/guide/configuration.md lists",
         ),
         Refused::Unfinished => (
             "a tag is not finished, so what follows it would be lost".to_owned(),

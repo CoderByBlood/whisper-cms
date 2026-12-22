@@ -16,7 +16,7 @@ use crate::content::fields::{NotAValue, ValueRules, field_value};
 
 /// The help of a problem inside a field's table that has none of its own.
 const FIELD_HELP: &str = "a field has a `type`, and optionally `list`, `required`, `default`, `queryable`, `label`, \
-     and the rules of its type (docs/configuration.md#custom-fields)";
+     and the rules of its type (docs/guide/configuration.md#custom-fields)";
 
 /// `types` with the fields the `fields` table of `walk` declares, dates in `zone`; their
 /// problems go into `problems`.

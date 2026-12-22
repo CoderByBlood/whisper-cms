@@ -52,7 +52,7 @@ Every phase writes its contract tests before the implementation they cover.
 
 ### Policy file
 
-- [X] T007 Extend `crates/application/tests/it/` policy tests with every problem of contracts/manifest.md *policy/publishers.toml*, each with its position, then implement `kind = "publishers"` in `crates/application/src/policy/{schema,validate}.rs` and `crates/application/src/policy.rs`; table in `docs/policy.md`, which the existing test compares.
+- [X] T007 Extend `crates/application/tests/it/` policy tests with every problem of contracts/manifest.md *policy/publishers.toml*, each with its position, then implement `kind = "publishers"` in `crates/application/src/policy/{schema,validate}.rs` and `crates/application/src/policy.rs`; table in `docs/guide/policy.md`, which the existing test compares.
 
 ### Ports, fakes, adapters
 
@@ -69,7 +69,7 @@ Every phase writes its contract tests before the implementation they cover.
 - [X] T015 Add the new `ProblemCode`s of `data-model.md` *Reasons* to `crates/application/src/configuration/problem.rs`; write `crates/application/tests/it/extension_manifest.rs` for every setting, reserved setting, and several problems at once with positions and suggestions; implement the manifest's schema, `data-model.md` `Manifest.schema` included, and its reading in `crates/application/src/extensions/manifest.rs` with `crates/application/src/configuration/walk.rs`.
 - [X] T016 Write `crates/application/tests/it/extension_check.rs`: each reason of `data-model.md` *Reasons* that a package can have, alone and with others, in the *Order of the checks*; `PackageLimits.MODULE`, `.FILE`, `.MANIFEST`, `.SIGNATURE`, `.PACKAGE`, `.FILES` at and one beyond, with nothing read beyond (the fake records what is read); names that control a terminal are shown escaped; `CheckedPackage::read` after a change; trust with, without, and with the wrong publisher, and the lines that the help gives, which are then parsed as policy and accepted.
 - [X] T017 Implement T016 in `crates/application/src/extensions/{check,list,module}.rs`: `data-model.md` `PackageLimits.MODULE`, `PackageLimits.FILE`, `PackageLimits.MANIFEST`, `PackageLimits.SIGNATURE`, `PackageLimits.PACKAGE`, `PackageLimits.FILES`; `CheckedPackage.manifest`, `CheckedPackage.files`, `CheckedPackage.signer`, `CheckedPackage.trust`, `CheckedPackage.size`; only this makes a `CheckedPackage`.
-- [X] T018 Add both metrics to `crates/application/src/telemetry/catalogue.rs` and `docs/observability.md`, and the span; test in `crates/application/tests/extension_telemetry.rs`, also that no id is a label and no content is in a log.
+- [X] T018 Add both metrics to `crates/application/src/telemetry/catalogue.rs` and `docs/contributing/observability.md`, and the span; test in `crates/application/tests/extension_telemetry.rs`, also that no id is a label and no content is in a log.
 
 **Checkpoint**: a package can be checked completely; nothing uses it yet.
 
@@ -114,7 +114,7 @@ Every phase writes its contract tests before the implementation they cover.
 
 - [X] T028 [US3] Write `crates/whisper/tests/it/extension_validate.rs`: every line and field of contracts/whisper-cli.md; with `--site` and without; no network and no site needed; a folder that does not exist, a file instead of a folder, a root folder with very many files; names and texts that try to control the terminal (FR-029).
 - [X] T029 [US3] Implement it in `crates/whisper/src/cli.rs` and `crates/whisper/src/extension/{validate,report}.rs`, with its part of `docs/schemas/extension-report.schema.json`.
-- [X] T030 [P] [US3] Write `docs/extensions.md`: the package, every setting of the manifest, limits, all problems with what to do, and what a signature does not say (FR-013); a test in `crates/application/tests/it/` compares its tables with the schema and the problem codes (FR-008, SC-004).
+- [X] T030 [P] [US3] Write `docs/guide/extensions.md`: the package, every setting of the manifest, limits, all problems with what to do, and what a signature does not say (FR-013); a test in `crates/application/tests/it/` compares its tables with the schema and the problem codes (FR-008, SC-004).
 
 ---
 
@@ -146,7 +146,7 @@ Every phase writes its contract tests before the implementation they cover.
 - [X] T036 [P] Add the benchmark `extensions/check` in `crates/whisper/tests/benchmarks/extensions.rs`; the existing `serving/request` is unchanged.
 - [X] T037 [P] Test that one package with a fixed key and contents has the same text, signature check, and fingerprint on every platform, as fixed values, in `crates/whisper/tests/it/extension_validate.rs` (SC-007).
 - [X] T038 [P] Update `docs/{usage,policy,configuration,observability,engineering-standards,changelog}.md` and `docs/features.md` where features 21 and 25 build on this: commands, statuses, a signer rule for `extensions/*` as an example, how the action `extension.manage` relates to an install (the signed commit is what the policy judges), dependencies, and that earlier versions refuse a policy with publishers.
-- [X] T039 Update `docs/arc42/` sections 04 to 12 as row 22 of the plan says, with AD-073 to AD-076 and TD-41 to TD-43; `docs/workspace.dsl` and `docs/flows/WhisperCMS-Flow-Server-Startup.puml`; run `cargo make generate-diagrams` and `cargo make check-diagrams`.
+- [X] T039 Update `docs/arc42/` sections 04 to 12 as row 22 of the plan says, with AD-073 to AD-076 and TD-41 to TD-43; `docs/arc42/workspace.dsl` and `docs/flows/WhisperCMS-Flow-Server-Startup.puml`; run `cargo make generate-diagrams` and `cargo make check-diagrams`.
 - [X] T040 Go through `quickstart.md` by hand with a release build; correct what differs.
 - [X] T041 Run `cargo llvm-cov clean --workspace && cargo xtask check` on macOS, and the same in the Linux container with clippy for Windows; coverage 100 % on both.
 

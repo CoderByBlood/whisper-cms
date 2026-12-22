@@ -136,7 +136,7 @@ pub(crate) fn inspect<'b>(
                     Problem::new(ProblemCode::Syntax, path, message)
                         .at(moved(position, shift))
                         .help(Some(format!(
-                            "fix the {} here; docs/content.md shows a complete example",
+                            "fix the {} here; docs/guide/content.md shows a complete example",
                             parts.format.name()
                         )))
                 })
@@ -573,13 +573,13 @@ fn with_help(problem: Problem) -> Problem {
     }
     let help = match (&problem.code, &problem.setting) {
         (ProblemCode::MissingSetting, Some(field)) => {
-            format!("add `{field}` to the front matter; docs/content.md lists the fields")
+            format!("add `{field}` to the front matter; docs/guide/content.md lists the fields")
         }
         (ProblemCode::WrongType, None) => {
             "write each field on its own line, as `title: Hello` in YAML or `title = \"Hello\"` in TOML"
                 .to_owned()
         }
-        _ => "remove it; docs/content.md lists the fields of posts and pages".to_owned(),
+        _ => "remove it; docs/guide/content.md lists the fields of posts and pages".to_owned(),
     };
     problem.help(Some(help))
 }

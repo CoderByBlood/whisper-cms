@@ -1,6 +1,6 @@
 # Quickstart: validating the CI pipeline
 
-Prerequisites: the tools from feature 01 (`docs/engineering-standards.md`), `gh` authenticated
+Prerequisites: the tools from feature 01 (`docs/contributing/engineering-standards.md`), `gh` authenticated
 with administrator rights on the repository for §6, and `cargo-mutants` 27.1.0 for §5.
 
 ## 1. Local check with the new guardrails

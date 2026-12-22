@@ -764,7 +764,7 @@ CI runs on GitHub Actions, and every merge gate is a required status check on `m
 The constitution named specific lints and tools. Replacing a tool, such as a different coverage or audit tool, would have required a constitutional amendment, even though the rule it enforces did not change.
 
 **Decision:**  
-The constitution states rules and what enforces them in general terms. [`docs/engineering-standards.md`](../engineering-standards.md) names the tools, lints, configuration, and CI. It changes through a reviewed pull request, but a change must not stop enforcing any MUST rule, and the constitution wins any conflict.
+The constitution states rules and what enforces them in general terms. [`docs/contributing/engineering-standards.md`](../contributing/engineering-standards.md) names the tools, lints, configuration, and CI. It changes through a reviewed pull request, but a change must not stop enforcing any MUST rule, and the constitution wins any conflict.
 
 **Consequences:**  
 - Tool changes are ordinary pull requests.  
@@ -818,7 +818,7 @@ Code emits spans and events with the `tracing` facade. Metrics go through a `Met
 **Consequences:**  
 - `tracing` is allowed in `application` and adapters; `tracing-subscriber` and the OpenTelemetry crates are not reachable from `domain` or `application`.  
 - Export has no TLS yet; only loopback collectors are allowed unless remote export is explicitly enabled (TD-14).  
-- New metrics are added to the catalogue and to the table in `docs/observability.md`, which a test keeps in step.  
+- New metrics are added to the catalogue and to the table in `docs/contributing/observability.md`, which a test keeps in step.  
 - The `untyped-error` and `direct-print` source rules keep library code to typed errors and `tracing`.
 
 ## 9.45 AD-044 — Configuration in TOML, Validated in the Application Circle
@@ -836,7 +836,7 @@ Both files are TOML with a `schema` version. `adapter-config` parses them with t
 **Consequences:**  
 - Only `adapter-config` depends on `toml`; `domain` gains `url`, `jiff` (with its bundled time zone database), and `sha2`.  
 - A future format would need only a new adapter.  
-- `docs/configuration.md` is the reference, and a test keeps its tables in step with the schemas.  
+- `docs/guide/configuration.md` is the reference, and a test keeps its tables in step with the schemas.  
 - The fingerprint encoding is fixed by a golden test, so changing it is a deliberate, visible change.
 
 ## 9.46 AD-045 — Use gitoxide (`gix`) for Git
@@ -1164,7 +1164,7 @@ A link to an item is the relative path of its file. `LinkTarget::of`, a pure rul
 Some sites embed videos, forms, or styled elements, and one list cannot suit all. But a site's settings must not be able to make its content unsafe by mistake (specs/016-content-rendering FR-003, FR-003a).
 
 **Decision:**  
-`[html]` in `site.toml` adds elements and attributes to the built-in list. The names are types of `domain`, `ElementName` and `AttributeName`, that cannot hold what runs script, changes the page as a whole, or smuggles markup past a parser: `script`, `style`, `object`, `svg`, `template`, `on…`, `srcdoc`, and the others `docs/configuration.md` lists. The address rules apply to every attribute that holds one, `style` keeps only properties of text, colour, and size, and the content of `iframe` and `textarea` is dropped.
+`[html]` in `site.toml` adds elements and attributes to the built-in list. The names are types of `domain`, `ElementName` and `AttributeName`, that cannot hold what runs script, changes the page as a whole, or smuggles markup past a parser: `script`, `style`, `object`, `svg`, `template`, `on…`, `srcdoc`, and the others `docs/guide/configuration.md` lists. The address rules apply to every attribute that holds one, `style` keeps only properties of text, colour, and size, and the content of `iframe` and `textarea` is dropped.
 
 **Rationale:**  
 - Making the floor a type means no setting, test, or adapter can get below it.  

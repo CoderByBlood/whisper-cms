@@ -35,7 +35,7 @@ considered. Probes were run on macOS with the pinned toolchain on 2026-12-17.
 - **Finding:** `cedar-policy-core` depends unconditionally (except on `wasm32`) on `stacker`,
   whose `psm` dependency compiles assembly for the target with a C compiler. Building for
   `aarch64-apple-ios` fails without Xcode's iOS SDK, and the Android targets need the NDK. The
-  `mobile` guardrail is designed to need neither (docs/engineering-standards.md), and this
+  `mobile` guardrail is designed to need neither (docs/contributing/engineering-standards.md), and this
   machine has only the Command Line Tools.
 - **Decision (proposed, needs the user's approval with the plan):** `adapter-policy` is built and
   tested on macOS, Windows, and Linux now and is **not** added to `admin-client-crates`. Everything

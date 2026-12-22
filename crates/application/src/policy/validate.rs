@@ -529,7 +529,7 @@ impl Checker {
             let problem = cx
                 .rejected(node.position, setting, &InvalidValue::UnknownAction)
                 .help(help)
-                .expected("an action from the catalogue in docs/policy.md");
+                .expected("an action from the catalogue in docs/guide/policy.md");
             self.problems.push(problem);
             None
         })

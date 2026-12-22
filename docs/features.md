@@ -44,7 +44,7 @@ it belongs, so a number can be out of sequence: feature 81 comes after 26. Each 
 spec folder use its number from this file (feature 14 → `014-short-name`), so the two always match.
 The status is updated in the feature's own pull request, so it merges together with the feature.
 It is set to Implemented before the pull request is pushed, once every task is done and the fast
-local checks pass (*Local check* in `docs/engineering-standards.md`); the required CI checks, which
+local checks pass (*Local check* in `docs/contributing/engineering-standards.md`); the required CI checks, which
 run every merge gate on every platform, must then pass before the pull request merges, so the status
 reaches `main` only with CI's confirmation. A failing check is fixed on the same branch.
 Within a feature, `specs/0NN-short-name/progress.md` records each finished SDD step and the user's
@@ -77,7 +77,7 @@ The parity matrix at the end lists each one and what replaces it.
 Create the Cargo workspace with the `domain`, `application`, and `testkit` crates and the `whisper`
 binary (composition root) with a command-line entry point that later features extend. Pin the
 toolchain and add the guardrails the constitution requires from the start, configured as
-`docs/engineering-standards.md` describes, so that every one of them runs locally with a single
+`docs/contributing/engineering-standards.md` describes, so that every one of them runs locally with a single
 command:
 
 - the workspace lint table, with panicking constructs allowed only in `#[test]` functions, and

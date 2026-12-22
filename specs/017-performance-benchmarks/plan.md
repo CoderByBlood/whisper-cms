@@ -17,7 +17,7 @@ it on Linux as a required check (R7). `cargo xtask benchmarks` gives times on ev
 ## Technical Context
 
 **Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only
-(Principle XIV), functional style (Principle XV); tooling per `docs/engineering-standards.md`
+(Principle XIV), functional style (Principle XV); tooling per `docs/contributing/engineering-standards.md`
 
 **Primary Dependencies**: no new crate. A new tool, for the gate only and on Linux only: Valgrind 3.22 or later.
 
@@ -122,7 +122,7 @@ crates/
     └── tests/it/benchmarks.rs (new); check, cli, report (extended)
 benchmark-explanations.toml (new, without entries)
 .github/workflows/ci.yml, .github/required-checks.toml
-docs/engineering-standards.md, docs/changelog.md, docs/arc42/08, 09, 10, 11, 12
+docs/contributing/engineering-standards.md, docs/changelog.md, docs/arc42/08, 09, 10, 11, 12
 ```
 
 **Structure Decision**: the benchmarks go where every adapter may already be used together, the tests of the

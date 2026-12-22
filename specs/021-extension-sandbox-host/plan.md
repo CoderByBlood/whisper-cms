@@ -13,7 +13,7 @@ what it gets is decided by a new kind of policy file (R7). At a start, `load_ins
 
 ## Technical Context
 
-**Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV), functional style (Principle XV); tooling per `docs/engineering-standards.md`
+**Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV), functional style (Principle XV); tooling per `docs/contributing/engineering-standards.md`
 
 **Primary Dependencies**: `wasmi`; `wasmparser` in an older version. For tests `wat`, `wasm-smith`, and `arbitrary`. See the register.
 

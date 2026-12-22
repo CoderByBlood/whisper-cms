@@ -53,7 +53,7 @@ Every phase writes its contract tests before the implementation they cover.
 
 - [X] T006 Change `ModuleReader` in `crates/application/src/extensions/ports.rs` to give a `ModuleShape`, with its fake, its suite `crates/testkit/src/conformance/module_reader.rs`, and `crates/testkit/src/packages.rs`, which learns to make modules with imports and entry points. The suite has: imports and exports of every kind; at most 1,000 imports; a start section, vector instructions, and a memory that begins too large refused, each with its reason. Then implement it in `crates/adapter-wasm/src/lib.rs` (research R2).
 - [X] T007 Extend `crates/application/tests/it/extension_manifest.rs` with every problem of `[capabilities.<name>]`, its position, and a suggestion; then implement the setting in `crates/application/src/extensions/manifest.rs`, no longer reserved.
-- [X] T008 [P] Write `crates/application/tests/it/policy_grants.rs` with every problem of a file of `kind = "grants"`, `"*"` and an extension in two files among them; then implement it in `crates/application/src/policy/{schema,validate}.rs` and `crates/application/src/policy.rs`; its table in `docs/policy.md`, which the existing test compares.
+- [X] T008 [P] Write `crates/application/tests/it/policy_grants.rs` with every problem of a file of `kind = "grants"`, `"*"` and an extension in two files among them; then implement it in `crates/application/src/policy/{schema,validate}.rs` and `crates/application/src/policy.rs`; its table in `docs/guide/policy.md`, which the existing test compares.
 - [X] T009 Add the `ProblemCode`s of `data-model.md` *Reasons* to `crates/application/src/configuration/problem.rs`; extend `crates/application/tests/it/extension_check.rs` with each `Misuse` and each new refusal, alone and together; then compare shape and requests in `crates/application/src/extensions/check.rs`. Text from a module that a problem shows is escaped.
 
 ### Quarantine, allowance, and ports
@@ -117,7 +117,7 @@ Every phase writes its contract tests before the implementation they cover.
 
 **Independent Test**: from what is captured, say which is which.
 
-- [X] T025 [US4] Write `crates/application/tests/extension_invocation_telemetry.rs`: every event and metric of contracts/library-api.md *Telemetry*; an extension's line is data of the event, escaped, and never its message; `data-model.md` `InvocationLimits.LINES_A_MINUTE`, with one line a minute that says that lines are left out; a million denials counted and a few lines logged; slow extensions at most once a minute; no id is a label. Then add the metrics to `crates/application/src/telemetry/catalogue.rs` and `docs/observability.md`, and the events to `crates/application/src/extensions/{load,invoke}.rs`.
+- [X] T025 [US4] Write `crates/application/tests/extension_invocation_telemetry.rs`: every event and metric of contracts/library-api.md *Telemetry*; an extension's line is data of the event, escaped, and never its message; `data-model.md` `InvocationLimits.LINES_A_MINUTE`, with one line a minute that says that lines are left out; a million denials counted and a few lines logged; slow extensions at most once a minute; no id is a label. Then add the metrics to `crates/application/src/telemetry/catalogue.rs` and `docs/contributing/observability.md`, and the events to `crates/application/src/extensions/{load,invoke}.rs`.
 
 ---
 
@@ -127,7 +127,7 @@ Every phase writes its contract tests before the implementation they cover.
 
 **Independent Test**: the example, taken from the document, is translated, sealed, signed, granted, and served, and its line is in the log.
 
-- [X] T026 [US5] Write the host interface, the limits, capabilities, grants, quarantine, and the new problems in `docs/extensions.md`, with the example of contracts/host-interface.md and how it becomes a package. Tests: `crates/application/tests/it/extension_docs.rs` compares its tables with the types and codes; `crates/whisper/tests/it/sandbox.rs` takes the example from the document and runs it.
+- [X] T026 [US5] Write the host interface, the limits, capabilities, grants, quarantine, and the new problems in `docs/guide/extensions.md`, with the example of contracts/host-interface.md and how it becomes a package. Tests: `crates/application/tests/it/extension_docs.rs` compares its tables with the types and codes; `crates/whisper/tests/it/sandbox.rs` takes the example from the document and runs it.
 
 ---
 
@@ -135,7 +135,7 @@ Every phase writes its contract tests before the implementation they cover.
 
 - [X] T027 Write `crates/whisper/tests/it/sandbox_timing.rs`: a million random modules (SC-002), with memory; no invocation over 110 ms (SC-003); requests under attack, one attacker for each four processors (SC-004); start and idle memory with and without 20 extensions of 1 MB (SC-005, SC-006); an invocation that does nothing (SC-007). Change the limit for idle memory in `crates/whisper/tests/it/extension_timing.rs` to SC-005.
 - [X] T028 [P] Add the benchmark `extensions/invoke` to `crates/whisper/tests/benchmarks/extensions.rs`.
-- [X] T029 [P] Update `docs/usage.md`, `docs/policy.md`, `docs/engineering-standards.md` (crate, gate for sandbox fuzz and penetration tests, the two versions that move together), and `docs/changelog.md`.
+- [X] T029 [P] Update `docs/guide/usage.md`, `docs/guide/policy.md`, `docs/contributing/engineering-standards.md` (crate, gate for sandbox fuzz and penetration tests, the two versions that move together), and `docs/changelog.md`.
 - [X] T030 Update `docs/arc42/` 04, 05, 06, 08, 09 (AD-076 changed, AD-077 to AD-080), 10, 11 (the engine's risk; TD-43 settled; TD-44, TD-45), and 12 as the plan's row 22 says, `docs/flows/WhisperCMS-Flow-Server-Startup.puml`, and `workspace.dsl`; run `cargo make generate-diagrams` and `cargo make check-diagrams`.
 - [X] T031 Run quickstart.md by hand with the built program; write what was measured into research.md as R14.
 - [X] T032 Run every merge gate of the plan's row 21 locally: `cargo llvm-cov clean --workspace`, `cargo xtask check`, the timing tests, and the Linux gate with the benchmarks in the container; close every gap in coverage.

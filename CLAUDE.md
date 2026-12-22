@@ -19,7 +19,7 @@ This repository uses spec-driven development with GitHub Spec Kit.
   pass, in the feature's own pull request, before it is pushed. Never mark a feature Implemented
   otherwise. The fast local checks are `cargo xtask check --except timing benchmarks` on your own
   machine, plus the feature's new or changed timing tests by name
-  (`docs/engineering-standards.md`, *Local check*). The required CI checks run every merge gate on
+  (`docs/contributing/engineering-standards.md`, *Local check*). The required CI checks run every merge gate on
   every platform: never merge a pull request, even with an administrator bypass, until they pass
   on its latest commit.
 - Each feature's `specs/0NN-short-name/progress.md` records the SDD steps finished and the user's
@@ -29,7 +29,7 @@ This repository uses spec-driven development with GitHub Spec Kit.
   tests (constitution XVI, XVII). Tests live in each crate's `tests/` directory or in doctests;
   never write `#[cfg(test)]` modules in `src/`. Shared port fakes and conformance suites live in
   the `testkit` crate, which other crates use only as a dev-dependency.
-- `docs/engineering-standards.md` names the toolchain, lints, dependency policy, allowlists, and
+- `docs/contributing/engineering-standards.md` names the toolchain, lints, dependency policy, allowlists, and
   CI that enforce the constitution; follow it, and never change it in a way that stops a MUST rule
   from being enforced.
 - After amending the constitution with `/speckit-constitution`, review its Sync Impact Report and

@@ -1,5 +1,5 @@
 //! Every metric WhisperCMS records, and the rules their names follow. The table in
-//! docs/observability.md lists the same metrics, which a test checks.
+//! docs/contributing/observability.md lists the same metrics, which a test checks.
 
 use std::collections::BTreeSet;
 

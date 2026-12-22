@@ -80,7 +80,7 @@ naming the defect and its position; three defects in one file are all reported.
 - [x] T013 [P] [US1] Write tests in `crates/application/tests/validate.rs` for `validate_site` and `validate_settings` with hand-built `SourceFile`s: each `data-model.md` Site configuration and Local instance settings row (required, kind, default, rule); `unknown-setting` with a suggestion when Jaro–Winkler ≥ 0.8 and none otherwise; `missing-setting`; `wrong-type`; `invalid-value` from each `InvalidValue`; `unsupported-schema` newer and older; `duplicate-branch`; several independent problems reported together in position order; no problem text contains any string value from the input (research R2, R3, FR-006–FR-010)
 - [x] T014 [P] [US1] Write tests in `crates/application/tests/load.rs` for `load` and `load_site` with `FakeConfigurationFiles` and `testkit::FakeMetrics`: all-or-nothing results, each `ReadError` mapped to its `ProblemCode` with the file path, `site.toml` read with `Links::Refused` and settings with `Links::Allowed`, problems from the settings file stop before `site.toml` is read, and `LoadedConfiguration.files` lists both files
 - [x] T015 [P] [US1] Write process tests in `crates/whisper/tests/validate.rs`: valid site (exit 0, `checked` lines, `configuration is valid`, fingerprint); each defect in a catalogue covering every `ProblemCode` reachable from files (exit 78, `error[code]`, `-->` path:line:column, `= expected`, `= help` where given); more than 50 problems (`… and N more problems`); `--format json` matching contracts/whisper-cli.md in both outcomes; `--site <repo>` checks only `site.toml` and refuses instance options with exit 2 (SC-002, FR-017–FR-019)
-- [x] T016 [P] [US1] Write `crates/application/tests/configuration_docs.rs`: reads `docs/configuration.md` and checks that every `Field` in `SITE_SCHEMA` and `SETTINGS_SCHEMA` has a table row with the same name, type, and required flag (research R12)
+- [x] T016 [P] [US1] Write `crates/application/tests/configuration_docs.rs`: reads `docs/guide/configuration.md` and checks that every `Field` in `SITE_SCHEMA` and `SETTINGS_SCHEMA` has a table row with the same name, type, and required flag (research R12)
 
 ### Implementation for User Story 1
 
@@ -88,7 +88,7 @@ naming the defect and its position; three defects in one file are all reported.
 - [x] T018 [US1] Implement `SITE_SCHEMA`, `SETTINGS_SCHEMA`, and `Field` in `crates/application/src/configuration/schema.rs`, and `validate_site`/`validate_settings` (one schema walker, domain constructors, cross-field rules, suggestions with `strsim`) in `crates/application/src/configuration/validate.rs` (one `Field` per row of the `data-model.md` Site configuration table: `schema`, `site.title`, `site.description`, `site.base_address`, `site.time_zone` with default `"UTC"`, `environments`; and of the Local instance settings table: `schema`, `site_directory`, `repository`)
 - [x] T019 [US1] Implement `load` and `load_site` in `crates/application/src/configuration/load.rs` (`data-model.md` Load states), resolving relative settings-file paths against the file's directory
 - [x] T020 [US1] Add the `validate` subcommand, instance options, and `--format`/`--site` to `crates/whisper/src/cli.rs`; implement `crates/whisper/src/validate.rs` (build `SettingsLocation` and `Overrides`, call `load`/`load_site` with `TomlFiles` and the telemetry metrics, render the human report on standard output or problems on standard error, or the JSON report with `serde_json`); map `Invalid` to exit 78 in `crates/whisper/src/report.rs`
-- [x] T021 [US1] Write `docs/configuration.md`: both schemas as tables (name, type, required, default, allowed values), where each file lives, the problem codes, and the starter file; link it from `docs/engineering-standards.md` or `CONTRIBUTING.md` where configuration is mentioned
+- [x] T021 [US1] Write `docs/guide/configuration.md`: both schemas as tables (name, type, required, default, allowed values), where each file lives, the problem codes, and the starter file; link it from `docs/contributing/engineering-standards.md` or `CONTRIBUTING.md` where configuration is mentioned
 
 **Checkpoint**: US1 is usable on a hand-written site: `whisper validate` and `--site` work end to end
 
@@ -139,7 +139,7 @@ from several sources resolves by the documented precedence.
 
 - [x] T034 [US3] Implement `Platform`, `Platform::current`, and `default_settings_path` in `crates/adapter-config/src/location.rs`
 - [x] T035 [US3] In `crates/whisper/src/validate.rs` and `crates/whisper/src/cli.rs`, resolve the settings location (option, variable, default), drop empty variables, make option and variable paths absolute against the current directory, and load once before any other work
-- [x] T036 [US3] Add `CONFIGURATION_LOAD_DURATION` to `crates/application/src/telemetry/catalogue.rs` and the catalogue table in `docs/observability.md`; record it and open the span in `crates/application/src/configuration/load.rs`
+- [x] T036 [US3] Add `CONFIGURATION_LOAD_DURATION` to `crates/application/src/telemetry/catalogue.rs` and the catalogue table in `docs/contributing/observability.md`; record it and open the span in `crates/application/src/configuration/load.rs`
 
 **Checkpoint**: Loading is deterministic and observable; the golden fingerprint matches in CI on every platform
 
@@ -168,7 +168,7 @@ setting in local settings and a credential in an address are refused without ech
 
 ## Phase 7: Polish & Cross-Cutting Concerns
 
-- [x] T040 [P] Update `docs/observability.md` (exit status 73), `docs/engineering-standards.md` (`adapter-config` in `admin-client-crates`; dependency notes for `gix`, `jiff`, and any `deny.toml` skips), and `CONTRIBUTING.md` (where configuration lives) 
+- [x] T040 [P] Update `docs/contributing/observability.md` (exit status 73), `docs/contributing/engineering-standards.md` (`adapter-config` in `admin-client-crates`; dependency notes for `gix`, `jiff`, and any `deny.toml` skips), and `CONTRIBUTING.md` (where configuration lives) 
 - [x] T041 [P] Update arc42 per plan row 22: `docs/arc42/05_building_block_view.md` (adapter row: `adapter-config`, `adapter-git`; Local Persistence), `docs/arc42/06_runtime_view.md` (startup steps 1 and 3), `docs/arc42/08_crosscutting_concepts.md` (8.4 rewritten), `docs/arc42/09_architecture_decisions.md` (index rows and sections for AD-044 and AD-045), `docs/arc42/12_glossary.md` (configuration fingerprint, site directory, local instance settings)
 - [x] T042 Run `quickstart.md` sections 2–7 on macOS and record the results in `progress.md` Notes
 - [x] T043 Run `cargo llvm-cov clean --workspace && cargo xtask check`; fix anything it finds until every guardrail passes with 100 % coverage

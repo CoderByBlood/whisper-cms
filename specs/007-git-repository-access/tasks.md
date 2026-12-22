@@ -51,7 +51,7 @@ story uses them.
 **Purpose**: Dependencies, `deny.toml`, and guardrails
 
 - [x] T001 Enable the `gix` features of research R1 in the root `Cargo.toml` (`blocking-network-client`, `blocking-http-transport-reqwest-rust-tls`, `index`, `fsck`, `credentials`), add `reqwest` 0.13 (`blocking`, `rustls`) to `[workspace.dependencies]` and to `crates/adapter-git/Cargo.toml`, add `tiny_http` 0.12, `rcgen` 0.14, and `rustls` 0.23 to `crates/testkit/Cargo.toml`, and give `adapter-git` the dev-dependencies `testkit`, `tempfile`, and `proptest` it needs.
-- [x] T002 Add research R2's three reviewed `deny.toml` entries (the `webpki-root-certs` licence exception and the `hashbrown@0.14` and `windows-link@0.100` skips), each with its reason and removal condition, and the matching licence-exception sentence and `gix` features in `docs/engineering-standards.md`. Run `cargo xtask check --only deny`, `--only audit`, `--only dependency-graph`, and `--only mobile` until they pass.
+- [x] T002 Add research R2's three reviewed `deny.toml` entries (the `webpki-root-certs` licence exception and the `hashbrown@0.14` and `windows-link@0.100` skips), each with its reason and removal condition, and the matching licence-exception sentence and `gix` features in `docs/contributing/engineering-standards.md`. Run `cargo xtask check --only deny`, `--only audit`, `--only dependency-graph`, and `--only mobile` until they pass.
 - [x] T003 [P] Build `adapter-git` in the Linux container (`podman`, as for feature 06) to confirm `aws-lc-sys` builds there, and note the result in `progress.md` (research R3).
 
 ---
@@ -149,7 +149,7 @@ story uses them.
 ## Phase 6: Polish & Cross-Cutting Concerns
 
 - [x] T036 [P] Write `crates/adapter-git/tests/timing.rs`: a fixture with 5,000 commits and 10,000 files verifies in under 30 s and 1 MiB reads stay under 50 ms at p95 without debug assertions, and within ten times those bounds otherwise (SC-004).
-- [x] T037 [P] Update `docs/usage.md` (`whisper pull`, `whisper integrity`), `docs/configuration.md` (`repository`: HTTPS with a stored token, SSH refused, local paths need `git`), `docs/secrets.md` (`git.remote.token` and the `x-access-token` user name; Bitbucket not yet; storing the token before the first clone), and `docs/observability.md` (exit status 66; `whisper.git.*` catalogue rows).
+- [x] T037 [P] Update `docs/guide/usage.md` (`whisper pull`, `whisper integrity`), `docs/guide/configuration.md` (`repository`: HTTPS with a stored token, SSH refused, local paths need `git`), `docs/guide/secrets.md` (`git.remote.token` and the `x-access-token` user name; Bitbucket not yet; storing the token before the first clone), and `docs/contributing/observability.md` (exit status 66; `whisper.git.*` catalogue rows).
 - [x] T038 [P] Update `docs/arc42/` as plan row 22 lists: 05, 06 (startup step 2, a "Pull" scenario, security table), 07, 08.5, 09 (AD-048 and its index row), 11 (TD-17 SSH remotes, TD-18 Bitbucket user name), and 12.
 - [x] T039 [P] Add `docs/changelog.md` and `README.md` entries for the two commands.
 - [x] T040 Run `quickstart.md` sections 2–5 on macOS and record the results in `progress.md` Notes.

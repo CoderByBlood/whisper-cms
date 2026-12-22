@@ -101,7 +101,7 @@ Every phase writes its contract tests before the implementation they cover.
 
 - [x] T018 [US3] Extend `crates/application/tests/it/extension_events.rs`: each handler's `Call` has the share of R8 for the registered count; *sent* has its own; system events the limits of one invocation; a failing handler ends only its call and counts towards quarantine; a quarantined or busy one is skipped, counted, no failure, and its share is not given to others; a quarantined one gets no *stopping* (FR-014 to FR-018).
 - [x] T019 [US3] Implement T018 in `crates/application/src/extensions/events.rs`.
-- [x] T020 [US3] Write `crates/application/tests/extension_events_telemetry.rs`: the span `whisper.extension.dispatch`, the counters and histogram of R11 by event and outcome, a call out of phase logged at most once a minute and counted (FR-011), with no event data in any of them; then add them to `crates/application/src/telemetry/catalogue.rs` and `docs/observability.md`.
+- [x] T020 [US3] Write `crates/application/tests/extension_events_telemetry.rs`: the span `whisper.extension.dispatch`, the counters and histogram of R11 by event and outcome, a call out of phase logged at most once a minute and counted (FR-011), with no event data in any of them; then add them to `crates/application/src/telemetry/catalogue.rs` and `docs/contributing/observability.md`.
 - [x] T021 [US3] Write `crates/whisper/tests/it/events_timing.rs`: SC-001 (no subscriptions, within 2 % of a server without extensions), SC-002 (20 handlers that do nothing, at most 2 ms more at the 95th percentile), SC-003 (20 handlers that use all they may: no request waits more than 50 ms for them, every request answered).
 
 **Checkpoint**: Handlers are bounded.
@@ -130,7 +130,7 @@ Every phase writes its contract tests before the implementation they cover.
 
 **Independent Test**: The example passes `whisper extension validate` and logs each event.
 
-- [x] T027 [US5] Write `docs/extensions.md` sections: events, their data and limits, the phases and the calls each allows, order, budgets, `observe-requests`, the new problem codes, and the example of contracts/host-interface.md; extend `crates/application/tests/it/extension_docs.rs` so that the tables match the code and the example is built and run by `crates/whisper/tests/it/events.rs`.
+- [x] T027 [US5] Write `docs/guide/extensions.md` sections: events, their data and limits, the phases and the calls each allows, order, budgets, `observe-requests`, the new problem codes, and the example of contracts/host-interface.md; extend `crates/application/tests/it/extension_docs.rs` so that the tables match the code and the example is built and run by `crates/whisper/tests/it/events.rs`.
 
 **Checkpoint**: A developer can write a handler from the documentation.
 
@@ -139,8 +139,8 @@ Every phase writes its contract tests before the implementation they cover.
 ## Phase 8: Polish & Cross-Cutting
 
 - [x] T028 [P] Add the benchmark `extensions/dispatch` to `crates/whisper/tests/benchmarks/extensions.rs`, with rounds for at least 40 million instructions.
-- [x] T029 [P] Update arc42 per the plan's row 22: `docs/arc42/05,06,08–12`; `docs/flows/WhisperCMS-Flow-Server-{Startup,Delivery}.puml`; `docs/workspace.dsl`; regenerate and check the diagrams.
-- [x] T030 [P] Update `docs/usage.md` and `docs/changelog.md`.
+- [x] T029 [P] Update arc42 per the plan's row 22: `docs/arc42/05,06,08–12`; `docs/flows/WhisperCMS-Flow-Server-{Startup,Delivery}.puml`; `docs/arc42/workspace.dsl`; regenerate and check the diagrams.
+- [x] T030 [P] Update `docs/guide/usage.md` and `docs/changelog.md`.
 - [x] T031 Follow `quickstart.md` by hand and record anything that differs. — Steps 1 and 2 by hand on macOS (the documented example translated, sealed, signed, installed; `whisper validate` without the grant): as written. Steps 3 to 6 need a signed, trusted commit, so they were checked by the process tests that run the real binary: `events::the_documented_examples_run_as_they_say`, `events::the_report_names_the_events_of_each_extension_and_those_left_out`, `events::a_plugin_hears_every_event_of_requests_and_of_the_server` (no cookie, nothing for the health address, `system.stopping` last), the quarantine tests of `extension_events`, and SC-003 of `events_timing`. Nothing differs.
 - [x] T032 Run the fast local checks: `cargo llvm-cov clean --workspace`, `cargo xtask check --except timing benchmarks`, and the timing tests of `events_timing` and `extension_timing` by name in a release build; close every gap in coverage. — All passed on macOS; three regions that llvm-cov scored by one instantiation were moved into closures; SC-001 gained a second server without extensions as a control, since its 2 % bound is about the noise of measuring (±3 % here).
 

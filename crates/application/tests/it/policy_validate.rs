@@ -522,7 +522,7 @@ fn grants_are_checked() {
     assert_eq!(help(6), "did you mean `draft`?");
     assert_eq!(
         all[2].expected.as_deref(),
-        Some("an action from the catalogue in docs/policy.md")
+        Some("an action from the catalogue in docs/guide/policy.md")
     );
     assert_eq!(
         all[5].expected.as_deref(),

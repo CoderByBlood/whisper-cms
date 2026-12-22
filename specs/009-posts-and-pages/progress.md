@@ -21,5 +21,5 @@ Branch: `009-posts-and-pages`
   `unknown-parent` suggesting `about`, `page-cycle` on both pages, `field-of-other-kind`, and
   `missing-front-matter`. Section 4 ended with `policy and content are invalid`, and section 5 gave
   `"content": {"posts": 1, "pages": 2}`. SC-001: a post written from the complete YAML example of
-  docs/content.md, changing only its text and dates, was valid at the first check. The run found
+  docs/guide/content.md, changing only its text and dates, was valid at the first check. The run found
   that missing fields and unknown fields without a close match had no fix; both now have one.

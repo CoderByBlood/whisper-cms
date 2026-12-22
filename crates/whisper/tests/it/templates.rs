@@ -120,9 +120,9 @@ fn a_server_warns_of_a_theme_whose_templates_do_not_compile_and_serves_without_i
     assert!(errors.contains(" (template-unsafe-place); "), "{errors}");
 }
 
-/// The fenced blocks of docs/templates.md after its heading `## A small theme`, in order.
+/// The fenced blocks of docs/guide/templates.md after its heading `## A small theme`, in order.
 fn example() -> Vec<&'static str> {
-    let docs = include_str!("../../../../docs/templates.md");
+    let docs = include_str!("../../../../docs/guide/templates.md");
     let after = docs
         .split_once("\n## A small theme\n")
         .map_or("", |(_, after)| after);

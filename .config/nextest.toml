@@ -1,4 +1,4 @@
-# How `cargo nextest` runs the tests (docs/engineering-standards.md, Tests and coverage).
+# How `cargo nextest` runs the tests (docs/contributing/engineering-standards.md, Tests and coverage).
 # `cargo xtask check` runs both profiles: `tests` the default one, `timing` the other.
 
 # Every test but the timing tests, which are those in a module named `timing` or `*_timing`.

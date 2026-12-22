@@ -173,7 +173,7 @@ The feature is finished in one commit and one CI run. Everything is recorded as 
 because `main` accepts the pull request only once its required checks pass: if CI fails, the fix is
 a new commit on the same branch anyway, and if it passes, no second commit and CI run is needed.
 
-1. Run the fast local checks (`docs/engineering-standards.md`, *Local check*), from a clean
+1. Run the fast local checks (`docs/contributing/engineering-standards.md`, *Local check*), from a clean
    coverage state: `cargo llvm-cov clean --workspace`, then
    `cargo xtask check --except timing benchmarks` on this machine. Also run the timing tests that the
    feature adds or changes, by name, in a release build. Don't run the whole timing suite, the

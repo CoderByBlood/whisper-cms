@@ -400,10 +400,10 @@ pub enum ExtensionCommand {
     Install(ExtensionInstallArgs),
     /// Builds a plugin project in Rust or AssemblyScript into its package folder: its module, and
     /// the manifest that the module's use of the host gives. Never seals or signs
-    /// (docs/extensions.md, *Build*).
+    /// (docs/guide/extensions.md, *Build*).
     Build(ExtensionBuildArgs),
     /// Runs test files against a built plugin, as a server would run it: no site, server,
-    /// network, or key is touched (docs/extensions.md, *Test*).
+    /// network, or key is touched (docs/guide/extensions.md, *Test*).
     Test(ExtensionTestArgs),
     /// Writes a new plugin project, in Rust or AssemblyScript, that builds, tests, and runs
     /// unchanged. Nothing is written unless all of it is.
@@ -555,7 +555,7 @@ pub struct ExtensionInstallArgs {
 #[derive(Args)]
 pub struct InstanceArgs {
     /// The local instance settings file [env: `WHISPER_SETTINGS`] [default: the platform's
-    /// location, in docs/configuration.md].
+    /// location, in docs/guide/configuration.md].
     #[arg(long, value_name = "FILE")]
     pub settings: Option<PathBuf>,
 
@@ -677,7 +677,7 @@ pub struct ValidateArgs {
 pub enum ReportFormat {
     /// Lines for people: problems on standard error, the result on standard output.
     Human,
-    /// One JSON document on standard output (docs/configuration.md).
+    /// One JSON document on standard output (docs/guide/configuration.md).
     Json,
 }
 

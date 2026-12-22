@@ -34,7 +34,7 @@ Every phase writes its contract tests before the implementation they cover.
 
 ## Phase 1: Setup
 
-- [X] T001 Add `minijinja = { version = "3.1", default-features = false, features = ["multi_template", "fuel", "std_collections"] }` to the workspace in `Cargo.toml` (research R1). Create the crate `crates/adapter-templates` (`Cargo.toml` with `application`, `domain`, `minijinja`, `jiff`, `url`, and `thiserror`, plus `testkit` and `html5ever` as dev-dependencies; `src/lib.rs`; `tests/it/main.rs`). Add the category `template-engine` with `minijinja` to `crates/xtask/banned-core-crates.toml`, and `adapter-templates` to `crates/xtask/request-path.toml`. Write the dependency rule of R1 (pin, conformance suite, checked-in bytes before an update; TD-50) in `docs/engineering-standards.md`. `cargo deny check`, the dependency graph, and the mobile builds pass.
+- [X] T001 Add `minijinja = { version = "3.1", default-features = false, features = ["multi_template", "fuel", "std_collections"] }` to the workspace in `Cargo.toml` (research R1). Create the crate `crates/adapter-templates` (`Cargo.toml` with `application`, `domain`, `minijinja`, `jiff`, `url`, and `thiserror`, plus `testkit` and `html5ever` as dev-dependencies; `src/lib.rs`; `tests/it/main.rs`). Add the category `template-engine` with `minijinja` to `crates/xtask/banned-core-crates.toml`, and `adapter-templates` to `crates/xtask/request-path.toml`. Write the dependency rule of R1 (pin, conformance suite, checked-in bytes before an update; TD-50) in `docs/contributing/engineering-standards.md`. `cargo deny check`, the dependency graph, and the mobile builds pass.
 
 ---
 
@@ -68,7 +68,7 @@ Every phase writes its contract tests before the implementation they cover.
 - [X] T009 [US1] Implement the guard's lexer, HTML state machine, and rewrite in `crates/adapter-templates/src/{lex,html,rewrite}.rs` (research R2, R3), keeping the offsets of every insertion.
 - [X] T010 [US1] Implement the minijinja environment, `Value` as an `Object`, the filters, and the escapers in `crates/adapter-templates/src/{environment,object,filters,escape,lib}.rs` (research R1, R4, R5, R11), with `Templates` implementing `TemplateEngine`.
 - [X] T011 [P] [US1] Write `crates/testkit/src/random_templates.rs` (`data-model.md` States of escaping, every allowed place) and the property test of SC-001 and FR-010 in `crates/adapter-templates/tests/it/escaping.rs`, 10,000 cases: `html5ever` finds exactly the template's elements, attributes, and URL schemes, and each value's text reads back as written.
-- [X] T012 [US1] Write `crates/application/tests/template_render_telemetry.rs` (its own binary) with `FakeTemplates`: the span `whisper.template.render`, the counter `whisper.template.renderings` by outcome and reason, the histogram `whisper.template.render.duration`, the warning with theme, template, line, column, and reason, and no value of the context anywhere (FR-022). Then implement `crates/application/src/templates/render.rs` and its entries in `crates/application/src/telemetry/catalogue.rs`, and add the three rows to `docs/observability.md`.
+- [X] T012 [US1] Write `crates/application/tests/template_render_telemetry.rs` (its own binary) with `FakeTemplates`: the span `whisper.template.render`, the counter `whisper.template.renderings` by outcome and reason, the histogram `whisper.template.render.duration`, the warning with theme, template, line, column, and reason, and no value of the context anywhere (FR-022). Then implement `crates/application/src/templates/render.rs` and its entries in `crates/application/src/telemetry/catalogue.rs`, and add the three rows to `docs/contributing/observability.md`.
 
 **Checkpoint**: Templates render safely through the port.
 
@@ -156,11 +156,11 @@ Every phase writes its contract tests before the implementation they cover.
 
 ## Phase 7: User Story 5 — Write templates from the documentation (P3)
 
-**Goal**: `docs/templates.md` teaches the language, and tests keep it true.
+**Goal**: `docs/guide/templates.md` teaches the language, and tests keep it true.
 
 **Independent Test**: The documentation's examples render to the bytes it shows.
 
-- [X] T022 [US5] Write `docs/templates.md` (research R15): the language, every tag, filter, and test, escaping and refused places, the limits, the problem codes, and a complete small theme. Add `template_language` to `docs/extensions.md`, and update its line about templates. Extend `crates/application/tests/it/extension_docs.rs` so that the filter list matches `FILTERS` and the problem codes match `ProblemCode`. In `crates/whisper/tests/it/templates.rs`, render the example with its checked-in expected bytes (SC-005).
+- [X] T022 [US5] Write `docs/guide/templates.md` (research R15): the language, every tag, filter, and test, escaping and refused places, the limits, the problem codes, and a complete small theme. Add `template_language` to `docs/guide/extensions.md`, and update its line about templates. Extend `crates/application/tests/it/extension_docs.rs` so that the filter list matches `FILTERS` and the problem codes match `ProblemCode`. In `crates/whisper/tests/it/templates.rs`, render the example with its checked-in expected bytes (SC-005).
 
 **Checkpoint**: A theme author can write templates from the documentation.
 
@@ -169,8 +169,8 @@ Every phase writes its contract tests before the implementation they cover.
 ## Phase 8: Polish & Cross-Cutting
 
 - [X] T023 [P] Add the benchmark `templates/render` to `crates/whisper/tests/benchmarks/templates.rs`: the SC-002 page against a hand-written function with the same escapers (`templates/by-hand`), which it may cost at most 4× in instructions (SC-008, research R14; first a timing test of 3×, asserted at 3.5×, replaced on 2026-12-21 by the bound that the benchmarks' gate checks).
-- [X] T024 [P] Update arc42 per the plan's row 22: `docs/arc42/04–06, 08–12` (AD-084 to AD-086, R-28, TD-48 to TD-50); `docs/flows/WhisperCMS-Flow-Server-Startup.puml`; `docs/workspace.dsl`; regenerate and check the diagrams.
-- [X] T025 [P] Update `docs/usage.md` (`theme render`, the templates section of reports) and `docs/changelog.md`.
+- [X] T024 [P] Update arc42 per the plan's row 22: `docs/arc42/04–06, 08–12` (AD-084 to AD-086, R-28, TD-48 to TD-50); `docs/flows/WhisperCMS-Flow-Server-Startup.puml`; `docs/arc42/workspace.dsl`; regenerate and check the diagrams.
+- [X] T025 [P] Update `docs/guide/usage.md` (`theme render`, the templates section of reports) and `docs/changelog.md`.
 - [X] T026 Follow `quickstart.md` by hand and record anything that differs.
 - [X] T027 Run the fast local checks: `cargo llvm-cov clean --workspace`, `cargo xtask check --except timing benchmarks`, and the timing tests of `templates_timing` by name in a release build; close every gap in coverage.
 

@@ -21,7 +21,7 @@ snapshots of every query across starting states.
 
 **Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe
 Rust only (Principle XIV), functional style (Principle XV); tooling per
-`docs/engineering-standards.md`
+`docs/contributing/engineering-standards.md`
 
 **Primary Dependencies**:
 - `redb` 5.0 in `adapter-index` (research R1), with `libc` on Unix (already in the tree).

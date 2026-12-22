@@ -24,7 +24,7 @@ The host interface becomes 0.3.1; plugins made for 0.3.0 keep working (R17).
 ## Technical Context
 
 **Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only but for the SDK's reviewed bridge (Principle XIV); functional style (Principle XV); tooling per
-`docs/engineering-standards.md`. AssemblyScript 0.28 for its SDK.
+`docs/contributing/engineering-standards.md`. AssemblyScript 0.28 for its SDK.
 
 **Primary Dependencies**: no new crate and no new tool. `tempfile`, already in the workspace, becomes a normal dependency of `whisper`, for the index of `extension test`, and `serde_json` one of `domain`, to read answers (Dependency Register).
 

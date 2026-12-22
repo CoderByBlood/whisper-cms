@@ -143,7 +143,7 @@ fn the_shipped_catalogue_is_valid() {
 
 #[test]
 fn every_catalogue_metric_is_documented() {
-    let docs = include_str!("../../../../docs/observability.md");
+    let docs = include_str!("../../../../docs/contributing/observability.md");
     for metric in CATALOGUE {
         let row = format!(
             "| `{}` | {} | `{}` |",
@@ -151,7 +151,10 @@ fn every_catalogue_metric_is_documented() {
             metric.kind(),
             metric.unit().ucum()
         );
-        assert!(docs.contains(&row), "docs/observability.md lacks {row}");
+        assert!(
+            docs.contains(&row),
+            "docs/contributing/observability.md lacks {row}"
+        );
     }
 }
 

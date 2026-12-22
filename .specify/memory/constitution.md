@@ -533,7 +533,7 @@ Each plan MUST record:
 
 ### Engineering standards
 
-`docs/engineering-standards.md` names the tools, lints, configuration, and CI that enforce this
+`docs/contributing/engineering-standards.md` names the tools, lints, configuration, and CI that enforce this
 constitution. It changes through a reviewed pull request without an amendment, but a change MUST
 NOT stop enforcing any MUST rule here. Where the two disagree, this constitution wins.
 
@@ -577,4 +577,4 @@ open critical risk has been mitigated to Medium or below.
   clarifications and wording.
 - Compliance is reviewed at every pull request and in a quarterly architectural risk audit.
 
-**Version**: 4.1.0 | **Ratified**: 2026-12-14 | **Last Amended**: 2026-12-16
+**Version**: 4.1.1 | **Ratified**: 2026-12-14 | **Last Amended**: 2026-12-22

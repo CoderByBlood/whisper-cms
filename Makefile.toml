@@ -15,14 +15,13 @@ script = [
     "mkdir -p ${PLANTUML_OUTPUT}",
 
     "echo '🔹 Export Structurizr workspace to PlantUML (C4)...'",
-    "${STRUCTURIZR_CLI} export -workspace docs/workspace.dsl -format plantuml -output ${PLANTUML_INTERMEDIATE}",
+    "${STRUCTURIZR_CLI} export -workspace docs/arc42/workspace.dsl -format plantuml -output ${PLANTUML_INTERMEDIATE}",
 
     "echo '🔹 Export Structurizr workspace to JSON...'",
-    "${STRUCTURIZR_CLI} export -workspace docs/workspace.dsl -format json -output ${PLANTUML_INTERMEDIATE}",
-    "mv -f ${PLANTUML_INTERMEDIATE}/workspace.json docs/workspace.json",
+    "${STRUCTURIZR_CLI} export -workspace docs/arc42/workspace.dsl -format json -output ${PLANTUML_INTERMEDIATE}",
 
     "echo '🔹 Generating UML Sequence Diagrams from Dynamic Views...'",
-    "python3 scripts/generate-sequence-diagrams.py docs/workspace.json ${PLANTUML_INTERMEDIATE}",
+    "python3 scripts/generate-sequence-diagrams.py ${PLANTUML_INTERMEDIATE}/workspace.json ${PLANTUML_INTERMEDIATE}",
 
     "echo '🔹 Copying runtime flow diagrams (docs/flows) to the intermediate folder...'",
     "if ls docs/flows/*.puml >/dev/null 2>&1; then cp docs/flows/*.puml docs/flows/*.iuml ${PLANTUML_INTERMEDIATE}; else echo '   (none found, skipping)'; fi",
@@ -36,7 +35,7 @@ workspace = false
 description = "Validate Structurizr DSL workspace"
 script = [
     "echo '🔹 Validating Structurizr workspace.dsl...'",
-    "${STRUCTURIZR_CLI} validate -workspace docs/workspace.dsl"
+    "${STRUCTURIZR_CLI} validate -workspace docs/arc42/workspace.dsl"
 ]
 
 [tasks.check-diagrams]
@@ -56,6 +55,5 @@ script = [
     "echo '🔹 Cleaning generated diagrams...'",
     "rm -rf ${PLANTUML_INTERMEDIATE}",
     "rm -f ${PLANTUML_OUTPUT}/*.png",
-    "rm -f ${PLANTUML_OUTPUT}/*.svg",
-    "rm -f docs/workspace.json"
+    "rm -f ${PLANTUML_OUTPUT}/*.svg"
 ]

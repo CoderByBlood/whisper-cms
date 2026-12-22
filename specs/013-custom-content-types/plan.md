@@ -26,7 +26,7 @@ JSON against a published schema (R13).
 
 **Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe
 Rust only (Principle XIV), functional style (Principle XV); tooling per
-`docs/engineering-standards.md`
+`docs/contributing/engineering-standards.md`
 
 **Primary Dependencies**: no new ones. `toml_edit` and the YAML reader through `adapter-config`;
 `redb` in `adapter-index`; `jiff`, `clap`, `serde_json`, `tracing`, `thiserror`.

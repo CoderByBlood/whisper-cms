@@ -6,7 +6,7 @@
 //! request passes the ingress controller first, which goes by [`IngressRules`].
 //!
 //! What a visitor sends is never in telemetry, and what went wrong is never in an answer: an answer
-//! holds a reference, which the log has too (docs/observability.md).
+//! holds a reference, which the log has too (docs/contributing/observability.md).
 
 mod budget;
 mod connection;

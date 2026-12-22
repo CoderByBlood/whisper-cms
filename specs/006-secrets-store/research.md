@@ -119,7 +119,7 @@ with this repository's `deny.toml` (`cargo deny check licenses advisories bans`)
   - **CI:** the macOS and Windows runners have a usable Keychain and Credential Manager. The Linux
     job installs `gnome-keyring` and `dbus`, and runs `cargo xtask check` inside
     `dbus-run-session` with an unlocked default keyring (`.github/workflows`, and
-    `docs/engineering-standards.md` names the requirement).
+    `docs/contributing/engineering-standards.md` names the requirement).
   - **Linux developers:** they need a running Secret Service to reach 100 % coverage locally,
     which every desktop session has.
   - **Coverage:** each platform's module is covered on its own platform, merged by source region
@@ -178,7 +178,7 @@ with this repository's `deny.toml` (`cargo deny check licenses advisories bans`)
   - 78: invalid configuration;
   - 2: usage, including bad names and environments.
 
-  77 is added to `docs/observability.md` (FR-018).
+  77 is added to `docs/contributing/observability.md` (FR-018).
 
 ## R11. Observability
 

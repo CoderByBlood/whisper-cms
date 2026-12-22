@@ -1,4 +1,4 @@
-//! The commands of host interface 0.3.0 and their results (docs/extensions.md, *Functions*).
+//! The commands of host interface 0.3.0 and their results (docs/guide/extensions.md, *Functions*).
 
 use std::fmt;
 

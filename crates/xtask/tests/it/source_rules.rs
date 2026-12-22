@@ -409,7 +409,10 @@ fn an_untyped_error_finding_points_to_the_conventions() {
     );
     let message = found.first().map_or("", |f| f.message.as_str());
     assert!(message.contains("anyhow"), "{message}");
-    assert!(message.contains("docs/observability.md"), "{message}");
+    assert!(
+        message.contains("docs/contributing/observability.md"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -455,7 +458,10 @@ fn a_direct_print_finding_points_to_the_conventions() {
     );
     let message = found.first().map_or("", |f| f.message.as_str());
     assert!(message.contains("println!"), "{message}");
-    assert!(message.contains("docs/observability.md"), "{message}");
+    assert!(
+        message.contains("docs/contributing/observability.md"),
+        "{message}"
+    );
 }
 
 #[test]

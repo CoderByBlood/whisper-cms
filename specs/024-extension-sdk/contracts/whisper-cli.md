@@ -11,7 +11,7 @@ Writes a new plugin project in `FOLDER`.
 
 - `--sdk` is `PATH` (a checkout of WhisperCMS) or `git:<tag-or-commit>`. The default is `git:v<version of whisper>`.
 
-**Exit status** (the statuses of `docs/observability.md`, *Exit statuses*):
+**Exit status** (the statuses of `docs/contributing/observability.md`, *Exit statuses*):
 
 | Status | When |
 |--------|------|

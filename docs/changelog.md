@@ -8,7 +8,7 @@
   problem with its file, line, and column (human-readable or JSON), and prints the configuration
   fingerprint. Invalid configuration exits with status 78; `init` exits with 73 when it cannot
   create the site.
-- The configuration files are documented in `docs/configuration.md`.
+- The configuration files are documented in `docs/guide/configuration.md`.
 - Identities, roles, and policy: every privileged action is taken by an admin, system, or
   extension identity and allowed only by the site's policy, kept in `policy/` in the site
   repository. Roles are written in TOML, and Cedar policies may be added for what roles cannot
@@ -18,7 +18,7 @@
   default policy.
 - `whisper policy validate` checks the policy and prints its fingerprint; `whisper validate`
   checks it too, after the configuration.
-- The policy files are documented in `docs/policy.md`.
+- The policy files are documented in `docs/guide/policy.md`.
 - Secrets store: each instance keeps credentials, per environment, in one encrypted file in
   `secrets/` in its site directory, never in Git. Its protection key comes from the platform's
   credential store (Keychain, Credential Manager, or the Linux Secret Service), a key file, or the
@@ -26,7 +26,7 @@
   core components read values, and extensions can never reach them.
 - `whisper secret set`, `list`, `remove`, `rekey`, and `new-key` manage the store. No command
   takes a value as an argument or prints one. A wrong protection key exits with the new status 77.
-- The secrets store is documented in `docs/secrets.md`.
+- The secrets store is documented in `docs/guide/secrets.md`.
 - `whisper pull` clones the site repository when the site directory has none, from a local path
   or an `https://` address, then brings every environment branch up to date and updates the
   working copy. Branches only fast-forward: one whose remote history was rewritten is refused
@@ -42,7 +42,7 @@
   certificate authority.
 - `whisper secret` works before the first clone, accepting any valid `--environment`, so a private
   remote's token can be stored first.
-- Both commands are documented in `docs/usage.md`.
+- Both commands are documented in `docs/guide/usage.md`.
 - Commit signer verification: an instance takes only commits signed with an admin's SSH key whom the
   policy allows to change every path the commit changes. Each commit is judged by the policy of its
   first parent, so nobody can give themselves access. `whisper pull` stops a branch before its first
@@ -63,7 +63,7 @@
   pages form a hierarchy without loops, at most 10 levels deep. Every problem is reported with its
   file, line, column, and fix; the valid report counts the posts and pages, and the JSON report
   gains `content`. Policy and content problems are reported in one run.
-- Content is documented in `docs/content.md`.
+- Content is documented in `docs/guide/content.md`.
 - Content index: posts and pages are read from an index in `index/` in the site directory, built
   from the checked-out commit and never edited by hand. A rebuild replaces it only when complete,
   so an interrupted or failed rebuild leaves the previous index; a damaged index, or one from
@@ -71,14 +71,14 @@
 - `whisper rebuild-index` checks the repository and the content as `whisper validate` does, then
   rebuilds the index. It refuses uncommitted changes to the content, policy, or `site.toml`, an
   unverified commit, and an interrupted update (65), and exits with the new status 75 when another
-  process is using the index. It is documented in `docs/usage.md`.
+  process is using the index. It is documented in `docs/guide/usage.md`.
 - Publishing states: posts and pages may be `draft`, `published`, `scheduled`, or `private`. A
   published or scheduled item is shown from its date, that instant included; a private one is
   only ever seen by admins; and a page is shown only when every page above it is. Scheduled items
   and published or private posts need a `date`. Sticky posts come first in the main listing of the
   latest posts. A hidden item is answered as a missing one.
 - `whisper content list [--at MOMENT]` lists every post and page with its status and whether
-  visitors see it at a moment, and when that next changes. It is documented in `docs/usage.md`.
+  visitors see it at a moment, and when that next changes. It is documented in `docs/guide/usage.md`.
 - The content index has schema version 2, so an index built by an earlier release is reported
   stale: run `whisper rebuild-index`.
 - Taxonomies: posts are filed under hierarchical `categories` and flat `tags`, and a site may
@@ -114,7 +114,7 @@
   `site.toml` (`posts`, `category_base`, `tag_base`, `author_base`, `page_base`, `date_base`, and
   `per_page`) and a `base` and `permalink` for each type and taxonomy. Pages are at their parents'
   slugs, and every archive and listing has numbered pages. The defaults are WordPress's, and
-  `docs/configuration.md` gives the structure of each of its common settings. `whisper validate`
+  `docs/guide/configuration.md` gives the structure of each of its common settings. `whisper validate`
   checks the settings, with the new problem codes `bad-structure` and `same-base`, and every
   item's address, with `address-collision`, `reserved-address`, and `no-address`.
 - The content index (schema 6) stores every address and resolves any request to what it names at
@@ -168,7 +168,7 @@
 - **A server that other machines can reach no longer starts in plain HTTP.** Let it obtain a certificate by itself
   (`[server.automatic_certificate]`), name your own (`[server.certificate]`), or say that a proxy encrypts
   (`behind_proxy = true`). Servers on `127.0.0.1` behind a proxy on the same machine need no change.
-  `docs/https.md` says how, step by step.
+  `docs/guide/https.md` says how, step by step.
 - `whisper serve` serves sites over HTTPS, with TLS 1.3 and 1.2, HTTP/2 and HTTP/1.1. It obtains and renews
   certificates from Let's Encrypt or another ACME authority, and keeps them in the secrets store; or it reads your own
   and takes new files into use without a restart. Plain HTTP only leads to HTTPS.
@@ -184,7 +184,7 @@
 - Extension packages: a plugin or a theme is a folder with a manifest, `extension.toml`, a WebAssembly module, and, for
   a theme, templates and assets, signed by its publisher with an SSH key. `whisper extension validate` checks one,
   `whisper extension seal` prepares one for its publisher to sign, and `whisper extension install` puts one in the
-  working copy of a site. `docs/extensions.md` describes them.
+  working copy of a site. `docs/guide/extensions.md` describes them.
 - A site accepts only extensions of publishers whose keys its policy has, in the new kind of policy file `publishers`.
   Earlier builds refuse a policy with such a file.
 - `whisper serve` checks every extension of the commit at each start, and serves the site without those that are
@@ -215,7 +215,7 @@
   event attributes, and unquoted attributes are refused, and only HTML that WhisperCMS cleaned is shown as it is.
   Templates are compiled whenever a theme is checked: `whisper validate`, `extension validate`, and `install` report
   their problems with file, line, and column, and `whisper serve` leaves out a theme whose templates do not compile.
-  A page is at most 8 MiB, and its work is counted, so a template cannot run forever. See `docs/templates.md`.
+  A page is at most 8 MiB, and its work is counted, so a template cannot run forever. See `docs/guide/templates.md`.
 - `whisper theme render` renders a theme's template with a context from a JSON or TOML file, for theme authors.
 - `whisper extension validate` and `install` name the language of a theme's templates and how many there are.
 - A benchmark may state a bound: at most so many times the instructions of another benchmark. `benchmarks (linux)` fails
@@ -238,7 +238,7 @@
   more. A failed test shows each difference and exits with status 1. The plugin's warnings and errors are logged as a
   server logs them.
 - The crate `whispercms-test` runs the same tests from Rust, so `cargo test` runs them.
-- `docs/extensions.md` now starts with writing a plugin, in both languages, and describes test files.
+- `docs/guide/extensions.md` now starts with writing a plugin, in both languages, and describes test files.
   `docs/schemas/extension-test.schema.json` describes the JSON of `whisper extension test`, and
   `docs/schemas/extension-report.schema.json` that of `new` and `build`.
 
@@ -247,7 +247,7 @@
   listings of declared types, archives, and *not found*. A theme can answer addresses of its own, look up published
   content with the new capability `read-content`, set the status and listed headers, and redirect. Without one, or when
   it fails, visitors get the content on built-in pages; *This site has no theme installed yet* is gone. See
-  `docs/themes.md`.
+  `docs/guide/themes.md`.
 - A theme's `assets/` are served at `/assets/`. `asset("site.css")` in a template gives an address with a version, which
   browsers keep for a year.
 - The host interface is 0.3.1: `whispercms_route`, `whispercms:theme`, and `whispercms:content`. A theme lists its `routes` in

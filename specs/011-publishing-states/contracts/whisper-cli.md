@@ -7,7 +7,7 @@ whisper content list [--settings FILE] [--site-dir DIR] [--repository DIR] [--at
 
 The instance is found as `whisper validate` finds it, with the same options and variables.
 
-`--at` is a moment in a form front matter accepts for dates (docs/content.md, Dates): a day
+`--at` is a moment in a form front matter accepts for dates (docs/guide/content.md, Dates): a day
 (`2026-12-21`, the first instant of that day), a local date-time (`2026-12-21T09:00`), or a
 date-time with an offset (`2026-12-21T09:00:00+01:00`, `…Z`). Without an offset it means that time
 in the site's time zone. Without `--at`, the moment is now.

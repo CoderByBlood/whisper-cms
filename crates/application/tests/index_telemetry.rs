@@ -1,6 +1,6 @@
 //! The span and metrics of `rebuild_index` (research R12; FR-014), in a test binary of its own:
 //! tracing caches whether a call site is wanted, and tests running at the same time without a
-//! subscriber would otherwise race with the capture (docs/observability.md).
+//! subscriber would otherwise race with the capture (docs/contributing/observability.md).
 
 #[path = "it/support/history.rs"]
 #[expect(dead_code, reason = "the tests of `it` use the rest of it")]

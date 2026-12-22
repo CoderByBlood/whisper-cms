@@ -40,7 +40,7 @@ and extensions can never reach it.
 
 ## Technical Context
 
-**Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV), functional style (Principle XV); tooling per `docs/engineering-standards.md`
+**Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV), functional style (Principle XV); tooling per `docs/contributing/engineering-standards.md`
 
 **Primary Dependencies**:
 - **`domain`:** `zeroize`.
@@ -94,7 +94,7 @@ See the Dependency Register.
 | 10 | Content/configuration only through Git | X | Yes: secrets are not content or site configuration and never enter Git (FR-002). The key source is a local instance setting, as Principle X allows for instance settings. |
 | 11 | Deterministic, no global mutable state | XI | Yes: the use cases are pure, with the time passed in; randomness (nonces, new keys) and I/O live in the adapter. No `keyring-core` default store or other globals. |
 | 12 | Administration local-first | XII | Yes: fully offline. iOS Keychain works now; the Android key store arrives with the admin client in feature 41 (TD-16). |
-| 13 | Tracing, typed errors, containment | XIII | Span `whisper.secrets.operation` (operation, outcome, environment, name, reader) and counter `whisper.secrets.operations` (operation, outcome). `SecretsError` uses `thiserror` and maps to exit statuses. 77 is new and goes into `docs/observability.md`. |
+| 13 | Tracing, typed errors, containment | XIII | Span `whisper.secrets.operation` (operation, outcome, environment, name, reader) and counter `whisper.secrets.operations` (operation, outcome). `SecretsError` uses `thiserror` and maps to exit statuses. 77 is new and goes into `docs/contributing/observability.md`. |
 | 14 | New `unsafe` | XIV | None in workspace code. The platform crates contain the FFI. |
 | 15 | Pure logic, no panics, documented | XV | Yes: the names, values, key check, `Secrets`, and use cases are pure. The format codec is pure and lives in the adapter; file and OS I/O are in the adapter. |
 | 16 | Contracts and their tests | XVI | `contracts/library-api.md`, `contracts/whisper-cli.md`. Two new ports, each with a `testkit` fake and conformance suite run against the fake and the adapters. |
@@ -122,7 +122,7 @@ Research otherwise kept the spec as approved.
 | `SecretName`, `SecretValue`, `ProtectionKey`, `KeyCheck`, `SecretRecord`, `Secrets`; `InvalidValue` additions | domain | public types | data-model.md; errors name the rule, never the value |
 | `KeySource`, `SecretsStore` | application | port traits | conformance suites in `testkit` |
 | `set_secret`, `list_secrets`, `remove_secret`, `read_secret`, `rekey`, `TrustedReader`, `SecretsError` | application | use cases | data-model.md, contracts/library-api.md |
-| `secrets.key`, `secrets.key_file` in `SETTINGS_SCHEMA`; `KeySourceSettings` | application, domain | settings | data-model.md Settings; docs/configuration.md |
+| `secrets.key`, `secrets.key_file` in `SETTINGS_SCHEMA`; `KeySourceSettings` | application, domain | settings | data-model.md Settings; docs/guide/configuration.md |
 | `SECRETS_OPERATIONS` | application | catalogue entry | research R11 |
 | `FileSecretsStore`, `PlatformKeys`, `FileKey`, `EnvironmentKey`, `AnyKeySource`, `write_new_key` | adapter-secrets | adapters | research R1–R7 |
 | `FakeSecretsStore`, `FakeKeySource`, `conformance::{secrets_store, key_source}` | testkit | fakes / conformance | port behavior |

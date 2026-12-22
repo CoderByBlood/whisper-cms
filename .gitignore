@@ -24,7 +24,8 @@ lcov.info
 
 # --- Generated documentation artifacts ---
 /docs/.structurizr/
-docs/workspace.json
+/docs/arc42/.structurizr/
+/docs/arc42/workspace.json
 docs/diagrams/.plantuml/
 docs/.asciidoc/
 docs/WhisperCMS Architecture.pdf

@@ -138,9 +138,9 @@ fn a_minimal_page_is_read_from_either_format() {
     assert_eq!(toml.body, "");
 }
 
-/// The `markdown` examples of docs/content.md.
+/// The `markdown` examples of docs/guide/content.md.
 fn examples() -> Vec<&'static str> {
-    include_str!("../../../../docs/content.md")
+    include_str!("../../../../docs/guide/content.md")
         .split("```markdown\n")
         .skip(1)
         .filter_map(|block| block.split("```\n").next())

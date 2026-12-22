@@ -190,7 +190,7 @@ candidate dependency set was resolved in a scratch crate and checked with the wo
     Error …>`;
   - `direct-print`: the macros `print!`, `println!`, `eprint!`, `eprintln!`, and `dbg!`.
 
-  Each finding names the file and line and points to `docs/observability.md`.
+  Each finding names the file and line and points to `docs/contributing/observability.md`.
 - **Rationale:** FR-002, FR-011, SC-004. Clippy's `print_stdout` and `print_stderr` lints would
   also fire in binaries, which the spec allows to print. A source rule reuses the existing `syn`
   walk and finding format.

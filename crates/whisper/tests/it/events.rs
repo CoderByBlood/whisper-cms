@@ -512,9 +512,9 @@ fn validate_reports_the_problems_of_events() {
     );
 }
 
-/// The blocks of `language` under the example of docs/extensions.md, in order.
+/// The blocks of `language` under the example of docs/guide/extensions.md, in order.
 fn example(language: &str) -> Vec<String> {
-    const DOCS: &str = include_str!("../../../../docs/extensions.md");
+    const DOCS: &str = include_str!("../../../../docs/guide/extensions.md");
     let (_, section) = DOCS.split_once("\n### An example\n").unwrap();
     let (section, _) = section.split_once("\n## ").unwrap();
     let fence = format!("```{language}\n");

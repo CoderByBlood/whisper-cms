@@ -20,7 +20,7 @@ request-answering code to a model fail the build (R13).
 ## Technical Context
 
 **Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only
-(Principle XIV), functional style (Principle XV); tooling per `docs/engineering-standards.md`
+(Principle XIV), functional style (Principle XV); tooling per `docs/contributing/engineering-standards.md`
 
 **Primary Dependencies**: `hyper`, `hyper-util`, and `tokio`, in `adapter-http` only; all
 are in the lock file already. See the Dependency Register.

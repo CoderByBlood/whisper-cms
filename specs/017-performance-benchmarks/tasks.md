@@ -116,7 +116,7 @@ Every phase writes its contract tests before the implementation they cover.
 
 ## Phase 7: Verification & Cross-Cutting Concerns
 
-- [X] T025 [P] Update `docs/engineering-standards.md` (Local check, Tests and coverage, Continuous integration: the suite, the gate, tolerances, explanations, adding a benchmark, Valgrind's version; FR-016) and `docs/changelog.md`.
+- [X] T025 [P] Update `docs/contributing/engineering-standards.md` (Local check, Tests and coverage, Continuous integration: the suite, the gate, tolerances, explanations, adding a benchmark, Valgrind's version; FR-016) and `docs/changelog.md`.
 - [X] T026 [P] Update `docs/arc42/` sections 08, 09 (AD-063), 10, 11 (R-04, TD-32), and 12 as plan row 22 lists, and run `cargo make check-diagrams`.
 - [X] T027 Run every section of `specs/017-performance-benchmarks/quickstart.md`, §1 on macOS and the rest in the Linux container, and record the results and how long the gate takes in `specs/017-performance-benchmarks/progress.md` Notes.
 - [X] T028 Run `cargo llvm-cov clean --workspace && cargo xtask check` on macOS and in the Linux container, run clippy for the Windows target, and fix anything found until every guardrail passes with 100 % coverage.

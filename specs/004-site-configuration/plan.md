@@ -29,7 +29,7 @@ them.
 
 ## Technical Context
 
-**Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV), functional style (Principle XV); tooling per `docs/engineering-standards.md`
+**Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV), functional style (Principle XV); tooling per `docs/contributing/engineering-standards.md`
 
 **Primary Dependencies**: `url` 2.5, `jiff` 1.1 (bundled time-zone database), `sha2` 0.11 in `domain`; `strsim` 0.11 in `application`; `toml` 1.2 in `adapter-config`; `gix` 0.91 (`sha1` only) in `adapter-git`; dev-only `proptest` 1 and `tempfile` 3 (Dependency Register)
 

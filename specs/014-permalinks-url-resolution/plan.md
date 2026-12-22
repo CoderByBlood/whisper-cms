@@ -26,7 +26,7 @@ found, redirect to the canonical address, or not found, with hidden content answ
 
 **Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe
 Rust only (Principle XIV), functional style (Principle XV); tooling per
-`docs/engineering-standards.md`
+`docs/contributing/engineering-standards.md`
 
 **Primary Dependencies**: no new ones. Percent-encoding is about 40 lines written here (research
 R3); `unicode-normalization` (already in `domain`) composes and folds; `redb` in `adapter-index`;

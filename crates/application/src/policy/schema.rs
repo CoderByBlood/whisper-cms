@@ -1,5 +1,5 @@
 //! The schemas of the policy files, as data (data-model.md "Policy files"). The reference tables
-//! in docs/policy.md list the same fields, which a test checks. `<name>` and `<id>` stand for keys
+//! in docs/guide/policy.md list the same fields, which a test checks. `<name>` and `<id>` stand for keys
 //! the owner chooses; `[]` for each entry of an array.
 
 use crate::configuration::{Field, FieldKind};

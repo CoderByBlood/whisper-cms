@@ -19,7 +19,7 @@ host interface 0.3.0 (R4), and share a fixed budget for each request (R8). `whis
 ## Technical Context
 
 **Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV), functional
-style (Principle XV); tooling per `docs/engineering-standards.md`
+style (Principle XV); tooling per `docs/contributing/engineering-standards.md`
 
 **Primary Dependencies**: none new. `serde_json`, already in the workspace, becomes a dependency of `adapter-sandbox` (R5).
 

@@ -206,7 +206,7 @@ fn every_value_of_every_event_reaches_the_plugin_as_the_host_sent_it() {
     let shop = Shop::new();
     let commit = CommitId::parse(COMMIT).unwrap();
     let long = "é".repeat(3000);
-    // The examples of docs/extensions.md, and values that the host cuts or changes.
+    // The examples of docs/guide/extensions.md, and values that the host cuts or changes.
     let inputs = [
         Inputs::Request {
             method: "GET".to_owned(),
@@ -329,6 +329,7 @@ fn reading_and_handling_the_largest_request_costs_at_most_two_million_units_of_w
             &format!("parity-{language}"),
             std::slice::from_ref(&largest),
         );
+        assert_eq!(steps[1]["outcome"], "completed", "{language}");
         assert_eq!(logged(&steps[1]["lines"]), sent(event.data()), "{language}");
     }
 }

@@ -6,7 +6,7 @@ tools, lints, and configuration that enforce them. When the two disagree, the co
 Changing this document needs no constitutional amendment, only a reviewed pull request. A change
 MUST NOT stop enforcing any MUST rule of the constitution: replacing a tool with one that checks the
 same rule is fine, dropping the check is not. Decisions recorded here are explained in
-[arc42 section 09](arc42/09_architecture_decisions.md).
+[arc42 section 09](../arc42/09_architecture_decisions.md).
 
 ## Toolchain (AD-034)
 
@@ -146,6 +146,9 @@ stay out of extensions' reach (feature 06, FR-016).
   `.config/nextest.toml` stops and fails one that runs for two minutes on any platform. Make such a
   test smaller, or move it to a timing module if it measures time; don't raise the limit. Windows
   runs the suite two to three times slower than Linux, so check its CI log when adding a heavy test.
+- `crates/xtask/tests/it/doc_links.rs` checks every link between documents, its heading too, and every
+  `docs/…` path that a document or the code names. When a document moves, it lists what still names the old
+  place.
 - `cargo nextest` runs each test in a process of its own, so tests share nothing in memory; a test
   that uses something outside the process, such as a key store entry, must use a name of its own.
 - Build settings for speed: the `dev` profile, which tests use, keeps only line tables for debug
@@ -260,11 +263,11 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   Git library stay replaceable. `adapter-git` also uses `reqwest` directly, to trust one extra root
   certificate. `testkit`'s HTTPS Git server uses `tiny_http`, `rustls`, and `rcgen` (default
   features off, with `aws_lc_rs` and `pem`), and runs Git's own `git http-backend`. The rules for the
-  files themselves are in [configuration.md](configuration.md).
+  files themselves are in [configuration.md](../guide/configuration.md).
 - **Policy:** only `adapter-policy` uses Cedar (`cedar-policy`, default features off, so its
   extension functions and partial evaluation are out; `miette` reads the positions of its
   errors), so the policy engine stays replaceable behind the `PolicyEngine` port. The policy files
-  and how Cedar evaluates them are in [policy.md](policy.md).
+  and how Cedar evaluates them are in [policy.md](../guide/policy.md).
 - **Signatures:** only `adapter-signing` verifies signatures, of commits and of extension packages (`ssh-key`, with only the key types
   that are accepted), so RSA code is not in the tree (TD-19); `domain` uses `base64ct` to read public
   keys, and `testkit` uses `ssh-key` to sign fixture commits.
@@ -281,7 +284,7 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   release; `cargo deny` fails on a second version. An update of `wasmi` can change the units that work is counted in: the
   fixed results in the tests of `adapter-sandbox` show it, and then it is a change of the host interface. The functions that extensions can
   call are in `HostInterface` in `domain`; each needs a capability, a hostile test for each argument, and its row in
-  [extensions.md](extensions.md) (AD-077 to AD-080).
+  [extensions.md](../guide/extensions.md) (AD-077 to AD-080).
 - **Secrets:** `domain` uses `zeroize` so that values and keys are wiped when dropped. Only
   `adapter-secrets` encrypts (`chacha20poly1305`, default features off, with `alloc`,
   `getrandom`, and `zeroize`) and reaches the platform credential stores: `security-framework` on Apple
@@ -289,12 +292,12 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   explicit store, never the global default), and `secret-service` with `crypto-rust` on Linux.
   `whisper` uses `rpassword` to read a value at a prompt without echo; its tests use
   `portable-pty` (dev-dependency only) to give that prompt a terminal on every platform. The store
-  and its keys are described in [secrets.md](secrets.md).
+  and its keys are described in [secrets.md](../guide/secrets.md).
 - **Content:** only `adapter-config` reads YAML (`saphyr-parser`, used as an event parser with
   anchors, aliases, tags, and merges refused), so no YAML value is ever expanded or guessed; its
   `arraydeque` dependency is an approved exception to the maintenance rule (TD-22). `domain` uses
   `unicode-normalization` to keep slugs and content paths in composed form. The content format is in
-  [content.md](content.md).
+  [content.md](../guide/content.md).
 - **Content index:** only `adapter-index` uses a storage engine (`redb`, a pure-Rust embedded
   transactional store), so the engine stays replaceable behind the `IndexStore` port; `redb` is
   already on the `storage-engine` list of `banned-core-crates.toml`. Its single principal
@@ -319,14 +322,14 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   decides what is safe. Approved exceptions to the maintenance rule (TD-30): `comrak` and `ammonia`
   have one principal maintainer each, and `entities` (build time only), `caseless`, and `maplit`
   below them are finished crates that no longer see releases. Permitted HTML is in
-  [content.md](content.md).
+  [content.md](../guide/content.md).
 - **Templates:** only `adapter-templates` renders theme templates, with `minijinja` (default features off, with
   `multi_template`, `fuel`, `std_collections`, and `debug`, which gives the spans of errors, so a rendering that stops
   names its line and column); it is banned from the core (AD-084). A theme's templates reach it
   only through the guard of `adapter-templates`, which refuses what the language does not allow and escapes every
   output for its place; no template is ever evaluated around it. `minijinja` is pinned to one minor release
   (`~3.1`): an update must pass the conformance suite of `TemplateEngine` and render the examples of
-  [templates.md](templates.md) to their checked-in bytes, since its output is what sites publish. Its single principal
+  [templates.md](../guide/templates.md) to their checked-in bytes, since its output is what sites publish. Its single principal
   maintainer is an approved exception to the maintenance rule (TD-50).
 - **Advisory ignores:** each `ignore` entry in `deny.toml` gives a reason that ends with its expiry
   date; reviewers reject an entry without one.

@@ -1,4 +1,4 @@
-//! docs/policy.md documents every action of the catalogue and every field of both policy schemas,
+//! docs/guide/policy.md documents every action of the catalogue and every field of both policy schemas,
 //! with the same kind, scope, type, required flag, and default.
 
 use application::configuration::Field;
@@ -8,7 +8,7 @@ use application::policy::{
 };
 use domain::policy::{Action, Scope};
 
-const DOCS: &str = include_str!("../../../../docs/policy.md");
+const DOCS: &str = include_str!("../../../../docs/guide/policy.md");
 
 /// The cells of each table row in `section` whose first cell is in backticks.
 fn rows(section: &str) -> Vec<Vec<String>> {

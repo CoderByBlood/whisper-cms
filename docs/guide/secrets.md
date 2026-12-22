@@ -150,4 +150,4 @@ Every operation opens a `whisper.secrets.operation` span, with fields `operation
 `remove`, `read`, `rekey`), `environment`, `name`, `reader` (for reads: `git_remote`,
 `commit_signer`, `model_gateway`, `certificate_keeper`), and `outcome`. It also adds one to the
 `whisper.secrets.operations` counter, labelled `operation` and `outcome`
-([observability](observability.md)). Values and keys are never recorded.
+([observability](../contributing/observability.md)). Values and keys are never recorded.

@@ -335,7 +335,8 @@ pub fn authors_cargo(folder: &Path) -> std::process::Command {
 }
 
 /// Runs `whisper extension test args`, which must end with `status`, and gives its standard
-/// output. As in `Serving::get_in_time`, it runs again, twice at most, if a call was over its time.
+/// output. As in `Serving::get_in_time`, it runs again, twice at most, if a call was over its time,
+/// also when it ended as it must: a step that expects nothing passes even then.
 fn test_run(shop: &Shop, args: &[&str], status: i32) -> String {
     let args: Vec<&str> = std::iter::once("test")
         .chain(args.iter().copied())
@@ -343,7 +344,7 @@ fn test_run(shop: &Shop, args: &[&str], status: i32) -> String {
     let mut output = shop.output(&args);
     for _ in 0..2 {
         let late = String::from_utf8_lossy(&output.stderr).contains(OUT_OF_TIME);
-        if output.status.code() == Some(status) || !late {
+        if !late {
             break;
         }
         output = shop.output(&args);

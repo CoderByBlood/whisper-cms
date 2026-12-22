@@ -28,7 +28,7 @@ Give every privileged action one place to be authorized, with an answer that nam
 
 ## Technical Context
 
-**Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV), functional style (Principle XV); tooling per `docs/engineering-standards.md`
+**Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV), functional style (Principle XV); tooling per `docs/contributing/engineering-standards.md`
 
 **Primary Dependencies**: `cedar-policy` 4.16 (default features off) in `adapter-policy`; `serde_json` (already in the workspace) in `adapter-policy` for request context and canonical forms. Domain and application gain no dependency. (Dependency Register)
 

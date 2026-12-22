@@ -161,7 +161,7 @@ covered in another passes; uncovered in all fails and is listed
 
 ## Phase 9: Polish & Cross-Cutting Concerns
 
-- [X] T043 [P] Update `docs/engineering-standards.md`: CI section and runner table (every desktop runs the full check; mobile builds on every host), tool versions (cargo-mutants 27.1.0, Miri nightly), toolchain targets, required checks and how to apply them, `pinned-action` rule
+- [X] T043 [P] Update `docs/contributing/engineering-standards.md`: CI section and runner table (every desktop runs the full check; mobile builds on every host), tool versions (cargo-mutants 27.1.0, Miri nightly), toolchain targets, required checks and how to apply them, `pinned-action` rule
 - [X] T044 [P] Update `CONTRIBUTING.md`: what each CI check does, reproducing a failing check locally, starting scheduled jobs by hand, applying required checks (FR-012)
 - [X] T045 [P] Update arc42: `docs/arc42/07_deployment_view.md` (CI runners), `docs/arc42/08_crosscutting_concepts.md` 8.14 (CI, merged coverage, mobile, Miri), `docs/arc42/09_architecture_decisions.md` (new 9.43 AD-042 "Merge coverage by source region across platforms", index row, AD-039 consequence)
 - [X] T046 Update `specs/002-ci-pipeline/contracts/` if implementation refined any signature, and run the full `cargo xtask check` locally (12 PASS, `miri` N/A, coverage 100 %)

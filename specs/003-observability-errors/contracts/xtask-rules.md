@@ -4,7 +4,7 @@
 
 Two rules join `source-rules` in `cargo xtask check` (rules and scope in data-model.md and
 research R11). Each finding uses the existing format, with the rule name, `path:line`, and a
-message ending in `see docs/observability.md`.
+message ending in `see docs/contributing/observability.md`.
 
 ```rust
 // crates/xtask/src/source_rules.rs — existing entry point, unchanged signature

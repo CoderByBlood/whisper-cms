@@ -217,7 +217,7 @@ fn sources(project: &Path, files: &[PathBuf]) -> Result<Vec<Source>, Refusal> {
                 ExitStatus::NoInput,
                 "no-tests",
                 format!(
-                    "{}: there are no test files (`*.toml`); write one as docs/extensions.md \
+                    "{}: there are no test files (`*.toml`); write one as docs/guide/extensions.md \
                      shows, or name one",
                     tests.display()
                 ),

@@ -56,7 +56,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - The protection key comes from the platform's credential store on desktops, or from a key file or the `WHISPER_SECRETS_KEY` variable on servers and containers, as the `[secrets]` instance settings choose. Settings and site configuration never hold a key.
   - Changes are written atomically under a lock, and a re-key is crash-safe. Re-keying replaces the key, so the old key no longer opens the store.
   - Only trusted components read values, through `read_secret` with a trusted reader: the Git remote, the commit signer, and the model gateway. Secrets never reach extension contexts, including model credentials: no adapter may depend on another, so the extension host cannot reach the store's adapter.
-  - A value is `Sensitive`, cannot be compared, cloned, or serialized, and is wiped from memory when dropped. No command prints a value, and no log, metric, trace, or error contains one. The reference is [docs/secrets.md](../secrets.md).
+  - A value is `Sensitive`, cannot be compared, cloned, or serialized, and is wiped from memory when dropped. No command prints a value, and no log, metric, trace, or error contains one. The reference is [docs/guide/secrets.md](../guide/secrets.md).
 
 - **Deterministic Execution:**
   - No native dynamic linking or runtime reflection; a server loads extension modules only at startup. Admin clients may reload their preview sandbox.
@@ -90,7 +90,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Deterministic overrides:** for each local setting, a command-line option beats an environment variable, which beats the file, which beats the default. An empty variable counts as unset. Relative paths resolve against the current directory for options and variables and against the file's directory for the file.
 - **Fingerprint:** a SHA-256 hash of a canonical encoding of the site configuration's values. Formatting, comments, key order, and equivalent spellings never change it, and it is the same on every platform.
 - **File safety:** files over 1 MiB, files that are not UTF-8, files with a byte-order mark, and links in the site repository are refused. New files are written so they never replace an existing one, and `whisper init` removes what it created if a later step fails.
-- The complete reference is [docs/configuration.md](../configuration.md), which a test keeps in step with the schema.
+- The complete reference is [docs/guide/configuration.md](../guide/configuration.md), which a test keeps in step with the schema.
 - **Immutable Startup:** A server loads configuration once, at startup; a running instance never changes it. A commit that changes configuration, extensions, or policies is applied by starting a new instance on that commit and switching traffic to it once it is ready (blue-green). Content-only commits are re-ingested by the running instance.
 - **Cross-Environment Consistency:** Git branches separate staging, preview, and production states.
 
@@ -213,15 +213,15 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - **Plugins:** change behavior: answer events with response proposals and may declare endpoint routes of their own (for example webhooks and callbacks) outside the theme's page routes.
   - **Themes:** own page routes, request handling (including form submissions), and presentation; may turn validated visitor input into change proposals.
 
-- **Packaging:** Each extension is a package containing a manifest, a WebAssembly module, and, for themes, templates and static assets, signed by its publisher. It is a folder, installed as it is in the site repository ([docs/extensions.md](../extensions.md)).
+- **Packaging:** Each extension is a package containing a manifest, a WebAssembly module, and, for themes, templates and static assets, signed by its publisher. It is a folder, installed as it is in the site repository ([docs/guide/extensions.md](../guide/extensions.md)).
 
-- **Templates:** A theme's templates are written in the template language its manifest names in `template_language`; this version has `jinja`, the language of Jinja and Twig, which the host renders with `minijinja` behind a guard of its own (AD-084, [docs/templates.md](../templates.md)).
+- **Templates:** A theme's templates are written in the template language its manifest names in `template_language`; this version has `jinja`, the language of Jinja and Twig, which the host renders with `minijinja` behind a guard of its own (AD-084, [docs/guide/templates.md](../guide/templates.md)).
   - The guard accepts only the listed tags, filters, tests, and calls; layouts, partials, and blocks are named in quotes, so a theme is checked whole: missing templates, circles, and chains deeper than 32 are problems.
   - Every output is escaped for its place, chosen when compiling by an HTML state machine: entities in text and quoted attributes; a scheme check at the start of an address and percent-encoding later in it; each address of `srcset`. Values inside scripts, styles, comments, event attributes, `style`, unquoted attributes, and names are refused. Branches, loops, and blocks end where they begin in the HTML. Templates cannot mark a value as safe: only HTML the host cleaned is shown as it is, and only in text (AD-085).
   - Limits: 1 MiB a template, 1,000 templates, 64 nested tags, 32 nested layouts and partials, 8 MiB a page, and a work budget that is counted, not timed, so every machine stops a template at the same point.
   - Templates are compiled when a package is checked, in validate, install, and serve alike, and a loaded theme keeps them for the life of the server (AD-086).
 
-- **Theme runtime** ([docs/themes.md](../themes.md)):
+- **Theme runtime** ([docs/guide/themes.md](../guide/themes.md)):
   - The manifest lists a theme's routes: page kinds, such as `GET post`, and addresses of its own. `GET fallback` is always there.
   - A handler reads the request without the visitor's address, cookies, or credentials, and only the headers that events pass (AD-083). Its lookups need `read-content`, and find only what visitors see at the request's moment.
   - An answer is checked whole before anything is sent: 1 MiB, 32 levels, 20 headers with 8 KiB, all from a fixed list without `Set-Cookie`.
@@ -247,7 +247,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 
 - **No Live Mutation:** A running server never changes its loaded extensions; a new or changed extension is activated by starting a new instance and switching traffic to it (blue-green). Admin clients may reload their local preview sandbox when the administrator changes extensions or configuration.
 
-- **Extension Development (AD-087 to AD-090):** Authors write plugins with the extension SDK, in Rust (`whispercms`) or AssemblyScript (`@whispercms/sdk`), and `whisper` starts, builds, and tests them for both ([docs/extensions.md](../extensions.md)).
+- **Extension Development (AD-087 to AD-090):** Authors write plugins with the extension SDK, in Rust (`whispercms`) or AssemblyScript (`@whispercms/sdk`), and `whisper` starts, builds, and tests them for both ([docs/guide/extensions.md](../guide/extensions.md)).
   - **Handlers:** a handler is an ordinary function that takes its event's data as a typed value; Rust also gives it a `Host` for the commands. Rust registers handlers with `plugin!`, by event name; AssemblyScript exports them from the entry file, named after their events. An event that does not exist, a second handler of one event, or the data of another event is a compile error. The SDK writes the entry points and decodes the data; a failure to read it is written to the log, and ends only that invocation, as any fault does.
   - **Commands:** both SDKs offer exactly the commands of the host interface, with typed results: a denial or a call out of phase is a value the handler sees, never a panic. They add nothing the host interface lacks.
   - **Generated Manifests:** `whisper extension build` writes `extension.toml` from the code and the project's settings: the events from the handlers, the capabilities from the module's imports, and `observe-requests` for events of requests. Whether a capability is required or optional is the author's decision, in the settings. Both SDKs write failure messages through `log`, so every SDK plugin requests it. The manifest is written in a fixed order and checked as validation checks it, so a plugin never requests less or more than its module uses.
@@ -291,11 +291,11 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 - **Action Catalogue:** Every privileged action has a name (`content.publish`), a scope (the site or one item), and the identity kinds that may ever be allowed it: extensions only `proposal.submit`, system identities only `proposal.record` and `proposal.apply`, and everything else only admins. Later features add actions to the catalogue.
 - **Roles and Policy:** Policy is versioned in `policy/` in the site repository. Roles grant actions, optionally only on owned items and on some kinds and statuses, and may include other roles; nothing is allowed unless a grant allows it. Roles are TOML, translated to Cedar; Cedar files add what roles cannot express, and a `forbid` always wins (AD-046). Default roles match WordPress's Administrator, Editor, Author, and Contributor.
 - **Invariants:** Whatever the policy says, unknown and disabled identities are denied everything, no identity is allowed an action outside its kind's set, and a valid policy always lets an enabled admin change policy.
-- **Decisions:** Each decision names the identity, the action, the outcome and reason, the deciding rule, and the policy fingerprint, which comments, formatting, and order never change. The reference is [docs/policy.md](../policy.md).
+- **Decisions:** Each decision names the identity, the action, the outcome and reason, the deciding rule, and the policy fingerprint, which comments, formatting, and order never change. The reference is [docs/guide/policy.md](../guide/policy.md).
 - **Attribution:** Every commit and every model interaction is attributable to an identity, and every change-proposal decision to the policy or person that made it.
 
 ## 8.10 Observability, Logging, and Telemetry
-**Summary:** Observability is built into the core runtime via tracing. The conventions every crate follows are in `docs/observability.md` (AD-043).
+**Summary:** Observability is built into the core runtime via tracing. The conventions every crate follows are in `docs/contributing/observability.md` (AD-043).
 
 - **Baseline:** Code emits spans and events with `tracing`; only binaries install a subscriber, once, before any work. Diagnostics go to standard error, human-readable or JSON, filtered by level and target; standard output carries only results.
 - **Metrics port:** Use cases record through the `Metrics` port of `application` with metrics declared once in its catalogue. `domain` emits nothing, and telemetry back ends are banned from the core.
@@ -313,7 +313,7 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 ## 8.11 Error Handling and Resilience
 **Summary:** Faults are isolated and contained to preserve uptime.
 
-- **Error Typing:** Typed, contextual errors: each library crate defines `thiserror` types with their causes as sources; untyped catch-all errors are refused in library code by a source rule. Binaries report an error as one `error:` line and one `caused by:` line per cause, and map it to a documented exit status (`docs/observability.md`).
+- **Error Typing:** Typed, contextual errors: each library crate defines `thiserror` types with their causes as sources; untyped catch-all errors are refused in library code by a source rule. Binaries report an error as one `error:` line and one `caused by:` line per cause, and map it to a documented exit status (`docs/contributing/observability.md`).
 - **Circuit Breaking:** Protects external calls, including Git remotes, model endpoints, and extensions' outbound network requests.
 - **Retry Policies:** deterministic retry with exponential backoff for transient Git or I/O errors.
 - **Containment:** Extension failures logged and quarantined; core continues unaffected. A sandbox fault or exhausted budget ends only that invocation. Quarantine begins with five failures in a minute and ends with a trial that succeeds (AD-080).
@@ -347,7 +347,7 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 - **Contracts:** A contract is a public trait or public function signature together with its documented behavior. The contracts of a binary are its external interfaces: its CLI and HTTP interfaces and, for an admin client, its UI-to-backend bridge commands and the user-visible behavior of its UI, verified by automated UI tests. A refactor that keeps every contract intact never requires a test change.
 - **Test Placement:** Tests live in each crate's `tests/` directory or in doctests; no test modules inside `src/`. Tests never reference private items or assert on internal call sequences.
 - **Fakes and Conformance Suites:** Test doubles are fakes implementing port traits. Each port should have a conformance suite, and every implementation, including fakes, must pass it. Shared fakes and suites live in the `testkit` crate, which other crates use only as a dev-dependency (AD-035).
-- **Tooling:** The tools, lints, and CI configuration that enforce these rules are named in [`docs/engineering-standards.md`](../engineering-standards.md) (AD-040).
+- **Tooling:** The tools, lints, and CI configuration that enforce these rules are named in [`docs/contributing/engineering-standards.md`](../contributing/engineering-standards.md) (AD-040).
 - **Local Check:** `cargo xtask check` runs every guardrail (toolchain pin, formatting, lints, tests, doctests, coverage, timing tests in a release build, benchmarks, mobile builds, dependency graph, `dyn` and `unsafe` allowlist, source rules, dependency policy, audit, and Miri) and reports each as passed, failed, or not applicable, without stopping at the first failure. CI runs the same command, so a contributor sees CI's result before pushing (AD-041).
 - **Continuous Integration:** every pull request runs the local check on fresh macOS, Windows, and Linux checkouts, with the timing tests and the benchmarks in jobs of their own on Linux only, then merges the three platforms' coverage by source region and requires 100 % (AD-042). These six checks are required on `main`. Scheduled jobs audit dependencies daily and run mutation testing weekly against `main`, each keeping one tracking issue (AD-039).
 - **Coverage:** 100 % of lines, regions, and functions, reached only through contract tests, merged across the platform matrix, with no exclusions. Code no contract can reach is removed. Scheduled mutation testing detects tests that cover code without asserting on it. Code that runs only inside a WebAssembly module, the Rust SDK's bridge and the AssemblyScript SDK, is reached by contract tests of built modules but cannot be measured (TD-51); a source rule fails on an AssemblyScript export that no fixture names.

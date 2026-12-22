@@ -18,7 +18,7 @@ of untrusted binary belongs outside the core, Principle I).
 ## R2. Manifest format
 
 **Decision**: TOML, in `extension.toml`, read by the existing `ConfigurationFiles::parse` and walked against a schema like `site.toml`, so positions, "did you mean", and limits on
-problems come with it. `docs/extensions.md` describes every setting; a test compares its table with the schema, as for policy.
+problems come with it. `docs/guide/extensions.md` describes every setting; a test compares its table with the schema, as for policy.
 
 **Alternatives**: JSON (no comments, a second parser); a custom section in the module (not readable, and templates have no place in it).
 

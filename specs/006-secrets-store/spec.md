@@ -245,7 +245,7 @@ of the store file; each is refused with its own message and exit status, and no 
 - **FR-015**: Secret values MUST never appear in standard output, standard error, logs, metrics,
   traces, error messages, change proposals, the operational store, or the site repository. Every
   value held in memory MUST be of a type whose every text form is `[redacted]`
-  (`docs/observability.md`).
+  (`docs/contributing/observability.md`).
 - **FR-016**: Secret values MUST never be passed to extensions, whatever capability they hold, and
   no host interface for extensions MUST have a route to the store (Principle IX.4).
 - **FR-017**: The memory that held a value MUST be overwritten when the value is no longer needed,

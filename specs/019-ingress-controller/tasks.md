@@ -84,7 +84,7 @@ Every phase writes its contract tests before the implementation they cover.
 
 **Independent Test**: quickstart 3.
 
-- [X] T012 [P] [US2] Restore the `[rate_limit]` part of `crates/application/tests/it/ingress_config.rs`, then of `crates/application/src/configuration/{ingress,schema,validate}.rs`, the starter file in `crates/adapter-config/src/render.rs` with its test, and `docs/configuration.md`; `data-model.md` `RateLimit.requests_per_minute`, `RateLimit.burst` (FR-010, FR-020).
+- [X] T012 [P] [US2] Restore the `[rate_limit]` part of `crates/application/tests/it/ingress_config.rs`, then of `crates/application/src/configuration/{ingress,schema,validate}.rs`, the starter file in `crates/adapter-config/src/render.rs` with its test, and `docs/guide/configuration.md`; `data-model.md` `RateLimit.requests_per_minute`, `RateLimit.burst` (FR-010, FR-020).
 - [X] T013 [P] [US2] Restore `crates/adapter-http/tests/it/rate_limit.rs` (FR-008 to FR-012), and add FR-042: one visitor with more slow answers than `Limits::visitor_answers` while another is answered at once; unfinished answers above `Limits::visitor_unfinished` wait and are then answered; visitors named by a proxy each have their own.
 - [X] T014 [US2] Restore `crates/adapter-http/src/ingress/visitors.rs`, and implement T013 there and in `crates/adapter-http/src/{respond,stream}.rs` (research R4, R5, R7, R16).
 
@@ -96,7 +96,7 @@ Every phase writes its contract tests before the implementation they cover.
 
 **Independent Test**: quickstart 4.
 
-- [X] T015 [US3] Restore the `server.trusted_proxies` part of `crates/application/tests/it/server_settings.rs`, then of `crates/application/src/configuration/{schema,validate}.rs`, the starter settings in `crates/adapter-config/src/render.rs` with its test, and `docs/configuration.md`; `data-model.md` `TrustedProxies.networks` (FR-014).
+- [X] T015 [US3] Restore the `server.trusted_proxies` part of `crates/application/tests/it/server_settings.rs`, then of `crates/application/src/configuration/{schema,validate}.rs`, the starter settings in `crates/adapter-config/src/render.rs` with its test, and `docs/guide/configuration.md`; `data-model.md` `TrustedProxies.networks` (FR-014).
 - [X] T016 [US3] Restore `crates/adapter-http/tests/it/proxies.rs`, `crates/whisper/tests/it/serve_ingress.rs`, and the warning's test in `crates/adapter-http/tests/telemetry_refusals.rs` (FR-013, FR-015, SC-007), then what makes them pass in `crates/adapter-http/src/ingress.rs` and `crates/whisper/src/serve.rs` (research R6).
 
 ---
@@ -108,7 +108,7 @@ Every phase writes its contract tests before the implementation they cover.
 **Independent Test**: quickstart 8 to 10 and 12.
 
 - [X] T017 [P] [US6] Extend `crates/application/tests/it/server_settings.rs` for `http_listen`, `additional_hosts`, `behind_proxy`, `[server.certificate]`, and `[server.automatic_certificate]` (contracts/configuration.md): defaults, every problem with its place, refused terms with their address, both certificates, paths relative to the settings file.
-- [X] T018 [US6] Implement T017 in `crates/application/src/configuration/serving.rs` (new) and `crates/application/src/configuration/{schema,validate}.rs`, reading the fields of `data-model.md` `ServerSettings` and `CertificateSource`; the starter settings in `crates/adapter-config/src/render.rs` with its test; `docs/configuration.md` (FR-030, FR-033, FR-036). `whisper validate` also reports the problems of `ServingWay::of`.
+- [X] T018 [US6] Implement T017 in `crates/application/src/configuration/serving.rs` (new) and `crates/application/src/configuration/{schema,validate}.rs`, reading the fields of `data-model.md` `ServerSettings` and `CertificateSource`; the starter settings in `crates/adapter-config/src/render.rs` with its test; `docs/guide/configuration.md` (FR-030, FR-033, FR-036). `whisper validate` also reports the problems of `ServingWay::of`.
 - [X] T019 [P] [US6] Write `crates/adapter-secrets/tests/it/pem_files.rs`: the conformance suite of `CertificateFiles`, and a key file that others may read, for each of its rights; implement it in `crates/adapter-secrets/src/pem.rs` (new), with the rule of `keys.rs` in one place (FR-030).
 - [X] T020 [P] [US6] Write `crates/adapter-http/tests/it/certificates.rs`: the conformance suite of `CertificateUse` against `ServingCertificates`, with certificates made by `rcgen` for each error of FR-031, a wildcard, a private authority, RSA and ECDSA keys; a new pair is used by the next connection while an open one goes on.
 - [X] T021 [US6] Implement T020 in `crates/adapter-http/src/tls.rs` and `crates/adapter-http/src/tls/certificate.rs` (new; research R17).
@@ -135,7 +135,7 @@ Every phase writes its contract tests before the implementation they cover.
 - [X] T031 [US7] Run the conformance suite of `CertificateAuthority` in `crates/adapter-acme/tests/it/authority.rs` against T030: each error of contracts/library-api.md, both proofs by turns, a private root, a renewal that names what it replaces, `withdraw` on every way out, time limits; and that no error, log line, or span holds a key or the account (FR-037).
 - [X] T032 [US7] Implement T031 in `crates/adapter-acme/src/{lib,order,proof}.rs` (research R18; FR-033, FR-034).
 - [X] T033 [US7] Extend `crates/application/tests/it/keep_certificate.rs` for automatic certificates (FR-035, FR-037, research R19, R20): first one, stored one used without asking, renewal from a third or by advice, each failure, an attempt stored before it is made, restarts at any moment, changed names and authority, a store that cannot be opened, a newer `Kept.format`.
-- [X] T034 [US7] Implement T033 in `crates/application/src/certificates/keep.rs` and `crates/application/src/secrets/use_cases.rs` (`CertificateKeeper`), with `data-model.md` `Kept.format`, `Kept.authority`, `Kept.names`, `Kept.account`, `Kept.pair`, `Kept.attempts`; `SecretName::automatic_certificate` in `crates/domain/src/secrets/name.rs`; `whisper secret set` refuses it in `crates/whisper/src/secret.rs`, with tests; `docs/secrets.md`.
+- [X] T034 [US7] Implement T033 in `crates/application/src/certificates/keep.rs` and `crates/application/src/secrets/use_cases.rs` (`CertificateKeeper`), with `data-model.md` `Kept.format`, `Kept.authority`, `Kept.names`, `Kept.account`, `Kept.pair`, `Kept.attempts`; `SecretName::automatic_certificate` in `crates/domain/src/secrets/name.rs`; `whisper secret set` refuses it in `crates/whisper/src/secret.rs`, with tests; `docs/guide/secrets.md`.
 - [X] T035 [US7] Answer the authority's `acme-tls/1` greeting in `crates/adapter-http/src/tls/handshake.rs`, with tests in `crates/adapter-http/tests/it/https.rs`: only while a proof waits, only for its name, and no request is taken on that connection (FR-034).
 - [X] T036 [US7] Write `crates/whisper/tests/it/serve_automatic.rs` and implement it in `crates/whisper/src/{serve,certificate}.rs`: from a local site to HTTPS by three settings and one start (SC-009); a second start without asking; no authority at the first start, where nothing is served and the reason is told; a stop during an attempt.
 
@@ -160,7 +160,7 @@ Every phase writes its contract tests before the implementation they cover.
 
 **Independent Test**: quickstart 5 and 6.
 
-- [X] T041 [P] [US4] Restore the `[[cors]]` part of `crates/application/tests/it/ingress_config.rs`, then of `crates/application/src/configuration/{ingress,schema,validate}.rs`, the starter file in `crates/adapter-config/src/render.rs` with its test, and `docs/configuration.md`; `data-model.md` `CorsRule.path`, `CorsRule.origins`, `CorsRules.rules` (FR-016).
+- [X] T041 [P] [US4] Restore the `[[cors]]` part of `crates/application/tests/it/ingress_config.rs`, then of `crates/application/src/configuration/{ingress,schema,validate}.rs`, the starter file in `crates/adapter-config/src/render.rs` with its test, and `docs/guide/configuration.md`; `data-model.md` `CorsRule.path`, `CorsRule.origins`, `CorsRules.rules` (FR-016).
 - [X] T042 [US4] Restore `crates/adapter-http/tests/it/cors.rs`, adding HTTPS with both protocols and 421, then `crates/adapter-http/src/ingress/cors.rs`, and the rule end to end in `crates/whisper/tests/it/serve_ingress.rs` (FR-016 to FR-019; research R8).
 
 ---
@@ -172,7 +172,7 @@ Every phase writes its contract tests before the implementation they cover.
 **Independent Test**: spec, User Story 5.
 
 - [X] T043 [US5] Restore `crates/adapter-http/tests/telemetry_refusals.rs`, and extend it for research R11 and R22: each outcome of a request, with `protocol`; each `reason` of a refused connection; each `outcome` of a handshake; and that no address, host, origin, or name asked for is in anything recorded (FR-022, FR-044). Write `crates/application/tests/certificate_telemetry.rs` for the certificate's gauge, attempts, warnings, and errors (FR-038).
-- [X] T044 [US5] Implement T043 in `crates/application/src/telemetry/catalogue.rs`, `crates/application/src/certificates/keep.rs`, and `crates/adapter-http/src/{respond,connection,server}.rs`, `crates/adapter-http/src/tls/handshake.rs`; update `docs/observability.md`.
+- [X] T044 [US5] Implement T043 in `crates/application/src/telemetry/catalogue.rs`, `crates/application/src/certificates/keep.rs`, and `crates/adapter-http/src/{respond,connection,server}.rs`, `crates/adapter-http/src/tls/handshake.rs`; update `docs/contributing/observability.md`.
 
 ---
 
@@ -181,8 +181,8 @@ Every phase writes its contract tests before the implementation they cover.
 - [X] T045 Restore and extend `crates/whisper/tests/it/serve_timing.rs`: SC-003; SC-004, also over HTTPS; SC-010 with three renewals under load; SC-011 for both protocols and the idle server; SC-013 for each attack. Record the values in research.md.
 - [X] T046 Run `serving/request` again in the Linux container and compare it with T001 (SC-005); record it in research.md, and correct the code if it costs 5 % or more.
 - [X] T047 Run `testssl.sh`, `h2spec`, and Pebble in the Linux container (SC-012, quickstart 11 and 13); correct what they find, and record versions and results in research.md.
-- [X] T048 [P] Write `docs/https.md` (the four ways; opening a server step by step; certificates; ports below 1024; the key file's rights on Windows; what the operator takes on with a proxy), and restore and update `docs/usage.md`, `docs/changelog.md` (first, that a server open to others in plain text no longer starts), and `docs/engineering-standards.md`, with the tests that check these documents.
-- [X] T049 [P] Restore and update `docs/arc42/` sections 03 and 05 to 12 as row 22 of the plan says, with the debts it lists; `docs/workspace.dsl`, `docs/flows/WhisperCMS-Flow-Server-Delivery.puml`, and a new flow for certificates; `cargo make generate-diagrams`, then `cargo make check-diagrams`.
+- [X] T048 [P] Write `docs/guide/https.md` (the four ways; opening a server step by step; certificates; ports below 1024; the key file's rights on Windows; what the operator takes on with a proxy), and restore and update `docs/guide/usage.md`, `docs/changelog.md` (first, that a server open to others in plain text no longer starts), and `docs/contributing/engineering-standards.md`, with the tests that check these documents.
+- [X] T049 [P] Restore and update `docs/arc42/` sections 03 and 05 to 12 as row 22 of the plan says, with the debts it lists; `docs/arc42/workspace.dsl`, `docs/flows/WhisperCMS-Flow-Server-Delivery.puml`, and a new flow for certificates; `cargo make generate-diagrams`, then `cargo make check-diagrams`.
 - [X] T050 Go through `specs/019-ingress-controller/quickstart.md` by hand with a release build, and correct what differs.
 - [X] T051 Run the gates from a clean coverage state: `cargo llvm-cov clean --workspace && cargo xtask check` on macOS, the full gate in the Linux container, and clippy for Windows; fix what fails.
 

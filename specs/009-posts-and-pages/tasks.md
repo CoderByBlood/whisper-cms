@@ -44,7 +44,7 @@ The shared problem types, the schema walk, the ports, and their fakes are founda
 **Purpose**: Dependencies and guardrails
 
 - [x] T001 Add `saphyr-parser` 0.4 and `unicode-normalization` 0.1 to `[workspace.dependencies]` in the root `Cargo.toml`, the first to `crates/adapter-config/Cargo.toml` and the second to `crates/domain/Cargo.toml` (research R1, R6).
-- [x] T002 Run `cargo xtask check --only deny`, `--only audit`, `--only dependency-graph`, and `--only mobile` until they pass (no `deny.toml` change expected, plan Dependency Register), and add the dependency note on `saphyr-parser` and `arraydeque` to `docs/engineering-standards.md`.
+- [x] T002 Run `cargo xtask check --only deny`, `--only audit`, `--only dependency-graph`, and `--only mobile` until they pass (no `deny.toml` change expected, plan Dependency Register), and add the dependency note on `saphyr-parser` and `arraydeque` to `docs/contributing/engineering-standards.md`.
 
 ---
 
@@ -109,7 +109,7 @@ The shared problem types, the schema walk, the ports, and their fakes are founda
 
 - [x] T026 [US2] Complete the problems of `validate_content_file` in `crates/application/src/content/validate.rs` until T021 passes.
 - [x] T027 [US2] Implement `data-model.md` `ContentSet` and `ContentConflict` for slugs, paths, and authors in `crates/domain/src/content/set.rs` until T022 passes.
-- [x] T028 [US2] Implement `check_content` and `CheckedContent` in `crates/application/src/content/check.rs`, with conflicts placed at their field's line, and `CONTENT_ITEMS` in `crates/application/src/telemetry/catalogue.rs` with its row in `docs/observability.md`, until T023 and T024 pass.
+- [x] T028 [US2] Implement `check_content` and `CheckedContent` in `crates/application/src/content/check.rs`, with conflicts placed at their field's line, and `CONTENT_ITEMS` in `crates/application/src/telemetry/catalogue.rs` with its row in `docs/contributing/observability.md`, until T023 and T024 pass.
 - [x] T029 [US2] Extend `whisper validate` in `crates/whisper/src/validate.rs` (research R8) until T025 passes; update the expected reports of `crates/whisper/tests/validate.rs` only where contracts/whisper-cli.md changes them.
 
 **Checkpoint**: authors and CI see every problem in one run.
@@ -138,10 +138,10 @@ The shared problem types, the schema walk, the ports, and their fakes are founda
 ## Phase 6: Polish & Cross-Cutting Concerns
 
 - [x] T033 [P] Write `crates/whisper/tests/content_timing.rs`: 10,000 files of 10 KB, posts and nested pages in both formats, checked within SC-003's bound without debug assertions, and within ten times it otherwise.
-- [x] T034 [P] Write `docs/content.md` (folders, identity, both formats with a complete example of each, the field tables, dates, hierarchy, limits, every problem code) and `crates/application/tests/content_docs.rs`, which checks that its tables match the schemas, summaries with allowed values included; `crates/adapter-config/tests/content_items.rs` checks that its examples are valid.
-- [x] T035 [P] Update `docs/usage.md` (`whisper validate`), `docs/changelog.md`, and `README.md`.
+- [x] T034 [P] Write `docs/guide/content.md` (folders, identity, both formats with a complete example of each, the field tables, dates, hierarchy, limits, every problem code) and `crates/application/tests/content_docs.rs`, which checks that its tables match the schemas, summaries with allowed values included; `crates/adapter-config/tests/content_items.rs` checks that its examples are valid.
+- [x] T035 [P] Update `docs/guide/usage.md` (`whisper validate`), `docs/changelog.md`, and `README.md`.
 - [x] T036 [P] Update `docs/arc42/` as plan row 22 lists: 05, 06, 08, 09 (AD-050 and its index row), 11 (TD-22), and 12; run `cargo make check-diagrams`.
-- [x] T037 Run every section of `specs/009-posts-and-pages/quickstart.md` on macOS and write a post from the complete example in `docs/content.md`, changing only its text, author, and date (SC-001); record the results in `specs/009-posts-and-pages/progress.md` Notes.
+- [x] T037 Run every section of `specs/009-posts-and-pages/quickstart.md` on macOS and write a post from the complete example in `docs/guide/content.md`, changing only its text, author, and date (SC-001); record the results in `specs/009-posts-and-pages/progress.md` Notes.
 - [x] T038 Run `cargo llvm-cov clean --workspace && cargo xtask check` on macOS and in the Linux container, run clippy for the Windows target, and fix anything found until every guardrail passes with 100 % coverage.
 
 ---

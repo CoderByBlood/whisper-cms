@@ -26,7 +26,7 @@ Visitors still get today's answers, because theme routing is feature 25.
 ## Technical Context
 
 **Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe Rust only (Principle XIV), functional
-style (Principle XV); tooling per `docs/engineering-standards.md`
+style (Principle XV); tooling per `docs/contributing/engineering-standards.md`
 
 **Primary Dependencies**:
 

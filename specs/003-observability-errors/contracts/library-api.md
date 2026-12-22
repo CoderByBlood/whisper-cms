@@ -73,7 +73,7 @@ pub mod catalogue {
 
 Tests (`crates/application/tests/telemetry.rs`): descriptor accessors; `Unit::ucum`;
 `catalogue_findings` reports each name rule in data-model.md (one case per rule) and is empty for
-`CATALOGUE`; every catalogue entry appears in the metric table of `docs/observability.md`.
+`CATALOGUE`; every catalogue entry appears in the metric table of `docs/contributing/observability.md`.
 
 ## `adapter-telemetry`
 
@@ -212,7 +212,7 @@ Tests (`crates/testkit/tests/`):
 
 - `metrics_conformance.rs`: the conformance suite passes against `FakeMetrics`, and fails with a
   message for a deliberately wrong implementation of each rule.
-- `telemetry.rs`: the sample instrumented operation from `docs/observability.md` (SC-002): span
+- `telemetry.rs`: the sample instrumented operation from `docs/contributing/observability.md` (SC-002): span
   name, parent, fields, event level, message, fields, enclosing spans, and its metric; two threads
   capturing at once see only their own telemetry.
 - `collector.rs`: decodes a metrics and a trace request built with `opentelemetry-proto`; answers

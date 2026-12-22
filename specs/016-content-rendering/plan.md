@@ -20,7 +20,7 @@ behind a port (R10).
 
 **Language/Version**: Rust, the stable release pinned in `rust-toolchain.toml`, edition 2024; safe
 Rust only (Principle XIV), functional style (Principle XV); tooling per
-`docs/engineering-standards.md`
+`docs/contributing/engineering-standards.md`
 
 **Primary Dependencies**: new: `comrak` 1.4, `ammonia` 4.2, `html5ever` 0.40, in `adapter-markup`
 only. See the Dependency Register.
