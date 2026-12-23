@@ -114,7 +114,7 @@ fn is_built_and_tested(language: &str) {
     let folder = project(&shop, "theme", language);
     follow(language, &folder);
     build(&shop, &folder);
-    let (tested, _) = shop.run(&["test", &arg(&folder)], 0);
+    let tested = shop.tested(&[&arg(&folder)], 0);
     assert!(tested.ends_with("2 tests, 0 failed\n"), "{tested}");
 }
 

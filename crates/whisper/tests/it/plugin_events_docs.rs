@@ -31,7 +31,7 @@ fn built(kind: &str, language: &str) -> Manifest {
     }
     write(DOCS, kind, language, &folder);
     build(&shop, &folder);
-    let (tested, _) = shop.run(&["test", &arg(&folder)], 0);
+    let tested = shop.tested(&[&arg(&folder)], 0);
     assert!(tested.ends_with("1 test, 0 failed\n"), "{tested}");
     if kind == "listens" {
         // A step that fails is named by the full name of its event.
@@ -40,7 +40,7 @@ fn built(kind: &str, language: &str) -> Manifest {
                      expect = { lines = [] }\n";
         let file = shop.work().join("wrong.toml");
         fs::write(&file, wrong).unwrap();
-        let (tested, _) = shop.run(&["test", &arg(&folder), &arg(&file)], 1);
+        let tested = shop.tested(&[&arg(&folder), &arg(&file)], 1);
         let step = "step 1 (acme/shop:product.viewed) lines: ";
         assert!(tested.contains(step), "{tested}");
     }

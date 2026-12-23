@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::extensions::{Shop, acme};
-use crate::serving::OUT_OF_TIME;
 use crate::site::arg;
 use crate::type_list::conforms;
 
@@ -334,30 +333,6 @@ pub fn authors_cargo(folder: &Path) -> std::process::Command {
     cargo
 }
 
-/// Runs `whisper extension test args`, which must end with `status`, and gives its standard
-/// output. As in `Serving::get_in_time`, it runs again, twice at most, if a call was over its time,
-/// also when it ended as it must: a step that expects nothing passes even then.
-fn test_run(shop: &Shop, args: &[&str], status: i32) -> String {
-    let args: Vec<&str> = std::iter::once("test")
-        .chain(args.iter().copied())
-        .collect();
-    let mut output = shop.output(&args);
-    for _ in 0..2 {
-        let late = String::from_utf8_lossy(&output.stderr).contains(OUT_OF_TIME);
-        if !late {
-            break;
-        }
-        output = shop.output(&args);
-    }
-    assert_eq!(
-        output.status.code(),
-        Some(status),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
-
 /// The JSON report of `whisper extension test args`, checked against its schema.
 #[expect(
     clippy::unwrap_used,
@@ -366,7 +341,7 @@ fn test_run(shop: &Shop, args: &[&str], status: i32) -> String {
 )]
 pub fn test_report(shop: &Shop, args: &[&str], status: i32) -> Value {
     let args: Vec<&str> = args.iter().copied().chain(["--format", "json"]).collect();
-    let report: Value = serde_json::from_str(&test_run(shop, &args, status)).unwrap();
+    let report: Value = serde_json::from_str(&shop.tested(&args, status)).unwrap();
     let schema: Value = serde_json::from_str(include_str!(
         "../../../../docs/schemas/extension-test.schema.json"
     ))
@@ -440,7 +415,7 @@ fn test_files_pass_and_fail_with_the_file_the_test_the_step_and_the_difference()
             &format!("passing-{language}"),
             &[("a.toml", PASSING)],
         );
-        let text = test_run(&shop, &[&arg(&passing), "--package", &package], 0);
+        let text = shop.tested(&[&arg(&passing), "--package", &package], 0);
         assert_eq!(
             text,
             "tests/a.toml\n  ok    logs the path\n  ok    does not hear what it did not subscribe \
@@ -452,7 +427,7 @@ fn test_files_pass_and_fail_with_the_file_the_test_the_step_and_the_difference()
             &format!("both-{language}"),
             &[("b.toml", FAILING), ("a.toml", PASSING)],
         );
-        let text = test_run(&shop, &[&arg(&both), "--package", &package], 1);
+        let text = shop.tested(&[&arg(&both), "--package", &package], 1);
         assert_eq!(
             text,
             "tests/a.toml\n  ok    logs the path\n  ok    does not hear what it did not subscribe \
@@ -606,7 +581,7 @@ fn refused_tests_and_packages_say_why() {
     // A test file of the project, without `--package`: the project's own `package` folder.
     let own = tests_project(&shop, "own", &[("a.toml", PASSING)]);
     fs::rename(shop.work().join("hello"), own.join("package")).unwrap();
-    test_run(&shop, &[&arg(&own)], 0);
+    shop.tested(&[&arg(&own)], 0);
 }
 
 #[test]

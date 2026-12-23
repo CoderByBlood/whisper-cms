@@ -153,7 +153,7 @@ fn a_failed_expectation_shows_what_the_theme_gave() {
                  expect = { status = 404, page = [\"<title>bo\"] }\n";
     let project = tests_project(&shop, "tests", &[("small.toml", &on_the_example(steps))]);
     let folder = shop.work().join("small");
-    let (shown, _) = shop.run(&["test", &arg(&project), "--package", &arg(&folder)], 1);
+    let shown = shop.tested(&[&arg(&project), "--package", &arg(&folder)], 1);
     assert!(
         shown.contains("step 1 (GET /hello/ana/) status: expected 404, found 200\n"),
         "{shown}"

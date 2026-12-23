@@ -7,13 +7,10 @@ use std::thread;
 use testkit::packages::Package;
 
 use crate::sdk_serve::{built, said_by, site_with};
-use crate::serving::{OUT_OF_TIME, Serving};
+use crate::serving::{OUT_OF_TIME, Serving, USED_UP};
 
 const EMITTER: &str = "fixtures/emitter";
 const SUBSCRIBER: &str = "fixtures/subscriber";
-
-/// How the log says that a handler used up its part of the time or the work.
-const USED_UP: &str = "used up";
 
 /// What the build writes for the emitter.
 const EMITS: &str = "schema = 1

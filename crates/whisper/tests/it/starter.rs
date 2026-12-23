@@ -224,7 +224,7 @@ fn starts_and_runs(language: &str) {
         "{language}: {} bytes",
         module.len()
     );
-    let (tested, _) = shop.run(&["test", &arg(&folder)], 0);
+    let tested = shop.tested(&[&arg(&folder)], 0);
     assert!(tested.ends_with("1 test, 0 failed\n"), "{tested}");
     if language == "rust" {
         let output = authors_cargo(&folder)
