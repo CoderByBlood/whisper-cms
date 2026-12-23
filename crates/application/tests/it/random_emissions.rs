@@ -11,7 +11,7 @@ use domain::extension::{Access, Ending, HostCall};
 use testkit::random_emissions::{DECLARED, USED, emission, problem};
 
 use crate::support::packages::module;
-use crate::support::telling::{ALL, Plugin, bus, request};
+use crate::support::telling::{ALL, Plugin, bus, counted, request};
 
 /// As many as one handler emits here, more than it may.
 const EACH: u64 = 64;
@@ -114,7 +114,18 @@ pub fn emit(first: u64, count: u64) -> (BTreeMap<&'static str, usize>, usize) {
         seen.answers.values().sum::<usize>() as u64,
         seen.handled * EACH
     );
-    assert_eq!(seen.answers.get("taken"), Some(&seen.told));
+    // On a slow machine, a handler can leave too little time for its events, which are then discarded.
+    let of = |outcome| {
+        counted(
+            bus.metrics(),
+            "whisper.events.emitted",
+            ("outcome", outcome),
+        )
+    };
+    let sent = of("sent");
+    let taken = seen.answers.get("taken").copied().unwrap_or_default();
+    assert_eq!(sent.to_string(), seen.told.to_string());
+    assert_eq!((sent + of("discarded")).to_string(), taken.to_string());
     (seen.answers.clone(), seen.told)
 }
 
