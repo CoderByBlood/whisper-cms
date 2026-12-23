@@ -176,7 +176,7 @@ Which of the four ways a site is served follows from the settings, and a way tha
    - Waits for all plugin event processing to finish or exhaust its budget.
    - The web server writes headers and body to the response stream.
    - Returns finalized response to the user.
-   - *Finalize* runs when the body is dropped, written to its end or cut short because the visitor went away: on a blocking thread, the handlers of `response.sent` get the status, the bytes sent, whether they were all sent, and the time, within a budget of their own. The visitor does not wait for them; a server that stops does (6.2).
+   - *Finalize* runs when the body is dropped, written to its end or cut short because the visitor went away: on a blocking thread, the handlers of `response.sent` get the status, the bytes sent, whether they were all sent, and the time, within a budget of their own. The visitor does not wait for them; a server that stops does (6.2). At most half as many requests are finalized at the same moment as the machine can do things at once; the others wait for their place without a thread, so that this work never takes the threads or most of the processors from visitors who wait for an answer.
 
 **Key Safeguards:**
 - Extension execution isolated from core logic in WebAssembly sandboxes.

@@ -11,7 +11,7 @@ use std::time::Instant;
 use application::extensions::{Applied, RequestPhases, SentFacts};
 use hyper::body::{Body, Bytes, Frame, SizeHint};
 use tokio::runtime::Handle;
-use tokio::sync::OwnedSemaphorePermit;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::{JoinHandle, spawn_blocking};
 
 use crate::budget::Asking;
@@ -167,6 +167,8 @@ pub(crate) struct Finish<P: RequestPhases> {
     pub(crate) runtime: Handle,
     /// Held until the phase has run, so that a server that stops waits for it.
     pub(crate) unfinished: Option<OwnedSemaphorePermit>,
+    /// The places of requests that are being finalized, one of which the phase waits for.
+    pub(crate) places: Arc<Semaphore>,
 }
 
 impl<F, P: RequestPhases> AnswerBody<F, P> {
@@ -196,7 +198,7 @@ impl<F, P: RequestPhases> AnswerBody<F, P> {
 
 /// When the connection is done with the body, whether it was sent to its end or not, the request is
 /// finalized on a blocking thread, so that nobody waits for it but a server that stops; or at once,
-/// if that takes no time.
+/// if that takes no time. It waits for its place without a thread, as visitors need those.
 impl<F, P: RequestPhases> Drop for AnswerBody<F, P> {
     fn drop(&mut self) {
         if let Some(finish) = self.finish.take() {
@@ -211,15 +213,19 @@ impl<F, P: RequestPhases> Drop for AnswerBody<F, P> {
                 applied,
                 runtime,
                 unfinished,
+                places,
                 ..
             } = finish;
             if !phases.finalizes() {
                 phases.finalize(applied, sent);
                 return;
             }
-            drop(runtime.spawn_blocking(move || {
-                let _unfinished = unfinished;
-                phases.finalize(applied, sent);
+            drop(runtime.spawn(async move {
+                let place = places.acquire_owned().await;
+                drop(spawn_blocking(move || {
+                    let _held = (place, unfinished);
+                    phases.finalize(applied, sent);
+                }));
             }));
         }
     }

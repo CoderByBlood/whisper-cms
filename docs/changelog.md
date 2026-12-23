@@ -294,6 +294,8 @@
   `Step::plugin_event`, `Expect::emitted`, and `Expect::not_emitted`.
 - New metrics: `whisper.events.emitted` and `whisper.events.refused`.
 - Giving the events of a request to plugins costs about a tenth less work than before, measured with five plugins that do nothing.
+- Fixed: plugins that work long after answers were sent (`response.sent`) could keep other visitors waiting, without end if 64 requests were in
+  that state. That work now gets at most half of the processors, and waits for its turn without a thread.
 
 ## v0.0.1
 
