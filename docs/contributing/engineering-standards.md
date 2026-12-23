@@ -120,7 +120,9 @@ stay out of extensions' reach (feature 06, FR-016).
   too. Run them with `cargo xtask check --only timing`. CI runs them on Linux only; on macOS and
   Windows, run them on demand, when a change could affect speed there. For them, the merge gate that
   all tests pass on every supported platform means the CI run on Linux; every other test runs in CI
-  on each platform.
+  on each platform. On Linux, those of `complexity_timing`, which compare bodies of several sizes, keep
+  the memory that they free (`.config/nextest.toml`), so that they measure the work and not how fast
+  the machine hands out memory.
 - **Benchmarks** (AD-063) guard the hot paths: building the index, finding what an address names,
   rendering, policy decisions, and checking an extension's package. They are the test target `benchmarks` of `whisper`
   (`crates/whisper/tests/benchmarks/`), so the `tests` guardrail runs each once, in a debug build, and
