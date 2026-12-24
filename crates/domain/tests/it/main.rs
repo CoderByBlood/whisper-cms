@@ -1,6 +1,7 @@
 //! The integration tests of `domain`, built as one test binary so that it is compiled
 //! and linked once (each `tests/*.rs` file would otherwise be its own binary).
 
+mod address_pattern;
 mod addresses;
 mod anchors;
 mod certificate;
@@ -11,6 +12,9 @@ mod content_set;
 mod content_types;
 mod content_values;
 mod cors_rules;
+mod endpoint_declared;
+mod endpoint_exchange;
+mod endpoint_table;
 mod extension_access;
 mod extension_events;
 mod extension_files;
@@ -29,9 +33,12 @@ mod path_pattern;
 mod plugin_event_emission;
 mod plugin_event_shape;
 mod policy;
+mod proof;
 mod proposal_insertion;
 mod proposal_kinds;
 mod proposal_rules;
+mod random_answers;
+mod random_proofs;
 mod rate_limit;
 mod redirect_chains;
 mod redirects;

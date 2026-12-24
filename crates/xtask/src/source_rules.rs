@@ -344,6 +344,14 @@ const ASSEMBLYSCRIPT_SDK: &str = "sdk/assemblyscript/assembly";
 const ASSEMBLYSCRIPT_FIXTURES: &str = "crates/whisper/tests/fixtures/sdk/assemblyscript";
 /// The file whose exports are what plugins use.
 const ASSEMBLYSCRIPT_INDEX: &str = "index.ts";
+/// The other file whose exports are what plugins use, but for those that the entry calls.
+const ASSEMBLYSCRIPT_ENDPOINT: &str = "endpoint.ts";
+/// Where what endpoints may answer is decided, and the two that repeat it for plugins.
+const ENDPOINT_ANSWERS: [&str; 3] = [
+    "crates/domain/src/endpoint/answer.rs",
+    "crates/sdk/src/answer.rs",
+    "sdk/assemblyscript/assembly/endpoint.ts",
+];
 /// The file whose exports only the entry uses that the build generates, so every build reaches them.
 const ASSEMBLYSCRIPT_ENTRY: &str = "entry.ts";
 /// The words that can come before the name in a declaration that is exported.
@@ -360,8 +368,8 @@ const DECLARATIONS: [&str; 7] = [
 /// What no coverage tool measures in the `AssemblyScript` SDK, checked instead (research R17).
 /// Every export in `sdk` (its sources), and every value of an enumeration that is exported, has a
 /// documentation comment, `/** … */`, above it and its decorators. Every name that plugins can use is named
-/// in one of `fixtures` (the sources of its fixture plugins, with those that the build writes), as a whole word: the exports of `index.ts`, and the members of the namespaces
-/// of every source. So is every method of a class that is exported, but not those that the SDK itself
+/// in one of `fixtures` (the sources of its fixture plugins, with those that the build writes), as a whole
+/// word: the exports of `index.ts` and of `endpoint.ts`, and the members of the namespaces of every source. So is every method of a class that is exported, but not those that the SDK itself
 /// calls, such as the one that writes a value for the host, nor those that only the generated entry calls.
 #[must_use]
 pub fn assemblyscript_findings(sdk: &[ConfigFile], fixtures: &[ConfigFile]) -> Vec<Finding> {
@@ -369,7 +377,8 @@ pub fn assemblyscript_findings(sdk: &[ConfigFile], fixtures: &[ConfigFile]) -> V
         .flat_map(|file| {
             let lines: Vec<&str> = file.text.lines().collect();
             let name = file.path.rsplit('/').next();
-            let index = name == Some(ASSEMBLYSCRIPT_INDEX);
+            let endpoint = name == Some(ASSEMBLYSCRIPT_ENDPOINT);
+            let index = endpoint || name == Some(ASSEMBLYSCRIPT_INDEX);
             let entry = name == Some(ASSEMBLYSCRIPT_ENTRY);
             let at = |line: usize| format!("{}:{}", file.path, line + 1);
             let methods = methods(&lines);
@@ -395,8 +404,15 @@ pub fn assemblyscript_findings(sdk: &[ConfigFile], fixtures: &[ConfigFile]) -> V
                 sdk.iter().any(|source| source.text.contains(&call))
             };
             let methods = methods.into_iter().filter(|(_, name)| !entry && !called(name));
+            let entry_calls = |name: &str| {
+                let call = format!("{name}(");
+                sdk.iter().any(|source| {
+                    source.path.ends_with(ASSEMBLYSCRIPT_ENTRY) && source.text.contains(&call)
+                })
+            };
             let unnamed = usable(&lines, index)
                 .into_iter()
+                .filter(|(_, name)| !endpoint || !entry_calls(name))
                 .chain(methods.map(|(number, name)| (number, name.to_owned())))
                 .filter(|(_, name)| !fixtures.iter().any(|fixture| names(&fixture.text, name)))
                 .map(|(number, name)| {
@@ -414,6 +430,124 @@ pub fn assemblyscript_findings(sdk: &[ConfigFile], fixtures: &[ConfigFile]) -> V
             undocumented.into_iter().chain(unnamed)
         })
         .collect()
+}
+
+/// The first words of a part of a source, and its end.
+type Between = (&'static str, &'static str);
+
+/// Where what endpoints may answer is written, from its first words to its end, in `domain` and in the
+/// Rust SDK, and in the `AssemblyScript` SDK if that has it: the host checks the rest for plugins.
+const ENDPOINT_LISTS: [(&str, [Option<Between>; 3]); 5] = [
+    (
+        "types",
+        [
+            Some(("fn as_str", "\n    }")),
+            Some(("fn as_str", "\n    }")),
+            Some(("const TYPES", "];")),
+        ],
+    ),
+    (
+        "headers",
+        [
+            Some(("const NAMES", "];")),
+            Some(("impl EndpointHeader", "\n}")),
+            Some(("const HEADERS", "];")),
+        ],
+    ),
+    (
+        "statuses",
+        [
+            Some(("const STATUSES", "];")),
+            Some(("const STATUSES", "];")),
+            None,
+        ],
+    ),
+    (
+        "statuses of redirects",
+        [
+            Some(("const REDIRECTS", "];")),
+            Some(("const REDIRECTS", "];")),
+            None,
+        ],
+    ),
+    (
+        "largest content",
+        [
+            Some(("const CONTENT", ";")),
+            Some(("const CONTENT", ";")),
+            None,
+        ],
+    ),
+];
+
+/// Whether both SDKs know the same types, headers, statuses, and largest content of endpoints as the host,
+/// whose `domain` checks them (specs/027-plugin-endpoints SC-009). `files` are the sources in the order of
+/// `domain`, the Rust SDK, and the `AssemblyScript` SDK. What is no longer found is a finding too.
+#[must_use]
+pub fn endpoint_findings(files: [&str; 3]) -> Vec<Finding> {
+    let [domain, ..] = files;
+    // The one status without content stands alone in `domain`.
+    let empty = part(domain, "const EMPTY", ";").map_or_default(items);
+    ENDPOINT_LISTS
+        .iter()
+        .flat_map(|(what, places)| {
+            let lists: Vec<_> = places
+                .iter()
+                .zip(files)
+                .zip(ENDPOINT_ANSWERS)
+                .filter_map(|((place, text), path)| {
+                    let (start, end) = (*place)?;
+                    let mut list = part(text, start, end).map_or_default(items);
+                    if *what == "statuses" && path == ENDPOINT_ANSWERS[0] {
+                        list.extend(empty.iter().cloned());
+                    }
+                    list.sort();
+                    Some((path, list))
+                })
+                .collect();
+            let known = lists.first().map(|(_, list)| list.clone());
+            let differ = move |(_, list): &(&str, Vec<String>)| {
+                list.is_empty() || Some(list) != known.as_ref()
+            };
+            lists.into_iter().filter(differ).map(move |(path, _)| {
+                Finding::new(
+                    "source-rules: an SDK that differs from the host",
+                    path,
+                    format!(
+                        "the {what} of endpoints are not found here, or are not those of `{}`; \
+                         change both SDKs with the host (specs/027-plugin-endpoints SC-009)",
+                        ENDPOINT_ANSWERS[0]
+                    ),
+                )
+            })
+        })
+        .collect()
+}
+
+/// What `text` has between its first `start` and the `end` after that.
+fn part<'a>(text: &'a str, start: &str, end: &str) -> Option<&'a str> {
+    let (_, after) = text.split_once(start)?;
+    after.split_once(end).map(|(part, _)| part)
+}
+
+/// The texts in quotes in `part`, or else the numbers and signs after its `=`.
+fn items(part: &str) -> Vec<String> {
+    let quoted: Vec<String> = part
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_owned)
+        .collect();
+    if quoted.is_empty() {
+        let value = part.split_once('=').map_or("", |(_, value)| value);
+        value
+            .split([',', '[', ' ', '\n'])
+            .filter(|item| !item.is_empty())
+            .map(str::to_owned)
+            .collect()
+    } else {
+        quoted
+    }
 }
 
 /// The name that `line` exports, if it is a declaration that is exported, and not a list.
@@ -580,7 +714,14 @@ fn assemblyscript_guardrail(root: &Path) -> Vec<Finding> {
     if errors.is_empty() {
         let sdk: Vec<ConfigFile> = read.into_iter().flatten().collect();
         let fixtures: Vec<ConfigFile> = fixtures.into_iter().flatten().collect();
-        assemblyscript_findings(&sdk, &fixtures)
+        let mut findings = assemblyscript_findings(&sdk, &fixtures);
+        let own = ENDPOINT_ANSWERS.map(|path| fs::read_to_string(root.join(path)));
+        // Only a workspace whose host has endpoints is one whose SDKs need them.
+        if own.first().is_some_and(Result::is_ok) {
+            let own = own.map(Result::unwrap_or_default);
+            findings.extend(endpoint_findings(own.each_ref().map(String::as_str)));
+        }
+        findings
     } else {
         errors
     }

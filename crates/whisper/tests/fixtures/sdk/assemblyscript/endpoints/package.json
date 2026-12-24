@@ -1,0 +1,47 @@
+{
+  "name": "endpoints",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Answers with every status, type, and header, and to every form of proof.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/endpoints",
+    "name": "Endpoints",
+    "optional": [
+      "log"
+    ],
+    "endpoints": {
+      "status": {
+        "description": "Answers with a status alone, or leads to another address.",
+        "method": "GET",
+        "path": "status/{code}"
+      },
+      "kinds": { "method": "GET", "path": "kinds/{kind}" },
+      "shorts": { "method": "GET", "path": "shorts/{which}" },
+      "wrong": { "method": "GET", "path": "wrong/{which}" },
+      "echo": {
+        "description": "Says what it was told.",
+        "method": "POST",
+        "path": "echo/{name}/{other}",
+        "headers": ["X-Kind", "webhook-id"],
+        "largest_message": 64
+      },
+      "which-are-text": {
+        "description": "Says which parts of the message are text.",
+        "method": "POST",
+        "path": "texts",
+        "largest_message": 1048576
+      },
+      "github": { "method": "POST", "path": "github", "proof": { "signature": "github", "secret": "signing" } },
+      "stripe": { "method": "POST", "path": "stripe", "proof": { "signature": "stripe", "secret": "signing" } },
+      "shopify": { "method": "POST", "path": "shopify", "proof": { "signature": "shopify", "secret": "signing" } },
+      "slack": { "method": "POST", "path": "slack", "proof": { "signature": "slack", "secret": "signing" } },
+      "standard": {
+        "method": "POST",
+        "path": "standard",
+        "proof": { "signature": "standard-webhooks", "secret": "signing" }
+      },
+      "token": { "method": "POST", "path": "token", "proof": { "token": "X-Gitlab-Token", "secret": "gitlab" } }
+    }
+  }
+}

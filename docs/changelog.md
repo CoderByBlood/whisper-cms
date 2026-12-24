@@ -297,6 +297,22 @@
 - Fixed: plugins that work long after answers were sent (`response.sent`) could keep other visitors waiting, without end if 64 requests were in
   that state. That work now gets at most half of the processors, and waits for its turn without a thread.
 
+- Plugins can answer at addresses of their own, `/_whisper/plugins/<publisher>/<name>/…`, such as for webhooks, payment callbacks, and calendars:
+  `[endpoints]` in the manifest declares each. The new capability `serve-endpoints` permits it, and without it nothing is there. Answers have fixed lists of
+  statuses, types, and headers, never HTML or cookies, and run nothing in a browser. See *Endpoints* in `docs/guide/extensions.md`.
+- WhisperCMS checks who sent a message before a plugin runs: signatures as GitHub, Stripe, Shopify, Slack, and Standard Webhooks make them, and
+  tokens in a header, as GitLab sends them. The secret is in the secrets store, as `plugin.<publisher>.<name>.<secret>`, and no plugin ever gets it.
+- `whisper serve` takes `POST` with a message at the addresses of endpoints that have it, and nowhere else. **Below `/_whisper/`, every address that is
+  neither the server's own nor an endpoint's is now not found (404) for every method**, with a page of the server's own, where other methods than `GET` and `HEAD` got 405 before. A
+  proxy in front of the server must pass on `/_whisper/plugins/`.
+- `whisper extension validate` and `install`, and `whisper serve`, list the endpoints of each plugin with their full addresses and the proof that each needs.
+  Replacing a plugin tells which endpoints changed, and gives the notice `proof-dropped` for one that no longer needs a proof.
+- The host interface is 0.3.4: `whispercms:endpoint` with `request`, `message`, and `answer`, and the export `whispercms_endpoint`. Both SDKs have
+  endpoints, `endpoint!` in Rust and `whispercms.endpoints` of `package.json` in AssemblyScript, and extensions made before run unchanged.
+- Test files can call endpoints with `call`, `method`, `message`, `message_file`, `sign`, and `signed_at`, with `secrets` made up for the test, and expect `status`, `type`,
+  `headers`, `redirect`, `content`, and `content_file`. `whispercms-test` has `Step::call`, `Test::secret`, and the same expectations.
+- New metrics: `whisper.endpoint.requests`, `whisper.endpoint.duration`, `whisper.endpoint.unproven`, and `whisper.endpoint.messages.held`.
+
 ## v0.0.1
 
 - Initial Version

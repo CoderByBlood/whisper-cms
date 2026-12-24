@@ -12,7 +12,7 @@ use domain::template::TemplateLanguage;
 
 use super::check::{module_problems, parse_manifest};
 use super::contents::{PackageFileList, read_presentation};
-use super::requests::{Wanted, handles};
+use super::requests::Wanted;
 use super::templates::compile_templates;
 use super::{
     FolderError, ModuleError, ModuleReader, PackageFiles, PackageFolder, Toolchain, ToolchainError,
@@ -204,11 +204,7 @@ where
     })?;
     let manifest = compose(settings, built, &shape)
         .map_err(|problems| settings_invalid(settings_file, &problems))?;
-    let wanted = Wanted {
-        kind: Some(manifest.kind),
-        requests: Some(manifest.capabilities.clone()),
-        handles: Some(handles(&manifest)),
-    };
+    let wanted = Wanted::of(&manifest);
     let mut problems = module_problems(&module_path, Ok(shape), &wanted);
     problems.extend(incompatible(&manifest, &module_path));
     if problems.is_empty() {

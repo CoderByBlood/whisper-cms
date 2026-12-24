@@ -18,6 +18,10 @@ pub enum Phase {
     /// `response.answering` run then, with what *propose* allows
     /// (specs/025-theme-runtime research R10).
     Answer,
+    /// The handler of a plugin's endpoint answers in the place of a theme's, and its answer is checked
+    /// (specs/027-plugin-endpoints research R7). Handlers of what it emitted run then, and may only
+    /// read their event and write to the log.
+    Endpoint,
     /// The answer is final. No extension code runs.
     Apply,
     /// The response is written; handlers of `response.sent` run, and everything of the request is
@@ -34,6 +38,7 @@ impl Phase {
         Self::Observe,
         Self::Propose,
         Self::Answer,
+        Self::Endpoint,
         Self::Apply,
         Self::Finalize,
         Self::System,
@@ -47,6 +52,7 @@ impl Phase {
             Self::Observe => "observe",
             Self::Propose => "propose",
             Self::Answer => "answer",
+            Self::Endpoint => "endpoint",
             Self::Apply => "apply",
             Self::Finalize => "finalize",
             Self::System => "system",
@@ -67,8 +73,19 @@ impl Phase {
         matches!(
             (self, call),
             (
-                Self::Start | Self::Propose | Self::Answer | Self::Finalize | Self::System,
+                Self::Start
+                    | Self::Propose
+                    | Self::Answer
+                    | Self::Endpoint
+                    | Self::Finalize
+                    | Self::System,
                 HostCall::LogWrite
+            ) | (
+                Self::Endpoint,
+                HostCall::EndpointRequest
+                    | HostCall::EndpointMessage
+                    | HostCall::EndpointAnswer
+                    | HostCall::EventsEmit
             ) | (
                 Self::Propose | Self::Finalize | Self::System,
                 HostCall::EventsRead | HostCall::EventsEmit
@@ -114,6 +131,12 @@ pub enum HostCall {
     /// `whispercms:plugin-events.emit`. What handles an event of a plugin may not make it, whatever
     /// its phase (specs/081-plugin-events research R5).
     EventsEmit,
+    /// `whispercms:endpoint.request`.
+    EndpointRequest,
+    /// `whispercms:endpoint.message`.
+    EndpointMessage,
+    /// `whispercms:endpoint.answer`.
+    EndpointAnswer,
 }
 
 impl HostCall {
@@ -130,6 +153,9 @@ impl HostCall {
         Self::ResponsePropose,
         Self::ScriptPropose,
         Self::EventsEmit,
+        Self::EndpointRequest,
+        Self::EndpointMessage,
+        Self::EndpointAnswer,
     ];
 
     /// The name in metrics and documentation.
@@ -147,6 +173,9 @@ impl HostCall {
             Self::ResponsePropose => "response.propose",
             Self::ScriptPropose => "script.propose",
             Self::EventsEmit => "plugin-events.emit",
+            Self::EndpointRequest => "endpoint.request",
+            Self::EndpointMessage => "endpoint.message",
+            Self::EndpointAnswer => "endpoint.answer",
         }
     }
 }

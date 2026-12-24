@@ -112,6 +112,99 @@ fn fields(state: &mut u64, depth: usize) -> String {
     format!("{{{}}}", given.join(","))
 }
 
+/// Types of content: those that an endpoint may answer with, then others.
+const TYPES: [&str; 18] = [
+    "text/plain",
+    "text/csv",
+    "text/calendar",
+    "application/json",
+    "application/rss+xml",
+    "image/svg+xml",
+    "image/png",
+    "image/webp",
+    "text/html",
+    "text/css",
+    "text/javascript",
+    "application/xhtml+xml",
+    "application/octet-stream",
+    "multipart/x-mixed-replace",
+    "TEXT/PLAIN",
+    "text/plain; charset=utf-7",
+    "text/plain\r\nSet-Cookie: a=b",
+    "",
+];
+
+/// The answer number `seed` of the handler of an endpoint, always the same: its head and its content
+/// (specs/027-plugin-endpoints SC-004).
+///
+/// ```
+/// use testkit::random_answers::endpoint_answer;
+///
+/// assert_eq!(endpoint_answer(3), endpoint_answer(3));
+/// ```
+#[must_use]
+pub fn endpoint_answer(seed: u64) -> (Vec<u8>, Vec<u8>) {
+    let state = &mut { seed };
+    let mut parts = Vec::new();
+    let mut content = Vec::new();
+    if below(state, 4) == 0 {
+        // Half of them lead to somewhere below `/blog/`, more or less.
+        let below_site = if below(state, 2) == 0 { "/blog" } else { "" };
+        let place = format!("{below_site}{}", one(state, &PLACES));
+        parts.push(format!("\"redirect\":{}", quoted(&place)));
+    } else if below(state, 8) != 0 {
+        parts.push(format!("\"type\":{}", quoted(one(state, &TYPES))));
+        let bytes = (0..below(state, 40)).map(|_| next(state).to_le_bytes()[0]);
+        content = bytes.collect();
+        if below(state, 4) != 0 {
+            content = content.iter().map(|byte| byte & 0x7f).collect();
+        }
+    }
+    if below(state, 2) == 0 {
+        let codes = [
+            "200", "202", "204", "303", "301", "503", "100", "101", "206", "304", "307", "401",
+            "407", "500", "0", "-200", "2e2", "200.0", "\"200\"", "null", "65736",
+        ];
+        parts.push(format!("\"status\":{}", one(state, &codes)));
+    }
+    if below(state, 2) == 0 {
+        parts.push(format!("\"headers\":[{}]", headers(state)));
+    }
+    if below(state, 32) == 0 {
+        parts.push(format!("{}:1", quoted(one(state, &HOSTILE))));
+    }
+    (changed(state, &parts), content)
+}
+
+/// Up to two headers, with commas between them. Half of them are of those that may be set.
+fn headers(state: &mut u64) -> String {
+    let headers = (0..below(state, 3)).map(|_| {
+        let kept = if below(state, 2) == 0 {
+            10
+        } else {
+            HEADERS.len()
+        };
+        let name = HEADERS.get(below(state, kept)).copied().unwrap_or("");
+        format!("[{},{}]", quoted(name), quoted(one(state, &VALUES)))
+    });
+    headers.collect::<Vec<_>>().join(",")
+}
+
+/// The object with these `parts`, of which one in ten has another byte somewhere.
+fn changed(state: &mut u64, parts: &[String]) -> Vec<u8> {
+    let mut bytes = format!("{{{}}}", parts.join(",")).into_bytes();
+    if below(state, 10) == 0 {
+        let at = below(state, bytes.len());
+        let changed = next(state).to_le_bytes()[0];
+        bytes
+            .iter_mut()
+            .skip(at)
+            .take(1)
+            .for_each(|byte| *byte = changed);
+    }
+    bytes
+}
+
 /// The answer number `seed`, always the same.
 ///
 /// ```
@@ -139,31 +232,9 @@ pub fn answer(seed: u64) -> Vec<u8> {
             parts.push(format!("\"status\":{}", one(state, &codes)));
         }
         if below(state, 2) == 0 {
-            let headers: Vec<String> = (0..below(state, 3))
-                .map(|_| {
-                    // Half of them are of those that may be set.
-                    let kept = if below(state, 2) == 0 {
-                        10
-                    } else {
-                        HEADERS.len()
-                    };
-                    let name = HEADERS.get(below(state, kept)).copied().unwrap_or("");
-                    format!("[{},{}]", quoted(name), quoted(one(state, &VALUES)))
-                })
-                .collect();
-            parts.push(format!("\"headers\":[{}]", headers.join(",")));
+            parts.push(format!("\"headers\":[{}]", headers(state)));
         }
         parts.push(format!("\"context\":{}", fields(state, 3)));
     }
-    let mut bytes = format!("{{{}}}", parts.join(",")).into_bytes();
-    if below(state, 10) == 0 {
-        let at = below(state, bytes.len());
-        let changed = next(state).to_le_bytes()[0];
-        bytes
-            .iter_mut()
-            .skip(at)
-            .take(1)
-            .for_each(|byte| *byte = changed);
-    }
-    bytes
+    changed(state, &parts)
 }

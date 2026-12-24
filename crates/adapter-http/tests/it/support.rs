@@ -64,6 +64,28 @@ impl Encrypted {
         limits: Limits,
         answers: FakeAnswers,
     ) -> Self {
+        let phases = FakeRequestPhases::default();
+        Self::phased(certificates, authority, rules, limits, answers, phases)
+    }
+
+    /// One whose requests are driven through `phases`.
+    pub fn serving(rules: IngressRules, limits: Limits, phases: FakeRequestPhases) -> Self {
+        let authority = TestAuthority::new().unwrap();
+        let certificates = ServingCertificates::default();
+        let pair = authority.valid(&[HOST, OTHER_HOST]).unwrap();
+        certificates.put_in_use(&pair).unwrap();
+        let answers = FakeAnswers::default();
+        Self::phased(certificates, authority, rules, limits, answers, phases)
+    }
+
+    fn phased(
+        certificates: ServingCertificates,
+        authority: TestAuthority,
+        rules: IngressRules,
+        limits: Limits,
+        answers: FakeAnswers,
+        phases: FakeRequestPhases,
+    ) -> Self {
         let additional = vec![HostName::parse(OTHER_HOST).unwrap()];
         let server = Server::bind(Listening::Encrypted {
             listen: ANY.parse().unwrap(),
@@ -74,7 +96,7 @@ impl Encrypted {
         .unwrap();
         let plain = server.plain_address().unwrap();
         Self {
-            site: Running::ruled(server, limits, rules, answers),
+            site: Running::phased(server, limits, rules, answers, phases),
             plain,
             certificates,
             authority,
@@ -170,12 +192,29 @@ impl Running {
         rules: IngressRules,
         answers: FakeAnswers,
     ) -> Self {
+        let phases = FakeRequestPhases::default();
+        Self::phased(server, limits, rules, answers, phases)
+    }
+
+    /// One whose requests are driven through `phases`.
+    pub fn serving(rules: IngressRules, limits: Limits, phases: FakeRequestPhases) -> Self {
+        let server = Server::bind(same_machine()).unwrap();
+        Self::phased(server, limits, rules, FakeAnswers::default(), phases)
+    }
+
+    fn phased(
+        server: Server,
+        limits: Limits,
+        rules: IngressRules,
+        answers: FakeAnswers,
+        phases: FakeRequestPhases,
+    ) -> Self {
         let answers = Arc::new(answers);
         let metrics: &'static FakeMetrics = Box::leak(Box::default());
         let readings = Arc::new(AtomicI64::new(0));
         let (address, stopper) = (server.address(), server.stopper());
         let (asked, read) = (Arc::clone(&answers), Arc::clone(&readings));
-        let phases = Arc::new(FakeRequestPhases::default());
+        let phases = Arc::new(phases);
         let driven = Arc::clone(&phases);
         let clock = move || Timestamp::from_second(read.fetch_add(1, Ordering::Relaxed)).unwrap();
         let running =

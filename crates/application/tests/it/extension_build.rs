@@ -9,6 +9,7 @@ use application::extensions::{
     BuildError, BuildPorts, BuildReport, FolderError, ModuleError, RawSettings, ToolchainError,
     build,
 };
+use domain::endpoint::{Endpoint, EndpointName, Endpoints, WrittenEndpoint};
 use domain::extension::project::{Built, Language};
 use domain::extension::{
     Capability, EventName, ExtensionKind, HostRequirement, Import, Item, ModuleShape, Need,
@@ -52,6 +53,7 @@ fn project(language: Language, settings: RawSettings, host: &str) -> FakeProject
                 handled: BTreeSet::from([EventName::RequestReceived]),
                 emits: BTreeMap::new(),
                 listens: BTreeMap::new(),
+                endpoints: Endpoints::default(),
                 routes: None,
                 host_interface,
             })
@@ -631,4 +633,40 @@ fn the_manifest_has_the_events_of_plugins_that_the_module_says() {
     assert_eq!(requests, expected);
     let error = telling(51).unwrap_err();
     assert_eq!(problems(&error).len(), 1, "{error}");
+}
+
+/// specs/027-plugin-endpoints FR-023.
+#[test]
+fn a_build_declares_the_endpoints_and_requests_what_they_need() -> Result<(), BuildError> {
+    let written = WrittenEndpoint {
+        method: Some("GET"),
+        path: Some("events.ics"),
+        ..WrittenEndpoint::default()
+    };
+    let name = EndpointName::new("calendar").ok();
+    let all = BTreeMap::from_iter(name.zip(Endpoint::read(&written).ok()));
+    let endpoints = Endpoints::new(all).unwrap_or_default();
+    let mut project = project(Language::Rust, raw(), "^0.3.4");
+    if let Ok(built) = &mut project.compiled {
+        built.module = modules::replying("{}", b"");
+        built.handled = BTreeSet::new();
+        built.endpoints = endpoints.clone();
+    }
+    let mut bench = Bench::new(project);
+    bench.modules = FakeModuleReader::default()
+        .shaping(&modules::replying("{}", b""), modules::replying_shape());
+    let report = bench.build()?;
+    assert_eq!(report.manifest.endpoints, endpoints);
+    let capability = report
+        .manifest
+        .capabilities
+        .get(&Capability::ServeEndpoints);
+    assert_eq!(capability, Some(&Need::Required));
+    let text = bench.file(PackagePath::MANIFEST).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    assert!(
+        text.contains("[endpoints.calendar]\nmethod = \"GET\"\npath = \"events.ics\"\n"),
+        "{text}"
+    );
+    Ok(())
 }

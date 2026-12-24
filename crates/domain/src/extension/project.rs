@@ -10,6 +10,7 @@ use super::{
     HostRequirement, Manifest, ModuleShape, Need, ShownText,
 };
 use crate::configuration::InvalidValue;
+use crate::endpoint::Endpoints;
 use crate::plugin_event::{
     Declaration, EventShape, LocalEventName, PluginEventName, PluginSubscription,
 };
@@ -517,6 +518,8 @@ pub struct Built {
     pub emits: BTreeMap<LocalEventName, Declaration>,
     /// The events of other plugins that it listens to, each with the values that it uses.
     pub listens: BTreeMap<PluginEventName, EventShape>,
+    /// The addresses at which a plugin answers.
+    pub endpoints: Endpoints,
     /// The routes that it answers, each by its position; only a theme has them.
     pub routes: Option<Routes>,
     /// The versions of the host interface that its SDK works with.
@@ -553,7 +556,8 @@ const fn needed_unless(optional: bool) -> Need {
 ///
 /// One that declares events requests `emit-events`. One that listens to other plugins requests
 /// `observe-requests`, without which it hears nothing during a request: as optional, unless it handles
-/// an event of a request itself. Both need the host interface that has events of plugins.
+/// an event of a request itself. Both need the host interface that has events of plugins. One that answers
+/// at endpoints requests `serve-endpoints`, and needs the host interface that has them.
 ///
 /// # Errors
 ///
@@ -580,6 +584,7 @@ pub fn compose(
         optional.insert(Capability::ObserveRequests);
     }
     used.extend((!built.emits.is_empty()).then_some(Capability::EmitEvents));
+    used.extend((!built.endpoints.is_empty()).then_some(Capability::ServeEndpoints));
     let adds = used.contains(&Capability::AddScripts);
     used.extend(adds.then_some(Capability::ProposeResponses));
     let kind = built.kind();
@@ -617,7 +622,9 @@ pub fn compose(
     let proposals = used.contains(&Capability::ProposeResponses)
         || manifest.accepts != AcceptanceRules::default();
     let events = !built.emits.is_empty() || !built.listens.is_empty();
-    manifest.host = if events {
+    manifest.host = if used.contains(&Capability::ServeEndpoints) {
+        built.host_interface.with_endpoints()
+    } else if events {
         built.host_interface.with_plugin_events()
     } else if proposals {
         built.host_interface.with_proposals()
@@ -629,6 +636,7 @@ pub fn compose(
     manifest.events.clone_from(&built.handled);
     manifest.routes.clone_from(&built.routes);
     manifest.emits.clone_from(&built.emits);
+    manifest.endpoints.clone_from(&built.endpoints);
     let listens = built.listens.iter().map(|(event, shape)| {
         let need = needed_unless(settings.unheard.contains(event));
         let shape = shape.clone();

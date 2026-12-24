@@ -21,7 +21,7 @@ fn limited(requests_per_minute: i64, burst: i64) -> IngressRules {
 }
 
 /// `rules`, with every machine speaking for itself.
-fn direct(rules: IngressRules) -> IngressRules {
+pub fn direct(rules: IngressRules) -> IngressRules {
     IngressRules {
         trusted_proxies: TrustedProxies::new(Vec::new()).unwrap(),
         ..rules

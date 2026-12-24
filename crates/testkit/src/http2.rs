@@ -105,7 +105,7 @@ impl Http2 {
         method: &str,
         address: &str,
         headers: &[(&str, &str)],
-        body: Option<&str>,
+        body: Option<&[u8]>,
     ) -> io::Result<Pending> {
         let request = headers
             .iter()
@@ -120,7 +120,7 @@ impl Http2 {
             let ready = timeout(PATIENCE, sender.ready()).await;
             let ready = ready.map_err(io::Error::from);
             let mut sender = ready.and_then(|ready| ready.map_err(io::Error::other))?;
-            let body = body.map(|body| Bytes::copy_from_slice(body.as_bytes()));
+            let body = body.map(Bytes::copy_from_slice);
             sender
                 .send_request(request, body.is_none())
                 .map(|(answer, mut sending)| {
@@ -270,6 +270,15 @@ impl Frames {
                 .map(|()| Self(connection))
                 .and_then(|mut frames| frames.send(kind::SETTINGS, 0, 0, &content).map(|()| frames))
         })
+    }
+
+    /// Ends the connection as [`Connection::reset`] does.
+    ///
+    /// # Errors
+    ///
+    /// The system's error.
+    pub fn reset(self) -> io::Result<()> {
+        self.0.reset()
     }
 
     /// Sends one frame, or only its head if `content` is longer than a frame can say.

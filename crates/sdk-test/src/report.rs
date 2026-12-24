@@ -35,8 +35,15 @@ pub enum Outcome {
     NotSubscribed,
     /// It is in quarantine.
     Quarantined,
-    /// The host answers the address itself, such as a redirect, without the theme.
+    /// The host answers the address itself, such as a redirect, without the theme, or nothing of the plugin
+    /// answers there.
     NotCalled,
+    /// The endpoint needs a secret that the test does not give, or that is none of its kind.
+    NoSecret,
+    /// The message is larger than the endpoint takes.
+    TooLarge,
+    /// The request has no right proof.
+    Unproven,
 }
 
 impl Outcome {
@@ -56,6 +63,9 @@ impl Outcome {
             Self::NotSubscribed => "not-subscribed",
             Self::Quarantined => "quarantined",
             Self::NotCalled => "not-called",
+            Self::NoSecret => "no-secret",
+            Self::TooLarge => "too-large",
+            Self::Unproven => "unproven",
         }
     }
 }
@@ -122,16 +132,35 @@ pub struct Answer {
     pub redirect: Option<String>,
 }
 
+/// What a request to an endpoint was answered. A page of the server's own has only its status here.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Reply {
+    /// The status.
+    pub status: u16,
+    /// The type of the content, without its character set.
+    #[serde(rename = "type")]
+    pub content_type: Option<String>,
+    /// The headers, by their names in lower case.
+    pub headers: BTreeMap<String, String>,
+    /// Where it sends the caller.
+    pub redirect: Option<String>,
+    /// The content; `None` when it is no text.
+    pub content: Option<String>,
+    /// How large the content is.
+    pub bytes: u64,
+}
+
 /// What came of one step: the start, an event, or an address.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct StepResult {
     /// 0 for the start, then the step's number from 1.
     pub step: u32,
-    /// The event sent, one of another plugin by its full name, `get` for an address, or `start`.
+    /// The event sent, one of another plugin by its full name, `get` for an address, `call` for a
+    /// request to an endpoint, or `start`.
     pub send: String,
     /// How it came out.
     pub outcome: Outcome,
-    /// The reason of a fault.
+    /// The reason of a fault, or why a request to an endpoint is refused.
     pub fault: Option<String>,
     /// The units of work that it did.
     pub work: u64,
@@ -159,6 +188,10 @@ pub struct StepResult {
     pub get: Option<String>,
     /// What the theme answered to it, if it did.
     pub answer: Option<Answer>,
+    /// The address of the request to an endpoint, below the plugin's own.
+    pub call: Option<String>,
+    /// What that request was answered.
+    pub reply: Option<Reply>,
 }
 
 /// What came of a test.

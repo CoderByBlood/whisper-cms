@@ -17,6 +17,7 @@ members = [
     "proposals",
     "emitter",
     "subscriber",
+    "endpoints",
     "broken-unknown-event",
     "broken-wrong-data",
     "broken-twice",

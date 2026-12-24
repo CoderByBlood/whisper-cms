@@ -72,7 +72,7 @@
         "extensions": {
           "description": "The installed extensions of the commit, each checked completely, and those that run tried once at this start.",
           "type": "object",
-          "required": ["loaded", "installed", "refused", "handlers", "plugin_events"],
+          "required": ["loaded", "installed", "refused", "handlers", "plugin_events", "endpoints"],
           "additionalProperties": false,
           "properties": {
             "loaded": {
@@ -90,6 +90,109 @@
                   "capabilities": { "description": "What it requests and the policy grants it.", "type": "array", "items": { "type": "string" } },
                   "denied": { "description": "What it requests, can do without, and is not granted.", "type": "array", "items": { "type": "string" } },
                   "events": { "description": "The events it was registered for, in their order: those it subscribes to, without those it is not granted what they need for.", "type": "array", "items": { "type": "string" } }
+                }
+              }
+            },
+            "endpoints": {
+              "description": "The endpoints that are registered: those of the plugins that are granted `serve-endpoints`.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "extension",
+                  "available",
+                  "name",
+                  "methods",
+                  "address",
+                  "description",
+                  "headers",
+                  "largest_message",
+                  "proof"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "extension": {
+                    "description": "The plugin that answers.",
+                    "type": "string"
+                  },
+                  "available": {
+                    "description": "Whether it answers: `false` when it needs a proof and its secret is not there.",
+                    "type": "boolean"
+                  },
+                  "name": {
+                    "description": "Its name in the manifest.",
+                    "type": "string"
+                  },
+                  "methods": {
+                    "description": "The methods that it answers.",
+                    "type": "array",
+                    "items": {
+                      "enum": [
+                        "GET",
+                        "HEAD",
+                        "POST"
+                      ]
+                    }
+                  },
+                  "address": {
+                    "description": "Its full address. A part in braces is any one segment.",
+                    "type": "string"
+                  },
+                  "description": {
+                    "description": "What it is for, if the manifest says so.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "headers": {
+                    "description": "The headers of a request that the plugin is given.",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "largest_message": {
+                    "description": "The bytes of the largest message that it takes; 0 when it is only read.",
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "proof": {
+                    "description": "What a caller has to prove who they are with; `null` when anybody can send messages to it.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "required": [
+                      "signature",
+                      "token",
+                      "secret"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "signature": {
+                        "description": "The form of the signature, such as `github`.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "token": {
+                        "description": "The header with the token.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "secret": {
+                        "description": "The full name of the secret, as `whisper secret set` takes it.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
                 }
               }
             },

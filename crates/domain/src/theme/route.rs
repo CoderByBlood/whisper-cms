@@ -2,8 +2,8 @@
 
 use std::fmt;
 
-use super::{Matched, PageKind, RoutePattern};
-use crate::address::RequestPath;
+use super::{PageKind, RoutePattern};
+use crate::address::{Matched, RequestPath};
 
 /// The method of a route.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]

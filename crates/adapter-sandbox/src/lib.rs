@@ -7,6 +7,7 @@
 //! server runs, so it works alike on every platform. It is pure Rust and builds for every server and
 //! admin client platform.
 
+mod endpoint;
 mod engine;
 mod events;
 mod host;

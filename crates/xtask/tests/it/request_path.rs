@@ -86,6 +86,7 @@ fn the_shipped_lists_name_the_clients_for_models_and_the_places_of_the_gateway()
     }
     for name in [
         "application::extensions::emitting",
+        "application::extensions::endpoints",
         "application::proposals",
         "application::serving",
         "application::themes",

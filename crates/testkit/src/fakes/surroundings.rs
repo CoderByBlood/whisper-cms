@@ -20,6 +20,7 @@ pub struct FakeSurroundings {
     proposed: Vec<(HostCall, String)>,
     not_emitted: BTreeMap<String, EmitRefusal>,
     emitted: Vec<String>,
+    message: Vec<u8>,
 }
 
 impl FakeSurroundings {
@@ -41,6 +42,13 @@ impl FakeSurroundings {
     #[must_use]
     pub fn refusing_event(mut self, event: &str, refusal: EmitRefusal) -> Self {
         self.not_emitted.insert(event.to_owned(), refusal);
+        self
+    }
+
+    /// A fake whose request has `message`.
+    #[must_use]
+    pub fn with_message(mut self, message: &[u8]) -> Self {
+        self.message = message.to_vec();
         self
     }
 
@@ -91,6 +99,10 @@ impl Surroundings for FakeSurroundings {
 
     fn asset(&self, name: &str) -> Option<&str> {
         self.assets.get(name).map(String::as_str)
+    }
+
+    fn message(&self) -> &[u8] {
+        &self.message
     }
 
     fn propose(&mut self, call: HostCall, proposal: &[u8]) -> Result<(), ProposalRefusal> {

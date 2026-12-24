@@ -1,4 +1,4 @@
-//! The WhisperCMS extension SDK for Rust: the typed events and commands of host interface 0.3.3,
+//! The WhisperCMS extension SDK for Rust: the typed events and commands of host interface 0.3.4,
 //! [`plugin!`], which registers a plugin's handlers (specs/024-extension-sdk), and [`theme`], with which
 //! a theme answers visitors' requests (specs/025-theme-runtime).
 //!
@@ -21,7 +21,9 @@
 //! crate may `deny(unsafe_code)`, and may not `forbid` it: the exports of `plugin!` need
 //! `#[unsafe(no_mangle)]`, which they allow for themselves.
 
+mod answer;
 mod dispatch;
+mod endpoint;
 mod events;
 mod host;
 mod plugin;
@@ -34,7 +36,9 @@ pub mod theme;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
-pub use dispatch::{Handler, Handlers, PluginHandlers};
+pub use answer::{Answer, ContentType, EndpointHeader};
+pub use dispatch::{EndpointHandlers, Handler, Handlers, PluginHandlers};
+pub use endpoint::{Endpoint, EndpointRequest, Signature};
 pub use events::{
     ContentResolved, Event, RequestHeaders, RequestReceived, ResponseAnswering, ResponseHeaders,
     ResponseSent, SystemStarted, SystemStopping,
@@ -50,7 +54,7 @@ pub use recorder::Recorder;
 
 /// The versions of the host interface that this SDK works with, which becomes the manifest's
 /// `host_interface`. That of a plugin that proposes something is `^0.3.2`, and that of one that emits
-/// events or listens to other plugins `^0.3.3`, which `whisper extension build` writes by itself.
+/// events or listens to other plugins `^0.3.3`, and that of one with endpoints `^0.3.4`, which `whisper extension build` writes by itself.
 ///
 /// ```
 /// assert_eq!(whispercms::HOST_INTERFACE, "^0.3");
@@ -60,9 +64,10 @@ pub const HOST_INTERFACE: &str = "^0.3";
 /// What the expansion of [`plugin!`] calls. Not for plugins.
 #[doc(hidden)]
 pub mod __private {
-    pub use crate::dispatch::{Failed, dispatch, panic_line, start};
+    pub use crate::dispatch::{Failed, answer, dispatch, panic_line, start};
+    pub use crate::endpoint::{DeclaredEndpoint, check_endpoint, endpoint_number};
     pub use crate::plugin_event::{Declared, Values, check, of_another, value_name};
     pub use crate::section::{section, section_len};
     #[cfg(target_arch = "wasm32")]
-    pub use crate::wasm::{Wasm, event_export, route_export, start_export};
+    pub use crate::wasm::{Wasm, endpoint_export, event_export, route_export, start_export};
 }

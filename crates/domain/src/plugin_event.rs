@@ -4,7 +4,7 @@
 //! [`extension`](crate::extension).
 
 mod emission;
-mod name;
+pub(crate) mod name;
 mod refusal;
 mod shape;
 

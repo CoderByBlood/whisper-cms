@@ -11,6 +11,19 @@ fail-fast = false
 # this: the limit is what keeps CI's slowest platform within its time.
 slow-timeout = { period = "60s", terminate-after = 2 }
 
+# The tests that compile the SDK's fixtures share a target directory, which `cargo` locks for one build at a
+# time. With two at once, none spends more of its two minutes on waiting than another's build takes.
+[test-groups]
+fixture-builds = { max-threads = 2 }
+
+[[profile.default.overrides]]
+filter = """
+(package(adapter-toolchain) & (test(conformance::) | test(rust::)))
+| (package(whisper) & test(/^(sdk|sdk_parity|sdk_serve|sdk_server|theme_sdk|theme_parity|endpoints_sdk|plugin_events_sdk|proposals_sdk|starter)::/))
+| (package(whispercms-test) & test(/^run::/))
+"""
+test-group = "fixture-builds"
+
 # The timing tests, one at a time so that none measures another's work.
 [profile.timing]
 default-filter = "test(timing::)"

@@ -289,6 +289,10 @@ of each visitor request, and what other plugins tell about requests. `emit-event
 send events to other plugins, which can tell them about visitors' requests. What a plugin emits while a visitor's request is handled reaches only plugins that have `observe-requests`, so no plugin can pass on what
 you did not permit the other to see ([events of plugins](extensions.md#who-is-told-and-when)).
 
+`serve-endpoints` lets a plugin answer at addresses of its own, to which anybody on the internet can send messages. Before you grant it, see in what
+`whisper extension install` lists which addresses these are, and which of them need a proof of who sent a message
+([endpoints](extensions.md#endpoints)). Without the grant, none of them is there.
+
 Every extension is named by its full name. There are no grants for all extensions or for all of one
 publisher, so installing another extension never gives it anything. A grant applies from the next
 start of a server on. Grants say what an extension can reach, and an extension's roles say what it may do

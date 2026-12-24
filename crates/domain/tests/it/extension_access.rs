@@ -409,3 +409,51 @@ fn a_plugin_emits_with_what_it_requests_and_a_theme_does_not() {
     let observes = Capability::ObserveRequests.allows();
     assert!(observes.contains("what other plugins tell about requests"));
 }
+
+/// specs/027-plugin-endpoints contracts/host-interface.md.
+#[test]
+fn a_plugin_answers_at_endpoints_with_what_it_requests_and_a_theme_does_not() {
+    let copy = "(i32, i32) -> (i32)";
+    let shape = ModuleShape {
+        imports: vec![
+            import("whispercms:endpoint", "request", function(copy)),
+            import("whispercms:endpoint", "message", function(copy)),
+            import(
+                "whispercms:endpoint",
+                "answer",
+                function("(i32, i32, i32, i32) -> (i32)"),
+            ),
+        ],
+        exports: vec![
+            ("memory".to_owned(), Item::Memory),
+            (
+                "whispercms_endpoint".to_owned(),
+                function("(i32, i32) -> ()"),
+            ),
+        ],
+    };
+    let capability = Capability::ServeEndpoints;
+    let requests = [(capability, Need::Required)].into();
+    let plugin = Some(ExtensionKind::Plugin);
+    let fits = HostInterface::misuses(&shape, plugin, &requests);
+    assert_eq!(fits, BTreeSet::new());
+    let without = HostInterface::misuses(&shape, plugin, &Requests::new());
+    assert_eq!(without, [Misuse::NotRequested { capability }].into());
+    let theme = HostInterface::misuses(&shape, Some(ExtensionKind::Theme), &requests);
+    for name in [
+        "whispercms:endpoint.request",
+        "whispercms:endpoint.message",
+        "whispercms:endpoint.answer",
+        "whispercms_endpoint",
+    ] {
+        assert!(theme.contains(&Misuse::NotForKind {
+            name: name.to_owned(),
+            only: ExtensionKind::Plugin,
+        }));
+    }
+    // Whoever grants it is told that anybody can send messages (FR-006).
+    assert_eq!(
+        capability.allows(),
+        "answer at addresses of its own, to which anybody on the internet can send messages"
+    );
+}

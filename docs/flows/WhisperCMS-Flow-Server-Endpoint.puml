@@ -1,0 +1,83 @@
+@startuml WhisperCMS-Flow-Server-Endpoint
+!include _style.iuml
+title WhisperCMS - A Call to an Endpoint of a Plugin (arc42 6.10)
+
+|Ingress Controller|
+start
+:Make every check of a request for a page:
+allowance, host, headers, sizes;
+if (Which address below /_whisper/ is it?) then (none that is registered)
+  :Answer the server's own "not found";
+  stop
+elseif (Is it an endpoint with another method?) then (yes)
+  :Refuse, and say which methods there are;
+  stop
+else (a registered endpoint)
+endif
+
+|Web Server|
+if (Is the secret of its proof there?) then (no)
+  :Not available (503);
+  stop
+else (yes, or it needs none)
+endif
+if (Right as far as the headers say?\n(length, form and time of the proof)) then (no)
+  :Refuse (413 or 401);
+  stop
+else (yes)
+endif
+:Read the whole message, without a thread;
+note right
+  At most 30 seconds, the endpoint's limit,
+  4 MiB for one caller, and 64 MiB for all.
+end note
+if (Did it arrive within the limits?) then (no)
+  :Refuse (413, 408, or 503);
+  stop
+else (yes)
+endif
+if (Does the proof fit the message?) then (no)
+  :Refuse, as every wrong proof (401),
+  and log the reason;
+  stop
+else (yes)
+endif
+:Wait up to one second for a place
+of those that only endpoints have;
+if (Is one free?) then (no)
+  :Say when to try again (503);
+  stop
+else (yes)
+endif
+
+|Event Bus|
+:Emit request.received, without the query;
+
+|Plugin (sandbox)|
+partition "Phase endpoint" {
+  :Read the request and the message, write to
+  the log, emit events, and answer;
+}
+note right
+  It never gets the secret, the proof, cookies,
+  credentials, or the caller's address.
+end note
+
+|Event Bus|
+if (Did it end well, with an answer\nthat is permitted as a whole?) then (yes)
+  :Send the events that it emitted;
+else (no)
+  :Drop its events, count the failure towards
+  quarantine, and take a plain 500 or 503;
+endif
+:Emit response.answering;
+
+|Web Server|
+:Add the headers that no plugin can change,
+and send the answer;
+
+|Event Bus|
+:Emit response.sent
+on a blocking thread;
+stop
+@enduml

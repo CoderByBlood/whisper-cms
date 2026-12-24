@@ -3,6 +3,7 @@
 //! (specs/024-extension-sdk/data-model.md).
 
 use domain::configuration::InvalidValue;
+use domain::endpoint::{Endpoint, EndpointName, Endpoints, WrittenEndpoint, WrittenProof};
 use domain::extension::{
     Capability, EventName, ExtensionKind, ExtensionVersion, HomePage, HostInterface,
     HostRequirement, Incompatible, Manifest, Need, ShownText, installed_at,
@@ -104,9 +105,9 @@ fn a_range_that_excludes_the_host_says_who_has_to_be_updated() -> TestResult {
 
 #[test]
 fn the_host_interface_has_a_version_of_its_own() {
-    assert_eq!(HostInterface::CURRENT.to_string(), "0.3.3");
+    assert_eq!(HostInterface::CURRENT.to_string(), "0.3.4");
     // What was made for each version before still works.
-    for range in ["^0.3", "^0.3.1", "^0.3.2", "^0.3.3"] {
+    for range in ["^0.3", "^0.3.1", "^0.3.2", "^0.3.3", "^0.3.4"] {
         let given = HostRequirement::parse(range).map(|range| range.check(&HostInterface::CURRENT));
         assert_eq!(given, Ok(Ok(())), "{range}");
     }
@@ -326,6 +327,49 @@ fn a_manifest_has_the_events_that_a_plugin_emits_and_listens_to() -> TestResult 
         values = { ids = \"integer[]\", note = \"text?\", product = \"text\" }\n\n\
         [listens.\"beta/pay:failed\"]\nneed = \"required\"\n\n\
         [listens.\"beta/pay:paid\"]\nneed = \"optional\"\nvalues = { total = \"number\" }\n";
+    let text = manifest.to_toml();
+    assert!(text.ends_with(expected), "{text}");
+    Ok(())
+}
+
+/// specs/027-plugin-endpoints contracts/configuration.md, *Manifest*.
+#[test]
+fn a_manifest_has_the_endpoints_of_a_plugin() -> TestResult {
+    let mut manifest = Manifest::new(
+        ExtensionId::parse("acme/shop")?,
+        ExtensionVersion::parse("0.1.0")?,
+        ExtensionKind::Plugin,
+        HostRequirement::parse("^0.3.4")?,
+    )?;
+    let without = manifest.to_toml();
+    assert!(!without.contains("endpoints"), "{without}");
+    let paid = WrittenEndpoint {
+        method: Some("POST"),
+        path: Some("orders/{number}/paid"),
+        description: Some("An \"order\" was paid."),
+        headers: vec!["webhook-id", "content-type"],
+        largest_message: Some(16_384),
+        proof: Some(WrittenProof {
+            signature: Some("stripe"),
+            secret: Some("signing"),
+            token: None,
+        }),
+    };
+    let calendar = WrittenEndpoint {
+        method: Some("GET"),
+        path: Some("events.ics"),
+        ..WrittenEndpoint::default()
+    };
+    let read = |name, written| Some((EndpointName::new(name).ok()?, Endpoint::read(written).ok()?));
+    let all = [read("paid", &paid), read("calendar", &calendar)];
+    manifest.endpoints = Endpoints::new(all.into_iter().flatten().collect()).unwrap_or_default();
+    manifest.capabilities = [(Capability::ServeEndpoints, Need::Required)].into();
+    let expected = "\n[capabilities.serve-endpoints]\nneed = \"required\"\n\n\
+        [endpoints.calendar]\nmethod = \"GET\"\npath = \"events.ics\"\n\n\
+        [endpoints.paid]\nmethod = \"POST\"\npath = \"orders/{number}/paid\"\n\
+        description = \"An \\\"order\\\" was paid.\"\n\
+        headers = [\"content-type\", \"webhook-id\"]\nlargest_message = 16384\n\
+        proof = { signature = \"stripe\", secret = \"signing\" }\n";
     let text = manifest.to_toml();
     assert!(text.ends_with(expected), "{text}");
     Ok(())

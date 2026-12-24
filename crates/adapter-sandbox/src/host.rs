@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use application::extensions::{Call, LineLevel, LogLine, Occurrence, Surroundings};
+use application::extensions::{Call, LineLevel, LogLine, Occurrence, Reply, Surroundings};
 use domain::extension::{Access, Capability, HostCall, HostInterface, InvocationLimits};
 use domain::plugin_event::EmitRefusal;
 use domain::proposal::ProposalRefusal;
@@ -44,6 +44,8 @@ pub struct Host<'a, S> {
     pub asset: String,
     /// What it answered last.
     pub answer: Option<Vec<u8>>,
+    /// What it answered last at an endpoint.
+    pub reply: Option<Reply>,
     /// When its time is over, and whether a call to the host that takes long ended after that.
     pub deadline: Instant,
     pub late: bool,
@@ -80,6 +82,7 @@ impl<'a, S> Host<'a, S> {
             given: String::new(),
             asset: String::new(),
             answer: None,
+            reply: None,
             deadline,
             late: false,
             memory: 0,
@@ -178,7 +181,7 @@ pub fn link<S: Surroundings>(linker: &mut Linker<Host<'_, S>>, access: &Access) 
         }
         copy(caller, 0, address, capacity, |host| {
             let event = host.call.event.as_ref();
-            event.map_or("", Occurrence::data)
+            event.map_or("", Occurrence::data).as_bytes()
         })
     };
     let _ = linker.func_wrap("whispercms:events", "read", read);
@@ -295,17 +298,17 @@ pub fn in_time<S>(host: &mut Host<'_, S>, given: i32) -> Result<i32, Error> {
         .ok_or_else(|| Error::new("its time was over after a call to the host"))
 }
 
-/// Copies the text that `text` finds to `address` if the `capacity` there is enough, and gives its
+/// Copies the bytes that `found` finds to `address` if the `capacity` there is enough, and gives its
 /// length either way. The call is charged for `read` bytes besides those that it copies.
 pub fn copy<S>(
     mut caller: Caller<'_, Host<'_, S>>,
     read: usize,
     address: u32,
     capacity: u32,
-    text: impl for<'h> Fn(&'h Host<'_, S>) -> &'h str,
+    found: impl for<'h> Fn(&'h Host<'_, S>) -> &'h [u8],
 ) -> Result<i32, Error> {
     let (address, capacity) = (address as usize, capacity as usize);
-    let length = text(caller.data()).len();
+    let length = found(caller.data()).len();
     let copied = if capacity >= length { length } else { 0 };
     charge(&mut caller, read + copied);
     let memory = memory(&caller)?;
@@ -314,8 +317,10 @@ pub fn copy<S>(
         .get_mut(address..)
         .and_then(|bytes| bytes.get_mut(..capacity))
         .ok_or_else(|| Error::new(OUTSIDE))?;
-    let text = text(host).as_bytes().get(..copied).unwrap_or_default();
-    room.iter_mut().zip(text).for_each(|(to, from)| *to = *from);
+    let found = found(host).get(..copied).unwrap_or_default();
+    room.iter_mut()
+        .zip(found)
+        .for_each(|(to, from)| *to = *from);
     Ok(i32::try_from(length).unwrap_or(i32::MAX))
 }
 

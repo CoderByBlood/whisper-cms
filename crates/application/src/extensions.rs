@@ -14,7 +14,9 @@ mod build;
 mod check;
 mod commit;
 mod contents;
+mod declared_endpoints;
 mod emitting;
+mod endpoints;
 mod events;
 mod install;
 mod installed;
@@ -30,6 +32,7 @@ mod routes;
 mod sandbox;
 mod seal;
 pub mod starter;
+mod tables;
 mod templates;
 mod toolchain;
 mod trial;
@@ -40,6 +43,11 @@ pub use check::{
     parse_manifest,
 };
 pub use commit::CommitPackages;
+pub use declared_endpoints::ENDPOINTS_SCHEMA;
+pub use endpoints::{
+    EndpointAsked, EndpointOutcome, Keys, Need, Registered, SecretProblem, SecretWarning,
+    endpoint_table, take_secrets,
+};
 pub use events::{
     AnswerFacts, Answered, Applied, EventBus, LeftOut, Observed, Proposed, RequestEvents,
     RequestFacts, RequestPhases, SentFacts, TraceHeaders, plugin_events_left_out, subscriptions,
@@ -59,8 +67,9 @@ pub use ports::{
 pub use requests::CAPABILITY_SCHEMA;
 pub use review::{GrantAdvice, Notice, NoticeCode, grant_advice, review_grants};
 pub use sandbox::{
-    Call, ExtensionState, ExtensionStates, Invocation, LineLevel, LogLine, LookupRefusal,
-    NoSurroundings, Occurrence, RouteCall, Sandbox, SandboxError, Surroundings,
+    Call, During, EndpointCall, ExtensionState, ExtensionStates, Invocation, LineLevel, LogLine,
+    LookupRefusal, NoSurroundings, Occurrence, Reply, RouteCall, Sandbox, SandboxError,
+    Surroundings,
 };
 pub use seal::{SealError, SealOutcome, Sealed, seal_package, try_templates};
 pub use toolchain::{RawSettings, Toolchain, ToolchainError};

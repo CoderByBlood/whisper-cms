@@ -22,6 +22,8 @@ pub enum TrustedReader {
     ModelGateway,
     /// Keeps the certificate that the server obtains by itself (feature 19).
     CertificateKeeper,
+    /// Checks the proofs of requests to endpoints of plugins (feature 27). No plugin is given a secret.
+    EndpointProofs,
 }
 
 impl TrustedReader {
@@ -33,6 +35,7 @@ impl TrustedReader {
             Self::CommitSigner => "commit_signer",
             Self::ModelGateway => "model_gateway",
             Self::CertificateKeeper => "certificate_keeper",
+            Self::EndpointProofs => "endpoint_proofs",
         }
     }
 }

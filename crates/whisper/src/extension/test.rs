@@ -1,7 +1,8 @@
 //! `whisper extension test`: runs test files against a built extension, as a server would run it
 //! (specs/024-extension-sdk/contracts/whisper-cli.md, contracts/test-file.md, research R12), a theme on
 //! the site that its test file names (specs/025-theme-runtime research R16), with what plugins propose
-//! (specs/026-plugin-response-proposals FR-028).
+//! (specs/026-plugin-response-proposals FR-028). What endpoints answer is judged as a server judges it
+//! (specs/027-plugin-endpoints FR-024).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -28,7 +29,7 @@ use application::index::{IndexError, IndexStore as _, RebuildError, index_files}
 use application::proposals::{InsertionMarkup as _, Mode, Proposing};
 use application::telemetry::Metrics;
 use domain::configuration::{BaseAddress, SiteConfiguration};
-use domain::extension::trial::{Answered, Sent, TestFile};
+use domain::extension::trial::{Answered, Replied, Sent, TestFile};
 use domain::html::PermittedHtml;
 use domain::media::MEDIA_DIRECTORY;
 use domain::plugin_event::Emission;
@@ -92,7 +93,9 @@ pub fn run(args: &ExtensionTestArgs, metrics: &impl Metrics) -> Result<Done, Ref
                 .or_insert_with_key(|place| load_site(&TomlFiles, metrics, place).ok());
             site.as_ref().map(|(site, _)| checked(site, written))
         };
-        match test_file(&source.text, package.manifest(), &mut check) {
+        let load =
+            |path: &str| fs::read(source.folder.join(path)).map_err(|error| error.to_string());
+        match test_file(&source.text, package.manifest(), load, &mut check) {
             Ok(file) => files.push((source.shown, source.folder, file)),
             Err(found) => {
                 for problem in found {
@@ -368,6 +371,12 @@ fn text(results: &[(String, Vec<TrialReport>)]) -> String {
                 for difference in &step.differences {
                     let _ = writeln!(text, "        {} {difference}", step_name(step));
                 }
+                // Why a server refuses a request, a caller is never told.
+                let refused =
+                    matches!(step.sent, Some(Sent::Endpoint(_))) && !step.differences.is_empty();
+                if let Some(reason) = step.result.fault.as_ref().filter(|_| refused) {
+                    let _ = writeln!(text, "        {} reason: {reason}", step_name(step));
+                }
             }
         }
     }
@@ -383,6 +392,9 @@ fn step_name(step: &StepReport) -> String {
         Some(Sent::Event(inputs)) => format!("step {} ({})", step.step, inputs.name().as_str()),
         Some(Sent::PluginEvent { event, .. }) => format!("step {} ({})", step.step, event.name()),
         Some(Sent::Get(get)) => format!("step {} (GET {})", step.step, get.address),
+        Some(Sent::Endpoint(sent)) => {
+            format!("step {} ({} {})", step.step, sent.method, sent.address)
+        }
     }
 }
 
@@ -410,6 +422,7 @@ fn step_json(step: &StepReport) -> Value {
             Some(Sent::Event(inputs)) => inputs.name().as_str().to_owned(),
             Some(Sent::PluginEvent { event, .. }) => event.name().to_string(),
             Some(Sent::Get(_)) => "get".to_owned(),
+            Some(Sent::Endpoint(_)) => "call".to_owned(),
         },
         "outcome": result.outcome.as_str(),
         "fault": result.fault,
@@ -442,6 +455,23 @@ fn step_json(step: &StepReport) -> Value {
             _ => None,
         },
         "answer": result.answer.as_ref().map(answer_json),
+        "call": match &step.sent {
+            Some(Sent::Endpoint(sent)) => Some(&sent.address),
+            _ => None,
+        },
+        "reply": result.reply.as_ref().map(reply_json),
+    })
+}
+
+/// The JSON of what an endpoint answered.
+fn reply_json(reply: &Replied) -> Value {
+    json!({
+        "status": reply.status,
+        "type": reply.of(),
+        "headers": reply.headers,
+        "redirect": reply.redirect(),
+        "content": std::str::from_utf8(&reply.content).ok(),
+        "bytes": reply.content.len(),
     })
 }
 

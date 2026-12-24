@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "whisper extension test report",
-  "description": "What `whisper extension test --format json` reports (specs/024-extension-sdk contracts/whisper-cli.md and contracts/test-file.md, specs/025-theme-runtime contracts/test-file.md, specs/026-plugin-response-proposals contracts/test-file.md). `outcome` says which of the reports it is.",
+  "description": "What `whisper extension test --format json` reports (specs/024-extension-sdk contracts/whisper-cli.md and contracts/test-file.md, specs/025-theme-runtime contracts/test-file.md, specs/026-plugin-response-proposals contracts/test-file.md, specs/027-plugin-endpoints contracts/test-file.md). `outcome` says which of the reports it is.",
   "oneOf": [
     {
       "$ref": "#/$defs/tested"
@@ -98,7 +98,9 @@
         "decisions",
         "differences",
         "get",
-        "answer"
+        "answer",
+        "call",
+        "reply"
       ],
       "additionalProperties": false,
       "properties": {
@@ -108,12 +110,13 @@
           "minimum": 0
         },
         "send": {
-          "description": "The event sent, one of another plugin by its full name, `get` for an address that a theme is asked for, or `start`.",
+          "description": "The event sent, one of another plugin by its full name, `get` for an address that a theme is asked for, `call` for a request to an endpoint, or `start`.",
           "anyOf": [
             {
               "enum": [
                 "start",
                 "get",
+                "call",
                 "request.received",
                 "content.resolved",
                 "response.answering",
@@ -140,11 +143,14 @@
             "not-loaded",
             "not-subscribed",
             "quarantined",
-            "not-called"
+            "not-called",
+            "no-secret",
+            "too-large",
+            "unproven"
           ]
         },
         "fault": {
-          "description": "The reason of a fault or of a bad answer.",
+          "description": "The reason of a fault or of a bad answer, or why a request to an endpoint is refused.",
           "type": [
             "string",
             "null"
@@ -332,6 +338,69 @@
                 "string",
                 "null"
               ]
+            }
+          }
+        },
+        "call": {
+          "description": "The address of a request to an endpoint, below the plugin's own, with its query; null for any other step.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reply": {
+          "description": "What the request to an endpoint was answered; null for any other step. A page of the server's own has only its status.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "status",
+            "type",
+            "headers",
+            "redirect",
+            "content",
+            "bytes"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "status": {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 599
+            },
+            "type": {
+              "description": "The type of the content, without its character set; null when there is none.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "headers": {
+              "description": "The headers by their names in lower case.",
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "redirect": {
+              "description": "Where it sends the caller; null when it does not.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "content": {
+              "description": "The content; null when it is no text.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "bytes": {
+              "description": "How large the content is.",
+              "type": "integer",
+              "minimum": 0
             }
           }
         }

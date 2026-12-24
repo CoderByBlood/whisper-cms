@@ -1,7 +1,8 @@
 //! The test files of extensions (specs/024-extension-sdk/contracts/test-file.md,
 //! specs/025-theme-runtime/contracts/test-file.md,
 //! specs/026-plugin-response-proposals/contracts/test-file.md,
-//! specs/081-plugin-events/contracts/test-file.md): TOML read into a [`TestFile`], with every problem
+//! specs/081-plugin-events/contracts/test-file.md,
+//! specs/027-plugin-endpoints/contracts/test-file.md): TOML read into a [`TestFile`], with every problem
 //! at its line and column.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,13 +12,15 @@ use application::configuration::{Key, Node, Position, Value};
 use domain::configuration::BaseAddress;
 use domain::content::{ContentKind, TypeSlug};
 use domain::extension::trial::{
-    Expectation, ExpectedAnswer, Get, Inputs, Level, Line, Outcome, Sent, Step, TestFile, Trial,
+    EndpointSent, Expectation, ExpectedAnswer, ExpectedReply, Get, Inputs, Level, Line,
+    MadeUpSecret, Outcome, Sent, SignedBy, Step, TestFile, Trial,
 };
 use domain::extension::{Capability, EventName, ExtensionKind, HostCall, Manifest};
 use domain::plugin_event::{
     Declaration, Emission, EmitRefusal, EventShape, LocalEventName, PluginEventName, ValueName,
 };
 use domain::policy::ExtensionId;
+use domain::proof::SecretLabel;
 use domain::proposal::{Decision, Proposal, ProposalRefusal, ProposalRules, ScriptSources};
 use domain::repository::CommitId;
 use domain::template::{Decimal, Value as Shown};
@@ -53,7 +56,8 @@ pub struct WrittenProposal<'a> {
     pub json: &'a Json,
 }
 
-/// Reads `text` as a test file of the extension that `manifest` describes. `check` reads a proposal for
+/// Reads `text` as a test file of the extension that `manifest` describes. `load` gives the content of a
+/// file that a step names, by its path from the folder of the test file, or says why not. `check` reads a proposal for
 /// a page of a theme with the rules of its site, and gives `None` when that site cannot be read, which
 /// is no problem of the file.
 ///
@@ -66,6 +70,7 @@ pub struct WrittenProposal<'a> {
 pub fn test_file(
     text: &str,
     manifest: &Manifest,
+    load: impl FnMut(&str) -> Result<Vec<u8>, String>,
     check: impl FnMut(&WrittenProposal<'_>) -> Option<Result<Proposal, ProposalRefusal>>,
 ) -> Result<TestFile, Vec<TestFileProblem>> {
     let root = parse(text).map_err(|errors| {
@@ -76,8 +81,10 @@ pub fn test_file(
     })?;
     let mut reader = Reader {
         manifest,
+        load,
         check,
         site: String::new(),
+        secrets: BTreeSet::new(),
         observes: false,
         problems: Vec::new(),
     };
@@ -93,7 +100,9 @@ pub fn test_file(
 
 /// The keys of a file, a test, and an expectation.
 const FILE_KEYS: [&str; 3] = ["format", "site", "test"];
-const TEST_KEYS: [&str; 6] = ["name", "moment", "grants", "scripts", "start", "step"];
+const TEST_KEYS: [&str; 7] = [
+    "name", "moment", "secrets", "grants", "scripts", "start", "step",
+];
 const EXPECT_KEYS: [&str; 6] = [
     "outcome",
     "fault",
@@ -115,6 +124,28 @@ const ANSWER_KEYS: [&str; 9] = [
     "page-without",
     "redirect",
     "decisions",
+];
+
+/// What a step that calls an endpoint has, and what it expects as well.
+const CALL_KEYS: [&str; 8] = [
+    "call",
+    "method",
+    "headers",
+    "message",
+    "message_file",
+    "sign",
+    "signed_at",
+    "expect",
+];
+const REPLY_KEYS: [&str; 8] = [
+    "status",
+    "type",
+    "headers",
+    "redirect",
+    "content",
+    "content_file",
+    "emitted",
+    "not_emitted",
 ];
 
 /// The inputs of `event`.
@@ -157,12 +188,16 @@ fn listed(names: &[&str]) -> String {
 }
 
 /// Reads a file, noting every problem.
-struct Reader<'m, C> {
+struct Reader<'m, L, C> {
     manifest: &'m Manifest,
+    /// Reads a file that a step names.
+    load: L,
     /// Reads a proposal for a page of a theme.
     check: C,
     /// The folder of the site.
     site: String,
+    /// The secrets that the test gives the plugin.
+    secrets: BTreeSet<SecretLabel>,
     /// Whether the site of the test lets the extension observe requests.
     observes: bool,
     problems: Vec<TestFileProblem>,
@@ -187,8 +222,9 @@ fn json(node: &Node) -> Json {
     }
 }
 
-impl<C> Reader<'_, C>
+impl<L, C> Reader<'_, L, C>
 where
+    L: FnMut(&str) -> Result<Vec<u8>, String>,
     C: FnMut(&WrittenProposal<'_>) -> Option<Result<Proposal, ProposalRefusal>>,
 {
     fn problem(&mut self, position: Position, message: String) {
@@ -379,16 +415,17 @@ where
         Some(site)
     }
 
-    /// The moment of `node`: a date and a time with an offset.
-    fn moment(&mut self, node: &Node) -> Option<Timestamp> {
+    /// The moment of `node`, which is `what`: a date and a time with an offset.
+    fn moment(&mut self, node: &Node, what: &str) -> Option<Timestamp> {
         let moment = match &node.value {
             Value::DateTime(text) => text.parse().ok(),
             _ => None,
         };
         if moment.is_none() {
-            let message = "`moment` must be a date and a time with an offset, such as \
-                           2026-12-21T09:00:00Z";
-            self.problem(node.position, message.to_owned());
+            let message = format!(
+                "`{what}` must be a date and a time with an offset, such as 2026-12-21T09:00:00Z"
+            );
+            self.problem(node.position, message);
         }
         moment
     }
@@ -417,7 +454,9 @@ where
             let nothing = &Inputs::defaults(EventName::SystemStarted);
             self.expectation(start, "`start`", &EXPECT_KEYS, nothing)
         });
-        let moment = get(entries, "moment").and_then(|moment| self.moment(moment));
+        let moment = get(entries, "moment").and_then(|node| self.moment(node, "moment"));
+        let secrets = get(entries, "secrets").map_or_default(|secrets| self.secrets(secrets));
+        self.secrets = secrets.keys().cloned().collect();
         let steps = get(entries, "step").map_or_else(Vec::new, |steps| {
             let items = self.array(steps, "`step`");
             items.iter().map(|item| self.step(item)).collect()
@@ -425,17 +464,53 @@ where
         let trial = Trial {
             name,
             moment,
+            secrets,
             grants,
             scripts,
             start,
             steps,
         };
-        if get(entries, "moment").is_none() && trial.asks() {
-            let message = "a test with a `get` step must say when it is asked with `moment`, such as \
-                           `moment = 2026-12-21T09:00:00Z`";
-            self.problem(node.position, message.to_owned());
+        if get(entries, "moment").is_none() && (trial.asks() || trial.calls()) {
+            let key = if trial.asks() { "get" } else { "call" };
+            let message = format!(
+                "a test with a `{key}` step must say when it is asked with `moment`, such as \
+                 `moment = 2026-12-21T09:00:00Z`"
+            );
+            self.problem(node.position, message);
         }
         trial
+    }
+
+    /// The secrets of `node`, which are some of those that the endpoints of the plugin need. No problem
+    /// shows a value.
+    fn secrets(&mut self, node: &Node) -> BTreeMap<SecretLabel, MadeUpSecret> {
+        let endpoints = self.manifest.endpoints.all().values();
+        let needs: BTreeSet<&SecretLabel> = endpoints
+            .filter_map(|endpoint| endpoint.proof().map(|need| &need.secret))
+            .collect();
+        let entries = self.table(node, "`secrets`");
+        entries
+            .iter()
+            .filter_map(|(key, value)| {
+                let label = needs.iter().find(|label| label.as_str() == key.name);
+                if label.is_none() {
+                    let names: Vec<&str> = needs.iter().map(|label| label.as_str()).collect();
+                    let message = format!(
+                        "the manifest does not declare the secret `{}`; those that it does are {}",
+                        key.name,
+                        listed(&names)
+                    );
+                    self.problem(key.position, message);
+                }
+                let text = self.string(value, "a secret")?;
+                let secret = MadeUpSecret::new(&text)
+                    .map_err(|error| {
+                        self.problem(value.position, format!("the secret `{}` {error}", key.name));
+                    })
+                    .ok()?;
+                Some(((*label?).clone(), secret))
+            })
+            .collect()
     }
 
     fn grants(&mut self, node: &Node) -> BTreeSet<Capability> {
@@ -498,9 +573,12 @@ where
         if let Some(address) = get(entries, "get") {
             return self.get(entries, address);
         }
+        if let Some(address) = get(entries, "call") {
+            return self.call(entries, address);
+        }
         let names: Vec<&str> = EventName::ALL.iter().map(|one| one.as_str()).collect();
-        let missing = "a step must name the event it sends with `send`, or the address that a theme \
-                       answers with `get`";
+        let missing = "a step must name the event it sends with `send`, the address that a theme answers \
+                       with `get`, or that of an endpoint with `call`";
         if let Some(send) = get(entries, "send").filter(|_| self.theme()) {
             let message = "a theme handles no events; ask for an address with `get`".to_owned();
             self.problem(send.position, message);
@@ -718,6 +796,111 @@ where
                 proposals,
             }),
             expect,
+        }
+    }
+
+    /// The step with `entries` that calls the endpoint at `address`, below the plugin's own.
+    fn call(&mut self, entries: &[(Key, Node)], address: &Node) -> Step {
+        self.keys(entries, &CALL_KEYS, "a `call` step");
+        let text = self.string(address, "`call`");
+        if self.theme() {
+            let message = "a theme has no endpoints; ask for an address with `get`".to_owned();
+            self.problem(address.position, message);
+        } else if let Some(text) = text.as_ref().filter(|text| !text.starts_with('/')) {
+            let message = format!(
+                "`call` must be a path below the plugin's own address that begins with `/`, not `{text}`"
+            );
+            self.problem(address.position, message);
+        }
+        let method = get(entries, "method").and_then(|node| self.string(node, "`method`"));
+        let headers = get(entries, "headers").map_or_default(|node| self.headers(node));
+        let message = self.bytes(entries, "message", "message_file");
+        let at =
+            get(entries, "signed_at").map(|node| (node.position, self.moment(node, "signed_at")));
+        let secret = get(entries, "sign").and_then(|node| self.signer(node));
+        if let Some((position, _)) = at.filter(|_| get(entries, "sign").is_none()) {
+            let message = "`signed_at` is only for a step with `sign`".to_owned();
+            self.problem(position, message);
+        }
+        let at = at.and_then(|(_, moment)| moment);
+        let expect =
+            get(entries, "expect").map_or_else(Expectation::default, |expect| self.reply(expect));
+        Step {
+            sent: Sent::Endpoint(EndpointSent {
+                address: text.unwrap_or_default(),
+                method: method.unwrap_or_else(|| EndpointSent::METHOD.to_owned()),
+                headers,
+                message: message.unwrap_or_default(),
+                signed: secret.map(|secret| SignedBy { secret, at }),
+            }),
+            expect,
+        }
+    }
+
+    /// The secret that `node` names, which is one that the test gives.
+    fn signer(&mut self, node: &Node) -> Option<SecretLabel> {
+        let text = self.string(node, "`sign`")?;
+        let secret = self.secrets.iter().find(|label| label.as_str() == text);
+        let secret = secret.cloned();
+        if secret.is_none() {
+            let message =
+                format!("the test gives no secret `{text}`; add it to the `secrets` of the test");
+            self.problem(node.position, message);
+        }
+        secret
+    }
+
+    /// The bytes that `entries` have as `text`, or in the file that they name as `file`.
+    fn bytes(&mut self, entries: &[(Key, Node)], text: &str, file: &str) -> Option<Vec<u8>> {
+        let written = get(entries, text).and_then(|node| self.string(node, &format!("`{text}`")));
+        let Some(node) = get(entries, file) else {
+            return written.map(String::into_bytes);
+        };
+        let path = self.string(node, &format!("`{file}`"))?;
+        let below = path
+            .split('/')
+            .all(|part| !matches!(part, "" | "." | "..") && !part.contains(['\\', ':']));
+        let read = if get(entries, text).is_some() {
+            Err(format!("a step has either `{text}` or `{file}`"))
+        } else if below {
+            (self.load)(&path).map_err(|reason| format!("`{file}` cannot be read: {reason}"))
+        } else {
+            Err(format!(
+                "`{file}` must be the path of a file below the folder of the test file, not `{path}`"
+            ))
+        };
+        read.map_err(|message| self.problem(node.position, message))
+            .ok()
+    }
+
+    /// The expectation of `node` of what an endpoint answers.
+    fn reply(&mut self, node: &Node) -> Expectation {
+        let keys = [&EXPECT_KEYS[..], &REPLY_KEYS].concat();
+        let nothing = &Inputs::defaults(EventName::SystemStarted);
+        let expect = self.expectation(node, "`expect`", &keys, nothing);
+        let entries = match &node.value {
+            Value::Table(entries) => entries,
+            // That it is none was already told.
+            _ => &Vec::new(),
+        };
+        let of = get(entries, "type").and_then(|node| self.string(node, "`type`"));
+        let content = self.bytes(entries, "content", "content_file");
+        let ExpectedAnswer {
+            status,
+            headers,
+            redirect,
+            ..
+        } = expect.answer;
+        Expectation {
+            answer: ExpectedAnswer::default(),
+            reply: ExpectedReply {
+                status,
+                of,
+                headers,
+                redirect,
+                content,
+            },
+            ..expect
         }
     }
 
@@ -946,6 +1129,7 @@ where
             not_emitted,
             decisions,
             answer: self.answer(entries),
+            reply: ExpectedReply::default(),
         }
     }
 

@@ -1,10 +1,10 @@
 # Secrets
 
 Each WhisperCMS instance keeps the credentials it needs, such as a Git remote token, a commit
-signing key, or a model provider's key, in an encrypted **secrets store** (Principle IX). Each
+signing key, a model provider's key, or what proves who sent a message to a plugin, in an encrypted **secrets store** (Principle IX). Each
 secret belongs to one of the site's environments, so production and staging hold different values
 under the same name. Only trusted components inside WhisperCMS read values: the Git remote, the
-commit signer, and the model gateway. Extensions can never reach the store. No command prints a
+commit signer, the model gateway, and what checks messages to [endpoints of plugins](#secrets-of-plugins). Extensions can never reach the store. No command prints a
 value, and no log, metric, trace, or error message contains one.
 
 The store is local to the instance. It is never committed and never copied by Git, and each
@@ -116,6 +116,20 @@ whisper pull --environment production
 If the first clone's `site.toml` does not define the environment named, `whisper pull` warns that
 its token stays stored until removed with `whisper secret remove`. A token never appears in
 output, logs, telemetry, the repository's files, or an error message.
+
+## Secrets of plugins
+
+A service that sends messages to an [endpoint of a plugin](extensions.md#prove-who-sent-a-message) shares a secret with the site. Its name is
+`plugin.`, the publisher, the plugin's name, and what the endpoint calls it. In the publisher's and the plugin's name, `.` is written `_.` and `_` is
+written `__`. `whisper extension install` and `whisper serve` show the full name:
+
+```sh
+whisper secret set plugin.acme.shop.signing --environment production
+```
+
+`whisper serve` reads it once, at its start, so start the server again after a change. The plugin never gets it: WhisperCMS checks each message itself,
+and calls the plugin only for those that are proven. While the secret is not stored, or does not fit the form that the endpoint names, the server warns at the
+start, and the endpoint answers 503. After a plugin is removed, `whisper secret remove` removes its secrets; nothing else does.
 
 ## Backup and restore
 

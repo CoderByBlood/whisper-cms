@@ -13,7 +13,7 @@ use application::extensions::{
 use application::proposals::Made;
 use application::serving::FoundItem;
 use domain::content::ContentKind;
-use domain::extension::{Capability, Need, PluginOrder};
+use domain::extension::{Capability, ModuleShape, Need, PluginOrder};
 use domain::policy::Grants;
 use domain::repository::CommitId;
 use testkit::fakes::{
@@ -37,7 +37,8 @@ pub struct Plugin<'a> {
 }
 
 /// All that is requested and may be granted.
-pub const ALL: [Capability; 3] = [
+pub const ALL: [Capability; 4] = [
+    Capability::ServeEndpoints,
     Capability::ObserveRequests,
     Capability::EmitEvents,
     Capability::ProposeResponses,
@@ -68,6 +69,22 @@ pub fn viewed(price: u32) -> String {
     format!(r#"{{"event":"viewed","data":{{"product":"secret-7","price":{price}}}}}"#)
 }
 
+/// What the module of `plugin` exports: a handler of what it has.
+fn shape(plugin: &Plugin<'_>) -> ModuleShape {
+    let events = modules::echoing_shape();
+    if !plugin.tables.contains("[endpoints.") {
+        return events;
+    }
+    let mut shape = modules::replying_shape();
+    if !plugin.events.is_empty() || plugin.tables.contains("[listens.") {
+        let handler = |(name, _): &(String, _)| name == "whispercms_event";
+        shape
+            .exports
+            .extend(events.exports.into_iter().filter(handler));
+    }
+    shape
+}
+
 /// `plugins`, loaded.
 pub fn load(plugins: &[Plugin<'_>]) -> LoadedExtensions<Vec<u8>> {
     let files = plugins
@@ -81,6 +98,9 @@ pub fn load(plugins: &[Plugin<'_>]) -> LoadedExtensions<Vec<u8>> {
             if plugin.tables.contains("[emits.") {
                 package = package.requesting(Capability::EmitEvents, Need::Optional);
             }
+            if plugin.tables.contains("[endpoints.") {
+                package = package.requesting(Capability::ServeEndpoints, Need::Optional);
+            }
             let package = package
                 .stating(plugin.tables)
                 .with("module.wasm", &module(plugin.id));
@@ -91,7 +111,7 @@ pub fn load(plugins: &[Plugin<'_>]) -> LoadedExtensions<Vec<u8>> {
         });
     let mut shop = Shop::new(files);
     for plugin in plugins {
-        let shape = modules::echoing_shape();
+        let shape = shape(plugin);
         shop.modules = shop.modules.shaping(&module(plugin.id), shape);
     }
     let grants = plugins.iter().map(|plugin| {
@@ -190,7 +210,9 @@ pub fn ran(sandbox: &FakeSandbox, plugins: &[Plugin<'_>]) -> Vec<(String, String
             let plugin = plugins.iter().find(|one| module(one.id) == *ran);
             let event = match call.event.unwrap() {
                 Occurrence::Host(event) => event.name().to_string(),
-                Occurrence::Plugin { event, during } => format!("{during} > {}", event.name()),
+                Occurrence::Plugin { event, during } => {
+                    format!("{} > {}", during.as_str(), event.name())
+                }
             };
             (plugin.unwrap().id.to_owned(), event)
         })

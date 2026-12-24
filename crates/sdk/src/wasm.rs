@@ -1,4 +1,4 @@
-//! The bridge to the host on `wasm32`: the imports of host interface 0.3.3, and what the exports of
+//! The bridge to the host on `wasm32`: the imports of host interface 0.3.4, and what the exports of
 //! `plugin!` and `theme!` call (specs/024-extension-sdk research R3, R9; specs/025-theme-runtime). It is the only code of the
 //! SDK that is not safe Rust, because calling an import is reachable only through FFI.
 
@@ -44,6 +44,19 @@ unsafe extern "C" {
     /// `emit(address, length) -> result`.
     #[link_name = "emit"]
     fn plugin_events_emit(address: *const u8, length: i32) -> i32;
+}
+
+#[link(wasm_import_module = "whispercms:endpoint")]
+unsafe extern "C" {
+    /// `request(address, capacity) -> length`.
+    #[link_name = "request"]
+    fn endpoint_request(address: *mut u8, capacity: i32) -> i32;
+    /// `message(address, capacity) -> length`.
+    #[link_name = "message"]
+    fn endpoint_message(address: *mut u8, capacity: i32) -> i32;
+    /// `answer(head, head length, content, content length) -> result`.
+    #[link_name = "answer"]
+    fn endpoint_answer(head: *const u8, head_length: i32, content: *const u8, length: i32) -> i32;
 }
 
 #[link(wasm_import_module = "whispercms:theme")]
@@ -115,9 +128,34 @@ impl Host for Wasm {
 
     fn write_event(&self, event: &[u8]) -> i32 {
         // SAFETY: the host reads only the bytes of `event`, which are borrowed here, in this module's
-        // memory, and faults the invocation for any byte outside it (host interface 0.3.3). It keeps no
+        // memory, and faults the invocation for any byte outside it (host interface 0.3.4). It keeps no
         // reference to them after it returns.
         unsafe { plugin_events_emit(event.as_ptr(), length(event)) }
+    }
+
+    fn read_endpoint(&self, into: &mut [u8]) -> i32 {
+        // SAFETY: the host writes at most `length(into)` bytes at `into.as_mut_ptr()`, which `into`
+        // owns exclusively here, in this module's memory, and only when all of them fit; it faults the
+        // invocation for any byte outside the memory (host interface 0.3.4). Any bytes are a valid `u8`.
+        unsafe { endpoint_request(into.as_mut_ptr(), length(into)) }
+    }
+
+    fn read_message(&self, into: &mut [u8]) -> i32 {
+        // SAFETY: as in `read_endpoint`.
+        unsafe { endpoint_message(into.as_mut_ptr(), length(into)) }
+    }
+
+    fn write_answer(&self, head: &[u8], content: &[u8]) -> i32 {
+        // SAFETY: the host reads only the bytes of `head` and `content`, which are borrowed here, in this
+        // module's memory, and keeps no reference to them after it returns (host interface 0.3.4).
+        unsafe {
+            endpoint_answer(
+                head.as_ptr(),
+                length(head),
+                content.as_ptr(),
+                length(content),
+            )
+        }
     }
 }
 
@@ -188,6 +226,15 @@ pub fn start_export(handlers: &Handlers<Wasm>) {
 pub fn event_export(event: i32, length: i32, handlers: &Handlers<Wasm>) {
     report_panics();
     if crate::dispatch::dispatch(&Wasm, event, length, handlers).is_err() {
+        core::arch::wasm32::unreachable();
+    }
+}
+
+/// The body of `whispercms_endpoint`: traps when the request cannot be answered.
+#[doc(hidden)]
+pub fn endpoint_export(number: i32, length: i32, handlers: &Handlers<Wasm>) {
+    report_panics();
+    if crate::dispatch::answer(&Wasm, number, length, handlers).is_err() {
         core::arch::wasm32::unreachable();
     }
 }

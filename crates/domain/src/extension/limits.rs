@@ -10,7 +10,8 @@ pub struct InvocationLimits {
     pub work: u64,
     /// Its time, the wait for a free place included.
     pub time: Duration,
-    /// The work between two looks at the clock.
+    /// The work between two looks at the clock. A call that may do only a part of the work gets as large a
+    /// part of this, so that its time is looked at as often.
     pub portion: u64,
     /// The bytes of its memory.
     pub memory: usize,
@@ -35,7 +36,7 @@ impl InvocationLimits {
     pub const STANDARD: Self = Self {
         work: 20_000_000,
         time: Duration::from_millis(100),
-        portion: 1_000_000,
+        portion: 200_000,
         memory: 16 << 20,
         table_entries: 50_000,
         tables: 10,

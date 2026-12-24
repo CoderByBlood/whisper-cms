@@ -18,6 +18,7 @@ use application::telemetry::catalogue::{
 };
 use application::telemetry::{Label, Metrics};
 use domain::address::HEALTH_ADDRESS;
+use domain::ingress::VisitorAddress;
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{CONNECTION, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Request, Response, Version};
@@ -27,7 +28,8 @@ use tokio::sync::Semaphore;
 use tokio::task::spawn_blocking;
 
 use crate::budget::Asking;
-use crate::ingress::{Admitted, Decided, Ingress, Way};
+use crate::endpoint::{self, Call, Endpoints};
+use crate::ingress::{Admitted, Decided, Ingress, Preparing, Share, Way};
 use crate::media::deliver;
 use crate::page::{self, Pending, Room};
 use crate::pages::{self, Page};
@@ -40,12 +42,13 @@ pub(crate) struct Site<A, P, C, M> {
     answers: Arc<A>,
     /// Runs the phases of each request that is answered from the site.
     pub(crate) phases: Arc<P>,
-    clock: C,
+    pub(crate) clock: C,
     pub(crate) metrics: M,
     asked: Asked,
     pub(crate) ingress: Ingress,
     references: References,
     room: Room,
+    pub(crate) endpoints: Endpoints,
     /// Each request has a permit until it is finalized.
     unfinished: Arc<Semaphore>,
     /// The places of requests that are being finalized. The others wait, without a thread.
@@ -64,6 +67,10 @@ fn finalizing() -> usize {
 }
 
 impl<A, P, C, M> Site<A, P, C, M> {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is one part of the server, made in one place"
+    )]
     pub(crate) fn new(
         answers: Arc<A>,
         phases: Arc<P>,
@@ -72,6 +79,7 @@ impl<A, P, C, M> Site<A, P, C, M> {
         asked: Asked,
         ingress: Ingress,
         room: Room,
+        endpoints: Endpoints,
     ) -> Self {
         Self {
             answers,
@@ -85,10 +93,16 @@ impl<A, P, C, M> Site<A, P, C, M> {
                 next: AtomicU64::new(1),
             },
             room,
+            endpoints,
             // As many as every platform allows: a semaphore holds an eighth of a `usize`.
             unfinished: Arc::new(Semaphore::new(REQUESTS as usize)),
             finalizing: Arc::new(Semaphore::new(finalizing())),
         }
+    }
+
+    /// The page for a request that failed for `reason`, which only the log has.
+    pub(crate) fn failed(&self, reason: &str) -> Page {
+        failed(&self.references, reason)
     }
 
     /// Returns once every request that was answered is finalized. Call it when no more can come.
@@ -141,6 +155,10 @@ pub(crate) enum Outcome {
     OtherHost,
     ToHttps,
     Proof,
+    Endpoint,
+    EndpointUnavailable,
+    Unproven,
+    MessageTooSlow,
 }
 
 impl Outcome {
@@ -181,12 +199,51 @@ impl Outcome {
             Self::OtherHost => "other_host",
             Self::ToHttps => "to_https",
             Self::Proof => "proof",
+            Self::Endpoint => "endpoint",
+            Self::EndpointUnavailable => "endpoint_unavailable",
+            Self::Unproven => "unproven",
+            Self::MessageTooSlow => "message_too_slow",
         }
     }
 }
 
 /// An answer, and what is recorded of it.
 type Reply<F> = (Outcome, Response<Content<F>>);
+
+/// A request that is answered from the site or by a plugin.
+pub(crate) struct Asks {
+    pub(crate) wanted: Admitted,
+    pub(crate) headers: HeaderMap,
+    /// Whose share of the server it takes, if that is known.
+    pub(crate) visitor: Option<VisitorAddress>,
+    /// The span of the request.
+    pub(crate) span: tracing::Span,
+}
+
+/// An answer, and what is held until it is sent.
+pub(crate) struct Answered<F, S> {
+    pub(crate) reply: Reply<F>,
+    /// The phases of the request, if it had any.
+    pub(crate) applied: Option<Applied<S>>,
+    pub(crate) share: Option<Share>,
+    /// Kept until there is room for the page, so that one visitor's pages do not wait without end.
+    pub(crate) preparing: Option<Preparing>,
+    /// Whether the request has a body that was not read to its end.
+    pub(crate) unread: bool,
+}
+
+impl<F, S> Answered<F, S> {
+    /// A `reply` for which nothing was asked.
+    pub(crate) const fn by_server(reply: Reply<F>, unread: bool) -> Self {
+        Self {
+            reply,
+            applied: None,
+            share: None,
+            preparing: None,
+            unread,
+        }
+    }
+}
 
 /// Whose requests are answered, and how they reached the server.
 pub(crate) struct Visit<A, P, C, M> {
@@ -229,7 +286,11 @@ where
         telling,
         visitor,
         admitted,
-    } = site.ingress.decide(peer, &port, &request);
+        endpoint,
+    } = {
+        let endpoints = site.phases.endpoints().table();
+        site.ingress.decide(peer, &port, endpoints, &request)
+    };
     let http2 = request.version() == Version::HTTP_2;
     let protocol = protocol(request.version());
     let span = request_span(way);
@@ -241,34 +302,40 @@ where
             Ok(wanted)
         }
     });
-    let mut share = None;
-    // Kept until there is room for the page, so that one visitor's pages do not wait without end.
-    let mut preparing = None;
-    let mut applied = None;
-    let (outcome, mut answer) = match wanted {
-        Err((outcome, page)) => (outcome, page.map(Content::Ready)),
-        Ok(wanted) => {
-            // One visitor's answers wait for each other, and nobody else's do.
-            if let Some(visitor) = visitor {
-                share = Some(site.ingress.share(visitor).await);
-            }
-            preparing = match &share {
-                Some(share) => Some(share.prepare().await),
-                None => None,
+    let headers = std::mem::take(request.headers_mut());
+    let asking_for = wanted.map(|wanted| Asks {
+        wanted,
+        headers,
+        visitor,
+        span: span.clone(),
+    });
+    let Answered {
+        reply: (outcome, mut answer),
+        applied,
+        share,
+        preparing,
+        unread,
+    } = match (asking_for, endpoint) {
+        (Err((outcome, page)), _) => {
+            Answered::by_server((outcome, page.map(Content::Ready)), has_body)
+        }
+        (Ok(asks), Some(found)) => {
+            let method = request.method().clone();
+            let call = Call {
+                found,
+                method,
+                body: request.into_body(),
+                asking: asking.as_ref(),
             };
-            let (visiting, inside) = (Arc::clone(&site), span.clone());
-            let headers = std::mem::take(request.headers_mut());
-            let moment = (site.clock)();
+            endpoint::answer(&site, asks, call).await
+        }
+        (Ok(asks), None) => {
             let sizes = if http2 { Sizes::HTTP_2 } else { Sizes::HTTP_1 };
-            let answered = spawn_blocking(move || {
-                inside.in_scope(|| answer_and_observe(&visiting, &wanted, &headers, moment, sizes))
-            });
-            let (reply, done) = answered.await.unwrap_or_else(|_| {
-                let page = span.in_scope(|| failed(&site.references, "answering it panicked"));
-                ((Outcome::Failed, page.map(Content::Ready)), None)
-            });
-            applied = done;
-            reply
+            let answered = from_site(&site, asks, sizes).await;
+            Answered {
+                unread: has_body,
+                ..answered
+            }
         }
     };
     telling.tell(answer.headers_mut());
@@ -276,14 +343,15 @@ where
         // Its headers, the length included, are those of the answer to `GET`.
         *answer.body_mut() = Content::Ready(Bytes::new());
     }
-    if let (Outcome::Page | Outcome::BuiltIn, Content::Ready(bytes)) = (outcome, answer.body_mut())
+    if let (Outcome::Page | Outcome::BuiltIn | Outcome::Endpoint, Content::Ready(bytes)) =
+        (outcome, answer.body_mut())
     {
         *bytes = site.room.take(std::mem::take(bytes)).await;
     }
     drop(preparing);
     // Over HTTP/2, only the request ends. A finishing server closes the connection as well; the
     // visitor is told here, as the connection may not have noticed yet.
-    if (has_body || site.asked.finishing()) && !http2 {
+    if (unread || site.asked.finishing()) && !http2 {
         answer
             .headers_mut()
             .insert(CONNECTION, HeaderValue::from_static("close"));
@@ -308,6 +376,54 @@ where
     });
     Ok(answer.map(|content| AnswerBody::new(content, share, asking, finish)))
 }
+
+/// The answer of `site` to `asks`, whose files are sent in pieces of these `sizes`.
+async fn from_site<A, P, C, M>(
+    site: &Arc<Site<A, P, C, M>>,
+    asks: Asks,
+    sizes: Sizes,
+) -> Answered<A::File, P::State>
+where
+    A: Answers,
+    P: RequestPhases,
+    C: Fn() -> Timestamp + Send + Sync + 'static,
+    M: Metrics + Send + Sync + 'static,
+{
+    let Asks {
+        wanted,
+        headers,
+        visitor,
+        span,
+    } = asks;
+    // One visitor's answers wait for each other, and nobody else's do.
+    let share = match visitor {
+        Some(visitor) => Some(site.ingress.share(visitor).await),
+        None => None,
+    };
+    let preparing = match &share {
+        Some(share) => Some(share.prepare().await),
+        None => None,
+    };
+    let (visiting, inside) = (Arc::clone(site), span.clone());
+    let moment = (site.clock)();
+    let answered = spawn_blocking(move || {
+        inside.in_scope(|| answer_and_observe(&visiting, &wanted, &headers, moment, sizes))
+    });
+    let (reply, applied) = answered.await.unwrap_or_else(|_| {
+        let page = span.in_scope(|| site.failed(PANICKED));
+        ((Outcome::Failed, page.map(Content::Ready)), None)
+    });
+    Answered {
+        reply,
+        applied,
+        share,
+        preparing,
+        unread: false,
+    }
+}
+
+/// Why a request failed whose answering ended in a panic.
+pub(crate) const PANICKED: &str = "answering it panicked";
 
 /// The answer of `site` to `wanted` with `headers`, or the page of its failure, made in the phases
 /// before it is sent. Blocks.
@@ -359,7 +475,7 @@ where
 }
 
 /// Adds the headers of `trace` to `headers`.
-fn show(trace: TraceHeaders, headers: &mut HeaderMap) {
+pub(crate) fn show(trace: TraceHeaders, headers: &mut HeaderMap) {
     let shown = trace.into_iter().filter_map(|(name, value)| {
         let value = HeaderValue::from_str(&value).ok();
         value.map(|value| (HeaderName::from_static(name), value))
@@ -368,7 +484,7 @@ fn show(trace: TraceHeaders, headers: &mut HeaderMap) {
 }
 
 /// What the phases of a request are told of `answer`.
-fn facts<B>(answer: &Response<B>) -> AnswerFacts {
+pub(crate) fn facts<B>(answer: &Response<B>) -> AnswerFacts {
     AnswerFacts {
         status: answer.status().as_u16(),
         headers: pairs(answer.headers()),
@@ -376,7 +492,7 @@ fn facts<B>(answer: &Response<B>) -> AnswerFacts {
 }
 
 /// What `wanted` asked with `headers`, as the phases of a request and the theme are told.
-fn asked(wanted: &Admitted, headers: &HeaderMap) -> RequestFacts {
+pub(crate) fn asked(wanted: &Admitted, headers: &HeaderMap) -> RequestFacts {
     RequestFacts {
         method: if wanted.head_only() { "HEAD" } else { "GET" }.to_owned(),
         path: wanted.path().to_owned(),

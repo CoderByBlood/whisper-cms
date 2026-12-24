@@ -1,11 +1,11 @@
 //! The table of handlers, and the dispatcher that calls them (specs/024-extension-sdk
 //! data-model.md, *Handler registration*).
 
-use crate::host::{read_data, read_event};
+use crate::host::{read_all, read_data, read_event};
 use crate::plugin_event::{Values, told};
 use crate::{
-    ContentResolved, Event, Host, ReadError, RequestReceived, ResponseAnswering, ResponseSent,
-    SystemStarted, SystemStopping,
+    Answer, ContentResolved, EndpointRequest, Event, Host, ReadError, RequestReceived,
+    ResponseAnswering, ResponseSent, SystemStarted, SystemStopping,
 };
 
 /// A handler of the event `E`, given the host `H`.
@@ -14,6 +14,9 @@ pub type Handler<E, H> = fn(&E, &H);
 /// What handles the events of other plugins, each given by its name and its values. Only
 /// [`plugin!`](crate::plugin) makes one.
 pub type PluginHandlers<H> = fn(&H, &str, &Values) -> Result<(), ReadError>;
+
+/// What answers at the endpoints, each given by its number. Only [`plugin!`](crate::plugin) makes one.
+pub type EndpointHandlers<H> = fn(&H, i32, &EndpointRequest) -> Option<Answer>;
 
 /// The number by which the host tells of an event of another plugin.
 const OF_A_PLUGIN: i32 = 7;
@@ -46,6 +49,9 @@ pub struct Handlers<H> {
     /// The events of other plugins that [`plugin!`](crate::plugin) lists in `events`: handles the one with this name, or
     /// does nothing.
     pub plugin_events: Option<PluginHandlers<H>>,
+    /// The endpoints that [`plugin!`](crate::plugin) lists in `endpoints`: answers at the one with this
+    /// number, if there is one.
+    pub endpoints: Option<EndpointHandlers<H>>,
 }
 
 impl<H> Handlers<H> {
@@ -59,6 +65,7 @@ impl<H> Handlers<H> {
         system_started: None,
         system_stopping: None,
         plugin_events: None,
+        endpoints: None,
     };
 }
 
@@ -91,6 +98,43 @@ pub fn dispatch<H: Host>(
         SystemStopping::NUMBER => run(host, capacity, handlers.system_stopping),
         OF_A_PLUGIN => run_plugin_event(host, capacity, handlers.plugin_events),
         _ => Ok(()),
+    }
+}
+
+/// Answers the request to the endpoint numbered `number`, whose data has `length` bytes. Only the exports
+/// of [`plugin!`](crate::plugin) call it.
+///
+/// # Errors
+///
+/// [`Failed`], after writing the reason at the error level, when there is no such endpoint, or the
+/// request cannot be read.
+#[doc(hidden)]
+pub fn answer<H: Host>(
+    host: &H,
+    number: i32,
+    length: i32,
+    handlers: &Handlers<H>,
+) -> Result<(), Failed> {
+    let capacity = usize::try_from(length).unwrap_or(0);
+    let told = read_all(capacity, |into| host.read_endpoint(into));
+    let message = |bytes| read_all(bytes, |into| host.read_message(into)).ok();
+    let request = told
+        .ok()
+        .and_then(|told| EndpointRequest::read(&told, message));
+    let answer = request.ok_or("its request cannot be read").map(|request| {
+        let answer = handlers.endpoints;
+        answer.and_then(|answer| answer(host, number, &request))
+    });
+    match answer.and_then(|answer| answer.ok_or("the plugin has no such endpoint")) {
+        Ok(answer) => {
+            let _: i32 = host.write_answer(&answer.head(), answer.bytes());
+            Ok(())
+        }
+        Err(why) => {
+            // The invocation ends now, whether or not the line was taken.
+            let _ = host.error(&format!("endpoint {number} could not be answered: {why}"));
+            Err(Failed)
+        }
     }
 }
 

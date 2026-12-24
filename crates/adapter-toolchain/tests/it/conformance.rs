@@ -5,6 +5,7 @@ use std::fs;
 
 use adapter_toolchain::{Compilers, Folders};
 use application::extensions::RawSettings;
+use domain::endpoint::{Endpoint, EndpointName, Endpoints, WrittenEndpoint, WrittenProof};
 use domain::extension::project::Language;
 use domain::extension::{EventName, ShownText};
 use domain::plugin_event::{
@@ -36,6 +37,76 @@ fn small_routes(first: [&str; 3]) -> Result<Routes, String> {
     let routes: Result<Vec<Route>, _> = all.map(Route::parse).collect();
     let routes = routes.map_err(|error| error.to_string())?;
     Routes::new(routes).map_err(|problems| format!("{problems:?}"))
+}
+
+/// The endpoints of the fixture `endpoints`.
+fn served() -> Result<Endpoints, String> {
+    let read = |path| WrittenEndpoint {
+        method: Some("GET"),
+        path: Some(path),
+        ..WrittenEndpoint::default()
+    };
+    let gets = |path| WrittenEndpoint {
+        method: Some("POST"),
+        ..read(path)
+    };
+    let proven = |path, signature, token, secret| WrittenEndpoint {
+        proof: Some(WrittenProof {
+            signature,
+            token,
+            secret: Some(secret),
+        }),
+        ..gets(path)
+    };
+    let signed = |path, form| proven(path, Some(form), None, "signing");
+    let status = "Answers with a status alone, or leads to another address.";
+    let all = [
+        (
+            "status",
+            WrittenEndpoint {
+                description: Some(status),
+                ..read("status/{code}")
+            },
+        ),
+        ("kinds", read("kinds/{kind}")),
+        ("shorts", read("shorts/{which}")),
+        ("wrong", read("wrong/{which}")),
+        (
+            "echo",
+            WrittenEndpoint {
+                description: Some("Says what it was told."),
+                headers: vec!["x-kind", "webhook-id"],
+                largest_message: Some(64),
+                ..gets("echo/{name}/{other}")
+            },
+        ),
+        (
+            "which-are-text",
+            WrittenEndpoint {
+                description: Some("Says which parts of the message are text."),
+                largest_message: Some(1 << 20),
+                ..gets("texts")
+            },
+        ),
+        ("github", signed("github", "github")),
+        ("stripe", signed("stripe", "stripe")),
+        ("shopify", signed("shopify", "shopify")),
+        ("slack", signed("slack", "slack")),
+        ("standard", signed("standard", "standard-webhooks")),
+        (
+            "token",
+            proven("token", None, Some("x-gitlab-token"), "gitlab"),
+        ),
+    ];
+    let all: Result<_, String> = all
+        .iter()
+        .map(|(name, written)| {
+            let name = EndpointName::new(name).map_err(|error| error.to_string())?;
+            let read = Endpoint::read(written).map_err(|problems| format!("{problems:?}"))?;
+            Ok((name, read))
+        })
+        .collect();
+    Endpoints::new(all?).map_err(|conflicts| format!("{conflicts:?}"))
 }
 
 /// The shape of the event `everything.sent` of the fixture `emitter`: a value of every type, and one more
@@ -74,7 +145,18 @@ fn shaped<'a>(values: impl Iterator<Item = (&'a str, &'a str)>) -> Result<EventS
 }
 
 #[test]
-fn the_compilers_say_which_events_of_plugins_a_project_declares() -> Result<(), String> {
+fn the_compilers_say_which_events_of_plugins_a_project_in_rust_declares() -> Result<(), String> {
+    events_of_plugins(Language::Rust)
+}
+
+#[test]
+fn the_compilers_say_which_events_of_plugins_one_in_assemblyscript_declares() -> Result<(), String>
+{
+    events_of_plugins(Language::AssemblyScript)
+}
+
+/// Checks the fixtures `emitter` and `subscriber` of `language`.
+fn events_of_plugins(language: Language) -> Result<(), String> {
     let root = scratch()?;
     let [both, neither] = ["both", "neither"].map(|name| root.path().join(name));
     write(&both, &[("Cargo.toml", ""), ("package.json", "{}")])?;
@@ -115,39 +197,68 @@ fn the_compilers_say_which_events_of_plugins_a_project_declares() -> Result<(), 
     let optional = ["log", "fixtures/emitter:numbers.sent"];
     let subscriber = named("subscriber", "Subscriber", &optional, hears);
     let started = BTreeSet::from([EventName::SystemStarted]);
-    for language in Language::ALL {
-        for (name, settings, handled, emits, listens) in [
-            ("emitter", &emitter, &started, Some(&emits), None),
-            (
-                "subscriber",
-                &subscriber,
-                &BTreeSet::new(),
-                None,
-                Some(&listens),
-            ),
-        ] {
-            toolchain::check(
-                &Compilers::new(),
-                &toolchain::Projects {
-                    missing: &root.path().join("missing"),
-                    both: &both,
-                    neither: &neither,
-                    good: &fixture(language.as_str(), name),
-                    language,
-                    settings,
-                    handled,
-                    emits,
-                    listens,
-                    routes: None,
-                },
-            )?;
-        }
+    for (name, settings, handled, emits, listens) in [
+        ("emitter", &emitter, &started, Some(&emits), None),
+        (
+            "subscriber",
+            &subscriber,
+            &BTreeSet::new(),
+            None,
+            Some(&listens),
+        ),
+    ] {
+        toolchain::check(
+            &Compilers::new(),
+            &toolchain::Projects {
+                missing: &root.path().join("missing"),
+                both: &both,
+                neither: &neither,
+                good: &fixture(language.as_str(), name),
+                language,
+                settings,
+                handled,
+                emits,
+                listens,
+                endpoints: None,
+                routes: None,
+            },
+        )?;
     }
     Ok(())
 }
 
 #[test]
-fn the_compilers_conform_in_both_languages() -> Result<(), String> {
+fn the_compilers_conform_with_a_plugin_in_rust() -> Result<(), String> {
+    conform(Language::Rust, "hello")
+}
+
+#[test]
+fn the_compilers_conform_with_a_theme_in_rust() -> Result<(), String> {
+    conform(Language::Rust, "theme-small")
+}
+
+#[test]
+fn the_compilers_conform_with_endpoints_in_rust() -> Result<(), String> {
+    conform(Language::Rust, "endpoints")
+}
+
+#[test]
+fn the_compilers_conform_with_a_plugin_in_assemblyscript() -> Result<(), String> {
+    conform(Language::AssemblyScript, "hello")
+}
+
+#[test]
+fn the_compilers_conform_with_a_theme_in_assemblyscript() -> Result<(), String> {
+    conform(Language::AssemblyScript, "theme-small")
+}
+
+#[test]
+fn the_compilers_conform_with_endpoints_in_assemblyscript() -> Result<(), String> {
+    conform(Language::AssemblyScript, "endpoints")
+}
+
+/// Checks the fixture `project` of `language`. One at a time, as a test has only so long.
+fn conform(language: Language, project: &str) -> Result<(), String> {
     let root = scratch()?;
     let both = root.path().join("both");
     let neither = root.path().join("neither");
@@ -157,43 +268,43 @@ fn the_compilers_conform_in_both_languages() -> Result<(), String> {
     let settings = hello("Logs the path of each request.");
     // Those of Rust are in the order of the source, and those of AssemblyScript in that of the
     // documentation, before those of `package.json`.
-    let in_rust = small_routes(["GET fallback", "GET home", "GET post"])?;
-    let in_assemblyscript = small_routes(["GET home", "GET post", "GET fallback"])?;
+    let routes = small_routes(match language {
+        Language::Rust => ["GET fallback", "GET home", "GET post"],
+        Language::AssemblyScript => ["GET home", "GET post", "GET fallback"],
+    })?;
     let small = RawSettings {
         id: Some("fixtures/theme-small".to_owned()),
         name: Some("Small theme".to_owned()),
         ..hello("Answers the front page, posts, categories, and an address of its own.")
     };
-    for (language, folder, routes) in [
-        (Language::Rust, "rust", &in_rust),
-        (
-            Language::AssemblyScript,
-            "assemblyscript",
-            &in_assemblyscript,
-        ),
-    ] {
-        for (name, settings, handled, routes) in [
-            ("hello", &settings, &handled, None),
-            ("theme-small", &small, &BTreeSet::new(), Some(routes)),
-        ] {
-            toolchain::check(
-                &Compilers::new(),
-                &toolchain::Projects {
-                    missing: &root.path().join("missing"),
-                    both: &both,
-                    neither: &neither,
-                    good: &fixture(folder, name),
-                    language,
-                    settings,
-                    handled,
-                    emits: None,
-                    listens: None,
-                    routes,
-                },
-            )?;
-        }
-    }
-    Ok(())
+    let answers = RawSettings {
+        id: Some("fixtures/endpoints".to_owned()),
+        name: Some("Endpoints".to_owned()),
+        optional: vec!["log".to_owned()],
+        ..hello("Answers with every status, type, and header, and to every form of proof.")
+    };
+    let served = served()?;
+    let (settings, handled) = match project {
+        "theme-small" => (&small, &BTreeSet::new()),
+        "endpoints" => (&answers, &BTreeSet::new()),
+        _ => (&settings, &handled),
+    };
+    toolchain::check(
+        &Compilers::new(),
+        &toolchain::Projects {
+            missing: &root.path().join("missing"),
+            both: &both,
+            neither: &neither,
+            good: &fixture(language.as_str(), project),
+            language,
+            settings,
+            handled,
+            emits: None,
+            listens: None,
+            endpoints: (project == "endpoints").then_some(&served),
+            routes: (project == "theme-small").then_some(&routes),
+        },
+    )
 }
 
 #[test]

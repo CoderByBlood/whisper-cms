@@ -2,7 +2,9 @@
 //! what each step expects, and how what happened compares
 //! (specs/024-extension-sdk/data-model.md, *Tests*; contracts/test-file.md;
 //! specs/025-theme-runtime/contracts/test-file.md; specs/026-plugin-response-proposals/contracts/test-file.md;
-//! specs/081-plugin-events/contracts/test-file.md).
+//! specs/081-plugin-events/contracts/test-file.md; specs/027-plugin-endpoints/contracts/test-file.md).
+
+mod request;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -13,9 +15,12 @@ use super::{Capability, Ending, Event, EventName, HostCall, Requests};
 use crate::content::ContentKind;
 use crate::plugin_event::{Emission, EmitRefusal, PluginEvent};
 use crate::policy::ExtensionId;
+use crate::proof::SecretLabel;
 use crate::proposal::{Decision, Proposal, ProposalRefusal, ScriptSources};
 use crate::repository::CommitId;
 use crate::template::Value;
+
+pub use request::{EndpointSent, ExpectedReply, MadeUpSecret, Replied, SignedBy};
 
 /// A file of tests.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -46,8 +51,10 @@ impl TestFile {
 pub struct Trial {
     /// Its name, unique in its file.
     pub name: String,
-    /// The moment of every request; every test that asks for an address has it.
+    /// The moment of every request; every test that asks for an address or an endpoint has it.
     pub moment: Option<Timestamp>,
+    /// The secrets that the plugin has, by what it calls them.
+    pub secrets: BTreeMap<SecretLabel, MadeUpSecret>,
     /// What the site grants; `None` grants everything the manifest requests.
     pub grants: Option<BTreeSet<Capability>>,
     /// The addresses that the site lets scripts come from; `None` for those the manifest wants.
@@ -64,6 +71,13 @@ impl Trial {
     pub fn asks(&self) -> bool {
         let asks = |step: &Step| matches!(step.sent, Sent::Get(_));
         self.steps.iter().any(asks)
+    }
+
+    /// Whether a step of this is a request to an endpoint.
+    #[must_use]
+    pub fn calls(&self) -> bool {
+        let calls = |step: &Step| matches!(step.sent, Sent::Endpoint(_));
+        self.steps.iter().any(calls)
     }
 
     /// What the site grants, when the manifest requests `requests`.
@@ -98,6 +112,8 @@ pub enum Sent {
     },
     /// A visitor's request for a page, which a theme answers.
     Get(Get),
+    /// A request to an endpoint of the plugin.
+    Endpoint(EndpointSent),
 }
 
 /// A visitor's request for a page.
@@ -122,10 +138,15 @@ impl Get {
     /// ```
     #[must_use]
     pub fn parts(&self) -> (&str, Option<&str>) {
-        self.address
-            .split_once('?')
-            .map_or((&self.address, None), |(path, query)| (path, Some(query)))
+        parts(&self.address)
     }
+}
+
+/// The path of `address`, and the query after its `?` if there is one.
+fn parts(address: &str) -> (&str, Option<&str>) {
+    address
+        .split_once('?')
+        .map_or((address, None), |(path, query)| (path, Some(query)))
 }
 
 /// The inputs of an event: those that a server takes from a request, a response, or itself.
@@ -309,8 +330,15 @@ pub enum Outcome {
     NotSubscribed,
     /// It is in quarantine.
     Quarantined,
-    /// The host answers the address itself, such as with a redirect or a file (specs/025-theme-runtime).
+    /// The host answers the address itself, such as with a redirect or a file (specs/025-theme-runtime), or
+    /// as nothing of the plugin answers there (specs/027-plugin-endpoints).
     NotCalled,
+    /// The endpoint needs a secret that is not there.
+    NoSecret,
+    /// The message is larger than the endpoint takes.
+    TooLarge,
+    /// The request has no right proof.
+    Unproven,
 }
 
 impl Outcome {
@@ -328,6 +356,9 @@ impl Outcome {
         Self::NotSubscribed,
         Self::Quarantined,
         Self::NotCalled,
+        Self::NoSecret,
+        Self::TooLarge,
+        Self::Unproven,
     ];
 
     /// The name in test files and reports.
@@ -346,6 +377,9 @@ impl Outcome {
             Self::NotSubscribed => "not-subscribed",
             Self::Quarantined => "quarantined",
             Self::NotCalled => "not-called",
+            Self::NoSecret => "no-secret",
+            Self::TooLarge => "too-large",
+            Self::Unproven => "unproven",
         }
     }
 
@@ -462,6 +496,8 @@ pub struct Expectation {
     pub decisions: Option<Vec<Decision>>,
     /// What a theme answers.
     pub answer: ExpectedAnswer,
+    /// What an endpoint answers.
+    pub reply: ExpectedReply,
 }
 
 /// What a theme must answer. Only what is given is compared.
@@ -507,7 +543,7 @@ pub struct Answered {
 pub struct StepResult {
     /// How it came out.
     pub outcome: Outcome,
-    /// The reason of a fault, or why an answer cannot be used.
+    /// The reason of a fault, why an answer cannot be used, or what is wrong with a proof or a secret.
     pub fault: Option<String>,
     /// The lines that the extension wrote.
     pub lines: Vec<Line>,
@@ -532,6 +568,8 @@ pub struct StepResult {
     pub work: u64,
     /// What a theme answered; `None` for an event, and when it gave no answer that can be used.
     pub answer: Option<Answered>,
+    /// What a request to an endpoint was answered; `None` for any other step.
+    pub reply: Option<Replied>,
 }
 
 impl StepResult {
@@ -552,6 +590,7 @@ impl StepResult {
             decisions: Vec::new(),
             work: 0,
             answer: None,
+            reply: None,
         }
     }
 }
@@ -670,6 +709,7 @@ impl Expectation {
             .chain(events)
             .chain(decisions)
             .chain(self.answer.compare(found.answer.as_ref()))
+            .chain(self.reply.compare(found.reply.as_ref()))
             .collect()
     }
 

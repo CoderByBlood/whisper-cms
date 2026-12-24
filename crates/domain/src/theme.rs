@@ -4,7 +4,7 @@
 
 mod answer;
 mod asset;
-mod header;
+pub(crate) mod header;
 mod json;
 mod kind;
 mod lookup;
@@ -24,6 +24,6 @@ pub use lookup::{
     Lookup, LookupCondition, LookupItems, LookupLimits, LookupProblem, LookupTest, LookupValue,
     Selection,
 };
-pub use pattern::{Matched, RoutePattern};
+pub use pattern::RoutePattern;
 pub use request::RouteRequest;
 pub use route::{Route, RouteMethod, RouteProblem, RouteTarget, Routes, RoutesProblem};

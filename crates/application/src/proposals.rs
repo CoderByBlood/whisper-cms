@@ -69,6 +69,8 @@ pub enum Made<'a> {
     Page(&'a mut SitePage),
     /// Another address to ask at, as the theme says at this route, or a plugin when there is none.
     Detour(Option<&'a str>),
+    /// What an endpoint of a plugin answered. No proposal applies to it.
+    Endpoint,
     /// Anything else. No proposal applies to it.
     Other,
 }

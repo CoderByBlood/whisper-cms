@@ -10,6 +10,7 @@ use super::{
     MANIFEST_SCHEMA, Requests, path,
 };
 use crate::configuration::{InvalidValue, text};
+use crate::endpoint::{Endpoint, EndpointMethod, EndpointName, Endpoints, MessageLimit};
 use crate::plugin_event::{
     Declaration, EventShape, LocalEventName, PluginEventName, PluginSubscription,
 };
@@ -183,6 +184,8 @@ pub struct Manifest {
     pub emits: BTreeMap<LocalEventName, Declaration>,
     /// The events of other plugins that it subscribes to.
     pub listens: BTreeMap<PluginEventName, PluginSubscription>,
+    /// Its endpoints, which only a plugin has (specs/027-plugin-endpoints).
+    pub endpoints: Endpoints,
     /// The routes it answers: every theme has some, and no plugin (feature 25).
     pub routes: Option<Routes>,
     /// The language its templates are written in; themes only (feature 23).
@@ -218,6 +221,7 @@ impl Manifest {
             events: BTreeSet::new(),
             emits: BTreeMap::new(),
             listens: BTreeMap::new(),
+            endpoints: Endpoints::default(),
             routes: None,
             template_language: None,
             accepts: AcceptanceRules::default(),
@@ -323,6 +327,7 @@ impl Manifest {
             let values = values(&subscription.shape);
             format!("\n[listens.\"{name}\"]\nneed = {need}\n{values}")
         });
+        let endpoints = self.endpoints.all().iter().map(endpoint_table);
         let mut refused = self.accepts.refused().peekable();
         let accepts = refused.peek().map(|_| "\n[accepts]\n".to_owned());
         let refused = refused.map(|rule| format!("{} = false\n", rule.key()));
@@ -331,9 +336,45 @@ impl Manifest {
             .chain(tables)
             .chain(emits)
             .chain(listens)
+            .chain(endpoints)
             .chain(accepts.into_iter().chain(refused))
             .collect()
     }
+}
+
+/// The table of an endpoint: what differs from what one has that says nothing about it.
+fn endpoint_table((name, endpoint): (&EndpointName, &Endpoint)) -> String {
+    let headers: Vec<_> = endpoint
+        .headers()
+        .iter()
+        .map(|header| quoted(header.as_str()))
+        .collect();
+    let limit = Some(endpoint.limit()).filter(|limit| {
+        endpoint.method() == EndpointMethod::Post && *limit != MessageLimit::STANDARD
+    });
+    let lines = [
+        ("method", Some(quoted(endpoint.method().as_str()))),
+        ("path", Some(quoted(&endpoint.path().to_string()))),
+        (
+            "description",
+            endpoint.description().map(|text| quoted(text.as_str())),
+        ),
+        (
+            "headers",
+            (!headers.is_empty()).then(|| format!("[{}]", headers.join(", "))),
+        ),
+        (
+            "largest_message",
+            limit.map(|limit| limit.bytes().to_string()),
+        ),
+        ("proof", endpoint.proof().map(ToString::to_string)),
+    ];
+    let settings = lines
+        .into_iter()
+        .filter_map(|(key, value)| value.map(|value| format!("{key} = {value}\n")));
+    std::iter::once(format!("\n[endpoints.{name}]\n"))
+        .chain(settings)
+        .collect()
 }
 
 /// The setting `values` of an event with `shape`, or nothing if it has none.

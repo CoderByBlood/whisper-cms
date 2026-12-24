@@ -19,7 +19,7 @@ use super::report::{
     Done, Refusal, capabilities, events, extension_json, origin, plugin_events_of, refusals,
     routes, tell, title,
 };
-use super::{package_folder, ports, resolved};
+use super::{endpoints, package_folder, ports, resolved, site_origin};
 use crate::cli::ExtensionInstallArgs;
 use crate::instance::{current_directory, overrides, settings_location};
 use crate::report::ExitStatus;
@@ -60,6 +60,7 @@ pub fn run(args: &ExtensionInstallArgs, metrics: &impl Metrics) -> Result<Done, 
         );
     }
     tell(args.format, &installed.notices);
+    let origin = site_origin(&site, metrics);
     let path = installed
         .place
         .as_str()
@@ -72,15 +73,20 @@ pub fn run(args: &ExtensionInstallArgs, metrics: &impl Metrics) -> Result<Done, 
         InstallOutcome::Replaced { from } => ("replaced", from.as_ref().map(ToString::to_string)),
         InstallOutcome::Unchanged => ("unchanged", None),
     };
+    let by = (Some(&installed.policy), origin.as_deref());
     Ok(Done {
-        text: text(&installed, &path),
+        text: text(&installed, &path, origin.as_deref()),
         outcome,
         fields: json!({
-            "extension": extension_json(&installed.package, Some(&installed.policy)),
+            "extension": extension_json(&installed.package, by),
             "path": path,
             "replaced_version": replaced,
             "recovered": installed.recovered,
             "notices": notices_json(&installed.notices),
+            "endpoint_changes": installed.endpoints.iter().map(|(name, change)| json!({
+                "name": name.as_str(),
+                "change": change.as_str(),
+            })).collect::<Vec<_>>(),
         }),
     })
 }
@@ -119,8 +125,8 @@ fn refusal(installation: &Installation<'_>, error: InstallError) -> Refusal {
     }
 }
 
-/// The report for people on what was `installed` at `path`.
-fn text(installed: &Installed, path: &str) -> String {
+/// The report for people on what was `installed` at `path`, on the site that is `at` an address.
+fn text(installed: &Installed, path: &str, at: Option<&str>) -> String {
     let package = &installed.package;
     let manifest = package.manifest();
     let (id, version) = (manifest.id(), &manifest.version);
@@ -129,6 +135,8 @@ fn text(installed: &Installed, path: &str) -> String {
         some => format!("capabilities\n{some}"),
     } + &events(package)
         + &plugin_events_of(manifest)
+        + &endpoints::lines_of(manifest, at)
+        + &endpoints::changes(&installed.endpoints)
         + &routes(package)
         + &refusals(manifest);
     let what = match &installed.outcome {

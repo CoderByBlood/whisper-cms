@@ -275,41 +275,82 @@ fn unknown_event(file: &Path, position: Position, name: &str) -> Problem {
     .help(Some(help))
 }
 
-/// Whether `manifest` subscribes to any event.
-pub(super) fn handles(manifest: &Manifest) -> bool {
-    !manifest.events.is_empty() || !manifest.listens.is_empty()
+/// A handler that a module exports when, and only when, its manifest has something for it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Handler {
+    entry: EntryPoint,
+    /// What the manifest does that has something for it, and that has nothing.
+    does: [&'static str; 2],
+    /// The codes of a manifest without a handler, and of a handler without anything in the manifest.
+    codes: [ProblemCode; 2],
+    /// What to delete, and where to write what is missing.
+    help: [&'static str; 2],
 }
 
-/// The problem of a module of `shape` whose manifest subscribes to events or not, as `handles` says: a
-/// handler is exported when, and only when, it does.
-pub(super) fn handler(path: &Path, shape: &ModuleShape, handles: bool) -> Option<Problem> {
-    let export = EntryPoint::Event.export();
-    let exported = shape.exports.iter().any(|(name, _)| name == export);
-    match (handles, exported) {
-        (true, false) => Some(
-            Problem::new(
-                ProblemCode::EventsWithoutHandler,
-                path,
-                format!("the manifest subscribes to events, and the module exports no `{export}`"),
-            )
-            .help(Some(format!(
-                "export the function `{export}` of type {}, or delete `events` and `listens`",
-                EntryPoint::Event.signature()
-            ))),
-        ),
-        (false, true) => Some(
-            Problem::new(
-                ProblemCode::HandlerWithoutEvents,
-                path,
-                format!("the module exports `{export}`, and the manifest subscribes to no event"),
-            )
-            .help(Some(
-                "list the events it handles in `events` or `[listens]` of extension.toml, or delete \
-                 the export"
-                    .to_owned(),
-            )),
-        ),
-        _ => None,
+/// The handler of events, of WhisperCMS and of plugins.
+pub(super) const OF_EVENTS: Handler = Handler {
+    entry: EntryPoint::Event,
+    does: ["subscribes to events", "subscribes to no event"],
+    codes: [
+        ProblemCode::EventsWithoutHandler,
+        ProblemCode::HandlerWithoutEvents,
+    ],
+    help: [
+        "`events` and `listens`",
+        "list the events it handles in `events` or `[listens]` of extension.toml",
+    ],
+};
+
+/// The handler of endpoints.
+pub(super) const OF_ENDPOINTS: Handler = Handler {
+    entry: EntryPoint::Endpoint,
+    does: ["declares endpoints", "declares no endpoint"],
+    codes: [
+        ProblemCode::EndpointsWithoutHandler,
+        ProblemCode::HandlerWithoutEndpoints,
+    ],
+    help: [
+        "`[endpoints]`",
+        "declare each endpoint that it answers in `[endpoints]` of extension.toml",
+    ],
+};
+
+impl Handler {
+    /// The problem of the module at `path`, of `shape`, that exports it and is not `wanted` to, or the
+    /// reverse.
+    pub(super) fn unmatched(
+        &self,
+        path: &Path,
+        shape: &ModuleShape,
+        wanted: bool,
+    ) -> Option<Problem> {
+        let export = self.entry.export();
+        let exported = shape.exports.iter().any(|(name, _)| name == export);
+        let [does, does_not] = self.does;
+        let [without, unused] = self.codes;
+        let [table, declare] = self.help;
+        match (wanted, exported) {
+            (true, false) => Some(
+                Problem::new(
+                    without,
+                    path,
+                    format!("the manifest {does}, and the module exports no `{export}`"),
+                )
+                .help(Some(format!(
+                    "export the function `{export}` of type {}, or delete {table}",
+                    self.entry.signature()
+                ))),
+            ),
+            (false, true) => Some(
+                Problem::new(
+                    unused,
+                    path,
+                    format!("the module exports `{export}`, and the manifest {does_not}"),
+                )
+                .help(Some(format!("{declare}, or delete the export"))),
+            ),
+            _ => None,
+        }
     }
 }
 
@@ -322,6 +363,20 @@ pub(super) struct Wanted {
     pub(super) requests: Option<Requests>,
     /// Whether it subscribes to any event, of WhisperCMS or of a plugin.
     pub(super) handles: Option<bool>,
+    /// Whether it has endpoints.
+    pub(super) answers: Option<bool>,
+}
+
+impl Wanted {
+    /// What `manifest` asks for.
+    pub(super) fn of(manifest: &Manifest) -> Self {
+        Self {
+            kind: Some(manifest.kind),
+            requests: Some(manifest.capabilities.clone()),
+            handles: Some(!manifest.events.is_empty() || !manifest.listens.is_empty()),
+            answers: Some(!manifest.endpoints.is_empty()),
+        }
+    }
 }
 
 /// How the module at `path`, of `shape`, does not fit the host interface, and the kind and the

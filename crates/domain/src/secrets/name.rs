@@ -3,6 +3,8 @@
 use std::fmt;
 
 use crate::configuration::InvalidValue;
+use crate::policy::{ExtensionId, IdentityName};
+use crate::proof::SecretLabel;
 
 /// The name of a secret, such as `git.remote.token`: 1–128 characters, a lowercase ASCII letter
 /// first, then lowercase letters, digits, `.`, `-`, or `_` (FR-003). Names are not secret and may
@@ -67,6 +69,29 @@ impl SecretName {
     #[must_use]
     pub fn automatic_certificate() -> Self {
         Self("tls.automatic".to_owned())
+    }
+
+    /// The name of the secret that the plugin `id` calls `label`: `plugin.`, the publisher, the name,
+    /// and the label, with a `.` between them. In publisher and name, `.` is written `_.` and `_` is
+    /// written `__`, so no two plugins share a secret (specs/027-plugin-endpoints research R10).
+    ///
+    /// ```
+    /// use domain::policy::ExtensionId;
+    /// use domain::proof::SecretLabel;
+    /// use domain::secrets::SecretName;
+    ///
+    /// let name = SecretName::of_plugin(&ExtensionId::parse("acme/shop")?, &SecretLabel::new("signing")?)?;
+    /// assert_eq!(name.as_str(), "plugin.acme.shop.signing");
+    /// # Ok::<(), domain::configuration::InvalidValue>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::TooLong`] for more than [`Self::MAX`] characters.
+    pub fn of_plugin(id: &ExtensionId, label: &SecretLabel) -> Result<Self, InvalidValue> {
+        let escaped = |part: &IdentityName| part.as_str().replace('_', "__").replace('.', "_.");
+        let (publisher, name) = (escaped(id.publisher()), escaped(id.name()));
+        Self::checked(format!("plugin.{publisher}.{name}.{label}"))
     }
 
     /// The name.

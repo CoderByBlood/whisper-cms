@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use domain::configuration::BaseAddress;
 use domain::content::{ContentKind, TypeSlug};
 use domain::extension::trial::{
-    Answered, Difference, Expectation, ExpectedAnswer, Get, Inputs, Level, Line, Outcome, Sent,
-    Step, StepResult, TestFile, Trial,
+    Answered, Difference, EndpointSent, Expectation, ExpectedAnswer, ExpectedReply, Get, Inputs,
+    Level, Line, MadeUpSecret, Outcome, Replied, Sent, Step, StepResult, TestFile, Trial,
 };
 use domain::extension::{Capability, Ending, Event, EventName, HostCall, Need, Requests};
 use domain::html::RenderedContent;
@@ -190,6 +190,9 @@ fn outcomes_have_names_and_over_budget_admits_either_limit() {
             "not-subscribed",
             "quarantined",
             "not-called",
+            "no-secret",
+            "too-large",
+            "unproven",
         ]
     );
     assert!(Outcome::OverBudget.admits(Outcome::OutOfWork));
@@ -279,6 +282,7 @@ fn found() -> StepResult {
         decisions: vec![Decision::Applied, Decision::NotHere],
         work: 41,
         answer: None,
+        reply: None,
     }
 }
 
@@ -589,4 +593,92 @@ fn an_event_tells_the_path_and_whether_the_page_is_made() {
     ] {
         assert_eq!(of(name), (String::new(), true));
     }
+}
+
+/// A step that was answered `status` with `content` of the type `of`.
+fn replied(status: u16, of: &str, content: &[u8]) -> StepResult {
+    StepResult {
+        reply: Some(Replied {
+            status,
+            headers: headers(&[("content-type", of), ("location", "/a/")]),
+            content: content.to_vec(),
+        }),
+        ..StepResult::not_run(Outcome::Completed)
+    }
+}
+
+/// specs/027-plugin-endpoints/contracts/test-file.md.
+#[test]
+fn what_an_endpoint_answers_is_compared() {
+    let expected = |content: &[u8]| Expectation {
+        reply: ExpectedReply {
+            status: Some(200),
+            of: Some(text("text/plain")),
+            headers: headers(&[("content-type", "text/plain; charset=utf-8")]),
+            redirect: Some(text("/a/")),
+            content: Some(content.to_vec()),
+        },
+        ..Expectation::default()
+    };
+    let good = replied(200, "text/plain; charset=utf-8", b"paid");
+    assert_eq!(expected(b"paid").compare(&good), []);
+    let other = replied(404, "image/png", &[0xff, 0]);
+    assert_eq!(
+        expected(b"paid").compare(&other),
+        [
+            difference("status", "200", "404"),
+            difference("type", "text/plain", "image/png"),
+            difference(
+                "headers.content-type",
+                "text/plain; charset=utf-8",
+                "image/png"
+            ),
+            difference("content", "4 bytes", "2 other bytes"),
+        ]
+    );
+    // Nothing was asked.
+    let none = expected(b"paid").compare(&StepResult::not_run(Outcome::NotLoaded));
+    let found: Vec<_> = none.iter().map(|one| &*one.found).collect();
+    assert_eq!(found, ["nothing", "nothing", "nothing", "nothing", "\"\""]);
+    // Of long texts, the part is shown where they are no longer the same.
+    let long = |end: &str| "ü".repeat(1000) + end;
+    let found = replied(200, "text/plain; charset=utf-8", long("b").as_bytes());
+    let differences = expected(long("a").as_bytes()).compare(&found);
+    let near = "ü".repeat(50);
+    let shown = |end: &str| format!("\"{near}{end}\"");
+    assert_eq!(
+        differences,
+        [difference("content", &shown("a"), &shown("b"))]
+    );
+}
+
+#[test]
+fn a_request_to_an_endpoint_has_a_path_and_a_query() {
+    let sent = |address: &str| EndpointSent {
+        address: text(address),
+        method: text(EndpointSent::METHOD),
+        headers: BTreeMap::new(),
+        message: Vec::new(),
+        signed: None,
+    };
+    assert_eq!(sent("/a?b=1").parts(), ("/a", Some("b=1")));
+    assert_eq!(sent("/a").parts(), ("/a", None));
+    let step = Step {
+        sent: Sent::Endpoint(sent("/a")),
+        expect: Expectation::default(),
+    };
+    let trial = Trial {
+        steps: vec![step],
+        ..Trial::default()
+    };
+    assert!(trial.calls() && !trial.asks());
+    assert!(!Trial::default().calls());
+}
+
+#[test]
+fn a_secret_of_a_test_is_never_shown() {
+    let secret = MadeUpSecret::new("made up").unwrap();
+    assert_eq!(secret.value().unwrap().expose(), b"made up");
+    assert_eq!(format!("{secret:?}"), "[redacted]");
+    assert!(MadeUpSecret::new("").is_err());
 }

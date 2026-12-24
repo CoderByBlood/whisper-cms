@@ -2,6 +2,7 @@
 //! handles (specs/024-extension-sdk data-model.md, *The custom section*).
 
 use crate::HOST_INTERFACE;
+use crate::endpoint::DeclaredEndpoint;
 use crate::plugin_event::{Declared, of_another};
 
 /// The name of each event as `plugin!` takes it and as a manifest has it, in the order of their
@@ -19,17 +20,22 @@ const EVENTS: [(&str, &str); 6] = [
 pub(crate) const HOST_KEY: &str = "host-interface=";
 
 /// The length of the section of a plugin whose table names `handled`, `start` among them or not, and
-/// which emits and listens to `events`.
+/// which emits and listens to `events` and answers at `endpoints`.
 ///
 /// ```
 /// use whispercms::__private::section_len;
 ///
-/// assert_eq!(section_len(&["start"], &[]), "host-interface=^0.3\n".len());
+/// assert_eq!(section_len(&["start"], &[], &[]), "host-interface=^0.3\n".len());
 /// ```
 #[doc(hidden)]
 #[must_use]
-pub const fn section_len(handled: &[&str], events: &[Declared]) -> usize {
-    let mut length = HOST_KEY.len() + HOST_INTERFACE.len() + 1 + declared_len(events);
+pub const fn section_len(
+    handled: &[&str],
+    events: &[Declared],
+    endpoints: &[DeclaredEndpoint],
+) -> usize {
+    let mut length = HOST_KEY.len() + HOST_INTERFACE.len() + 1;
+    length += declared_len(events) + endpoints_len(endpoints);
     let mut events: &[(&str, &str)] = &EVENTS;
     while let [(name, event), rest @ ..] = events {
         if names(handled, name) {
@@ -43,21 +49,27 @@ pub const fn section_len(handled: &[&str], events: &[Declared]) -> usize {
 /// The section of a plugin whose table names `handled`: `host-interface=<range>`, then each
 /// handled event's manifest name, in the order of their numbers, each on a line of its own, and then
 /// what the manifest says of each of `events`: `emits <name>` or `listens <name>`, `about <text>` for each
-/// line of its comment, and `value <name> <type>` for each value. `N` is [`section_len`] of both; a
-/// shorter section is cut.
+/// line of its comment, and `value <name> <type>` for each value. Then it says so of each of `endpoints`:
+/// `endpoint <name>`, `about`, `method <method>`, `path <path>`, `header <name>` for each,
+/// `largest-message <bytes>`, `signature <form>` or `token <header>`, and `secret <name>`. `N` is
+/// [`section_len`] of all; a shorter section is cut.
 ///
 /// ```
 /// use whispercms::__private::section;
 ///
 /// let handled = ["system_stopping", "start", "request_received"];
 /// assert_eq!(
-///     &section::<53>(&handled, &[]),
+///     &section::<53>(&handled, &[], &[]),
 ///     b"host-interface=^0.3\nrequest.received\nsystem.stopping\n"
 /// );
 /// ```
 #[doc(hidden)]
 #[must_use]
-pub const fn section<const N: usize>(handled: &[&str], declared: &[Declared]) -> [u8; N] {
+pub const fn section<const N: usize>(
+    handled: &[&str],
+    declared: &[Declared],
+    endpoints: &[DeclaredEndpoint],
+) -> [u8; N] {
     let mut section = [0; N];
     let mut rest: &mut [u8] = &mut section;
     rest = put(rest, HOST_KEY);
@@ -71,7 +83,8 @@ pub const fn section<const N: usize>(handled: &[&str], declared: &[Declared]) ->
         }
         events = more;
     }
-    let _ = declare(rest, declared);
+    let rest = declare(rest, declared);
+    let _ = declare_endpoints(rest, endpoints);
     section
 }
 
@@ -89,13 +102,7 @@ const fn declared_len(mut events: &[Declared]) -> usize {
     let mut length = 0;
     while let [event, more @ ..] = events {
         length += begins(event).len() + event.name.len() + 1;
-        let mut about = event.about;
-        while let [line, rest @ ..] = about {
-            if let Some(line) = line {
-                length += ABOUT.len() + line.len() + 1;
-            }
-            about = rest;
-        }
+        length += about_len(event.about);
         let mut values = event.values;
         while let [(name, [kind, list, optional]), rest @ ..] = values {
             length += VALUE.len() + name.len() + 1 + kind.len() + list.len() + optional.len() + 1;
@@ -117,15 +124,7 @@ const fn declare<'a>(mut section: &'a mut [u8], mut events: &[Declared]) -> &'a 
         section = put(section, begins(event));
         section = put(section, event.name);
         section = put(section, "\n");
-        let mut about = event.about;
-        while let [line, rest @ ..] = about {
-            if let Some(line) = line {
-                section = put(section, ABOUT);
-                section = put_line(section, line);
-                section = put(section, "\n");
-            }
-            about = rest;
-        }
+        section = put_about(section, event.about);
         let mut values = event.values;
         while let [(name, [kind, list, optional]), rest @ ..] = values {
             section = put(section, VALUE);
@@ -140,6 +139,155 @@ const fn declare<'a>(mut section: &'a mut [u8], mut events: &[Declared]) -> &'a 
         events = more;
     }
     section
+}
+
+/// The length of what [`put_about`] writes for the comment `about`.
+const fn about_len(mut about: &[Option<&str>]) -> usize {
+    let mut length = 0;
+    while let [line, rest @ ..] = about {
+        if let Some(line) = line {
+            length += ABOUT.len() + line.len() + 1;
+        }
+        about = rest;
+    }
+    length
+}
+
+/// Writes each line of the comment `about` at the beginning of `section`, and gives the rest.
+const fn put_about<'a>(mut section: &'a mut [u8], mut about: &[Option<&str>]) -> &'a mut [u8] {
+    while let [line, rest @ ..] = about {
+        if let Some(line) = line {
+            section = put(section, ABOUT);
+            section = put_line(section, line);
+            section = put(section, "\n");
+        }
+        about = rest;
+    }
+    section
+}
+
+/// How the lines of an endpoint begin.
+const ENDPOINT: &str = "endpoint ";
+const METHOD: &str = "method ";
+const PATH: &str = "path ";
+const HEADER: &str = "header ";
+const LARGEST: &str = "largest-message ";
+const SIGNATURE: &str = "signature ";
+const TOKEN: &str = "token ";
+const SECRET: &str = "secret ";
+
+/// How a proof is written: how its first line begins, what is in it, and the name of the secret.
+const fn proof(endpoint: &DeclaredEndpoint) -> Option<(&'static str, &'static str, &'static str)> {
+    match (endpoint.signature, endpoint.token) {
+        (Some(signature), _) => {
+            let (form, secret) = signature.parts();
+            Some((SIGNATURE, form, secret))
+        }
+        (None, Some((header, secret))) => Some((TOKEN, header, secret)),
+        (None, None) => None,
+    }
+}
+
+/// The length of what [`declare_endpoints`] writes for `endpoints`.
+const fn endpoints_len(mut endpoints: &[DeclaredEndpoint]) -> usize {
+    let mut length = 0;
+    while let [endpoint, more @ ..] = endpoints {
+        length += ENDPOINT.len() + endpoint.name.len() + 1;
+        length += about_len(endpoint.about);
+        length += METHOD.len() + endpoint.method.len() + 1;
+        length += PATH.len() + endpoint.path.len() + 1;
+        let mut headers = endpoint.headers;
+        while let [header, rest @ ..] = headers {
+            length += HEADER.len() + header.len() + 1;
+            headers = rest;
+        }
+        if let Some(bytes) = endpoint.largest_message {
+            length += LARGEST.len() + digits(bytes) + 1;
+        }
+        if let Some((begins, by, secret)) = proof(endpoint) {
+            length += begins.len() + by.len() + 1 + SECRET.len() + secret.len() + 1;
+        }
+        endpoints = more;
+    }
+    length
+}
+
+/// Writes what the manifest says of `endpoints` at the beginning of `section`, and gives the rest.
+const fn declare_endpoints<'a>(
+    mut section: &'a mut [u8],
+    mut endpoints: &[DeclaredEndpoint],
+) -> &'a mut [u8] {
+    while let [endpoint, more @ ..] = endpoints {
+        section = put_all(section, ENDPOINT, endpoint.name);
+        section = put_about(section, endpoint.about);
+        section = put_all(section, METHOD, endpoint.method);
+        section = put_all(section, PATH, endpoint.path);
+        let mut headers = endpoint.headers;
+        while let [header, rest @ ..] = headers {
+            section = put_all(section, HEADER, header);
+            headers = rest;
+        }
+        if let Some(bytes) = endpoint.largest_message {
+            section = put(section, LARGEST);
+            section = put_number(section, bytes);
+            section = put(section, "\n");
+        }
+        if let Some((begins, by, secret)) = proof(endpoint) {
+            section = put_all(section, begins, by);
+            section = put_all(section, SECRET, secret);
+        }
+        endpoints = more;
+    }
+    section
+}
+
+/// Writes a line that `begins` so and goes on with `text`, and gives the rest.
+const fn put_all<'a>(section: &'a mut [u8], begins: &str, text: &str) -> &'a mut [u8] {
+    let section = put(section, begins);
+    let section = put(section, text);
+    put(section, "\n")
+}
+
+/// How many digits `number` has.
+const fn digits(mut number: usize) -> usize {
+    let mut count = 1;
+    while number > 9 {
+        number /= 10;
+        count += 1;
+    }
+    count
+}
+
+/// Writes the digits of `number`, and gives the rest.
+const fn put_number(mut section: &mut [u8], number: usize) -> &mut [u8] {
+    let mut left = digits(number);
+    while left > 0 {
+        left -= 1;
+        let mut digit = number;
+        let mut shift = left;
+        while shift > 0 {
+            digit /= 10;
+            shift -= 1;
+        }
+        section = put(section, digit_text(digit % 10));
+    }
+    section
+}
+
+/// The digit `digit` as text.
+const fn digit_text(digit: usize) -> &'static str {
+    match digit {
+        0 => "0",
+        1 => "1",
+        2 => "2",
+        3 => "3",
+        4 => "4",
+        5 => "5",
+        6 => "6",
+        7 => "7",
+        8 => "8",
+        _ => "9",
+    }
 }
 
 /// Writes `text` as [`put`] does, with a space for each end of a line.

@@ -300,7 +300,7 @@ pub struct HostileHandler {
     /// Where the host calls it: `$run` is exported as that.
     pub entry: EntryPoint,
     /// The fields of the module, in text form, which can read events with `$read`, write to the
-    /// log with `$write`, and in a route answer with `$answer`.
+    /// log with `$write`, and in a route and at an endpoint answer with `$answer`.
     fields: &'static str,
     /// How it must end.
     pub expected: Expected,
@@ -311,10 +311,15 @@ impl HostileHandler {
     #[must_use]
     pub fn module(&self) -> Vec<u8> {
         let export = self.entry.export();
-        let answer = if self.entry == EntryPoint::Route {
-            "(import \"whispercms:theme\" \"answer\" (func $answer (param i32 i32) (result i32)))"
-        } else {
-            ""
+        let answer = match self.entry {
+            EntryPoint::Route => {
+                "(import \"whispercms:theme\" \"answer\" (func $answer (param i32 i32) (result i32)))"
+            }
+            EntryPoint::Endpoint => {
+                "(import \"whispercms:endpoint\" \"answer\" \
+                 (func $answer (param i32 i32 i32 i32) (result i32)))"
+            }
+            EntryPoint::Start | EntryPoint::Event => "",
         };
         modules::text(&format!(
             "(module \
@@ -389,6 +394,23 @@ const HANDLERS: &[(&str, EntryPoint, &str, Expected)] = &[
         "(memory (export \"memory\") 1) (func $run (param i32 i32)
             (loop (drop (call $answer (i32.const 0) (i32.const 65536))) (br 0)))",
         Stopped,
+    ),
+    (
+        "answers at an endpoint again and again",
+        EntryPoint::Endpoint,
+        "(memory (export \"memory\") 16) (func $run (param i32 i32)
+            (loop
+                (drop (call $answer
+                    (i32.const 0) (i32.const 16384) (i32.const 0) (i32.const 1048576)))
+                (br 0)))",
+        Stopped,
+    ),
+    (
+        "answers at an endpoint with what wraps around",
+        EntryPoint::Endpoint,
+        "(memory (export \"memory\") 1) (func $run (param i32 i32)
+            (drop (call $answer (i32.const 0) (i32.const 2) (i32.const 16) (i32.const -1))))",
+        Fault(ADDRESS),
     ),
 ];
 

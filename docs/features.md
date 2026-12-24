@@ -352,7 +352,7 @@ offer each other. *(IX, XI)*
 
 ### 27. Plugin endpoints
 
-**Status:** Planned
+**Status:** Implemented — specs/027-plugin-endpoints/
 
 Let plugins declare endpoint routes of their own in their manifest, such as webhooks, payment
 callbacks, and media URLs, outside the active theme's page routes. Endpoints are registered at

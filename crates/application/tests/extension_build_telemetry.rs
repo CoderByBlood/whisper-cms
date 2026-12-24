@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use application::extensions::{BuildPorts, RawSettings, build};
+use domain::endpoint::Endpoints;
 use domain::extension::EventName;
 use domain::extension::HostRequirement;
 use domain::extension::project::{Built, Language};
@@ -24,6 +25,7 @@ fn recorded(settings: RawSettings) -> Vec<[String; 3]> {
         handled: BTreeSet::from([EventName::RequestReceived]),
         emits: BTreeMap::new(),
         listens: BTreeMap::new(),
+        endpoints: Endpoints::default(),
         routes: None,
         host_interface,
     });

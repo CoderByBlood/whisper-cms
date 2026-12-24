@@ -14,12 +14,14 @@ use domain::proposal::Detour;
 use domain::repository::CommitId;
 
 use super::emitting::{Emitted, Plan};
+use super::endpoints::{self, EndpointAsked, EndpointOutcome, Registered, WithMessage};
 use super::invoke::tell_too_little;
 use super::matching::{Unfit, settle};
 use super::{
-    Call, ExtensionStates, InvokePorts, Judged, LoadedExtension, LoadedExtensions, Sandbox,
-    invoke_judged,
+    Call, During, ExtensionStates, Invocation, InvokePorts, Judged, LoadedExtension,
+    LoadedExtensions, Sandbox, invoke_judged,
 };
+use crate::configuration::walk::shown_up_to;
 use crate::proposals::{
     Collected, Collector, InsertionMarkup, KeptSnippets, Made, Proposing, RequestTrace,
 };
@@ -187,13 +189,15 @@ pub struct Applied<S>(S);
 ///
 /// ```
 /// use application::extensions::{
-///     AnswerFacts, RequestFacts, RequestPhases, SentFacts, TraceHeaders,
+///     AnswerFacts, EndpointAsked, EndpointOutcome, Registered, RequestFacts, RequestPhases,
+///     SentFacts, TraceHeaders,
 /// };
 /// use application::proposals::Made;
 /// use application::serving::FoundItem;
 /// use domain::proposal::Detour;
 ///
-/// struct Counted;
+/// #[derive(Default)]
+/// struct Counted(Registered);
 ///
 /// impl RequestPhases for Counted {
 ///     type State = u8;
@@ -203,6 +207,12 @@ pub struct Applied<S>(S);
 ///     fn proposing(&self, state: &mut u8) -> Option<Detour> {
 ///         *state += 1;
 ///         None
+///     }
+///     fn endpoints(&self) -> &Registered {
+///         &self.0
+///     }
+///     fn serving(&self, _: &mut u8, _: EndpointAsked) -> EndpointOutcome {
+///         EndpointOutcome::Busy
 ///     }
 ///     fn answering(&self, state: &mut u8, _: impl FnOnce() -> AnswerFacts) {
 ///         *state += 1;
@@ -219,7 +229,7 @@ pub struct Applied<S>(S);
 ///     }
 /// }
 ///
-/// let phases = Counted;
+/// let phases = Counted::default();
 /// let sent = SentFacts { status: 200, bytes: 0, complete: true, time: Default::default() };
 /// let observed = phases.observe(|| unreachable!("not asked for"));
 /// let (proposed, detour) = phases.propose(observed);
@@ -251,6 +261,18 @@ pub struct Applied<S>(S);
 /// }
 /// ```
 ///
+/// nor either of them by a request to an endpoint, whose handler runs between them
+/// (specs/027-plugin-endpoints research R7),
+///
+/// ```compile_fail,E0308
+/// # use application::extensions::{AnswerFacts, EndpointAsked, EndpointOutcome, RequestPhases};
+/// # type Facts = fn(&EndpointOutcome) -> AnswerFacts;
+/// fn skipping<P: RequestPhases>(phases: &P, asked: EndpointAsked, facts: Facts) {
+///     let observed = phases.observe(|| unreachable!("not asked for"));
+///     let answered = phases.endpoint(observed, asked, |outcome| outcome, facts);
+/// }
+/// ```
+///
 /// nor made up:
 ///
 /// ```compile_fail,E0423
@@ -269,6 +291,12 @@ pub trait RequestPhases: Send + Sync + 'static {
     /// Runs the handlers that see the request before it is answered. Gives what the visitor gets
     /// instead of the page, if they proposed such and the theme accepts it.
     fn proposing(&self, state: &mut Self::State) -> Option<Detour>;
+
+    /// The endpoints that are registered, which do not change.
+    fn endpoints(&self) -> &Registered;
+
+    /// Runs the handler of the endpoint that was `asked`, and tells of the events that it emitted.
+    fn serving(&self, state: &mut Self::State, asked: EndpointAsked) -> EndpointOutcome;
 
     /// Runs the handlers that see the answer before it is sent, which `answer` gives if it is
     /// needed.
@@ -317,7 +345,23 @@ pub trait RequestPhases: Send + Sync + 'static {
         (Answered(state), answer)
     }
 
-    /// The phase `apply`, after `answer`, with what was `made`. A page is as it is sent afterwards.
+    /// The phase `endpoint`, after `propose`, in the place of `answer`: the endpoint that was `asked`
+    /// answers, `make` makes of it what is sent, which `facts` tells of.
+    fn endpoint<R>(
+        &self,
+        proposed: Proposed<Self::State>,
+        asked: EndpointAsked,
+        make: impl FnOnce(EndpointOutcome) -> R,
+        facts: impl FnOnce(&R) -> AnswerFacts,
+    ) -> (Answered<Self::State>, R) {
+        let Proposed(mut state) = proposed;
+        let answer = make(self.serving(&mut state, asked));
+        self.answering(&mut state, || facts(&answer));
+        (Answered(state), answer)
+    }
+
+    /// The phase `apply`, after `answer` or `endpoint`, with what was `made`. A page is as it is sent
+    /// afterwards.
     fn apply(
         &self,
         answered: Answered<Self::State>,
@@ -367,8 +411,37 @@ struct Told<'a> {
     label: &'static str,
 }
 
+/// What a developer is told, in the place of an event, when an endpoint is asked.
+const ENDPOINT: Told<'static> = Told {
+    name: "endpoint",
+    label: "endpoint",
+};
+
+/// The most characters of the reason of a failure that are shown.
+const REASON: usize = 300;
+
 /// The label of the events of plugins.
 const OF_A_PLUGIN: &str = "plugin";
+
+/// One call of an extension.
+struct Calling<'a, S> {
+    /// Runs it.
+    sandbox: &'a S,
+    call: &'a Call,
+    /// The message that came with a request to an endpoint.
+    message: &'a [u8],
+}
+
+/// How what was `judged` is counted and told.
+const fn outcome<R>(judged: &Judged<R>) -> &'static str {
+    match judged {
+        Judged::Done(_) => "completed",
+        Judged::Failed(Ending::UsedUp) => "used-up",
+        Judged::Failed(_) => "failed",
+        Judged::Quarantined { .. } => "quarantined",
+        Judged::Busy => "busy",
+    }
+}
 
 /// `headers` as events take them.
 fn pairs(headers: &[(String, Vec<u8>)]) -> Vec<(&str, &[u8])> {
@@ -384,6 +457,9 @@ fn pairs(headers: &[(String, Vec<u8>)]) -> Vec<(&str, &[u8])> {
 #[derive(Debug)]
 pub struct EventBus<S: Sandbox, T, M, X, K, C = ()> {
     sandbox: S,
+    /// Runs the handlers of endpoints, so that these and those of events never wait for each other.
+    serving: Option<S>,
+    registered: Registered,
     states: T,
     metrics: M,
     extensions: LoadedExtensions<S::Module, C>,
@@ -426,6 +502,8 @@ where
                 budget.share(sent, &limits),
             ],
             sandbox,
+            serving: None,
+            registered: Registered::default(),
             states,
             metrics,
             proposes: extensions.loaded.iter().any(proposes),
@@ -437,9 +515,24 @@ where
         }
     }
 
+    /// The same, which also asks the endpoints that are `registered`, in a `sandbox` of their own.
+    #[must_use]
+    pub fn with_endpoints(self, sandbox: S, registered: Registered) -> Self {
+        Self {
+            serving: Some(sandbox),
+            registered,
+            ..self
+        }
+    }
+
     /// The sandbox that it runs extensions in.
     pub const fn sandbox(&self) -> &S {
         &self.sandbox
+    }
+
+    /// The sandbox that it asks endpoints in, if any is registered.
+    pub const fn endpoint_sandbox(&self) -> Option<&S> {
+        self.serving.as_ref()
     }
 
     /// Where it counts.
@@ -497,13 +590,13 @@ where
         let calls = handlers.iter().map(|id| (id, Cow::Borrowed(&call)));
         let emitted = self.run(told, handlers.len(), calls, hearing);
         for one in &emitted {
-            self.send(one, event.name(), hearing);
+            self.send(one, event.name().into(), hearing);
         }
     }
 
-    /// Tells of what was `emitted` `during` an event of WhisperCMS: of each event all who may hear of
+    /// Tells of what was `emitted` `during` something: of each event all who may hear of
     /// it, before the next. What they emit is refused, so there is no second round.
-    fn send(&self, emitted: &Emitted<'_>, during: EventName, hearing: &mut Hearing<'_>) {
+    fn send(&self, emitted: &Emitted<'_>, during: During, hearing: &mut Hearing<'_>) {
         let plan = Plan::of(emitted, during, &self.subscriptions);
         if plan.part.is_none() && plan.calls > 0 {
             let now = self.began.elapsed();
@@ -583,35 +676,54 @@ where
     fn handle<'a>(
         &'a self,
         told: Told<'_>,
-        (at, extension): (usize, &'a LoadedExtension<S::Module, C>),
+        extension: (usize, &'a LoadedExtension<S::Module, C>),
         call: &Call,
         hearing: &mut Hearing<'_>,
     ) -> Option<Emitted<'a>> {
-        let ports = InvokePorts {
+        let calling = Calling {
             sandbox: &self.sandbox,
+            call,
+            message: &[],
+        };
+        let (judged, emitted) = self.call(told, extension, &calling, hearing, |_| Ok(()));
+        self.handled(told, outcome(&judged));
+        emitted
+    }
+
+    /// Does what `calling` says with the `extension` at this place, which is `told`, and lets `judge`
+    /// make the result. Gives also what it emitted, if it came to its end and emitted anything.
+    fn call<'a, R>(
+        &'a self,
+        told: Told<'_>,
+        (at, extension): (usize, &'a LoadedExtension<S::Module, C>),
+        calling: &Calling<'_, S>,
+        hearing: &mut Hearing<'_>,
+        judge: impl FnOnce(&Invocation) -> Result<R, String>,
+    ) -> (Judged<R>, Option<Emitted<'a>>) {
+        let ports = InvokePorts {
+            sandbox: calling.sandbox,
             states: &self.states,
             metrics: &self.metrics,
         };
+        let call = calling.call;
         let declared = &extension.package.manifest().emits;
         let sources = extension.access.scripts();
         let (path, made) = (hearing.path, hearing.made);
         let mut collector = Collector::new(&self.proposing, sources, path, made, declared);
         let runs = extension.as_invocable();
         let now = self.began.elapsed();
-        let done = |_: &_, _: &_| Ok(());
         // How long a handler took matters for its events, and to a developer.
         let timed = hearing.trace.is_some() || !declared.is_empty();
         let began = timed.then(Instant::now);
-        let (judged, result) = invoke_judged(&ports, &runs, call, &mut collector, now, done);
+        let mut around = WithMessage {
+            message: calling.message,
+            kept: &mut collector,
+        };
+        let judge = |result: &_, _: &_| judge(result);
+        let (judged, result) = invoke_judged(&ports, &runs, call, &mut around, now, judge);
         let took = began.map_or(Duration::ZERO, |began| began.elapsed());
         let (proposals, events) = collector.into_taken();
-        let outcome = match judged {
-            Judged::Done(()) => "completed",
-            Judged::Failed(Ending::UsedUp) => "used-up",
-            Judged::Failed(_) => "failed",
-            Judged::Quarantined { .. } => "quarantined",
-            Judged::Busy => "busy",
-        };
+        let outcome = outcome(&judged);
         if matches!(outcome, "quarantined" | "busy") {
             skipped(extension.id(), told.name, outcome);
         }
@@ -619,22 +731,22 @@ where
             let handler = (extension.id(), told.name);
             trace.add(handler, (outcome, took), result.as_ref());
         }
-        self.handled(told, outcome);
         if outcome != "completed" {
             self.emitted(events.len(), "discarded");
-            return None;
+            return (judged, None);
         }
         let rank = (self.extensions.order.rank(extension.id()), at);
         hearing.collected.add(rank, extension.id(), proposals);
         let work = result.map_or(0, |result| result.work);
-        (!events.is_empty()).then(|| Emitted {
+        let emitted = (!events.is_empty()).then(|| Emitted {
             emitter: extension.id(),
             events,
             left: (
                 call.work.saturating_sub(work),
                 call.time.saturating_sub(took),
             ),
-        })
+        });
+        (judged, emitted)
     }
 
     /// Counts a handler of the event that is `told`, which ended as `outcome`.
@@ -734,6 +846,53 @@ where
         }
         let detour = state.collected.detour(self.proposing.rules.as_ref());
         detour.filter(|_| self.proposing.mode.applies())
+    }
+
+    fn endpoints(&self) -> &Registered {
+        &self.registered
+    }
+
+    fn serving(&self, state: &mut Self::State, asked: EndpointAsked) -> EndpointOutcome {
+        let EndpointAsked {
+            plugin,
+            name,
+            call,
+            message,
+        } = asked;
+        let failed = |reason: &str| {
+            let reason = shown_up_to(reason, REASON);
+            EndpointOutcome::Failed {
+                reason: format!("the endpoint `{name}` of {plugin} failed: {reason}"),
+            }
+        };
+        let Some((sandbox, extension)) = self.serving.as_ref().zip(self.loaded(&plugin)) else {
+            return failed("it is not registered");
+        };
+        // It proposes nothing, as its phase does not allow that.
+        let mut hearing = Hearing {
+            path: "",
+            made: true,
+            collected: &mut state.collected,
+            trace: state.trace.as_mut(),
+        };
+        let calling = Calling {
+            sandbox,
+            call: &Call::endpoint(call, &InvocationLimits::STANDARD),
+            message: &message,
+        };
+        let judge = |result: &Invocation| endpoints::answer(result, &self.proposing.base);
+        let (judged, emitted) = self.call(ENDPOINT, extension, &calling, &mut hearing, judge);
+        if let Some(emitted) = &emitted {
+            self.send(emitted, During::Endpoint, &mut hearing);
+        }
+        match judged {
+            Judged::Done(answer) => EndpointOutcome::Answered(answer),
+            Judged::Failed(ending) => failed(&ending.to_string()),
+            Judged::Quarantined { until } => EndpointOutcome::Quarantined {
+                retry: until.saturating_sub(self.began.elapsed()),
+            },
+            Judged::Busy => EndpointOutcome::Busy,
+        }
     }
 
     fn answering(&self, state: &mut Self::State, answer: impl FnOnce() -> AnswerFacts) {

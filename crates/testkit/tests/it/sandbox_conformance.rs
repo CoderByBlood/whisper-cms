@@ -14,7 +14,9 @@ use domain::plugin_event::EmitRefusal;
 use domain::policy::ExtensionId;
 use domain::proposal::ProposalRefusal;
 use testkit::attackers::{Expected, hostile_handlers};
-use testkit::conformance::{emitting, extension_states, proposing, sandbox, surroundings};
+use testkit::conformance::{
+    answering, emitting, extension_states, proposing, sandbox, surroundings,
+};
 use testkit::fakes::{FakeExtensionStates, FakeSandbox, FakeSurroundings};
 
 /// A fake that knows the samples of the suite.
@@ -62,7 +64,7 @@ fn fake() -> FakeSandbox {
     let of_plugin = emitting::told(EventName::RequestReceived).event;
     let echoed = of_plugin.as_ref().map_or("", Occurrence::data);
     let echoing = [small.data(), small.data(), echoed, echoed, small.data()];
-    emitting(proposing(routed))
+    answering(emitting(proposing(routed)))
         .running(&samples.echoing, echoing.map(writing))
         .running(&samples.cramped, [writing("untouched")])
         .running(&samples.outside, [Invocation::ended(fault.clone())])
@@ -128,6 +130,22 @@ fn emitting(fake: FakeSandbox) -> FakeSandbox {
     })
 }
 
+/// `fake`, which also knows the samples that answer at endpoints, and counts by itself what becomes of
+/// what they emit.
+fn answering(fake: FakeSandbox) -> FakeSandbox {
+    let samples = answering::answer_samples();
+    let results = |module: &[u8]| -> Vec<Invocation> {
+        let own = samples.iter().filter(|one| one.module == module);
+        own.flat_map(|one| [one.expected.clone(), one.expected.clone()])
+            .collect()
+    };
+    samples.iter().fold(fake, |fake, one| {
+        let emitted: Vec<_> = one.emitted.iter().map(String::as_str).collect();
+        fake.running(&one.module, results(&one.module))
+            .emitting(&one.module, &emitted)
+    })
+}
+
 #[test]
 fn the_fake_sandbox_conforms() {
     let fake = fake();
@@ -146,6 +164,9 @@ fn the_fake_sandbox_conforms() {
             .iter()
             .any(|call| call.event == Some(Occurrence::Host(small.clone())))
     );
+    let largest = 1 << 20;
+    let messages = fake.messages();
+    assert!(messages.iter().any(|message| message.len() == largest));
     let error = fake.prepare(&samples.broken).unwrap_err();
     assert!(error.to_string().ends_with("it is no module"));
 }
@@ -229,6 +250,10 @@ fn what_breaks_a_rule_does_not_conform() {
         "emits when a plugin tells of something during response.sent",
         "emits without a grant",
         "emits without a memory",
+        "reads a message of 1048576 bytes",
+        "answers at the event of a plugin at an endpoint",
+        "answers at an endpoint without a grant",
+        "answers at an endpoint without a memory",
     ] {
         assert!(error.contains(rule), "{rule}: {error}");
     }
@@ -303,6 +328,14 @@ fn the_fake_surroundings_that_take_events_conform() {
     assert!(error.contains("what is no event"), "{error}");
     let error = emitting::check(&mut NoSurroundings).unwrap_err();
     assert!(error.contains("must be taken"), "{error}");
+}
+
+#[test]
+fn the_fake_surroundings_that_have_a_message_conform() {
+    let fake = FakeSurroundings::default().with_message(b"\xff");
+    assert_eq!(answering::check(&fake, b"\xff"), Ok(()));
+    let error = answering::check(&NoSurroundings, b"\xff").unwrap_err();
+    assert!(error.contains("unchanged"), "{error}");
 }
 
 #[test]

@@ -83,6 +83,10 @@ pub fn check(surroundings: &mut impl Surroundings) -> Result<(), String> {
                 "an asset that the theme does not have must have no address",
             ),
             (
+                surroundings.message().is_empty(),
+                "a theme must not get a message",
+            ),
+            (
                 proposed == Err(ProposalRefusal::TooLate),
                 "a theme must not be able to propose anything",
             ),

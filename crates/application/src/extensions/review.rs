@@ -36,11 +36,13 @@ pub enum NoticeCode {
     NeverEmitted,
     /// A plugin listens to others, and hears nothing of visitors' requests.
     RequestsNotObserved,
+    /// Anybody can send messages where the version before needed a proof.
+    ProofDropped,
 }
 
 impl NoticeCode {
     /// Every kind of notice.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::NeedlessGrant,
         Self::GrantWithoutExtension,
         Self::OptionalNotGranted,
@@ -50,6 +52,7 @@ impl NoticeCode {
         Self::EventsLeftOut,
         Self::NeverEmitted,
         Self::RequestsNotObserved,
+        Self::ProofDropped,
     ];
 
     /// The stable name in reports.
@@ -65,6 +68,7 @@ impl NoticeCode {
             Self::EventsLeftOut => "events-left-out",
             Self::NeverEmitted => "never-emitted",
             Self::RequestsNotObserved => "requests-not-observed",
+            Self::ProofDropped => "proof-dropped",
         }
     }
 }

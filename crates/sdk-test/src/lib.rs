@@ -45,5 +45,5 @@ mod test;
 mod toml;
 
 pub use process::{Error, Whisper};
-pub use report::{Answer, Difference, Level, Line, Outcome, Report, StepResult};
+pub use report::{Answer, Difference, Level, Line, Outcome, Reply, Report, StepResult};
 pub use test::{Expect, Given, Plugin, Step, Test};

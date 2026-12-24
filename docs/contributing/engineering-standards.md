@@ -146,7 +146,9 @@ stay out of extensions' reach (feature 06, FR-016).
     bounds of the specifications.
 - **An ordinary test must stay quick.** `tests` prints the slowest tests of every run, and
   `.config/nextest.toml` stops and fails one that runs for two minutes on any platform. Make such a
-  test smaller, or move it to a timing module if it measures time; don't raise the limit. Windows
+  test smaller, or move it to a timing module if it measures time; don't raise the limit. Tests that would
+  wait for each other, such as those that compile the SDK's fixtures, are in a test group there, so that
+  waiting does not count as their time. Windows
   runs the suite two to three times slower than Linux, so check its CI log when adding a heavy test.
 - `crates/xtask/tests/it/doc_links.rs` checks every link between documents, its heading too, and every
   `docs/…` path that a document or the code names. When a document moves, it lists what still names the old

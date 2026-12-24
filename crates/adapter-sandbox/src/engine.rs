@@ -50,12 +50,19 @@ impl WasmSandbox {
 pub struct PreparedModule {
     engine: Engine,
     module: Module,
-    /// Whether it asks for the functions of themes, for those that propose, and for that which
-    /// emits, which cost every invocation if they are offered.
-    themed: bool,
-    proposes: bool,
-    emits: bool,
+    /// Whether it asks for the functions of each of [`GROUPS`], which cost every invocation if they are
+    /// offered.
+    asks: [bool; 4],
 }
+
+/// The modules of functions that are only offered to a module that asks for them: those of themes, those
+/// that propose, that which emits, and those of endpoints. [`Run::play`] offers them in this order.
+const GROUPS: [&[&str]; 4] = [
+    &crate::theme::MODULES,
+    &crate::proposals::MODULES,
+    &crate::events::MODULES,
+    &crate::endpoint::MODULES,
+];
 
 impl fmt::Debug for PreparedModule {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -78,9 +85,7 @@ impl Sandbox for WasmSandbox {
                     imports.any(|import| modules.contains(&import.module()))
                 };
                 PreparedModule {
-                    themed: asks(&crate::theme::MODULES),
-                    proposes: asks(&crate::proposals::MODULES),
-                    emits: asks(&crate::events::MODULES),
+                    asks: GROUPS.map(asks),
                     engine,
                     module,
                 }
@@ -94,7 +99,9 @@ impl Sandbox for WasmSandbox {
         access: &Access,
         surroundings: &mut impl Surroundings,
     ) -> Invocation {
-        let deadline = Instant::now() + call.time.min(self.limits.time);
+        let time = call.time.min(self.limits.time);
+        let began = Instant::now();
+        let deadline = began + time;
         let Some(_place) = self.places.take(deadline) else {
             return Invocation::ended(Ending::Busy);
         };
@@ -104,10 +111,10 @@ impl Sandbox for WasmSandbox {
                 &module.engine,
                 Host::new(self.limits, call, surroundings, deadline),
             ),
-            limits: self.limits,
+            portion: portion(&self.limits, budget),
             budget,
             rest: budget,
-            deadline,
+            last_look: began + time.saturating_sub(time / RESERVE),
         };
         let ending = run.play(module, call, access);
         let work = run.work();
@@ -122,8 +129,20 @@ impl Sandbox for WasmSandbox {
             refused: host.refused,
             not_emitted: host.not_emitted,
             answer: host.answer,
+            reply: host.reply,
         }
     }
+}
+
+/// The part of its time that a call does not begin another portion in, as one over this: what it began
+/// before then ends in time, also on a machine that takes several times as long as others.
+const RESERVE: u32 = 20;
+
+/// The work between two looks at the clock of a call that may do `budget`: as large a part of the whole
+/// portion as this is of the whole work, and at least one unit.
+fn portion(limits: &InvocationLimits, budget: u64) -> u64 {
+    let part = u128::from(limits.portion) * u128::from(budget) / u128::from(limits.work.max(1));
+    u64::try_from(part).unwrap_or(u64::MAX).max(1)
 }
 
 /// How the engine works. It knows nothing that the check of packages refuses. It looks at a function
@@ -161,12 +180,14 @@ fn config(limits: &InvocationLimits) -> Config {
 /// One invocation.
 struct Run<'a, S> {
     store: Store<Host<'a, S>>,
-    limits: InvocationLimits,
+    /// The work between two looks at the clock.
+    portion: u64,
     /// The work that the call may do.
     budget: u64,
     /// The work that the store has not got yet.
     rest: u64,
-    deadline: Instant,
+    /// When it gets no more work, although some is left.
+    last_look: Instant,
 }
 
 /// Offers functions of the host to a module.
@@ -178,10 +199,12 @@ impl<'a, S: Surroundings> Run<'a, S> {
         self.store.limiter(|host| host);
         let mut linker = Linker::new(&module.engine);
         link(&mut linker, access);
-        let more: [(bool, Offer<'a, S>); 3] = [
-            (module.themed, crate::theme::link),
-            (module.proposes, crate::proposals::link),
-            (module.emits, crate::events::link),
+        let [themed, proposes, emits, answers] = module.asks;
+        let more: [(bool, Offer<'a, S>); 4] = [
+            (themed, crate::theme::link),
+            (proposes, crate::proposals::link),
+            (emits, crate::events::link),
+            (answers, crate::endpoint::link),
         ];
         for (_, link) in more.into_iter().filter(|(asks, _)| *asks) {
             link(&mut linker, access);
@@ -200,7 +223,7 @@ impl<'a, S: Surroundings> Run<'a, S> {
         let Some(function) = instance.get_func(&self.store, call.entry.export()) else {
             return Ending::Completed;
         };
-        let first = self.limits.portion.min(self.rest);
+        let first = self.portion.min(self.rest);
         self.rest -= first;
         self.give(first);
         match call.arguments() {
@@ -238,10 +261,10 @@ impl<'a, S: Surroundings> Run<'a, S> {
             if missing > self.rest {
                 return Ending::OutOfWork;
             }
-            if Instant::now() >= self.deadline {
+            if Instant::now() >= self.last_look {
                 return Ending::OutOfTime;
             }
-            let more = missing.max(self.limits.portion).min(self.rest);
+            let more = missing.max(self.portion).min(self.rest);
             self.rest -= more;
             self.store.data_mut().debt = 0;
             self.give(left + more - debt);

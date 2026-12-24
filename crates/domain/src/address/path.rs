@@ -15,7 +15,7 @@ pub const MAX_REQUEST: usize = 2048;
 pub const HEALTH_ADDRESS: &str = "/_whisper/health";
 
 /// The first segment of the addresses that are the server's own, as keys write it.
-const SERVER: &str = "_whisper";
+pub(super) const SERVER: &str = "_whisper";
 
 /// The canonical address of an item, archive, listing, or numbered page: its segments below the
 /// base address, each non-empty, in Unicode composed form, with no `/` and no control character.

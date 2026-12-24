@@ -3,7 +3,8 @@
 
 use std::path::Path;
 
-use domain::extension::{EXTENSIONS_DIRECTORY, ExtensionVersion};
+use domain::endpoint::{EndpointChange, EndpointName};
+use domain::extension::{EXTENSIONS_DIRECTORY, ExtensionVersion, Manifest, PackagePath};
 use domain::policy::{ExtensionId, PolicySet};
 use domain::repository::RepositoryPath;
 
@@ -11,8 +12,8 @@ use super::check::prepare;
 use super::contents::at;
 use super::matching::events_of_installed;
 use super::{
-    CheckError, CheckPorts, CheckedPackage, ModuleReader, Notice, Operation, PackageFiles,
-    PackagePlace, PlaceError, check_installed, check_package,
+    CheckError, CheckPorts, CheckedPackage, ModuleReader, Notice, NoticeCode, Operation,
+    PackageFiles, PackagePlace, PlaceError, check_installed, check_package,
 };
 use crate::configuration::{ConfigurationFiles, Invalid};
 use crate::policy::{PolicyEngine, load_policy};
@@ -59,8 +60,10 @@ pub struct Installed {
     /// The policy of the site, which says what the extension is granted.
     pub policy: PolicySet,
     /// What there is to say about events between it and the other installed plugins
-    /// (specs/081-plugin-events FR-006).
+    /// (specs/081-plugin-events FR-006), and of each endpoint that needs no proof any more.
     pub notices: Vec<Notice>,
+    /// How its endpoints differ from those of the version that it took the place of.
+    pub endpoints: Vec<(EndpointName, EndpointChange)>,
 }
 
 /// Why nothing was installed. The working copy is as it was.
@@ -133,10 +136,15 @@ where
     let package = check_package(ports, folder, None, Some(&policy), Operation::Install)
         .map_err(InstallError::Check)?;
     let place = package.manifest().place().clone();
+    let mut endpoints = Vec::new();
     let outcome = match present(ports, &at(site, place.as_str()), &package, &policy) {
         Present::Nothing => InstallOutcome::Installed,
         Present::Same => InstallOutcome::Unchanged,
         Present::Other(installed) => {
+            if let Some(before) = &installed {
+                endpoints = package.manifest().endpoints.changes(&before.endpoints);
+            }
+            let installed = installed.map(|before| before.version);
             if !replace {
                 return Err(InstallError::AlreadyInstalled {
                     id: Box::new(package.manifest().id().clone()),
@@ -160,7 +168,21 @@ where
     }
     let top = site.join(EXTENSIONS_DIRECTORY);
     let installed = check_installed(ports, &top, Some(&policy));
-    let notices = events_of_installed(&installed, &top, &policy, package.manifest().id());
+    let mut notices = events_of_installed(&installed, &top, &policy, package.manifest().id());
+    let manifest = at(&at(site, place.as_str()), PackagePath::MANIFEST);
+    let dropped = endpoints
+        .iter()
+        .filter(|(_, change)| *change == EndpointChange::Unproven);
+    notices.extend(dropped.map(|(name, _)| Notice {
+        code: NoticeCode::ProofDropped,
+        file: manifest.clone(),
+        message: format!(
+            "anybody can now send messages to the endpoint `{name}` of `{}`, where the version \
+             before needed a proof of who sent them",
+            package.manifest().id()
+        ),
+        help: "ask its publisher why, before you commit this version".to_owned(),
+    }));
     Ok(Installed {
         outcome,
         package,
@@ -168,6 +190,7 @@ where
         recovered,
         policy,
         notices,
+        endpoints,
     })
 }
 
@@ -185,8 +208,8 @@ enum Present {
     Nothing,
     /// The very same package.
     Same,
-    /// Another, of this version; `None` for something that is no valid package.
-    Other(Option<ExtensionVersion>),
+    /// Another, with this manifest; `None` for something that is no valid package.
+    Other(Option<Box<Manifest>>),
 }
 
 /// What is at `folder`, where `package` belongs. A version whose publisher's key has been withdrawn is a package.
@@ -210,6 +233,6 @@ where
     match check(Some(policy)).or_else(|_| check(None)) {
         Err(CheckError::NotFound) => Present::Nothing,
         Ok(installed) if installed.is_same_as(package) => Present::Same,
-        found => Present::Other(found.ok().map(|found| found.manifest().version.clone())),
+        found => Present::Other(found.ok().map(|found| Box::new(found.manifest().clone()))),
     }
 }

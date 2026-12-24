@@ -74,20 +74,10 @@ impl PageHeader {
         let name = Self::names()
             .find(|one| one.eq_ignore_ascii_case(name))
             .ok_or(HeaderProblem::Name)?;
-        let good = !value.is_empty()
-            && value.len() <= Self::VALUE
-            && value.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
-            && value.trim() == value;
-        if !good {
-            Err(HeaderProblem::Value)
-        } else if name == "cache-control" && !value.split(',').all(|one| directive(one.trim())) {
-            Err(HeaderProblem::Directive)
-        } else {
-            Ok(Self {
-                name,
-                value: value.to_owned(),
-            })
-        }
+        check_value(name, value).map(|()| Self {
+            name,
+            value: value.to_owned(),
+        })
     }
 
     /// The names of the headers that a theme may set, in lower case and in order.
@@ -111,6 +101,21 @@ impl PageHeader {
     #[must_use]
     pub fn repeats(&self) -> bool {
         NAMES.contains(&(self.name, true))
+    }
+}
+
+/// Checks the `value` of the header `name`, which is in lower case.
+pub(crate) fn check_value(name: &str, value: &str) -> Result<(), HeaderProblem> {
+    let good = !value.is_empty()
+        && value.len() <= PageHeader::VALUE
+        && value.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
+        && value.trim() == value;
+    if !good {
+        Err(HeaderProblem::Value)
+    } else if name == "cache-control" && !value.split(',').all(|one| directive(one.trim())) {
+        Err(HeaderProblem::Directive)
+    } else {
+        Ok(())
     }
 }
 

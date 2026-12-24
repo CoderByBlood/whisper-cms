@@ -1,10 +1,12 @@
 //! What is checked of a request itself, in this order: its host, the headers it may have once, the
-//! length of its address, its stated body, and its method (specs/019-ingress-controller research R2
+//! length of its address, its stated body, and its method, or the endpoint that it is for (specs/027-plugin-endpoints
+//! research R4) (specs/019-ingress-controller research R2
 //! and R3). `hyper` has checked its head before.
 
 use std::net::Ipv6Addr;
 
-use domain::address::HEALTH_ADDRESS;
+use domain::address::{HEALTH_ADDRESS, ServersOwn, servers_own};
+use domain::endpoint::{EndpointTable, Found, Lookup};
 use domain::serving_way::HostRole;
 use hyper::body::Body;
 use hyper::header::{
@@ -23,22 +25,24 @@ const ONCE: [HeaderName; 4] = [ORIGIN, RANGE, IF_RANGE, ACCESS_CONTROL_REQUEST_M
 const HEADERS: usize = 100;
 
 /// What a request is checked against.
-pub(super) struct Against<'a> {
+pub(super) struct Against<'a, 'e> {
     /// The longest address, in bytes.
     pub(super) address_bytes: usize,
     /// The largest stated body, in bytes.
     pub(super) body_bytes: u64,
     /// Where it came to.
     pub(super) port: &'a Port,
+    /// The endpoints that there are.
+    pub(super) endpoints: &'e EndpointTable,
 }
 
 /// The first fault of `request`, which asks in this `way`, when it is held `against` the limits. Gives
-/// what the host is to the site, where that matters.
-pub(super) fn check<B: Body>(
+/// what the host is to the site, where that matters, and the endpoint that it is for, if it is.
+pub(super) fn check<'e, B: Body>(
     request: &Request<B>,
     way: Way,
-    against: &Against<'_>,
-) -> Result<HostRole, Refusal> {
+    against: &Against<'_, 'e>,
+) -> Result<(HostRole, Option<Found<'e>>), Refusal> {
     let headers = request.headers();
     let http2 = request.version() == Version::HTTP_2;
     if http2 && headers.len() > HEADERS {
@@ -66,11 +70,24 @@ pub(super) fn check<B: Body>(
         Err(Refusal::BodyTooLarge)
     } else if serves && asks_in_advance(request) {
         Err(Refusal::Preflight)
+    } else if serves && is_servers_own(request.uri().path()) {
+        let path = request.uri().path();
+        match against.endpoints.find(path, request.method().as_str()) {
+            Lookup::Found(found) => Ok((role, Some(found))),
+            Lookup::OtherMethods(methods) => Err(Refusal::OtherMethod(methods.join(", "))),
+            Lookup::Nothing => Err(Refusal::Nothing),
+        }
     } else if way == Way::Other {
         Err(Refusal::BadMethod)
     } else {
-        Ok(role)
+        Ok((role, None))
     }
+}
+
+/// Whether `path` is an address of the server where nothing of the site can be. That of its health is
+/// answered as ever.
+fn is_servers_own(path: &str) -> bool {
+    servers_own(path).is_some_and(|own| own != ServersOwn::Health)
 }
 
 /// The one host that `request` names, in a valid form, in its `Host` header, in its address, or in

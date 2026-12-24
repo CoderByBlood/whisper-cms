@@ -11,13 +11,15 @@ use application::extensions::{
     TrialReport, load_trial, run_trial,
 };
 use domain::extension::trial::{
-    Difference, Expectation, Inputs, Level, Line, Outcome, Sent, Step, StepResult, TestFile, Trial,
+    Difference, EndpointSent, Expectation, Inputs, Level, Line, MadeUpSecret, Outcome, Replied,
+    Sent, SignedBy, Step, StepResult, TestFile, Trial,
 };
 use domain::extension::{
     Capability, Ending, EventName, Health, HostCall, InvocationLimits, Item, ModuleShape, Need,
     PackageLimits, RequestBudget,
 };
 use domain::plugin_event::{Emission, EmitRefusal, PluginEventName};
+use domain::proof::SecretLabel;
 use domain::proposal::{Proposal, ProposalRefusal, ScriptSources};
 use testkit::fakes::{
     FakeCompiled, FakeConfigurationFiles, FakeExtensionStates, FakeMetrics, FakeModuleReader,
@@ -25,6 +27,7 @@ use testkit::fakes::{
 };
 use testkit::packages::{Package, modules};
 
+use crate::endpoints::replied;
 use crate::support::packages::{module, places, signed};
 
 const FOLDER: &str = "/p";
@@ -74,7 +77,8 @@ impl Bench {
             documents: FakeConfigurationFiles::default().with_flat_documents(),
             modules: FakeModuleReader::default()
                 .shaping(&module("starter"), shape(true))
-                .shaping(&module("handler"), shape(false)),
+                .shaping(&module("handler"), shape(false))
+                .shaping(&module("asked"), modules::replying_shape()),
             sandbox,
             metrics: FakeMetrics::default(),
         }
@@ -319,8 +323,12 @@ fn request_events_get_the_share_of_one_plugin_and_system_events_an_invocation() 
         budgets,
         [
             (None, limits.work, limits.time),
-            (Some(EventName::RequestReceived), work, time),
-            (Some(EventName::SystemStarted), limits.work, limits.time),
+            (Some(EventName::RequestReceived.into()), work, time),
+            (
+                Some(EventName::SystemStarted.into()),
+                limits.work,
+                limits.time
+            ),
         ]
     );
     let sent = bench.sandbox.calls()[1].event.clone();
@@ -353,6 +361,7 @@ fn what_an_invocation_gave_is_compared_with_what_the_step_expects() {
         refused: [].into(),
         out_of_phase: [(HostCall::EventsRead, 1)].into(),
         answer: None,
+        ..Invocation::ended(Ending::Completed)
     };
     // The start, which a server runs first, comes to its end.
     let started = Invocation::ended(Ending::Completed);
@@ -402,6 +411,7 @@ fn what_an_invocation_gave_is_compared_with_what_the_step_expects() {
             decisions: Vec::new(),
             work: 9,
             answer: None,
+            reply: None,
         }
     );
     assert_eq!(
@@ -644,7 +654,7 @@ fn an_event_of_another_plugin_comes_with_the_part_of_an_only_subscriber() {
             panic!("{call:?}");
         };
         let name = PluginEventName::parse("acme/shop:sold").unwrap();
-        assert_eq!((event.name(), *then), (&name, during));
+        assert_eq!((event.name(), *then), (&name, during.into()));
     }
 }
 
@@ -714,4 +724,257 @@ fn what_a_plugin_emits_is_taken_as_a_server_takes_it_and_goes_nowhere() {
     let (_, result) = carted(failing, &BOTH, received());
     assert_eq!(result.outcome, Outcome::Fault);
     assert_eq!(result.emitted, []);
+}
+
+/// The plugin `acme/shop`, with an endpoint that needs a proof and one that anybody may read.
+fn shop() -> Package {
+    Package::plugin("acme/shop", "1.0.0")
+        .requesting(Capability::ServeEndpoints, Need::Optional)
+        .requesting(Capability::EmitEvents, Need::Optional)
+        .requesting(Capability::Log, Need::Optional)
+        .stating(
+            "[emits.\"cart.filled\"]\nvalues = { product = \"text\" }\n\
+             [endpoints.calendar]\nmethod = \"GET\"\npath = \"events.ics\"\n\
+             [endpoints.open]\nmethod = \"POST\"\npath = \"open\"\n\
+             [endpoints.paid]\nmethod = \"POST\"\npath = \"orders/{order}/paid\"\n\
+             headers = [\"X-Kind\"]\nlargest_message = 8\n\
+             proof = { signature = \"standard-webhooks\", secret = \"signing\" }\n",
+        )
+        .with("module.wasm", &module("asked"))
+}
+
+/// A secret of the form that Standard Webhooks wants.
+const SECRET: &str = "whsec_bWFkZSB1cCBmb3IgdGhpcyB0ZXN0IGFuZCBmb3Igbm8gb3RoZXI=";
+
+fn calling(method: &str, address: &str) -> EndpointSent {
+    EndpointSent {
+        address: address.to_owned(),
+        method: method.to_owned(),
+        headers: BTreeMap::new(),
+        message: b"paid".to_vec(),
+        signed: None,
+    }
+}
+
+/// `sent`, signed with the plugin's secret at a moment.
+fn signed_at(sent: EndpointSent, moment: Option<&str>) -> EndpointSent {
+    EndpointSent {
+        signed: Some(SignedBy {
+            secret: SecretLabel::new("signing").unwrap(),
+            at: moment.map(|moment| moment.parse().unwrap()),
+        }),
+        ..sent
+    }
+}
+
+/// A test in which the plugin has `secret`.
+fn with_secret(secret: Option<&str>, steps: Vec<EndpointSent>) -> Trial {
+    let label = SecretLabel::new("signing").unwrap();
+    let secret = secret.map(|secret| (label, MadeUpSecret::new(secret).unwrap()));
+    let steps = steps.into_iter().map(|sent| Step {
+        sent: Sent::Endpoint(sent),
+        expect: Expectation::default(),
+    });
+    Trial {
+        moment: "2026-12-23T10:00:00Z".parse().ok(),
+        secrets: secret.into_iter().collect(),
+        ..trial("calls", steps.collect())
+    }
+}
+
+/// What the runs of `trial` give, after a start, where the handler gives `invocation`.
+fn called(trial: Trial, invocation: Invocation) -> (Bench, Vec<StepResult>) {
+    let started = Invocation::ended(Ending::Completed);
+    let sandbox = FakeSandbox::default().running(&module("asked"), [started, invocation]);
+    let bench = Bench::new(&shop(), sandbox);
+    let report = bench.run(vec![trial]).remove(0);
+    let results = report.steps.into_iter().map(|step| step.result).collect();
+    (bench, results)
+}
+
+fn status(result: &StepResult) -> (Outcome, u16) {
+    let reply = result.reply.as_ref();
+    (result.outcome, reply.map_or(0, |reply| reply.status))
+}
+
+/// specs/027-plugin-endpoints US7 scenario 3: the statuses are those of contracts/http.md.
+#[test]
+fn a_request_that_a_server_refuses_gets_the_same_status() {
+    let paid = || calling("POST", "/orders/17/paid");
+    let long = |sent| EndpointSent {
+        message: b"123456789".to_vec(),
+        ..sent
+    };
+    let wrong = || EndpointSent {
+        headers: BTreeMap::from([("webhook-signature".to_owned(), "v1,AAAA".to_owned())]),
+        ..signed_at(paid(), None)
+    };
+    let old = "2026-12-23T09:00:00Z";
+    let secret = Some(SECRET);
+    let cases = [
+        (
+            secret,
+            calling("GET", "/nothing"),
+            (Outcome::NotCalled, 404),
+        ),
+        (
+            secret,
+            calling("POST", "/events.ics"),
+            (Outcome::NotCalled, 405),
+        ),
+        (None, long(paid()), (Outcome::NoSecret, 503)),
+        (Some("unfit"), paid(), (Outcome::NoSecret, 503)),
+        // A length that is too large is refused before a proof is looked at.
+        (secret, long(paid()), (Outcome::TooLarge, 413)),
+        (
+            secret,
+            calling("GET", "/events.ics"),
+            (Outcome::TooLarge, 413),
+        ),
+        (secret, paid(), (Outcome::Unproven, 401)),
+        (
+            secret,
+            signed_at(paid(), Some(old)),
+            (Outcome::Unproven, 401),
+        ),
+        (secret, wrong(), (Outcome::Unproven, 401)),
+    ];
+    for (secret, sent, expected) in cases {
+        let shown = format!("{sent:?}");
+        let answer = replied("{}", b"");
+        let (bench, results) = called(with_secret(secret, vec![sent]), answer);
+        assert_eq!(status(&results[0]), expected, "{shown}");
+        assert_eq!(bench.sandbox.runs().len(), 1, "{shown}");
+        // Why is said, but for an address where nothing is, and never with the secret.
+        let reason = results[0].fault.clone().unwrap_or_default();
+        assert_eq!(reason.is_empty(), expected.0 == Outcome::NotCalled);
+        assert!(!reason.contains(secret.unwrap_or("unfit")), "{reason}");
+    }
+}
+
+#[test]
+fn an_endpoint_that_is_not_granted_is_not_there() {
+    for grants in [BTreeSet::from([Capability::Log]), BTreeSet::new()] {
+        let trial = Trial {
+            grants: Some(grants),
+            ..with_secret(None, vec![calling("POST", "/open")])
+        };
+        let (_, results) = called(trial, replied("{}", b""));
+        assert_eq!(status(&results[0]), (Outcome::NotCalled, 404));
+    }
+    // Neither is one of a plugin that is not loaded.
+    let started = Invocation::ended(Ending::OutOfWork);
+    let bench = Bench::new(
+        &shop(),
+        FakeSandbox::default().running(&module("asked"), [started]),
+    );
+    let report = bench.run(vec![with_secret(None, vec![calling("POST", "/open")])]);
+    assert_eq!(
+        status(&report[0].steps[0].result),
+        (Outcome::NotLoaded, 404)
+    );
+}
+
+#[test]
+fn a_handler_is_asked_what_a_server_asks_it() {
+    let sent = EndpointSent {
+        headers: BTreeMap::from([
+            ("x-kind".to_owned(), "card".to_owned()),
+            ("x-other".to_owned(), "no".to_owned()),
+        ]),
+        ..signed_at(calling("POST", "/orders/17/paid?source=shop"), None)
+    };
+    let answer = replied(
+        r#"{"status":201,"type":"application/json","headers":[["vary","X-Kind"],["cache-control","public, max-age=9"]]}"#,
+        b"{}",
+    );
+    let trial = with_secret(Some(SECRET), vec![sent]);
+    let (bench, results) = called(trial, answer);
+    let result = &results[0];
+    assert_eq!(result.outcome, Outcome::Completed);
+    let reply = result.reply.as_ref().unwrap();
+    assert_eq!((reply.status, &*reply.content), (201, &b"{}"[..]));
+    assert_eq!(reply.of(), Some("application/json"));
+    assert_eq!(reply.headers["vary"], "X-Kind");
+    // What was proven is kept by nobody.
+    assert_eq!(reply.headers["cache-control"], "no-store");
+    assert_eq!(bench.sandbox.messages(), [b"paid"]);
+    let calls = bench.sandbox.calls();
+    let asked = calls[1].endpoint.as_ref().unwrap();
+    assert_eq!(asked.number, 2);
+    let expected = [
+        r#""path":"/_whisper/plugins/acme/shop/orders/17/paid""#,
+        r#""query":{"source":["shop"]}"#,
+        r#""moment":"2026-12-23T10:00:00Z""#,
+        r#""order":"17""#,
+        r#""x-kind":"card""#,
+    ];
+    for part in expected {
+        assert!(asked.request.contains(part), "{}", asked.request);
+    }
+    assert!(!asked.request.contains("x-other"), "{}", asked.request);
+}
+
+#[test]
+fn an_answer_is_judged_as_a_server_judges_it() {
+    let open = |method: &str, address: &str| {
+        with_secret(
+            None,
+            vec![EndpointSent {
+                message: Vec::new(),
+                ..calling(method, address)
+            }],
+        )
+    };
+    let text = r#"{"type":"text/plain"}"#;
+    let (_, results) = called(open("GET", "/events.ics"), replied(text, b"a"));
+    assert_eq!(results[0].reply.as_ref().unwrap().content, b"a");
+    let (_, results) = called(open("HEAD", "/events.ics"), replied(text, b"a"));
+    let reply = results[0].reply.as_ref().unwrap();
+    assert_eq!(
+        (reply.of(), &*reply.content),
+        (Some("text/plain"), &b""[..])
+    );
+    let (_, results) = called(open("POST", "/open"), replied(r#"{"redirect":"/a/"}"#, b""));
+    assert_eq!(results[0].reply.as_ref().unwrap().redirect(), Some("/a/"));
+
+    let away = replied(r#"{"redirect":"https://example.org/"}"#, b"");
+    let (_, results) = called(open("POST", "/open"), away);
+    assert_eq!(status(&results[0]), (Outcome::BadAnswer, 500));
+    assert!(results[0].fault.is_some());
+    let failed = || Invocation::ended(Ending::OutOfWork);
+    let (_, results) = called(open("POST", "/open"), failed());
+    assert_eq!(status(&results[0]), (Outcome::OutOfWork, 500));
+    let (_, results) = called(open("POST", "/open"), Invocation::ended(Ending::Busy));
+    assert_eq!(status(&results[0]), (Outcome::Busy, 503));
+
+    // Failures in a row bring the plugin into quarantine, as on a server.
+    let many = with_secret(None, vec![calling("POST", "/open"); Health::FAILURES + 1]);
+    let (_, results) = called(many, failed());
+    let last = results.last().unwrap();
+    assert_eq!(status(last), (Outcome::Quarantined, 503));
+    assert_eq!(
+        last.reply,
+        Some(Replied {
+            status: 503,
+            ..Replied::default()
+        })
+    );
+}
+
+#[test]
+fn what_an_endpoint_emits_is_reported_unless_it_failed() {
+    let event = r#"{"event":"cart.filled","data":{"product":"A"}}"#;
+    let emitted = |head: &str| {
+        let started = Invocation::ended(Ending::Completed);
+        let sandbox = FakeSandbox::default()
+            .emitting(&module("asked"), &[event])
+            .running(&module("asked"), [started, replied(head, b"")]);
+        let bench = Bench::new(&shop(), sandbox);
+        let open = with_secret(None, vec![calling("POST", "/open")]);
+        let report = bench.run(vec![open]).remove(0);
+        report.steps[0].result.emitted.len()
+    };
+    assert_eq!(emitted(r#"{"status":202}"#), 1);
+    assert_eq!(emitted(r#"{"status":999}"#), 0);
 }

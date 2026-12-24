@@ -418,7 +418,8 @@ fn mistakes_in_the_events_of_plugins_are_refused_naming_them() -> Result<(), Str
     assert!(
         unknown.starts_with("`assembly/index.ts` exports `paid`, which is not an event;")
             && unknown.ends_with(
-                "for each event of another plugin that `whispercms.listens` of `package.json` names"
+                "a handler for each event of another plugin that `whispercms.listens` of `package.json` \
+                 names, and a function for each endpoint of its `whispercms.endpoints`"
             ),
         "{unknown}"
     );
@@ -457,5 +458,126 @@ fn classes_that_cannot_be_written_are_a_mistake() -> Result<(), String> {
         unwritten.contains("events.ts` cannot be written: "),
         "{unwritten}"
     );
+    Ok(())
+}
+
+/// specs/027-plugin-endpoints/contracts/sdk.md: what `package.json` says of endpoints.
+#[test]
+fn mistakes_in_the_endpoints_are_refused_naming_them() -> Result<(), String> {
+    let root = below_the_fixtures()?;
+    let of = |ours: &str, index: &str| -> Result<String, String> {
+        let package = format!("{{\"whispercms\": {ours}}}");
+        write(
+            root.path(),
+            &[("package.json", &package), ("assembly/index.ts", index)],
+        )?;
+        Ok(said(compile(root.path())))
+    };
+    let shape = "`whispercms.endpoints` of `package.json` must give each endpoint an object with its `method` \
+                 and `path`, such as `{ \"order-paid\": { \"method\": \"POST\", \"path\": \
+                 \"orders/{number}/paid\" } }`: ";
+    let taken = |name: &str, function: &str, why: &str| {
+        format!(
+            "the endpoint `{name}` of `package.json` would be answered by the function `{function}`, {why}; \
+             give the endpoint another name"
+        )
+    };
+    let get = r#"{"method": "GET", "path": "a"}"#;
+    let other = r#"{"method": "GET", "path": "b"}"#;
+    let one = |name: &str| format!("{{\"endpoints\": {{\"{name}\": {get}}}}}");
+    let meaning = "which has another meaning";
+    let cases = [
+        (r#"{"endpoints": ["a"]}"#.to_owned(), shape.to_owned()),
+        (
+            r#"{"endpoints": {"a": {"methods": "GET"}}}"#.to_owned(),
+            shape.to_owned(),
+        ),
+        (
+            r#"{"endpoints": {"a": {"proof": {"by": "a"}}}}"#.to_owned(),
+            shape.to_owned(),
+        ),
+        (
+            one("A"),
+            "the endpoint `A` is refused: its name ".to_owned(),
+        ),
+        (
+            r#"{"endpoints": {"a": {"largest_message": 0}}}"#.to_owned(),
+            "the endpoint `a` is refused: `method` must be `GET` or `POST`; `path` is missing; \
+             `largest_message` "
+                .to_owned(),
+        ),
+        (
+            format!("{{\"endpoints\": {{\"a\": {get}, \"a\": {other}}}}}"),
+            "the endpoint `a` is refused: it is declared twice".to_owned(),
+        ),
+        (
+            format!("{{\"endpoints\": {{\"a\": {get}, \"b\": {get}}}}}"),
+            "the endpoint `b` has some of the addresses of `a`".to_owned(),
+        ),
+        (
+            format!("{{\"kind\": \"theme\", \"endpoints\": {{\"a\": {get}}}}}"),
+            "`package.json` has `whispercms.endpoints`, which only plugins have; delete it"
+                .to_owned(),
+        ),
+        (one("start"), taken("start", "start", meaning)),
+        (one("memory"), taken("memory", "memory", meaning)),
+        (
+            one("request-received"),
+            taken("request-received", "requestReceived", meaning),
+        ),
+        (
+            one("delete"),
+            taken("delete", "delete", "which AssemblyScript reserves"),
+        ),
+        (
+            format!(
+                "{{\"listens\": {{\"acme/till:order.paid\": {{}}}}, \"endpoints\": {{\"order-paid\": {get}}}}}"
+            ),
+            taken(
+                "order-paid",
+                "orderPaid",
+                "which handles an event of another plugin",
+            ),
+        ),
+        (
+            format!("{{\"endpoints\": {{\"a-1\": {get}, \"a1\": {other}}}}}"),
+            taken("a1", "a1", "which answers at the endpoint `a-1` too"),
+        ),
+        (
+            one("order-paid"),
+            "`order-paid` of `whispercms.endpoints` of `package.json` has no function; export \
+             `orderPaid(request: EndpointRequest): Answer` from `assembly/index.ts`, or delete it"
+                .to_owned(),
+        ),
+    ];
+    for (ours, expected) in cases {
+        let said = of(&ours, "")?;
+        assert!(said.starts_with(&expected), "{ours}: {said}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_endpoint_has_a_function_that_gives_an_answer_of_endpoints() -> Result<(), String> {
+    let root = below_the_fixtures()?;
+    let package = r#"{"whispercms": {"endpoints": {"a": {"method": "GET", "path": "a"}}}}"#;
+    let of = |index: &str| -> Result<String, String> {
+        let files = [("package.json", package), ("assembly/index.ts", index)];
+        write(root.path(), &files)?;
+        Ok(said(compile(root.path())))
+    };
+    // A function that gives the answer of a theme.
+    let theirs = "import { Answer } from \"@whispercms/sdk\";\n\
+                  import { EndpointRequest } from \"@whispercms/sdk/endpoint\";\n\
+                  export function a(request: EndpointRequest): Answer { return Answer.page(\"a\"); }\n";
+    let wrong = of(theirs)?;
+    assert!(wrong.contains("TS2322"), "{wrong}");
+    // The other exports of the entry are there too.
+    let all = "import { ResponseSent } from \"@whispercms/sdk\";\n\
+               import { Answer, EndpointRequest } from \"@whispercms/sdk/endpoint\";\n\
+               export function start(): void {}\n\
+               export function responseSent(event: ResponseSent): void {}\n\
+               export function a(request: EndpointRequest): Answer { return Answer.status(202); }\n";
+    assert_eq!(of(all)?, "built {ResponseSent}");
     Ok(())
 }

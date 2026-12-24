@@ -55,9 +55,10 @@ fn a_serving_server_is_healthy_whatever_the_site_is() {
     assert_eq!(running.ask("POST", HEALTH_ADDRESS, &[]).status, 405);
     // The site is not asked, and the clock not read.
     assert_eq!(running.answers.asked(), []);
-    // Only that one address is the server's health.
+    // Only that one address is the server's health. The site has nothing of what is beside it, and is
+    // not asked either (specs/027-plugin-endpoints FR-007).
     assert_eq!(running.get("/_whisper/health/").status, 404);
-    assert_eq!(running.answers.asked().len(), 1);
+    assert_eq!(running.answers.asked(), []);
 }
 
 #[test]

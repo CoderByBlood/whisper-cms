@@ -6,6 +6,8 @@
 //! (specs/026-plugin-response-proposals FR-028). An event of another plugin comes without that plugin, and
 //! nobody is told of what a plugin emits (specs/081-plugin-events contracts/test-file.md).
 
+mod request;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -24,13 +26,14 @@ use domain::media::{MediaPath, same_name};
 use domain::proposal::{Decision, Detour};
 use domain::theme::{Assets, RouteMethod};
 use jiff::Timestamp;
+use request::{Asking, Refused};
 
 use super::build::incompatible;
 use super::check::{module_problems, parse_manifest};
 use super::contents::read_presentation;
 use super::invoke::invoke_judged;
 use super::load::failed_start;
-use super::requests::{Wanted, handles};
+use super::requests::Wanted;
 use super::templates::compile_templates;
 use super::{
     Call, CheckError, ExtensionStates, Invocable, Invocation, InvokePorts, Judged, LineLevel,
@@ -194,11 +197,7 @@ where
     let starts = shape
         .as_ref()
         .is_ok_and(|shape| shape.exports.iter().any(|(name, _)| name == start));
-    let wanted = Wanted {
-        kind: Some(manifest.kind),
-        requests: Some(manifest.capabilities.clone()),
-        handles: Some(handles(&manifest)),
-    };
+    let wanted = Wanted::of(&manifest);
     let mut problems = module_problems(&module_path, shape, &wanted);
     problems.extend(incompatible(&manifest, &manifest_path));
     let others = u64::try_from(module.len()).unwrap_or(u64::MAX);
@@ -544,23 +543,7 @@ where
         },
     );
     let loaded = access.filter(|_| start.outcome == Outcome::Completed);
-    let start_report = (package.starts || trial.start.is_some()).then(|| {
-        let differences = match (&trial.start, package.starts) {
-            (Some(expected), true) => expected.compare(&start),
-            (Some(_), false) => vec![Difference {
-                field: "start".to_owned(),
-                expected: "a module that exports `whispercms_start`".to_owned(),
-                found: "a module without it".to_owned(),
-            }],
-            (None, _) => Vec::new(),
-        };
-        StepReport {
-            step: 0,
-            sent: None,
-            result: start.clone(),
-            differences,
-        }
-    });
+    let start_report = start_report(package.starts, trial, &start);
     let began = Instant::now();
     let run = |access: &Access, call: &Call, inputs: &Inputs| {
         let extension = Invocable {
@@ -570,8 +553,11 @@ where
         };
         send(&invoke, ports.proposing, &extension, (call, inputs), began)
     };
+    let moment = trial.moment.unwrap_or(Timestamp::UNIX_EPOCH);
     let steps = trial.steps.iter().enumerate().map(|(index, step)| {
         let result = match (&loaded, &step.sent) {
+            // Of a plugin that is not loaded, a server has no endpoints.
+            (None, Sent::Endpoint(_)) => Refused::nothing(Outcome::NotLoaded, 404).into_result(),
             (None, _) => StepResult::not_run(Outcome::NotLoaded),
             (Some(access), Sent::Get(address)) => {
                 let running = Running {
@@ -579,8 +565,21 @@ where
                     states: &states,
                     began,
                 };
-                let moment = trial.moment.unwrap_or(Timestamp::UNIX_EPOCH);
                 get(&running, address, moment)
+            }
+            (Some(access), Sent::Endpoint(sent)) => {
+                let extension = Invocable {
+                    manifest,
+                    module: &package.module,
+                    access,
+                };
+                let asking = Asking {
+                    sent,
+                    secrets: &trial.secrets,
+                    moment,
+                    now: began.elapsed(),
+                };
+                request::ask(&invoke, ports.proposing, &extension, &asking)
             }
             (Some(_), Sent::Event(inputs)) if !manifest.events.contains(&inputs.name()) => {
                 StepResult::not_run(Outcome::NotSubscribed)
@@ -616,6 +615,27 @@ where
         name: trial.name.clone(),
         steps: start_report.into_iter().chain(steps).collect(),
     }
+}
+
+/// The report on the `start` of a module that `starts`, or that the test expects one that is not there.
+fn start_report(starts: bool, trial: &Trial, start: &StepResult) -> Option<StepReport> {
+    (starts || trial.start.is_some()).then(|| {
+        let differences = match (&trial.start, starts) {
+            (Some(expected), true) => expected.compare(start),
+            (Some(_), false) => vec![Difference {
+                field: "start".to_owned(),
+                expected: "a module that exports `whispercms_start`".to_owned(),
+                found: "a module without it".to_owned(),
+            }],
+            (None, _) => Vec::new(),
+        };
+        StepReport {
+            step: 0,
+            sent: None,
+            result: start.clone(),
+            differences,
+        }
+    })
 }
 
 /// What `extension` makes of `call`, during the host's event of `inputs`, on a server that began at `began`.
@@ -699,6 +719,7 @@ fn result(invocation: &Invocation) -> StepResult {
         decisions: Vec::new(),
         work: invocation.work,
         answer: None,
+        reply: None,
     }
 }
 

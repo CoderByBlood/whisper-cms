@@ -59,7 +59,7 @@ pub use scheduled::{
     run_scheduled, scheduled_command, sync_issue,
 };
 pub use settings::{XtaskSettings, parse_settings, toolchain_targets};
-pub use source_rules::{assemblyscript_findings, source_rule_findings};
+pub use source_rules::{assemblyscript_findings, endpoint_findings, source_rule_findings};
 pub use workspace::{ConfigFile, SourceFile};
 
 /// Runs the selected guardrails against the workspace at `root` and returns every result, in the

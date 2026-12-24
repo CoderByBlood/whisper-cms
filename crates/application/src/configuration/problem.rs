@@ -194,6 +194,12 @@ pub enum ProblemCode {
     ThemeEvents,
     /// An event of plugins that a manifest does not declare or name as it must (specs/081-plugin-events).
     PluginEvent,
+    /// An endpoint that a manifest does not declare as it must (specs/027-plugin-endpoints).
+    Endpoint,
+    /// A manifest that declares endpoints, and a module that exports no handler for them.
+    EndpointsWithoutHandler,
+    /// A module that exports a handler of endpoints, and a manifest that declares none.
+    HandlerWithoutEndpoints,
     /// A manifest that subscribes to events, and a module that exports no handler for them.
     EventsWithoutHandler,
     /// A module that exports a handler of events, and a manifest that subscribes to none.
@@ -365,6 +371,9 @@ impl ProblemCode {
             Self::DuplicateEvent => "duplicate-event",
             Self::ThemeEvents => "theme-events",
             Self::PluginEvent => "plugin-event",
+            Self::Endpoint => "endpoint",
+            Self::EndpointsWithoutHandler => "endpoints-without-handler",
+            Self::HandlerWithoutEndpoints => "handler-without-endpoints",
             Self::EventsWithoutHandler => "events-without-handler",
             Self::HandlerWithoutEvents => "handler-without-events",
             Self::TemplateLanguage => "template-language",

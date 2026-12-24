@@ -2,6 +2,8 @@
 //! and linked once (each `tests/*.rs` file would otherwise be its own binary).
 
 // Shared by the test modules below.
+#[path = "support/callers.rs"]
+mod callers;
 #[path = "support/extensions.rs"]
 mod extensions;
 #[path = "support/process.rs"]
@@ -27,6 +29,15 @@ mod content_list;
 mod content_render;
 mod content_timing;
 mod diagnostics;
+mod endpoints_docs;
+mod endpoints_events;
+mod endpoints_grants;
+mod endpoints_hostile;
+mod endpoints_proofs;
+mod endpoints_read;
+mod endpoints_sdk;
+mod endpoints_serve;
+mod endpoints_timing;
 mod events;
 mod events_timing;
 mod export;

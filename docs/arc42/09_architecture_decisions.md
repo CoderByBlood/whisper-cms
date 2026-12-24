@@ -117,6 +117,10 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-102 | Events of plugins are commands, sent after the current event, one level deep | Plugins build on each other without calling each other, and nothing can go in circles |
 | AD-103 | A subscription names the values it uses, and is matched by them, not by versions | An event can grow without breaking anyone, and a real mismatch is found before a server answers |
 | AD-104 | The emitter pays for those who listen from its own share | A plugin that emits much takes nothing from the others |
+| AD-105 | Endpoints have one fixed place for each plugin, below `/_whisper/plugins/`, where nothing else can be | An address never depends on what else is installed, and nobody can take one over |
+| AD-106 | A message is read in full, within limits, before anything of a plugin runs | Slow and huge messages cost the plugins and the site nothing |
+| AD-107 | WhisperCMS checks who sent a message; plugins never hold secrets | One reviewed check in the place of one in every plugin |
+| AD-108 | Endpoints answer with data of listed types, which nothing in a browser runs | A plugin cannot act as a part of the site |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -1282,7 +1286,7 @@ The ingress controller is the module `ingress` of `adapter-http`. The code that 
 - Rejected: a crate of its own (adapters may not depend on one another, and a port between the two would have one implementation); layers of `tower` (a dependency, and an order that is only a convention).
 
 **Consequences:**  
-- Features that read bodies (forms, plugin endpoints) extend `Admitted`, and with it the checks.  
+- Features that read bodies (endpoints of plugins do, forms will) extend `Admitted`, and with it the checks.  
 - A refusal that `hyper` makes while it reads the head is answered before the visitor is known, and uses no allowance; the limit on connections bounds it.
 
 ## 9.70 AD-069 — Visitors Are Limited by Address, in Memory, and Named Only by Trusted Proxies
@@ -1445,7 +1449,7 @@ The server runs on macOS, Windows, and Linux, and admin clients will also run ex
 An extension must not hold a server up. A limit in time alone ends the same invocation in different places on different machines, and on a busy one at random.
 
 **Decision:**  
-An invocation may do 20 million units of work: one for an instruction, and more for what takes longer. The engine gets them in portions of a million, and the host looks at the clock between two, so that none takes longer than 100 ms. Both are failures. Making the instance is counted too. 16 invocations run at once; others wait within their own time.
+An invocation may do 20 million units of work: one for an instruction, and more for what takes longer. The engine gets them in portions of 200,000, and the host looks at the clock between two and begins none in the last twentieth of the time, so that none takes longer than 100 ms. A call that may do only a part of the work, as a handler of a request may, gets portions that are smaller by as much, so its shorter time holds as well. Both are failures. Making the instance is counted too. 16 invocations run at once; others wait within their own time.
 
 **Rationale:**  
 - What an extension can do is the same everywhere and can be tested by its publisher.  
@@ -1894,3 +1898,71 @@ The calls that the events of one handler cause share equally what that handler l
 **Consequences:**  
 - A plugin with many listeners does well to end soon; the guide says so.  
 - How much time is left depends on the machine, and how much work does not. Both are told in the log and in `whisper.extension.handled`.
+
+## 9.106 AD-105 — Endpoints Have One Fixed Place for Each Plugin
+**Context:**  
+Services need an address of a plugin that stays the same. Content, themes, redirects, and other plugins have addresses too, and they change.
+
+**Decision:**  
+The endpoints of a plugin are at `/_whisper/plugins/<publisher>/<name>/`, from the top of the host whatever the site's base address is. Nothing else can be there. Everything below `/_whisper/` that is neither the server's own nor an endpoint is a plain 404 of the server's own, for every method, of which no extension learns. An address belongs to at most one endpoint, which is decided when the package is checked.
+
+**Rationale:**  
+- No conflict has to be found, reported, or resolved, now or after an update.  
+- The address shows whose it is, and a proxy can treat all of them alike.  
+- `POST` is accepted at these addresses only, so nothing changes for the rest of the site.  
+- Rejected: addresses that plugins choose anywhere (conflicts with content that is written later); an order of plugins (which one answers would depend on what is installed); a separate port (another thing to open and encrypt).
+
+**Consequences:**  
+- Addresses are long, and cannot be made to look like pages.  
+- Before, the theme's page for *not found* answered below `/_whisper/`; now the server does.
+
+## 9.107 AD-106 — A Message Is Read in Full Before Anything of It Runs
+**Context:**  
+Anybody can send messages, as slowly and as large as they like. Handlers have few places and little time.
+
+**Decision:**  
+The web server reads the message on the asynchronous side, within 30 seconds, the endpoint's limit of at most 1 MiB, 4 MiB for one caller, and 64 MiB for all. What can be refused without it is refused first. Only a whole message whose proof is right waits for a place, at most one second. Endpoints have places of their own, at most half of the processors and never more than 8, and their own sandbox.
+
+**Rationale:**  
+- A caller who sends slowly holds memory within a limit, and no thread, no place, and no time of a plugin.  
+- Pages and events never wait for endpoints, whatever callers do.  
+- A handler sees one whole value, and cannot act on half a message.  
+- Rejected: streaming the message into the module (a place for as long as the caller likes, and work before the proof is checked); reading on a blocking thread (100 slow callers would take them all).
+
+**Consequences:**  
+- An endpoint cannot receive files over 1 MiB; media come with a feature of their own.  
+- When endpoints are busy, callers get 503 with `Retry-After`, sooner than pages would.
+
+## 9.108 AD-107 — WhisperCMS Checks Who Sent a Message
+**Context:**  
+Services prove with a shared secret that a message is theirs. In WordPress, each plugin stores the secret and checks the proof itself, and some forget it, or compare in a way that gives the secret away.
+
+**Decision:**  
+A manifest names one of five forms of signature, or a header with a token, and what it calls the secret. The administrator stores the secret in the secrets store, as `plugin.<publisher>.<name>.<secret>`. `domain::proof` checks the proof before the plugin runs, and only it can make the value `Proven`, without which no handler is asked. Every refusal is the same 401. A signature with a time is refused more than 5 minutes from now.
+
+**Rationale:**  
+- A plugin that names a proof cannot forget the check, and a path in the server without it does not compile.  
+- No secret is ever in the sandbox, so no plugin can lose one (Principle IX).  
+- Reports can say which addresses anybody can use, because the manifest says it.  
+- Rejected: giving plugins the secret, or a host call that signs (both put the check back into every plugin); any scheme described in the manifest (a language for cryptography, which would be used wrongly).
+
+**Consequences:**  
+- A service with a form of its own needs a new version of WhisperCMS, or a token.  
+- A changed secret needs a new start of the server.  
+- The same message can come twice within the 5 minutes, and always from services without a time; what is done with it must bear that.
+
+## 9.109 AD-108 — Endpoints Answer with Data, Never with a Part of the Site
+**Context:**  
+An endpoint is at the site's own host. A page or a script from there could read what the site's pages can, and act for whoever is signed in.
+
+**Decision:**  
+An answer has a status, a type, and headers from fixed lists, without HTML, scripts, style sheets, and cookies. Redirects stay on the site. Each answer has `X-Content-Type-Options: nosniff` and a `Content-Security-Policy` with `sandbox`, which a plugin cannot change. Caches keep nothing unless the plugin says so, and never the answer to a proven message. The whole answer is checked before any of it is sent.
+
+**Rationale:**  
+- Pages stay the theme's (constitution, plugins and themes), and a plugin is no way around the rules for scripts (AD-099).  
+- What callers do need, such as JSON, calendars, feeds, and pictures, is on the list.  
+- Rejected: any type with the plugin's word that it is harmless; another host for endpoints (a second name and certificate for every site).
+
+**Consequences:**  
+- A plugin cannot offer a page or a file of a type that is not listed.  
+- A new type is a small, reviewed change, and nothing that exists breaks.

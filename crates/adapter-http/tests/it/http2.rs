@@ -246,13 +246,13 @@ fn a_body_ends_its_request_and_not_the_connection() {
     let browser = site.http2();
     let file = "https://example.com/file";
     for (method, status) in [("POST", 405), ("GET", 200)] {
-        let pending = browser.send(method, file, &[], Some("hello")).unwrap();
+        let pending = browser.send(method, file, &[], Some(b"hello")).unwrap();
         assert_eq!(browser.answer(pending).unwrap().status, status);
         assert_eq!(browser.ask("GET", file, &[]).unwrap().status, 200);
     }
     let large = "a".repeat(40_000);
     let stated = [("content-length", "1048577")];
-    let pending = browser.send("GET", file, &stated, Some(&large));
+    let pending = browser.send("GET", file, &stated, Some(large.as_bytes()));
     // The body is shorter than stated, which is told once the request was refused.
     let reply = browser.answer(pending.unwrap());
     assert!(reply.map_or(true, |reply| reply.status == 413));
