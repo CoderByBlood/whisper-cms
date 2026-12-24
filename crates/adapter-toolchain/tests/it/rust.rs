@@ -101,6 +101,11 @@ fn a_plugin_compiles_to_a_module_that_the_host_accepts() -> Result<(), Toolchain
         again.module, built.module,
         "the same project gives the same module"
     );
+    Ok(())
+}
+
+#[test]
+fn a_module_exports_only_the_entries_that_the_plugin_has() -> Result<(), ToolchainError> {
     let none = compile(&fixture("rust", "none"))?;
     assert_eq!(none.handled, BTreeSet::new());
     assert_eq!(shape(&none.module).1, ["memory"]);
@@ -109,18 +114,27 @@ fn a_plugin_compiles_to_a_module_that_the_host_accepts() -> Result<(), Toolchain
     Ok(())
 }
 
-#[test]
-fn a_mistake_in_the_table_of_handlers_is_the_compilers_error_naming_it() {
-    for (project, words) in [
-        ("broken-unknown-event", ["E0560", "request_recieved"]),
-        ("broken-wrong-data", ["E0308", "on_request"]),
-        ("broken-twice", ["E0062", "request_received"]),
-    ] {
-        let said = output(compile(&fixture("rust", project)));
-        for word in words {
-            assert!(said.contains(word), "{project}: {said}");
-        }
+/// Checks that the compiler's error for the fixture `project` has all of `words`.
+fn mistaken(project: &str, words: [&str; 2]) {
+    let said = output(compile(&fixture("rust", project)));
+    for word in words {
+        assert!(said.contains(word), "{project}: {said}");
     }
+}
+
+#[test]
+fn an_unknown_event_in_the_table_of_handlers_is_the_compilers_error_naming_it() {
+    mistaken("broken-unknown-event", ["E0560", "request_recieved"]);
+}
+
+#[test]
+fn a_handler_of_other_data_is_the_compilers_error_naming_it() {
+    mistaken("broken-wrong-data", ["E0308", "on_request"]);
+}
+
+#[test]
+fn two_handlers_of_an_event_are_the_compilers_error_naming_it() {
+    mistaken("broken-twice", ["E0062", "request_received"]);
 }
 
 #[test]

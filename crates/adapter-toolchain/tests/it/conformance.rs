@@ -145,7 +145,18 @@ fn shaped<'a>(values: impl Iterator<Item = (&'a str, &'a str)>) -> Result<EventS
 }
 
 #[test]
-fn the_compilers_say_which_events_of_plugins_a_project_declares() -> Result<(), String> {
+fn the_compilers_say_which_events_of_plugins_a_project_in_rust_declares() -> Result<(), String> {
+    events_of_plugins(Language::Rust)
+}
+
+#[test]
+fn the_compilers_say_which_events_of_plugins_one_in_assemblyscript_declares() -> Result<(), String>
+{
+    events_of_plugins(Language::AssemblyScript)
+}
+
+/// Checks the fixtures `emitter` and `subscriber` of `language`.
+fn events_of_plugins(language: Language) -> Result<(), String> {
     let root = scratch()?;
     let [both, neither] = ["both", "neither"].map(|name| root.path().join(name));
     write(&both, &[("Cargo.toml", ""), ("package.json", "{}")])?;
@@ -186,40 +197,68 @@ fn the_compilers_say_which_events_of_plugins_a_project_declares() -> Result<(), 
     let optional = ["log", "fixtures/emitter:numbers.sent"];
     let subscriber = named("subscriber", "Subscriber", &optional, hears);
     let started = BTreeSet::from([EventName::SystemStarted]);
-    for language in Language::ALL {
-        for (name, settings, handled, emits, listens) in [
-            ("emitter", &emitter, &started, Some(&emits), None),
-            (
-                "subscriber",
-                &subscriber,
-                &BTreeSet::new(),
-                None,
-                Some(&listens),
-            ),
-        ] {
-            toolchain::check(
-                &Compilers::new(),
-                &toolchain::Projects {
-                    missing: &root.path().join("missing"),
-                    both: &both,
-                    neither: &neither,
-                    good: &fixture(language.as_str(), name),
-                    language,
-                    settings,
-                    handled,
-                    emits,
-                    listens,
-                    endpoints: None,
-                    routes: None,
-                },
-            )?;
-        }
+    for (name, settings, handled, emits, listens) in [
+        ("emitter", &emitter, &started, Some(&emits), None),
+        (
+            "subscriber",
+            &subscriber,
+            &BTreeSet::new(),
+            None,
+            Some(&listens),
+        ),
+    ] {
+        toolchain::check(
+            &Compilers::new(),
+            &toolchain::Projects {
+                missing: &root.path().join("missing"),
+                both: &both,
+                neither: &neither,
+                good: &fixture(language.as_str(), name),
+                language,
+                settings,
+                handled,
+                emits,
+                listens,
+                endpoints: None,
+                routes: None,
+            },
+        )?;
     }
     Ok(())
 }
 
 #[test]
-fn the_compilers_conform_in_both_languages() -> Result<(), String> {
+fn the_compilers_conform_with_a_plugin_in_rust() -> Result<(), String> {
+    conform(Language::Rust, "hello")
+}
+
+#[test]
+fn the_compilers_conform_with_a_theme_in_rust() -> Result<(), String> {
+    conform(Language::Rust, "theme-small")
+}
+
+#[test]
+fn the_compilers_conform_with_endpoints_in_rust() -> Result<(), String> {
+    conform(Language::Rust, "endpoints")
+}
+
+#[test]
+fn the_compilers_conform_with_a_plugin_in_assemblyscript() -> Result<(), String> {
+    conform(Language::AssemblyScript, "hello")
+}
+
+#[test]
+fn the_compilers_conform_with_a_theme_in_assemblyscript() -> Result<(), String> {
+    conform(Language::AssemblyScript, "theme-small")
+}
+
+#[test]
+fn the_compilers_conform_with_endpoints_in_assemblyscript() -> Result<(), String> {
+    conform(Language::AssemblyScript, "endpoints")
+}
+
+/// Checks the fixture `project` of `language`. One at a time, as a test has only so long.
+fn conform(language: Language, project: &str) -> Result<(), String> {
     let root = scratch()?;
     let both = root.path().join("both");
     let neither = root.path().join("neither");
@@ -229,8 +268,10 @@ fn the_compilers_conform_in_both_languages() -> Result<(), String> {
     let settings = hello("Logs the path of each request.");
     // Those of Rust are in the order of the source, and those of AssemblyScript in that of the
     // documentation, before those of `package.json`.
-    let in_rust = small_routes(["GET fallback", "GET home", "GET post"])?;
-    let in_assemblyscript = small_routes(["GET home", "GET post", "GET fallback"])?;
+    let routes = small_routes(match language {
+        Language::Rust => ["GET fallback", "GET home", "GET post"],
+        Language::AssemblyScript => ["GET home", "GET post", "GET fallback"],
+    })?;
     let small = RawSettings {
         id: Some("fixtures/theme-small".to_owned()),
         name: Some("Small theme".to_owned()),
@@ -243,38 +284,27 @@ fn the_compilers_conform_in_both_languages() -> Result<(), String> {
         ..hello("Answers with every status, type, and header, and to every form of proof.")
     };
     let served = served()?;
-    for (language, folder, routes) in [
-        (Language::Rust, "rust", &in_rust),
-        (
-            Language::AssemblyScript,
-            "assemblyscript",
-            &in_assemblyscript,
-        ),
-    ] {
-        for (name, settings, handled, routes) in [
-            ("hello", &settings, &handled, None),
-            ("theme-small", &small, &BTreeSet::new(), Some(routes)),
-            ("endpoints", &answers, &BTreeSet::new(), None),
-        ] {
-            toolchain::check(
-                &Compilers::new(),
-                &toolchain::Projects {
-                    missing: &root.path().join("missing"),
-                    both: &both,
-                    neither: &neither,
-                    good: &fixture(folder, name),
-                    language,
-                    settings,
-                    handled,
-                    emits: None,
-                    listens: None,
-                    endpoints: (name == "endpoints").then_some(&served),
-                    routes,
-                },
-            )?;
-        }
-    }
-    Ok(())
+    let (settings, handled) = match project {
+        "theme-small" => (&small, &BTreeSet::new()),
+        "endpoints" => (&answers, &BTreeSet::new()),
+        _ => (&settings, &handled),
+    };
+    toolchain::check(
+        &Compilers::new(),
+        &toolchain::Projects {
+            missing: &root.path().join("missing"),
+            both: &both,
+            neither: &neither,
+            good: &fixture(language.as_str(), project),
+            language,
+            settings,
+            handled,
+            emits: None,
+            listens: None,
+            endpoints: (project == "endpoints").then_some(&served),
+            routes: (project == "theme-small").then_some(&routes),
+        },
+    )
 }
 
 #[test]
