@@ -3,9 +3,10 @@
 
 use domain::extension::{Access, Capability, HostCall};
 use domain::setting::{Reading, SettingName};
-use wasmi::{Caller, Error, Linker};
+use wasmi::{Caller, Error};
 
 use crate::host::{Host, bytes, charge, copy, memory, refusal};
+use crate::offer::Offered;
 
 /// The module of the function here.
 pub const MODULES: [&str; 1] = [SETTINGS];
@@ -17,7 +18,7 @@ const NO_VALUE: i32 = -3;
 const UNKNOWN: i32 = -4;
 
 /// Offers the function to a module as `access` has its capability, granted or denied.
-pub fn link<S>(linker: &mut Linker<Host<'_, S>>, access: &Access) {
+pub fn link<S>(offered: &mut Offered<'_, Host<'_, S>>, access: &Access) {
     let capability = Capability::ReadSettings;
     let granted = access.granted().contains(&capability);
     if granted || access.denied().contains(&capability) {
@@ -32,8 +33,7 @@ pub fn link<S>(linker: &mut Linker<Host<'_, S>>, access: &Access) {
                 None => read(caller, (name, length), address, capacity),
             }
         };
-        // It fails only for a name that is there already.
-        let _ = linker.func_wrap(SETTINGS, "read", function);
+        offered.add(SETTINGS, "read", function);
     }
 }
 
@@ -46,7 +46,7 @@ fn read<S>(
 ) -> Result<i32, Error> {
     // More bytes than this are no name, whatever they say.
     let looked_at = (length as usize).min(SettingName::MAX + 1);
-    let memory = memory(&caller)?;
+    let memory = memory(&mut caller)?;
     let (all, host) = memory.data_and_store_mut(&mut caller);
     let name = bytes(all, name, length)?;
     let name = name.get(..looked_at).unwrap_or_default();

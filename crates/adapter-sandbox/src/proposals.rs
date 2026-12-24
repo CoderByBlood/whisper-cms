@@ -4,9 +4,10 @@
 use application::extensions::Surroundings;
 use domain::extension::{Access, Capability, HostCall};
 use domain::proposal::ProposalLimits;
-use wasmi::{Caller, Error, Linker};
+use wasmi::{Caller, Error};
 
 use crate::host::{Host, TAKEN, in_time, refusal, work, written};
+use crate::offer::Offered;
 
 /// The modules of the functions here.
 pub const MODULES: [&str; 2] = [RESPONSE, SCRIPT];
@@ -15,7 +16,7 @@ const SCRIPT: &str = "whispercms:script";
 
 /// Offers each function to a module as `access` has its capability, granted or denied. A script needs
 /// the capability to propose too.
-pub fn link<S: Surroundings>(linker: &mut Linker<Host<'_, S>>, access: &Access) {
+pub fn link<S: Surroundings>(offered: &mut Offered<'_, Host<'_, S>>, access: &Access) {
     let has = |capability| (capability, access.granted().contains(&capability));
     let asked = |capability| has(capability).1 || access.denied().contains(&capability);
     let proposes = has(Capability::ProposeResponses);
@@ -29,7 +30,7 @@ pub fn link<S: Surroundings>(linker: &mut Linker<Host<'_, S>>, access: &Access) 
                 None => propose(caller, call, address, length),
             }
         };
-        let _ = linker.func_wrap(RESPONSE, "propose", response);
+        offered.add(RESPONSE, "propose", response);
     }
     if asked(Capability::AddScripts) {
         let script = move |mut caller: Caller<'_, Host<'_, S>>, address: u32, length: u32| {
@@ -39,7 +40,7 @@ pub fn link<S: Surroundings>(linker: &mut Linker<Host<'_, S>>, access: &Access) 
                 None => propose(caller, call, address, length),
             }
         };
-        let _ = linker.func_wrap(SCRIPT, "propose", script);
+        offered.add(SCRIPT, "propose", script);
     }
 }
 

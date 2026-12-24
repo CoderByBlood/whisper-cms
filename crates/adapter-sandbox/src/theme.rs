@@ -6,9 +6,10 @@ use std::time::Instant;
 use application::extensions::{LookupRefusal, RouteCall, Surroundings};
 use domain::extension::{Access, Capability, HostCall};
 use domain::theme::{AnswerLimits, LookupLimits};
-use wasmi::{Caller, Error, Linker};
+use wasmi::{Caller, Error};
 
 use crate::host::{Host, OUT_OF_PHASE, allowed, bytes, charge, copy, memory, refusal, text};
+use crate::offer::Offered;
 
 /// The modules of the functions here.
 pub const MODULES: [&str; 2] = [THEME, CONTENT];
@@ -24,7 +25,7 @@ const LOOKUP: usize = 10_000 * 32;
 
 /// Offers the functions to a module: those of `whispercms:content` as `access` has the capability,
 /// granted or denied.
-pub fn link<S: Surroundings>(linker: &mut Linker<Host<'_, S>>, access: &Access) {
+pub fn link<S: Surroundings>(offered: &mut Offered<'_, Host<'_, S>>, access: &Access) {
     // Each fails only for a name that is there already. They are closures, as a function's type
     // would name `S`, which borrows.
     let request = |caller: Caller<'_, Host<'_, S>>, address: u32, capacity: u32| {
@@ -52,10 +53,10 @@ pub fn link<S: Surroundings>(linker: &mut Linker<Host<'_, S>>, access: &Access) 
             Ok(OUT_OF_PHASE)
         }
     };
-    let _ = linker.func_wrap(THEME, "request", request);
-    let _ = linker.func_wrap(THEME, "found", found);
-    let _ = linker.func_wrap(THEME, "asset", asset);
-    let _ = linker.func_wrap(THEME, "answer", answer);
+    offered.add(THEME, "request", request);
+    offered.add(THEME, "found", found);
+    offered.add(THEME, "asset", asset);
+    offered.add(THEME, "answer", answer);
     let content = Capability::ReadContent;
     let granted = access.granted().contains(&content);
     if granted || access.denied().contains(&content) {
@@ -77,8 +78,8 @@ pub fn link<S: Surroundings>(linker: &mut Linker<Host<'_, S>>, access: &Access) 
                 Some(refused) => Ok(refused),
                 None => copy(caller, 0, address, capacity, |host| host.given.as_bytes()),
             };
-        let _ = linker.func_wrap(CONTENT, "find", find);
-        let _ = linker.func_wrap(CONTENT, "read", read);
+        offered.add(CONTENT, "find", find);
+        offered.add(CONTENT, "read", read);
     }
 }
 
@@ -106,7 +107,7 @@ fn asset<S: Surroundings>(
     address: u32,
     capacity: u32,
 ) -> Result<i32, Error> {
-    let memory = memory(&caller)?;
+    let memory = memory(&mut caller)?;
     let name = bytes(memory.data(&caller), name, length)?;
     let name = text(name)?;
     let found = caller.data().surroundings.asset(name).map(str::to_owned);
@@ -125,7 +126,7 @@ fn answer<S>(mut caller: Caller<'_, Host<'_, S>>, address: u32, length: u32) -> 
     // One byte more than an answer may have, which tells that it is too large.
     let kept = (length as usize).min(AnswerLimits::BYTES + 1);
     charge(&mut caller, kept);
-    let memory = memory(&caller)?;
+    let memory = memory(&mut caller)?;
     let (all, host) = memory.data_and_store_mut(&mut caller);
     let answer = bytes(all, address, length)?;
     host.answer = Some(answer.iter().take(kept).copied().collect());
@@ -141,7 +142,7 @@ fn find<S: Surroundings>(
 ) -> Result<i32, Error> {
     let read = (length as usize).min(LookupLimits::BYTES);
     charge(&mut caller, LOOKUP + read);
-    let memory = memory(&caller)?;
+    let memory = memory(&mut caller)?;
     let (all, host) = memory.data_and_store_mut(&mut caller);
     let lookup = bytes(all, address, length)?;
     let given = match host.surroundings.find(lookup) {

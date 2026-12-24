@@ -1,6 +1,6 @@
 //! Which value applies, and the settings of an extension as it gets them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
 use super::{SettingDeclaration, SettingDeclarations, SettingName, SettingValue};
@@ -100,7 +100,8 @@ pub enum Reading<'a> {
 /// The settings of one extension in one environment: checked, and fixed until the server ends.
 #[derive(Clone)]
 pub struct Settings {
-    texts: BTreeMap<String, Option<String>>,
+    /// Each setting that is declared, with its value as JSON. Extensions look here again and again.
+    texts: HashMap<String, Option<String>>,
     values: Value,
 }
 
@@ -200,6 +201,7 @@ impl Eq for Settings {}
 impl fmt::Debug for Settings {
     /// Only the names, as values must not get into a log (FR-021).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("Settings").field(&self.texts.keys()).finish()
+        let names: BTreeSet<_> = self.texts.keys().collect();
+        f.debug_tuple("Settings").field(&names).finish()
     }
 }
