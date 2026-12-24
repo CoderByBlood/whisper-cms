@@ -1,0 +1,99 @@
+# The local check on one platform, shared by several runners at the same time so that it takes minutes: the
+# tests in parts, and every other guardrail (specs/002-ci-pipeline/contracts/workflows.md).
+# `ci.yml` calls it once for each platform, and reports the result as the required `check (<platform>)`.
+name: Platform
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        type: string
+        required: true
+      runner:
+        type: string
+        required: true
+      parts:
+        description: The numbers of the parts of the tests, from 1, as a JSON list
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  tests:
+    name: tests ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.parts) }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/check
+        with:
+          arguments: --only tests --part ${{ matrix.part }}/${{ strategy.job-total }}
+          cache: check
+          save-cache: ${{ matrix.part == 1 }}
+      - name: Export coverage
+        run: cargo xtask coverage export --output coverage-${{ inputs.platform }}-${{ matrix.part }}.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ inputs.platform }}-${{ matrix.part }}
+          path: coverage-${{ inputs.platform }}-${{ matrix.part }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  guardrails:
+    name: guardrails
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the Miri toolchain when allowlist.toml has [[unsafe]] entries
+        shell: bash
+        run: |
+          if grep -q '^\[\[unsafe\]\]' allowlist.toml; then
+            toolchain=$(sed -n 's/^miri-toolchain = "\(.*\)"/\1/p' Cargo.toml)
+            rustup toolchain install "$toolchain" --profile minimal --component miri
+          fi
+      - uses: ./.github/actions/check
+        with:
+          arguments: --except tests coverage timing benchmarks
+          cache: guardrails
+          save-cache: true
+
+  # What the `coverage` guardrail checks where one machine runs every test: 100 % on this platform alone.
+  coverage:
+    name: coverage
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: coverage
+          save-if: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-${{ inputs.platform }}-*
+          path: coverage
+          merge-multiple: true
+      - name: Merge the parts and check 100 %
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          PARTS: ${{ inputs.parts }}
+        run: |
+          files=$(jq --raw-output --arg platform "$PLATFORM" '.[] | "coverage/coverage-\($platform)-\(.).json"' <<< "$PARTS")
+          cargo xtask coverage merge $files

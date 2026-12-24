@@ -1,5 +1,6 @@
-# Runs the local check on every desktop platform, its timing tests and benchmarks in jobs of their own
-# on Linux because they need a release build, then merges coverage across the platforms
+# Runs the local check on every desktop platform, on several machines at once (platform.yml), its timing
+# tests and benchmarks in jobs of their own on Linux because they need a release build, then merges
+# coverage across the platforms
 # (specs/002-ci-pipeline/contracts/workflows.md). Every step that decides anything is a
 # `cargo xtask` command, so CI and local results agree. Actions are pinned to commits (research R3).
 name: CI
@@ -22,72 +23,78 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  check:
-    name: check (${{ matrix.platform }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: linux
-            runner: ubuntu-latest
-          - platform: macos
-            runner: macos-latest
-          - platform: windows
-            runner: windows-latest
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+  # The local check on each platform. Windows runs the tests two to three times slower than the others, so
+  # it has more parts. All jobs together stay within the twenty that GitHub runs at a time, five on macOS.
+  linux:
+    uses: ./.github/workflows/platform.yml
+    with:
+      platform: linux
+      runner: ubuntu-latest
+      parts: "[1, 2]"
+
+  macos:
+    uses: ./.github/workflows/platform.yml
+    with:
+      platform: macos
+      runner: macos-latest
+      parts: "[1, 2]"
+
+  windows:
+    uses: ./.github/workflows/platform.yml
+    with:
+      platform: windows
+      runner: windows-latest
+      parts: "[1, 2, 3, 4, 5]"
+
+  # The checks that `main` requires (.github/required-checks.toml), one for each platform.
+  check-linux:
+    name: check (linux)
+    needs: linux
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install the pinned toolchain
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
-        with:
-          tool: cargo-nextest@0.9.111,cargo-llvm-cov@0.9.4,cargo-deny@0.22.3,cargo-audit@0.23.0
-      # Node.js runs the AssemblyScript compiler for the SDK's fixtures and starter
-      # (specs/024-extension-sdk research R19).
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-      - name: Install the Miri toolchain when allowlist.toml has [[unsafe]] entries
-        shell: bash
+      - name: Every part of the check passed
+        if: needs.linux.result != 'success'
         run: |
-          if grep -q '^\[\[unsafe\]\]' allowlist.toml; then
-            toolchain=$(sed -n 's/^miri-toolchain = "\(.*\)"/\1/p' Cargo.toml)
-            rustup toolchain install "$toolchain" --profile minimal --component miri
-          fi
-      # The secrets adapter's tests use the real platform key store (specs/006-secrets-store,
-      # research R7). macOS and Windows runners have one; Linux gets a Secret Service, unlocked
-      # inside a private D-Bus session. The password is a throwaway, but it must not be empty: with
-      # an empty one the daemon creates no login keyring, so there is no default collection.
-      - name: Install a Secret Service (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gnome-keyring dbus-x11
-      - name: cargo xtask check
-        if: runner.os != 'Linux'
-        run: cargo xtask check --except timing benchmarks
-      - name: cargo xtask check (in a D-Bus session with a Secret Service)
-        if: runner.os == 'Linux'
-        run: >-
-          dbus-run-session -- sh -c
-          'printf whisper | gnome-keyring-daemon --unlock --components=secrets > /dev/null && cargo xtask check --except timing benchmarks'
-      - name: Export coverage
-        run: cargo xtask coverage export --output coverage-${{ matrix.platform }}.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: coverage-${{ matrix.platform }}
-          path: coverage-${{ matrix.platform }}.json
-          if-no-files-found: error
-          retention-days: 7
+          echo "::error::a part of the check failed on linux (result: ${{ needs.linux.result }})"
+          exit 1
+
+  check-macos:
+    name: check (macos)
+    needs: macos
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part of the check passed
+        if: needs.macos.result != 'success'
+        run: |
+          echo "::error::a part of the check failed on macos (result: ${{ needs.macos.result }})"
+          exit 1
+
+  check-windows:
+    name: check (windows)
+    needs: windows
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part of the check passed
+        if: needs.windows.result != 'success'
+        run: |
+          echo "::error::a part of the check failed on windows (result: ${{ needs.windows.result }})"
+          exit 1
 
   # On Linux only: macOS and Windows contributors run the timing tests on demand, with
   # `cargo xtask check --only timing` (docs/contributing/engineering-standards.md).
+  # Each runs one test at a time, so that none measures another's work, and four machines share them.
   timing:
-    name: timing (linux)
+    name: timing ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -98,7 +105,8 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: timing
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part == 1 }}
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest@0.9.111
@@ -106,7 +114,20 @@ jobs:
         with:
           node-version: 24
       - name: cargo xtask check --only timing
-        run: cargo xtask check --only timing
+        run: cargo xtask check --only timing --part ${{ matrix.part }}/${{ strategy.job-total }}
+
+  check-timing:
+    name: timing (linux)
+    needs: timing
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part of the timing tests passed
+        if: needs.timing.result != 'success'
+        run: |
+          echo "::error::a part of the timing tests failed (result: ${{ needs.timing.result }})"
+          exit 1
 
   # On Linux only, where Valgrind counts instructions (specs/017-performance-benchmarks). It compares
   # the change with the commit where it left `main`, so it needs the whole history.
@@ -130,15 +151,15 @@ jobs:
         run: cargo xtask check --only benchmarks
 
   coverage:
-    needs: check
+    needs: [linux, macos, windows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Every platform's check passed
-        if: needs.check.result != 'success'
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
         run: |
-          echo "::error::the check failed on at least one platform (result: ${{ needs.check.result }}); merged coverage needs every platform"
+          echo "::error::the check failed on at least one platform (${{ join(needs.*.result, ', ') }}); merged coverage needs every platform"
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -152,8 +173,4 @@ jobs:
           path: coverage
           merge-multiple: true
       - name: Merge coverage and check 100 %
-        run: >-
-          cargo xtask coverage merge
-          coverage/coverage-linux.json
-          coverage/coverage-macos.json
-          coverage/coverage-windows.json
+        run: cargo xtask coverage merge coverage/*.json

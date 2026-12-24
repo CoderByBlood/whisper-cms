@@ -74,8 +74,9 @@ pub fn check<R: ToolRunner>(root: &Path, selected: &[GuardrailName], runner: &R)
 
 /// `check` with the banned core crate list given as text (`check` uses `BANNED_CORE_CRATES`,
 /// the shipped `banned-core-crates.toml`), calling `on_result` as each guardrail finishes.
+/// `part`, such as `2/3`, is the part of their tests that `tests` and `timing` run; `None` runs them all.
 pub fn check_with<R: ToolRunner, F: FnMut(&GuardrailResult)>(
-    root: &Path, selected: &[GuardrailName], runner: &R, banned_list: &str, on_result: F,
+    root: &Path, selected: &[GuardrailName], part: Option<Part>, runner: &R, banned_list: &str, on_result: F,
 ) -> Report;
 
 /// Parses `banned-core-crates.toml`. Duplicate names, unknown categories, and invalid TOML are

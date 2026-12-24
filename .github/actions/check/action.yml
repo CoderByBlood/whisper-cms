@@ -1,0 +1,53 @@
+# Sets a runner up for the guardrails and runs those it is told to (specs/002-ci-pipeline/contracts/workflows.md).
+name: check
+description: Runs `cargo xtask check` with everything it needs
+inputs:
+  arguments:
+    description: The arguments of `cargo xtask check`
+    required: true
+  cache:
+    description: The name of the build cache, which jobs that build the same share
+    required: true
+  save-cache:
+    description: Whether to keep what was built, from `main` alone
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned toolchain
+      shell: bash
+      run: rustup toolchain install
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: ${{ inputs.cache }}
+        save-if: ${{ github.ref == 'refs/heads/main' && inputs.save-cache == 'true' }}
+    - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      with:
+        tool: cargo-nextest@0.9.111,cargo-llvm-cov@0.9.4,cargo-deny@0.22.3,cargo-audit@0.23.0
+    # Node.js runs the AssemblyScript compiler for the SDK's fixtures and starter
+    # (specs/024-extension-sdk research R19).
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 24
+    # The secrets adapter's tests use the real platform key store (specs/006-secrets-store,
+    # research R7). macOS and Windows runners have one; Linux gets a Secret Service, unlocked
+    # inside a private D-Bus session. The password is a throwaway, but it must not be empty: with
+    # an empty one the daemon creates no login keyring, so there is no default collection.
+    - name: Install a Secret Service (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gnome-keyring dbus-x11
+    - name: cargo xtask check
+      if: runner.os != 'Linux'
+      shell: bash
+      env:
+        ARGUMENTS: ${{ inputs.arguments }}
+      run: cargo xtask check $ARGUMENTS
+    - name: cargo xtask check (in a D-Bus session with a Secret Service)
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        ARGUMENTS: ${{ inputs.arguments }}
+      run: >-
+        dbus-run-session -- sh -c
+        'printf whisper | gnome-keyring-daemon --unlock --components=secrets > /dev/null && cargo xtask check $ARGUMENTS'

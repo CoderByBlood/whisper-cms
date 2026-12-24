@@ -29,7 +29,7 @@ fn help_and_version_exit_zero() -> Result<(), String> {
     }
     let help = text(&xtask(&["check", "--help"])?.stdout);
     assert!(
-        ["--only", "--except", "--workspace"]
+        ["--only", "--except", "--part", "--workspace"]
             .iter()
             .all(|option| help.contains(option)),
         "{help}"
@@ -45,6 +45,9 @@ fn usage_errors_exit_two() -> Result<(), String> {
         &["check", "--only", "no-such-guardrail"][..],
         &["check", "--except", "no-such-guardrail"][..],
         &["check", "--only", "fmt", "--except", "timing"][..],
+        &["check", "--only", "tests", "--part", "3/2"][..],
+        &["check", "--only", "tests", "coverage", "--part", "1/2"][..],
+        &["check", "--part", "1/2"][..],
         &[][..],
     ] {
         let output = xtask(args)?;

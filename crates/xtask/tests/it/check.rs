@@ -7,7 +7,8 @@ use crate::temp;
 use std::path::Path;
 
 use xtask::{
-    Finding, GuardrailName, Outcome, Report, ToolError, ToolOutput, ToolRunner, check, check_with,
+    Finding, GuardrailName, Outcome, Part, Report, ToolError, ToolOutput, ToolRunner, check,
+    check_with,
 };
 
 use fixtures::fixture;
@@ -463,6 +464,71 @@ fn passing_tests_report_the_slowest_of_them_slowest_first() {
     }
 }
 
+/// Answers as a healthy machine, and fails a run of tests by naming how it was called.
+fn told(program: &str, args: &[&str]) -> Result<ToolOutput, ToolError> {
+    match args {
+        ["llvm-cov", "nextest", ..] | ["nextest", "run", ..] => output(1, "", &args.join(" ")),
+        _ => healthy(program, args),
+    }
+}
+
+#[test]
+fn a_part_of_the_tests_is_run_alone() {
+    let run = |name, part: Option<&str>| {
+        let part = part.map(|part| part.parse::<Part>().unwrap());
+        let root = fixture("minimal");
+        let report = check_with(&root, &[name], part, &FakeRunner(told), "", |_| ());
+        messages(outcome_of(&report, name))
+    };
+    for name in [GuardrailName::Tests, GuardrailName::Timing] {
+        let part = run(name, Some("2/3"));
+        assert!(part.contains("--partition=count:2/3"), "{part}");
+        let whole = run(name, None);
+        assert!(!whole.contains("--partition"), "{whole}");
+    }
+    let timing = run(GuardrailName::Timing, None);
+    assert!(timing.contains("--test it "), "{timing}");
+}
+
+#[test]
+fn a_part_is_one_of_those_there_are() {
+    for part in ["1/1", "1/4", "4/4"] {
+        assert_eq!(part.parse::<Part>().unwrap().to_string(), part);
+    }
+    for wrong in ["", "1", "0/2", "3/2", "0/0", "a/2", "1/b", "1/2/3", "-1/2"] {
+        let refused = wrong.parse::<Part>().unwrap_err();
+        assert!(
+            refused.contains("2/3") && refused.contains(wrong),
+            "{refused}"
+        );
+    }
+}
+
+/// The `timing` guardrail builds only the binaries named `it`, so a timing test elsewhere would never run.
+#[test]
+fn every_timing_test_is_in_the_binary_that_is_run() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut others = 0;
+    for tests in std::fs::read_dir(crates).unwrap() {
+        let Ok(files) = std::fs::read_dir(tests.unwrap().path().join("tests")) else {
+            continue;
+        };
+        for file in files
+            .map(|file| file.unwrap().path())
+            .filter(|file| file.is_file())
+        {
+            let text = std::fs::read_to_string(&file).unwrap();
+            assert!(
+                !text.contains("timing"),
+                "{} has a timing test",
+                file.display()
+            );
+            others += 1;
+        }
+    }
+    assert!(others > 0, "no binary was looked at");
+}
+
 #[test]
 fn a_failing_timing_test_fails_the_timing_guardrail() {
     fn too_slow(program: &str, args: &[&str]) -> Result<ToolOutput, ToolError> {
@@ -551,6 +617,7 @@ fn an_invalid_banned_list_fails_the_dependency_graph_guardrail() {
     let report = check_with(
         &fixture("clean"),
         &[GuardrailName::DependencyGraph],
+        None,
         &FakeRunner(healthy),
         "[[crate]\n",
         |_| (),

@@ -8,6 +8,13 @@ subcommand exits 0 on success, 1 when it ran and found a failure, and 2 on a usa
 `toolchain`, `fmt`, `clippy`, `tests`, `doctests`, `coverage`, `mobile`, `dependency-graph`,
 `allowlist`, `source-rules`, `deny`, `audit`, `miri`.
 
+### `--part <number>/<of>` (new)
+
+Runs one part of the `tests` or `timing` guardrail, such as `--only tests --part 2/3`, so that several machines
+can share it. Every test is in exactly one part: `cargo nextest` deals out the tests of each binary in turn.
+A usage error without `--only`, with any other guardrail (one part does not reach 100 % coverage: export each
+part's and merge them), and for a number that is not from 1 to `<of>`.
+
 ### `mobile` (new)
 
 Builds the library of every crate in `admin-client-crates` for every target in the `targets` list

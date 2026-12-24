@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use xtask::{
-    BANNED_CORE_CRATES, BenchmarksError, GuardrailName, ProcessRunner, REQUIRED_CHECKS_FILE,
+    BANNED_CORE_CRATES, BenchmarksError, GuardrailName, Part, ProcessRunner, REQUIRED_CHECKS_FILE,
     ScheduledJob, benchmarks_command, check_with, coverage_export_command, coverage_merge_command,
     required_checks_command, scheduled_command,
 };
@@ -30,6 +30,9 @@ enum Command {
         /// Run every guardrail but these (repeatable).
         #[arg(long, value_enum, num_args = 1.., conflicts_with = "only")]
         except: Vec<GuardrailName>,
+        /// Run one part of the tests, such as `2/3`: only with `--only tests`, `--only timing`, or both.
+        #[arg(long, requires = "only")]
+        part: Option<Part>,
         /// The workspace to check; defaults to this repository.
         #[arg(long)]
         workspace: Option<PathBuf>,
@@ -115,8 +118,9 @@ fn main() -> ExitCode {
         Command::Check {
             only,
             except,
+            part,
             workspace,
-        } => check(only, &except, workspace),
+        } => check(only, &except, part, workspace),
         Command::Benchmarks {
             base,
             names,
@@ -193,8 +197,17 @@ fn benchmarks(base: Option<&str>, names: &[String], workspace: Option<PathBuf>) 
 fn check(
     only: Vec<GuardrailName>,
     except: &[GuardrailName],
+    part: Option<Part>,
     workspace: Option<PathBuf>,
 ) -> ExitCode {
+    let whole =
+        |name: &GuardrailName| !matches!(name, GuardrailName::Tests | GuardrailName::Timing);
+    if part.is_some() && only.iter().any(whole) {
+        eprintln!(
+            "error: only `tests` and `timing` have parts\n\nFor more information, try '--help'."
+        );
+        return ExitCode::from(USAGE_ERROR);
+    }
     let root = workspace.unwrap_or_else(repository_root);
     if !root.is_dir() {
         eprintln!(
@@ -215,6 +228,7 @@ fn check(
     let report = check_with(
         &root,
         &selected,
+        part,
         &ProcessRunner,
         BANNED_CORE_CRATES,
         |result| {

@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::part::Part;
 use crate::report::{Finding, GuardrailName, Outcome};
 use crate::runner::{ToolOutput, ToolRunner};
 use crate::settings::read_targets;
@@ -77,15 +78,17 @@ const TEST_ARGS: [&str; 8] = [
     "never",
     "--no-report",
 ];
-/// The `timing` profile of `.config/nextest.toml` selects the timing tests.
-const TIMING_ARGS: [&str; 10] = [
+/// The `timing` profile of `.config/nextest.toml` selects the timing tests. They are all in the binaries
+/// named `it`; building the others takes minutes.
+const TIMING_ARGS: [&str; 11] = [
     "nextest",
     "run",
     "--profile",
     "timing",
     "--release",
     "--workspace",
-    "--tests",
+    "--test",
+    "it",
     "--locked",
     "--color",
     "never",
@@ -245,9 +248,9 @@ pub(crate) fn clippy<R: ToolRunner>(root: &Path, runner: &R) -> Outcome {
 
 /// `tests`: every test but the timing tests, instrumented for the `coverage` guardrail, after
 /// installing the packages of the AssemblyScript fixtures.
-pub(crate) fn tests<R: ToolRunner>(root: &Path, runner: &R) -> Outcome {
+pub(crate) fn tests<R: ToolRunner>(root: &Path, part: Option<Part>, runner: &R) -> Outcome {
     let tools = [&LLVM_COV, &NEXTEST];
-    run_tests(root, runner, GuardrailName::Tests, &tools, &TEST_ARGS)
+    run_tests(root, runner, GuardrailName::Tests, &tools, &TEST_ARGS, part)
 }
 
 /// The folder of the AssemblyScript fixtures, when it has a lock file.
@@ -281,13 +284,14 @@ fn npm<R: ToolRunner>(
 
 /// `timing`: the timing tests, one at a time in a release build, where their bounds are the
 /// specifications' own. Like `tests`, it first installs the packages of the AssemblyScript fixtures.
-pub(crate) fn timing<R: ToolRunner>(root: &Path, runner: &R) -> Outcome {
+pub(crate) fn timing<R: ToolRunner>(root: &Path, part: Option<Part>, runner: &R) -> Outcome {
     run_tests(
         root,
         runner,
         GuardrailName::Timing,
         &[&NEXTEST],
         &TIMING_ARGS,
+        part,
     )
 }
 
@@ -302,12 +306,15 @@ fn run_tests<R: ToolRunner>(
     name: GuardrailName,
     tools: &[&CargoTool],
     args: &[&str],
+    part: Option<Part>,
 ) -> Outcome {
+    let part = part.map(Part::argument);
+    let args: Vec<&str> = args.iter().copied().chain(part.as_deref()).collect();
     if let Some(finding) = npm(root, runner, name, &["ci", "--no-audit", "--no-fund"]) {
         return Outcome::failed(finding);
     }
     require_all(root, runner, name, tools)
-        .map_or_else(|| attempt(root, runner, name, args), Err)
+        .map_or_else(|| attempt(root, runner, name, &args), Err)
         .map_or_else(
             |finding| {
                 let failures: Vec<&str> = finding

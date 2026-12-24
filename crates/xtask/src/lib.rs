@@ -15,6 +15,7 @@ mod coverage;
 mod dependency_graph;
 mod miri;
 mod mobile;
+mod part;
 mod report;
 mod request_path;
 mod required_checks;
@@ -43,6 +44,7 @@ pub use dependency_graph::{
     BANNED_CORE_CRATES, BannedList, Category, dependency_graph_findings, parse_banned_list,
     request_path_graph_findings,
 };
+pub use part::Part;
 pub use report::{Finding, Findings, GuardrailName, GuardrailResult, Outcome, Report};
 pub use request_path::{
     REQUEST_PATH, RequestPath, parse_request_path, request_path_source_findings,
@@ -69,14 +71,16 @@ pub use workspace::{ConfigFile, SourceFile};
 /// contract's order, each guardrail once. Never stops at a failure. Reads files under `root`;
 /// runs tools through `runner`.
 pub fn check<R: ToolRunner>(root: &Path, selected: &[GuardrailName], runner: &R) -> Report {
-    check_with(root, selected, runner, BANNED_CORE_CRATES, |_| ())
+    check_with(root, selected, None, runner, BANNED_CORE_CRATES, |_| ())
 }
 
 /// [`check`] with a banned core crate list given as text, calling `on_result` as each guardrail
-/// finishes so the caller can print progress.
+/// finishes so the caller can print progress. With a `part`, the `tests` and `timing` guardrails run only
+/// that part of their tests.
 pub fn check_with<R: ToolRunner, F: FnMut(&GuardrailResult)>(
     root: &Path,
     selected: &[GuardrailName],
+    part: Option<Part>,
     runner: &R,
     banned_list: &str,
     mut on_result: F,
@@ -91,7 +95,7 @@ pub fn check_with<R: ToolRunner, F: FnMut(&GuardrailResult)>(
             .into_iter()
             .map(|name| {
                 let started = Instant::now();
-                let outcome = run(name, root, runner, banned_list, tests_ran);
+                let outcome = run(name, root, part, runner, banned_list, tests_ran);
                 let result = GuardrailResult {
                     name,
                     outcome,
@@ -107,6 +111,7 @@ pub fn check_with<R: ToolRunner, F: FnMut(&GuardrailResult)>(
 fn run<R: ToolRunner>(
     name: GuardrailName,
     root: &Path,
+    part: Option<Part>,
     runner: &R,
     banned_list: &str,
     tests_ran: bool,
@@ -115,10 +120,10 @@ fn run<R: ToolRunner>(
         GuardrailName::Toolchain => tools::toolchain(root, runner),
         GuardrailName::Fmt => tools::fmt(root, runner),
         GuardrailName::Clippy => tools::clippy(root, runner),
-        GuardrailName::Tests => tools::tests(root, runner),
+        GuardrailName::Tests => tools::tests(root, part, runner),
         GuardrailName::Doctests => tools::doctests(root, runner),
         GuardrailName::Coverage => tools::coverage(root, runner, tests_ran),
-        GuardrailName::Timing => tools::timing(root, runner),
+        GuardrailName::Timing => tools::timing(root, part, runner),
         GuardrailName::Benchmarks => benchmarks_guardrail(root, std::env::consts::OS, runner),
         GuardrailName::Mobile => mobile::guardrail(root, runner),
         GuardrailName::DependencyGraph => dependency_graph::guardrail(root, runner, banned_list),

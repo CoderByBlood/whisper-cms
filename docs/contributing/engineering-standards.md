@@ -117,7 +117,7 @@ stay out of extensions' reach (feature 06, FR-016).
   runs them in a release build, one at a time, so the bounds are the specification's own; the
   `tests` guardrail leaves them out, because they are slow in an instrumented debug build and
   measure nothing there. So they give no coverage: code they reach needs an ordinary contract test
-  too. Run them with `cargo xtask check --only timing`. CI runs them on Linux only; on macOS and
+  too. The guardrail builds only the test binaries named `it`, so timing tests live in those (`crates/xtask/tests/it/check.rs` checks it). Run them with `cargo xtask check --only timing`. CI runs them on Linux only; on macOS and
   Windows, run them on demand, when a change could affect speed there. For them, the merge gate that
   all tests pass on every supported platform means the CI run on Linux; every other test runs in CI
   on each platform. On Linux, those of `complexity_timing`, which compare bodies of several sizes, keep
@@ -368,15 +368,18 @@ commands, so a failing check is reproduced locally with the same command.
 
 | Check | Runner | What runs |
 | ----- | ------ | --------- |
-| `check (linux)` | `ubuntu-latest` | `cargo xtask check --except timing benchmarks`: every other guardrail, including the mobile builds and Miri |
+| `check (linux)` | `ubuntu-latest` | every guardrail but `timing` and `benchmarks`, including the mobile builds and Miri, on several runners at once: the tests in 2 parts (`--only tests --part 1/2`), and the others |
 | `check (macos)` | `macos-latest` | the same |
-| `check (windows)` | `windows-latest` | the same |
-| `timing (linux)` | `ubuntu-latest` | `cargo xtask check --only timing`, at the same time as `check` |
+| `check (windows)` | `windows-latest` | the same, with the tests in 5 parts |
+| `timing (linux)` | `ubuntu-latest` | `cargo xtask check --only timing` in 4 parts, at the same time as `check` |
 | `benchmarks (linux)` | `ubuntu-latest` | `cargo xtask check --only benchmarks`, at the same time as `check`, with the whole history and `valgrind` from the runner's packages |
 | `coverage` | `ubuntu-latest` | `cargo xtask coverage merge` of the three platforms' exports; fails if any `check` failed |
 
-- Each `check` job exports its coverage by source region (`cargo xtask coverage export`); the
-  `coverage` job merges them and requires 100 % of lines, regions, and functions. A region counts as
+- A run takes about 15 minutes, because that is how long a contributor waits for it. When a job takes longer,
+  make its tests faster or add a part (`.github/workflows/platform.yml`); never raise its timeout.
+- Each part of a platform's tests exports its coverage by source region (`cargo xtask coverage export`). The
+  platform's parts are merged and must reach 100 % on that platform alone; the
+  `coverage` job then merges the three platforms and requires 100 % of lines, regions, and functions. A region counts as
   covered when any platform ran it (AD-042).
 - Android and iOS/iPadOS: the `mobile` guardrail builds the admin-client crates for their targets on
   every runner; tests on an emulator or simulator start with feature 41.

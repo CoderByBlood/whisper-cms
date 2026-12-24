@@ -231,7 +231,8 @@ This follows from hosting agents and is not yet decided:
 | macOS CI | `macos-latest` | `cargo xtask check` on a fresh checkout, without the timing tests and benchmarks |
 | Windows CI | `windows-latest` | `cargo xtask check` on a fresh checkout, without the timing tests and benchmarks |
 
-- On Linux, the timing tests run in a second job, in a release build, at the same time as the other guardrails. On macOS and Windows they are run on demand, outside CI. The benchmarks run in a third job on Linux, the only platform where their cost is counted (AD-063).
+- Each platform's check runs on several machines at once, so that a run takes about 15 minutes: its tests in parts, whose coverage is merged and must be complete on that platform, and the other guardrails.
+- On Linux, the timing tests run in jobs of their own, in a release build, at the same time as the other guardrails; four machines share them, each running one test at a time. On macOS and Windows they are run on demand, outside CI. The benchmarks run in another job on Linux, the only platform where their cost is counted (AD-063).
 - Together the jobs run every guardrail, including builds of the admin-client crates for the Android and iOS/iPadOS targets. Tests on mobile emulators and simulators join from feature 41.
 - The secrets adapter's tests use each runner's real credential store: the Keychain on macOS, Credential Manager on Windows, and on Linux a GNOME Keyring Secret Service, unlocked inside a private D-Bus session (`dbus-run-session`) that the check runs in.
 - CI holds no deployment credentials and uses no stored secrets; only the scheduled jobs may write, and only issues.
