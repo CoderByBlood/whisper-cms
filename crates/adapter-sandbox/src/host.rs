@@ -42,9 +42,8 @@ pub struct Host<'a, S> {
     limits: InvocationLimits,
     /// What is handled or answered.
     pub call: &'a Call,
-    /// The settings of the extension, if it may read them, and the value of the last that it read.
+    /// The settings of the extension, if it may read them.
     pub settings: Option<&'a Settings>,
-    pub setting: &'a str,
     /// What the extension can ask.
     pub surroundings: &'a mut S,
     /// The answer to its last lookup.
@@ -94,7 +93,6 @@ impl<'a, S> Host<'a, S> {
             limits,
             call,
             settings: access.settings().map(Arc::as_ref),
-            setting: "",
             surroundings,
             given: String::new(),
             asset: String::new(),
@@ -326,20 +324,32 @@ pub fn copy<S>(
     capacity: u32,
     found: impl for<'h> Fn(&'h Host<'_, S>) -> &'h [u8],
 ) -> Result<i32, Error> {
-    let (address, capacity) = (address as usize, capacity as usize);
     let length = found(caller.data()).len();
-    let copied = if capacity >= length { length } else { 0 };
-    charge(&mut caller, read + copied);
+    charge(&mut caller, read + copied(length, capacity));
     let memory = memory(&mut caller)?;
-    let (bytes, host) = memory.data_and_store_mut(&mut caller);
-    let mut room = bytes
-        .get_mut(address..)
-        .and_then(|bytes| bytes.get_mut(..capacity))
+    let (all, host) = memory.data_and_store_mut(&mut caller);
+    put(all, address, capacity, found(host))
+}
+
+/// How many of `length` bytes are copied to where there is room for `capacity`: all or none.
+pub const fn copied(length: usize, capacity: u32) -> usize {
+    if capacity as usize >= length {
+        length
+    } else {
+        0
+    }
+}
+
+/// Copies `found` to `address` of `memory` if the `capacity` there is enough, and gives its length either way.
+pub fn put(memory: &mut [u8], address: u32, capacity: u32, found: &[u8]) -> Result<i32, Error> {
+    let mut room = memory
+        .get_mut(address as usize..)
+        .and_then(|bytes| bytes.get_mut(..capacity as usize))
         .ok_or_else(|| Error::new(OUTSIDE))?;
-    let found = found(host).get(..copied).unwrap_or_default();
+    let copied = found.get(..copied(found.len(), capacity));
     // There is room for all of it, and writing to memory does not fail.
-    let _ = room.write(found);
-    Ok(i32::try_from(length).unwrap_or(i32::MAX))
+    let _ = room.write(copied.unwrap_or_default());
+    Ok(i32::try_from(found.len()).unwrap_or(i32::MAX))
 }
 
 /// The memory that the module exports.

@@ -106,7 +106,7 @@ fn sanitizer(permitted: &PermittedHtml) -> Builder<'_> {
         )
         .tag_attributes(attributes)
         .tag_attribute_values(HashMap::new())
-        .generic_attributes(HashSet::new())
+        .generic_attributes(permitted.attributes_everywhere().collect())
         .url_schemes(HashSet::from(["https", "http", "mailto", "tel"]))
         .url_relative(UrlRelative::PassThrough)
         .link_rel(None)

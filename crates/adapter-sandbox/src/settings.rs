@@ -5,7 +5,7 @@ use domain::extension::{Access, Capability, HostCall};
 use domain::setting::{Reading, SettingName};
 use wasmi::{Caller, Error};
 
-use crate::host::{Host, bytes, charge, copy, memory, refusal};
+use crate::host::{Host, bytes, charge, copied, memory, put, refusal};
 use crate::offer::Offered;
 
 /// The module of the function here.
@@ -50,19 +50,16 @@ fn read<S>(
     let (all, host) = memory.data_and_store_mut(&mut caller);
     let name = bytes(all, name, length)?;
     let name = name.get(..looked_at).unwrap_or_default();
-    let name = std::str::from_utf8(name).ok();
-    let settings = host.settings.zip(name);
-    let found = settings.map_or(Reading::Unknown, |(settings, name)| settings.read(name));
-    let given = match found {
-        Reading::Value(value) => {
-            host.setting = value;
-            return copy(caller, looked_at, address, capacity, |host| {
-                host.setting.as_bytes()
-            });
-        }
-        Reading::NoValue => NO_VALUE,
-        Reading::Unknown => UNKNOWN,
+    let settings = host.settings;
+    let found = settings.map_or(Reading::Unknown, |settings| settings.read(name));
+    let (given, copied) = match found {
+        Reading::Value(value) => (
+            put(all, address, capacity, value.as_bytes()),
+            copied(value.len(), capacity),
+        ),
+        Reading::NoValue => (Ok(NO_VALUE), 0),
+        Reading::Unknown => (Ok(UNKNOWN), 0),
     };
-    charge(&mut caller, looked_at);
-    Ok(given)
+    charge(&mut caller, looked_at + copied);
+    given
 }

@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use std::hash::{BuildHasherDefault, Hasher};
 
 use super::{SettingDeclaration, SettingDeclarations, SettingName, SettingValue};
 use crate::configuration::BaseAddress;
@@ -97,11 +98,39 @@ pub enum Reading<'a> {
     Unknown,
 }
 
+/// The hash of a setting's name, made of eight bytes at a time. An extension could choose names that have the same, which costs only
+/// itself, and little: it has a hundred at most.
+#[derive(Clone)]
+struct OfName(u64);
+
+impl Default for OfName {
+    fn default() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Hasher for OfName {
+    fn write(&mut self, bytes: &[u8]) {
+        let (words, rest) = bytes.as_chunks();
+        let words = words.iter().map(|word| u64::from_le_bytes(*word));
+        for part in words.chain(rest.iter().map(|byte| u64::from(*byte))) {
+            let mixed = (self.0 ^ part).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            // The last bits of a product say nothing of the first bits of what was multiplied.
+            self.0 = mixed ^ (mixed >> 32);
+        }
+    }
+
+    /// The table takes a name's place from the last bits, and tells names apart by the first.
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
 /// The settings of one extension in one environment: checked, and fixed until the server ends.
 #[derive(Clone)]
 pub struct Settings {
     /// Each setting that is declared, with its value as JSON. Extensions look here again and again.
-    texts: HashMap<String, Option<String>>,
+    texts: HashMap<Box<[u8]>, Option<String>, BuildHasherDefault<OfName>>,
     values: Value,
 }
 
@@ -136,7 +165,7 @@ impl Settings {
         let given: Vec<_> = given.collect();
         let texts = given.iter().map(|(name, value)| {
             let text = value.as_ref().map(|value| to_json(value, name));
-            ((*name).to_owned(), text)
+            (name.as_bytes().into(), text)
         });
         let texts = texts.collect();
         let values = given
@@ -163,12 +192,14 @@ impl Settings {
         to_json(&Value::fields(defaults), "").len() > Self::MAX
     }
 
-    /// The setting `name`.
+    /// The setting `name`, which may be anything that an extension says.
     #[must_use]
-    pub fn read(&self, name: &str) -> Reading<'_> {
-        self.texts.get(name).map_or(Reading::Unknown, |text| {
-            text.as_deref().map_or(Reading::NoValue, Reading::Value)
-        })
+    pub fn read(&self, name: impl AsRef<[u8]>) -> Reading<'_> {
+        self.texts
+            .get(name.as_ref())
+            .map_or(Reading::Unknown, |text| {
+                text.as_deref().map_or(Reading::NoValue, Reading::Value)
+            })
     }
 
     /// Every setting that has a value, for templates.
@@ -201,7 +232,8 @@ impl Eq for Settings {}
 impl fmt::Debug for Settings {
     /// Only the names, as values must not get into a log (FR-021).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let names: BTreeSet<_> = self.texts.keys().collect();
+        let names = self.texts.keys().map(|name| String::from_utf8_lossy(name));
+        let names: BTreeSet<_> = names.collect();
         f.debug_tuple("Settings").field(&names).finish()
     }
 }

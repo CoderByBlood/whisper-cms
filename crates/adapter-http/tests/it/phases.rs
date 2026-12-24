@@ -50,10 +50,27 @@ fn site() -> Running {
 }
 
 /// The phases of request `number`, once it was finalized: what it was observed with, what it was
-/// answered, and what was sent.
+/// answered, and what was sent. Another request may be driven through phases in between: one is only
+/// finalized after its answer was sent, when the next may be on its way already.
 fn phases(site: &Running, number: usize) -> (Driven, AnswerFacts, SentFacts) {
     let driven = site.phases.after(number + 1, WAIT);
-    let mine = driven.get(5 * number..5 * number + 5).unwrap().to_vec();
+    let mut observed = 0;
+    let mine = driven.into_iter().filter(|one| {
+        let of = match one {
+            Driven::Observed { .. } => {
+                observed += 1;
+                observed - 1
+            }
+            Driven::Proposed(of)
+            | Driven::Served(of, _)
+            | Driven::Answered(of, _)
+            | Driven::Applied(of)
+            | Driven::Finalized(of, _) => *of,
+            Driven::Closing => return false,
+        };
+        of == number
+    });
+    let mine: Vec<_> = mine.collect();
     let [observed, proposed, answered, applied, finalized] = <[Driven; 5]>::try_from(mine).unwrap();
     assert_eq!(
         (proposed, applied),

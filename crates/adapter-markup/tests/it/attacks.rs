@@ -129,7 +129,7 @@ fn unchanged(content: &RenderedContent, permitted: &PermittedHtml) -> Result<(),
                     .map(|element| (element, permitted.attributes(element).collect()))
                     .collect(),
             )
-            .generic_attributes(std::collections::HashSet::new())
+            .generic_attributes(permitted.attributes_everywhere().collect())
             .link_rel(None)
             .clean(html)
             .to_string()
