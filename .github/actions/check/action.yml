@@ -6,7 +6,9 @@ inputs:
     description: The arguments of `cargo xtask check`
     required: true
   cache:
-    description: The name of the build cache, which jobs that build the same share
+    description: >-
+      The name of the build cache, which jobs that build the same share. A cache starts from the one before it
+      and keeps what nobody builds any more, so jobs that come to build less need a new name
     required: true
   save-cache:
     description: Whether to keep what was built, from `main` alone
