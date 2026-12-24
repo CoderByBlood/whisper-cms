@@ -60,7 +60,8 @@ pub use scheduled::{
 };
 pub use settings::{XtaskSettings, parse_settings, toolchain_targets};
 pub use source_rules::{
-    assemblyscript_findings, endpoint_findings, service_findings, source_rule_findings,
+    assemblyscript_findings, endpoint_findings, service_findings, setting_findings,
+    source_rule_findings,
 };
 pub use workspace::{ConfigFile, SourceFile};
 

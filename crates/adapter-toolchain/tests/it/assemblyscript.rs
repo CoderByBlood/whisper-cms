@@ -678,3 +678,166 @@ fn an_endpoint_has_a_function_that_gives_an_answer_of_endpoints() -> Result<(), 
     assert_eq!(of(all)?, "built {ResponseSent}");
     Ok(())
 }
+
+/// specs/029-extension-configuration/contracts/sdk.md: what `package.json` says of settings.
+#[test]
+fn mistakes_in_the_settings_are_refused_naming_them() -> Result<(), String> {
+    let root = below_the_fixtures()?;
+    let of = |settings: &str| -> Result<String, String> {
+        let package = format!("{{\"whispercms\": {{\"settings\": {settings}}}}}");
+        let files = [
+            ("package.json", package.as_str()),
+            ("assembly/index.ts", ""),
+        ];
+        write(root.path(), &files)?;
+        Ok(said(compile(root.path())))
+    };
+    let shape = "`whispercms.settings` of `package.json` must give each setting an object, such as `{ \
+                 \"days\": { \"type\": \"integer\", \"default\": 14 } }`: ";
+    let both = "`rates` of `whispercms.settings` of `package.json` ";
+    let group = |name: &str, class: &str| {
+        format!(r#""{name}": {{"type": "group", {class} "fields": {{"a": {{"type": "text"}}}}}}"#)
+    };
+    let [bad, taken] = ["rate", "Settings"]
+        .map(|class| format!("{{{}}}", group("rates", &format!("\"as\": \"{class}\","))));
+    let number = format!("{{{}}}", group("rates", "\"as\": 1,"));
+    let same = format!(
+        "{{{}, {}}}",
+        group("rates", ""),
+        group("costs", "\"as\": \"Rates\",")
+    );
+    let cases = [
+        (r#"["days"]"#, shape.to_owned()),
+        (r#"{"days": {"type": "text", "type": "text"}}"#, format!("{shape}`type` is there twice")),
+        (
+            r#"{"links": {"type": "group", "default": [{"to": "/a", "to": "/b"}]}}"#,
+            format!("{shape}`to` is there twice"),
+        ),
+        (
+            r#"{"days": {"type": "integer", "max": 9223372036854775808}}"#,
+            format!(
+                "{shape}invalid value: integer `9223372036854775808`, expected a whole number of at most \
+                 9223372036854775807"
+            ),
+        ),
+        (r#"{"days": {"type": "text", "default": null}}"#, "`settings.days.default` ".to_owned()),
+        (r#"{"days": 14}"#, "`settings.days` ".to_owned()),
+        (r#"{"days": {"type": "number"}}"#, "`settings.days.type` names no type".to_owned()),
+        (
+            r#"{"days": {"type": "date", "default": "2026-12-24T08:00:00+02:00"}}"#,
+            "`settings.days.default` ".to_owned(),
+        ),
+        (
+            r#"{"days": {"type": "text", "as": "Days"}}"#,
+            "`days` of `whispercms.settings` of `package.json` has `as`, which names the class for the \
+             entries of a group; delete it"
+                .to_owned(),
+        ),
+        (&bad, format!("{both}has the name `rate`, which a class cannot have")),
+        (&number, format!("{both}has the name ``, which a class cannot have")),
+        (&taken, format!("{both}would have the class `Settings`, which has another meaning")),
+        (&same, format!("`costs` and {both}would both have the class `Rates`")),
+        (
+            r#"{"a_b": {"type": "text"}, "a__b": {"type": "text"}}"#,
+            "`a_b` and `a__b` of `whispercms.settings` of `package.json` would both be `aB` in \
+             `assembly/settings.ts`; give one of them another name"
+                .to_owned(),
+        ),
+        (
+            r#"{"has_a": {"type": "text"}, "a": {"type": "integer"}}"#,
+            "`has_a` and `a` of `whispercms.settings` of `package.json` would both be `hasA`".to_owned(),
+        ),
+        (
+            r#"{"g": {"type": "group", "fields": {"a": {"type": "boolean"}, "has_a": {"type": "text"}}}}"#,
+            "`a` and `has_a` of `fields` of `g` of `whispercms.settings` of `package.json` would both be \
+             `hasA`"
+                .to_owned(),
+        ),
+    ];
+    for (settings, expected) in cases {
+        let said = of(settings)?;
+        assert!(said.starts_with(&expected), "{settings}: {said}");
+    }
+    // Every mistake at once.
+    let said = of(r#"{"a": {"type": "text", "as": "A"}, "b": {"type": "none"}}"#)?;
+    assert!(
+        said.contains("`a` of ") && said.contains("\n`settings.b.type` "),
+        "{said}"
+    );
+    Ok(())
+}
+
+/// Names that mean something in `AssemblyScript` are no trouble, nor is a file that is no longer needed.
+#[test]
+fn the_classes_of_settings_are_written_from_package_json() -> Result<(), String> {
+    let root = below_the_fixtures()?;
+    let file = root.path().join("assembly/settings.ts");
+    let project = |ours: &str, index: &str| -> Result<String, String> {
+        let package = format!("{{\"whispercms\": {ours}}}");
+        let files = [
+            ("package.json", package.as_str()),
+            ("assembly/index.ts", index),
+        ];
+        write(root.path(), &files)?;
+        Ok(said(compile(root.path())))
+    };
+    let names = [
+        "class",
+        "get",
+        "set",
+        "static",
+        "constructor",
+        "read",
+        "default",
+        "this",
+        "private",
+        "abstract",
+        "as",
+        "declare",
+        "delete",
+        "from",
+        "in",
+        "is",
+        "keyof",
+        "module",
+        "namespace",
+        "null",
+        "of",
+        "override",
+        "readonly",
+        "type",
+        "void",
+        "await",
+        "enum",
+    ];
+    let all = names
+        .map(|name| format!("\"{name}\": {{\"type\": \"integer\"}}"))
+        .join(", ");
+    let ours =
+        format!(r#"{{"settings": {{{all}, "s": {{"type": "group", "fields": {{{all}}}}}}}}}"#);
+    let index = "import { Settings, S } from \"./settings\";\n\
+                 export function start(): void {\n  const s = Settings.read();\n  \
+                 if (s == null || !s.hasClass || s.class_ > 0 || s.constructor_ > 0 || s.read > 0 || s.get > s.set) return;\n  \
+                 const all = s.s;\n  if (all != null) one(all[0]);\n}\n\
+                 function one(s: S): void {\n  if (s.constructor_ > s.class_) unreachable();\n}\n";
+    assert_eq!(project(&ours, index)?, "built {}");
+    let written = fs::read_to_string(&file).unwrap_or_default();
+    assert!(
+        written.starts_with(
+            "// Written by `whisper extension build` from `whispercms` of `package.json`; do not change it.\n"
+        ),
+        "{written}"
+    );
+    assert_eq!(project("{}", "")?, "built {}");
+    let emptied = fs::read_to_string(&file).unwrap_or_default();
+    assert_eq!(emptied.lines().count(), 1, "{emptied}");
+    write(root.path(), &[("assembly/settings.ts", "// Mine.\n")])?;
+    let refused = project(&ours, "")?;
+    assert_eq!(
+        refused,
+        "`assembly/settings.ts` exists, and the build did not write it: it writes the classes of the \
+         settings that `package.json` declares there; give your file another name"
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap_or_default(), "// Mine.\n");
+    Ok(())
+}

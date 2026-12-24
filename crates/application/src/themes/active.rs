@@ -9,6 +9,7 @@ use domain::extension::{Access, Manifest};
 use domain::media::{MediaType, ServedPath};
 use domain::policy::ExtensionId;
 use domain::proposal::AcceptanceRules;
+use domain::template::Value;
 use domain::theme::{AssetAddresses, Assets, Routes};
 
 use super::BuiltInPages;
@@ -80,6 +81,12 @@ impl<L, T> ActiveTheme<L, T> {
             module: &self.module,
             access: &self.access,
         }
+    }
+
+    /// Its settings for its templates, if it may read them.
+    #[must_use]
+    pub fn settings(&self) -> Option<&Value> {
+        self.access.settings().map(|settings| settings.values())
     }
 
     /// Its compiled templates, if it has any.

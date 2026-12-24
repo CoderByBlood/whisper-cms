@@ -35,6 +35,13 @@ pub enum ProblemCode {
     SiteSettingInLocalSettings,
     /// A required setting is missing.
     MissingSetting,
+    /// An extension declares more settings than one may have (specs/029-extension-configuration).
+    TooManySettings,
+    /// The values of an extension's settings take more than they may
+    /// (specs/029-extension-configuration).
+    SettingsTooLarge,
+    /// A settings file is for an environment that the site does not have.
+    UnknownEnvironment,
     /// A setting has the wrong kind of value.
     WrongType,
     /// A setting's value breaks its rule.
@@ -299,6 +306,9 @@ impl ProblemCode {
             Self::UnknownSetting => "unknown-setting",
             Self::SiteSettingInLocalSettings => "site-setting-in-local-settings",
             Self::MissingSetting => "missing-setting",
+            Self::TooManySettings => "too-many-settings",
+            Self::SettingsTooLarge => "settings-too-large",
+            Self::UnknownEnvironment => "unknown-environment",
             Self::WrongType => "wrong-type",
             Self::InvalidValue => "invalid-value",
             Self::DuplicateBranch => "duplicate-branch",

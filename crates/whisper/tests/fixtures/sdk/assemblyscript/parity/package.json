@@ -7,6 +7,9 @@
   "whispercms": {
     "id": "fixtures/parity",
     "name": "Parity",
-    "optional": []
+    "optional": [],
+    "settings": {
+      "word": { "type": "text", "default": "hello", "description": "A word." }
+    }
   }
 }

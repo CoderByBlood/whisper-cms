@@ -15,7 +15,8 @@ is invalid, the command stops before it does anything else and reports every pro
 `whisper init <DIR> --admin <NAME>` creates both, and `whisper validate` checks them
 (`whisper validate --help` lists the options). The site repository also holds the site's policy,
 in `policy/`, which is described in [policy](policy.md), and its extensions, in `extensions/`, which are
-described in [extensions](extensions.md).
+described in [extensions](extensions.md). What a site chooses for an extension, its settings, is in `settings/`, in files that
+[extensions](extensions.md#settings) describes too.
 
 ## Where the files are
 
@@ -23,7 +24,11 @@ described in [extensions](extensions.md).
 <site directory>/              site_directory, from the local settings
 └── repository/                the instance's working copy of the site repository
     ├── .git/
-    └── site.toml              the site configuration
+    ├── site.toml              the site configuration
+    └── settings/              the settings of extensions, if any
+        └── acme/shop/
+            ├── settings.toml          for every environment
+            └── settings.staging.toml  what differs in `staging`
 
 <settings file>                the local instance settings
 ```
@@ -603,4 +608,4 @@ redirect leads from, so reports are safe to share. At most 50 problems are liste
 | `redirect-hides-content` | A redirect leads from the address of an item, a term archive, or a listing, which visitors see instead. |
 
 The policy files in `policy/` are checked with the same rules, and have problem codes of their
-own: see [policy](policy.md#problems). So have the [extensions](extensions.md#problems) in `extensions/`.
+own: see [policy](policy.md#problems). So have the [extensions](extensions.md#problems) in `extensions/`, and their settings in `settings/`.

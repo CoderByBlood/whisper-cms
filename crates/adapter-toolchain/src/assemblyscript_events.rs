@@ -19,9 +19,12 @@ use crate::declared::Declared;
 use crate::run::replace_file;
 
 /// The file with the classes, in the project.
-const FILE: &str = "assembly/events.ts";
+const FILE: Generated = Generated {
+    file: "assembly/events.ts",
+    holds: "classes of the events",
+};
 
-/// The first line of that file, by which the build knows it as its own.
+/// The first line of each file that the build writes, by which the build knows it as its own.
 const WRITTEN: &str = "// Written by `whisper extension build` from `whispercms` of `package.json`; do not change it.";
 
 /// Words that `AssemblyScript` reserves, which a parameter cannot be called.
@@ -77,6 +80,43 @@ const ALSO_RESERVED: [&str; 8] = [
     "yield",
     "await",
 ];
+
+/// A file of a project that the build writes from its `package.json`.
+#[derive(Clone, Copy, Debug)]
+pub struct Generated {
+    /// Its path, in the project.
+    pub file: &'static str,
+    /// What it holds.
+    pub holds: &'static str,
+}
+
+impl Generated {
+    /// Writes `text` into it in `project`, if there is `any`, or was. One that the build did not write is
+    /// never changed.
+    pub fn write(&self, project: &Path, any: bool, text: &str) -> Result<(), ToolchainError> {
+        let Self { file, holds } = self;
+        let path = project.join(file);
+        let before = fs::read_to_string(&path).ok();
+        let ours = before.as_ref().map(|text| text.starts_with(WRITTEN));
+        if !any && ours != Some(true) {
+            return Ok(());
+        }
+        if ours == Some(false) {
+            return Err(refused(format!(
+                "`{file}` exists, and the build did not write it: it writes the {holds} that \
+                 `package.json` declares there; give your file another name"
+            )));
+        }
+        let text = format!("{WRITTEN}\n{text}");
+        if before.as_ref() == Some(&text) {
+            return Ok(());
+        }
+        let unwritten = |error| ToolchainError::Failed {
+            output: format!("`{}` cannot be written: {error}", path.display()),
+        };
+        replace_file(&path, text.as_bytes()).map_err(unwritten)
+    }
+}
 
 /// The names of an object of JSON with their values, in the order in which they are written: that of the
 /// parameters of a constructor.
@@ -498,29 +538,10 @@ impl Classes {
     /// Writes the classes into `assembly/events.ts` of `project`, if there are any, or were. A file there that
     /// the build did not write is never changed.
     pub fn write(&self, project: &Path) -> Result<(), ToolchainError> {
-        let path = project.join(FILE);
-        let before = fs::read_to_string(&path).ok();
-        let ours = before.as_ref().map(|text| text.starts_with(WRITTEN));
-        if self.classes.is_empty() && ours != Some(true) {
-            return Ok(());
-        }
-        if ours == Some(false) {
-            return Err(refused(format!(
-                "`{FILE}` exists, and the build did not write it: it writes the classes of the events that \
-                 `package.json` declares there; give your file another name"
-            )));
-        }
-        let text = self.text();
-        if before.as_ref() == Some(&text) {
-            return Ok(());
-        }
-        let unwritten = |error| ToolchainError::Failed {
-            output: format!("`{}` cannot be written: {error}", path.display()),
-        };
-        replace_file(&path, text.as_bytes()).map_err(unwritten)
+        FILE.write(project, !self.classes.is_empty(), &self.text())
     }
 
-    /// The file with the classes.
+    /// The file with the classes, without its first line.
     fn text(&self) -> String {
         let emits = self.classes.iter().any(|class| !class.listens);
         let import = match (emits, self.classes.is_empty()) {
@@ -533,7 +554,7 @@ impl Classes {
             .iter()
             .map(|class| format!("\n{}", class.text()))
             .collect();
-        format!("{WRITTEN}\n{import}{}", classes.concat())
+        format!("{import}{}", classes.concat())
     }
 
     /// The part of the generated entry that calls the handlers of the events of other plugins, and those of

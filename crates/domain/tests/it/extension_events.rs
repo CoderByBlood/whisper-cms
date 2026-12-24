@@ -272,12 +272,13 @@ fn each_phase_allows_its_calls() {
     assert_eq!(
         allowed,
         [
-            ("start", vec!["log.write"]),
+            ("start", vec!["log.write", "settings.read"]),
             ("observe", vec![]),
             (
                 "propose",
                 vec![
                     "log.write",
+                    "settings.read",
                     "events.read",
                     "response.propose",
                     "script.propose",
@@ -289,6 +290,7 @@ fn each_phase_allows_its_calls() {
                 "answer",
                 vec![
                     "log.write",
+                    "settings.read",
                     "theme.request",
                     "theme.found",
                     "theme.asset",
@@ -301,6 +303,7 @@ fn each_phase_allows_its_calls() {
                 "endpoint",
                 vec![
                     "log.write",
+                    "settings.read",
                     "plugin-events.emit",
                     "endpoint.request",
                     "endpoint.message",
@@ -315,6 +318,7 @@ fn each_phase_allows_its_calls() {
                 "outcome",
                 vec![
                     "log.write",
+                    "settings.read",
                     "plugin-events.emit",
                     "services.call",
                     "services.outcome",
@@ -326,6 +330,7 @@ fn each_phase_allows_its_calls() {
                 "finalize",
                 vec![
                     "log.write",
+                    "settings.read",
                     "events.read",
                     "plugin-events.emit",
                     "services.call"
@@ -335,6 +340,7 @@ fn each_phase_allows_its_calls() {
                 "system",
                 vec![
                     "log.write",
+                    "settings.read",
                     "events.read",
                     "plugin-events.emit",
                     "services.call"

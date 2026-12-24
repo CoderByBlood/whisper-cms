@@ -355,12 +355,13 @@ fn the_section_says_what_is_emitted_and_listened_to() {
     const EVENTS: &[whispercms::__private::Declared] =
         &[ProductViewed::DECLARED, Emptied::DECLARED, Paid::DECLARED];
     const HANDLED: &[&str] = &["plugin_events", "start", "content_resolved"];
-    const LENGTH: usize = section_len(HANDLED, EVENTS, &[], &[]);
-    let written = section::<LENGTH>(HANDLED, EVENTS, &[], &[]);
+    const LENGTH: usize = section_len(HANDLED, EVENTS, &[], &[], &[]);
+    let written = section::<LENGTH>(HANDLED, EVENTS, &[], &[], &[]);
     assert_eq!(
         section_len(
             std::hint::black_box(HANDLED),
             std::hint::black_box(EVENTS),
+            &[],
             &[],
             &[]
         ),
@@ -370,6 +371,7 @@ fn the_section_says_what_is_emitted_and_listened_to() {
         section::<LENGTH>(
             std::hint::black_box(HANDLED),
             std::hint::black_box(EVENTS),
+            &[],
             &[],
             &[]
         ),
@@ -411,7 +413,7 @@ fn the_section_says_what_is_emitted_and_listened_to() {
         ]
     );
     assert_eq!(
-        &section::<30>(&[], &[Paid::DECLARED], &[], &[]),
+        &section::<30>(&[], &[Paid::DECLARED], &[], &[], &[]),
         b"host-interface=^0.3\nlistens ac"
     );
 }

@@ -3,6 +3,7 @@
 //! (specs/024-extension-sdk/data-model.md).
 
 use domain::configuration::InvalidValue;
+use domain::content::{FieldRules, FieldType, FieldValue, Written};
 use domain::endpoint::{Endpoint, EndpointName, Endpoints, WrittenEndpoint, WrittenProof};
 use domain::extension::{
     Capability, EventName, ExtensionKind, ExtensionVersion, HomePage, HostInterface,
@@ -15,6 +16,9 @@ use domain::plugin_event::{
 use domain::policy::ExtensionId;
 use domain::proposal::{AcceptanceRule, AcceptanceRules, Place, ScriptSources};
 use domain::service::{Service, ServiceHost, Services, WrittenKey, WrittenService};
+use domain::setting::{
+    About, GroupField, SettingDeclaration, SettingDeclarations, SettingName, SettingType,
+};
 use domain::template::TemplateLanguage;
 use domain::theme::{Route, Routes};
 
@@ -106,9 +110,11 @@ fn a_range_that_excludes_the_host_says_who_has_to_be_updated() -> TestResult {
 
 #[test]
 fn the_host_interface_has_a_version_of_its_own() {
-    assert_eq!(HostInterface::CURRENT.to_string(), "0.3.5");
+    assert_eq!(HostInterface::CURRENT.to_string(), "0.3.6");
     // What was made for each version before still works.
-    for range in ["^0.3", "^0.3.1", "^0.3.2", "^0.3.3", "^0.3.4", "^0.3.5"] {
+    for range in [
+        "^0.3", "^0.3.1", "^0.3.2", "^0.3.3", "^0.3.4", "^0.3.5", "^0.3.6",
+    ] {
         let given = HostRequirement::parse(range).map(|range| range.check(&HostInterface::CURRENT));
         assert_eq!(given, Ok(Ok(())), "{range}");
     }
@@ -418,5 +424,230 @@ fn a_manifest_has_the_services_of_a_plugin() -> TestResult {
     assert!(manifest.tells_of_visitors());
     manifest.services = Services::default();
     assert!(!manifest.tells_of_visitors());
+    Ok(())
+}
+
+/// What a declaration is made of.
+type Parts<'a> = (
+    &'a str,
+    (SettingType, bool),
+    FieldRules,
+    Option<Written<'a>>,
+);
+
+/// One setting of every type, with every rule.
+fn singles<'a>() -> Vec<Parts<'a>> {
+    let none = FieldRules::default;
+    let date = |text| FieldType::Date.read(&Written::Date(text)).ok();
+    let text = Written::Text;
+    vec![
+        (
+            "currency",
+            (SettingType::Choice, false),
+            FieldRules {
+                values: vec!["EUR".to_owned(), "a \"b\"".to_owned()],
+                ..none()
+            },
+            Some(text("EUR")),
+        ),
+        (
+            "factor",
+            (SettingType::Decimal, false),
+            FieldRules {
+                min: FieldType::Decimal.read(&Written::Integer(0)).ok(),
+                max: FieldType::Decimal.read(&Written::Decimal(1.5)).ok(),
+                ..none()
+            },
+            Some(Written::Integer(1)),
+        ),
+        (
+            "since",
+            (SettingType::Date, true),
+            FieldRules {
+                min: date("2026-01-01T00:00:00Z"),
+                max_count: Some(3),
+                ..none()
+            },
+            Some(Written::List(vec![Written::Date("2026-12-24T08:00:00Z")])),
+        ),
+        (
+            "note",
+            (SettingType::LongText, false),
+            FieldRules {
+                min_length: Some(1),
+                max_length: Some(20),
+                ..none()
+            },
+            Some(text("a\n\"b\"")),
+        ),
+        (
+            "logo",
+            (SettingType::Media, false),
+            none(),
+            Some(text("a b.png")),
+        ),
+        (
+            "terms",
+            (SettingType::Address, false),
+            none(),
+            Some(text("/terms/")),
+        ),
+        (
+            "accent",
+            (SettingType::Color, false),
+            none(),
+            Some(text("#F0A")),
+        ),
+        (
+            "open",
+            (SettingType::Boolean, false),
+            none(),
+            Some(Written::Boolean(false)),
+        ),
+        (
+            "days",
+            (SettingType::Integer, true),
+            FieldRules {
+                min: Some(FieldValue::Integer(-1)),
+                max: Some(FieldValue::Integer(90)),
+                min_count: Some(2),
+                ..none()
+            },
+            None,
+        ),
+    ]
+}
+
+/// What a manifest has of [`singles`].
+const SINGLES: &str = r##"
+[settings.currency]
+type = "choice"
+values = ["EUR", "a \"b\""]
+default = "EUR"
+
+[settings.factor]
+type = "decimal"
+min = 0.0
+max = 1.5
+default = 1.0
+
+[settings.since]
+type = "date"
+list = true
+min = 2026-01-01T00:00:00Z
+max_count = 3
+default = [2026-12-24T08:00:00Z]
+
+[settings.note]
+type = "long_text"
+min_length = 1
+max_length = 20
+default = "a\u000A\"b\""
+
+[settings.logo]
+type = "media"
+default = "a b.png"
+
+[settings.terms]
+type = "address"
+default = "/terms/"
+
+[settings.accent]
+type = "color"
+default = "#ff00aa"
+
+[settings.open]
+type = "boolean"
+default = false
+
+[settings.days]
+type = "integer"
+list = true
+min = -1
+max = 90
+min_count = 2
+"##;
+
+/// A group with entries by default.
+fn rates() -> Result<SettingDeclaration, InvalidValue> {
+    let none = FieldRules::default;
+    let text = Written::Text;
+    let country = GroupField::new(
+        SettingName::new("country")?,
+        About {
+            required: true,
+            ..About::default()
+        },
+        (SettingType::Text, false),
+        none(),
+        None,
+    )?;
+    let since = GroupField::new(
+        SettingName::new("since")?,
+        About::default(),
+        (SettingType::Date, false),
+        none(),
+        None,
+    )?;
+    let entry = Written::Table(vec![
+        ("since", Written::Date("2026-12-24T08:00:00Z")),
+        ("country", text("AT")),
+    ]);
+    SettingDeclaration::group(
+        SettingName::new("rates")?,
+        About {
+            label: Some(ShownText::new("Rates", ShownText::NAME)?),
+            description: Some(ShownText::new(
+                "What it \"costs\".",
+                ShownText::DESCRIPTION,
+            )?),
+            required: false,
+        },
+        vec![country, since],
+        (Some(1), Some(50)),
+        Some(&Written::List(vec![entry])),
+    )
+}
+
+/// What a manifest has of [`rates`].
+const RATES: &str = r#"
+[settings.rates]
+type = "group"
+label = "Rates"
+description = "What it \"costs\"."
+min_count = 1
+max_count = 50
+default = [{ country = "AT", since = 2026-12-24T08:00:00Z }]
+
+[settings.rates.fields.country]
+type = "text"
+required = true
+
+[settings.rates.fields.since]
+type = "date"
+"#;
+
+/// specs/029-extension-configuration contracts/configuration.md, *Manifest*.
+#[test]
+fn a_manifest_has_the_settings_of_an_extension() -> TestResult {
+    let mut manifest = Manifest::new(
+        ExtensionId::parse("acme/shop")?,
+        ExtensionVersion::parse("0.1.0")?,
+        ExtensionKind::Plugin,
+        HostRequirement::parse("^0.3.6")?,
+    )?;
+    let without = manifest.to_toml();
+    assert!(!without.contains("settings"), "{without}");
+    let single = |(name, of, rules, default): Parts<'_>| {
+        let name = SettingName::new(name)?;
+        SettingDeclaration::single(name, About::default(), of, rules, default.as_ref())
+    };
+    let all = singles().into_iter().map(single).chain([rates()]);
+    manifest.settings = SettingDeclarations::new(all.collect::<Result<_, _>>()?)?;
+    let text = manifest.to_toml();
+    assert_eq!(
+        text.strip_prefix(&without),
+        Some(&*format!("{SINGLES}{RATES}"))
+    );
     Ok(())
 }

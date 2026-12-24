@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use application::configuration::ProblemCode;
 
 use crate::html::{Place, State};
-use crate::parse::{Found, Node};
+use crate::lex::Delimited;
+use crate::parse::{Found, Node, ends_in_css};
 
 /// What the walk of one template found.
 #[derive(Debug, Default)]
@@ -99,7 +100,7 @@ impl Walk<'_> {
                 delimited,
                 exact_super,
             } => {
-                self.output(delimited.start, *exact_super, &mut state);
+                self.output(delimited, *exact_super, &mut state);
                 state
             }
             Node::If {
@@ -154,7 +155,8 @@ impl Walk<'_> {
         }
     }
 
-    fn output(&mut self, at: usize, exact_super: bool, state: &mut State) {
+    fn output(&mut self, output: &Delimited<'_>, exact_super: bool, state: &mut State) {
+        let at = output.start;
         if exact_super {
             let message = match self.within.last() {
                 _ if self.layout.is_none() => {
@@ -180,6 +182,14 @@ impl Walk<'_> {
             Place::Escaped(escaper) => {
                 self.analysis.escapers.insert(at, escaper);
                 state.after_output();
+            }
+            // The escaper checks the whole output again: in `a ~ b|css` the filter saw only `b`.
+            Place::Css(_) if ends_in_css(&output.tokens) => {
+                self.analysis.escapers.insert(at, "__css");
+            }
+            Place::Css(message) => {
+                let help = "show a colour or a number with the filter `css` last, as in `{{ settings.accent|css }}`, or choose a class";
+                self.problem(ProblemCode::TemplateUnsafePlace, at, message, help);
             }
             Place::Refused(message, help) => {
                 self.problem(ProblemCode::TemplateUnsafePlace, at, message, help);

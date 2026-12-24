@@ -5,6 +5,7 @@ use crate::HOST_INTERFACE;
 use crate::endpoint::DeclaredEndpoint;
 use crate::plugin_event::{Declared, of_another};
 use crate::service::DeclaredService;
+use crate::setting::DeclaredSetting;
 
 /// The name of each event as `plugin!` takes it and as a manifest has it, in the order of their
 /// numbers.
@@ -26,7 +27,7 @@ pub(crate) const HOST_KEY: &str = "host-interface=";
 /// ```
 /// use whispercms::__private::section_len;
 ///
-/// assert_eq!(section_len(&["start"], &[], &[], &[]), "host-interface=^0.3\n".len());
+/// assert_eq!(section_len(&["start"], &[], &[], &[], &[]), "host-interface=^0.3\n".len());
 /// ```
 #[doc(hidden)]
 #[must_use]
@@ -35,9 +36,11 @@ pub const fn section_len(
     events: &[Declared],
     endpoints: &[DeclaredEndpoint],
     services: &[DeclaredService],
+    settings: &[DeclaredSetting],
 ) -> usize {
     let mut length = HOST_KEY.len() + HOST_INTERFACE.len() + 1;
     length += declared_len(events) + endpoints_len(endpoints) + services_len(services);
+    length += settings_len(settings);
     let mut events: &[(&str, &str)] = &EVENTS;
     while let [(name, event), rest @ ..] = events {
         if names(handled, name) {
@@ -55,14 +58,16 @@ pub const fn section_len(
 /// `endpoint <name>`, `about`, `method <method>`, `path <path>`, `header <name>` for each,
 /// `largest-message <bytes>`, `signature <form>` or `token <header>`, and `secret <name>`; and of each
 /// of `services`: `service <host>`, `about`, `bearer <secret>`, or `header <name>` or `user <name>` with
-/// `secret <name>`, and `wait true`. `N` is [`section_len`] of all; a shorter section is cut.
+/// `secret <name>`, and `wait true`. Last it says of each of `settings` `setting <name>`, `about`, and `is`
+/// with its type and options as an object of JSON, and then `field <name>` with the same for each field of
+/// a group. `N` is [`section_len`] of all; a shorter section is cut.
 ///
 /// ```
 /// use whispercms::__private::section;
 ///
 /// let handled = ["system_stopping", "start", "request_received"];
 /// assert_eq!(
-///     &section::<53>(&handled, &[], &[], &[]),
+///     &section::<53>(&handled, &[], &[], &[], &[]),
 ///     b"host-interface=^0.3\nrequest.received\nsystem.stopping\n"
 /// );
 /// ```
@@ -73,6 +78,7 @@ pub const fn section<const N: usize>(
     declared: &[Declared],
     endpoints: &[DeclaredEndpoint],
     services: &[DeclaredService],
+    settings: &[DeclaredSetting],
 ) -> [u8; N] {
     let mut section = [0; N];
     let mut rest: &mut [u8] = &mut section;
@@ -89,7 +95,8 @@ pub const fn section<const N: usize>(
     }
     let rest = declare(rest, declared);
     let rest = declare_endpoints(rest, endpoints);
-    let _ = declare_services(rest, services);
+    let rest = declare_services(rest, services);
+    let _ = declare_settings(rest, SETTING, settings);
     section
 }
 
@@ -163,7 +170,7 @@ const fn put_about<'a>(mut section: &'a mut [u8], mut about: &[Option<&str>]) ->
     while let [line, rest @ ..] = about {
         if let Some(line) = line {
             section = put(section, ABOUT);
-            section = put_line(section, line);
+            section = put_line(section, line, b' ');
             section = put(section, "\n");
         }
         about = rest;
@@ -308,6 +315,65 @@ const fn declare_services<'a>(
     section
 }
 
+/// How the line of a setting begins, that of a field of a group, and that of what either is.
+pub(crate) const SETTING: &str = "setting ";
+const FIELD: &str = "field ";
+const IS: &str = "is ";
+
+/// The length of what [`declare_settings`] writes for `settings`.
+pub(crate) const fn settings_len(settings: &[DeclaredSetting]) -> usize {
+    declarations_len(SETTING, settings)
+}
+
+/// The same for lines that `begins` begins.
+const fn declarations_len(begins: &str, mut settings: &[DeclaredSetting]) -> usize {
+    let mut length = 0;
+    while let [setting, more @ ..] = settings {
+        length += begins.len() + setting.name.len() + 1;
+        length += about_len(setting.about);
+        length += IS.len() + "{\"type\":\"\"}\n".len() + setting.of.len();
+        let mut options = setting.options;
+        while let [(option, value), rest @ ..] = options {
+            length += ",\"\":".len() + option.len() + value.len();
+            options = rest;
+        }
+        length += declarations_len(FIELD, setting.fields);
+        settings = more;
+    }
+    length
+}
+
+/// Writes what the manifest says of `settings` at the beginning of `section`, and gives the rest.
+pub(crate) const fn declare_settings<'a>(
+    mut section: &'a mut [u8],
+    begins: &str,
+    mut settings: &[DeclaredSetting],
+) -> &'a mut [u8] {
+    while let [setting, more @ ..] = settings {
+        section = put(section, begins);
+        section = put_line(section, setting.name, b' ');
+        section = put(section, "\n");
+        section = put_about(section, setting.about);
+        section = put(section, IS);
+        section = put(section, "{\"type\":\"");
+        section = put(section, setting.of);
+        section = put(section, "\"");
+        let mut options = setting.options;
+        while let [(option, value), rest @ ..] = options {
+            section = put(section, ",\"");
+            section = put(section, option);
+            section = put(section, "\":");
+            // A tab is as good as the end of a line between values, and refused inside a text.
+            section = put_line(section, value, b'\t');
+            options = rest;
+        }
+        section = put(section, "}\n");
+        section = declare_settings(section, FIELD, setting.fields);
+        settings = more;
+    }
+    section
+}
+
 /// Writes a line that `begins` so and goes on with `text`, and gives the rest.
 const fn put_all<'a>(section: &'a mut [u8], begins: &str, text: &str) -> &'a mut [u8] {
     let section = put(section, begins);
@@ -357,13 +423,13 @@ const fn digit_text(digit: usize) -> &'static str {
     }
 }
 
-/// Writes `text` as [`put`] does, with a space for each end of a line.
-const fn put_line<'a>(mut section: &'a mut [u8], text: &str) -> &'a mut [u8] {
+/// Writes `text` as [`put`] does, with `instead` for each end of a line.
+const fn put_line<'a>(mut section: &'a mut [u8], text: &str, instead: u8) -> &'a mut [u8] {
     let mut text = text.as_bytes();
     loop {
         match (section, text) {
             ([slot, rest @ ..], [byte, more @ ..]) => {
-                *slot = if *byte == b'\n' { b' ' } else { *byte };
+                *slot = if *byte == b'\n' { instead } else { *byte };
                 section = rest;
                 text = more;
             }

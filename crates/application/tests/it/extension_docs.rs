@@ -6,13 +6,16 @@
 use std::collections::BTreeSet;
 
 use application::configuration::{Field, ProblemCode};
-use application::extensions::{MANIFEST_SCHEMA, NoticeCode, RESERVED_MANIFEST_SETTINGS};
+use application::extensions::{
+    MANIFEST_SCHEMA, NoticeCode, RESERVED_MANIFEST_SETTINGS, SETTING_SCHEMA, SETTINGS_FILE_SCHEMA,
+};
 use domain::extension::project::{Language, Setting};
 use domain::extension::{
     Capability, EntryPoint, EventLimits, EventName, Health, HostCall, HostInterface,
     InvocationLimits, ModuleLimits, PackageLimits, PackagePath, Phase, REQUEST_HEADERS,
     RESPONSE_HEADERS, RequestBudget, Voice,
 };
+use domain::setting::{SettingType, Settings};
 use domain::template::{FILTERS, Filter, RenderReason, TESTS, TemplateLanguage, TemplateLimits};
 
 const DOCS: &str = include_str!("../../../../docs/guide/extensions.md");
@@ -29,9 +32,9 @@ fn rows(section: &str) -> Vec<Vec<&'static str>> {
         .collect()
 }
 
-#[test]
-fn the_manifest_table_matches_the_schema() {
-    let expected = |field: &Field| {
+/// The rows that document `schema`.
+fn documented(schema: &[Field]) -> Vec<Vec<String>> {
+    let row = |field: &Field| {
         vec![
             format!("`{}`", field.name),
             field.kind.name().to_owned(),
@@ -40,8 +43,31 @@ fn the_manifest_table_matches_the_schema() {
             field.summary.to_owned(),
         ]
     };
-    let fields: Vec<_> = MANIFEST_SCHEMA.iter().map(expected).collect();
-    assert_eq!(rows("\n## The manifest\n"), fields);
+    schema.iter().map(row).collect()
+}
+
+#[test]
+fn the_manifest_table_matches_the_schema() {
+    assert_eq!(rows("\n## The manifest\n"), documented(MANIFEST_SCHEMA));
+}
+
+/// specs/029-extension-configuration FR-024.
+#[test]
+fn the_tables_of_settings_are_those_that_are_read() {
+    let of_files = rows("\n### Set up an extension\n");
+    assert_eq!(of_files, documented(SETTINGS_FILE_SCHEMA));
+    let mut declared = rows("\n### Declare a setting\n");
+    let types = declared.split_off(SETTING_SCHEMA.len());
+    assert_eq!(declared, documented(SETTING_SCHEMA));
+    // Without the head of the second table.
+    let types: Vec<_> = types.iter().skip(2).map(|row| row[0]).collect();
+    let all = SettingType::ALL.iter();
+    let all: Vec<_> = all.map(|one| format!("`{}`", one.as_str())).collect();
+    assert_eq!(types, all);
+    let limits = rows("\n### Limits of settings\n");
+    let limits: Vec<_> = limits.iter().map(|row| row[1]).collect();
+    assert_eq!(limits, ["100", "1,000", "10,000", "1 MiB", "64 KiB"]);
+    assert_eq!(Settings::MAX, 64 << 10);
 }
 
 #[test]
@@ -157,6 +183,9 @@ fn every_reason_to_refuse_a_package_is_documented_with_what_to_do() {
         ProblemCode::CapabilityNotGranted,
         ProblemCode::FailedStart,
         ProblemCode::UnfinishedInstall,
+        ProblemCode::TooManySettings,
+        ProblemCode::SettingsTooLarge,
+        ProblemCode::UnknownEnvironment,
     ];
     let expected: BTreeSet<_> = codes
         .iter()
@@ -551,9 +580,17 @@ fn every_example_taken_from_a_file_is_that_file_byte_for_byte() {
         assert_eq!(*text, wanted, "{path}");
     }
     // Nothing builds an example of AssemblyScript but the tests that build its file, and `proposals_docs`,
-    // `plugin_events_docs`, `endpoints_docs`, and `services_docs` of the crate `whisper`, which build those that are
-    // named for them.
-    let built: usize = ["proposals", "emits", "listens", "endpoints", "services"]
+    // `plugin_events_docs`, `endpoints_docs`, `services_docs`, and `settings_docs` of the crate `whisper`, which build
+    // those that are named for them.
+    let of = [
+        "proposals",
+        "emits",
+        "listens",
+        "endpoints",
+        "services",
+        "settings",
+    ];
+    let built: usize = of
         .iter()
         .map(|name| format!("<!-- {name}: assemblyscript assembly/"))
         .map(|start| DOCS.matches(&start).count())

@@ -385,6 +385,14 @@ fn handled(module: &[u8], data: &str) -> (bool, Vec<(i32, String)>) {
             },
         )
         .unwrap();
+    // Only a start reads a setting, and this host sends an event.
+    linker
+        .func_wrap(
+            "whispercms:settings",
+            "read",
+            |_: i32, _: i32, _: i32, _: i32| -> i32 { -3 },
+        )
+        .unwrap();
     let instance = linker.instantiate_and_start(&mut store, &module).unwrap();
     let event = instance
         .get_typed_func::<(i32, i32), ()>(&store, "whispercms_event")

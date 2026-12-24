@@ -14,6 +14,7 @@ mod host;
 mod places;
 mod proposals;
 mod services;
+mod settings;
 mod states;
 mod theme;
 

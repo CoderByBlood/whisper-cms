@@ -13,6 +13,7 @@ use tracing::Span;
 use super::contents::{Contents, at, changed, limit, read_contents, read_list};
 use super::manifest::{ManifestRead, read_manifest};
 use super::requests::{OF_ENDPOINTS, OF_EVENTS, OF_OUTCOMES, Wanted, misuses};
+use super::settings::SiteSettings;
 use super::templates::compile_templates;
 use super::{ModuleError, ModuleReader, PackageFiles};
 use crate::configuration::load::read_problems;
@@ -38,6 +39,9 @@ pub struct CheckPorts<'a, F, D, V, W, M, E> {
     pub metrics: &'a M,
     /// Compiles the templates of themes.
     pub templates: &'a E,
+    /// Where the site keeps the settings of its extensions. Without a site there are none to check, and
+    /// an extension that is loaded gets none.
+    pub settings: Option<SiteSettings<'a>>,
 }
 
 /// What a package is checked for.
@@ -326,6 +330,7 @@ impl Watch {
                 folder = shown_up_to(&folder.to_string_lossy(), usize::MAX),
                 outcome = tracing::field::Empty,
                 reason = tracing::field::Empty,
+                settings = tracing::field::Empty,
             ),
             operation,
             started: Instant::now(),

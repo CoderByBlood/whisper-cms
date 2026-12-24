@@ -3,7 +3,8 @@
 //! specs/026-plugin-response-proposals/contracts/test-file.md,
 //! specs/081-plugin-events/contracts/test-file.md,
 //! specs/027-plugin-endpoints/contracts/test-file.md,
-//! specs/028-outbound-network/contracts/test-file.md): TOML read into a [`TestFile`], with every problem
+//! specs/028-outbound-network/contracts/test-file.md,
+//! specs/029-extension-configuration/contracts/test-file.md): TOML read into a [`TestFile`], with every problem
 //! at its line and column.
 
 mod services;
@@ -12,11 +13,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use application::configuration::{Key, Node, Position, Value};
+use application::extensions::trial_settings;
 use domain::configuration::BaseAddress;
-use domain::content::{ContentKind, TypeSlug};
+use domain::content::{ContentDate, ContentKind, TypeSlug};
 use domain::extension::trial::{
-    EndpointSent, Expectation, ExpectedAnswer, ExpectedReply, Get, Inputs, Level, Line,
-    MadeUpSecret, Outcome, Sent, SignedBy, Step, TestFile, Trial,
+    EndpointSent, Expectation, ExpectedAnswer, ExpectedReply, Get, GivenSettings, Inputs, Level,
+    Line, MadeUpSecret, Outcome, Sent, SignedBy, Step, TestFile, Trial,
 };
 use domain::extension::{Capability, EventName, ExtensionKind, HostCall, Manifest};
 use domain::plugin_event::{
@@ -88,6 +90,7 @@ pub fn test_file(
         load,
         check,
         site: String::new(),
+        settings: Vec::new(),
         secrets: BTreeSet::new(),
         observes: false,
         problems: Vec::new(),
@@ -103,9 +106,17 @@ pub fn test_file(
 }
 
 /// The keys of a file, a test, and an expectation.
-const FILE_KEYS: [&str; 3] = ["format", "site", "test"];
-const TEST_KEYS: [&str; 7] = [
-    "name", "moment", "secrets", "grants", "scripts", "start", "step",
+const FILE_KEYS: [&str; 4] = ["format", "site", "settings", "test"];
+const TEST_KEYS: [&str; 9] = [
+    "name",
+    "moment",
+    "secrets",
+    "grants",
+    "scripts",
+    "settings",
+    "refused_settings",
+    "start",
+    "step",
 ];
 const EXPECT_KEYS: [&str; 6] = [
     "outcome",
@@ -208,6 +219,8 @@ struct Reader<'m, L, C> {
     check: C,
     /// The folder of the site.
     site: String,
+    /// The settings for every test.
+    settings: Vec<(Key, Node)>,
     /// The secrets that the test gives the plugin.
     secrets: BTreeSet<SecretLabel>,
     /// Whether the site of the test lets the extension observe requests.
@@ -389,6 +402,9 @@ where
         };
         let site = get(entries, "site").and_then(|node| self.site(node));
         self.site = site.clone().unwrap_or_default();
+        if let Some(settings) = get(entries, "settings") {
+            self.settings = self.table(settings, "`settings`").to_vec();
+        }
         let items = self.array(tests, "`test`");
         let mut names = BTreeSet::new();
         let tests = items
@@ -427,19 +443,18 @@ where
         Some(site)
     }
 
-    /// The moment of `node`, which is `what`: a date and a time with an offset.
+    /// The moment of `node`, which is `what`: a date and a time in UTC.
     fn moment(&mut self, node: &Node, what: &str) -> Option<Timestamp> {
         let moment = match &node.value {
-            Value::DateTime(text) => text.parse().ok(),
+            Value::DateTime(text) => ContentDate::parse(text).ok(),
             _ => None,
         };
         if moment.is_none() {
-            let message = format!(
-                "`{what}` must be a date and a time with an offset, such as 2026-12-21T09:00:00Z"
-            );
+            let message =
+                format!("`{what}` must be a date and a time in UTC, such as 2026-12-21T09:00:00Z");
             self.problem(node.position, message);
         }
-        moment
+        moment.map(|moment| moment.instant())
     }
 
     fn trial(&mut self, node: &Node) -> Trial {
@@ -473,12 +488,17 @@ where
             let items = self.array(steps, "`step`");
             items.iter().map(|item| self.step(item)).collect()
         });
+        let settings = self.settings(get(entries, "settings"));
+        let refused_settings = get(entries, "refused_settings")
+            .map_or_default(|refused| self.refused_settings(refused, entries));
         let trial = Trial {
             name,
             moment,
             secrets,
             grants,
             scripts,
+            settings,
+            refused_settings,
             start,
             steps,
         };
@@ -491,6 +511,34 @@ where
             self.problem(node.position, message);
         }
         trial
+    }
+
+    /// The settings of a test that has those of `own`, setting by setting before those for every test. What
+    /// is wrong with a value is told when the test runs.
+    fn settings(&mut self, own: Option<&Node>) -> GivenSettings {
+        let own = own.map_or(&[][..], |own| self.table(own, "`settings`"));
+        let shared = self.settings.iter();
+        let shared = shared.filter(|(key, _)| get(own, &key.name).is_none());
+        let all: Vec<_> = shared.chain(own).cloned().collect();
+        trial_settings(&self.manifest.settings, &all)
+    }
+
+    /// The settings of `node` that must be refused, in the test with `entries`.
+    fn refused_settings(&mut self, node: &Node, entries: &[(Key, Node)]) -> BTreeSet<String> {
+        let items = self.array(node, "`refused_settings`");
+        let places: BTreeSet<_> = items
+            .iter()
+            .filter_map(|item| self.string(item, "a place of `refused_settings`"))
+            .collect();
+        for key in ["start", "step"] {
+            if let Some(steps) = get(entries, key).filter(|_| !items.is_empty()) {
+                let message = format!(
+                    "a test with `refused_settings` has no `{key}`: a server would not load the extension"
+                );
+                self.problem(steps.position, message);
+            }
+        }
+        places
     }
 
     /// The secrets of `node`, which are some of those that the endpoints and the services of the plugin

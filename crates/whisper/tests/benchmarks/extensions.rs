@@ -24,12 +24,16 @@ use application::serving::FoundItem;
 use application::telemetry::catalogue::{EXTENSION_HANDLED, SERVICE_CALLS};
 use application::telemetry::{Counter, Gauge, Histogram, Label, Metrics};
 use domain::certificate::CertificateFacts;
+use domain::configuration::BaseAddress;
 use domain::content::ContentKind;
 use domain::endpoint::Lookup;
-use domain::extension::{Access, Capability, Ending, Event, EventName, InvocationLimits, Need};
+use domain::extension::{
+    Access, Capability, Ending, EntryPoint, Event, EventName, InvocationLimits, Manifest, Need,
+};
 use domain::proof::Proven;
 use domain::repository::CommitId;
 use domain::service::{ServiceCall, ServiceGrant, ServiceGrants};
+use domain::setting::{FileValues, Settings};
 use jiff::Timestamp;
 use testkit::conformance::calling::OUTCOME;
 use testkit::conformance::sandbox::log_access;
@@ -39,6 +43,7 @@ use testkit::fakes::{
 };
 use testkit::git::Signer;
 use testkit::packages::services::{self, Calling};
+use testkit::packages::settings::{hundred, texts, using};
 use testkit::packages::{Package, modules};
 
 use crate::{Benchmark, Discarded, expect, text, timed};
@@ -92,6 +97,14 @@ pub const BENCHMARKS: &[Benchmark] = &[
         at_most: None,
         site: None,
         work: |_, rounds| service_call(rounds),
+    },
+    Benchmark {
+        name: "extensions/setting",
+        rounds: 400,
+        tolerance: None,
+        at_most: None,
+        site: None,
+        work: |_, rounds| settings(rounds),
     },
 ];
 
@@ -269,6 +282,7 @@ fn loaded(plugins: Vec<(Package, Vec<u8>)>) -> Result<(Bus, Completed), String> 
             modules: &WasmModules::default(),
             metrics: &Discarded,
             templates: &adapter_templates::Templates,
+            settings: None,
         };
         let package =
             check_package(&ports, folder, None, None, Operation::Validate).map_err(text)?;
@@ -281,6 +295,8 @@ fn loaded(plugins: Vec<(Package, Vec<u8>)>) -> Result<(Bus, Completed), String> 
             package,
             module: sandbox.prepare(&module).map_err(text)?,
             templates: None::<()>,
+            settings: None,
+            sources: application::extensions::CheckedSettings::default(),
         })
     });
     let extensions = LoadedExtensions {
@@ -453,10 +469,38 @@ const WORKING: &str = r#"(module
 /// Invokes a loaded extension, which must come to its end.
 fn invocations(rounds: u32) -> Result<Duration, String> {
     let module = modules::text(WORKING);
-    let folder = Path::new("/package");
+    let package = Package::plugin("acme/a", "1.0.0").requesting(Capability::Log, Need::Required);
+    invoked(rounds, package, &module, |_| Ok(log_access(true)))
+}
+
+/// Invokes a loaded extension that reads a hundred settings of 300 characters, one after the other, as a
+/// handler does that needs them all (specs/029-extension-configuration SC-006).
+fn settings(rounds: u32) -> Result<Duration, String> {
+    let names = hundred();
+    let module = using(&names, &[EntryPoint::Start], "");
     let package = Package::plugin("acme/a", "1.0.0")
-        .with("module.wasm", &module)
-        .requesting(Capability::Log, Need::Required)
+        .requesting(Capability::ReadSettings, Need::Required)
+        .stating(&texts(&names));
+    invoked(rounds, package, &module, |manifest| {
+        let base = BaseAddress::parse("https://example.com/").map_err(text)?;
+        let settings = Settings::new(&manifest.settings, &FileValues::default(), &base);
+        let settings = settings.map_err(|problem| format!("{problem:?}"))?;
+        let granted = BTreeSet::from([Capability::ReadSettings]);
+        let access = Access::decide(&manifest.capabilities, &granted).map_err(text)?;
+        Ok(access.with_settings(Arc::new(settings)))
+    })
+}
+
+/// Invokes the start of `package` with `module`, which must come to its end, with what `access` gives it.
+fn invoked(
+    rounds: u32,
+    package: Package,
+    module: &[u8],
+    access: impl Fn(&Manifest) -> Result<Access, String>,
+) -> Result<Duration, String> {
+    let folder = Path::new("/package");
+    let package = package
+        .with("module.wasm", module)
         .signed(&Signer::new(1)?)
         .map_err(text)?;
     let files = package.add_to(FakePackageFiles::default(), folder);
@@ -467,13 +511,17 @@ fn invocations(rounds: u32) -> Result<Duration, String> {
         modules: &WasmModules::default(),
         metrics: &Discarded,
         templates: &adapter_templates::Templates,
+        settings: None,
     };
     let sandbox = WasmSandbox::default();
+    let package = check_package(&ports, folder, None, None, Operation::Validate).map_err(text)?;
     let extension = LoadedExtension {
-        package: check_package(&ports, folder, None, None, Operation::Validate).map_err(text)?,
-        access: log_access(true),
-        module: sandbox.prepare(&module).map_err(text)?,
+        access: access(package.manifest())?,
+        package,
+        module: sandbox.prepare(module).map_err(text)?,
         templates: None::<()>,
+        settings: None,
+        sources: application::extensions::CheckedSettings::default(),
     };
     let ports = InvokePorts {
         sandbox: &sandbox,
@@ -506,6 +554,7 @@ fn check(rounds: u32) -> Result<Duration, String> {
         modules: &WasmModules::default(),
         metrics: &Discarded,
         templates: &adapter_templates::Templates,
+        settings: None,
     };
     timed(rounds, |_| {
         let checked = check_package(&ports, folder, None, None, Operation::Validate);

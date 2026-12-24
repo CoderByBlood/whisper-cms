@@ -78,7 +78,7 @@ impl SdkSource {
 }
 
 /// `text` as a string of both TOML and JSON, which escape alike.
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     let mut quoted = String::with_capacity(text.len() + 2);
     quoted.push('"');
     for character in text.chars() {

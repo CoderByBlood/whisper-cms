@@ -330,6 +330,17 @@
 - **Dates are stored in UTC.** `date`, `updated`, and date fields in front matter, and the `default`, `min`, and `max` of date fields in `site.toml`, are written as `2026-12-17T08:30:00Z`. Days, local times, and other
   offsets are refused. `site.time_zone` holds the rules for showing dates, and `whisper content list` shows them in it (in UTC in JSON). The index has schema version 9: run `whisper rebuild-index`, or start the server.
 
+- Plugins and themes can have settings: `[settings.<name>]` in the manifest declares each with a type and rules, and the site gives values in `settings/<publisher>/<name>/settings.toml`, and in
+  `settings.<environment>.toml` what differs in one environment. `whisper validate`, `whisper extension install`, and `whisper serve` check them: every mistake is told with its line and never with its value, and
+  stops only the extension that it concerns. See *Settings* in `docs/guide/extensions.md`.
+- The new capability `read-settings` lets an extension read its own settings, and no others.
+- The templates of a theme have the values as `settings`. The new filter `css` shows a colour or a number in `<style>` and in `style="…"`, where templates could show no value before.
+- `whisper extension validate` and `install`, and `whisper serve`, list the settings of each extension and where each has its value from, and the first two show the lines to write. Replacing an extension tells which settings changed, and
+  which values no longer fit.
+- The host interface is 0.3.6: `whispercms:settings` with `read`. Both SDKs have typed settings, `setting!` in Rust and `whispercms.settings` of `package.json` in AssemblyScript, and extensions made before run unchanged.
+- Test files give settings with `settings`, and name those that must be refused with `refused_settings`. `whispercms-test` has `Test::settings` and `Test::refuses_setting`. **`moment` and `signed_at` of test files must be in UTC**,
+  as every stored date.
+
 ## v0.0.1
 
 - Initial Version

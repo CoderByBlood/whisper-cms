@@ -127,6 +127,9 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-112 | The model gateway is for agents; a plugin may call any service that it is granted, a model too | The administrator decides, by name, and the rule is the same for every service |
 | AD-113 | One setting names the proxy for services and certificates; the usual variables stand in for it | A server behind a proxy works, and nothing goes around it unnoticed |
 | AD-114 | Dates are stored in UTC; the site's time zone only shows them | A stored date means one instant whatever the site's settings, and local time follows the zone's own rules |
+| AD-115 | A site gives settings in files of their own, one for all environments and one for each that differs | A merge never takes a value to where it is not meant, and policy can say who changes what |
+| AD-116 | Code reads one checked setting at a time, by its name, and only its own | It costs what is used, and there is nothing to break out of |
+| AD-117 | Values reach a style only through the filter `css` | A site can choose colours and sizes, and no value can change what a style does |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -2074,3 +2077,52 @@ A date in a content file, and a default, minimum, or maximum of a date field in 
 - The content schema is version 2. Version 1 was in no release, so nothing reads it and nothing converts it: in a site made with a development build, dates are rewritten by hand, and commits from before say nothing about former addresses of items with such dates.  
 - Authors who write files by hand write UTC. Editors convert from and to the site's time zone.  
 - `whisper content list` shows dates in the site's time zone, and in UTC in JSON. `--at` and the queries of themes still take local times: they are asked, not stored.
+
+## 9.116 AD-115 — Settings Are in Files of Their Own, Shared and for Each Environment
+**Context:**  
+Plugins and themes have things that a site must choose: a currency, a colour, the number of the provider's shop. Some differ between environments, which are branches of one repository, so what is merged takes its files along.
+
+**Decision:**  
+The manifest declares settings with types and rules, which are those of custom fields and a few more (`[settings.<name>]`). `settings/<publisher>/<name>/settings.toml` has the values for every environment, and `settings.<environment>.toml` beside it what differs in one. One function in `application::extensions::settings` finds, reads, and checks them for a start, `whisper validate`, and an install. An extension whose settings are wrong in the served environment is not loaded, as one whose package is wrong. Specification: `specs/029-extension-configuration/`.
+
+**Rationale:**  
+- All files are in every branch, and each environment reads the ones meant for it.  
+- Signer rules work on paths, so somebody can be let change one extension's settings, or those for `staging`, and nothing else.  
+- An install replaces `extensions/<publisher>/<name>/` and never touches settings.  
+- Rejected: a table in `site.toml` (one mistake would make the site invalid, and whoever may change it may change everything); a different file on each branch under one name (every merge would be a conflict or a wrong value); the last value that was right in the place of a wrong one (the site would not be what its commit says).
+
+**Consequences:**  
+- Settings change with a commit, and have an effect at the next start.  
+- Whoever can read the repository can read settings; secrets stay in the secrets store (R-35).  
+- Until there are pages for settings, they are written by hand (TD-54).
+
+## 9.117 AD-116 — Code Reads One Setting at a Time, and Only Its Own
+**Context:**  
+Every handler runs in a new instance, so nothing that was read is kept. An extension may have 100 settings and 64 KiB of values, and must not learn those of another.
+
+**Decision:**  
+`whispercms:settings.read(name, …)` copies one checked value as JSON, with its default if the site gives none. It needs the capability `read-settings`, and every phase allows it. The values are made into texts once, at the start, and are part of what the extension has access to; the name is looked up only there. The SDKs give typed values: `setting!` in Rust, and classes that the build writes in AssemblyScript.
+
+**Rationale:**  
+- A handler that needs one value of a hundred pays for one.  
+- There is no function that writes, and no way to name another extension, so there is nothing to check at each call.  
+- Rejected: all values as one text (each handler would parse all of it, in WebAssembly); values in the module's memory before it runs (each module would pay, also for what it never reads).
+
+**Consequences:**  
+- Reading is counted as work, so an extension that reads much has less left for the rest.  
+- Without the capability a read is denied, and gives no default that would hide it.
+
+## 9.118 AD-117 — Values Reach a Style Only Through the Filter `css`
+**Context:**  
+Templates refused every value in a style (AD-085), so a theme could not show the colour that a site chose.
+
+**Decision:**  
+An output in `<style>` or in `style="…"` is accepted when `css` is its last filter. The filter shows a colour of `#` and hexadecimal digits, or a number, and nothing for a missing value; anything else stops the rendering.
+
+**Rationale:**  
+- What it writes has only `#`, digits, letters from `a` to `f`, `-`, and `.`, which can end neither a rule, a comment, a string, nor the element.  
+- It checks the value and not where it comes from, so it is as safe for what a handler gives.  
+- Rejected: an escaper for any text in a style (much to get right, and nobody asked); styles that WhisperCMS writes by itself (names and places are the theme's).
+
+**Consequences:**  
+- Names of fonts and addresses cannot be in a style from a setting (TD-48).

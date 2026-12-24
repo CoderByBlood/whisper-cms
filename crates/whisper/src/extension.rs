@@ -9,6 +9,7 @@ mod new;
 mod report;
 mod seal;
 pub mod services;
+pub mod settings;
 mod test;
 mod validate;
 
@@ -20,8 +21,9 @@ use adapter_signing::SshSignatures;
 use adapter_templates::Templates;
 use adapter_wasm::WasmModules;
 use application::configuration::load_site;
-use application::extensions::CheckPorts;
+use application::extensions::{CheckPorts, SiteSettings};
 use application::telemetry::Metrics;
+use domain::configuration::SiteConfiguration;
 
 use crate::cli::ExtensionCommand;
 use crate::extension::report::{Refusal, finish};
@@ -42,6 +44,7 @@ pub const fn ports<'a, M: Metrics>(modules: &'a WasmModules, metrics: &'a M) -> 
         modules,
         metrics,
         templates: &Templates,
+        settings: None,
     }
 }
 
@@ -67,11 +70,21 @@ pub fn resolved(path: &Path) -> io::Result<PathBuf> {
     current_directory().join(path).canonicalize().map(plain)
 }
 
-/// The scheme and host of the site in the working copy `site`, if its configuration is valid:
-/// `whisper validate` tells of one that is not.
-fn site_origin(site: &Path, metrics: &impl Metrics) -> Option<String> {
+/// The configuration of the site in the working copy `site`, if it is valid: `whisper validate` tells
+/// of one that is not.
+fn site_configuration(site: &Path, metrics: &impl Metrics) -> Option<SiteConfiguration> {
     let loaded = load_site(&TomlFiles, metrics, site).ok();
-    loaded.map(|(site, _)| site.base_address().origin())
+    loaded.map(|(site, _)| site)
+}
+
+/// The settings of the extensions of `site`, whose files are in `folder`, for all of its environments.
+pub const fn settings_of<'a>(site: &'a SiteConfiguration, folder: &'a Path) -> SiteSettings<'a> {
+    SiteSettings {
+        folder,
+        environments: site.environments(),
+        serving: None,
+        base: site.base_address(),
+    }
 }
 
 /// The folder of the package that `path` names.

@@ -146,6 +146,8 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Caller** | Whoever sends a request to an endpoint: a service, a program, or a script. It is no identity of WhisperCMS. |
 | **Message** | The body of a `POST` to an endpoint. It is read in full before the plugin runs (AD-106), and can come twice. |
 | **Service** | A host outside WhisperCMS that a plugin calls, declared in `services` of its manifest and granted by the policy (AD-109). It may be or use a model (AD-112). |
+| **Setting** | What an extension lets a site choose, declared in `settings` of its manifest with a type and rules, and read by the extension as a checked value (AD-115, AD-116). |
+| **Settings File** | A file below `settings/<publisher>/<name>/` of the site's repository with values for one extension: `settings.toml` for every environment, `settings.<environment>.toml` for what differs in one (AD-115). |
 | **Call** | What a plugin sends to a service, made by WhisperCMS after the handler that hands it over. It can take several attempts, be lost, and arrive twice. |
 | **Outcome** | What came of a call: an answer, or the kind of its failure. The plugin is told in the phase of that name. |
 | **Proof** | What shows that a message comes from who has the shared secret: a signature of the message, or a token in a header. WhisperCMS checks it (AD-107). |

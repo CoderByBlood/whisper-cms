@@ -19,10 +19,20 @@ fixture-builds = { max-threads = 2 }
 [[profile.default.overrides]]
 filter = """
 (package(adapter-toolchain) & (test(conformance::) | test(rust::)))
-| (package(whisper) & test(/^(sdk|sdk_parity|sdk_serve|sdk_server|theme_sdk|theme_parity|endpoints_sdk|plugin_events_sdk|proposals_sdk|services_sdk|starter)::/))
+| (package(whisper) & test(/^(sdk|sdk_parity|sdk_serve|sdk_server|theme_sdk|theme_parity|endpoints_sdk|plugin_events_sdk|proposals_sdk|services_sdk|settings_sdk|starter)::/))
 | (package(whispercms-test) & test(/^run::/))
 """
 test-group = "fixture-builds"
+
+# The tests that compare what plugins do for a thousand requests, twice, run with no other test beside them.
+# An invocation has 100 milliseconds at most, and one that the system lets wait longer is stopped, as it has
+# to be: then the two differ, and that says nothing of the order that is compared.
+[[profile.default.overrides]]
+filter = """
+package(whisper) & (test(=plugin_events_order::a_thousand_requests_tell_the_same_plugins_the_same_in_the_same_order)
+| test(=events::the_same_requests_are_heard_the_same_way))
+"""
+threads-required = "num-test-threads"
 
 # The timing tests, one at a time so that none measures another's work.
 [profile.timing]

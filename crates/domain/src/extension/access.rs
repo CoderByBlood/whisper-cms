@@ -1,11 +1,13 @@
 //! What an extension gets of what it requests (specs/021-extension-sandbox-host FR-011, FR-013).
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use super::{Capability, Manifest, Need, Requests};
 use crate::policy::Grants;
 use crate::proposal::ScriptSources;
 use crate::service::ServiceGrants;
+use crate::setting::Settings;
 
 /// The capabilities that an extension runs with.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -14,6 +16,7 @@ pub struct Access {
     denied: BTreeSet<Capability>,
     scripts: ScriptSources,
     services: ServiceGrants,
+    settings: Option<Arc<Settings>>,
 }
 
 impl Access {
@@ -74,6 +77,7 @@ impl Access {
                 denied: missing,
                 scripts: ScriptSources::default(),
                 services: ServiceGrants::default(),
+                settings: None,
             })
         } else {
             Err(required)
@@ -100,6 +104,21 @@ impl Access {
             };
         }
         self
+    }
+
+    /// The same, with its own `settings` if it may read them at all.
+    #[must_use]
+    pub fn with_settings(mut self, settings: Arc<Settings>) -> Self {
+        if self.granted.contains(&Capability::ReadSettings) {
+            self.settings = Some(settings);
+        }
+        self
+    }
+
+    /// Its settings, if it may read them.
+    #[must_use]
+    pub const fn settings(&self) -> Option<&Arc<Settings>> {
+        self.settings.as_ref()
     }
 
     /// The services that it may call.

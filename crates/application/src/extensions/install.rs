@@ -8,13 +8,14 @@ use domain::extension::{EXTENSIONS_DIRECTORY, ExtensionVersion, Manifest, Packag
 use domain::policy::{ExtensionId, PolicySet};
 use domain::repository::RepositoryPath;
 use domain::service::{ServiceChange, ServiceHost};
+use domain::setting::{SettingChange, SettingName};
 
 use super::check::prepare;
 use super::contents::at;
 use super::matching::events_of_installed;
 use super::{
-    CheckError, CheckPorts, CheckedPackage, ModuleReader, Notice, NoticeCode, Operation,
-    PackageFiles, PackagePlace, PlaceError, check_installed, check_package,
+    CheckError, CheckPorts, CheckedPackage, CheckedSettings, ModuleReader, Notice, NoticeCode,
+    Operation, PackageFiles, PackagePlace, PlaceError, check_installed, check_package,
 };
 use crate::configuration::{ConfigurationFiles, Invalid};
 use crate::policy::{PolicyEngine, load_policy};
@@ -67,6 +68,11 @@ pub struct Installed {
     pub endpoints: Vec<(EndpointName, EndpointChange)>,
     /// How its services do.
     pub services: Vec<(ServiceHost, ServiceChange)>,
+    /// How its settings do.
+    pub setting_changes: Vec<(SettingName, SettingChange)>,
+    /// The settings that the site gives it, with what is wrong with them, if the site's configuration is
+    /// known. They keep nothing from being installed, as they can only be corrected with the package.
+    pub settings: Option<CheckedSettings>,
 }
 
 /// Why nothing was installed. The working copy is as it was.
@@ -141,6 +147,7 @@ where
     let place = package.manifest().place().clone();
     let mut endpoints = Vec::new();
     let mut services = Vec::new();
+    let mut setting_changes = Vec::new();
     let outcome = match present(ports, &at(site, place.as_str()), &package, &policy) {
         Present::Nothing => InstallOutcome::Installed,
         Present::Same => InstallOutcome::Unchanged,
@@ -148,6 +155,7 @@ where
             if let Some(before) = &installed {
                 endpoints = package.manifest().endpoints.changes(&before.endpoints);
                 services = package.manifest().services.changes(&before.services);
+                setting_changes = package.manifest().settings.changes(&before.settings);
             }
             let installed = installed.map(|before| before.version);
             if !replace {
@@ -173,6 +181,11 @@ where
     }
     let top = site.join(EXTENSIONS_DIRECTORY);
     let installed = check_installed(ports, &top, Some(&policy));
+    let id = package.manifest().id();
+    let known = ports.settings.is_some();
+    let all = installed.loaded.iter().zip(&installed.settings);
+    let own = all.filter(|(one, _)| known && one.manifest().id() == id);
+    let settings = own.map(|(_, settings)| settings.clone()).next();
     let mut notices = events_of_installed(&installed, &top, &policy, package.manifest().id());
     let manifest = at(&at(site, place.as_str()), PackagePath::MANIFEST);
     let dropped = endpoints
@@ -197,6 +210,8 @@ where
         notices,
         endpoints,
         services,
+        setting_changes,
+        settings,
     })
 }
 

@@ -85,6 +85,8 @@ impl Plugin {
             secrets: Vec::new(),
             grants: None,
             scripts: Vec::new(),
+            settings: String::new(),
+            refused_settings: Vec::new(),
             start: None,
             steps: Vec::new(),
         }
@@ -101,6 +103,8 @@ pub struct Test {
     secrets: Vec<(String, String)>,
     grants: Option<Vec<String>>,
     scripts: Vec<String>,
+    settings: String,
+    refused_settings: Vec<String>,
     start: Option<Expect>,
     steps: Vec<Step>,
 }
@@ -115,8 +119,8 @@ impl Test {
         self
     }
 
-    /// Asks for every address and calls every endpoint at `moment`, a date and a time with an offset, such
-    /// as `2026-12-21T09:00:00Z`: content that is dated later is not there yet.
+    /// Asks for every address and calls every endpoint at `moment`, a date and a time in UTC, such as
+    /// `2026-12-21T09:00:00Z`: content that is dated later is not there yet.
     #[must_use]
     pub fn moment(mut self, moment: &str) -> Self {
         self.moment = Some(moment.to_owned());
@@ -156,6 +160,24 @@ impl Test {
         self
     }
 
+    /// Gives the extension the values `settings`, written as in the table `[settings]` of a settings file, such
+    /// as `currency = "EUR"`, one on each line; a group is an array of inline tables. A setting that is not
+    /// here has its default.
+    #[must_use]
+    pub fn settings(mut self, settings: &str) -> Self {
+        self.settings.push_str(settings.trim_end());
+        self.settings.push('\n');
+        self
+    }
+
+    /// Expects that the setting at `place`, such as `days` or `rates[1].country`, is refused, or needs a value
+    /// and has none. A server would not load the extension, so such a test has no steps.
+    #[must_use]
+    pub fn refuses_setting(mut self, place: &str) -> Self {
+        self.refused_settings.push(quoted(place));
+        self
+    }
+
     /// Expects `expect` of the start, for a module that has one.
     #[must_use]
     pub fn start(mut self, expect: Expect) -> Self {
@@ -191,8 +213,19 @@ impl Test {
         if !self.scripts.is_empty() {
             let _ = writeln!(text, "scripts = [{}]", self.scripts.join(", "));
         }
+        if !self.refused_settings.is_empty() {
+            let _ = writeln!(
+                text,
+                "refused_settings = [{}]",
+                self.refused_settings.join(", ")
+            );
+        }
         if let Some(start) = &self.start {
             let _ = writeln!(text, "start = {}", start.to_table());
+        }
+        // What comes after the head of a table is in it.
+        if !self.settings.is_empty() {
+            let _ = write!(text, "\n[test.settings]\n{}", self.settings);
         }
         for step in &self.steps {
             text.push_str(&step.to_file());
@@ -306,7 +339,7 @@ impl Step {
         self.with("sign", quoted(name))
     }
 
-    /// That the proof was made at `moment`, such as `2026-12-21T09:00:00Z`, and not at that of the test.
+    /// That the proof was made at `moment`, in UTC, such as `2026-12-21T09:00:00Z`, and not at that of the test.
     #[must_use]
     pub fn signed_at(self, moment: &str) -> Self {
         self.with("signed_at", moment.to_owned())

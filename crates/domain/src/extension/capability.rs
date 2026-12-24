@@ -21,6 +21,8 @@ pub enum Capability {
     ProposeResponses,
     /// To ask for published content, for themes (specs/025-theme-runtime research R7).
     ReadContent,
+    /// To read the settings that the site gives it (specs/029-extension-configuration FR-015).
+    ReadSettings,
     /// To answer at addresses of its own, for plugins (specs/027-plugin-endpoints research R2).
     ServeEndpoints,
     /// To let its endpoints wait for services, for plugins. It takes [`Self::CallServices`] too.
@@ -37,6 +39,7 @@ impl Capability {
         Self::ObserveRequests,
         Self::ProposeResponses,
         Self::ReadContent,
+        Self::ReadSettings,
         Self::ServeEndpoints,
         Self::WaitForServices,
     ];
@@ -48,6 +51,7 @@ impl Capability {
             Self::Log => "log",
             Self::ObserveRequests => "observe-requests",
             Self::ReadContent => "read-content",
+            Self::ReadSettings => "read-settings",
             Self::ProposeResponses => "propose-responses",
             Self::AddScripts => "add-scripts",
             Self::EmitEvents => "emit-events",
@@ -78,6 +82,7 @@ impl Capability {
             Self::Log => Some("whispercms:log"),
             Self::ObserveRequests => None,
             Self::ReadContent => Some("whispercms:content"),
+            Self::ReadSettings => Some("whispercms:settings"),
             Self::ProposeResponses => Some("whispercms:response"),
             Self::AddScripts => Some("whispercms:script"),
             Self::EmitEvents => Some("whispercms:plugin-events"),
@@ -100,6 +105,9 @@ impl Capability {
                 "send events to other plugins, which can tell them about visitors' requests"
             }
             Self::ReadContent => "read all published content of the site",
+            Self::ReadSettings => {
+                "read the settings that you give this extension in its folder below `settings/`"
+            }
             Self::ProposeResponses => {
                 "suggest changes to pages: a status, a redirect, headers, how long pages are kept, \
                  and HTML"

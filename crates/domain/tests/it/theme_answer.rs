@@ -36,7 +36,7 @@ fn found() -> Value {
 fn context(context: &serde_json::Value, lookups: &[Value]) -> Result<Value, AnswerProblem> {
     let answer = parse(&json!({"template": "post", "context": context}))?;
     let lookups: Vec<Option<Value>> = lookups.iter().cloned().map(Some).collect();
-    answer.context(&found(), &lookups, &Value::text("the site"))
+    answer.context(&found(), &lookups, &Value::text("the site"), None)
 }
 
 #[test]
@@ -45,8 +45,28 @@ fn a_value_of_a_lookup_that_found_nothing_is_missing() {
         parse(&json!({"template": "post", "context": {"a": {"$value": "lookup.1.title"}}}));
     let given = answer
         .unwrap()
-        .context(&found(), &[None], &Value::text("x"));
+        .context(&found(), &[None], &Value::text("x"), None);
     assert_eq!(given, Ok(Value::fields([("site", Value::text("x"))])));
+}
+
+#[test]
+fn templates_have_the_settings_unless_the_handler_uses_the_name() {
+    let (site, settings) = (Value::text("the site"), Value::text("the settings"));
+    let given = |context: serde_json::Value, settings| {
+        let answer = parse(&json!({"template": "post", "context": context})).unwrap();
+        answer.context(&found(), &[], &site, settings).unwrap()
+    };
+    let named =
+        |name: &str| Value::fields([("site", site.clone()), ("settings", Value::text(name))]);
+    assert_eq!(given(json!({}), Some(&settings)), named("the settings"));
+    assert_eq!(
+        given(json!({"settings": "mine"}), Some(&settings)),
+        named("mine")
+    );
+    assert_eq!(
+        given(json!({}), None),
+        Value::fields([("site", site.clone())])
+    );
 }
 
 #[test]
@@ -106,7 +126,12 @@ fn a_redirect_has_an_address_of_the_site_and_is_for_now_unless_it_says_so() {
                 permanent
             }
         );
-        let none = answer.context(&found(), &[], &Value::text("the site"));
+        let none = answer.context(
+            &found(),
+            &[],
+            &Value::text("the site"),
+            Some(&Value::text("x")),
+        );
         assert_eq!(none, Ok(Value::fields([])));
     }
     assert_eq!(to("/a/").as_str(), "/a/");

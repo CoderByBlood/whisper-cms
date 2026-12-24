@@ -28,6 +28,8 @@ pub(crate) enum Layer {
     Settings,
     /// The manifest of an extension.
     Manifest,
+    /// The values that a site gives the settings of an extension.
+    Values,
     /// The front matter of an item: of a hierarchical kind, as pages, or a dated one, as posts;
     /// `custom` is a declared kind's slug, `None` for posts and pages.
     Item {
@@ -42,7 +44,7 @@ impl Layer {
     /// What a key is called: `setting` or `field`.
     pub(crate) const fn noun(self) -> &'static str {
         match self {
-            Self::Site | Self::Settings | Self::Manifest => "setting",
+            Self::Site | Self::Settings | Self::Manifest | Self::Values => "setting",
             Self::Item { .. } => "field",
         }
     }
@@ -50,7 +52,7 @@ impl Layer {
     /// What holds the keys: `the file` or `the front matter`.
     const fn subject(self) -> &'static str {
         match self {
-            Self::Site | Self::Settings | Self::Manifest => "the file",
+            Self::Site | Self::Settings | Self::Manifest | Self::Values => "the file",
             Self::Item { .. } => "the front matter",
         }
     }
@@ -260,8 +262,14 @@ impl<'a> Walk<'a> {
                 "set it in `site.toml` in the site repository instead".to_owned(),
             ))
         } else {
-            let help = suggestion(&key.name, siblings.iter().copied())
-                .map(|name| format!("did you mean `{}`?", join(prefix, name)));
+            let help = if self.layer == Layer::Manifest && setting == "configuration" {
+                Some("declare what a site can set in tables such as `[settings.days]`".to_owned())
+            } else if self.layer == Layer::Values {
+                Some("put the extension's settings below the line `[settings]`".to_owned())
+            } else {
+                suggestion(&key.name, siblings.iter().copied())
+                    .map(|name| format!("did you mean `{}`?", join(prefix, name)))
+            };
             let names: Vec<String> = siblings.iter().map(|name| format!("`{name}`")).collect();
             Problem::new(
                 ProblemCode::UnknownSetting,

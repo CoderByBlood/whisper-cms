@@ -19,6 +19,7 @@ import {
   events,
   log,
 } from "@whispercms/sdk";
+import { Settings } from "./settings";
 
 // The most bytes of a log line here, within the 1,000 that the host takes.
 const LINE: i32 = 990;
@@ -97,6 +98,8 @@ function responseHeaders(values: Values, headers: ResponseHeaders): void {
 
 // Writes a line at each level, and the versions of the host interface that the SDK works with.
 export function start(): void {
+  const settings = Settings.read();
+  if (settings != null) settings.word;
   log.write(Level.Debug, "start=debug");
   log.info("start=info");
   log.warning("start=warning");

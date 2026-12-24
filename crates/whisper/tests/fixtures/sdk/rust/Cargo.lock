@@ -210,6 +210,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "settings"
+version = "0.1.0"
+dependencies = [
+ "whispercms",
+]
+
+[[package]]
 name = "start"
 version = "0.1.0"
 dependencies = [
@@ -239,6 +246,13 @@ name = "theme-parity"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "whispercms",
+]
+
+[[package]]
+name = "theme-settings"
+version = "0.1.0"
+dependencies = [
  "whispercms",
 ]
 

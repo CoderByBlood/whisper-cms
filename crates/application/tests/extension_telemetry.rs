@@ -6,12 +6,16 @@ mod support;
 
 use std::path::Path;
 
-use application::extensions::{Operation, check_installed, check_package, seal_package};
-use testkit::fakes::{FakePackageFiles, FakePackageSeal};
+use application::extensions::{
+    LoadPorts, Operation, check_installed, check_package, load_installed, seal_package,
+};
+use domain::extension::PluginOrder;
+use testkit::fakes::{FakePackageFiles, FakePackageSeal, FakeSandbox};
 use testkit::packages::Package;
 use testkit::telemetry::capture;
 
 use support::packages::{FOLDER, Shop, policy, signed};
+use support::settings::{Site, with};
 
 /// The fields `operation`, `outcome`, and `reason` of every check that `run` recorded, and the same
 /// from the counter.
@@ -50,6 +54,41 @@ fn recorded(shop: &Shop, run: impl FnOnce()) -> Vec<[String; 3]> {
     assert_eq!(counted, spans);
     assert_eq!(timed, spans.len());
     spans
+}
+
+/// specs/029-extension-configuration contracts/configuration.md, *Telemetry*.
+#[test]
+fn loading_records_how_many_settings_there_are_and_none_of_them() {
+    let package = Package::plugin("acme/a", "1.0.0").stating(
+        "[capabilities.read-settings]\nneed = \"required\"\n[settings.name]\ntype = \"text\"\n\
+         [settings.days]\ntype = \"integer\"\ndefault = 14\n",
+    );
+    let top = Path::new("/site/extensions");
+    let recorded = |lines: &str| {
+        let files = signed(package.clone());
+        let files = files.add_to(FakePackageFiles::default(), &top.join("acme/a"));
+        let text = format!("schema = 1\n[settings]\n{lines}");
+        let shop = Shop::new(with(files, &[("acme/a/settings.toml", &text)]));
+        let site = Site::new(&["production"]);
+        let ((), captured) = capture(|_| {
+            let mut check = shop.ports();
+            check.settings = Some(site.settings());
+            let sandbox = &FakeSandbox::default();
+            let ports = LoadPorts { check, sandbox };
+            let policy = policy(&[("acme", &[1])]);
+            let _ = load_installed(&ports, top, &policy, (None, &PluginOrder::default()));
+        });
+        let told = format!(
+            "{:?}{:?}{:?}",
+            captured.spans, captured.events, shop.metrics
+        );
+        assert!(!told.contains("SECRET"), "{told}");
+        let mut spans = captured.spans.into_iter();
+        let span = spans.find(|span| span.name == "whisper.extension.check");
+        span.unwrap().fields.get("settings").cloned()
+    };
+    assert_eq!(recorded("name = \"SECRET\"\n").as_deref(), Some("2"));
+    assert_eq!(recorded("days = \"SECRET\"\n").as_deref(), Some("2"));
 }
 
 fn row(operation: &str, outcome: &str, reason: &str) -> [String; 3] {

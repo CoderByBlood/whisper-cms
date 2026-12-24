@@ -2,7 +2,9 @@
 //! (specs/021-extension-sandbox-host/data-model.md).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
+use domain::configuration::BaseAddress;
 use domain::extension::{
     Access, Capability, Ending, EntryPoint, ExtensionKind, ExtensionVersion, HostInterface,
     HostRequirement, Import, InvocationLimits, Item, Manifest, Misuse, ModuleShape, Need, Requests,
@@ -13,6 +15,7 @@ use domain::proposal::ScriptSources;
 use domain::service::{
     Service, ServiceGrant, ServiceGrants, ServiceHost, Services, WrittenService,
 };
+use domain::setting::{FileValues, SettingDeclarations, Settings};
 
 /// The type of `whispercms:log.write`.
 const WRITE: &str = "(i32, i32, i32) -> (i32)";
@@ -600,4 +603,42 @@ fn a_plugin_calls_services_with_what_it_requests_and_a_theme_does_not() {
     );
     // Each of the five, and that it has no handler for routes.
     assert_eq!(misuses(Some(ExtensionKind::Theme), &requests).len(), 6);
+}
+
+/// specs/029-extension-configuration FR-016.
+#[test]
+fn an_extension_has_its_settings_only_with_the_capability() {
+    let base = BaseAddress::parse("https://example.org/").unwrap();
+    let (declared, values) = (SettingDeclarations::default(), FileValues::default());
+    let settings = Arc::new(Settings::new(&declared, &values, &base).unwrap());
+    let requests = Requests::from([(Capability::ReadSettings, Need::Optional)]);
+    let decided = |grants: &[Capability]| {
+        let grants = grants.iter().copied().collect();
+        Access::decide(&requests, &grants).unwrap()
+    };
+    let access = decided(&[Capability::ReadSettings]);
+    assert_eq!(access.settings(), None);
+    let access = access.with_settings(Arc::clone(&settings));
+    assert_eq!(access.settings(), Some(&settings));
+    let without = decided(&[]).with_settings(settings);
+    assert_eq!(without.settings(), None);
+    assert_eq!(without.denied(), &[Capability::ReadSettings].into());
+
+    // Plugins and themes alike import it, with the one type it has.
+    let call = "(i32, i32, i32, i32) -> (i32)";
+    let shape = ModuleShape {
+        imports: vec![import("whispercms:settings", "read", function(call))],
+        exports: vec![("memory".to_owned(), Item::Memory)],
+    };
+    let misuses = |kind, requests: &Requests| HostInterface::misuses(&shape, Some(kind), requests);
+    assert_eq!(misuses(ExtensionKind::Plugin, &requests), BTreeSet::new());
+    assert_eq!(
+        misuses(ExtensionKind::Theme, &requests),
+        [Misuse::NoRoute].into()
+    );
+    let capability = Capability::ReadSettings;
+    assert_eq!(
+        misuses(ExtensionKind::Plugin, &Requests::new()),
+        [Misuse::NotRequested { capability }].into()
+    );
 }

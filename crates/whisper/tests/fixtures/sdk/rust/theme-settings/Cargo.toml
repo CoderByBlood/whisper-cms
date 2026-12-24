@@ -1,0 +1,17 @@
+[package]
+name = "theme-settings"
+version = "0.1.0"
+edition = "2024"
+description = "Shows its settings, which the handler and the template read."
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+whispercms.workspace = true
+
+[package.metadata.whispercms]
+id = "fixtures/theme-settings"
+name = "Theme with settings"

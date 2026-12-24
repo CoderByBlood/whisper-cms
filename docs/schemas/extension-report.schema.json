@@ -29,7 +29,8 @@
         "format",
         "outcome",
         "extension",
-        "notices"
+        "notices",
+        "settings_problems"
       ],
       "additionalProperties": false,
       "properties": {
@@ -47,6 +48,13 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/notice"
+          }
+        },
+        "settings_problems": {
+          "description": "What is wrong with the values that the site gives it, by file. Empty when nothing is, or no site was named. A server would not load the extension.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/file"
           }
         }
       },
@@ -109,7 +117,9 @@
         "recovered",
         "notices",
         "endpoint_changes",
-        "service_changes"
+        "service_changes",
+        "settings_problems",
+        "setting_changes"
       ],
       "additionalProperties": false,
       "properties": {
@@ -193,6 +203,40 @@
               },
               "change": {
                 "description": "What is different; `changed` for another key, description, or right to wait.",
+                "enum": [
+                  "added",
+                  "changed",
+                  "removed"
+                ]
+              }
+            }
+          }
+        },
+        "settings_problems": {
+          "description": "What is wrong with the values that the site gives it, by file. Empty when nothing is, or no site was named. A server would not load the extension.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/file"
+          }
+        },
+        "setting_changes": {
+          "description": "How its settings differ from those of the version that gave way to it. Empty when none did.",
+          "type": "array",
+          "items": {
+            "description": "A setting that differs.",
+            "type": "object",
+            "required": [
+              "name",
+              "change"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "description": "The setting.",
+                "type": "string"
+              },
+              "change": {
+                "description": "What became of it.",
                 "enum": [
                   "added",
                   "changed",
@@ -503,7 +547,8 @@
         "listens",
         "endpoints",
         "services",
-        "tells_of_visitors"
+        "tells_of_visitors",
+        "settings"
       ],
       "additionalProperties": false,
       "properties": {
@@ -681,6 +726,13 @@
         "tells_of_visitors": {
           "description": "Whether it calls services and may learn of visitors: then it can send what it learns to these.",
           "type": "boolean"
+        },
+        "settings": {
+          "description": "The settings that it declares, in the order of the manifest.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/setting"
+          }
         }
       }
     },
@@ -1104,6 +1156,294 @@
         "help": {
           "description": "What can be done.",
           "type": "string"
+        }
+      }
+    },
+    "setting": {
+      "description": "A setting that the extension declares.",
+      "type": "object",
+      "required": [
+        "name",
+        "type",
+        "list",
+        "label",
+        "description",
+        "required",
+        "default",
+        "min",
+        "max",
+        "min_length",
+        "max_length",
+        "min_count",
+        "max_count",
+        "values",
+        "fields",
+        "sources"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Its name in the manifest.",
+          "type": "string"
+        },
+        "type": {
+          "description": "What its value is.",
+          "enum": [
+            "text",
+            "long_text",
+            "integer",
+            "decimal",
+            "boolean",
+            "date",
+            "choice",
+            "color",
+            "address",
+            "media",
+            "group"
+          ]
+        },
+        "list": {
+          "description": "Whether it takes a list of them.",
+          "type": "boolean"
+        },
+        "label": {
+          "description": "What people call it, if the manifest says so.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "description": "What it is for, if the manifest says so.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "required": {
+          "description": "Whether it needs a value.",
+          "type": "boolean"
+        },
+        "default": {
+          "description": "What it is without a value of its own; `null` when it has no default."
+        },
+        "min": {
+          "description": "The least number or the first date.",
+          "type": [
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "max": {
+          "description": "The greatest number or the last date.",
+          "type": [
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "min_length": {
+          "description": "The fewest characters.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "max_length": {
+          "description": "The most characters.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "min_count": {
+          "description": "The fewest values of a list, or entries of a group.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "max_count": {
+          "description": "The most values of a list, or entries of a group.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "values": {
+          "description": "What a choice is one of. Empty for the other types.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "fields": {
+          "description": "The fields of each entry of a group. Empty for the other types.",
+          "type": "array",
+          "items": {
+            "description": "A field.",
+            "type": "object",
+            "required": [
+              "name",
+              "type",
+              "list",
+              "label",
+              "description",
+              "required",
+              "default",
+              "min",
+              "max",
+              "min_length",
+              "max_length",
+              "min_count",
+              "max_count",
+              "values",
+              "fields"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "description": "Its name in the manifest.",
+                "type": "string"
+              },
+              "type": {
+                "description": "What its value is.",
+                "enum": [
+                  "text",
+                  "long_text",
+                  "integer",
+                  "decimal",
+                  "boolean",
+                  "date",
+                  "choice",
+                  "color",
+                  "address",
+                  "media"
+                ]
+              },
+              "list": {
+                "description": "Whether it takes a list of them.",
+                "type": "boolean"
+              },
+              "label": {
+                "description": "What people call it, if the manifest says so.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "description": {
+                "description": "What it is for, if the manifest says so.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "required": {
+                "description": "Whether it needs a value.",
+                "type": "boolean"
+              },
+              "default": {
+                "description": "What it is without a value of its own; `null` when it has no default."
+              },
+              "min": {
+                "description": "The least number or the first date.",
+                "type": [
+                  "number",
+                  "string",
+                  "null"
+                ]
+              },
+              "max": {
+                "description": "The greatest number or the last date.",
+                "type": [
+                  "number",
+                  "string",
+                  "null"
+                ]
+              },
+              "min_length": {
+                "description": "The fewest characters.",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "max_length": {
+                "description": "The most characters.",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "min_count": {
+                "description": "The fewest values of a list, or entries of a group.",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "max_count": {
+                "description": "The most values of a list, or entries of a group.",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "values": {
+                "description": "What a choice is one of. Empty for the other types.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fields": {
+                "description": "Empty: a field has none.",
+                "type": "array",
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        "sources": {
+          "description": "Where the value comes from in each environment of the site, in its order; `null` when no site was named or its configuration is not valid. Values are never told.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "description": "One environment.",
+            "type": "object",
+            "required": [
+              "environment",
+              "source"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "environment": {
+                "description": "The name of the environment.",
+                "type": "string"
+              },
+              "source": {
+                "description": "`shared`: from `settings.toml`. `own`: from the file of the environment. `default`: from the manifest. `none`: there is no value.",
+                "enum": [
+                  "shared",
+                  "own",
+                  "default",
+                  "none"
+                ]
+              }
+            }
+          }
         }
       }
     }

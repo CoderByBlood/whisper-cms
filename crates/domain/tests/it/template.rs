@@ -136,6 +136,7 @@ fn the_filters_and_tests_are_those_of_the_research() {
             "date",
             "number",
             "urlencode",
+            "css",
             "escape",
             "e"
         ]

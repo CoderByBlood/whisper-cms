@@ -1,0 +1,16 @@
+{
+  "name": "theme-settings",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Shows its settings, which the handler and the template read.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/theme-settings",
+    "name": "Theme with settings",
+    "kind": "theme",
+    "settings": {
+      "accent": { "type": "color", "default": "#336699", "description": "The colour of links." },
+      "columns": { "type": "integer", "min": 1, "max": 6 }
+    }
+  }
+}

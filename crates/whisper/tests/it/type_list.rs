@@ -275,11 +275,9 @@ pub(crate) fn conforms(root: &Value, schema: &Value, value: &Value, at: &str) {
     if let Some(values) = schema["enum"].as_array() {
         assert!(values.contains(value), "{at}: {value} not in {values:?}");
     }
-    if let Some(minimum) = schema["minimum"].as_f64() {
-        assert!(
-            value.as_f64().unwrap() >= minimum,
-            "{at}: {value} < {minimum}"
-        );
+    // Of numbers only: `null` may be permitted beside them, and `type` tells what is.
+    if let (Some(minimum), Some(number)) = (schema["minimum"].as_f64(), value.as_f64()) {
+        assert!(number >= minimum, "{at}: {value} < {minimum}");
     }
     if let Some(object) = value.as_object() {
         for name in schema["required"].as_array().into_iter().flatten() {

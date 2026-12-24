@@ -7,7 +7,7 @@ use domain::template::TemplateLimits;
 use minijinja::value::{Value, ValueKind};
 use minijinja::{Environment, Error, ErrorKind, State};
 
-use crate::escape::{charge, percent, text};
+use crate::escape::{charge, css, percent, text};
 use crate::object::{ASSETS, Addresses, Html, Pair, ZONE, Zone};
 
 /// The most decimals that `number` shows.
@@ -36,6 +36,7 @@ pub(crate) fn register(environment: &mut Environment<'_>) {
     environment.add_filter("urlencode", |state: &State<'_, '_>, value: &Value| {
         changed(state, value, |text| percent(text, b"-._~"))
     });
+    environment.add_filter("css", css);
     environment.add_filter("escape", Value::clone);
     environment.add_filter("e", Value::clone);
     environment.add_test("defined", |value: &Value| !value.is_undefined());
@@ -54,7 +55,7 @@ pub(crate) fn register(environment: &mut Environment<'_>) {
 }
 
 /// The error of a value of the wrong kind.
-fn wrong(what: &str) -> Error {
+pub(crate) fn wrong(what: &str) -> Error {
     Error::new(
         ErrorKind::InvalidOperation,
         format!("{what} is not of the kind that this needs"),

@@ -85,7 +85,7 @@ impl Phase {
                     | Self::Outcome
                     | Self::Finalize
                     | Self::System,
-                HostCall::LogWrite
+                HostCall::LogWrite | HostCall::SettingsRead
             ) | (
                 Self::Endpoint,
                 HostCall::EndpointRequest
@@ -124,6 +124,8 @@ impl Phase {
 pub enum HostCall {
     /// `whispercms:log.write`.
     LogWrite,
+    /// `whispercms:settings.read`.
+    SettingsRead,
     /// `whispercms:events.read`.
     EventsRead,
     /// `whispercms:theme.request`.
@@ -166,6 +168,7 @@ impl HostCall {
     /// Every call there is.
     pub const ALL: &'static [Self] = &[
         Self::LogWrite,
+        Self::SettingsRead,
         Self::EventsRead,
         Self::ThemeRequest,
         Self::ThemeFound,
@@ -190,6 +193,7 @@ impl HostCall {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::LogWrite => "log.write",
+            Self::SettingsRead => "settings.read",
             Self::EventsRead => "events.read",
             Self::ThemeRequest => "theme.request",
             Self::ThemeFound => "theme.found",

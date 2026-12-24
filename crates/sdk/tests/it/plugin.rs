@@ -124,7 +124,7 @@ fn the_section_names_the_host_interface_and_the_handled_events_in_order() {
         "content_resolved",
         "request_received",
     ];
-    const LENGTH: usize = section_len(HANDLED, &[], &[], &[]);
+    const LENGTH: usize = section_len(HANDLED, &[], &[], &[], &[]);
     const NONE: &[&str] = &[];
     const ALL: &[&str] = &[
         "request_received",
@@ -134,13 +134,13 @@ fn the_section_names_the_host_interface_and_the_handled_events_in_order() {
         "system_started",
         "system_stopping",
     ];
-    let written = section::<LENGTH>(HANDLED, &[], &[], &[]);
+    let written = section::<LENGTH>(HANDLED, &[], &[], &[], &[]);
     assert_eq!(
-        section_len(std::hint::black_box(HANDLED), &[], &[], &[]),
+        section_len(std::hint::black_box(HANDLED), &[], &[], &[], &[]),
         LENGTH
     );
     assert_eq!(
-        section::<LENGTH>(std::hint::black_box(HANDLED), &[], &[], &[]),
+        section::<LENGTH>(std::hint::black_box(HANDLED), &[], &[], &[], &[]),
         written
     );
     assert_eq!(
@@ -148,17 +148,18 @@ fn the_section_names_the_host_interface_and_the_handled_events_in_order() {
         "host-interface=^0.3\nrequest.received\ncontent.resolved\nsystem.stopping\n"
     );
     assert_eq!(
-        &section::<{ section_len(NONE, &[], &[], &[]) }>(NONE, &[], &[], &[]),
+        &section::<{ section_len(NONE, &[], &[], &[], &[]) }>(NONE, &[], &[], &[], &[]),
         b"host-interface=^0.3\n"
     );
     assert_eq!(
-        &section::<4>(HANDLED, &[], &[], &[]),
+        &section::<4>(HANDLED, &[], &[], &[], &[]),
         b"host",
         "a shorter section is cut"
     );
     assert_eq!(
-        String::from_utf8_lossy(&section::<{ section_len(ALL, &[], &[], &[]) }>(
+        String::from_utf8_lossy(&section::<{ section_len(ALL, &[], &[], &[], &[]) }>(
             ALL,
+            &[],
             &[],
             &[],
             &[]
@@ -168,7 +169,7 @@ fn the_section_names_the_host_interface_and_the_handled_events_in_order() {
     );
     let unknown = ["request_receive", "request_receivedx"];
     assert_eq!(
-        section_len(&unknown, &[], &[], &[]),
-        section_len(NONE, &[], &[], &[])
+        section_len(&unknown, &[], &[], &[], &[]),
+        section_len(NONE, &[], &[], &[], &[])
     );
 }

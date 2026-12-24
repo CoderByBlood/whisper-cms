@@ -10,6 +10,7 @@ use domain::extension::EventName;
 use domain::extension::HostRequirement;
 use domain::extension::project::{Built, Language};
 use domain::service::Services;
+use domain::setting::SettingDeclarations;
 
 /// What the fake gives for one project.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +50,7 @@ impl FakeProject {
                 listens: BTreeMap::new(),
                 endpoints: Endpoints::default(),
                 services: Services::default(),
+                settings: SettingDeclarations::default(),
                 routes: None,
                 host_interface,
             }),

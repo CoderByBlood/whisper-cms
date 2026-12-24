@@ -91,6 +91,7 @@ pub fn check(package: &Package, signer: &Signer, number: u64) -> Duration {
             modules: &WasmModules::default(),
             metrics: &metrics,
             templates: &adapter_templates::Templates,
+            settings: None,
         };
         let started = Instant::now();
         let folder = Path::new("/p");

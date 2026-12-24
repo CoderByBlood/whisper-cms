@@ -25,6 +25,7 @@ pub mod random_modules;
 pub mod random_proofs;
 pub mod random_proposals;
 pub mod random_requests;
+pub mod random_settings;
 pub mod random_templates;
 pub mod resolution;
 pub mod service;

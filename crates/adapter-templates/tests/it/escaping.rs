@@ -1,6 +1,8 @@
 //! Each output is escaped for its place in the HTML, at the edges of the guard's state machine
 //! (specs/023-template-engine/data-model.md, States of escaping).
 
+#![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
+
 use std::path::Path;
 
 use adapter_templates::Templates;
@@ -8,8 +10,9 @@ use application::configuration::ProblemCode;
 use application::templates::{RenderSettings, TemplateEngine, TemplateSource};
 use domain::configuration::TimeZoneName;
 use domain::html::RenderedContent;
-use domain::template::{CleanedHtml, TemplateLanguage, TemplateName, Value};
-use testkit::random_templates::template;
+use domain::template::{CleanedHtml, Decimal, TemplateLanguage, TemplateName, Value};
+use proptest::prelude::*;
+use testkit::random_templates::{HOSTILE, Piece, template};
 
 use crate::reader::pieces;
 
@@ -18,6 +21,11 @@ const ESCAPED: &str = "&lt;&quot;&#39;&amp;&gt;";
 
 /// The output of the template `text`, or the codes of its problems.
 fn render(text: &str) -> Result<String, Vec<ProblemCode>> {
+    render_with(text, &Value::text("<\"'&>"))
+}
+
+/// The same with the value `x`. A rendering that stops has no codes.
+fn render_with(text: &str, x: &Value) -> Result<String, Vec<ProblemCode>> {
     let name = TemplateName::new("page").map_err(|_| Vec::new())?;
     let sources = [TemplateSource {
         name: &name,
@@ -29,7 +37,7 @@ fn render(text: &str) -> Result<String, Vec<ProblemCode>> {
         outline: Vec::new(),
     });
     let context = Value::fields([
-        ("x", Value::text("<\"'&>")),
+        ("x", x.clone()),
         ("evil", Value::text("javascript:alert(1)")),
         ("body", Value::Html(html)),
     ]);
@@ -127,6 +135,135 @@ fn places_where_no_escaper_is_safe_are_refused() {
             Err(vec![ProblemCode::TemplateUnsafePlace]),
             "{template}"
         );
+    }
+}
+
+/// Every kind of value, and what `css` writes for it, if it does not stop the rendering.
+fn styles() -> Vec<(Value, Option<&'static str>)> {
+    let decimal = |number| Decimal::new(number).map(Value::Decimal).unwrap();
+    let html = CleanedHtml::from(RenderedContent {
+        html: "#fff".to_owned(),
+        outline: Vec::new(),
+    });
+    vec![
+        (Value::text("#0a84ff"), Some("#0a84ff")),
+        (Value::text("#0A84FFcc"), Some("#0a84ffcc")),
+        (Value::text("#fA0"), Some("#ffaa00")),
+        (Value::text(""), Some("")),
+        (Value::Integer(-12), Some("-12")),
+        (decimal(1.5), Some("1.5")),
+        (decimal(-0.25), Some("-0.25")),
+        (Value::text("12"), None),
+        (Value::text("red"), None),
+        (Value::text("#0a84ff;"), None),
+        (Value::text(" #0a84ff"), None),
+        (Value::Bool(true), None),
+        (Value::Html(html), None),
+        (Value::list([Value::text("#0a84ff")]), None),
+        (Value::fields([("a", Value::Integer(1))]), None),
+    ]
+}
+
+#[test]
+fn styles_show_colours_and_numbers_and_nothing_else() {
+    for (value, shown) in styles() {
+        for (before, after) in [
+            ("<style>a{b:", "}</style>"),
+            ("<STYLE>/* \"", "\" */</STYLE><p title=\"a\">"),
+            ("<svg><style>a{b:", "}</style></svg>"),
+            ("<p style=\"b:", "\">"),
+            ("<p STYLE='", "'>"),
+            ("<b>", "</b>"),
+            ("<p title=\"", "\">"),
+        ] {
+            let page = render_with(&format!("{before}{{{{ x|css }}}}{after}"), &value);
+            let wanted = shown.map(|shown| format!("{before}{shown}{after}"));
+            assert_eq!(page, wanted.ok_or_else(Vec::new), "{before}: {value:?}");
+        }
+    }
+    let missing = render("<style>a{b:{{ gone|css }}{{ gone.deeper|css }}}</style>");
+    assert_eq!(missing, Ok("<style>a{b:}</style>".to_owned()));
+}
+
+#[test]
+fn the_whole_output_of_a_style_is_checked() {
+    let color = Value::text("#0a84ff");
+    for expression in ["'}</style>' ~ x|css", "'red' or x|css", "x ~ ';' ~ x|css"] {
+        for place in ["<style>V</style>", "<p style=\"V\">"] {
+            let template = place.replace('V', &format!("{{{{ {expression} }}}}"));
+            assert_eq!(render_with(&template, &color), Err(vec![]), "{template}");
+        }
+    }
+    let either = "<style>{{ gone or x|css }}</style>";
+    assert_eq!(
+        render_with(either, &color),
+        Ok("<style>#0a84ff</style>".to_owned())
+    );
+}
+
+#[test]
+fn a_style_needs_css_as_its_last_filter_and_a_place_of_its_own() {
+    for template in [
+        "<style>{{ x|css|upper }}</style>",
+        "<style>{{ x|css() }}</style>",
+        "<style>{{ css }}</style>",
+        "<style>{{ x.css }}</style>",
+        "<style>a</sty{{ x|css }}le></style>",
+        "<style>a<{{ x|css }}</style>",
+        "<p style={{ x|css }}>",
+        "<p onclick=\"{{ x|css }}\">",
+        "<iframe srcdoc=\"{{ x|css }}\"></iframe>",
+        "<svg><animate values=\"{{ x|css }}\"/></svg>",
+        "<script>{{ x|css }}</script>",
+        "<!-- {{ x|css }} -->",
+        "<noscript>{{ x|css }}</noscript>",
+    ] {
+        let page = render(template);
+        assert_eq!(
+            page,
+            Err(vec![ProblemCode::TemplateUnsafePlace]),
+            "{template}"
+        );
+    }
+}
+
+/// Values for a style: hostile text, whatever text, colours, and numbers.
+fn any_value() -> impl Strategy<Value = Value> {
+    prop_oneof![
+        proptest::sample::select(HOSTILE.to_vec()).prop_map(Value::text),
+        any::<String>().prop_map(|text| Value::text(&text)),
+        "#[0-9a-fA-F]{0,9}".prop_map(|text| Value::text(&text)),
+        any::<i64>().prop_map(Value::Integer),
+        any::<f64>()
+            .prop_map(|number| Decimal::new(number).map_or(Value::Bool(true), Value::Decimal)),
+    ]
+}
+
+proptest! {
+    /// What a style shows has only the characters of research R5 of specs/029-extension-configuration, and a
+    /// browser finds the same page around it.
+    #[test]
+    fn no_value_leaves_its_style(value in any_value()) {
+        let template = "<style>a{b:{{ x|css }}}</style><p style=\"{{ x|css }}\">.</p>";
+        if let Ok(page) = render_with(template, &value) {
+            let shown = page
+                .strip_prefix("<style>a{b:")
+                .and_then(|rest| rest.split_once("}</style>"))
+                .map(|(shown, _)| shown)
+                .unwrap();
+            prop_assert!(shown.chars().all(|one| "#0123456789abcdef-.".contains(one)), "{shown}");
+            let open = |name: &str, attributes| Piece::Open(name.to_owned(), attributes);
+            let style = vec![("style".to_owned(), shown.to_owned())];
+            let wanted = vec![
+                open("style", vec![]),
+                Piece::Text(format!("a{{b:{shown}}}")),
+                Piece::Close("style".to_owned()),
+                open("p", style),
+                Piece::Text(".".to_owned()),
+                Piece::Close("p".to_owned()),
+            ];
+            prop_assert_eq!(pieces(&page), (wanted, 0));
+        }
     }
 }
 

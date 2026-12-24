@@ -59,11 +59,11 @@ pub fn shape(module: &[u8]) -> (Vec<String>, Vec<String>, bool) {
     (imports, exports, start)
 }
 
-/// The imports that the host interface has, as [`shape`] names them.
+/// The imports that an extension without settings can have, as [`shape`] names them.
 pub fn host_functions() -> Vec<String> {
     let all = HostInterface::FUNCTIONS
         .iter()
-        .filter(|one| one.only.is_none());
+        .filter(|one| one.only.is_none() && one.module != "whispercms:settings");
     let mut names: Vec<String> = all
         .map(|one| format!("{}.{}", one.module, one.name))
         .collect();

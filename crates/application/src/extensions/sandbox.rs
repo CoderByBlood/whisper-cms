@@ -497,7 +497,10 @@ impl Call {
                 ..
             }) => matches!(
                 call,
-                HostCall::EventsRead | HostCall::LogWrite | HostCall::ServiceCall
+                HostCall::EventsRead
+                    | HostCall::LogWrite
+                    | HostCall::ServiceCall
+                    | HostCall::SettingsRead
             ),
             Some(Occurrence::Plugin { .. }) => {
                 self.phase().allows(call) && call != HostCall::EventsEmit

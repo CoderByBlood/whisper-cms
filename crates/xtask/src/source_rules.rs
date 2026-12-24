@@ -1,7 +1,7 @@
 //! The `source-rules` guardrail: no test modules in `src/`, no target-specific code in the core,
 //! no coverage exclusions (research R5), no way from the request path to a model, and an
 //! `AssemblyScript` SDK whose every export is documented and reached by its fixture plugins
-//! (specs/024-extension-sdk research R17).
+//! (specs/024-extension-sdk research R17), and that both SDKs repeat what the host decides as it is.
 
 use std::fs;
 use std::path::Path;
@@ -345,7 +345,7 @@ const ASSEMBLYSCRIPT_FIXTURES: &str = "crates/whisper/tests/fixtures/sdk/assembl
 /// The file whose exports are what plugins use.
 const ASSEMBLYSCRIPT_INDEX: &str = "index.ts";
 /// The other files whose exports are what plugins use, but for those that the entry calls.
-const ASSEMBLYSCRIPT_USED: [&str; 2] = ["endpoint.ts", "service.ts"];
+const ASSEMBLYSCRIPT_USED: [&str; 3] = ["endpoint.ts", "service.ts", "setting.ts"];
 /// Where what endpoints may answer is decided, and the two that repeat it for plugins.
 const ENDPOINT_ANSWERS: [&str; 3] = [
     "crates/domain/src/endpoint/answer.rs",
@@ -360,6 +360,19 @@ const SERVICE_CALLS: [&str; 3] = [
 ];
 /// Where the failures of calls to services are decided.
 const SERVICE_FAILURES: &str = "crates/domain/src/service/outcome.rs";
+/// Where the types of settings are decided, but for colours, which only settings have, and where they are, and
+/// the one that repeats the names of all.
+const SETTING_TYPES: [&str; 3] = [
+    "crates/domain/src/content/field.rs",
+    "crates/domain/src/setting/kind.rs",
+    "crates/sdk/src/setting.rs",
+];
+/// Where what reading a setting gives besides its value is decided, and the two that repeat it for plugins.
+const SETTING_RESULTS: [&str; 3] = [
+    "crates/adapter-sandbox/src",
+    "crates/sdk/src/setting.rs",
+    "sdk/assemblyscript/assembly/setting.ts",
+];
 /// The file whose exports only the entry uses that the build generates, so every build reaches them.
 const ASSEMBLYSCRIPT_ENTRY: &str = "entry.ts";
 /// The words that can come before the name in a declaration that is exported.
@@ -377,7 +390,7 @@ const DECLARATIONS: [&str; 7] = [
 /// Every export in `sdk` (its sources), and every value of an enumeration that is exported, has a
 /// documentation comment, `/** … */`, above it and its decorators. Every name that plugins can use is named
 /// in one of `fixtures` (the sources of its fixture plugins, with those that the build writes), as a whole
-/// word: the exports of `index.ts`, `endpoint.ts`, and `service.ts`, and the members of the namespaces of every source. So is every method of a class that is exported, but not those that the SDK itself
+/// word: the exports of `index.ts`, `endpoint.ts`, `service.ts`, and `setting.ts`, and the members of the namespaces of every source. So is every method of a class that is exported, but not those that the SDK itself
 /// calls, such as the one that writes a value for the host, nor those that only the generated entry calls.
 #[must_use]
 pub fn assemblyscript_findings(sdk: &[ConfigFile], fixtures: &[ConfigFile]) -> Vec<Finding> {
@@ -603,6 +616,50 @@ pub fn service_findings(files: [&str; 3]) -> Vec<Finding> {
         .collect()
 }
 
+/// Whether the Rust SDK has the types of settings that the host has, and both SDKs read the same results as it
+/// gives (specs/029-extension-configuration SC-009). The build judges the rules and limits of settings with
+/// the host's own code, and writes the classes of the `AssemblyScript` SDK from the host's types, so the SDKs
+/// repeat neither. `types` are the sources of [`SETTING_TYPES`], and `results` those of [`SETTING_RESULTS`].
+/// What is no longer found is a finding too.
+#[must_use]
+pub fn setting_findings(types: [&str; 3], results: [&str; 3]) -> Vec<Finding> {
+    let rule = "specs/029-extension-configuration SC-009";
+    let [fields, own, sdk] = types;
+    let within = |text, first: &str| part(text, first, "\n}").unwrap_or_default().to_owned();
+    let names = |text: &str| part(text, "fn as_str", "\n    }").map_or_default(items);
+    let mut host = names(&within(fields, "impl FieldType {"));
+    host.extend(names(&within(own, "impl SettingType {")));
+    // The one type of fields that settings do not have.
+    host.retain(|name| name != "reference");
+    host.sort();
+    let mut known: Vec<_> = within(sdk, "pub mod types {")
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("pub type "))
+        .filter_map(|line| line.split_once(' ').map(|(name, _)| name.to_owned()))
+        .collect();
+    known.sort();
+    let [_, path, rust] = SETTING_TYPES;
+    let types = differing(
+        "the types of settings",
+        vec![(path, host), (rust, known)],
+        rule,
+    );
+    let number = |text: &str, name: &str| {
+        part(text, &format!("const {name}: i32 ="), ";").map(str::to_owned)
+    };
+    let results = SETTING_RESULTS.iter().zip(results).zip([
+        ["NOT_GRANTED", "NO_VALUE"],
+        ["DENIED", "NONE"],
+        ["DENIED", "NONE"],
+    ]);
+    let results = results.map(|((path, text), names)| {
+        let found: Option<Vec<_>> = names.iter().map(|name| number(text, name)).collect();
+        (*path, found.unwrap_or_default())
+    });
+    let results = differing("the results of reading settings", results.collect(), rule);
+    types.into_iter().chain(results).collect()
+}
+
 /// The negative numbers in `part`.
 fn negative(part: &str) -> Vec<String> {
     part.split(|c: char| c != '-' && !c.is_ascii_digit())
@@ -814,10 +871,34 @@ fn assemblyscript_guardrail(root: &Path) -> Vec<Finding> {
             host += &fs::read_to_string(root.join(SERVICE_FAILURES)).unwrap_or_default();
             findings.extend(service_findings([&host, &rust, &assemblyscript]));
         }
+        findings.extend(settings_guardrail(root));
         findings
     } else {
         errors
     }
+}
+
+/// The findings of [`setting_findings`] for the workspace at `root`, if its host has settings.
+fn settings_guardrail(root: &Path) -> Vec<Finding> {
+    let read = |path: &str| fs::read_to_string(root.join(path));
+    let types = SETTING_TYPES.map(read);
+    if types.get(1).is_none_or(Result::is_err) {
+        return Vec::new();
+    }
+    let types = types.map(Result::unwrap_or_default);
+    let results = SETTING_RESULTS.map(|path| {
+        // The host has them in two files: of every capability, and of settings alone.
+        let files = [
+            path.to_owned(),
+            format!("{path}/host.rs"),
+            format!("{path}/settings.rs"),
+        ];
+        files.map(|path| read(&path).unwrap_or_default()).concat()
+    });
+    setting_findings(
+        types.each_ref().map(String::as_str),
+        results.each_ref().map(String::as_str),
+    )
 }
 
 /// The `source-rules` guardrail.

@@ -446,7 +446,7 @@ where
             .and_then(ThemeAnswer::parse)
             .map_err(says)?;
         let context = answer
-            .context(&self.found, &asking.lookups, &self.about)
+            .context(&self.found, &asking.lookups, &self.about, theme.settings())
             .map_err(says)?;
         match answer {
             ThemeAnswer::Redirect { to, permanent } => {

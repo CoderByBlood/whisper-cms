@@ -14,6 +14,8 @@ mod proposals;
 mod services;
 #[path = "support/serving.rs"]
 mod serving;
+#[path = "support/settings.rs"]
+mod settings;
 #[path = "support/site.rs"]
 mod site;
 #[path = "support/site_repository.rs"]
@@ -104,6 +106,16 @@ mod services_sdk;
 mod services_serve;
 mod services_timing;
 mod services_waiting;
+mod settings_docs;
+mod settings_environments;
+mod settings_hostile;
+mod settings_mistakes;
+mod settings_reports;
+mod settings_sdk;
+mod settings_serve;
+mod settings_theme;
+mod settings_timing;
+mod settings_untold;
 mod signers_timing;
 mod starter;
 mod taxonomy_list;

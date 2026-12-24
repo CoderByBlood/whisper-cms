@@ -52,17 +52,18 @@ pub struct PreparedModule {
     module: Module,
     /// Whether it asks for the functions of each of [`GROUPS`], which cost every invocation if they are
     /// offered.
-    asks: [bool; 5],
+    asks: [bool; 6],
 }
 
 /// The modules of functions that are only offered to a module that asks for them: those of themes, those
-/// that propose, that which emits, those of endpoints, and those of services. [`Run::play`] offers them in this order.
-const GROUPS: [&[&str]; 5] = [
+/// that propose, that which emits, those of endpoints, those of services, and that which reads settings. [`Run::play`] offers them in this order.
+const GROUPS: [&[&str]; 6] = [
     &crate::theme::MODULES,
     &crate::proposals::MODULES,
     &crate::events::MODULES,
     &crate::endpoint::MODULES,
     &crate::services::MODULES,
+    &crate::settings::MODULES,
 ];
 
 impl fmt::Debug for PreparedModule {
@@ -110,7 +111,7 @@ impl Sandbox for WasmSandbox {
         let mut run = Run {
             store: Store::new(
                 &module.engine,
-                Host::new(self.limits, call, surroundings, deadline),
+                Host::new(self.limits, (call, access), surroundings, deadline),
             ),
             portion: portion(&self.limits, budget),
             budget,
@@ -213,13 +214,14 @@ impl<'a, S: Surroundings> Run<'a, S> {
         self.store.limiter(|host| host);
         let mut linker = Linker::new(&module.engine);
         link(&mut linker, access);
-        let [themed, proposes, emits, answers, calls] = module.asks;
-        let more: [(bool, Offer<'a, S>); 5] = [
+        let [themed, proposes, emits, answers, calls, reads] = module.asks;
+        let more: [(bool, Offer<'a, S>); 6] = [
             (themed, crate::theme::link),
             (proposes, crate::proposals::link),
             (emits, crate::events::link),
             (answers, crate::endpoint::link),
             (calls, crate::services::link),
+            (reads, crate::settings::link),
         ];
         for (_, link) in more.into_iter().filter(|(asks, _)| *asks) {
             link(&mut linker, access);

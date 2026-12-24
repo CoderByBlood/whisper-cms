@@ -503,8 +503,12 @@ impl FieldDeclaration {
         }
     }
 
-    /// Checks one value against its type and rules.
-    fn check_one(&self, value: &FieldValue) -> Result<(), FieldProblem> {
+    /// Checks one value, that of the field or one of its list, against its type and rules.
+    ///
+    /// # Errors
+    ///
+    /// The first rule it breaks.
+    pub fn check_one(&self, value: &FieldValue) -> Result<(), FieldProblem> {
         let rules = &self.options.rules;
         let length = |text: &super::FieldText| {
             let count = text.as_str().chars().count();

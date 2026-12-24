@@ -6,11 +6,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::configuration::BaseAddress;
-use domain::content::{ContentKind, TypeSlug};
+use domain::content::{ContentKind, FieldRules, TypeSlug, Written};
 use domain::extension::trial::{
-    Answered, Difference, EndpointSent, Expectation, ExpectedAnswer, ExpectedReply, Get, Inputs,
-    Level, Line, MadeCall, MadeUpAnswer, MadeUpSecret, Outcome, Replied, Sent, Step, StepResult,
-    TestFile, Trial,
+    Answered, Difference, EndpointSent, Expectation, ExpectedAnswer, ExpectedReply, Get,
+    GivenSettings, Inputs, Level, Line, MadeCall, MadeUpAnswer, MadeUpSecret, Outcome,
+    RefusedSetting, Replied, Sent, Step, StepResult, TestFile, Trial, Unsettled,
 };
 use domain::extension::{Capability, Ending, Event, EventName, HostCall, Need, Requests};
 use domain::html::RenderedContent;
@@ -21,6 +21,9 @@ use domain::proposal::{Decision, Proposal, ProposalRefusal, ProposalRules};
 use domain::repository::CommitId;
 use domain::service::{
     CallFailure, CallRefusal, ServiceAnswer, ServiceCall, ServiceHost, ServiceMethod,
+};
+use domain::setting::{
+    About, Reading, SettingDeclaration, SettingDeclarations, SettingName, SettingType, Settings,
 };
 use domain::template::{Decimal, Value};
 
@@ -81,6 +84,113 @@ fn a_trial_grants_what_it_names_or_else_everything_requested() {
         ..Trial::default()
     };
     assert!(none.granted(&requests).is_empty());
+}
+
+/// The settings `title`, a list of texts, and `days`, a required integer.
+fn declared() -> SettingDeclarations {
+    let one = |name, of, list, required| {
+        let about = About {
+            required,
+            ..About::default()
+        };
+        let name = SettingName::new(name).unwrap();
+        SettingDeclaration::single(name, about, (of, list), FieldRules::default(), None).unwrap()
+    };
+    let title = one("title", SettingType::LongText, true, false);
+    SettingDeclarations::new(vec![title, one("days", SettingType::Integer, false, true)]).unwrap()
+}
+
+/// What a test with the settings `written`, of which `refused` are refused, comes to, when it expects that of
+/// `expected`.
+fn settled(
+    written: &[(&str, Written<'_>)],
+    refused: &[&str],
+    expected: &[&str],
+) -> Result<Settings, Unsettled> {
+    let refused = refused.iter().map(|setting| RefusedSetting {
+        setting: text(setting),
+        message: text("is wrong"),
+    });
+    let (values, problems) = declared().read(written);
+    assert_eq!(problems, []);
+    let trial = Trial {
+        settings: GivenSettings {
+            values,
+            refused: refused.collect(),
+        },
+        refused_settings: expected.iter().map(|one| text(one)).collect(),
+        ..Trial::default()
+    };
+    trial.settle(&declared(), &BaseAddress::parse(TestFile::BASE).unwrap())
+}
+
+/// specs/029-extension-configuration/contracts/test-file.md.
+#[test]
+fn a_test_has_settings_unless_one_is_refused() {
+    let days = ("days", Written::Integer(3));
+    let settings = settled(std::slice::from_ref(&days), &[], &[]).unwrap();
+    assert_eq!(settings.read("days"), Reading::Value("3"));
+    assert_eq!(settings.read("title"), Reading::NoValue);
+
+    // Each with what is refused, and with the fields that differ.
+    let unsettled = |written: &[_], refused: &[&str], expected: &[&str]| {
+        let Unsettled {
+            refused,
+            differences,
+        } = settled(written, refused, expected).unwrap_err();
+        let refused: Vec<_> = refused.into_iter().map(|one| one.setting).collect();
+        let differences: Vec<_> = differences.iter().map(ToString::to_string).collect();
+        (refused.join(" "), differences.join(" | "))
+    };
+    let given = || vec![days.clone()];
+    assert_eq!(
+        unsettled(&[], &[], &[]),
+        (
+            text("days"),
+            text(
+                "settings.days: expected a value that is taken, found `days` needs a value, and has none"
+            )
+        )
+    );
+    assert_eq!(unsettled(&[], &[], &["days"]), (text("days"), text("")));
+    // A value that is refused is not missing as well.
+    assert_eq!(unsettled(&[], &["days"], &["days"]).0, "days");
+    assert_eq!(
+        unsettled(&[], &["days[1].a"], &["days[1].a"]).0,
+        "days[1].a"
+    );
+    assert_eq!(
+        unsettled(&[], &["title"], &["title"]),
+        (
+            text("title days"),
+            text(
+                "settings.days: expected a value that is taken, found `days` needs a value, and has none"
+            )
+        )
+    );
+    assert_eq!(
+        unsettled(&given(), &[], &["title"]),
+        (
+            text(""),
+            text("settings.title: expected a refusal, found none")
+        )
+    );
+    // No two texts of a list are the same.
+    let long: Vec<_> = (0..10)
+        .map(|at| at.to_string() + &"a".repeat(6_599))
+        .collect();
+    let title = Written::List(long.iter().map(|one| Written::Text(one)).collect());
+    let written = [days.clone(), ("title", title)];
+    assert_eq!(
+        unsettled(&written, &[], &[RefusedSetting::ALL]),
+        (text("*"), text(""))
+    );
+    let Unsettled { refused, .. } = settled(&written, &[], &[]).unwrap_err();
+    let size = 10 * (6_600 + 3) - 1 + r#"{"title":[],"days":3}"#.len();
+    assert_eq!(
+        refused[0].message,
+        format!("the values take {size} bytes, and may take 65536")
+    );
 }
 
 #[test]

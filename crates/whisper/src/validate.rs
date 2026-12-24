@@ -16,7 +16,7 @@ use application::configuration::{
 };
 use application::content::{CheckedContent, Formats, SiteRules, check_content};
 use application::extensions::{
-    Notice, PackagePlace, check_installed, review_events, review_grants,
+    CheckPorts, Notice, PackagePlace, check_installed, review_events, review_grants,
 };
 use application::policy::load_policy;
 use application::repository::SiteRepositories;
@@ -26,9 +26,10 @@ use domain::configuration::{Fingerprint, SITE_CONFIGURATION_FILE, SiteConfigurat
 use domain::content::ContentKind;
 use domain::extension::EXTENSIONS_DIRECTORY;
 use domain::policy::{PolicyFingerprint, PolicySet};
+use domain::setting::SETTINGS_DIRECTORY;
 
 use crate::cli::{ReportFormat, ValidateArgs};
-use crate::extension::ports;
+use crate::extension::{ports, settings_of};
 use crate::instance::{current_directory, overrides, settings_location};
 use crate::report::ExitStatus;
 
@@ -186,7 +187,13 @@ fn installed(
     metrics: &impl Metrics,
 ) -> (usize, Option<Invalid>, Vec<Notice>) {
     let top = repository.join(EXTENSIONS_DIRECTORY);
-    let found = check_installed(&ports(&WasmModules::default(), metrics), &top, set);
+    let modules = WasmModules::default();
+    let folder = repository.join(SETTINGS_DIRECTORY);
+    let ports = CheckPorts {
+        settings: Some(settings_of(site, &folder)),
+        ..ports(&modules, metrics)
+    };
+    let found = check_installed(&ports, &top, set);
     let (missing, mut notices) = set.map_or_default(|set| review_grants(&found, &top, set));
     let file = repository.join(SITE_CONFIGURATION_FILE);
     let (wrong, unchosen) = check_site(&file, site.theme(), &found);
@@ -196,6 +203,16 @@ fn installed(
     let (unfit, events) = set.map_or_default(|set| review_events(&found, &top, set));
     notices.extend(events);
     let misplaced = check_order(&file, site.plugin_order(), &found);
+    let settings = found.settings.iter().flat_map(|one| &one.problems);
+    let settings = settings.map(|(problem, _)| problem);
+    // One that keeps the files of all from being known is told once.
+    let mut wrong_settings: Vec<Problem> = found.review.problems.clone();
+    for problem in settings {
+        if !wrong_settings.contains(problem) {
+            wrong_settings.push(problem.clone());
+        }
+    }
+    notices.extend(found.review.notices.iter().cloned());
     let missing = Some([missing, unfit].concat()).filter(|missing| !missing.is_empty());
     let opened = GixRepositories::default().open(repository).ok().flatten();
     let interrupted = opened.and_then(|repository| repository.unfinished().transpose());
@@ -218,6 +235,7 @@ fn installed(
         .chain(Some(Invalid::new(clashes)))
         .chain(Some(Invalid::new(misplaced)))
         .chain(wrong.map(Invalid::one))
+        .chain(Some(Invalid::new(wrong_settings)))
         .flat_map(|invalid| invalid.files)
         .collect();
     let invalid = Some(files).filter(|files| !files.is_empty());
@@ -333,7 +351,7 @@ pub fn notice_lines(notice: &Notice) -> String {
 }
 
 /// One problem: its code and message, where it is, and what was expected and how to fix it.
-fn problem_lines(problem: &Problem) -> String {
+pub fn problem_lines(problem: &Problem) -> String {
     let text = format!("error[{}]: {}\n", problem.code, problem.message);
     let place = problem.position.map_or_else(String::new, |position| {
         format!(":{}:{}", position.line, position.column)

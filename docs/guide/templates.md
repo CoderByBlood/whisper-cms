@@ -106,11 +106,15 @@ problems.
 | `date(format)` | a date in RFC 3339 shown with `strftime` codes in the site's time zone |
 | `number(decimals)` | the number with `decimals` digits after `.` |
 | `urlencode` | the text encoded for the query of an address |
+| `css` | a colour or a number for a style, and nothing for a missing value; anything else stops the rendering |
 | `escape` | the value unchanged: every output is escaped already |
 | `e` | the value unchanged, as `escape` |
 
 `date` takes the codes of `strftime`, such as `%Y-%m-%d %H:%M` or `%-d %B %Y`, and `%Z` for the
 time zone's abbreviation.
+
+`settings` has the values of the theme's own [settings](themes.md#settings), such as `settings.columns`, and `{% for rate in settings.rates %}` goes through the entries of
+a group. A setting without a value is missing. If the handler gives a value called `settings`, that one is shown.
 
 ## Tests
 
@@ -136,15 +140,17 @@ WhisperCMS cleaned, such as the body of a post, is shown as HTML.
 | The start of an address in quotes: `href`, `src`, `action`, `formaction`, `cite`, `poster`, `data`, `background`, `ping`, `xlink:href` | The address must be relative or begin with `http:`, `https:`, `mailto:`, or `tel:`; any other, such as `javascript:`, becomes `about:invalid#whisper`. Then as an attribute. |
 | Later in such an address, as in `href="/tags/{{ tag }}/"` | Every character but letters, digits, `-`, `.`, `_`, `~`, and `/` is percent-encoded, `:` among them, so a value cannot change the address's scheme. |
 | `srcset` and `imagesrcset` | Each address is checked as at the start. |
+| Inside `<style>`, and in a `style` attribute in quotes | Only with the filter `css` last, as in `<style>:root { --accent: {{ settings.accent\|css }} }</style>`. It shows a colour, such as `#0a84ff`, or a number. |
 
 Values cannot be shown in places where escaping cannot be made safe. Each is a problem
 (`template-unsafe-place`) that says what to do instead:
 
 - inside `<script>`: put the value in a `data-` attribute, and read it from the script;
-- inside `<style>`: choose a class in the template;
+- inside `<style>` or `style="…"` without the filter `css` as the last one: add it, or choose a class in the
+  template;
 - inside an element whose text is raw, such as `<noscript>`, `<iframe>`, `<xmp>`, or `<plaintext>`;
 - inside an HTML comment, `<!DOCTYPE>`, or CDATA: use a template comment `{# … #}`;
-- in an event attribute (`on…`), `style`, `srcdoc`, or the values of an SVG animation;
+- in an event attribute (`on…`), `srcdoc`, or the values of an SVG animation;
 - in an attribute without quotes: write `name="{{ value }}"`;
 - in the name of a tag or an attribute.
 

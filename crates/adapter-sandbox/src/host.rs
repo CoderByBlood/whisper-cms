@@ -4,6 +4,7 @@
 //! Everything that comes from an extension is checked here, and copied.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 use application::extensions::{Call, LineLevel, LogLine, Occurrence, Reply, Surroundings};
@@ -11,6 +12,7 @@ use domain::extension::{Access, Capability, HostCall, HostInterface, InvocationL
 use domain::plugin_event::EmitRefusal;
 use domain::proposal::ProposalRefusal;
 use domain::service::CallRefusal;
+use domain::setting::Settings;
 use wasmi::errors::LimiterError;
 use wasmi::{Caller, Error, Extern, Linker, Memory, ResourceLimiter};
 
@@ -37,6 +39,9 @@ pub struct Host<'a, S> {
     limits: InvocationLimits,
     /// What is handled or answered.
     pub call: &'a Call,
+    /// The settings of the extension, if it may read them, and the value of the last that it read.
+    pub settings: Option<&'a Settings>,
+    pub setting: &'a str,
     /// What the extension can ask.
     pub surroundings: &'a mut S,
     /// The answer to its last lookup.
@@ -73,16 +78,18 @@ pub struct Host<'a, S> {
 }
 
 impl<'a, S> Host<'a, S> {
-    /// That of an invocation of `call` within `limits` and until `deadline`, in `surroundings`.
+    /// That of an invocation of `call` with `access` within `limits` and until `deadline`, in `surroundings`.
     pub fn new(
         limits: InvocationLimits,
-        call: &'a Call,
+        (call, access): (&'a Call, &'a Access),
         surroundings: &'a mut S,
         deadline: Instant,
     ) -> Self {
         Self {
             limits,
             call,
+            settings: access.settings().map(Arc::as_ref),
+            setting: "",
             surroundings,
             given: String::new(),
             asset: String::new(),

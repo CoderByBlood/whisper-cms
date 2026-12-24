@@ -5,7 +5,7 @@ use crate::temp;
 
 use xtask::{
     ConfigFile, GuardrailName, Outcome, ProcessRunner, SourceFile, assemblyscript_findings, check,
-    endpoint_findings, service_findings, source_rule_findings,
+    endpoint_findings, service_findings, setting_findings, source_rule_findings,
 };
 
 use temp::temp_workspace;
@@ -989,6 +989,102 @@ fn the_guardrail_compares_the_services_of_both_sdks_with_the_host() -> Result<()
         SERVICE_ASSEMBLYSCRIPT.as_bytes(),
     ));
     let same = temp_workspace("source-rules-services-same", &files)?;
+    assert_eq!(guardrail(&same), Outcome::Passed);
+    Ok(())
+}
+
+const FIELD_TYPES: &str = "\
+impl FieldName {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+impl FieldType {
+    pub const fn as_str(self) -> &'static str {
+        match self { Self::Text => \"text\", Self::LongText => \"long_text\", Self::Reference => \"reference\" }
+    }
+}
+";
+const SETTING_KINDS: &str = "\
+impl SettingType {
+    pub const fn as_str(self) -> &'static str {
+        match self { Self::Color => \"color\", other => other.field_type().as_str() }
+    }
+}
+";
+const SETTING_RUST: &str = "\
+pub mod types {
+    pub type text = String;
+    pub type long_text = String;
+    pub type color = String;
+}
+const DENIED: i32 = -2;
+const NONE: i32 = -3;
+";
+const SETTING_HOST: [&str; 2] = [
+    "const NOT_GRANTED: i32 = -2;\n",
+    "const NO_VALUE: i32 = -3;\n",
+];
+const SETTING_ASSEMBLYSCRIPT: &str = "const DENIED: i32 = -2;\nconst NONE: i32 = -3;\n";
+
+#[test]
+fn sdks_that_differ_from_the_host_in_settings_are_findings() {
+    let host = SETTING_HOST.concat();
+    let found = |rust: &str, assemblyscript: &str| -> Vec<String> {
+        setting_findings(
+            [FIELD_TYPES, SETTING_KINDS, rust],
+            [&host, rust, assemblyscript],
+        )
+        .into_iter()
+        .map(|f| format!("{}: {}", f.location, f.message))
+        .collect()
+    };
+    assert_eq!(found(SETTING_RUST, SETTING_ASSEMBLYSCRIPT), [""; 0]);
+    let types = "crates/sdk/src/setting.rs: the types of settings are not";
+    let results = "crates/sdk/src/setting.rs: the results of reading settings are not";
+    for (from, to, says) in [
+        ("long_text", "prose", types),
+        ("pub type color = String;", "", types),
+        ("-2", "-1", results),
+        ("NONE", "NOTHING", results),
+    ] {
+        let found = found(&SETTING_RUST.replace(from, to), SETTING_ASSEMBLYSCRIPT);
+        assert_eq!(found.len(), 1, "{from}: {found:?}");
+        assert!(found[0].starts_with(says), "{found:?}");
+    }
+    let other = found(SETTING_RUST, "");
+    let says = "sdk/assemblyscript/assembly/setting.ts: the results of reading settings are not";
+    assert!(other.len() == 1 && other[0].starts_with(says), "{other:?}");
+}
+
+#[test]
+fn the_guardrail_compares_the_settings_of_both_sdks_with_the_host() -> Result<(), String> {
+    let mut files: Vec<(&str, &[u8])> = vec![
+        ("crates/domain/src/content/field.rs", FIELD_TYPES.as_bytes()),
+        (
+            "crates/domain/src/setting/kind.rs",
+            SETTING_KINDS.as_bytes(),
+        ),
+        (
+            "crates/adapter-sandbox/src/host.rs",
+            SETTING_HOST[0].as_bytes(),
+        ),
+        (
+            "crates/adapter-sandbox/src/settings.rs",
+            SETTING_HOST[1].as_bytes(),
+        ),
+        ("crates/sdk/src/setting.rs", SETTING_RUST.as_bytes()),
+    ];
+    let without = temp_workspace("source-rules-settings-none", &files)?;
+    let Outcome::Failed(findings) = guardrail(&without) else {
+        panic!("an SDK without the results passes");
+    };
+    assert_eq!(findings.iter().count(), 1, "{findings:?}");
+    files.push((
+        "sdk/assemblyscript/assembly/setting.ts",
+        SETTING_ASSEMBLYSCRIPT.as_bytes(),
+    ));
+    let same = temp_workspace("source-rules-settings-same", &files)?;
     assert_eq!(guardrail(&same), Outcome::Passed);
     Ok(())
 }

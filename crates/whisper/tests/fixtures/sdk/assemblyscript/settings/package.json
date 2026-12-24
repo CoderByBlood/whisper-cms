@@ -1,0 +1,61 @@
+{
+  "name": "settings",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Has a setting of every type, and logs the value of each.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/settings",
+    "name": "Settings",
+    "optional": ["log", "read-settings"],
+    "settings": {
+      "currency": {
+        "type": "choice",
+        "values": ["EUR", "USD"],
+        "required": true,
+        "description": "The currency of all prices."
+      },
+      "days": {
+        "type": "integer",
+        "min": 1,
+        "max": 90,
+        "default": 14,
+        "label": "Days to pay",
+        "description": "How many days a customer has to pay."
+      },
+      "share_of_all": { "type": "decimal", "min": 0, "max": 100.5 },
+      "loud": { "type": "boolean" },
+      "title": { "type": "text", "min_length": 2, "max_length": 40 },
+      "footer": { "type": "long_text", "default": "Bye\n\"you\" */" },
+      "tags": { "type": "text", "list": true, "min_count": 1, "max_count": 3 },
+      "sizes": { "type": "integer", "list": true, "default": [1, -2] },
+      "ratios": { "type": "decimal", "list": true },
+      "answers": { "type": "boolean", "list": true },
+      "since": { "type": "date", "min": "2026-01-01T00:00:00Z", "default": "2026-12-24T08:00:00Z" },
+      "accent": { "type": "color", "default": "#336699" },
+      "terms": { "type": "address" },
+      "logo": { "type": "media" },
+      "rates": {
+        "type": "group",
+        "as": "Rate",
+        "description": "What sending costs.",
+        "max_count": 5,
+        "default": [{ "country": "AT" }, { "country": "DE", "price": 6.25, "express": true }],
+        "fields": {
+          "country": {
+            "type": "text",
+            "max_length": 2,
+            "required": true,
+            "description": "Two letters, such as `AT`."
+          },
+          "price": { "type": "decimal", "min": 0, "default": 4.5 },
+          "free_above": { "type": "integer" },
+          "express": { "type": "boolean" },
+          "zones": { "type": "integer", "list": true },
+          "type": { "type": "choice", "values": ["post", "van"] }
+        }
+      },
+      "shops": { "type": "group", "min_count": 1, "fields": { "name": { "type": "text" } } }
+    }
+  }
+}

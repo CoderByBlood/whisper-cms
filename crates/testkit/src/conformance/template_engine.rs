@@ -293,6 +293,15 @@ const JINJA: &[(&str, Theme, Ending)] = &[
         Ok("abc… a, b, c ac a%2Fb%20c%3Ad Hi"),
     ),
     (
+        "`css` gives a colour or a number, and nothing for a missing value",
+        &[(
+            "page",
+            "<style>a{b:{{ accent|css }} {{ n|css }} {{ d|css }}{{ none_such|css }}}</style>\
+             <p style=\"c:{{ accent|css }}\" STYLE='{{ n|css }}'>{{ accent|css }}",
+        )],
+        Ok("<style>a{b:#0a84ff 3 2.5}</style><p style=\"c:#0a84ff\" STYLE='3'>#0a84ff"),
+    ),
+    (
         "`date` and `number`",
         &[(
             "page",
@@ -405,6 +414,7 @@ fn context() -> Value {
             ]),
         ),
         ("evil", text("javascript:alert(1)")),
+        ("accent", text("#0A84ff")),
         ("link", text("https://e.com/a b?c=1&d")),
         ("part", text("a/b c:d")),
         ("sources", text("a.png 1x, /b.png 640w")),
@@ -636,7 +646,8 @@ const PROBLEMS: &[(&str, Theme, &[Spot])] = &[
         &[(
             "page",
             "<p class={{ x }}>\n<p onclick=\"{{ x }}\">\n<script>{{ x }}</script>\n<!-- {{ x }} -->\n\
-             <{{ x }}>\n<p {{ x }}=\"a\">\n<style>{{ x }}</style>",
+             <{{ x }}>\n<p {{ x }}=\"a\">\n<style>{{ x }}</style>\n<p style=\"{{ x|css|e }}\">\n\
+             <style>a</sty{{ x|css }}</style>\n<script>{{ x|css }}</script>\n<p style={{ x|css }}>",
         )],
         &[
             (ProblemCode::TemplateUnsafePlace, "page", 1, 10),
@@ -646,6 +657,10 @@ const PROBLEMS: &[(&str, Theme, &[Spot])] = &[
             (ProblemCode::TemplateUnsafePlace, "page", 5, 2),
             (ProblemCode::TemplateUnsafePlace, "page", 6, 4),
             (ProblemCode::TemplateUnsafePlace, "page", 7, 8),
+            (ProblemCode::TemplateUnsafePlace, "page", 8, 11),
+            (ProblemCode::TemplateUnsafePlace, "page", 9, 14),
+            (ProblemCode::TemplateUnsafePlace, "page", 10, 9),
+            (ProblemCode::TemplateUnsafePlace, "page", 11, 10),
         ],
     ),
     (

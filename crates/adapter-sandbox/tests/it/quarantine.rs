@@ -61,6 +61,7 @@ fn loaded(
             modules: &FakeModuleReader::default(),
             metrics: &FakeMetrics::default(),
             templates: &testkit::fakes::FakeTemplates::default(),
+            settings: None,
         },
         sandbox,
     };

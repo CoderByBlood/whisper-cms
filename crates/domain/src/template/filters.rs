@@ -80,6 +80,11 @@ pub const FILTERS: &[Filter] = &[
         gives: "the text encoded for the query of an address",
     },
     Filter {
+        name: "css",
+        arguments: "",
+        gives: "a colour or a number for a style, and nothing for a missing value; anything else stops the rendering",
+    },
+    Filter {
         name: "escape",
         arguments: "",
         gives: "the value unchanged: every output is escaped already",

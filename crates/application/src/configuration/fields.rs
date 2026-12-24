@@ -130,16 +130,20 @@ fn kind_fields<'k>(
     }
 }
 
-/// A leaf of a field's table: its setting, `name`, inside the table at `setting`.
-struct FieldLeaves<'a> {
-    file: &'a std::path::Path,
-    setting: String,
-    walk: Walk<'a>,
-    layer: super::walk::Layer,
+/// The settings of a field's table, or of another one that declares values as fields do.
+pub(crate) struct FieldLeaves<'a> {
+    pub(crate) file: &'a std::path::Path,
+    /// The setting that the table is.
+    pub(crate) setting: String,
+    pub(crate) walk: Walk<'a>,
+    pub(crate) layer: super::walk::Layer,
+    /// The help of a problem that has none of its own.
+    pub(crate) help: &'static str,
 }
 
 impl FieldLeaves<'_> {
-    fn get(&self, name: &str) -> Option<Leaf<'_>> {
+    /// Its setting `name`, called by its whole name.
+    pub(crate) fn get(&self, name: &str) -> Option<Leaf<'_>> {
         self.walk.leaf(name).map(|found| Leaf {
             file: self.file,
             field: found.field,
@@ -148,6 +152,32 @@ impl FieldLeaves<'_> {
             layer: self.layer,
         })
     }
+}
+
+/// The name `key` of a `noun`, which is at `setting`.
+pub(crate) fn field_name(
+    leaf: &Leaf<'_>,
+    noun: &str,
+    setting: &str,
+    key: &Key,
+) -> Result<FieldName, Vec<Problem>> {
+    FieldName::new(&key.name).map_err(|error| {
+        let lower = key.name.to_lowercase().replace('-', "_");
+        let help = FieldName::new(&lower).map_or_else(
+            |_| "use 1–64 lowercase letters, digits, and `_`, starting with a letter".to_owned(),
+            |_| format!("use `{lower}`"),
+        );
+        vec![
+            Problem::new(
+                code_of(&error),
+                leaf.file,
+                format!("the {noun} name `{}` {error}", shown(&key.name)),
+            )
+            .at(key.position)
+            .setting(setting)
+            .help(Some(help)),
+        ]
+    })
 }
 
 /// Checks the field `key` declares at `kind_setting`: its name, then its settings.
@@ -159,25 +189,12 @@ fn declared_field(
     types: &ContentTypes,
 ) -> Result<FieldDeclaration, Vec<Problem>> {
     let setting = format!("{kind_setting}.{}", shown(&key.name));
-    let name = FieldName::new(&key.name).map_err(|error| {
-        let lower = key.name.to_lowercase().replace('-', "_");
-        let help = FieldName::new(&lower).map_or_else(
-            |_| "use 1–64 lowercase letters, digits, and `_`, starting with a letter".to_owned(),
-            |_| format!("use `{lower}`"),
-        );
-        Problem::new(
-            code_of(&error),
-            leaf.file,
-            format!("the field name `{}` {error}", shown(&key.name)),
-        )
-        .at(key.position)
-        .setting(&setting)
-        .help(Some(help))
-    });
+    let name = field_name(leaf, "field", &setting, key);
     let Value::Table(_) = &node.value else {
         return Err(name
             .err()
             .into_iter()
+            .flatten()
             .chain([not_a_table(leaf, node, &setting, "a `type`")])
             .collect());
     };
@@ -190,6 +207,7 @@ fn declared_field(
         setting: setting.clone(),
         walk: Walk::new(&file, FIELD_SCHEMA, leaf.layer, &[]),
         layer: leaf.layer,
+        help: FIELD_HELP,
     };
     let mut problems: Vec<Problem> = leaves
         .walk
@@ -197,7 +215,7 @@ fn declared_field(
         .iter()
         .map(|problem| nested(problem, &setting, key.position, FIELD_HELP))
         .collect();
-    problems.extend(name.as_ref().err().cloned());
+    problems.extend(name.as_ref().err().cloned().unwrap_or_default());
     let field_type = take(leaves.get("type").as_ref().map(field_type), &mut problems);
     let options = field_type.and_then(|field_type| {
         take(Some(options(&leaves, field_type, types)), &mut problems)
@@ -324,13 +342,13 @@ fn boolean(leaf: &Leaf<'_>) -> Result<bool, Vec<Problem>> {
 
 /// A length or count: a whole number, which the field's declaration bounds. A negative number
 /// is out of every bound.
-fn count(leaf: &Leaf<'_>) -> Result<usize, Vec<Problem>> {
+pub(crate) fn count(leaf: &Leaf<'_>) -> Result<usize, Vec<Problem>> {
     leaf.integer()
         .map(|number| usize::try_from(number).unwrap_or_default())
 }
 
 /// A list of strings.
-fn strings(leaf: &Leaf<'_>) -> Result<Vec<String>, Vec<Problem>> {
+pub(crate) fn strings(leaf: &Leaf<'_>) -> Result<Vec<String>, Vec<Problem>> {
     match &leaf.node.value {
         Value::Array(nodes) => nodes
             .iter()
@@ -375,17 +393,27 @@ fn bound_value(
         } else {
             "max"
         };
-        Err(vec![rule_problem(leaf, rule, field_type.as_str())])
+        Err(vec![rule_problem(
+            leaf,
+            rule,
+            field_type.as_str(),
+            FIELD_HELP,
+        )])
     }
 }
 
 /// The problem with the rule `rule`, which fields of `field_type` do not have, at `leaf`.
-fn rule_problem(leaf: &Leaf<'_>, rule: &'static str, field_type: &'static str) -> Problem {
+pub(crate) fn rule_problem(
+    leaf: &Leaf<'_>,
+    rule: &'static str,
+    field_type: &'static str,
+    help: &str,
+) -> Problem {
     let error = InvalidValue::RuleNotAllowed { rule, field_type };
     Problem::new(ProblemCode::UnknownSetting, leaf.file, error.to_string())
         .at(leaf.node.position)
         .setting(&leaf.setting)
-        .help(Some(FIELD_HELP.to_owned()))
+        .help(Some(help.to_owned()))
 }
 
 /// A value of the field's type, a list when `list`: `None` for an empty list.
@@ -413,7 +441,7 @@ fn value(
 }
 
 /// The problem with a declaration the domain refuses, at the setting it is about.
-fn refused(leaves: &FieldLeaves<'_>, key: &Key, error: &InvalidValue) -> Problem {
+pub(crate) fn refused(leaves: &FieldLeaves<'_>, key: &Key, error: &InvalidValue) -> Problem {
     let about = match error {
         InvalidValue::RuleNotAllowed { rule, .. } => Some(*rule),
         InvalidValue::DefaultRefused { .. } | InvalidValue::RequiredWithDefault => Some("default"),
@@ -434,5 +462,5 @@ fn refused(leaves: &FieldLeaves<'_>, key: &Key, error: &InvalidValue) -> Problem
     Problem::new(code, leaves.file, format!("`{setting}` {error}"))
         .at(position)
         .setting(setting)
-        .help(Some(FIELD_HELP.to_owned()))
+        .help(Some(leaves.help.to_owned()))
 }

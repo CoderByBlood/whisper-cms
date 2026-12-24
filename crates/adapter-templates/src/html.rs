@@ -47,6 +47,8 @@ pub(crate) enum Place {
     Text,
     /// The escaper, a filter of the engine.
     Escaped(&'static str),
+    /// CSS, where only what the filter `css` writes is safe: why, for any other output.
+    Css(&'static str),
     /// No escaper is safe here: why, and what to do instead.
     Refused(&'static str, &'static str),
 }
@@ -57,6 +59,7 @@ enum Holds {
     Plain,
     Url,
     Srcset,
+    Css,
     Script,
 }
 
@@ -148,8 +151,9 @@ impl State {
                 Holds::Url if start => Place::Escaped("__url_start"),
                 Holds::Url => Place::Escaped("__url_part"),
                 Holds::Srcset => Place::Escaped("__srcset"),
+                Holds::Css => Place::Css("a value in `style` is not escaped safely"),
                 Holds::Script => Place::Refused(
-                    "a value in an event attribute (`on…`), `style`, `srcdoc`, or an animation is not escaped safely",
+                    "a value in an event attribute (`on…`), `srcdoc`, or an animation is not escaped safely",
                     "put the value in a `data-` attribute and read it from a script, or use a class",
                 ),
             },
@@ -157,9 +161,13 @@ impl State {
                 "a value inside `<script>` is not escaped safely",
                 "put the value in a `data-` attribute and read it from the script",
             ),
+            // After `</sty` a value would decide whether the element ends.
+            Mode::RawText if self.tag == "style" && self.held.is_empty() => {
+                Place::Css("a value inside `<style>` is not escaped safely")
+            }
             Mode::RawText if self.tag == "style" => Place::Refused(
-                "a value inside `<style>` is not escaped safely",
-                "choose a class in the template instead",
+                "a value after `<` inside `<style>` is not escaped safely",
+                "write the end tag `</style>` in one piece, and no other `<` before a value",
             ),
             Mode::RawText | Mode::PlainText => Place::Refused(
                 "a value inside an element whose text is raw, such as `<noscript>` or `<iframe>`, is not escaped safely",
@@ -383,11 +391,12 @@ impl State {
 fn holds(tag: &str, attribute: &str) -> Holds {
     let animation = tag.starts_with("animate") || tag == "set";
     if attribute.starts_with("on")
-        || attribute == "style"
         || attribute == "srcdoc"
         || (animation && ["values", "to", "from", "by", "attributename"].contains(&attribute))
     {
         Holds::Script
+    } else if attribute == "style" {
+        Holds::Css
     } else if URLS.contains(&attribute) {
         Holds::Url
     } else if attribute == "srcset" || attribute == "imagesrcset" {

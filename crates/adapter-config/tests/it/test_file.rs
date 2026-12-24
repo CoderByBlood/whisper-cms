@@ -8,7 +8,7 @@
     reason = "a test fails by panicking, and the whole file is one value"
 )]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use adapter_config::{TestFileProblem, TomlFiles, WrittenProposal, test_file};
@@ -17,8 +17,8 @@ use application::extensions::parse_manifest;
 use domain::configuration::BaseAddress;
 use domain::content::{ContentKind, TypeSlug};
 use domain::extension::trial::{
-    EndpointSent, Expectation, ExpectedAnswer, ExpectedReply, Get, Inputs, Level, Line,
-    MadeUpAnswer, MadeUpSecret, Outcome, Sent, SignedBy, Step, TestFile, Trial,
+    EndpointSent, Expectation, ExpectedAnswer, ExpectedReply, Get, GivenSettings, Inputs, Level,
+    Line, MadeUpAnswer, MadeUpSecret, Outcome, Sent, SignedBy, Step, TestFile, Trial,
 };
 use domain::extension::{Capability, EventName, HostCall, Manifest};
 use domain::plugin_event::{Emission, EmitRefusal, PluginEvent};
@@ -27,6 +27,7 @@ use domain::proof::SecretLabel;
 use domain::proposal::{Decision, Proposal, ProposalRefusal, ProposalRules, ScriptSources};
 use domain::repository::CommitId;
 use domain::service::{CallFailure, CallRefusal, ServiceAnswer, ServiceHost, ServiceMethod};
+use domain::setting::Settings;
 use domain::template::{Decimal, Value as Shown};
 
 /// The manifest of a plugin that subscribes to `event` and requests `capabilities` (TOML tables).
@@ -154,6 +155,8 @@ expect.outcome = "not-subscribed"
             moment: None,
             secrets: BTreeMap::new(),
             scripts: None,
+            settings: GivenSettings::default(),
+            refused_settings: BTreeSet::new(),
             grants: Some([Capability::Log, Capability::ObserveRequests].into()),
             start: Some(Expectation {
                 outcome: Some(Outcome::Completed),
@@ -295,7 +298,7 @@ fn each_refusal_has_its_line_and_column() {
         // Line 4 is the first after the name.
         (
             "color = 1\n",
-            "4:1: `color` is not a key of a test; its keys are `name`, `moment`, `secrets`, `grants`, `scripts`, `start`, and `step`",
+            "4:1: `color` is not a key of a test; its keys are `name`, `moment`, `secrets`, `grants`, `scripts`, `settings`, `refused_settings`, `start`, and `step`",
         ),
         (
             "[[test.step]]\nsend = \"request.received\"\nstatus = 200\n",
@@ -311,7 +314,7 @@ fn each_refusal_has_its_line_and_column() {
         ),
         (
             "grants = [\"network\"]\n",
-            "4:11: a grant cannot be `network`; it is one of `add-scripts`, `call-services`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, `serve-endpoints`, and `wait-for-services`",
+            "4:11: a grant cannot be `network`; it is one of `add-scripts`, `call-services`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, `read-settings`, `serve-endpoints`, and `wait-for-services`",
         ),
         (
             "[[test.step]]\nsend = \"response.sent\"\nbytes = -1\ncomplete = \"yes\"\n",
@@ -347,7 +350,7 @@ fn each_refusal_has_its_line_and_column() {
         ),
         (
             "name2 = 1\nstart = 3\n",
-            "4:1: `name2` is not a key of a test; its keys are `name`, `moment`, `secrets`, `grants`, `scripts`, `start`, and `step`",
+            "4:1: `name2` is not a key of a test; its keys are `name`, `moment`, `secrets`, `grants`, `scripts`, `settings`, `refused_settings`, `start`, and `step`",
         ),
     ];
     for (test, expected) in cases {
@@ -378,7 +381,7 @@ fn each_refusal_has_its_line_and_column() {
     assert_eq!(
         refused_with("format = 1\nname = 1\ntest = 1\n"),
         [
-            "2:1: `name` is not a key of the file; its keys are `format`, `site`, and `test`",
+            "2:1: `name` is not a key of the file; its keys are `format`, `site`, `settings`, and `test`",
             "3:8: `test` must be an array, not an integer",
         ]
     );
@@ -457,7 +460,7 @@ step = 2
 "#;
     let problems = refused(text, &hello());
     let expected = [
-        "4:11: a grant cannot be `root`; it is one of `add-scripts`, `call-services`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, `serve-endpoints`, and `wait-for-services`",
+        "4:11: a grant cannot be `root`; it is one of `add-scripts`, `call-services`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, `read-settings`, `serve-endpoints`, and `wait-for-services`",
         "5:21: `outcome` cannot be `fine`; it is one of `completed`, `fault`, `out-of-work`, `out-of-time`, `over-budget`, `bad-answer`, `busy`, `used-up`, `not-loaded`, `not-subscribed`, `quarantined`, `not-called`, `no-secret`, `too-large`, and `unproven`",
         "5:37: `fault` must be a string, not an integer",
         "5:49: a line must have a `text`",
@@ -469,9 +472,9 @@ step = 2
         "9:1: `path` is not a key of a `system.started` step; its keys are `send`, `services`, `expect`, and `commit`",
         "11:16: `fault` is only for `outcome = \"fault\"` and `outcome = \"bad-answer\"`",
         "12:25: `lines-left-out` must be an integer, not a string",
-        "13:28: `root` is not a key of `denied`; its keys are `add-scripts`, `call-services`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, `serve-endpoints`, and `wait-for-services`",
+        "13:28: `root` is not a key of `denied`; its keys are `add-scripts`, `call-services`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, `read-settings`, `serve-endpoints`, and `wait-for-services`",
         "14:39: `log.write` must be at least 0, not -1",
-        "14:43: `net.open` is not a key of `out-of-phase`; its keys are `log.write`, `events.read`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, `content.read`, `response.propose`, `script.propose`, `plugin-events.emit`, `endpoint.request`, `endpoint.message`, `endpoint.answer`, `services.call`, `services.outcome`, `services.content`, and `services-wait.wait`",
+        "14:43: `net.open` is not a key of `out-of-phase`; its keys are `log.write`, `settings.read`, `events.read`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, `content.read`, `response.propose`, `script.propose`, `plugin-events.emit`, `endpoint.request`, `endpoint.message`, `endpoint.answer`, `services.call`, `services.outcome`, `services.content`, and `services-wait.wait`",
         "15:8: `wish` is not a key of `expect`; its keys are `outcome`, `fault`, `lines`, `lines-left-out`, `denied`, `out-of-phase`, `proposals`, `refused`, `emitted`, `not_emitted`, and `refused_calls`",
         "19:22: the header `accept` must be a string, not an integer",
         "20:10: `expect` must be a table, not an integer",
@@ -506,7 +509,7 @@ site = "../site"
 
 [[test]]
 name = "a page"
-moment = 2026-12-21T10:00:00+01:00
+moment = 2026-12-21T09:00:00Z
 
 [[test.step]]
 get = "/recipes/soup/?big=1"
@@ -650,7 +653,7 @@ fn what_a_theme_is_asked_is_refused_at_its_place() {
         ),
         [
             "2:8: `site` must not be empty",
-            "5:10: `moment` must be a date and a time with an offset, such as 2026-12-21T09:00:00Z",
+            "5:10: `moment` must be a date and a time in UTC, such as 2026-12-21T09:00:00Z",
         ]
     );
     assert_eq!(
@@ -658,7 +661,7 @@ fn what_a_theme_is_asked_is_refused_at_its_place() {
             &format!("format = 1\nsite = \"s\"\n{test}moment = 5\n"),
             &plain()
         ),
-        ["5:10: `moment` must be a date and a time with an offset, such as 2026-12-21T09:00:00Z",]
+        ["5:10: `moment` must be a date and a time in UTC, such as 2026-12-21T09:00:00Z",]
     );
     assert_eq!(
         refused(
@@ -1098,7 +1101,7 @@ fn mistakes_in_a_call_are_refused_at_their_places() {
         (&*format!("{call}\nmessage_file = 1"), "9:16: `message_file` must be a string, not an integer".to_owned()),
         (&*format!("{call}\nsign = \"other\""), "9:8: the test gives no secret `other`; add it to the `secrets` of the test".to_owned()),
         (&*format!("{call}\nsigned_at = 2026-12-23T10:00:00Z"), "9:13: `signed_at` is only for a step with `sign`".to_owned()),
-        (&*format!("{call}\nsign = \"signing\"\nsigned_at = \"now\""), "10:13: `signed_at` must be a date and a time with an offset, such as 2026-12-21T09:00:00Z".to_owned()),
+        (&*format!("{call}\nsign = \"signing\"\nsigned_at = \"now\""), "10:13: `signed_at` must be a date and a time in UTC, such as 2026-12-21T09:00:00Z".to_owned()),
         (&*format!("{call}\nmessage = \"a\"\nmessage_file = \"b\""), "10:16: a step has either `message` or `message_file`".to_owned()),
         (&*format!("{call}\nmessage_file = \"none\""), "9:16: `message_file` cannot be read: it is not there".to_owned()),
         (&*format!("{call}\nexpect = {{ content_file = \"none\" }}"), "9:27: `content_file` cannot be read: it is not there".to_owned()),
@@ -1310,6 +1313,144 @@ fn mistakes_in_the_answers_of_services_are_refused_at_their_places() {
             expected,
             "{}",
             entry.get(..90).unwrap_or(entry)
+        );
+    }
+}
+
+/// A plugin with the settings `days`, `since`, and `rates`.
+fn adaptable() -> Manifest {
+    manifest(
+        "request.received",
+        "[capabilities.read-settings]\nneed = \"required\"\n\
+         [capabilities.observe-requests]\nneed = \"required\"\n\
+         [settings.days]\ntype = \"integer\"\nmax = 90\ndefault = 14\n\
+         [settings.since]\ntype = \"date\"\n\
+         [settings.rates]\ntype = \"group\"\n[settings.rates.fields.country]\ntype = \"text\"\n\
+         max_length = 2\n",
+    )
+}
+
+/// What each test of `text` gives of `days` and `since`, and the settings that are refused with the message of
+/// each.
+fn configured(text: &str) -> Vec<(Vec<String>, Vec<String>)> {
+    let manifest = adaptable();
+    let file = test_file(text, &manifest, load, checked).unwrap();
+    let base = BaseAddress::parse(TestFile::BASE).unwrap();
+    let tests = file.tests.iter().map(|test| {
+        let GivenSettings { values, refused } = &test.settings;
+        let settings = Settings::new(&manifest.settings, values, &base).unwrap();
+        let read = ["days", "since"].map(|name| format!("{name} {:?}", settings.read(name)));
+        let refused = refused.iter();
+        let refused = refused.map(|one| format!("{} => {}", one.setting, one.message));
+        (read.to_vec(), refused.collect())
+    });
+    tests.collect()
+}
+
+/// specs/029-extension-configuration/contracts/test-file.md.
+#[test]
+fn a_test_gives_settings_before_those_for_every_test() {
+    let text = r#"format = 1
+[settings]
+days = 365
+since = 2026-12-24T08:00:00Z
+
+[[test]]
+name = "its own"
+settings = { days = 1 }
+
+[[test]]
+name = "those for every test"
+refused_settings = ["days"]
+
+[[test]]
+name = "wrong"
+settings = { since = 2026-12-24T08:00:00+01:00, rates = [{ country = "AUT" }], dayz = 5, days = "a week" }
+refused_settings = ["since", "rates[1].country", "dayz", "days", "days"]
+"#;
+    let given = |days: &str, since: &str| vec![format!("days {days}"), format!("since {since}")];
+    let since = r#"Value("\"2026-12-24T08:00:00Z\"")"#;
+    let expected = [
+        (given("Value(\"1\")", since), vec![]),
+        (
+            given("Value(\"14\")", since),
+            vec!["days => `days` is above the maximum, 90".to_owned()],
+        ),
+        (
+            given("Value(\"14\")", "NoValue"),
+            [
+                "since => `since` must be a date and time in UTC, such as 2026-12-17T08:30:00Z",
+                "rates[1].country => `rates[1].country` must be at most 2 characters long",
+                "dayz => `dayz` is not a setting of this extension; expected one of `days`, `since`, `rates`; did you mean `days`?",
+                "days => `days` must be an integer, but is a string",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        ),
+    ];
+    assert_eq!(configured(text), expected);
+    let file = test_file(text, &adaptable(), load, checked).unwrap();
+    let places = ["days", "dayz", "rates[1].country", "since"].map(str::to_owned);
+    assert_eq!(file.tests[2].refused_settings, places.into());
+    // An extension that declares none has none.
+    let one = "format = 1\n[settings]\ndays = 1\n[[test]]\nname = \"t\"\n";
+    let refused = &read(one).tests[0].settings.refused;
+    assert_eq!(
+        refused[0].message,
+        "`days` is not a setting of this extension; delete it: this version of the extension declares no settings"
+    );
+}
+
+#[test]
+fn mistakes_about_settings_have_their_line_and_column() {
+    let text = r#"format = 1
+settings = 5
+[[test]]
+name = "a"
+settings = []
+refused_settings = "days"
+[[test]]
+name = "b"
+refused_settings = [5, "days"]
+start = {}
+[[test.step]]
+send = "request.received"
+[[test]]
+name = "c"
+refused_settings = []
+[[test.step]]
+send = "request.received"
+"#;
+    assert_eq!(
+        refused(text, &adaptable()),
+        [
+            "2:12: `settings` must be a table, not an integer",
+            "5:12: `settings` must be a table, not an array",
+            "6:20: `refused_settings` must be an array, not a string",
+            "9:21: a place of `refused_settings` must be a string, not an integer",
+            "10:9: a test with `refused_settings` has no `start`: a server would not load the extension",
+            "11:1: a test with `refused_settings` has no `step`: a server would not load the extension",
+        ]
+    );
+}
+
+/// All time is in UTC (specs/029-extension-configuration FR-002).
+#[test]
+fn a_moment_is_in_utc() {
+    let of = |moment: &str| {
+        let text = format!("format = 1\n[[test]]\nname = \"t\"\nmoment = {moment}\n");
+        test_file(&text, &hello(), load, checked)
+    };
+    assert!(of("2026-12-21T09:00:00Z").is_ok());
+    for other in [
+        "2026-12-21T10:00:00+01:00",
+        "2026-12-21T09:00:00",
+        "2026-12-21",
+    ] {
+        let problems = of(other).unwrap_err();
+        assert_eq!(
+            problems[0].to_string(),
+            "4:10: `moment` must be a date and a time in UTC, such as 2026-12-21T09:00:00Z"
         );
     }
 }

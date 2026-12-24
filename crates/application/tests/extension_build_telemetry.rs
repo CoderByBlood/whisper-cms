@@ -10,6 +10,7 @@ use domain::extension::EventName;
 use domain::extension::HostRequirement;
 use domain::extension::project::{Built, Language};
 use domain::service::Services;
+use domain::setting::SettingDeclarations;
 use testkit::fakes::{
     FakeConfigurationFiles, FakeModuleReader, FakePackageFiles, FakeProject, FakeTemplates,
     FakeToolchain, MemoryFolder,
@@ -28,6 +29,7 @@ fn recorded(settings: RawSettings) -> Vec<[String; 3]> {
         listens: BTreeMap::new(),
         endpoints: Endpoints::default(),
         services: Services::default(),
+        settings: SettingDeclarations::default(),
         routes: None,
         host_interface,
     });

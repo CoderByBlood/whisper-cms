@@ -7,8 +7,8 @@ use std::path::Path;
 
 use domain::configuration::InvalidValue;
 use domain::content::{
-    ContentDate, ContentId, ContentPath, ContentType, ContentTypes, Decimal, FeaturedImage,
-    FieldDeclaration, FieldName, FieldProblem, FieldText, FieldType, FieldValue, Fields,
+    ContentId, ContentPath, ContentType, ContentTypes, FieldDeclaration, FieldName, FieldProblem,
+    FieldType, FieldValue, Fields, NotOfType, Written,
 };
 
 use crate::configuration::validate::code_of;
@@ -67,43 +67,37 @@ fn single(
     field_type: FieldType,
     types: &ContentTypes,
 ) -> Result<FieldValue, (Position, NotAValue)> {
-    let invalid = |error| (node.position, NotAValue::Invalid(error));
-    match (field_type, &node.value) {
-        (FieldType::Text, Value::String(text)) => FieldText::new(text.as_str())
-            .map(FieldValue::Text)
-            .map_err(invalid),
-        (FieldType::LongText, Value::String(text)) => FieldText::new(text.as_str())
-            .map(FieldValue::LongText)
-            .map_err(invalid),
-        (FieldType::Integer, Value::Integer(number)) => Ok(FieldValue::Integer(*number)),
-        (FieldType::Decimal, Value::Float(number)) => Decimal::new(*number)
-            .map(FieldValue::Decimal)
-            .map_err(invalid),
-        (FieldType::Decimal, Value::Integer(number)) => {
-            // Every i64 reads as the nearest f64, which is finite.
-            Decimal::new(number.to_string().parse().unwrap_or_default())
-                .map(FieldValue::Decimal)
-                .map_err(invalid)
-        }
-        (FieldType::Boolean, Value::Boolean(value)) => Ok(FieldValue::Boolean(*value)),
-        (FieldType::Date, Value::DateTime(text)) => ContentDate::parse(text)
-            .map(FieldValue::Date)
-            .map_err(invalid),
-        (FieldType::Choice, Value::String(text)) => Ok(FieldValue::Choice(text.clone())),
-        (FieldType::Address, Value::String(text)) => FieldValue::address(text).map_err(invalid),
-        (FieldType::Media, Value::String(text)) => FeaturedImage::parse(text)
-            .map(FieldValue::Media)
-            .map_err(invalid),
-        (FieldType::Reference, Value::String(text)) => {
-            reference(text, types).map_err(|reason| (node.position, reason))
-        }
-        (_, other) => Err((
-            node.position,
-            NotAValue::WrongType {
-                expected: field_type.expected().to_owned(),
-                found: other.kind(),
-            },
-        )),
+    let read = match (field_type, &node.value) {
+        (FieldType::Reference, Value::String(text)) => reference(text, types),
+        _ => field_type
+            .read(&written(node))
+            .map_err(|reason| match reason {
+                NotOfType::Invalid(error) => NotAValue::Invalid(error),
+                NotOfType::WrongType => NotAValue::WrongType {
+                    expected: field_type.expected().to_owned(),
+                    found: node.value.kind(),
+                },
+            }),
+    };
+    read.map_err(|reason| (node.position, reason))
+}
+
+/// The value of `node` without its places.
+pub(crate) fn written(node: &Node) -> Written<'_> {
+    match &node.value {
+        Value::String(text) => Written::Text(text),
+        Value::Integer(number) => Written::Integer(*number),
+        Value::Float(number) => Written::Decimal(*number),
+        Value::Boolean(value) => Written::Boolean(*value),
+        Value::DateTime(text) => Written::Date(text),
+        Value::Array(nodes) => Written::List(nodes.iter().map(written).collect()),
+        Value::Table(entries) => Written::Table(
+            entries
+                .iter()
+                .map(|(key, node)| (key.name.as_str(), written(node)))
+                .collect(),
+        ),
+        Value::Nothing => Written::Nothing,
     }
 }
 

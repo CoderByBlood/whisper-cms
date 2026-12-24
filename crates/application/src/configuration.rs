@@ -6,7 +6,7 @@
 //! values (research R2).
 
 mod document;
-mod fields;
+pub(crate) mod fields;
 mod html;
 mod ingress;
 mod init;

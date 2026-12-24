@@ -7,8 +7,8 @@ use std::process::Command;
 
 use serde_json::Value;
 use whispercms_test::{
-    Answer, Called, Difference, Error, Expect, Level, Line, Outcome, Plugin, Reply, Report,
-    Service, Step, StepResult, Test, Whisper,
+    Answer, Called, Difference, Error, Expect, Level, Line, Outcome, Plugin, RefusedSetting, Reply,
+    Report, Service, Step, StepResult, Test, Whisper,
 };
 
 use crate::support::{built, whisper};
@@ -746,4 +746,58 @@ fn a_plugin_calls_services_that_answer_as_the_test_says() {
     ] {
         assert!(human.contains(part), "{part} is not in {human}");
     }
+}
+
+/// specs/029-extension-configuration/contracts/test-file.md.
+#[test]
+fn a_test_gives_settings_and_says_which_are_refused() {
+    let plugin = built("rust", "settings");
+    let line = |text: &str| (Level::Info, text.to_owned());
+    let expected = [
+        line("days=3"),
+        line("title=a \"b\""),
+        line("since=2026-12-25T00:00:00Z"),
+        line("rates=AT/4.5/none/none/1,2/none"),
+    ];
+    let test = |name| plugin.test(name).settings("currency = \"EUR\"");
+    let values = r#"
+days = 3
+title = 'a "b"'
+since = 2026-12-25T00:00:00Z
+rates = [{ country = "AT", zones = [1, 2] }]
+"#;
+    let given = test("given")
+        .settings(values)
+        .send(Step::request("GET", "/"));
+    let report = run(&given);
+    report.assert_passed();
+    assert_eq!(report.refused_settings(), []);
+    let lines = &report.steps()[0].lines;
+    for (level, text) in expected {
+        assert!(lines.contains(&Line { level, text }), "{lines:?}");
+    }
+    let wrong = |name| test(name).settings("days = 365\nrates = [{ country = \"AUT\" }]\n");
+    let refused = wrong("refused").refuses_setting("days");
+    run(&refused.refuses_setting("rates[1].country")).assert_passed();
+
+    let report = run(&wrong("not all")
+        .refuses_setting("days")
+        .refuses_setting("title"));
+    assert!(!report.passed());
+    assert_eq!(report.steps(), []);
+    let RefusedSetting { setting, message } = &report.refused_settings()[1];
+    assert_eq!(
+        (&**setting, &**message),
+        (
+            "rates[1].country",
+            "`rates[1].country` must be at most 2 characters long"
+        )
+    );
+    assert_eq!(report.differences().len(), 2);
+    assert_eq!(
+        report.human(),
+        "  FAIL  not all\n        settings.rates[1].country: expected a value that is taken, found \
+         `rates[1].country` must be at most 2 characters long\n        settings.title: expected a refusal, \
+         found none\n"
+    );
 }

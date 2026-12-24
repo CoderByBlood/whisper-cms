@@ -3,7 +3,8 @@
 //! the site that its test file names (specs/025-theme-runtime research R16), with what plugins propose
 //! (specs/026-plugin-response-proposals FR-028). What endpoints answer is judged as a server judges it
 //! (specs/027-plugin-endpoints FR-024), and services answer what the test says
-//! (specs/028-outbound-network contracts/test-file.md).
+//! (specs/028-outbound-network contracts/test-file.md). A test gives settings, and with those that a server
+//! refuses it has no steps (specs/029-extension-configuration contracts/test-file.md).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -30,7 +31,7 @@ use application::index::{IndexError, IndexStore as _, RebuildError, index_files}
 use application::proposals::{InsertionMarkup as _, Mode, Proposing};
 use application::telemetry::Metrics;
 use domain::configuration::{BaseAddress, SiteConfiguration};
-use domain::extension::trial::{Answered, MadeCall, Replied, Sent, TestFile};
+use domain::extension::trial::{Answered, Difference, MadeCall, Replied, Sent, TestFile};
 use domain::html::PermittedHtml;
 use domain::media::MEDIA_DIRECTORY;
 use domain::plugin_event::Emission;
@@ -368,6 +369,9 @@ fn text(results: &[(String, Vec<TrialReport>)]) -> String {
             failed += usize::from(!passed);
             let mark = if passed { "ok  " } else { "FAIL" };
             let _ = writeln!(text, "  {mark}  {}", report.name);
+            for difference in &report.differences {
+                let _ = writeln!(text, "        {difference}");
+            }
             for step in &report.steps {
                 for difference in &step.differences {
                     let _ = writeln!(text, "        {} {difference}", step_name(step));
@@ -405,7 +409,26 @@ fn trial_json(report: &TrialReport) -> Value {
         "name": report.name,
         "passed": report.passed(),
         "steps": report.steps.iter().map(step_json).collect::<Vec<_>>(),
+        "refused_settings": report.refused_settings.iter().map(|one| json!({
+            "setting": one.setting,
+            "message": one.message,
+        })).collect::<Vec<_>>(),
+        "differences": differences_json(&report.differences),
     })
+}
+
+/// The JSON of `differences`.
+fn differences_json(differences: &[Difference]) -> Value {
+    differences
+        .iter()
+        .map(|difference| {
+            json!({
+                "field": difference.field,
+                "expected": difference.expected,
+                "found": difference.found,
+            })
+        })
+        .collect()
 }
 
 fn step_json(step: &StepReport) -> Value {
@@ -446,11 +469,7 @@ fn step_json(step: &StepReport) -> Value {
             result.not_emitted.iter().map(|(one, count)| (one.as_str(), *count)).collect()
         ),
         "decisions": result.decisions.iter().map(|one| one.as_str()).collect::<Vec<_>>(),
-        "differences": step.differences.iter().map(|difference| json!({
-            "field": difference.field,
-            "expected": difference.expected,
-            "found": difference.found,
-        })).collect::<Vec<_>>(),
+        "differences": differences_json(&step.differences),
         "get": match &step.sent {
             Some(Sent::Get(get)) => Some(&get.address),
             _ => None,

@@ -79,6 +79,7 @@ fn response_headers(values: &mut Values, headers: &ResponseHeaders) {
 
 /// Writes a line at each level, and the versions of the host interface that the SDK works with.
 fn on_start(host: &impl Host) {
+    let _ = host.setting(&Word);
     let _ = host.debug("start=debug");
     let _ = host.info("start=info");
     let _ = host.warning("start=warning");
@@ -140,7 +141,13 @@ fn on_stopping(event: &SystemStopping, host: &impl Host) {
     values.write(host);
 }
 
+whispercms::setting! {
+    /// A word.
+    pub Word = "word": text { default: "hello" }
+}
+
 whispercms::plugin! {
+    settings: [Word],
     start: on_start,
     request_received: on_request,
     content_resolved: on_resolved,
