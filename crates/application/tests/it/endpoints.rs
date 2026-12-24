@@ -448,7 +448,7 @@ fn each_secret_is_read_once_and_what_is_wrong_with_it_is_told() {
         SecretProblem::Unread(SecretsError::WrongKey)
     ));
     let shown = format!("{keys:?} {warnings:?}");
-    assert!(!shown.contains("private"), "{shown}");
+    assert!(!shown.contains("private"), "a secret is shown");
     let registered = Registered::new(table, keys);
     let need = |name: &str, method: &str| {
         let path = format!("/_whisper/plugins/acme/shop/{name}");

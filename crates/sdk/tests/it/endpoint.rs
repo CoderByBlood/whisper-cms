@@ -248,7 +248,7 @@ fn declarations_are_written_and_checked() {
         signature: Some(Signature::Stripe("signing")),
         ..one
     });
-    for bad in [
+    let bad = [
         named(""),
         named("1a"),
         named("a-"),
@@ -261,9 +261,10 @@ fn declarations_are_written_and_checked() {
         with("a b"),
         with("a?b"),
         secret("Signing"),
-    ] {
-        let checked = std::panic::catch_unwind(|| check_endpoint(&bad));
-        assert!(checked.is_err(), "{bad:?}");
+    ];
+    for (number, bad) in bad.iter().enumerate() {
+        let checked = std::panic::catch_unwind(|| check_endpoint(bad));
+        assert!(checked.is_err(), "number {number} is not refused");
     }
     assert_eq!(ContentType::Json.as_str(), "application/json");
 }
