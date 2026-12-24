@@ -20,6 +20,7 @@ mod metrics_conformance;
 mod packages;
 mod packages_conformance;
 mod policy_conformance;
+mod proxy;
 mod random_requests;
 mod random_requests_timing;
 mod random_settings;
