@@ -31,6 +31,7 @@ Inputs: `platform`, `runner`, and `parts`, the numbers of the parts as a JSON li
 `.github/actions/check` sets a runner up for the first two and runs the command: the pinned toolchain; rust-cache
 (saves only on `main`); install-action: `cargo-nextest@0.9.111,cargo-llvm-cov@0.9.4,cargo-deny@0.22.3,cargo-audit@0.23.0`;
 Node.js; and on Linux a Secret Service in a D-Bus session.
+On Windows the command runs from PowerShell: from Git Bash, the servers that tests start in a terminal do not hear Ctrl+C.
 
 The number of parts is the number of jobs of the matrix, so a part that is added or removed changes what the
 others run, and no test is left out. The parts are there so that a run takes about 15 minutes. When a job

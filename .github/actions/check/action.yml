@@ -37,8 +37,16 @@ runs:
       if: runner.os == 'Linux'
       shell: bash
       run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gnome-keyring dbus-x11
+    # Not from Git Bash: servers that the tests start from it in a terminal do not hear Ctrl+C, and
+    # programs may read what their user may not.
+    - name: cargo xtask check (from PowerShell)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        ARGUMENTS: ${{ inputs.arguments }}
+      run: cargo xtask check (-split $env:ARGUMENTS)
     - name: cargo xtask check
-      if: runner.os != 'Linux'
+      if: runner.os == 'macOS'
       shell: bash
       env:
         ARGUMENTS: ${{ inputs.arguments }}
