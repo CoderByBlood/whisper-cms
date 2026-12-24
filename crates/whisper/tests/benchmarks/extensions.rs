@@ -392,7 +392,11 @@ fn service_call(rounds: u32) -> Result<Duration, String> {
         let count = completed.0.load(Ordering::Relaxed) - before;
         expect(count == 4, count)
     };
-    call()?;
+    // As in `requests`, what the bus does for the first time can take the time of its handlers under a
+    // profiler: first of those that call, and then of those that are told.
+    for _ in 0..3 {
+        let _ = call();
+    }
     timed(rounds, |_| call())
 }
 
