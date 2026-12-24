@@ -203,10 +203,10 @@ fn serve(stream: impl Read + Write, plain: &TcpStream, shared: &Shared) -> io::R
     let _ = plain.set_read_timeout(Some(TURN));
     let _ = server.set_read_timeout(Some(TURN));
     lock(&shared.connections).extend(server.try_clone());
-    let passed = pass(&mut stream, &mut &server, shared);
+    pass(&mut stream, &mut &server, shared);
     let _ = server.shutdown(Shutdown::Both);
     let _ = plain.shutdown(Shutdown::Both);
-    passed
+    Ok(())
 }
 
 /// Says `text` at once.
@@ -216,39 +216,24 @@ fn say(stream: &mut impl Write, text: &str) -> io::Result<()> {
 }
 
 /// Passes on what either side says until one of them ends.
-fn pass(
-    client: &mut (impl Read + Write),
-    server: &mut (impl Read + Write),
-    shared: &Shared,
-) -> io::Result<()> {
-    while !shared.stop.load(Ordering::SeqCst) {
-        let goes_on = turn(client, server, shared).and_then(|goes_on| {
-            if goes_on {
-                turn(server, client, shared)
-            } else {
-                Ok(false)
-            }
-        });
-        if !goes_on? {
-            break;
-        }
+fn pass(client: &mut (impl Read + Write), server: &mut (impl Read + Write), shared: &Shared) {
+    let mut goes_on = true;
+    while goes_on && !shared.stop.load(Ordering::SeqCst) {
+        goes_on = turn(client, server, shared) && turn(server, client, shared);
     }
-    Ok(())
 }
 
-/// Passes on what `from` says now, and whether it may say more.
-fn turn(from: &mut impl Read, to: &mut impl Write, shared: &Shared) -> io::Result<bool> {
+/// Passes on what `from` says now, and gives whether it may say more. A connection that breaks is one that
+/// ends.
+fn turn(from: &mut impl Read, to: &mut impl Write, shared: &Shared) -> bool {
     let mut piece = [0; 16 << 10];
     match from.read(&mut piece) {
-        Ok(0) => Ok(false),
+        Ok(0) => false,
         Ok(length) => {
             let piece = piece.get(..length).unwrap_or_default();
             lock(&shared.seen).extend_from_slice(piece);
-            to.write_all(piece).and_then(|()| to.flush()).map(|()| true)
+            to.write_all(piece).and_then(|()| to.flush()).is_ok()
         }
-        Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-            Ok(true)
-        }
-        Err(error) => Err(error),
+        Err(error) => [ErrorKind::WouldBlock, ErrorKind::TimedOut].contains(&error.kind()),
     }
 }
