@@ -20,9 +20,10 @@ every constructor that can fail returns `InvalidValue` (domain) or problems (app
   characters except line feeds.
 - **`FeaturedImage`**: `Media(RepositoryPath)`, relative to `media/`, or `Address(url)`, an absolute
   `https` address without a user name or password, at most 2,048 characters.
-- **`WrittenDate`**: `Day`, `Local`, or `Exact` (with an offset), as the author wrote it. Parses and
+- **`WrittenDate`**: `Day`, `Local`, or `Exact` (with an offset), as somebody wrote it. Parses and
   displays TOML's date-time forms; a time without a day is refused.
-- **`ContentDate`**: a `WrittenDate` and its `Timestamp` in a time zone (research R5).
+- **`ContentDate`**: a `Timestamp`, always displayed in UTC (research R5). `parse` reads
+  UTC only, as files hold it; `new` takes a `WrittenDate` of any form, in a time zone.
   `new(written, &TimeZoneName)`.
 - **`Dates`**: `date: Option<ContentDate>`, `updated: Option<ContentDate>`. `updated` needs `date` and
   is not before it.
@@ -47,7 +48,7 @@ every constructor that can fail returns `InvalidValue` (domain) or problems (app
   - `PageCycle { pages }`: given for each page in the loop, never for pages below it; `pages` is
     shared by the loop's pages and starts with the first in path order
   - `PageTooDeep { levels }`: more than 10 levels
-- **`InvalidValue`** (changed): `Slug { suggestion }`, `Status`, `Date`, `NoSuchLocalTime`,
+- **`InvalidValue`** (changed): `Slug { suggestion }`, `Status`, `Date`, `NotUtc`, `NoSuchLocalTime`,
   `AmbiguousLocalTime`, `UpdatedBeforeDate`, `UpdatedWithoutDate`, `PublishedWithoutDate`,
   `FeaturedImage`.
 
@@ -60,7 +61,7 @@ every constructor that can fail returns `InvalidValue` (domain) or problems (app
   SplitError>`: research R4. `SplitError` covers size, encoding, byte-order mark, and a missing or
   unclosed block.
 - **`ContentFile`**: `format`, `item: ContentItem`, `body: String`.
-- **`POST_SCHEMA`**, **`PAGE_SCHEMA`**, **`CONTENT_SCHEMA_VERSION`** (1): the table below. Each field's
+- **`POST_SCHEMA`**, **`PAGE_SCHEMA`**, **`CONTENT_SCHEMA_VERSION`** (2; 1 before dates were in UTC only): the table below. Each field's
   `summary` states its allowed values, and `docs/guide/content.md` shows the same text (FR-011).
 - **`ContentEntry`**: `path` and `kind`: `File`, `Link`, `Unreadable(reason)` (a folder that cannot
   be read, which is not entered), or `Other`.
@@ -72,8 +73,8 @@ every constructor that can fail returns `InvalidValue` (domain) or problems (app
 | `slug` | string | optional | optional | the file name |
 | `status` | string | optional | optional | `"draft"` |
 | `author` | string | required | required | — |
-| `date` | date-time | required when published | optional | — |
-| `updated` | date-time | optional | optional | — |
+| `date` | date-time, UTC | required when published | optional | — |
+| `updated` | date-time, UTC | optional | optional | — |
 | `excerpt` | string | optional | optional | — |
 | `featured_image` | string | optional | optional | — |
 | `sticky` | boolean | optional | refused | `false` |

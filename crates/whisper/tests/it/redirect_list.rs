@@ -19,7 +19,7 @@ use process::text;
 use serde_json::{Value, json};
 use site_repository::{ONE, Site, assert_status, short, site_toml};
 
-const HELLO: &str = "+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2025-12-17\n+++\nBody\n";
+const HELLO: &str = "+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2025-12-17T00:00:00Z\n+++\nBody\n";
 const DOCS: &[u8] = b"---\ntitle: Docs\nauthor: ana\nstatus: published\n---\n";
 const REDIRECTS: &str = "
 [[redirects]]

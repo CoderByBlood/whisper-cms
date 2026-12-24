@@ -180,9 +180,7 @@ impl RedbRebuild {
                 entries.try_for_each(|entry| {
                     entry
                         .map_err(damaged)
-                        .and_then(|(_, record)| {
-                            decode_item(record.value(), &build.zone, &build.types)
-                        })
+                        .and_then(|(_, record)| decode_item(record.value(), &build.types))
                         .and_then(|indexed| lookups.insert(&indexed))
                 })
             });

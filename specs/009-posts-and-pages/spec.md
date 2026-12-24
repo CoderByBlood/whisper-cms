@@ -48,8 +48,8 @@ image, sticky flag, and body.
    its file name, its status is draft, it is not sticky, and its optional fields are absent.
 3. **Given** a published post without a date, **When** it is read, **Then** it is rejected with a
    message that a published post needs a date.
-4. **Given** a post whose date has no time zone, **When** it is read, **Then** the date is taken in
-   the site's configured time zone, and gives the same instant on every machine.
+4. **Given** a post whose date is a day, a local time, or has an offset other than UTC, **When** it
+   is read, **Then** it is rejected with a message that says to write the time in UTC.
 5. **Given** two posts that differ only in the order, spacing, or comments of their front matter,
    **When** they are read, **Then** they are equal.
 6. **Given** the same post written once with TOML and once with YAML front matter, **When** both are
@@ -140,8 +140,6 @@ break it with a missing parent, a post as parent, and a loop; each is rejected.
   composed form is rejected with the composed form as the fix, so two slugs that look the same are
   the same.
 - **Updated date before the publication date**: rejected.
-- **A date that does not exist or is ambiguous in the site's time zone** (a daylight-saving change):
-  rejected with a message asking for an explicit offset.
 - **A published post with a future date**: valid here. Feature 11 decides when it becomes visible.
 - **A status from a later feature** (`scheduled`, `private`): rejected as not supported yet, listing
   the supported ones.
@@ -193,8 +191,11 @@ break it with a missing parent, a post as parent, and a loop; each is rejected.
 - **FR-007**: The author MUST identify who the content belongs to, so that policy can decide what
   they may do with their own content. It MUST be the name of an admin in the site's policy, enabled or
   disabled; the closest name is suggested for an unknown one.
-- **FR-008**: Dates MUST be a date and time, with or without an offset, or a date alone, meaning the
-  start of that day. Without an offset they are in the site's configured time zone.
+- **FR-008**: Dates MUST be stored in UTC, as a date and time ending in `Z`. An offset is not a time
+  zone: it gives the distance from UTC at one moment, not the rules for other dates. The site's
+  configured time zone gives those rules, and is used only to show dates. A day alone, a local time,
+  and another offset MUST be rejected.
+  (Changed 2026-12-24 by the user's decision; before, every form was accepted and kept as written.)
 - **FR-009**: A featured image MUST be a path relative to the repository's `media/` folder that
   cannot leave it, or an absolute `https` address. Only its form is checked; feature 37 checks what
   it refers to.
@@ -227,9 +228,9 @@ break it with a missing parent, a post as parent, and a loop; each is rejected.
   working copy, with or without local instance settings, and report content problems as it reports
   configuration and policy problems: in text and machine-readable output, with exit status 78. When
   everything is valid it reports how many posts and pages it checked.
-- **FR-019**: Content MUST be checked only when the site configuration is valid, because dates need its
-  time zone. Authors are checked only when the policy is valid too; every other content problem is
-  still reported when it is not.
+- **FR-019**: Content MUST be checked only when the site configuration is valid, because it says
+  which kinds, fields, and addresses content may have. Authors are checked only when the policy is
+  valid too; every other content problem is still reported when it is not.
 - **FR-020**: Checking content MUST NOT change any file and MUST read nothing outside `content/`,
   the site configuration, and the policy.
 

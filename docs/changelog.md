@@ -327,6 +327,8 @@
   `whispercms.services` of `package.json` in AssemblyScript, and extensions made before run unchanged.
 - Test files say with `services` which calls a plugin makes and what is answered, and expect `refused_calls`. No test uses the network.
 - New metrics: `whisper.service.calls`, `whisper.service.duration`, `whisper.service.repeats`, `whisper.service.waiting`, and `whisper.service.held`.
+- **Dates are stored in UTC.** `date`, `updated`, and date fields in front matter, and the `default`, `min`, and `max` of date fields in `site.toml`, are written as `2026-12-17T08:30:00Z`. Days, local times, and other
+  offsets are refused. `site.time_zone` holds the rules for showing dates, and `whisper content list` shows them in it (in UTC in JSON). The index has schema version 9: run `whisper rebuild-index`, or start the server.
 
 ## v0.0.1
 

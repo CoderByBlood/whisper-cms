@@ -125,7 +125,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Posts and pages are Markdown files under `content/posts/` and `content/pages/`, known by their kind and their path without `.md`, compared in Unicode composed form so two paths that differ only in case or composed form are refused.
   - Front matter is TOML between `+++` lines or YAML between `---` lines. Both are read into one document tree and checked by one schema per kind, so the same fields mean the same thing in either format. YAML is limited to what TOML can say: anchors, aliases, tags, merge keys, duplicate keys, and further documents are refused.
   - Limits: 16 MiB a file, 64 KiB of front matter, 16 levels of YAML nesting, and 10 levels of pages. Items are written back with the fields that differ from their defaults, in schema order, and read back equal in either format.
-  - Dates are kept as written; a date without an offset means a time in the site's time zone, and a local time that the zone skips or repeats is refused.
+  - Dates are stored in UTC only; the site's time zone holds the rules for showing them (AD-114). A day, a local time, or another offset is refused.
 
 - **Time and Publishing States (AD-052):**
   - Time is an input: code that decides what visitors see takes the moment as an argument, and only the binary reads the clock. The same commit at the same moment always gives the same answers.

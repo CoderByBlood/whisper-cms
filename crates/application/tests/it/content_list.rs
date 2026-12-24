@@ -140,7 +140,13 @@ fn every_item_is_listed_with_its_status_and_visibility_at_the_moment() {
         &ListedItem {
             id: id(ContentKind::Post, "2026/hello"),
             status: ContentStatus::Published,
-            date: Some(WrittenDate::parse("2026-12-17T09:30:00.5+05:45").unwrap()),
+            date: Some(
+                ContentDate::new(
+                    WrittenDate::parse("2026-12-17T03:45:00.5Z").unwrap(),
+                    &zone()
+                )
+                .unwrap()
+            ),
             sticky: true,
             visible: true,
             address: Some(hello_address),

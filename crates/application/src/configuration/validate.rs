@@ -91,10 +91,7 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
     let cors = site_cors(&walk, base_address.as_ref(), &mut problems);
     let types = site_types(&walk, &taxonomy_names(&walk), &mut problems);
     let taxonomies = site_taxonomies(&walk, types.as_ref(), &mut problems);
-    // A site whose time zone is invalid is refused; its dates are read in UTC meanwhile.
-    let utc = TimeZoneName::utc();
-    let zone = time_zone.as_ref().unwrap_or(&utc);
-    let types = types.and_then(|types| site_fields(&walk, types, zone, &mut problems));
+    let types = types.and_then(|types| site_fields(&walk, types, &mut problems));
     if let (Some(permalinks), Some(types), Some(taxonomies)) = (&permalinks, &types, &taxonomies) {
         problems.extend(same_base(&walk, permalinks, types, taxonomies));
     }

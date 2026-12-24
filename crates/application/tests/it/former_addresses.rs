@@ -113,7 +113,7 @@ fn each_setting_addresses_follow_changes_every_address() {
             ],
         ),
     ] {
-        let soup = published("date = 2025-01-02", "Soup\n");
+        let soup = published("date = 2025-01-02T00:00:00Z", "Soup\n");
         let mut files = vec![("site.toml", before.as_str()), (HELLO, late.as_str())];
         if before.contains("recipes") {
             files.push(("content/recipes/soup.md", &soup));
@@ -170,7 +170,7 @@ fn a_base_address_s_path_is_part_of_old_addresses() {
 #[test]
 fn archives_leave_their_addresses_when_a_base_changes() {
     let rust = published(
-        "slug = \"a\"\ndate = 2025-01-02\ncategories = [\"guides/rust\"]\ntags = [\"fast\"]",
+        "slug = \"a\"\ndate = 2025-01-02T00:00:00Z\ncategories = [\"guides/rust\"]\ntags = [\"fast\"]",
         "Hi\n",
     );
     let defined = format!(
@@ -198,10 +198,10 @@ fn archives_leave_their_addresses_when_a_base_changes() {
 
 #[test]
 fn a_tag_s_archive_is_remembered_when_no_item_holds_it_any_more() {
-    let tagged = published("date = 2025-01-02\ntags = [\"fast\"]", "Hi\n");
+    let tagged = published("date = 2025-01-02T00:00:00Z\ntags = [\"fast\"]", "Hi\n");
     let history = History::of(&[
         &[("site.toml", SITE), (HELLO, &tagged)],
-        &[(HELLO, &published("date = 2025-01-02", "Hi\n"))],
+        &[(HELLO, &published("date = 2025-01-02T00:00:00Z", "Hi\n"))],
         &[("site.toml", &site("[permalinks]\ntag_base = \"label\"\n"))],
     ]);
     assert!(
@@ -215,7 +215,7 @@ fn a_tag_s_archive_is_remembered_when_no_item_holds_it_any_more() {
 fn a_changed_term_file_changes_addresses_with_a_category() {
     let categories = site("[permalinks]\nposts = \"/{category}/{slug}/\"\n");
     let hello = published(
-        "slug = \"a\"\ndate = 2025-01-02\ncategories = [\"rust\"]",
+        "slug = \"a\"\ndate = 2025-01-02T00:00:00Z\ncategories = [\"rust\"]",
         "Hi\n",
     );
     // `rust` is a term's last slug, so moving the term moves the post.
@@ -248,13 +248,13 @@ fn a_renamed_file_is_the_same_item_also_in_another_kind() {
     let history = History::of(&[
         &[
             ("site.toml", SITE),
-            (HELLO, &published("date = 2025-01-02", "Hi\n")),
+            (HELLO, &published("date = 2025-01-02T00:00:00Z", "Hi\n")),
         ],
         &[
             (HELLO, ""),
             (
                 "content/posts/new.md",
-                &published("date = 2025-01-02", "Hi\n"),
+                &published("date = 2025-01-02T00:00:00Z", "Hi\n"),
             ),
         ],
         &[
@@ -273,10 +273,10 @@ fn a_renamed_file_is_the_same_item_also_in_another_kind() {
 
 #[test]
 fn a_rename_that_is_not_certain_is_none() {
-    let old = published("date = 2025-01-02", "Hi\n");
-    let other = published("date = 2025-01-03", "Hi\n");
-    let empty = published("date = 2025-01-02", "");
-    let edited = published("date = 2025-01-02", "Hi!\n");
+    let old = published("date = 2025-01-02T00:00:00Z", "Hi\n");
+    let other = published("date = 2025-01-03T00:00:00Z", "Hi\n");
+    let empty = published("date = 2025-01-02T00:00:00Z", "");
+    let edited = published("date = 2025-01-02T00:00:00Z", "Hi!\n");
     let binary = "not a content file";
     for (name, before, after) in [
         (
@@ -362,7 +362,7 @@ fn a_file_removed_and_added_again_is_the_same_item() {
 #[test]
 fn only_what_visitors_could_have_seen_is_remembered() {
     let draft = post("title", "Hi\n").replace("published", "draft");
-    let soon = published("slug = \"soon\"\ndate = 2026-01-05", "Hi\n");
+    let soon = published("slug = \"soon\"\ndate = 2026-01-05T00:00:00Z", "Hi\n");
     let hidden_parent = page("about", false).replace("published", "draft");
     let history = History::of(&[
         &[
@@ -717,10 +717,10 @@ mod reference {
     // Dates before, between, and after the commits, which are a day apart.
     const DATES: [&str; 5] = [
         "2025-01-02T23:30:00Z",
-        "2025-03-04",
-        "2026-01-03",
-        "2026-01-05",
-        "2030-01-01",
+        "2025-03-04T00:00:00Z",
+        "2026-01-03T00:00:00Z",
+        "2026-01-05T00:00:00Z",
+        "2030-01-01T00:00:00Z",
     ];
     const CATEGORIES: [&str; 4] = ["", "rust", "news", "guides/rust"];
     const TAGS: [&str; 3] = ["", "fast", "small"];

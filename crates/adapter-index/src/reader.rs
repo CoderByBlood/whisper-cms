@@ -64,7 +64,7 @@ fn row(
             let (visible, fields, path) = field_row_parts(value.value(), moment);
             visible
                 .then(|| {
-                    decode_fields(fields, declared, &build.zone, &build.types).and_then(|fields| {
+                    decode_fields(fields, declared, &build.types).and_then(|fields| {
                         path_of(path, 0).map(|path| Row {
                             id: ContentId::new(declared.kind(), path),
                             fields,
@@ -341,9 +341,7 @@ impl ContentIndex for RedbReader {
                 .map_err(damaged)
                 .and_then(|record| {
                     record
-                        .map(|record| {
-                            decode_item(record.value(), &self.build.zone, &self.build.types)
-                        })
+                        .map(|record| decode_item(record.value(), &self.build.types))
                         .transpose()
                 })
         })

@@ -6,7 +6,7 @@ signature in `crates/<crate>/tests/` or doctests.
 | Item | Contract |
 | ---- | -------- |
 | `Slug`, `ContentTitle`, `Excerpt`, `FeaturedImage`, `ContentPath` | Accept exactly their rules; a refused slug suggests a valid one when one exists. Property tests: every suggestion is valid, and printed forms parse to equal values. |
-| `WrittenDate`, `ContentDate`, `Dates` | Every TOML date-time form; the instant for a given zone is the same on every platform; gaps and repeats are refused; a day never is. |
+| `WrittenDate`, `ContentDate`, `Dates` | `ContentDate` is an instant, displayed in UTC; `parse` accepts only UTC. `WrittenDate` reads every TOML date-time form; `ContentDate::new` gives its instant for a zone, the same on every platform; gaps and repeats are refused; a day never is. |
 | `Post::new`, `Page::new` | A published post without a date cannot be built. |
 | `ContentSet::check` | Every conflict, in item order, independent of the order items are given in; time proportional to the number of items. |
 | `split` | Total: any bytes give a `Split` or a `SplitError`. Delimiter, front matter, delimiter, and body together are the whole input. |

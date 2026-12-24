@@ -126,6 +126,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-111 | A handler that waits is stopped, and holds no place | An endpoint can ask a service without stopping the others |
 | AD-112 | The model gateway is for agents; a plugin may call any service that it is granted, a model too | The administrator decides, by name, and the rule is the same for every service |
 | AD-113 | One setting names the proxy for services and certificates; the usual variables stand in for it | A server behind a proxy works, and nothing goes around it unnoticed |
+| AD-114 | Dates are stored in UTC; the site's time zone only shows them | A stored date means one instant whatever the site's settings, and local time follows the zone's own rules |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -2056,3 +2057,20 @@ Many servers reach the internet only through a proxy. Git and telemetry use the 
 - A server with `HTTPS_PROXY` obtains its certificate through that proxy from this version on.  
 - SOCKS, and proxies that ask for a Windows login, are not supported.  
 - Git and telemetry do not read the setting.
+
+## 9.115 AD-114 — Dates Are Stored in UTC; the Site's Time Zone Only Shows Them
+**Context:**  
+Front matter and field declarations could give a date as a day or a local time, meant in the site's time zone, or with any offset, and it was kept as written. The instant of a stored date then depended on another file: a changed `site.time_zone` moved every local date. An offset is not a time zone either: `+02:00` is the distance from UTC at one moment, not the rules for other dates.
+
+**Decision:**  
+A date in a content file, and a default, minimum, or maximum of a date field in `site.toml`, is a date and time in UTC. `ContentDate` is an instant and nothing else, and is always written in UTC; the index stores the same text (schema version 9). `site.time_zone`, an IANA name, holds the rules that turn an instant into local time, for permalinks, date archives, templates, and listings. A date in another form is refused. Specification: `specs/009-posts-and-pages/`.
+
+**Rationale:**  
+- A date means the same instant on its own, on every machine, under every setting.  
+- Daylight saving and changes of the law are the time zone database's business, for each date.  
+- Rejected: accepting other forms and converting them on reading (the file would still hold a local time or an offset); storing a zone name with each date (the site has one).
+
+**Consequences:**  
+- The content schema is version 2. Version 1 was in no release, so nothing reads it and nothing converts it: in a site made with a development build, dates are rewritten by hand, and commits from before say nothing about former addresses of items with such dates.  
+- Authors who write files by hand write UTC. Editors convert from and to the site's time zone.  
+- `whisper content list` shows dates in the site's time zone, and in UTC in JSON. `--at` and the queries of themes still take local times: they are asked, not stored.

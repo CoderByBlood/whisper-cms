@@ -34,8 +34,8 @@ title = "Hello, world"
 slug = "hello-world"
 status = "published"
 author = "ana"
-date = 2026-12-17T09:30:00
-updated = 2026-12-18
+date = 2026-12-17T08:30:00Z
+updated = 2026-12-18T00:00:00Z
 excerpt = """
 First line.
 Second line."""
@@ -52,8 +52,8 @@ title: Hello, world
 slug: hello-world
 status: published
 author: ana
-date: 2026-12-17T09:30:00
-updated: 2026-12-18
+date: 2026-12-17T08:30:00Z
+updated: 2026-12-18T00:00:00Z
 excerpt: |-
   First line.
   Second line.
@@ -71,8 +71,8 @@ sticky=true
 featured_image   =   "2026/photo.jpg"
 
 excerpt = "First line.\nSecond line."   # trailing
-updated = 2026-12-18
-date = 2026-12-17 09:30:00
+updated = 2026-12-18T00:00:00Z
+date = 2026-12-17 08:30:00Z
 author = 'ana'
 status = "published"
 slug = "hello-world"
@@ -88,8 +88,8 @@ const SPACED_YAML: &str = "---\r
 sticky:   true\r
 featured_image: \"2026/photo.jpg\"   # trailing\r
 excerpt: \"First line.\\nSecond line.\"\r
-updated: 2026-12-18\r
-date: 2026-12-17 09:30:00\r
+updated: 2026-12-18T00:00:00Z\r
+date: 2026-12-17 08:30:00Z\r
 author: 'ana'\r
 status: published\r
 slug: hello-world\r

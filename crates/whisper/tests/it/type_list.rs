@@ -23,14 +23,14 @@ const TYPES: &str = "\n[types.recipes]\nname = \"Recipes\"\n\n[types.docs]\nname
     [fields.recipes.cuisine]\ntype = \"choice\"\nqueryable = true\nvalues = [\"thai\", \"french\", \"mexican\"]\ndefault = \"thai\"\n\n\
     [fields.recipes.ingredients]\ntype = \"text\"\nlist = true\nqueryable = true\nmax_count = 100\ndefault = [\"salt\", \"water\"]\n\n\
     [fields.recipes.rating]\ntype = \"decimal\"\nmin = 0.5\n\n\
-    [fields.recipes.cooked_on]\ntype = \"date\"\nmin = 2020-01-01\n\n\
+    [fields.recipes.cooked_on]\ntype = \"date\"\nmin = 2020-01-01T00:00:00Z\n\n\
     [fields.recipes.vegan]\ntype = \"boolean\"\ndefault = false\n\n\
     [fields.recipes.related]\ntype = \"reference\"\nlist = true\nkinds = [\"recipes\"]\n\n\
     [fields.recipes.notes]\ntype = \"long_text\"\nlabel = \"Kitchen notes\"\nmin_length = 2\n";
-const HELLO: &[u8] = b"+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17\n[fields]\nsubtitle = \"First\"\n+++\n";
-const SOUP: &[u8] = b"+++\ntitle = \"Soup\"\nauthor = \"ana\"\ndate = 2026-12-10\n[fields]\nservings = 4\ningredients = [\"salt\"]\n+++\n";
+const HELLO: &[u8] = b"+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17T00:00:00Z\n[fields]\nsubtitle = \"First\"\n+++\n";
+const SOUP: &[u8] = b"+++\ntitle = \"Soup\"\nauthor = \"ana\"\ndate = 2026-12-10T00:00:00Z\n[fields]\nservings = 4\ningredients = [\"salt\"]\n+++\n";
 const STEW: &[u8] =
-    b"---\ntitle: Stew\nauthor: ana\ndate: 2026-12-12\nfields:\n  servings: 2\n---\n";
+    b"---\ntitle: Stew\nauthor: ana\ndate: 2026-12-12T00:00:00Z\nfields:\n  servings: 2\n---\n";
 const INTRO: &[u8] = b"---\ntitle: Intro\nauthor: ana\n---\n";
 
 /// A site declaring `recipes` and `docs` and fields for posts and recipes, with a post, two
@@ -82,7 +82,7 @@ fn every_type_is_listed_with_its_fields_and_its_items() {
          \x20 cuisine      choice     queryable  default thai  values thai, french, mexican\n\
          \x20 ingredients  text       list  queryable  default salt, water  max_count 100\n\
          \x20 rating       decimal    min 0.5\n\
-         \x20 cooked_on    date       min 2020-01-01\n\
+         \x20 cooked_on    date       min 2020-01-01T00:00:00Z\n\
          \x20 vegan        boolean    default false\n\
          \x20 related      reference  list  kinds recipes\n\
          \x20 notes        long_text  label Kitchen notes  min_length 2\n";
@@ -137,7 +137,7 @@ fn the_json_listing_follows_its_schema() {
     assert_eq!(field("rating")["rules"], serde_json::json!({"min": 0.5}));
     assert_eq!(
         field("cooked_on")["rules"],
-        serde_json::json!({"min": "2020-01-01"})
+        serde_json::json!({"min": "2020-01-01T00:00:00Z"})
     );
     assert_eq!(field("vegan")["default"], false);
     assert_eq!(

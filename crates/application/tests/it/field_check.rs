@@ -144,7 +144,7 @@ fn a_value_of_each_type_is_read_and_an_empty_list_is_no_value() {
         ("rating", Value::Float(4.5)),
         (
             "cooked_on",
-            Value::DateTime("2026-12-17T09:30:00".to_owned()),
+            Value::DateTime("2026-12-17T09:30:00Z".to_owned()),
         ),
         ("cuisine", text("thai")),
         ("vegan", Value::Boolean(true)),
@@ -161,7 +161,7 @@ fn a_value_of_each_type_is_read_and_an_empty_list_is_no_value() {
     assert_eq!(fields.get(&name("related")), None);
     let shown = |field: &str| fields.get(&name(field)).map(ToString::to_string);
     assert_eq!(shown("rating").as_deref(), Some("4.5"));
-    assert_eq!(shown("cooked_on").as_deref(), Some("2026-12-17T09:30:00"));
+    assert_eq!(shown("cooked_on").as_deref(), Some("2026-12-17T09:30:00Z"));
     assert_eq!(shown("ingredients").as_deref(), Some("salt, rice"));
     assert_eq!(shown("photo").as_deref(), Some("2026/soup.jpg"));
     // A whole number is a decimal, and a reference names a kind and a path.
@@ -188,11 +188,29 @@ fn a_value_of_each_type_is_read_and_an_empty_list_is_no_value() {
     // Posts declare their own fields, and an item without `fields` has none.
     let post = ContentId::new(ContentKind::Post, ContentPath::new("2026/hello").unwrap());
     let mut entries = recipe(vec![("subtitle", text("A greeting"))]);
-    entries.push(entry(3, "date", Value::DateTime("2026-12-17".to_owned())));
+    entries.push(entry(
+        3,
+        "date",
+        Value::DateTime("2026-12-17T00:00:00Z".to_owned()),
+    ));
     let file = validate_with(&sample_field_types(), &post, entries).unwrap();
     assert_eq!(file.item.details().fields.len(), 1);
     let file = validate(recipe(Vec::new())).unwrap();
     assert!(file.item.details().fields.is_empty());
+}
+
+#[test]
+fn a_date_that_is_not_in_utc_is_refused() {
+    let invalid = validate(recipe(vec![(
+        "cooked_on",
+        Value::DateTime("2026-12-17T09:30:00+01:00".to_owned()),
+    )]))
+    .unwrap_err();
+    let problem = &all(&invalid)[0];
+    assert_eq!(
+        problem.message,
+        "`fields.cooked_on` must be a date and time in UTC, such as 2026-12-17T08:30:00Z"
+    );
 }
 
 #[test]
@@ -478,7 +496,11 @@ fn repository() -> &'static Path {
 /// Checks a site of the recipes `entries`, each `(path, entries)`, and a post `2026/hello`.
 fn check_site(recipes: Vec<(&str, Vec<(Key, Node)>)>) -> CheckedContent {
     let mut post = recipe(Vec::new());
-    post.push(entry(3, "date", Value::DateTime("2026-12-17".to_owned())));
+    post.push(entry(
+        3,
+        "date",
+        Value::DateTime("2026-12-17T00:00:00Z".to_owned()),
+    ));
     let all = recipes
         .into_iter()
         .map(|(path, entries)| (format!("recipes/{path}.md"), entries))

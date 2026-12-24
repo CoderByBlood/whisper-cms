@@ -23,3 +23,6 @@ Branch: `009-posts-and-pages`
   `"content": {"posts": 1, "pages": 2}`. SC-001: a post written from the complete YAML example of
   docs/guide/content.md, changing only its text and dates, was valid at the first check. The run found
   that missing fields and unknown fields without a close match had no fix; both now have one.
+- 2026-12-24: FR-008, scenario 4 of user story 1, research R5, and the data model changed after the
+  feature was finished, by the user's decision: dates are stored in UTC only. Merged together with
+  feature 29.

@@ -437,8 +437,8 @@ max = 5.25
 
 [fields.recipes.cooked_on]
 type = "date"
-min = 2020-01-01
-default = 2026-01-01T09:30:00+01:00
+min = 2020-01-01T00:00:00Z
+default = 2026-01-01T08:30:00Z
 
 [fields.recipes.cuisine]
 type = "choice"

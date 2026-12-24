@@ -74,7 +74,7 @@ fn line(redirect: &ListedRedirect, commits: &[CommitId]) -> String {
 fn site() -> (String, History) {
     let tagged = |slug: &str| {
         published(
-            &format!("slug = \"{slug}\"\ndate = 2025-01-02\ntags = [\"fast\"]"),
+            &format!("slug = \"{slug}\"\ndate = 2025-01-02T00:00:00Z\ntags = [\"fast\"]"),
             "Hi\n",
         )
     };

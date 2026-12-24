@@ -24,7 +24,7 @@ use super::FieldQuery;
 /// (specs/014-permalinks-url-resolution research R4, R8); version 6 keeps many items of a term's
 /// archive in one row (docs/arc42 AD-053); version 7 adds redirects (specs/015-redirects research
 /// R7); version 8 adds the digest of what the index holds (specs/018-server-runtime research R5).
-pub const INDEX_SCHEMA_VERSION: u32 = 8;
+pub const INDEX_SCHEMA_VERSION: u32 = 9;
 
 /// A post or page as the index holds it: the item, its Markdown body, byte for byte, and from when
 /// visitors see it (specs/011-publishing-states data-model.md `IndexedItem`).
@@ -111,7 +111,7 @@ pub struct IndexedTerm {
 }
 
 /// What an index was built from: its schema version, the commit, the site's time zone (which the
-/// items' dates mean instants in), the taxonomies and content types, and how many items of each
+/// items' addresses and archives show dates in), the taxonomies and content types, and how many items of each
 /// kind it holds.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct IndexBuild {

@@ -5,11 +5,10 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use domain::configuration::{InvalidValue, TimeZoneName};
+use domain::configuration::InvalidValue;
 use domain::content::{
     ContentDate, ContentId, ContentPath, ContentType, ContentTypes, Decimal, FeaturedImage,
     FieldDeclaration, FieldName, FieldProblem, FieldText, FieldType, FieldValue, Fields,
-    WrittenDate,
 };
 
 use crate::configuration::validate::code_of;
@@ -36,29 +35,19 @@ pub(crate) enum NotAValue {
     },
 }
 
-/// What the site gives values meaning: dates are in its time zone, and references name its
-/// kinds.
-#[derive(Clone, Copy)]
-pub(crate) struct ValueRules<'a> {
-    /// The site's time zone.
-    pub zone: &'a TimeZoneName,
-    /// The site's kinds.
-    pub types: &'a ContentTypes,
-}
-
 /// The value `node` gives a field of `field_type`, a list of them when `list`: `None` for an
 /// empty list, which is no value; or where it is not one, and why.
 pub(crate) fn field_value(
     node: &Node,
     field_type: FieldType,
     list: bool,
-    rules: ValueRules<'_>,
+    types: &ContentTypes,
 ) -> Result<Option<FieldValue>, (Position, NotAValue)> {
     match (list, &node.value) {
         (true, Value::Array(nodes)) if nodes.is_empty() => Ok(None),
         (true, Value::Array(nodes)) => nodes
             .iter()
-            .map(|node| single(node, field_type, rules))
+            .map(|node| single(node, field_type, types))
             .collect::<Result<Vec<_>, _>>()
             .map(|values| Some(FieldValue::List(values))),
         (true, other) => Err((
@@ -68,7 +57,7 @@ pub(crate) fn field_value(
                 found: other.kind(),
             },
         )),
-        (false, _) => single(node, field_type, rules).map(Some),
+        (false, _) => single(node, field_type, types).map(Some),
     }
 }
 
@@ -76,7 +65,7 @@ pub(crate) fn field_value(
 fn single(
     node: &Node,
     field_type: FieldType,
-    rules: ValueRules<'_>,
+    types: &ContentTypes,
 ) -> Result<FieldValue, (Position, NotAValue)> {
     let invalid = |error| (node.position, NotAValue::Invalid(error));
     match (field_type, &node.value) {
@@ -97,8 +86,7 @@ fn single(
                 .map_err(invalid)
         }
         (FieldType::Boolean, Value::Boolean(value)) => Ok(FieldValue::Boolean(*value)),
-        (FieldType::Date, Value::DateTime(text)) => WrittenDate::parse(text)
-            .and_then(|written| ContentDate::new(written, rules.zone))
+        (FieldType::Date, Value::DateTime(text)) => ContentDate::parse(text)
             .map(FieldValue::Date)
             .map_err(invalid),
         (FieldType::Choice, Value::String(text)) => Ok(FieldValue::Choice(text.clone())),
@@ -107,7 +95,7 @@ fn single(
             .map(FieldValue::Media)
             .map_err(invalid),
         (FieldType::Reference, Value::String(text)) => {
-            reference(text, rules.types).map_err(|reason| (node.position, reason))
+            reference(text, types).map_err(|reason| (node.position, reason))
         }
         (_, other) => Err((
             node.position,
@@ -148,7 +136,7 @@ pub(crate) fn item_fields(
     path: &Path,
     leaf: Option<&Leaf<'_>>,
     declared: &ContentType,
-    rules: ValueRules<'_>,
+    types: &ContentTypes,
 ) -> Result<ItemFields, Vec<Problem>> {
     let entries = match leaf {
         None => &[][..],
@@ -171,7 +159,7 @@ pub(crate) fn item_fields(
             problems.push(unknown(path, key, declared));
             continue;
         };
-        let value = match field_value(node, field.field_type(), field.options().list, rules) {
+        let value = match field_value(node, field.field_type(), field.options().list, types) {
             Ok(Some(value)) => value,
             Ok(None) => continue,
             Err((at, reason)) => {

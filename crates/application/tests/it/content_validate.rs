@@ -75,8 +75,8 @@ fn a_post_with_every_field_is_read() {
             entry(2, "slug", text("hello-world")),
             entry(3, "status", text("published")),
             entry(4, "author", text("ana")),
-            entry(5, "date", date("2026-12-17T09:30:00")),
-            entry(6, "updated", date("2026-12-18")),
+            entry(5, "date", date("2026-12-17T09:30:00Z")),
+            entry(6, "updated", date("2026-12-18T00:00:00Z")),
             entry(7, "excerpt", text("A first post.")),
             entry(8, "featured_image", text("2026/photo.jpg")),
             entry(9, "sticky", Value::Boolean(true)),
@@ -175,9 +175,9 @@ fn a_page_names_its_parent_and_a_draft_post_needs_no_date() {
 }
 
 #[test]
-fn a_date_without_an_offset_is_in_the_site_time_zone() {
-    let instant = |zone_name: &str, written: &str| {
-        let file = validate(
+fn a_date_is_in_utc_and_another_form_is_refused() {
+    let read = |zone_name: &str, written: &str| {
+        validate(
             &id(ContentKind::Post, "p"),
             FrontMatterFormat::Toml,
             vec![
@@ -187,24 +187,28 @@ fn a_date_without_an_offset_is_in_the_site_time_zone() {
             ],
             zone_name,
         )
-        .unwrap();
-        file.item
-            .details()
-            .dates
-            .date()
-            .unwrap()
-            .instant()
-            .to_string()
     };
-    assert_eq!(
-        instant("Asia/Tokyo", "2026-12-17T09:00:00"),
-        "2026-12-17T00:00:00Z"
-    );
-    assert_eq!(instant("Asia/Tokyo", "2026-12-17"), "2026-12-16T15:00:00Z");
-    assert_eq!(
-        instant("Asia/Tokyo", "2026-12-17T09:00:00+01:00"),
-        "2026-12-17T08:00:00Z"
-    );
+    // The site's time zone does not change what a date is.
+    for zone in ["UTC", "Asia/Tokyo"] {
+        let file = read(zone, "2026-12-17T09:00:00Z").unwrap();
+        let date = file.item.details().dates.date().unwrap().to_string();
+        assert_eq!(date, "2026-12-17T09:00:00Z", "{zone}");
+    }
+    for written in [
+        "2026-12-17",
+        "2026-12-17T09:00:00",
+        "2026-12-17T09:00:00+01:00",
+        "9999-12-31T23:00:00Z",
+    ] {
+        let invalid = read("Asia/Tokyo", written).unwrap_err();
+        let problem = invalid.files[0].1.iter().next().unwrap();
+        assert_eq!(problem.code.as_str(), "invalid-value", "{written}");
+        assert_eq!(
+            problem.help.as_deref(),
+            Some("write the time in UTC, ending in `Z`, such as 2026-12-17T08:30:00Z"),
+            "{written}"
+        );
+    }
 }
 
 #[test]
@@ -213,7 +217,7 @@ fn the_order_of_the_fields_does_not_matter() {
         entry(1, "title", text("T")),
         entry(2, "author", text("ana")),
         entry(3, "status", text("published")),
-        entry(4, "date", date("2026-12-17")),
+        entry(4, "date", date("2026-12-17T00:00:00Z")),
     ];
     let mut reversed = fields.clone();
     reversed.reverse();

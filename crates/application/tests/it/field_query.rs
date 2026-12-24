@@ -449,10 +449,10 @@ fn a_test_accepts_only_values_of_its_own_type_and_dates_by_instant() {
     assert!(!Test::Contains(integer.clone()).accepts(&integer));
     assert!(!Test::Equals(list.clone()).accepts(&list));
     assert!(!open.accepts(&list));
-    // One instant written in two zones is one value; a date is ordered by instant alone.
+    // One instant read from two forms is one value: a date is an instant.
     let utc = date("2026-12-17T08:30:00+00:00");
     let paris = date("2026-12-17T09:30:00+01:00");
-    assert_ne!(utc, paris);
+    assert_eq!(utc, paris);
     assert!(order(&utc, &paris).is_eq());
     assert!(Test::Equals(utc.clone()).accepts(&paris));
     assert!(
@@ -530,16 +530,7 @@ fn sort_bytes_order_values_as_queries_do() {
             );
         }
     }
-    // One instant written in two zones has one key, though the values differ by how they are
-    // written.
-    assert_ne!(
-        date("2026-12-17T08:30:00+00:00"),
-        date("2026-12-17T09:30:00+01:00")
-    );
-    assert_ne!(
-        date("2026-12-17T08:30:00+00:00").cmp(&date("2026-12-17T09:30:00+01:00")),
-        std::cmp::Ordering::Equal
-    );
+    // One instant read from two forms has one key.
     assert_eq!(
         application::index::sort_bytes(&date("2026-12-17T08:30:00+00:00")),
         application::index::sort_bytes(&date("2026-12-17T09:30:00+01:00"))

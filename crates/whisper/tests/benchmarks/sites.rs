@@ -192,7 +192,7 @@ fn settings(more: &str) -> String {
 fn dated(index: usize, more: &str) -> String {
     format!(
         "+++\ntitle = \"Item {index}\"\nauthor = \"ana\"\nstatus = \"published\"\n\
-         date = 2026-{:02}-{:02}T09:30:00\n{more}+++\n",
+         date = 2026-{:02}-{:02}T09:30:00Z\n{more}+++\n",
         1 + index % 12,
         1 + index % 28
     )

@@ -18,7 +18,7 @@ const TERMS: &str = "[[terms]]\npath = \"guides\"\nname = \"Guides\"\ndescriptio
 
 #[test]
 fn a_post_has_all_its_fields() {
-    let fields = "updated = 2026-01-05\nexcerpt = \"Short.\"\nfeatured_image = \"2026/a b.jpg\"\n\
+    let fields = "updated = 2026-01-05T00:00:00Z\nexcerpt = \"Short.\"\nfeatured_image = \"2026/a b.jpg\"\n\
                   sticky = true\ncategories = [\"guides/rust\"]\ntags = [\"new\"]";
     let served = shown(&[
         ("content/taxonomies/categories.toml", TERMS),
@@ -60,7 +60,7 @@ fn a_page_has_its_parent_and_no_field_that_is_not_set() {
 
 #[test]
 fn an_item_of_a_declared_type_has_its_custom_fields_with_defaults() {
-    let best = "\n[fields]\nservings = 4\nrating = 4\nvegan = true\nseason = 2026-03-01\n\
+    let best = "\n[fields]\nservings = 4\nrating = 4\nvegan = true\nseason = 2026-03-01T00:00:00Z\n\
                 subtitle = \"Hot\"\ningredients = [\"lime\", \"rice\"]\nnotes = \"Long\"\n\
                 source = \"https://example.org/soup\"\nphoto = \"soup.jpg\"\n\
                 related = [\"recipes/curry\", \"recipes/secret\"]\nbest = \"recipes/secret\"";

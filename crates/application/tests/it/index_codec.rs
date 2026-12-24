@@ -44,10 +44,7 @@ fn every_sample_item_round_trips() {
     let items = sample_indexed_items();
     assert_eq!(items.len(), SAMPLE_INDEXED_ITEMS);
     for item in items {
-        assert_eq!(
-            decode_item(&encode_item(&item), &zone(), &types()),
-            Ok(item)
-        );
+        assert_eq!(decode_item(&encode_item(&item), &types()), Ok(item));
     }
 }
 
@@ -57,14 +54,11 @@ fn a_record_cut_short_or_followed_by_bytes_is_damaged() {
         let record = encode_item(&item);
         for end in 0..record.len() {
             let cut = record.get(..end).unwrap();
-            assert!(
-                is_damaged(&decode_item(cut, &zone(), &types())),
-                "cut at {end}"
-            );
+            assert!(is_damaged(&decode_item(cut, &types())), "cut at {end}");
         }
         let mut longer = record.clone();
         longer.push(0);
-        assert!(is_damaged(&decode_item(&longer, &zone(), &types())));
+        assert!(is_damaged(&decode_item(&longer, &types())));
     }
 }
 
@@ -79,7 +73,7 @@ fn an_unknown_version_kind_or_flag_is_damaged() {
     let changed = |at: usize, byte: u8| {
         let mut record = record.clone();
         *record.get_mut(at).unwrap() = byte;
-        decode_item(&record, &zone(), &types())
+        decode_item(&record, &types())
     };
     assert!(is_damaged(&changed(0, 1)), "the version before visibility");
     assert!(is_damaged(&changed(0, 2)), "the version before terms");
@@ -116,10 +110,10 @@ fn a_value_the_domain_refuses_is_damaged_never_accepted() {
     let at = 2 + 4 + item.item.kind().folder().len() + 4;
     let mut bad_path = record.clone();
     *bad_path.get_mut(at).unwrap() = b'/';
-    assert!(is_damaged(&decode_item(&bad_path, &zone(), &types())));
+    assert!(is_damaged(&decode_item(&bad_path, &types())));
     let mut not_utf8 = record;
     *not_utf8.get_mut(at).unwrap() = 0xFF;
-    assert!(is_damaged(&decode_item(&not_utf8, &zone(), &types())));
+    assert!(is_damaged(&decode_item(&not_utf8, &types())));
 }
 
 #[test]
@@ -133,14 +127,7 @@ fn a_date_that_does_not_exist_in_the_zone_is_damaged() {
                 && item.item.details().dates.updated().is_none()
         })
         .unwrap();
-    let written = dated
-        .item
-        .details()
-        .dates
-        .date()
-        .unwrap()
-        .written()
-        .to_string();
+    let written = dated.item.details().dates.date().unwrap().to_string();
     let record = encode_item(dated);
     let at = record
         .windows(written.len())
@@ -154,7 +141,7 @@ fn a_date_that_does_not_exist_in_the_zone_is_damaged() {
         at - 4..at + written.len(),
         length.into_iter().chain(gap.bytes()),
     );
-    assert!(is_damaged(&decode_item(&record, &zone(), &types())));
+    assert!(is_damaged(&decode_item(&record, &types())));
 }
 
 /// `item` with `title` and `body`.
@@ -305,14 +292,14 @@ proptest! {
         let item = items.get(which).unwrap();
         if let Ok(title) = ContentTitle::new(title.trim()) {
             let item = with(item, &title, body);
-            prop_assert_eq!(decode_item(&encode_item(&item), &zone(), &types()), Ok(item));
+            prop_assert_eq!(decode_item(&encode_item(&item), &types()), Ok(item));
         }
     }
 
     #[test]
     fn arbitrary_bytes_decode_to_a_valid_item_or_damage(bytes in proptest::collection::vec(any::<u8>(), 0..256)) {
-        match decode_item(&bytes, &zone(), &types()) {
-            Ok(item) => prop_assert_eq!(decode_item(&encode_item(&item), &zone(), &types()), Ok(item)),
+        match decode_item(&bytes, &types()) {
+            Ok(item) => prop_assert_eq!(decode_item(&encode_item(&item), &types()), Ok(item)),
             Err(error) => prop_assert!(is_damaged(&Err(error))),
         }
     }
@@ -323,8 +310,8 @@ proptest! {
         let mut record = encode_item(items.get(which).unwrap());
         let at = at.index(record.len());
         *record.get_mut(at).unwrap() = byte;
-        match decode_item(&record, &zone(), &types()) {
-            Ok(item) => prop_assert_eq!(decode_item(&encode_item(&item), &zone(), &types()), Ok(item)),
+        match decode_item(&record, &types()) {
+            Ok(item) => prop_assert_eq!(decode_item(&encode_item(&item), &types()), Ok(item)),
             Err(error) => prop_assert!(is_damaged(&Err(error))),
         }
     }
@@ -336,14 +323,7 @@ fn an_unreadable_updated_date_is_damaged() {
         .into_iter()
         .find(|item| item.item.details().dates.updated().is_some())
         .unwrap();
-    let written = item
-        .item
-        .details()
-        .dates
-        .updated()
-        .unwrap()
-        .written()
-        .to_string();
+    let written = item.item.details().dates.updated().unwrap().to_string();
     let mut record = encode_item(&item);
     let at = record
         .windows(written.len())
@@ -351,7 +331,7 @@ fn an_unreadable_updated_date_is_damaged() {
         .unwrap();
     let garbled = "x".repeat(written.len());
     record.splice(at..at + written.len(), garbled.bytes());
-    assert!(is_damaged(&decode_item(&record, &zone(), &types())));
+    assert!(is_damaged(&decode_item(&record, &types())));
 }
 
 /// `record` with the text `old`, length and all, replaced by `new`.
@@ -394,22 +374,15 @@ fn values_the_domain_refuses_are_damaged() {
     let team = sample_at("about/team");
     assert_eq!(team.item.details().dates.date(), None);
     let record = with_text(&encode_item(&team), "draft", "scheduled");
-    assert!(is_damaged(&decode_item(&record, &zone(), &types())));
+    assert!(is_damaged(&decode_item(&record, &types())));
     // An update before the date.
     let dated = sample_indexed_items()
         .into_iter()
         .find(|item| item.item.details().dates.updated().is_some())
         .unwrap();
-    let updated = dated
-        .item
-        .details()
-        .dates
-        .updated()
-        .unwrap()
-        .written()
-        .to_string();
-    let record = with_text(&encode_item(&dated), &updated, "2000-01-01");
-    assert!(is_damaged(&decode_item(&record, &zone(), &types())));
+    let updated = dated.item.details().dates.updated().unwrap().to_string();
+    let record = with_text(&encode_item(&dated), &updated, "2000-01-01T00:00:00Z");
+    assert!(is_damaged(&decode_item(&record, &types())));
     // A featured image that is not `https`.
     let pictured = sample_indexed_items()
         .into_iter()
@@ -424,7 +397,7 @@ fn values_the_domain_refuses_are_damaged() {
         .as_str()
         .to_owned();
     let record = with_text(&encode_item(&pictured), &image, "ftp://example.com/a.png");
-    assert!(is_damaged(&decode_item(&record, &zone(), &types())));
+    assert!(is_damaged(&decode_item(&record, &types())));
     // An excerpt too long.
     let excerpted = sample_indexed_items()
         .into_iter()
@@ -439,17 +412,17 @@ fn values_the_domain_refuses_are_damaged() {
         .as_str()
         .to_owned();
     let record = with_text(&encode_item(&excerpted), &excerpt, &"x".repeat(1001));
-    assert!(is_damaged(&decode_item(&record, &zone(), &types())));
+    assert!(is_damaged(&decode_item(&record, &types())));
     // A page whose parent is not a content path.
     let record = with_text(&encode_item(&sample_at("docs/guide")), "docs", "../docs");
-    assert!(is_damaged(&decode_item(&record, &zone(), &types())));
+    assert!(is_damaged(&decode_item(&record, &types())));
     // A published post without a date.
     let draft = sample_at("undated-a");
     let record = with_text(&encode_item(&draft), "draft", "published");
-    assert!(is_damaged(&decode_item(&record, &zone(), &types())));
+    assert!(is_damaged(&decode_item(&record, &types())));
     // The helper changes nothing else: the draft read back unchanged is still the draft.
     let same = with_text(&encode_item(&draft), "draft", "draft");
-    assert_eq!(decode_item(&same, &zone(), &types()), Ok(draft));
+    assert_eq!(decode_item(&same, &types()), Ok(draft));
 }
 
 /// `item`, claiming to be visible from `visible_from`.
@@ -472,10 +445,7 @@ fn a_post_is_visible_from_exactly_its_own_value() {
         for other in [VisibleFrom::Always, VisibleFrom::Never, later(own)] {
             if other != own {
                 let claimed = encode_item(&visible(item, other));
-                assert!(
-                    is_damaged(&decode_item(&claimed, &zone(), &types())),
-                    "{other:?}"
-                );
+                assert!(is_damaged(&decode_item(&claimed, &types())), "{other:?}");
             }
         }
     }
@@ -490,7 +460,7 @@ fn a_page_is_visible_no_earlier_than_its_own_value() {
     {
         let own = VisibleFrom::of(item.item.details());
         for other in [VisibleFrom::Always, later(own), VisibleFrom::Never] {
-            let decoded = decode_item(&encode_item(&visible(item, other)), &zone(), &types());
+            let decoded = decode_item(&encode_item(&visible(item, other)), &types());
             if other.later(own) == other {
                 assert_eq!(decoded, Ok(visible(item, other)), "{other:?}");
             } else {
@@ -522,7 +492,7 @@ fn an_instant_out_of_range_is_damaged() {
         .get_mut(at..at + 16)
         .unwrap()
         .copy_from_slice(&i128::MAX.to_le_bytes());
-    assert!(is_damaged(&decode_item(&record, &zone(), &types())));
+    assert!(is_damaged(&decode_item(&record, &types())));
 }
 
 /// The bytes of `item`'s terms in its record: the lists of terms it lists and of terms it has,
@@ -601,14 +571,11 @@ fn an_item_s_terms_round_trip() {
         term_id("tags", "news"),
         term_id("tags", "release"),
     ]);
-    assert_eq!(
-        decode_item(&encode_item(&item), &zone(), &types()),
-        Ok(item.clone())
-    );
+    assert_eq!(decode_item(&encode_item(&item), &types()), Ok(item.clone()));
     let record = encode_item(&item);
     for end in 0..record.len() {
         assert!(
-            is_damaged(&decode_item(record.get(..end).unwrap(), &zone(), &types())),
+            is_damaged(&decode_item(record.get(..end).unwrap(), &types())),
             "cut at {end}"
         );
     }
@@ -635,7 +602,6 @@ fn unsorted_repeated_or_invalid_terms_are_damaged() {
     ] {
         assert!(is_damaged(&decode_item(
             &encode_item(&post_with_terms(held)),
-            &zone(),
             &types()
         )));
     }
@@ -648,21 +614,19 @@ fn unsorted_repeated_or_invalid_terms_are_damaged() {
     ] {
         let changed = with_text(&record, old, new);
         assert!(
-            is_damaged(&decode_item(&changed, &zone(), &types())),
+            is_damaged(&decode_item(&changed, &types())),
             "{old} → {new}"
         );
     }
     let listed = encode_item(&post_with_terms(Vec::new()));
     assert!(is_damaged(&decode_item(
         &with_text(&listed, "rust", "Rust"),
-        &zone(),
         &types()
     )));
     // A held term whose taxonomy is not a slug; `audience` is in no other text of the record.
     let held = encode_item(&post_with_terms(vec![term_id("audience", "zz")]));
     assert!(is_damaged(&decode_item(
         &with_text(&held, "audience", "Audience"),
-        &zone(),
         &types()
     )));
 }
@@ -680,7 +644,7 @@ fn an_invalid_title_slug_status_or_author_is_damaged() {
     ] {
         let changed = with_text(&record, old, new);
         assert!(
-            is_damaged(&decode_item(&changed, &zone(), &types())),
+            is_damaged(&decode_item(&changed, &types())),
             "{old} → {new}"
         );
     }
@@ -703,7 +667,7 @@ fn an_optional_value_whose_flag_is_neither_0_nor_1_is_damaged() {
     // The byte before the excerpt says it is present.
     assert_eq!(record[at - 1], 1);
     record[at - 1] = 2;
-    assert!(is_damaged(&decode_item(&record, &zone(), &types())));
+    assert!(is_damaged(&decode_item(&record, &types())));
 }
 
 #[expect(
@@ -924,10 +888,10 @@ fn custom_items_of_both_shapes_round_trip_by_their_kind_s_name() {
     assert_eq!(items.len(), SAMPLE_INDEXED_ITEMS);
     for item in items {
         let record = encode_item(&item);
-        assert_eq!(decode_item(&record, &zone(), &types()), Ok(item.clone()));
-        let undeclared = decode_item(&record, &zone(), &ContentTypes::default());
+        assert_eq!(decode_item(&record, &types()), Ok(item.clone()));
+        let undeclared = decode_item(&record, &ContentTypes::default());
         assert!(is_damaged(&undeclared), "{:?} undeclared", item.item.id());
-        let wrong_shape = decode_item(&record, &zone(), &reshaped());
+        let wrong_shape = decode_item(&record, &reshaped());
         assert!(is_damaged(&wrong_shape), "{:?} reshaped", item.item.id());
     }
 }
@@ -1097,16 +1061,13 @@ fn with_nth_text(record: &[u8], old: &str, new: &str, n: usize) -> Vec<u8> {
 fn fields_of_every_type_round_trip_and_need_their_declarations() {
     for item in field_items() {
         let record = encode_item(&item);
-        assert_eq!(
-            decode_item(&record, &zone(), &field_types()),
-            Ok(item.clone())
-        );
+        assert_eq!(decode_item(&record, &field_types()), Ok(item.clone()));
         // Without the declarations, a field is one the kind does not declare.
-        assert!(is_damaged(&decode_item(&record, &zone(), &types())));
+        assert!(is_damaged(&decode_item(&record, &types())));
         for end in 0..record.len() {
             let cut = record.get(..end).unwrap();
             assert!(
-                is_damaged(&decode_item(cut, &zone(), &field_types())),
+                is_damaged(&decode_item(cut, &field_types())),
                 "cut at {end}"
             );
         }
@@ -1125,7 +1086,7 @@ fn a_field_value_its_declaration_or_type_refuses_is_damaged() {
     ] {
         let record = encode_item(&with_fields(fields.clone()));
         assert!(
-            is_damaged(&decode_item(&record, &zone(), &field_types())),
+            is_damaged(&decode_item(&record, &field_types())),
             "{fields:?}"
         );
     }
@@ -1140,11 +1101,11 @@ fn fields_out_of_name_order_or_repeated_or_with_an_unknown_tag_are_damaged() {
         ("notes", notes),
     ]));
     let repeated = with_nth_text(&record, "cuisine", "notes", 0);
-    assert!(is_damaged(&decode_item(&repeated, &zone(), &field_types())));
+    assert!(is_damaged(&decode_item(&repeated, &field_types())));
     let unknown = with_nth_text(&record, "cuisine", "flavour", 0);
-    assert!(is_damaged(&decode_item(&unknown, &zone(), &field_types())));
+    assert!(is_damaged(&decode_item(&unknown, &field_types())));
     let invalid = with_nth_text(&record, "cuisine", "Cuisine", 0);
-    assert!(is_damaged(&decode_item(&invalid, &zone(), &field_types())));
+    assert!(is_damaged(&decode_item(&invalid, &field_types())));
     // The tag byte follows the field's name.
     let name = with_nth_text(&record, "cuisine", "cuisine", 0);
     let at = name
@@ -1154,25 +1115,30 @@ fn fields_out_of_name_order_or_repeated_or_with_an_unknown_tag_are_damaged() {
         + 7;
     let mut tagged = record;
     tagged[at] = 9;
-    assert!(is_damaged(&decode_item(&tagged, &zone(), &field_types())));
+    assert!(is_damaged(&decode_item(&tagged, &field_types())));
 }
 
 #[test]
-fn dates_of_fields_are_decoded_in_the_index_s_time_zone() {
-    use domain::content::{ContentDate, FieldName, FieldValue, WrittenDate};
-    let written = WrittenDate::parse("2026-12-17T09:30:00").unwrap();
-    let london = ContentDate::new(written, &zone()).unwrap();
-    let item = with_fields(vec![("cooked_on", FieldValue::Date(london))]);
+fn dates_are_stored_in_utc_and_no_other_form_is_accepted() {
+    use domain::content::{ContentDate, FieldValue, WrittenDate};
     let tokyo = TimeZoneName::parse("Asia/Tokyo").unwrap();
-    let decoded = decode_item(&encode_item(&item), &tokyo, &field_types()).unwrap();
-    let date = decoded
-        .item
-        .details()
-        .fields
-        .get(&FieldName::new("cooked_on").unwrap())
-        .cloned();
-    let expected = ContentDate::new(written, &tokyo).unwrap();
-    assert_eq!(date, Some(FieldValue::Date(expected)));
+    let written = WrittenDate::parse("2026-12-17T09:30:00").unwrap();
+    let date = ContentDate::new(written, &tokyo).unwrap();
+    let item = with_fields(vec![("cooked_on", FieldValue::Date(date))]);
+    let record = encode_item(&item);
+    assert_eq!(decode_item(&record, &field_types()), Ok(item));
+    for other in [
+        "2026-12-17",
+        "2026-12-17T00:30:00",
+        "2026-12-17T00:30:00+01:00",
+    ] {
+        let changed = with_text(&record, "2026-12-17T00:30:00Z", other);
+        assert_ne!(changed, record);
+        assert!(
+            is_damaged(&decode_item(&changed, &field_types())),
+            "{other}"
+        );
+    }
 }
 
 fn field_build() -> IndexBuild {
@@ -1259,12 +1225,12 @@ fn fields_round_trip_alone_and_bytes_they_did_not_write_are_damaged() {
     let fields = item.details().fields.clone();
     let bytes = application::index::encode_fields(&fields);
     assert_eq!(
-        application::index::decode_fields(&bytes, recipes, &zone(), &types),
+        application::index::decode_fields(&bytes, recipes, &types),
         Ok(fields)
     );
     for damaged in [&[1_u8, 0, 0, 0][..], &[0, 0, 0, 0, 9][..]] {
         assert!(matches!(
-            application::index::decode_fields(damaged, recipes, &zone(), &types),
+            application::index::decode_fields(damaged, recipes, &types),
             Err(IndexError::Damaged { .. })
         ));
     }
@@ -1281,24 +1247,20 @@ fn an_item_s_address_round_trips_and_an_invalid_one_is_damaged() {
         let slug = item.item.details().slug.as_str().to_owned();
         let addressed = item.with_address(Some(address(&["2026", "über", &slug])));
         let record = encode_item(&addressed);
-        assert_eq!(
-            decode_item(&record, &zone(), &types()),
-            Ok(addressed.clone())
-        );
+        assert_eq!(decode_item(&record, &types()), Ok(addressed.clone()));
         for end in 0..record.len() {
             assert!(is_damaged(&decode_item(
                 record.get(..end).unwrap(),
-                &zone(),
                 &types()
             )));
         }
         // A segment no address has, and a presence byte neither 0 nor 1.
         let dotted = with_text(&record, "über", "..");
-        assert!(is_damaged(&decode_item(&dotted, &zone(), &types())));
+        assert!(is_damaged(&decode_item(&dotted, &types())));
         let at = record.len() - addressed.body.len() - 4 - (4 + 4 + 4 + 4 + 5 + 4 + slug.len());
         let mut flag = record.clone();
         *flag.get_mut(at - 1).unwrap() = 2;
-        assert!(is_damaged(&decode_item(&flag, &zone(), &types())));
+        assert!(is_damaged(&decode_item(&flag, &types())));
     }
 }
 

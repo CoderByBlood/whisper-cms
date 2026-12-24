@@ -30,7 +30,7 @@ fn post(index: usize) -> Vec<u8> {
     let body =
         "A line of the body of a post, long enough to give the file some weight.\n".repeat(20);
     format!(
-        "+++\ntitle = \"Post {index}\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17\n+++\n{body}"
+        "+++\ntitle = \"Post {index}\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17T00:00:00Z\n+++\n{body}"
     )
     .into_bytes()
 }

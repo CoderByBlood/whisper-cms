@@ -2,7 +2,7 @@
 title: Soup
 author: ana
 status: published
-date: 2026-12-10
+date: 2026-12-10T00:00:00Z
 fields:
   servings: 4
   price: 9.5

@@ -12,8 +12,8 @@ use testkit::http::{Reply, ask};
 use crate::serving::Serving;
 use crate::site_repository::{ONE, Site, assert_status, site_toml};
 
-const HELLO: &str = "+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2025-12-17\ncategories = [\"guides\"]\ntags = [\"release\"]\n+++\n![A picture](../../../media/2025/a%20picture.jpg)\n";
-const SECOND: &str = "---\ntitle: Second\nauthor: ana\nstatus: published\ndate: 2025-12-18\ncategories: [guides]\n---\n";
+const HELLO: &str = "+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2025-12-17T00:00:00Z\ncategories = [\"guides\"]\ntags = [\"release\"]\n+++\n![A picture](../../../media/2025/a%20picture.jpg)\n";
+const SECOND: &str = "---\ntitle: Second\nauthor: ana\nstatus: published\ndate: 2025-12-18T00:00:00Z\ncategories: [guides]\n---\n";
 const DRAFT: &str = "---\ntitle: Draft\nauthor: ana\n---\n";
 const ABOUT: &str = "---\ntitle: About\nauthor: ana\nstatus: published\n---\n";
 const CATEGORIES: &str = "[[terms]]\npath = \"guides\"\nname = \"Guides\"\n";

@@ -21,7 +21,11 @@ use site_repository::{ONE, Site, assert_status, site_toml};
 /// published, published and sticky, scheduled, private, and scheduled and sticky, each dated but
 /// the draft.
 fn status(index: usize) -> String {
-    let date = format!("date = 2026-{:02}-{:02}\n", 1 + index % 12, 1 + index % 28);
+    let date = format!(
+        "date = 2026-{:02}-{:02}T00:00:00Z\n",
+        1 + index % 12,
+        1 + index % 28
+    );
     match index % 6 {
         0 => "status = \"draft\"\n".to_owned(),
         1 => format!("status = \"published\"\n{date}"),
@@ -85,7 +89,7 @@ fn recipe(index: usize) -> Vec<u8> {
     format!(
         "+++\ntitle = \"Recipe {index}\"\nauthor = \"ana\"\n{status}cuisines = [\"c{}\"]\n\
          [fields]\nservings = {}\n{cuisine}ingredients = [\"salt\", \"i{}\"]\n\
-         cooked_on = 2025-{:02}-01\n+++\nRecipe body {index}\n",
+         cooked_on = 2025-{:02}-01T00:00:00Z\n+++\nRecipe body {index}\n",
         index % 3,
         1 + index % 5,
         index % 4,
@@ -116,7 +120,7 @@ fn content(posts: usize, settings: &str) -> Vec<(String, Vec<u8>)> {
     ));
     files.push((
         "content/docs/start/next.md".to_owned(),
-        b"+++\ntitle = \"Next\"\nauthor = \"ana\"\nparent = \"start\"\nstatus = \"scheduled\"\ndate = 2027-01-01\n[fields]\nsee_also = [\"docs/start\"]\n+++\nNext\n"
+        b"+++\ntitle = \"Next\"\nauthor = \"ana\"\nparent = \"start\"\nstatus = \"scheduled\"\ndate = 2027-01-01T00:00:00Z\n[fields]\nsee_also = [\"docs/start\"]\n+++\nNext\n"
             .to_vec(),
     ));
     files.extend((0..posts).map(|index| {
@@ -127,11 +131,19 @@ fn content(posts: usize, settings: &str) -> Vec<(String, Vec<u8>)> {
     }));
     files.push((
         "content/pages/docs.md".to_owned(),
-        page("Docs", None, "status: published\ndate: 2026-02-01"),
+        page(
+            "Docs",
+            None,
+            "status: published\ndate: 2026-02-01T00:00:00Z",
+        ),
     ));
     files.push((
         "content/pages/docs/guide.md".to_owned(),
-        page("Guide", Some("docs"), "status: scheduled\ndate: 2027-01-01"),
+        page(
+            "Guide",
+            Some("docs"),
+            "status: scheduled\ndate: 2027-01-01T00:00:00Z",
+        ),
     ));
     files.push((
         "content/pages/docs/guide/start.md".to_owned(),

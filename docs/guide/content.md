@@ -50,8 +50,8 @@ title = "Hello, world"
 slug = "hello-world"
 status = "published"
 author = "ana"
-date = 2026-12-17T09:30:00
-updated = 2026-12-18
+date = 2026-12-17T09:30:00Z
+updated = 2026-12-18T00:00:00Z
 excerpt = "The first post of the site."
 featured_image = "2026/hello.jpg"
 sticky = true
@@ -69,8 +69,8 @@ title: Hello, world
 slug: hello-world
 status: published
 author: ana
-date: 2026-12-17T09:30:00
-updated: 2026-12-18
+date: 2026-12-17T09:30:00Z
+updated: 2026-12-18T00:00:00Z
 excerpt: |-
   The first post of the site,
   on two lines.
@@ -100,8 +100,8 @@ levels deep.
 | `slug` | string | no | the file name | The name in its address: 1–100 lowercase letters and digits of any script, with single hyphens between them. |
 | `status` | string | no | `"draft"` | Whether visitors see it: `draft`, `published`, `scheduled`, or `private`. |
 | `author` | string | yes | — | The admin it belongs to: the name of an admin in the policy, enabled or disabled. |
-| `date` | date-time | no | — | When it is published: a date or date-time; required unless `status` is `draft`. |
-| `updated` | date-time | no | — | When it was last changed: a date or date-time, not before `date`, which it needs. |
+| `date` | date-time | no | — | When it is published: a date and time in UTC; required unless `status` is `draft`. |
+| `updated` | date-time | no | — | When it was last changed: a date and time in UTC, not before `date`, which it needs. |
 | `excerpt` | string | no | — | A short summary: 1–1,000 characters of plain text; line breaks are allowed. |
 | `featured_image` | string | no | — | Its image: a path inside `media/`, or an `https://` address. |
 | `sticky` | boolean | no | `false` | Whether it is kept at the top of lists: `true` or `false`. |
@@ -117,8 +117,8 @@ levels deep.
 | `slug` | string | no | the file name | The name in its address: 1–100 lowercase letters and digits of any script, with single hyphens between them. |
 | `status` | string | no | `"draft"` | Whether visitors see it: `draft`, `published`, `scheduled`, or `private`. |
 | `author` | string | yes | — | The admin it belongs to: the name of an admin in the policy, enabled or disabled. |
-| `date` | date-time | no | — | When it is published: a date or date-time; required when `status` is `scheduled`. |
-| `updated` | date-time | no | — | When it was last changed: a date or date-time, not before `date`, which it needs. |
+| `date` | date-time | no | — | When it is published: a date and time in UTC; required when `status` is `scheduled`. |
+| `updated` | date-time | no | — | When it was last changed: a date and time in UTC, not before `date`, which it needs. |
 | `excerpt` | string | no | — | A short summary: 1–1,000 characters of plain text; line breaks are allowed. |
 | `featured_image` | string | no | — | Its image: a path inside `media/`, or an `https://` address. |
 | `parent` | string | no | — | The page it is below: that page's path under `content/pages/`, without `.md`. |
@@ -147,7 +147,7 @@ Each kind, posts and pages included, may declare typed fields of its own (see
 +++
 title = "Thai soup"
 author = "ana"
-date = 2026-12-17
+date = 2026-12-17T08:30:00Z
 
 [fields]
 servings = 4
@@ -161,7 +161,7 @@ related = ["recipes/2026/green-curry"]
 ---
 title: Thai soup
 author: ana
-date: 2026-12-17
+date: 2026-12-17T08:30:00Z
 fields:
   servings: 4
   cuisine: thai
@@ -273,18 +273,22 @@ always gives the same answers. `whisper content list --at MOMENT` shows it for a
 
 ## Dates
 
-A date is written as TOML writes it, without quotes in either format:
+Every date is stored in UTC, as a date and time that ends in `Z`, without quotes in either format:
 
-| Form | Example | Means |
-| ---- | ------- | ----- |
-| Day | `2026-12-17` | The first instant of that day in the site's time zone. |
-| Local date-time | `2026-12-17T09:30:00`, `2026-12-17 09:30` | That time in the site's time zone. |
-| Date-time with offset | `2026-12-17T09:30:00+01:00`, `2026-12-17T08:30:00Z` | That exact instant. |
+```toml
+date = 2026-12-17T08:30:00Z
+```
 
-Seconds may be left out, and fractions of a second have at most nine digits. The site's time zone
-is `site.time_zone` in `site.toml` (docs/guide/configuration.md). A local time that the time zone skips
-when clocks go forward, or repeats when they go back, is refused: give its offset instead. A date
-is kept as written, so writing an item back gives the same text.
+An offset such as `+02:00` is not a time zone: it says how far a clock is from UTC at one moment, and
+nothing about other dates. So files hold only the moment, in UTC, and the site's time zone,
+`site.time_zone` in `site.toml` (docs/guide/configuration.md), holds the rules that turn it into the
+local time people see: in addresses, in date archives, in templates, and in listings. With
+`time_zone = "Europe/Paris"`, the date above is shown as 09:30 on 17 December. Changing the time zone
+changes what is shown, never what is stored.
+
+Seconds may be left out, and fractions of a second have at most nine digits. A day alone
+(`2026-12-17`), a time without `Z` (`2026-12-17T09:30:00`), and another offset
+(`2026-12-17T09:30:00+01:00`) are refused.
 
 ## Hierarchy
 

@@ -12,7 +12,7 @@ const HIDDEN: [(&str, &str, &str); 3] = [
     (
         "content/pages/later.md",
         "/later/",
-        "status: scheduled\ndate: 2999-01-01",
+        "status: scheduled\ndate: 2999-01-01T00:00:00Z",
     ),
 ];
 

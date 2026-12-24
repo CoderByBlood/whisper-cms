@@ -155,6 +155,34 @@ fn instants_out_of_range_are_refused() {
     assert_eq!(instant("-001-01-01", "UTC"), Err(InvalidValue::Date));
 }
 
+#[test]
+fn a_date_is_written_in_utc_and_only_utc_reads_as_stored() -> TestResult {
+    for (text, utc) in [
+        ("2026-07-17", "2026-07-16T22:00:00Z"),
+        ("2026-07-17T09:30", "2026-07-17T07:30:00Z"),
+        ("2026-12-17T09:30:00.5+05:45", "2026-12-17T03:45:00.5Z"),
+        ("2026-12-17T09:30:00Z", "2026-12-17T09:30:00Z"),
+    ] {
+        let written = WrittenDate::parse(text)?;
+        let date = ContentDate::new(written, &zone("Europe/Paris"))?;
+        assert_eq!(date.to_string(), utc, "{text}");
+        assert_eq!(ContentDate::parse(utc), Ok(date), "{text}");
+        let read = if text.ends_with('Z') {
+            Ok(date)
+        } else {
+            Err(InvalidValue::NotUtc)
+        };
+        assert_eq!(ContentDate::parse(text), read, "{text}");
+    }
+    // `+00:00` is UTC too, and an instant out of range is no date.
+    let zero = ContentDate::parse("2026-12-17T09:30:00+00:00");
+    assert_eq!(zero, Ok(date("2026-12-17T09:30:00Z")?));
+    for bad in ["9999-12-31T23:00:00Z", "today"] {
+        assert_eq!(ContentDate::parse(bad), Err(InvalidValue::Date), "{bad}");
+    }
+    Ok(())
+}
+
 fn date(text: &str) -> Result<ContentDate, InvalidValue> {
     ContentDate::new(WrittenDate::parse(text)?, &TimeZoneName::utc())
 }
@@ -163,8 +191,8 @@ fn date(text: &str) -> Result<ContentDate, InvalidValue> {
 fn updated_needs_a_date_and_may_not_come_before_it() -> TestResult {
     let dates = Dates::new(Some(date("2026-12-17")?), Some(date("2026-12-17")?))?;
     assert_eq!(
-        dates.date().map(|d| d.written().to_string()),
-        Some("2026-12-17".to_owned())
+        dates.date().map(ToString::to_string),
+        Some("2026-12-17T00:00:00Z".to_owned())
     );
     assert_eq!(dates.updated(), dates.date());
     assert_eq!(

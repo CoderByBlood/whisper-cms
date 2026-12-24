@@ -95,7 +95,7 @@ struct TermFile {
 }
 
 /// Checks every file under `<repository>/content/`: each on its own, then all together, against
-/// `rules`: dates without an offset are in its zone, term fields and the term files of
+/// `rules`: addresses show dates in its zone, term fields and the term files of
 /// `content/taxonomies/` are checked against its taxonomies, and each declared type's items are
 /// in the folder named after it (specs/013-custom-content-types research R7), and the links and
 /// HTML of each body (specs/016-content-rendering FR-010). Authors are checked only when `policy` is given. A missing

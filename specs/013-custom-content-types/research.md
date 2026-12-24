@@ -141,7 +141,7 @@ same constructors, checks, and index paths run for custom items. The shape is fi
 | Integer | `integer` | an integer | `Integer(i64)` |
 | Decimal number | `decimal` | a float or an integer; finite | `Decimal(Decimal)` |
 | Boolean | `boolean` | `true` or `false` | `Boolean` |
-| Date | `date` | a date or date-time, as `date` (docs/guide/content.md#dates) | `Date(ContentDate)` |
+| Date | `date` | a date and time in UTC, as `date` (docs/guide/content.md#dates) | `Date(ContentDate)` |
 | Choice | `choice` | one of `values` | `Choice` |
 | Address | `address` | an `https://` address without credentials | `Address` |
 | Media | `media` | as `featured_image` | `Media(FeaturedImage)` |
@@ -268,8 +268,8 @@ conditions apply.
 
 **Decision**: `INDEX_SCHEMA_VERSION` becomes 4 and the record version 4: an item record stores its
 kind as its folder name (so a custom kind needs no number), then its fields after its terms, each
-as its name, a type tag, and the value as written (dates as written, decoded in the index's time
-zone, as `date` is). Decoding checks each value against the declaration in the build record; a
+as its name, a type tag, and the value as written (dates in UTC, as
+`date` is). Decoding checks each value against the declaration in the build record; a
 value it refuses is damage. Item keys become the kind's folder name, a NUL, then the path, so the
 kinds no longer need numbers in any key. An index of version 3 is stale and rebuilt (IV.6).
 

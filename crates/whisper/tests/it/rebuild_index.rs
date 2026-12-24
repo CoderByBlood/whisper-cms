@@ -16,10 +16,10 @@ use domain::content::{ContentId, ContentKind, ContentPath, Slug, TaxonomySlug, T
 use process::{command, text};
 use site_repository::{ONE, Site, assert_status, short, site_toml};
 
-const POST: &[u8] = b"+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17\ncategories = [\"rust\"]\ntags = [\"release\", \"news\"]\n+++\nBody\n";
+const POST: &[u8] = b"+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17T00:00:00Z\ncategories = [\"rust\"]\ntags = [\"release\", \"news\"]\n+++\nBody\n";
 const CATEGORIES: &[u8] = b"[[terms]]\npath = \"guides\"\nname = \"Guides\"\n\n[[terms]]\npath = \"guides/rust\"\nname = \"Rust\"\n";
 const SECOND: &[u8] = b"---\ntitle: Second\nauthor: ana\n---\nMore\n";
-const SOUP: &[u8] = b"+++\ntitle = \"Soup\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17\n+++\nBody\n";
+const SOUP: &[u8] = b"+++\ntitle = \"Soup\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17T00:00:00Z\n+++\nBody\n";
 const ABOUT: &[u8] = b"---\ntitle: About\nauthor: ana\n---\n";
 
 /// A site whose `main` holds two posts and a page, pulled.
@@ -190,9 +190,9 @@ fn custom_items_are_indexed_counted_and_reported_by_kind() {
         ),
         "{report}"
     );
-    assert!(report.contains("(schema 8)"), "{report}");
+    assert!(report.contains("(schema 9)"), "{report}");
     let report = json(&rebuild(&site, &["--format", "json"]));
-    assert_eq!(report["schema_version"], 8);
+    assert_eq!(report["schema_version"], 9);
     assert_eq!(
         report["custom"],
         serde_json::json!({ "docs": 2, "recipes": 2 })

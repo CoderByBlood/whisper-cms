@@ -122,7 +122,7 @@ impl FieldType {
             Self::Integer => "an integer",
             Self::Decimal => "a number",
             Self::Boolean => "`true` or `false`",
-            Self::Date => "a date",
+            Self::Date => "a date and time in UTC",
             Self::Address => "an `https://` address",
             Self::Media => "a media path or an `https://` address",
             Self::Reference => "the path of an item, such as `recipes/2026/soup`",

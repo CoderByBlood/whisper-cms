@@ -55,12 +55,12 @@ const SETTINGS: &str = "\n[permalinks]\nper_page = 1\n\n[types.recipes]\nname = 
 pub const CONTENT: [(&str, &str); 7] = [
     (
         "content/posts/2025/first.md",
-        "---\ntitle: First\nauthor: ana\nstatus: published\ndate: 2025-12-17\ncategories: [guides]\n\
+        "---\ntitle: First\nauthor: ana\nstatus: published\ndate: 2025-12-17T00:00:00Z\ncategories: [guides]\n\
          tags: [release]\n---\nThe *first* one\n",
     ),
     (
         "content/posts/2025/second.md",
-        "---\ntitle: Second\nauthor: ana\nstatus: published\ndate: 2025-12-18\n\
+        "---\ntitle: Second\nauthor: ana\nstatus: published\ndate: 2025-12-18T00:00:00Z\n\
          categories: [guides]\n---\nThe second one\n",
     ),
     (
@@ -69,7 +69,7 @@ pub const CONTENT: [(&str, &str); 7] = [
     ),
     (
         "content/recipes/2025/soup.md",
-        "---\ntitle: Soup\nauthor: ana\nstatus: published\ndate: 2025-12-16\n\
+        "---\ntitle: Soup\nauthor: ana\nstatus: published\ndate: 2025-12-16T00:00:00Z\n\
          fields:\n  secret: hush\n---\nHot\n",
     ),
     (

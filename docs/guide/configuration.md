@@ -304,7 +304,7 @@ max_count = 100
 | `integer` | A whole number. |
 | `decimal` | A number, finite; whole numbers are accepted. |
 | `boolean` | `true` or `false`. |
-| `date` | A date or date and time without quotes, in the site's time zone unless it gives an offset. |
+| `date` | A date and time in UTC, ending in `Z`, without quotes, such as `2026-12-17T08:30:00Z` ([Dates](content.md#dates)). |
 | `choice` | One of the field's `values`. |
 | `address` | An `https://` address. |
 | `media` | A path under `media/`, such as `2026/soup.jpg`, or an `https://` address. |
