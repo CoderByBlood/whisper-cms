@@ -203,7 +203,9 @@ impl Collected {
                 }
             }
             (Made::Detour(_), Some(_)) => {}
-            (Made::Other, _) | (_, None) => self.0.iter_mut().for_each(|one| one.decision = None),
+            (Made::Endpoint | Made::Other, _) | (_, None) => {
+                self.0.iter_mut().for_each(|one| one.decision = None);
+            }
         }
         self.decided()
             .filter(|(_, _, decision)| *decision == Decision::Applied)

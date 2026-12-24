@@ -1,19 +1,20 @@
 /**
  * The WhisperCMS extension SDK for AssemblyScript: the typed events and commands of host interface
- * 0.3.3, and the theme API (specs/024-extension-sdk/contracts/sdk-assemblyscript.md,
+ * 0.3.4, and the theme API (specs/024-extension-sdk/contracts/sdk-assemblyscript.md,
  * specs/025-theme-runtime/contracts/sdk-assemblyscript.md).
  *
  * A plugin's `assembly/index.ts` exports a function for each event that it handles, named after
  * it: `requestReceived`, `contentResolved`, `responseAnswering`, `responseSent`, `systemStarted`,
- * `systemStopping`; and `start`, if it has one. A theme's exports a function for each route: `home`,
+ * `systemStopping`; and `start`, if it has one. What the function of an endpoint is told and answers is in
+ * `@whispercms/sdk/endpoint`. A theme's exports a function for each route: `home`,
  * `post`, `page`, `authorArchive`, `dateArchive`, `notFound`, and `fallback`, which every theme has, and
  * those that `whispercms.routes` of its `package.json` binds. `whisper extension build` does the rest.
  */
 
 /**
  * The versions of the host interface that this SDK works with. That of a plugin that proposes something
- * is `^0.3.2`, and that of one that emits events or listens to other plugins `^0.3.3`, which
- * `whisper extension build` writes by itself.
+ * is `^0.3.2`, that of one that emits events or listens to other plugins `^0.3.3`, and that of one with
+ * endpoints `^0.3.4`, which `whisper extension build` writes by itself.
  */
 export const HOST_INTERFACE: string = "^0.3";
 

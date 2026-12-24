@@ -1260,12 +1260,14 @@ name = "domain"
 version = "0.1.0"
 dependencies = [
  "base64ct",
+ "hmac",
  "jiff 1.1.1",
  "proptest",
  "semver",
  "serde",
  "serde_json",
  "sha2",
+ "testkit",
  "thiserror 2.0.21",
  "unicode-normalization",
  "url",

@@ -12,6 +12,7 @@ use domain::policy::ExtensionId;
 use domain::template::TemplateLanguage;
 
 use super::accepts::accepts;
+use super::declared_endpoints::endpoints;
 use super::plugin_events::{emits, listens};
 use super::requests::{events, requests};
 use super::routes::routes;
@@ -112,6 +113,13 @@ pub const MANIFEST_SCHEMA: &[Field] = &[
         summary: "The events of other plugins it subscribes to, each a `[listens.\"<publisher>/<plugin>:<name>\"]` table; plugins only.",
     },
     Field {
+        name: "endpoints",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "The addresses it answers itself, each an `[endpoints.<name>]` table; plugins only.",
+    },
+    Field {
         name: "routes",
         kind: FieldKind::StringArray,
         required: false,
@@ -209,6 +217,8 @@ pub(super) struct ManifestRead {
     pub(super) requests: Option<Requests>,
     /// Whether it subscribes to any event, unless a problem hides that.
     pub(super) handles: Option<bool>,
+    /// Whether it has endpoints, unless a problem hides that.
+    pub(super) answers: Option<bool>,
     /// Every problem.
     pub(super) problems: Vec<Problem>,
 }
@@ -269,6 +279,8 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
     );
     let emits = emits(&walk, kind, capabilities.as_ref(), &mut problems);
     let listens = listens(&walk, kind, id.as_ref(), &mut problems);
+    let (own, asked) = (id.as_ref(), capabilities.as_ref());
+    let endpoints = endpoints(&walk, kind, own, asked, &mut problems);
     let routes = take(Some(routes(&walk, kind)), &mut problems);
     let template_language = take(
         walk.leaf("template_language")
@@ -293,6 +305,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
             manifest.events = events.clone().unwrap_or_default();
             manifest.emits = emits.unwrap_or_default();
             manifest.listens = listens.clone().unwrap_or_default();
+            manifest.endpoints = endpoints.clone().unwrap_or_default();
             manifest.routes = routes.flatten();
             manifest.template_language = template_language;
             manifest.scripts = scripts.unwrap_or_default();
@@ -308,6 +321,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
         handles: events
             .zip(listens)
             .map(|(events, listens)| !events.is_empty() || !listens.is_empty()),
+        answers: endpoints.map(|endpoints| !endpoints.is_empty()),
         problems,
     }
 }

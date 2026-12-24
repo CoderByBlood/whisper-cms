@@ -79,11 +79,14 @@ pub enum EntryPoint {
     Event,
     /// For each request that one of a theme's routes answers (specs/025-theme-runtime research R1).
     Route,
+    /// For each request that one of a plugin's endpoints answers (specs/027-plugin-endpoints
+    /// research R1).
+    Endpoint,
 }
 
 impl EntryPoint {
     /// Every entry point there is.
-    pub const ALL: &'static [Self] = &[Self::Start, Self::Event, Self::Route];
+    pub const ALL: &'static [Self] = &[Self::Start, Self::Event, Self::Route, Self::Endpoint];
 
     /// The name of the function that the module exports for it.
     #[must_use]
@@ -92,6 +95,7 @@ impl EntryPoint {
             Self::Start => "whispercms_start",
             Self::Event => "whispercms_event",
             Self::Route => "whispercms_route",
+            Self::Endpoint => "whispercms_endpoint",
         }
     }
 
@@ -100,7 +104,7 @@ impl EntryPoint {
     pub const fn signature(self) -> &'static str {
         match self {
             Self::Start => "() -> ()",
-            Self::Event | Self::Route => "(i32, i32) -> ()",
+            Self::Event | Self::Route | Self::Endpoint => "(i32, i32) -> ()",
         }
     }
 
@@ -111,6 +115,7 @@ impl EntryPoint {
             Self::Start => "start",
             Self::Event => "event",
             Self::Route => "route",
+            Self::Endpoint => "endpoint",
         }
     }
 
@@ -120,6 +125,7 @@ impl EntryPoint {
         match self {
             Self::Start | Self::Event => None,
             Self::Route => Some(ExtensionKind::Theme),
+            Self::Endpoint => Some(ExtensionKind::Plugin),
         }
     }
 }
@@ -199,6 +205,16 @@ const OF_PLUGIN: HostFunction = HostFunction {
     signature: COPY,
 };
 
+/// A function by which a plugin answers at an endpoint: what all of them have in common.
+const OF_ENDPOINT: HostFunction = HostFunction {
+    call: HostCall::EndpointRequest,
+    module: "whispercms:endpoint",
+    capability: Some(Capability::ServeEndpoints),
+    only: Some(ExtensionKind::Plugin),
+    name: "request",
+    signature: COPY,
+};
+
 impl HostInterface {
     /// The functions that extensions can call. Each reads or writes the memory that the module
     /// exports as [`Self::MEMORY`].
@@ -255,6 +271,18 @@ impl HostInterface {
             capability: Some(Capability::EmitEvents),
             name: "emit",
             ..OF_PLUGIN
+        },
+        OF_ENDPOINT,
+        HostFunction {
+            call: HostCall::EndpointMessage,
+            name: "message",
+            ..OF_ENDPOINT
+        },
+        HostFunction {
+            call: HostCall::EndpointAnswer,
+            name: "answer",
+            signature: "(i32, i32, i32, i32) -> (i32)",
+            ..OF_ENDPOINT
         },
     ];
 

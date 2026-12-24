@@ -61,6 +61,7 @@ fn handlers() -> Handlers<Counting> {
             let _ = host.info(&stopping.commit);
         }),
         plugin_events: None,
+        endpoints: None,
     }
 }
 

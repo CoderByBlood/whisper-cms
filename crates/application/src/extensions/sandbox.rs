@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use domain::endpoint::EndpointAnswerLimits;
 use domain::extension::{
     Access, Capability, Ending, EntryPoint, Event, EventName, Health, HostCall, InvocationLimits,
     Phase, Voice,
@@ -44,6 +45,25 @@ pub struct LogLine {
     pub text: String,
 }
 
+/// What the handler of an endpoint answered (specs/027-plugin-endpoints). It is as the extension made
+/// it, but of a head or a content that is larger than [`EndpointAnswerLimits`] says only one byte more
+/// is kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reply {
+    /// Its head, which is to be JSON.
+    pub head: Vec<u8>,
+    /// Its content.
+    pub content: Vec<u8>,
+}
+
+impl Reply {
+    /// The most bytes that are kept of a head, and of a content.
+    pub const KEPT: [usize; 2] = [
+        EndpointAnswerLimits::HEAD + 1,
+        EndpointAnswerLimits::CONTENT + 1,
+    ];
+}
+
 /// What came of running an extension once.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invocation {
@@ -67,6 +87,8 @@ pub struct Invocation {
     /// extension made it, but of one that is larger than
     /// [`AnswerLimits::BYTES`](domain::theme::AnswerLimits::BYTES) only one byte more is kept.
     pub answer: Option<Vec<u8>>,
+    /// What the handler of an endpoint answered last, if it answered.
+    pub reply: Option<Reply>,
 }
 
 impl Invocation {
@@ -83,6 +105,7 @@ impl Invocation {
             refused: BTreeMap::new(),
             not_emitted: BTreeMap::new(),
             answer: None,
+            reply: None,
         }
     }
 }
@@ -101,7 +124,8 @@ pub enum LookupRefusal {
 /// What the handler of a route can ask while it runs (specs/025-theme-runtime
 /// contracts/host-interface.md), and what takes the proposals of the handler of an event
 /// (specs/026-plugin-response-proposals contracts/host-interface.md) and the events that it emits
-/// (specs/081-plugin-events contracts/host-interface.md). It lives as long as one
+/// (specs/081-plugin-events contracts/host-interface.md), and what the handler of an endpoint gets
+/// (specs/027-plugin-endpoints contracts/host-interface.md). It lives as long as one
 /// invocation. What an implementation does not say has no answer.
 pub trait Surroundings {
     /// The answer to `lookup`, as JSON. It has nothing that visitors do not see.
@@ -120,6 +144,11 @@ pub trait Surroundings {
     fn asset(&self, name: &str) -> Option<&str> {
         let _ = name;
         None
+    }
+
+    /// The message that came with the request to an endpoint, byte for byte. Any other call has none.
+    fn message(&self) -> &[u8] {
+        &[]
     }
 
     /// Checks and keeps `proposal`, which was made by `call`: JSON that nothing is known of.
@@ -160,6 +189,60 @@ pub struct RouteCall {
     pub found: String,
 }
 
+/// A request to an endpoint of a plugin, as its handler gets it. Its message is in the
+/// [`Surroundings`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EndpointCall {
+    /// The number of the endpoint, from 0 in the order of the names in the manifest.
+    pub number: usize,
+    /// The request, as JSON.
+    pub request: String,
+}
+
+/// What was handled when a plugin emitted an event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum During {
+    /// An event of WhisperCMS.
+    Event(EventName),
+    /// A request to an endpoint (specs/027-plugin-endpoints).
+    Endpoint,
+}
+
+impl From<EventName> for During {
+    fn from(event: EventName) -> Self {
+        Self::Event(event)
+    }
+}
+
+impl During {
+    /// The phase in which it is handled.
+    #[must_use]
+    pub const fn phase(self) -> Phase {
+        match self {
+            Self::Event(event) => event.phase(),
+            Self::Endpoint => Phase::Endpoint,
+        }
+    }
+
+    /// Whether it says something about the request of a visitor.
+    #[must_use]
+    pub fn of_a_request(self) -> bool {
+        match self {
+            Self::Event(event) => event.of_a_request(),
+            Self::Endpoint => true,
+        }
+    }
+
+    /// Its name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Event(event) => event.as_str(),
+            Self::Endpoint => "endpoint",
+        }
+    }
+}
+
 /// An event that a handler gets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Occurrence {
@@ -169,17 +252,17 @@ pub enum Occurrence {
     Plugin {
         /// The event.
         event: PluginEvent,
-        /// The event of WhisperCMS whose handler emitted it.
-        during: EventName,
+        /// What the handler that emitted it handles.
+        during: During,
     },
 }
 
 impl Occurrence {
-    /// The event of WhisperCMS that is handled, or during which this one was emitted.
+    /// The event of WhisperCMS that is handled, or what was handled when this one was emitted.
     #[must_use]
-    pub const fn during(&self) -> EventName {
+    pub const fn during(&self) -> During {
         match self {
-            Self::Host(event) => event.name(),
+            Self::Host(event) => During::Event(event.name()),
             Self::Plugin { during, .. } => *during,
         }
     }
@@ -212,6 +295,8 @@ pub struct Call {
     pub event: Option<Occurrence>,
     /// The request that it answers, which `whispercms:theme` `request` and `found` give.
     pub route: Option<RouteCall>,
+    /// The request to an endpoint that it answers, which `whispercms:endpoint` `request` gives.
+    pub endpoint: Option<EndpointCall>,
     /// The most units of work that it may do, if the limits of an invocation allow as many.
     pub work: u64,
     /// The most time that it may take, the wait for a free place included, if the limits of an
@@ -227,6 +312,7 @@ impl Call {
             entry: EntryPoint::Start,
             event: None,
             route: None,
+            endpoint: None,
             work: limits.work,
             time: limits.time,
         }
@@ -238,15 +324,16 @@ impl Call {
         Self::of(Occurrence::Host(event), work, time)
     }
 
-    /// The handling of `event` of another plugin, which was emitted `during` one of WhisperCMS, with at
+    /// The handling of `event` of another plugin, which was emitted `during` something, with at
     /// most `work` and `time`.
     #[must_use]
-    pub const fn plugin_event(
+    pub fn plugin_event(
         event: PluginEvent,
-        during: EventName,
+        during: impl Into<During>,
         work: u64,
         time: Duration,
     ) -> Self {
+        let during = during.into();
         Self::of(Occurrence::Plugin { event, during }, work, time)
     }
 
@@ -255,6 +342,7 @@ impl Call {
             entry: EntryPoint::Event,
             event: Some(event),
             route: None,
+            endpoint: None,
             work,
             time,
         }
@@ -267,6 +355,20 @@ impl Call {
             entry: EntryPoint::Route,
             event: None,
             route: Some(route),
+            endpoint: None,
+            work: limits.work,
+            time: limits.time,
+        }
+    }
+
+    /// The answering of `endpoint`, with `limits`.
+    #[must_use]
+    pub const fn endpoint(endpoint: EndpointCall, limits: &InvocationLimits) -> Self {
+        Self {
+            entry: EntryPoint::Endpoint,
+            event: None,
+            route: None,
+            endpoint: Some(endpoint),
             work: limits.work,
             time: limits.time,
         }
@@ -275,10 +377,10 @@ impl Call {
     /// The phase in which it runs, which says what it may call.
     #[must_use]
     pub fn phase(&self) -> Phase {
-        let otherwise = if self.route.is_some() {
-            Phase::Answer
-        } else {
-            Phase::Start
+        let otherwise = match (&self.route, &self.endpoint) {
+            (Some(_), _) => Phase::Answer,
+            (_, Some(_)) => Phase::Endpoint,
+            _ => Phase::Start,
         };
         self.event
             .as_ref()
@@ -286,14 +388,23 @@ impl Call {
     }
 
     /// Whether it may make `call`: what its phase allows, but what handles an event of a plugin may
-    /// not emit another (specs/081-plugin-events research R5).
+    /// not emit another (specs/081-plugin-events research R5), and at an endpoint may only read its
+    /// event and write to the log (specs/027-plugin-endpoints research R7).
     #[must_use]
     pub fn allows(&self, call: HostCall) -> bool {
-        let second = matches!(self.event, Some(Occurrence::Plugin { .. }));
-        self.phase().allows(call) && !(second && call == HostCall::EventsEmit)
+        match &self.event {
+            Some(Occurrence::Plugin {
+                during: During::Endpoint,
+                ..
+            }) => matches!(call, HostCall::EventsRead | HostCall::LogWrite),
+            Some(Occurrence::Plugin { .. }) => {
+                self.phase().allows(call) && call != HostCall::EventsEmit
+            }
+            _ => self.phase().allows(call),
+        }
     }
 
-    /// The number of the event or of the route, and the length of the event's or the request's data,
+    /// The number of the event, of the route, or of the endpoint, and the length of the event's or the request's data,
     /// which the entry point gets. The start gets nothing.
     #[must_use]
     pub fn arguments(&self) -> Option<(i32, i32)> {
@@ -304,6 +415,10 @@ impl Call {
             .or_else(|| {
                 let route = self.route.as_ref();
                 route.map(|route| (small(route.number), small(route.request.len())))
+            })
+            .or_else(|| {
+                let endpoint = self.endpoint.as_ref();
+                endpoint.map(|one| (small(one.number), small(one.request.len())))
             })
     }
 }

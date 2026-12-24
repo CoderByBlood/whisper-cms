@@ -75,7 +75,7 @@ pub fn link<S: Surroundings>(linker: &mut Linker<Host<'_, S>>, access: &Access) 
                 &[(content, granted)],
             ) {
                 Some(refused) => Ok(refused),
-                None => copy(caller, 0, address, capacity, |host| &host.given),
+                None => copy(caller, 0, address, capacity, |host| host.given.as_bytes()),
             };
         let _ = linker.func_wrap(CONTENT, "find", find);
         let _ = linker.func_wrap(CONTENT, "read", read);
@@ -94,7 +94,7 @@ fn routed<S>(
         return Ok(OUT_OF_PHASE);
     }
     copy(caller, 0, address, capacity, |host| {
-        host.call.route.as_ref().map_or("", &text)
+        host.call.route.as_ref().map_or("", &text).as_bytes()
     })
 }
 
@@ -116,7 +116,7 @@ fn asset<S: Surroundings>(
     };
     caller.data_mut().asset = found;
     copy(caller, length as usize, address, capacity, |host| {
-        &host.asset
+        host.asset.as_bytes()
     })
 }
 

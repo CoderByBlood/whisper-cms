@@ -25,8 +25,8 @@ impl AnswerLimits {
 /// Why a header is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum HeaderProblem {
-    /// A theme may not set it.
-    #[error("it is none that a theme may set")]
+    /// It is none of those that may be set.
+    #[error("it is not one that may be set")]
     Name,
     /// Its value is empty, too long, or has something other than visible ASCII characters and
     /// single spaces inside.

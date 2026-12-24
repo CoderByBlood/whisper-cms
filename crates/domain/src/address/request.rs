@@ -209,7 +209,7 @@ fn below_origin<'a>(request: &'a str, base: &BaseAddress) -> Result<&'a str, Mal
 
 /// The written segments of `path`, which starts with `/`: none for `/`. A path without a trailing
 /// `/` has the same segments as with one.
-fn split(path: &str) -> Result<Vec<&str>, Malformed> {
+pub(super) fn split(path: &str) -> Result<Vec<&str>, Malformed> {
     let inner = path.get(1..).unwrap_or_default();
     if inner.is_empty() {
         return Ok(Vec::new());
@@ -224,7 +224,7 @@ fn split(path: &str) -> Result<Vec<&str>, Malformed> {
 }
 
 /// One written segment, percent-decoded, checked, and composed.
-fn decode(written: &str) -> Result<String, Malformed> {
+pub(super) fn decode(written: &str) -> Result<String, Malformed> {
     let text = unescape(written)?;
     checked(&text).map_err(|error| match error {
         InvalidValue::ControlCharacter => Malformed::ControlCharacter,

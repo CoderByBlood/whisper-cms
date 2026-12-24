@@ -1,9 +1,10 @@
-//! The events of plugins that a project declares, checked as its manifest will be
-//! (specs/081-plugin-events contracts/sdk.md).
+//! The events of plugins and the endpoints that a project declares, checked as its manifest will be
+//! (specs/081-plugin-events contracts/sdk.md, specs/027-plugin-endpoints contracts/sdk.md).
 
 use std::collections::BTreeMap;
 
 use domain::configuration::InvalidValue;
+use domain::endpoint::{Endpoint, EndpointName, Endpoints, WrittenEndpoint};
 use domain::extension::ShownText;
 use domain::plugin_event::{
     Declaration, EventShape, LocalEventName, PluginEventName, ValueName, ValueUse,
@@ -77,5 +78,34 @@ impl Declared {
             Some(_) => Err(refused(name, "it is listened to twice")),
             None => Ok(()),
         }
+    }
+}
+
+/// The endpoints of a plugin, one by one.
+#[derive(Debug, Default)]
+pub struct Serving(BTreeMap<EndpointName, Endpoint>);
+
+impl Serving {
+    /// Adds the endpoint `name`, as it is `written`.
+    pub fn add(&mut self, name: &str, written: &WrittenEndpoint<'_>) -> Result<(), String> {
+        let refused = |what: &str| format!("the endpoint `{name}` is refused: {what}");
+        let checked =
+            EndpointName::new(name).map_err(|error| refused(&format!("its name {error}")))?;
+        let endpoint = Endpoint::read(written).map_err(|problems| {
+            let problems: Vec<_> = problems.iter().map(ToString::to_string).collect();
+            refused(&problems.join("; "))
+        })?;
+        match self.0.insert(checked, endpoint) {
+            Some(_) => Err(refused("it is declared twice")),
+            None => Ok(()),
+        }
+    }
+
+    /// All of them, together.
+    pub fn all(self) -> Result<Endpoints, String> {
+        Endpoints::new(self.0).map_err(|conflicts| {
+            let conflicts: Vec<_> = conflicts.iter().map(ToString::to_string).collect();
+            conflicts.join("\n")
+        })
     }
 }

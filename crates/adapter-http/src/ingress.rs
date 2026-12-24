@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use domain::address::HEALTH_ADDRESS;
 use domain::configuration::BaseAddress;
+use domain::endpoint::{EndpointTable, Found};
 use domain::ingress::{CorsRules, RateLimit, TrustedProxies, Visitor, VisitorAddress};
 use domain::serving_way::HostRole;
 use hyper::body::Body;
@@ -32,7 +33,7 @@ use crate::server::{Limits, Port};
 use check::Against;
 use cors::Sharing;
 use visitors::{Allowances, Connections, Shares};
-pub(crate) use visitors::{Forgetting, Place, Share};
+pub(crate) use visitors::{Forgetting, Place, Preparing, Share};
 
 /// Where proxies say whom they pass a request on for.
 const X_FORWARDED_FOR: HeaderName = HeaderName::from_static("x-forwarded-for");
@@ -79,8 +80,8 @@ impl Way {
     }
 }
 
-/// What a request that passed every check asks for. Its other headers have no effect, and its body
-/// is not read.
+/// What a request that passed every check asks for. Unless it is for an endpoint, its other headers
+/// have no effect, and its body is not read.
 pub(crate) struct Admitted {
     /// Whether only the head of the answer is wanted.
     head_only: bool,
@@ -92,7 +93,7 @@ pub(crate) struct Admitted {
 }
 
 impl Admitted {
-    /// The request, which the checks have found to be a `GET` or `HEAD`.
+    /// The request, which the checks have found to be a `GET` or `HEAD`, or for an endpoint.
     fn of<B>(request: &Request<B>, way: Way) -> Self {
         let head_only = way == Way::Head;
         Self {
@@ -145,7 +146,7 @@ fn values<B>(request: &Request<B>, name: impl AsHeaderName) -> Vec<String> {
 }
 
 /// Why a request is answered without asking the site.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Refusal {
     /// The visitor has used their allowance up, and may ask again after this time.
     RateLimited(Duration),
@@ -156,13 +157,17 @@ enum Refusal {
     /// Not a refusal, but a browser's question whether another website may ask.
     Preflight,
     BadMethod,
+    /// The endpoints there have these methods.
+    OtherMethod(String),
+    /// Nothing is at this address of the server.
+    Nothing,
     /// The host is not the site's.
     Misdirected,
     TooManyHeaders,
 }
 
 impl Refusal {
-    const fn outcome(self) -> Outcome {
+    const fn outcome(&self) -> Outcome {
         match self {
             Self::RateLimited(_) => Outcome::RateLimited,
             Self::BadHost => Outcome::BadHost,
@@ -170,7 +175,8 @@ impl Refusal {
             Self::AddressTooLong => Outcome::AddressTooLong,
             Self::BodyTooLarge => Outcome::BodyTooLarge,
             Self::Preflight => Outcome::Preflight,
-            Self::BadMethod => Outcome::BadMethod,
+            Self::BadMethod | Self::OtherMethod(_) => Outcome::BadMethod,
+            Self::Nothing => Outcome::NotFound,
             Self::Misdirected => Outcome::Misdirected,
             Self::TooManyHeaders => Outcome::HeadTooLarge,
         }
@@ -187,6 +193,8 @@ impl Refusal {
             Self::BodyTooLarge => pages::body_too_large(),
             Self::Preflight => pages::nothing(),
             Self::BadMethod => pages::bad_method(),
+            Self::OtherMethod(methods) => pages::other_method(&methods),
+            Self::Nothing => pages::not_found(),
             Self::Misdirected => pages::misdirected(),
             Self::TooManyHeaders => pages::too_many_headers(),
         }
@@ -194,9 +202,9 @@ impl Refusal {
 }
 
 /// What was decided of a request.
-pub(crate) struct Decided {
+pub(crate) struct Decided<'a> {
     pub(crate) way: Way,
-    /// Whether it has a body, which is not read, so that its connection cannot be used again.
+    /// Whether it has a body. Unless that is read, its connection cannot be used again.
     pub(crate) has_body: bool,
     /// What its answer tells browsers.
     pub(crate) telling: Telling,
@@ -204,6 +212,8 @@ pub(crate) struct Decided {
     pub(crate) visitor: Option<VisitorAddress>,
     /// The request, or its answer when it is not admitted.
     pub(crate) admitted: Result<Admitted, (Outcome, Page)>,
+    /// The endpoint that it is for, if it is.
+    pub(crate) endpoint: Option<Found<'a>>,
 }
 
 /// What the answer to one request tells browsers besides itself.
@@ -286,32 +296,40 @@ impl Ingress {
         self.allowances.as_ref().map(Forgetting::of)
     }
 
-    /// Decides whether `request`, which came from the machine `peer` to `port`, is admitted.
-    pub(crate) fn decide<B: Body>(
+    /// Decides whether `request`, which came from the machine `peer` to `port`, is admitted, on a server
+    /// that has these `endpoints`.
+    pub(crate) fn decide<'a, B: Body>(
         &self,
         peer: IpAddr,
         port: &Port,
+        endpoints: &'a EndpointTable,
         request: &Request<B>,
-    ) -> Decided {
+    ) -> Decided<'a> {
         let way = Way::of(request.method());
         let visitor = self.visitor(peer, request);
         let against = Against {
             address_bytes: self.address_bytes,
             body_bytes: self.body_bytes,
             port,
+            endpoints,
         };
         let checked = self
             .within_allowance(visitor)
             .and_then(|()| check::check(request, way, &against));
         let base = &self.rules.base_address;
-        let preflight = checked == Err(Refusal::Preflight);
+        let preflight = matches!(checked, Err(Refusal::Preflight));
         let redirects = matches!(port, Port::Redirect { .. });
         let telling = Telling {
             sharing: (!redirects).then(|| Sharing::of(&self.rules.cors, base, request, preflight)),
             encrypted_only: !redirects && base.is_encrypted(),
         };
+        let (checked, endpoint) = match checked {
+            Ok((role, endpoint)) => (Ok(role), endpoint),
+            Err(refusal) => (Err(refusal), None),
+        };
         Decided {
             way,
+            endpoint,
             has_body: !request.body().is_end_stream(),
             telling,
             visitor,

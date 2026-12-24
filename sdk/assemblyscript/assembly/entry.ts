@@ -15,6 +15,7 @@ import {
 } from "./events";
 import { log } from "./log";
 import { Answer } from "./answer";
+import { Answer as EndpointAnswer, EndpointRequest, readEndpoint } from "./endpoint";
 import { Request, readRequest } from "./theme";
 import { themeAnswer } from "./host";
 import { PluginValues } from "./plugin-events";
@@ -152,6 +153,28 @@ export function route(number: i32, length: i32, handlers: RouteHandler[]): void 
 /** Writes why the route `number` could not be answered at the error level, and traps. */
 function refuse(number: i32, why: string): void {
   log.error("route " + number.toString() + " could not be answered: " + why);
+  unreachable();
+}
+
+/** The function of a plugin that answers at an endpoint. */
+export type EndpointHandler = (request: EndpointRequest) => EndpointAnswer;
+
+/**
+ * Answers the request to the endpoint numbered `number`, whose data has `length` bytes, with its handler of
+ * `handlers`. A request that cannot be read is written to the log, and the invocation traps.
+ */
+export function endpoint(number: i32, length: i32, handlers: EndpointHandler[]): void {
+  if (number < 0 || number >= handlers.length) {
+    return unanswered(number, "the plugin has no such endpoint");
+  }
+  const request = readEndpoint(length);
+  if (request == null) return unanswered(number, "its request cannot be read");
+  handlers[number](request).send();
+}
+
+/** Writes why the endpoint `number` could not be answered at the error level, and traps. */
+function unanswered(number: i32, why: string): void {
+  log.error("endpoint " + number.toString() + " could not be answered: " + why);
   unreachable();
 }
 

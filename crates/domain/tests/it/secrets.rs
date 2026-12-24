@@ -3,10 +3,13 @@
 
 use domain::REDACTED;
 use domain::configuration::{EnvironmentName, InvalidValue};
+use domain::policy::ExtensionId;
+use domain::proof::SecretLabel;
 use domain::secrets::{KeyCheck, ProtectionKey, SecretName, SecretRecord, SecretValue, Secrets};
 use std::fmt::Write as _;
 
 use jiff::Timestamp;
+use proptest::prelude::*;
 
 type TestResult = Result<(), InvalidValue>;
 
@@ -63,6 +66,37 @@ fn secret_names_follow_their_rule() -> TestResult {
         }
     }
     Ok(())
+}
+
+#[test]
+fn a_secret_of_a_plugin_has_a_name_that_no_other_plugin_shares() -> TestResult {
+    let label = SecretLabel::new("signing-key")?;
+    let name = |id: &str| -> Result<String, InvalidValue> {
+        SecretName::of_plugin(&ExtensionId::parse(id)?, &label).map(|name| name.to_string())
+    };
+    assert_eq!(name("acme/shop")?, "plugin.acme.shop.signing-key");
+    assert_eq!(name("1a.b/c_d")?, "plugin.1a_.b.c__d.signing-key");
+    let long = format!("{}/{}", "a".repeat(64), "b".repeat(44));
+    assert_eq!(name(&long)?.len(), 128);
+    let too_long = InvalidValue::TooLong {
+        max: 128,
+        found: 129,
+    };
+    assert_eq!(name(&format!("{long}b")), Err(too_long));
+    Ok(())
+}
+
+proptest! {
+    #[test]
+    fn different_plugins_and_labels_give_different_names(
+        one in ("[ab][ab._]{0,4}/[ab][ab._]{0,4}", "[ab]{1,2}"),
+        another in ("[ab][ab._]{0,4}/[ab][ab._]{0,4}", "[ab]{1,2}"),
+    ) {
+        let name = |(id, label): &(String, String)| {
+            SecretName::of_plugin(&ExtensionId::parse(id).unwrap(), &SecretLabel::new(label).unwrap())
+        };
+        prop_assert_eq!(name(&one) == name(&another), one == another);
+    }
 }
 
 #[test]

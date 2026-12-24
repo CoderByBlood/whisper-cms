@@ -106,7 +106,8 @@ impl<L, T> LoadedExtensions<L, T> {
     }
 
     /// Identifies which packages are loaded with which capabilities, which are refused for what
-    /// reason, and who subscribes to which events.
+    /// reason, who subscribes to which events, and which endpoints
+    /// are registered.
     #[must_use]
     pub fn fingerprint(&self) -> Fingerprint {
         let loaded = self.loaded.iter().map(|one| {
@@ -119,6 +120,7 @@ impl<L, T> LoadedExtensions<L, T> {
             .map(|package| format!("{} refused {}\n", package.place, package.reason));
         let mut text: String = loaded.chain(refused).collect();
         text.push_str(&super::subscriptions(self).text());
+        text.push_str(&super::endpoint_table(self).text());
         Fingerprint::of(text.as_bytes())
     }
 }

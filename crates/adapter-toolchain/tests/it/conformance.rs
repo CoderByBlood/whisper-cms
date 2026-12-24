@@ -5,6 +5,7 @@ use std::fs;
 
 use adapter_toolchain::{Compilers, Folders};
 use application::extensions::RawSettings;
+use domain::endpoint::{Endpoint, EndpointName, Endpoints, WrittenEndpoint, WrittenProof};
 use domain::extension::project::Language;
 use domain::extension::{EventName, ShownText};
 use domain::plugin_event::{
@@ -36,6 +37,76 @@ fn small_routes(first: [&str; 3]) -> Result<Routes, String> {
     let routes: Result<Vec<Route>, _> = all.map(Route::parse).collect();
     let routes = routes.map_err(|error| error.to_string())?;
     Routes::new(routes).map_err(|problems| format!("{problems:?}"))
+}
+
+/// The endpoints of the fixture `endpoints`.
+fn served() -> Result<Endpoints, String> {
+    let read = |path| WrittenEndpoint {
+        method: Some("GET"),
+        path: Some(path),
+        ..WrittenEndpoint::default()
+    };
+    let gets = |path| WrittenEndpoint {
+        method: Some("POST"),
+        ..read(path)
+    };
+    let proven = |path, signature, token, secret| WrittenEndpoint {
+        proof: Some(WrittenProof {
+            signature,
+            token,
+            secret: Some(secret),
+        }),
+        ..gets(path)
+    };
+    let signed = |path, form| proven(path, Some(form), None, "signing");
+    let status = "Answers with a status alone, or leads to another address.";
+    let all = [
+        (
+            "status",
+            WrittenEndpoint {
+                description: Some(status),
+                ..read("status/{code}")
+            },
+        ),
+        ("kinds", read("kinds/{kind}")),
+        ("shorts", read("shorts/{which}")),
+        ("wrong", read("wrong/{which}")),
+        (
+            "echo",
+            WrittenEndpoint {
+                description: Some("Says what it was told."),
+                headers: vec!["x-kind", "webhook-id"],
+                largest_message: Some(64),
+                ..gets("echo/{name}/{other}")
+            },
+        ),
+        (
+            "which-are-text",
+            WrittenEndpoint {
+                description: Some("Says which parts of the message are text."),
+                largest_message: Some(1 << 20),
+                ..gets("texts")
+            },
+        ),
+        ("github", signed("github", "github")),
+        ("stripe", signed("stripe", "stripe")),
+        ("shopify", signed("shopify", "shopify")),
+        ("slack", signed("slack", "slack")),
+        ("standard", signed("standard", "standard-webhooks")),
+        (
+            "token",
+            proven("token", None, Some("x-gitlab-token"), "gitlab"),
+        ),
+    ];
+    let all: Result<_, String> = all
+        .iter()
+        .map(|(name, written)| {
+            let name = EndpointName::new(name).map_err(|error| error.to_string())?;
+            let read = Endpoint::read(written).map_err(|problems| format!("{problems:?}"))?;
+            Ok((name, read))
+        })
+        .collect();
+    Endpoints::new(all?).map_err(|conflicts| format!("{conflicts:?}"))
 }
 
 /// The shape of the event `everything.sent` of the fixture `emitter`: a value of every type, and one more
@@ -138,6 +209,7 @@ fn the_compilers_say_which_events_of_plugins_a_project_declares() -> Result<(), 
                     handled,
                     emits,
                     listens,
+                    endpoints: None,
                     routes: None,
                 },
             )?;
@@ -164,6 +236,13 @@ fn the_compilers_conform_in_both_languages() -> Result<(), String> {
         name: Some("Small theme".to_owned()),
         ..hello("Answers the front page, posts, categories, and an address of its own.")
     };
+    let answers = RawSettings {
+        id: Some("fixtures/endpoints".to_owned()),
+        name: Some("Endpoints".to_owned()),
+        optional: vec!["log".to_owned()],
+        ..hello("Answers with every status, type, and header, and to every form of proof.")
+    };
+    let served = served()?;
     for (language, folder, routes) in [
         (Language::Rust, "rust", &in_rust),
         (
@@ -175,6 +254,7 @@ fn the_compilers_conform_in_both_languages() -> Result<(), String> {
         for (name, settings, handled, routes) in [
             ("hello", &settings, &handled, None),
             ("theme-small", &small, &BTreeSet::new(), Some(routes)),
+            ("endpoints", &answers, &BTreeSet::new(), None),
         ] {
             toolchain::check(
                 &Compilers::new(),
@@ -188,6 +268,7 @@ fn the_compilers_conform_in_both_languages() -> Result<(), String> {
                     handled,
                     emits: None,
                     listens: None,
+                    endpoints: (name == "endpoints").then_some(&served),
                     routes,
                 },
             )?;

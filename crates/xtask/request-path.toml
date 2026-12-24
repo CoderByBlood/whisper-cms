@@ -19,6 +19,7 @@ crates = [
 # Nothing a root uses, directly or through other modules, may name one of `gateway_modules`.
 roots = [
     "application::extensions::emitting",
+    "application::extensions::endpoints",
     "application::proposals",
     "application::serving",
     "application::themes",

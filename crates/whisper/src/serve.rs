@@ -24,17 +24,21 @@ use application::certificates::Step;
 use application::configuration::ProblemCode;
 use application::configuration::{Overrides, load_settings};
 use application::content::Formats;
-use application::extensions::{CheckedPackage, EventBus, LoadedExtensions, subscriptions};
+use application::extensions::{
+    CheckedPackage, EventBus, LoadedExtensions, Registered, SecretProblem, SecretWarning,
+    endpoint_table, subscriptions, take_secrets,
+};
 use application::index::{IndexStore, RebuildError};
 use application::proposals::{Mode, Proposing};
 use application::repository::SecretCredentials;
+use application::secrets::{TrustedReader, read_secret};
 use application::serving::{
     IndexUse, ServedSite, ServedState, StartError, StartPorts, StartStep, StartWarning, Started,
     start,
 };
 use application::themes::{ActiveTheme, BuiltInPages, NotShown, Themes};
 use domain::certificate::CertificateFacts;
-use domain::configuration::{Environments, InstanceSettings, SiteConfiguration};
+use domain::configuration::{EnvironmentName, Environments, InstanceSettings, SiteConfiguration};
 use domain::extension::{Capability, EXTENSIONS_DIRECTORY, EventName, FileRole, Subscriber};
 use domain::ingress::TrustedProxies;
 use domain::plugin_event::PluginEventName;
@@ -47,6 +51,7 @@ use serde_json::{Value, json};
 
 use crate::certificate::{Keeper, KeptFor, NoCertificate};
 use crate::cli::{ReportFormat, ServeArgs};
+use crate::extension::endpoints::{json, lines};
 use crate::instance::{current_directory, overrides, settings_location, variable};
 use crate::rebuild_index::{items, rebuild_status, refuse_invalid};
 use crate::report::{ExitStatus, render};
@@ -294,9 +299,14 @@ fn prepare(
         ExitStatus::CannotCreate
     })?;
     let named = site.theme().cloned();
+    let registered = endpoints(&extensions, &state.environment, (&store, &keys), metrics);
+    let origin = site.base_address().origin();
+    if format == ReportFormat::Human {
+        print(&endpoints_lines(&registered, &origin));
+    }
     let told = (
         theme_json(named.as_ref(), &extensions),
-        extensions_json(&extensions),
+        extensions_json(&extensions, &registered, &origin),
     );
     let themes = Themes {
         sandbox: WasmSandbox::default(),
@@ -324,13 +334,91 @@ fn prepare(
         extensions,
         state.commit.clone(),
         proposing,
-    );
+    )
+    .with_endpoints(WasmSandbox::default(), registered);
     open(
         (format, mode),
         settings,
         site,
         ((state, used, told), events),
         (store, keys),
+    )
+}
+
+/// The endpoints that `extensions` may have, with the secrets of `environment` that their proofs need.
+/// Warns of those that are not there: such an endpoint is not available.
+fn endpoints(
+    extensions: &Extensions,
+    environment: &EnvironmentName,
+    (store, keys): (&FileSecretsStore, &AnyKeySource),
+    metrics: &OtelMetrics,
+) -> Registered {
+    let table = endpoint_table(extensions);
+    let reader = TrustedReader::EndpointProofs;
+    let (proofs, warnings) = take_secrets(&table, |name| {
+        read_secret(store, keys, metrics, reader, environment, name)
+    });
+    for warning in &warnings {
+        warn(&secret_text(warning, environment));
+    }
+    Registered::new(table, proofs)
+}
+
+/// The endpoints that are `registered` on the site at `origin`, each with what callers need, and
+/// whether the server has it.
+fn endpoints_lines(registered: &Registered, origin: &str) -> String {
+    let plugins = registered.table().plugins().iter();
+    let plugins = plugins.filter(|(_, endpoints)| !endpoints.is_empty());
+    let lines = plugins.map(|(id, endpoints)| {
+        let state = |name: &_| {
+            if registered.has_secret(id, name) {
+                ""
+            } else {
+                ", which is not there"
+            }
+        };
+        format!(
+            "endpoints   {id}\n{}",
+            lines(id, endpoints, Some(origin), state)
+        )
+    });
+    lines.collect::<Vec<_>>().concat()
+}
+
+/// The same as docs/schemas/serve.schema.json describes it.
+fn endpoints_json(registered: &Registered, origin: &str) -> Value {
+    let plugins = registered.table().plugins().iter();
+    let all = plugins.flat_map(|(id, endpoints)| {
+        let all = endpoints.all().iter();
+        all.map(move |(name, endpoint)| {
+            let available = endpoint.proof().is_none() || registered.has_secret(id, name);
+            let mut one = json(id, (name, endpoint), Some(origin));
+            one.as_object_mut().into_iter().for_each(|one| {
+                one.insert("extension".to_owned(), json!(id.to_string()));
+                one.insert("available".to_owned(), json!(available));
+            });
+            one
+        })
+    });
+    all.collect()
+}
+
+/// What the operator is told of an endpoint without its secret for `environment`, and what they can do.
+fn secret_text(warning: &SecretWarning, environment: &EnvironmentName) -> String {
+    let SecretWarning {
+        plugin,
+        endpoint,
+        secret,
+        problem,
+    } = warning;
+    let problem = match problem {
+        SecretProblem::Unread(error) => error.to_string(),
+        SecretProblem::Unfit(error) => format!("the secret `{secret}` {error}"),
+    };
+    format!(
+        "warning: the endpoint `{endpoint}` of {plugin} is not available, as it cannot check proofs: \
+         {problem}\n  = help: store the secret with `whisper secret set {secret} --environment \
+         {environment}`, and start the server again\n"
     )
 }
 
@@ -813,7 +901,7 @@ fn handlers(found: &Extensions) -> Vec<(&'static str, Vec<String>)> {
 }
 
 /// `found` as docs/schemas/serve.schema.json describes it.
-fn extensions_json(found: &Extensions) -> Value {
+fn extensions_json(found: &Extensions, endpoints: &Registered, origin: &str) -> Value {
     let loaded: Vec<Value> = found
         .loaded
         .iter()
@@ -876,6 +964,7 @@ fn extensions_json(found: &Extensions) -> Value {
         "refused": refused,
         "handlers": handlers,
         "plugin_events": plugin_events,
+        "endpoints": endpoints_json(endpoints, origin),
     })
 }
 

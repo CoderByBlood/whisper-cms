@@ -3,9 +3,11 @@
 
 use std::time::Duration;
 
-use domain::extension::{EventName, InvocationLimits, RequestBudget, Subscriber, Subscriptions};
+use domain::extension::{InvocationLimits, RequestBudget, Subscriber, Subscriptions};
 use domain::plugin_event::{Emission, PluginEvent, PluginEventName};
 use domain::policy::ExtensionId;
+
+use super::During;
 
 /// What a handler that came to its end emitted.
 #[derive(Debug)]
@@ -45,11 +47,11 @@ pub(super) struct Plan<'a> {
 }
 
 impl<'a> Plan<'a> {
-    /// The plan for what was `emitted` `during` an event of WhisperCMS. During one of a request, only
+    /// The plan for what was `emitted` `during` something. During a request, only
     /// subscribers that may observe requests are told, as an event may say something about it.
     pub(super) fn of(
         emitted: &'a Emitted<'_>,
-        during: EventName,
+        during: During,
         subscriptions: &'a Subscriptions,
     ) -> Self {
         let hears = |one: &&Subscriber| one.observes || !during.of_a_request();

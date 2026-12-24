@@ -542,6 +542,7 @@ fn trusted_readers_have_telemetry_names() {
     assert_eq!(TrustedReader::GitRemote.as_str(), "git_remote");
     assert_eq!(TrustedReader::CommitSigner.as_str(), "commit_signer");
     assert_eq!(TrustedReader::ModelGateway.as_str(), "model_gateway");
+    assert_eq!(TrustedReader::EndpointProofs.as_str(), "endpoint_proofs");
 }
 
 #[test]

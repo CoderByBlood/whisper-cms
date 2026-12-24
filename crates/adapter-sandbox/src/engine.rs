@@ -50,12 +50,19 @@ impl WasmSandbox {
 pub struct PreparedModule {
     engine: Engine,
     module: Module,
-    /// Whether it asks for the functions of themes, for those that propose, and for that which
-    /// emits, which cost every invocation if they are offered.
-    themed: bool,
-    proposes: bool,
-    emits: bool,
+    /// Whether it asks for the functions of each of [`GROUPS`], which cost every invocation if they are
+    /// offered.
+    asks: [bool; 4],
 }
+
+/// The modules of functions that are only offered to a module that asks for them: those of themes, those
+/// that propose, that which emits, and those of endpoints. [`Run::play`] offers them in this order.
+const GROUPS: [&[&str]; 4] = [
+    &crate::theme::MODULES,
+    &crate::proposals::MODULES,
+    &crate::events::MODULES,
+    &crate::endpoint::MODULES,
+];
 
 impl fmt::Debug for PreparedModule {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -78,9 +85,7 @@ impl Sandbox for WasmSandbox {
                     imports.any(|import| modules.contains(&import.module()))
                 };
                 PreparedModule {
-                    themed: asks(&crate::theme::MODULES),
-                    proposes: asks(&crate::proposals::MODULES),
-                    emits: asks(&crate::events::MODULES),
+                    asks: GROUPS.map(asks),
                     engine,
                     module,
                 }
@@ -122,6 +127,7 @@ impl Sandbox for WasmSandbox {
             refused: host.refused,
             not_emitted: host.not_emitted,
             answer: host.answer,
+            reply: host.reply,
         }
     }
 }
@@ -178,10 +184,12 @@ impl<'a, S: Surroundings> Run<'a, S> {
         self.store.limiter(|host| host);
         let mut linker = Linker::new(&module.engine);
         link(&mut linker, access);
-        let more: [(bool, Offer<'a, S>); 3] = [
-            (module.themed, crate::theme::link),
-            (module.proposes, crate::proposals::link),
-            (module.emits, crate::events::link),
+        let [themed, proposes, emits, answers] = module.asks;
+        let more: [(bool, Offer<'a, S>); 4] = [
+            (themed, crate::theme::link),
+            (proposes, crate::proposals::link),
+            (emits, crate::events::link),
+            (answers, crate::endpoint::link),
         ];
         for (_, link) in more.into_iter().filter(|(asks, _)| *asks) {
             link(&mut linker, access);

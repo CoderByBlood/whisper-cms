@@ -140,6 +140,9 @@ fn every_reason_to_refuse_a_package_is_documented_with_what_to_do() {
         ProblemCode::RouteTaken,
         ProblemCode::AssetsTaken,
         ProblemCode::NotForKind,
+        ProblemCode::Endpoint,
+        ProblemCode::EndpointsWithoutHandler,
+        ProblemCode::HandlerWithoutEndpoints,
         ProblemCode::EventsWithoutHandler,
         ProblemCode::HandlerWithoutEvents,
         ProblemCode::UnknownImport,
@@ -544,9 +547,9 @@ fn every_example_taken_from_a_file_is_that_file_byte_for_byte() {
         let wanted = std::fs::read_to_string(&path).unwrap();
         assert_eq!(*text, wanted, "{path}");
     }
-    // Nothing builds an example of AssemblyScript but the tests that build its file, and `proposals_docs` and
-    // `plugin_events_docs` of the crate `whisper`, which build those that are named for them.
-    let built: usize = ["proposals", "emits", "listens"]
+    // Nothing builds an example of AssemblyScript but the tests that build its file, and `proposals_docs`,
+    // `plugin_events_docs`, and `endpoints_docs` of the crate `whisper`, which build those that are named for them.
+    let built: usize = ["proposals", "emits", "listens", "endpoints"]
         .iter()
         .map(|name| format!("<!-- {name}: assemblyscript assembly/"))
         .map(|start| DOCS.matches(&start).count())

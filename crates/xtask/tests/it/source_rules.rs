@@ -5,7 +5,7 @@ use crate::temp;
 
 use xtask::{
     ConfigFile, GuardrailName, Outcome, ProcessRunner, SourceFile, assemblyscript_findings, check,
-    source_rule_findings,
+    endpoint_findings, source_rule_findings,
 };
 
 use temp::temp_workspace;
@@ -753,4 +753,109 @@ export function send(answer: Answer): void {
         sdk_findings(&[("a.ts", sdk)], &["status page"]),
         [status, unreached(15)]
     );
+}
+
+#[test]
+fn what_plugins_use_of_endpoints_needs_a_fixture_but_not_what_the_entry_calls() {
+    let endpoint = "/** A. */\nexport function readIt(): void {}\n/** B. */\nexport class Used {}\n/** C. */\nexport class Lost {}\n";
+    let entry = "import { readIt, Lost } from \"./endpoint\";\nconst request = readIt();\n";
+    assert_eq!(
+        sdk_findings(&[("endpoint.ts", endpoint), ("entry.ts", entry)], &["Used"]),
+        [finding(
+            "AssemblyScript export in no fixture",
+            "sdk/assemblyscript/assembly/endpoint.ts:6"
+        )]
+    );
+}
+
+const HOST: &str = "\
+pub const CONTENT: usize = 1 << 20;
+const STATUSES: [u16; 2] = [200, 404];
+const EMPTY: u16 = 204;
+const REDIRECTS: [u16; 2] = [301, 303];
+impl ContentType {
+    pub const fn as_str(self) -> &'static str {
+        match self { Self::Text => \"text/plain\", Self::Png => \"image/png\" }
+    }
+}
+impl EndpointHeader {
+    pub const NAMES: [&'static str; 2] = [\"vary\", \"retry-after\"];
+}
+";
+const RUST: &str = "\
+const STATUSES: [u16; 3] = [200, 204, 404];
+const REDIRECTS: [u16; 2] = [301, 303];
+const CONTENT: usize = 1 << 20;
+impl ContentType {
+    pub const fn as_str(self) -> &'static str {
+        match self { Self::Text => \"text/plain\", Self::Png => \"image/png\" }
+    }
+}
+impl EndpointHeader {
+    pub const fn as_str(self) -> &'static str {
+        match self { Self::RetryAfter => \"retry-after\", Self::Vary => \"vary\" }
+    }
+}
+";
+const ASSEMBLYSCRIPT: &str = "\
+const TYPES: StaticArray<string> = [
+  \"text/plain\",
+  \"image/png\",
+];
+const HEADERS: StaticArray<string> = [\"vary\", \"retry-after\"];
+";
+
+#[test]
+fn sdks_that_differ_from_the_host_in_what_endpoints_answer_are_findings() {
+    let found = |rust: &str, assemblyscript: &str| -> Vec<(String, String)> {
+        endpoint_findings([HOST, rust, assemblyscript])
+            .into_iter()
+            .map(|f| (f.location, f.message))
+            .collect()
+    };
+    assert_eq!(found(RUST, ASSEMBLYSCRIPT), []);
+    let (rust, other) = (
+        "crates/sdk/src/answer.rs",
+        "sdk/assemblyscript/assembly/endpoint.ts",
+    );
+    for (from, to, what) in [
+        ("200, 204", "200", "the statuses of endpoints"),
+        ("[301, 303]", "[301]", "the statuses of redirects of"),
+        ("1 << 20", "1 << 10", "the largest content of"),
+        ("image/png", "image/gif", "the types of"),
+        ("\"vary\"", "\"varied\"", "the headers of"),
+        // What is no longer written as this looks for it is not taken for right.
+        ("const STATUSES", "const CODES", "the statuses of endpoints"),
+    ] {
+        let found = found(&RUST.replace(from, to), ASSEMBLYSCRIPT);
+        let [(path, message)] = &*found else {
+            panic!("{from}: {found:?}");
+        };
+        assert_eq!(path, rust);
+        assert!(message.starts_with(what), "{message}");
+    }
+    let places: Vec<_> = found(RUST, "").into_iter().map(|(path, _)| path).collect();
+    assert_eq!(places, [other, other]);
+}
+
+#[test]
+fn the_guardrail_compares_both_sdks_with_the_host() -> Result<(), String> {
+    let mut files: Vec<(&str, &[u8])> = vec![
+        ("crates/domain/src/endpoint/answer.rs", HOST.as_bytes()),
+        ("crates/sdk/src/answer.rs", RUST.as_bytes()),
+    ];
+    let without = temp_workspace("source-rules-endpoints-none", &files)?;
+    let Outcome::Failed(findings) = guardrail(&without) else {
+        panic!("an SDK without the lists passes");
+    };
+    let differ = "source-rules: an SDK that differs from the host";
+    let count = findings.iter().filter(|f| f.rule == differ).count();
+    assert_eq!(count, 2, "{findings:?}");
+    files.push((
+        "sdk/assemblyscript/assembly/endpoint.ts",
+        ASSEMBLYSCRIPT.as_bytes(),
+    ));
+    let same = temp_workspace("source-rules-endpoints-same", &files)?;
+    assert_eq!(guardrail(&same), Outcome::Passed);
+    Ok(())
 }

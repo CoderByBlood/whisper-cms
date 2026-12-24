@@ -30,6 +30,7 @@ struct State {
     calls: Vec<Call>,
     replies: Vec<Result<String, LookupRefusal>>,
     answers: Vec<Result<(), ProposalRefusal>>,
+    messages: Vec<Vec<u8>>,
 }
 
 impl FakeSandbox {
@@ -70,13 +71,19 @@ impl FakeSandbox {
         self
     }
 
-    /// A fake in which every run of `module` that handles an event emits `events`, one after the
+    /// A fake in which every run of `module` that handles an event or answers at an endpoint emits `events`, one after the
     /// other, if it is granted that and the call allows it.
     #[must_use]
     pub fn emitting(mut self, module: &[u8], events: &[&str]) -> Self {
         let events = events.iter().map(|one| (*one).to_owned()).collect();
         self.emissions.insert(module.to_vec(), events);
         self
+    }
+
+    /// The messages that the handlers of endpoints were given, in order.
+    #[must_use]
+    pub fn messages(&self) -> Vec<Vec<u8>> {
+        self.lock().messages.clone()
     }
 
     /// What the proposals of every run were answered, in order.
@@ -142,7 +149,10 @@ fn emit(
     result: &mut Invocation,
 ) {
     let (emit, capability) = (HostCall::EventsEmit, Capability::EmitEvents);
-    for event in events.iter().filter(|_| call.event.is_some()) {
+    for event in events
+        .iter()
+        .filter(|_| call.event.is_some() || call.endpoint.is_some())
+    {
         if !call.allows(emit) {
             *result.out_of_phase.entry(emit).or_default() += 1;
         } else if !access.granted().contains(&capability) {
@@ -194,6 +204,8 @@ impl Sandbox for FakeSandbox {
         let mut state = self.lock();
         state.runs.push((module.clone(), access.clone()));
         state.calls.push(call.clone());
+        let message = call.endpoint.is_some().then(|| surroundings.message());
+        state.messages.extend(message.map(<[u8]>::to_vec));
         state.replies.extend(replies);
         state.answers.extend(&answers);
         drop(state);

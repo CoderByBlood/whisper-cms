@@ -5,6 +5,7 @@ use std::mem::discriminant;
 use std::path::Path;
 
 use application::extensions::{RawSettings, Toolchain, ToolchainError};
+use domain::endpoint::Endpoints;
 use domain::extension::project::Language;
 use domain::extension::{EventName, HostInterface};
 use domain::plugin_event::{Declaration, EventShape, LocalEventName, PluginEventName};
@@ -33,13 +34,15 @@ pub struct Projects<'a> {
     pub emits: Option<&'a BTreeMap<LocalEventName, Declaration>>,
     /// The events of other plugins that it listens to, if any.
     pub listens: Option<&'a BTreeMap<PluginEventName, EventShape>>,
+    /// The addresses at which it answers, if any.
+    pub endpoints: Option<&'a Endpoints>,
     /// The routes that it answers, when it is a theme.
     pub routes: Option<&'a Routes>,
 }
 
 /// Checks that `toolchain` tells no project from one of the wrong shape, and the language,
-/// settings, and module of a good one; the module handles `projects.handled`, emits and listens to what
-/// the project says, and works with this version of the host interface.
+/// settings, and module of a good one; the module handles `projects.handled`, emits, listens to, and
+/// answers at what the project says, and works with this version of the host interface.
 ///
 /// # Errors
 ///
@@ -77,6 +80,10 @@ pub fn check(toolchain: &impl Toolchain, projects: &Projects<'_>) -> Result<(), 
         let listens = (!built.listens.is_empty()).then_some(&built.listens);
         (emits, listens) == (projects.emits, projects.listens)
     });
+    let endpoints = built.as_ref().is_ok_and(|built| {
+        let endpoints = (!built.endpoints.is_empty()).then_some(&built.endpoints);
+        endpoints == projects.endpoints
+    });
     let routes = built
         .as_ref()
         .is_ok_and(|built| built.routes.as_ref() == projects.routes);
@@ -111,6 +118,10 @@ pub fn check(toolchain: &impl Toolchain, projects: &Projects<'_>) -> Result<(), 
             (
                 told,
                 "the module must emit and listen to the events of plugins that the project declares",
+            ),
+            (
+                endpoints,
+                "the module must answer at the endpoints that the project declares",
             ),
             (
                 routes,

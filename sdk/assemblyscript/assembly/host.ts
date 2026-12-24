@@ -1,5 +1,5 @@
 /**
- * The functions of host interface 0.3.3 that a plugin or a theme imports (docs/guide/extensions.md,
+ * The functions of host interface 0.3.4 that a plugin or a theme imports (docs/guide/extensions.md,
  * *Functions*). Only the SDK calls them.
  */
 
@@ -40,6 +40,28 @@ export declare function scriptPropose(address: usize, length: i32): i32;
 // @ts-ignore: decorator
 @external("whispercms:plugin-events", "emit")
 export declare function pluginEventsEmit(address: usize, length: i32): i32;
+
+/**
+ * `whispercms:endpoint.request`: copies the data of the request to an endpoint to `address` when `capacity`
+ * is enough, and returns its length either way; -1 when no endpoint is asked.
+ */
+// @ts-ignore: decorator
+@external("whispercms:endpoint", "request")
+export declare function endpointRequest(address: usize, capacity: i32): i32;
+
+/** `whispercms:endpoint.message`: does so with the message that came with it. */
+// @ts-ignore: decorator
+@external("whispercms:endpoint", "message")
+export declare function endpointMessage(address: usize, capacity: i32): i32;
+
+/**
+ * `whispercms:endpoint.answer`: answers with the JSON of `headLength` bytes at `head` and the `length` bytes
+ * at `content`; 0 when it was taken, -1 when no endpoint is asked, and -2 when the site does not grant
+ * `serve-endpoints`. The last answer counts.
+ */
+// @ts-ignore: decorator
+@external("whispercms:endpoint", "answer")
+export declare function endpointAnswer(head: usize, headLength: i32, content: usize, length: i32): i32;
 
 /**
  * `whispercms:theme.request`: copies the data of the request to `address` when `capacity` is enough,

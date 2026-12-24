@@ -4,6 +4,7 @@
 //! port's documented contract. Every adapter's `tests/` directory runs the suites for the ports it
 //! implements, and this crate's own tests run each suite against its fake.
 
+pub mod answering;
 pub mod certificate_authority;
 pub mod certificate_files;
 pub mod certificate_use;

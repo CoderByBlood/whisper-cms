@@ -32,6 +32,8 @@ struct Done {
     read: u64,
     sent: u64,
     requests: u64,
+    /// The bytes of the messages that the server began to read, and may still come.
+    messages: u64,
     /// The requests that are not finished.
     open: usize,
     /// Those of them whose answer is being sent.
@@ -69,6 +71,7 @@ impl Budget {
                 read: 0,
                 sent: 0,
                 requests: 0,
+                messages: 0,
                 open: 0,
                 sending: 0,
                 cancelled: 0,
@@ -104,6 +107,7 @@ impl Budget {
         let allowed = self
             .idle_bytes
             .saturating_add(purposes)
+            .saturating_add(done.messages)
             .saturating_add(done.sent / SENT_FOR_ONE);
         let cancels = done.cancelled > self.cancelled && done.cancelled > done.finished;
         if done.http2 && (done.read > allowed || cancels) {
@@ -180,6 +184,14 @@ pub(crate) struct Asking {
 }
 
 impl Asking {
+    /// Its message is read from now on, of at most `limit` bytes. A quarter more is for what is around
+    /// its pieces.
+    pub(crate) fn reads(&self, limit: usize) {
+        let bytes = limit.saturating_add(limit / 4);
+        let mut done = self.budget.done();
+        done.messages = done.messages.saturating_add(bytes as u64);
+    }
+
     /// Its answer is being sent from now on.
     pub(crate) fn sending(&mut self) {
         self.sending = true;

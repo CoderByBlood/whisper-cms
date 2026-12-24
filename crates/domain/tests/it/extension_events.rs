@@ -296,6 +296,16 @@ fn each_phase_allows_its_calls() {
                     "content.read",
                 ]
             ),
+            (
+                "endpoint",
+                vec![
+                    "log.write",
+                    "plugin-events.emit",
+                    "endpoint.request",
+                    "endpoint.message",
+                    "endpoint.answer",
+                ]
+            ),
             ("apply", vec![]),
             (
                 "finalize",

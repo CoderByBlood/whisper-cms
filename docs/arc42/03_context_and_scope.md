@@ -13,6 +13,7 @@ A server speaks to few others, and each can fail without taking the site away fr
 | Neighbour | What is exchanged | When it fails |
 | --------- | ----------------- | ------------- |
 | **Visitors' browsers** | Requests and answers, encrypted unless both are on one machine or a named proxy encrypts (AD-070). | — |
+| **Services that call** (optional) | Messages to endpoints of plugins, such as that an order was paid, each with a proof that the server checks (AD-107), and requests for data, such as a calendar. | The site is as before; most services send again later. |
 | **Proxy in front of the server** (optional) | The visitors' requests with their addresses, in plain text inside the operator's own network. | Visitors get no answer. |
 | **Git remote** | Content, configuration, and change proposals. | The server stays at its last verified commit. |
 | **Certificate authority** (optional) | By default Let's Encrypt, through the ACME protocol: the site's host names, proofs that they lead to this server, and certificates (AD-072). Every certificate is entered in public lists. | The certificate in use stays until it ends, after a third of its life with attempts; only a first start needs the authority. |

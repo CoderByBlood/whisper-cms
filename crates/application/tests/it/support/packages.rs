@@ -36,6 +36,11 @@ pub struct Shop {
     pub templates: FakeTemplates,
 }
 
+/// The module of a plugin that answers at its endpoints that there is nothing to say.
+pub fn serving() -> Vec<u8> {
+    modules::replying(r#"{"status":204}"#, b"")
+}
+
 /// The ports of a [`Shop`].
 pub type Ports<'a> = CheckPorts<
     'a,
@@ -56,6 +61,7 @@ impl Shop {
             documents: FakeConfigurationFiles::default().with_flat_documents(),
             modules: FakeModuleReader::default()
                 .shaping(&modules::echoing(1), modules::echoing_shape())
+                .shaping(&serving(), modules::replying_shape())
                 .shaping(&module("acme/plain"), modules::answering_shape()),
             metrics: FakeMetrics::default(),
             templates: FakeTemplates::default(),

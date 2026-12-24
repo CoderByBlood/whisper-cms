@@ -25,6 +25,7 @@ mod content_list;
 mod content_render;
 mod content_split;
 mod content_validate;
+mod endpoints;
 mod extension_build;
 mod extension_check;
 mod extension_commit;

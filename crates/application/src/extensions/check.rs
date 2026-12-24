@@ -12,7 +12,7 @@ use tracing::Span;
 
 use super::contents::{Contents, at, changed, limit, read_contents, read_list};
 use super::manifest::{ManifestRead, read_manifest};
-use super::requests::{Wanted, handler, misuses};
+use super::requests::{OF_ENDPOINTS, OF_EVENTS, Wanted, misuses};
 use super::templates::compile_templates;
 use super::{ModuleError, ModuleReader, PackageFiles};
 use crate::configuration::load::read_problems;
@@ -430,11 +430,15 @@ pub(super) fn module_problems(
     module.map_or_else(
         |error| vec![refused_module(path, &error)],
         |shape| {
-            let handler = wanted
-                .handles
-                .and_then(|handles| handler(path, &shape, handles));
+            let handlers = [
+                (&OF_EVENTS, wanted.handles),
+                (&OF_ENDPOINTS, wanted.answers),
+            ];
+            let handlers = handlers
+                .into_iter()
+                .filter_map(|(handler, wanted)| handler.unmatched(path, &shape, wanted?));
             let mut problems = misuses(path, &shape, wanted.kind, wanted.requests.as_ref());
-            problems.extend(handler);
+            problems.extend(handlers);
             problems
         },
     )
@@ -515,6 +519,7 @@ where
         kind: described.kind,
         requests: described.requests.clone(),
         handles: described.handles,
+        answers: described.answers,
     };
     problems.extend(describe_problems(described, &contents, folder));
     let (templates, found) =

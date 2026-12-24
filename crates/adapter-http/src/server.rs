@@ -18,6 +18,7 @@ use tokio::task::spawn_blocking;
 use tokio::time::sleep;
 
 use crate::connection;
+use crate::endpoint::{self, Endpoints};
 use crate::ingress::{Ingress, IngressRules};
 use crate::page::Room;
 use crate::respond::{Site, Visit, connection_refused};
@@ -34,7 +35,8 @@ pub struct Limits {
     pub head_bytes: usize,
     /// The length of an address with its query, in bytes.
     pub address_bytes: usize,
-    /// The stated size of a request's body, in bytes. Bodies are never read.
+    /// The stated size of a request's body, in bytes. Only the messages to endpoints are read, each up
+    /// to the limit of its endpoint, which is never larger.
     pub body_bytes: u64,
     /// The time to send a request's head, and how long a connection may stay unused.
     pub head_time: Duration,
@@ -68,6 +70,16 @@ pub struct Limits {
     pub unread: Duration,
     /// The bytes of pages that are being sent, to all visitors together; more wait.
     pub page_bytes: usize,
+    /// The time that a message to an endpoint has to arrive.
+    pub message_time: Duration,
+    /// The bytes of messages to endpoints that are there, of all callers together; more are refused.
+    pub messages: usize,
+    /// The bytes of messages to endpoints that are there, of one caller; more are refused.
+    pub visitor_messages: usize,
+    /// The handlers of endpoints that run at the same moment; more wait.
+    pub endpoint_places: usize,
+    /// How long a request to an endpoint waits for its handler to have a place.
+    pub endpoint_wait: Duration,
     /// The time that requests in progress have to finish when the server stops.
     pub finishing: Duration,
     /// The wait before accepting again after the system could not open a connection.
@@ -95,6 +107,11 @@ impl Default for Limits {
             idle_bytes: 256 * 1024,
             unread: Duration::from_secs(30),
             page_bytes: 64 * 1024 * 1024,
+            message_time: Duration::from_secs(30),
+            messages: 64 * 1024 * 1024,
+            visitor_messages: 4 * 1024 * 1024,
+            endpoint_places: endpoint::places(),
+            endpoint_wait: Duration::from_secs(1),
             finishing: Duration::from_secs(30),
             pause: Duration::from_millis(100),
         }
@@ -341,6 +358,7 @@ impl Server {
             asked.clone(),
             ingress,
             room,
+            Endpoints::new(&limits),
         );
         self.runtime.spawn(stop_at(self.signals, self.stopper));
         let closed = self

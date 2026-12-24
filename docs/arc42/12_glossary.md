@@ -141,7 +141,10 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Partial** | A template that others include, such as a menu, `{% include "parts/nav" %}`. |
 | **Escaper** | What makes a value safe for its place in HTML: entities in text and attributes, a scheme check and percent-encoding in addresses (AD-085). |
 | **Template Guard** | The host's check of every template before the engine compiles it: it refuses what is not listed, and gives each output the escaper of its place. |
-| **Endpoint Route** | A route a plugin declares outside the theme's page routes, for example a webhook or callback; registered at startup. |
+| **Endpoint** | An address at which a plugin itself answers, declared in `endpoints` of its manifest, for example for a webhook, a callback, or a calendar; also *endpoint route*. It is below `/_whisper/plugins/`, registered at startup, and needs `serve-endpoints` (AD-105). |
+| **Caller** | Whoever sends a request to an endpoint: a service, a program, or a script. It is no identity of WhisperCMS. |
+| **Message** | The body of a `POST` to an endpoint. It is read in full before the plugin runs (AD-106), and can come twice. |
+| **Proof** | What shows that a message comes from who has the shared secret: a signature of the message, or a token in a header. WhisperCMS checks it (AD-107). |
 | **Extension Host** | The runtime adapter managing package verification, sandbox lifecycle, capability enforcement, host services, and communication with extensions. |
 | **Capability** | The right to use one part of what the host interface offers (e.g., writing to the log, and later outbound network, extension data storage, or model access). An extension has it only if its manifest requests it and the policy grants it (AD-079). |
 | **Grant** | What the policy of a site gives an extension, by its full name, in a file of the kind `grants`. |
@@ -162,7 +165,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Emitter** | The plugin that declares an event and alone can emit it. What its handler leaves of its share pays for the handlers of the event (AD-104). |
 | **Subscriber** | A plugin that handles an event. For a plugin event, it gets only the values that its manifest names (AD-103). |
 | **Handler** | Extension code invoked by the host for an event (plugins) or a route (themes). For an event the host calls the export `whispercms_event`; with the SDK, a handler is an ordinary function of the author's that takes its event's data as a typed value, registered by event name with `plugin!` in Rust, or exported under its event's name in AssemblyScript. |
-| **Phase** | One of the steps of a request, each once and in this order: observe, propose, answer, apply, finalize; and start and system outside requests. Each allows some host calls (AD-081). |
+| **Phase** | One of the steps of a request, each once and in this order: observe, propose, answer, apply, finalize; *endpoint* in the place of *answer* for a request to an endpoint; and start and system outside requests. Each allows some host calls (AD-081). |
 | **Dispatch** | Running the handlers of one event, one after another in the order of the extensions' names, each within its share of the budget. |
 | **Response Proposal** | A suggestion a plugin makes for the response being served: a status, a redirect, a header, or an insertion. The host checks it when it is made, the theme accepts or discards it, and it never persists (AD-097). |
 | **Insertion** | A response proposal that puts an entry of the head, HTML, or a script at one of four places of a page, perhaps only under conditions (AD-097). |

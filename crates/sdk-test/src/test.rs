@@ -81,6 +81,7 @@ impl Plugin {
             name: name.to_owned(),
             site: None,
             moment: None,
+            secrets: Vec::new(),
             grants: None,
             scripts: Vec::new(),
             start: None,
@@ -96,6 +97,7 @@ pub struct Test {
     name: String,
     site: Option<PathBuf>,
     moment: Option<String>,
+    secrets: Vec<(String, String)>,
     grants: Option<Vec<String>>,
     scripts: Vec<String>,
     start: Option<Expect>,
@@ -112,11 +114,19 @@ impl Test {
         self
     }
 
-    /// Asks for every address at `moment`, a date and a time with an offset, such as
-    /// `2026-12-21T09:00:00Z`: content that is dated later is not there yet.
+    /// Asks for every address and calls every endpoint at `moment`, a date and a time with an offset, such
+    /// as `2026-12-21T09:00:00Z`: content that is dated later is not there yet.
     #[must_use]
     pub fn moment(mut self, moment: &str) -> Self {
         self.moment = Some(moment.to_owned());
+        self
+    }
+
+    /// Gives the plugin the secret that it calls `name`, such as `signing`. Make one up: never write a real
+    /// secret into a test.
+    #[must_use]
+    pub fn secret(mut self, name: &str, value: &str) -> Self {
+        self.secrets.push((name.to_owned(), quoted(value)));
         self
     }
 
@@ -170,6 +180,9 @@ impl Test {
         if let Some(moment) = &self.moment {
             let _ = writeln!(text, "moment = {moment}");
         }
+        if !self.secrets.is_empty() {
+            let _ = writeln!(text, "secrets = {}", table(&self.secrets));
+        }
         if let Some(grants) = &self.grants {
             let grants: Vec<String> = grants.iter().map(|grant| quoted(grant)).collect();
             let _ = writeln!(text, "grants = [{}]", grants.join(", "));
@@ -215,8 +228,8 @@ impl Test {
     }
 }
 
-/// An event sent to a plugin or an address that a theme is asked for, with its inputs and what it must
-/// give.
+/// An event sent to a plugin, a request to its endpoint, or an address that a theme is asked for, with its
+/// inputs and what it must give.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {
     key: &'static str,
@@ -259,6 +272,41 @@ impl Step {
             key: "get",
             ..Self::of(address, Vec::new())
         }
+    }
+
+    /// A request with `method` to the endpoint at `address`: its path below the plugin's own address, such as
+    /// `/orders/17/paid`, and perhaps `?` and a query.
+    #[must_use]
+    pub fn call(method: &str, address: &str) -> Self {
+        Self {
+            key: "call",
+            ..Self::of(address, vec![("method", quoted(method))])
+        }
+    }
+
+    /// With `message`.
+    #[must_use]
+    pub fn message(self, message: &str) -> Self {
+        self.with("message", quoted(message))
+    }
+
+    /// With the content of the file at `path` as the message, a path with `/` below the current folder, which
+    /// is the project's in `cargo test`.
+    #[must_use]
+    pub fn message_file(self, path: &str) -> Self {
+        self.with("message_file", quoted(path))
+    }
+
+    /// With a right proof by the form of the endpoint, made with the secret `name` of the test.
+    #[must_use]
+    pub fn sign(self, name: &str) -> Self {
+        self.with("sign", quoted(name))
+    }
+
+    /// That the proof was made at `moment`, such as `2026-12-21T09:00:00Z`, and not at that of the test.
+    #[must_use]
+    pub fn signed_at(self, moment: &str) -> Self {
+        self.with("signed_at", moment.to_owned())
     }
 
     /// `request.received` of `method` and `path`.
@@ -464,6 +512,9 @@ pub struct Expect {
     page: Vec<String>,
     page_without: Vec<String>,
     redirect: Option<String>,
+    content_type: Option<String>,
+    content: Option<String>,
+    content_file: Option<String>,
 }
 
 impl Expect {
@@ -663,6 +714,27 @@ impl Expect {
         self
     }
 
+    /// That an endpoint answers content of `content_type`, such as `application/json`.
+    #[must_use]
+    pub fn content_type(mut self, content_type: &str) -> Self {
+        self.content_type = Some(content_type.to_owned());
+        self
+    }
+
+    /// That an endpoint answers exactly `content`.
+    #[must_use]
+    pub fn content(mut self, content: &str) -> Self {
+        self.content = Some(content.to_owned());
+        self
+    }
+
+    /// That an endpoint answers exactly what the file at `path` has, a path as for [`Step::message_file`].
+    #[must_use]
+    pub fn content_file(mut self, path: &str) -> Self {
+        self.content_file = Some(path.to_owned());
+        self
+    }
+
     fn to_table(&self) -> String {
         let counts = |counts: &[(String, u64)]| {
             let pairs: Vec<(String, String)> = counts
@@ -713,6 +785,9 @@ impl Expect {
             ("page", texts(&self.page)),
             ("page-without", texts(&self.page_without)),
             ("redirect", self.redirect.as_deref().map(quoted)),
+            ("type", self.content_type.as_deref().map(quoted)),
+            ("content", self.content.as_deref().map(quoted)),
+            ("content_file", self.content_file.as_deref().map(quoted)),
         ]
         .into_iter()
         .filter_map(|(key, value)| value.map(|value| (key.to_owned(), value)))

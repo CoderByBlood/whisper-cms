@@ -8,6 +8,7 @@ mod certificates_conformance;
 mod collector;
 mod configuration_conformance;
 mod content_conformance;
+mod endpoints;
 mod folder;
 mod git;
 mod git_signed;

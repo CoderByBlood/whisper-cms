@@ -4,7 +4,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use application::extensions::{AnswerFacts, RequestFacts, RequestPhases, SentFacts, TraceHeaders};
+use application::extensions::{
+    AnswerFacts, EndpointAsked, EndpointOutcome, Registered, RequestFacts, RequestPhases,
+    SentFacts, TraceHeaders,
+};
 use application::proposals::Made;
 use application::serving::FoundItem;
 use domain::proposal::{AddedHeader, Detour};
@@ -24,6 +27,8 @@ pub enum Driven {
     },
     /// Request number `0` was proposed.
     Proposed(usize),
+    /// Request number `0` was `1` to an endpoint.
+    Served(usize, EndpointAsked),
     /// Request number `0` is answered `1`.
     Answered(usize, AnswerFacts),
     /// Request number `0` was applied.
@@ -58,11 +63,42 @@ pub struct FakeRequestPhases {
     finalized: Condvar,
     /// What requests wait for before they are finalized.
     gate: Mutex<Option<Gate>>,
+    registered: Registered,
+    /// What becomes of every request to an endpoint; that there was no place, unless it is told.
+    outcome: Mutex<Option<EndpointOutcome>>,
+    /// What requests to endpoints wait for in their handlers.
+    handling: Mutex<Option<Gate>>,
     /// Whether finalizing takes no time.
     quick: AtomicBool,
+    /// Whether every request to an endpoint panics.
+    panics: AtomicBool,
 }
 
 impl FakeRequestPhases {
+    /// A fake with these endpoints.
+    #[must_use]
+    pub fn registering(registered: Registered) -> Self {
+        Self {
+            registered,
+            ..Self::default()
+        }
+    }
+
+    /// From now on, `outcome` becomes of every request to an endpoint.
+    pub fn serve(&self, outcome: EndpointOutcome) {
+        *self.outcome.lock().unwrap_or_else(PoisonError::into_inner) = Some(outcome);
+    }
+
+    /// From now on, the handlers of endpoints wait for `gate`.
+    pub fn hold_handlers(&self, gate: &Gate) {
+        *self.handling.lock().unwrap_or_else(PoisonError::into_inner) = Some(gate.clone());
+    }
+
+    /// From now on, every request to an endpoint panics.
+    pub fn panic_at_endpoints(&self) {
+        self.panics.store(true, Ordering::Relaxed);
+    }
+
     /// Every phase so far, in order.
     #[must_use]
     pub fn driven(&self) -> Vec<Driven> {
@@ -129,6 +165,25 @@ impl RequestPhases for FakeRequestPhases {
         self.done().detour
     }
 
+    fn endpoints(&self) -> &Registered {
+        &self.registered
+    }
+
+    fn serving(&self, state: &mut usize, asked: EndpointAsked) -> EndpointOutcome {
+        self.lock().push(Driven::Served(*state, asked));
+        if self.panics.load(Ordering::Relaxed) {
+            std::panic::resume_unwind(Box::new("the fake was told to panic"));
+        }
+        let gate = self.handling.lock();
+        let gate = gate.unwrap_or_else(PoisonError::into_inner).clone();
+        if let Some(gate) = gate {
+            gate.pass();
+        }
+        let outcome = self.outcome.lock();
+        let outcome = outcome.unwrap_or_else(PoisonError::into_inner).clone();
+        outcome.unwrap_or(EndpointOutcome::Busy)
+    }
+
     fn answering(&self, state: &mut usize, answer: impl FnOnce() -> AnswerFacts) {
         self.lock().push(Driven::Answered(*state, answer()));
     }
@@ -142,7 +197,7 @@ impl RequestPhases for FakeRequestPhases {
                 page.added.extend(doing.headers);
                 doing.trace
             }
-            Made::Detour(_) => doing.trace,
+            Made::Detour(_) | Made::Endpoint => doing.trace,
             Made::Other => Vec::new(),
         }
     }

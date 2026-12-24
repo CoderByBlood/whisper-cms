@@ -332,6 +332,40 @@ pub const THEME_LOOKUPS: Counter = Counter::new(
     &["outcome"],
 );
 
+/// Requests to endpoints of plugins; `outcome` is `answered`, `not-modified`, `failed`, `quarantined`,
+/// `busy`, `no-secret`, `unproven`, `too-large`, `too-slow`, `no-room`, or `left`.
+pub const ENDPOINT_REQUESTS: Counter = Counter::new(
+    "whisper.endpoint.requests",
+    Unit::Count,
+    "Requests to endpoints of plugins.",
+    &["outcome"],
+);
+
+/// Time until such a request was answered; `outcome` as for [`ENDPOINT_REQUESTS`].
+pub const ENDPOINT_DURATION: Histogram = Histogram::new(
+    "whisper.endpoint.duration",
+    Unit::Seconds,
+    "Time until a request to an endpoint of a plugin was answered.",
+    &["outcome"],
+);
+
+/// Requests to endpoints without the right proof; `reason` is `missing`, `malformed`, `repeated`,
+/// `time`, or `wrong`.
+pub const ENDPOINT_UNPROVEN: Counter = Counter::new(
+    "whisper.endpoint.unproven",
+    Unit::Count,
+    "Requests to endpoints of plugins without the right proof.",
+    &["reason"],
+);
+
+/// The memory that messages to endpoints take now.
+pub const ENDPOINT_MESSAGES_HELD: Gauge = Gauge::new(
+    "whisper.endpoint.messages.held",
+    Unit::Bytes,
+    "Memory that messages to endpoints of plugins take.",
+    &[],
+);
+
 /// Every metric. A metric not listed here is not exported.
 pub const CATALOGUE: &[Metric] = &[
     COMMAND_DURATION.metric(),
@@ -370,6 +404,10 @@ pub const CATALOGUE: &[Metric] = &[
     THEME_ANSWERS.metric(),
     THEME_ANSWER_DURATION.metric(),
     THEME_LOOKUPS.metric(),
+    ENDPOINT_REQUESTS.metric(),
+    ENDPOINT_DURATION.metric(),
+    ENDPOINT_UNPROVEN.metric(),
+    ENDPOINT_MESSAGES_HELD.metric(),
 ];
 
 /// Name endings that repeat the unit, which the unit field already gives.

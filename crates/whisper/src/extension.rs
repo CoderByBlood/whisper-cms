@@ -3,6 +3,7 @@
 //! specs/024-extension-sdk/contracts/whisper-cli.md).
 
 mod build;
+pub mod endpoints;
 mod install;
 mod new;
 mod report;
@@ -17,6 +18,7 @@ use adapter_config::{PackageFolder, TomlFiles};
 use adapter_signing::SshSignatures;
 use adapter_templates::Templates;
 use adapter_wasm::WasmModules;
+use application::configuration::load_site;
 use application::extensions::CheckPorts;
 use application::telemetry::Metrics;
 
@@ -62,6 +64,13 @@ pub fn run(command: &ExtensionCommand, metrics: &impl Metrics) -> ExitStatus {
 /// The folder that `path` names, as an absolute path without links.
 pub fn resolved(path: &Path) -> io::Result<PathBuf> {
     current_directory().join(path).canonicalize().map(plain)
+}
+
+/// The scheme and host of the site in the working copy `site`, if its configuration is valid:
+/// `whisper validate` tells of one that is not.
+fn site_origin(site: &Path, metrics: &impl Metrics) -> Option<String> {
+    let loaded = load_site(&TomlFiles, metrics, site).ok();
+    loaded.map(|(site, _)| site.base_address().origin())
 }
 
 /// The folder of the package that `path` names.

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use application::extensions::{RawSettings, Toolchain, ToolchainError};
+use domain::endpoint::Endpoints;
 use domain::extension::EventName;
 use domain::extension::HostRequirement;
 use domain::extension::project::{Built, Language};
@@ -45,6 +46,7 @@ impl FakeProject {
                 handled: handled.iter().copied().collect::<BTreeSet<_>>(),
                 emits: BTreeMap::new(),
                 listens: BTreeMap::new(),
+                endpoints: Endpoints::default(),
                 routes: None,
                 host_interface,
             }),

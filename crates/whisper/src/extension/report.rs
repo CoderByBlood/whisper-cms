@@ -17,6 +17,7 @@ use domain::template::{TemplateLanguage, TemplateName};
 use domain::theme::Routes;
 use serde_json::{Value, json};
 
+use super::endpoints;
 use crate::cli::ReportFormat;
 use crate::report::ExitStatus;
 use crate::validate::{files_json, notice_lines, report_invalid};
@@ -184,8 +185,12 @@ pub fn origin(package: &CheckedPackage) -> String {
     format!("a {} by {}", manifest.kind, manifest.id().publisher())
 }
 
-/// Everything there is to say of `package`, by `policy` if a site was named.
-pub fn description(package: &CheckedPackage, policy: Option<&PolicySet>) -> String {
+/// Everything there is to say of `package`, by `policy` if a site was named, whose address begins with
+/// `origin`.
+pub fn description(
+    package: &CheckedPackage,
+    (policy, origin): (Option<&PolicySet>, Option<&str>),
+) -> String {
     let manifest = package.manifest();
     let mut text = format!("{}\n", title(package));
     let trust = match package.trust() {
@@ -230,6 +235,7 @@ pub fn description(package: &CheckedPackage, policy: Option<&PolicySet>) -> Stri
     text.push_str(&capabilities(package, policy));
     text.push_str(&events(package));
     text.push_str(&plugin_events_of(manifest));
+    text.push_str(&endpoints::lines_of(manifest, origin));
     text.push_str(&routes(package));
     text.push_str(&refusals(manifest));
     text
@@ -415,8 +421,12 @@ fn size(bytes: u64) -> String {
     format!("{}.{} {name}", tenths / 10, tenths % 10)
 }
 
-/// The fields of a report that describe `package`, by `policy` if a site was named.
-pub fn extension_json(package: &CheckedPackage, policy: Option<&PolicySet>) -> Value {
+/// The fields of a report that describe `package`, by `policy` if a site was named, whose address begins
+/// with `origin`.
+pub fn extension_json(
+    package: &CheckedPackage,
+    (policy, origin): (Option<&PolicySet>, Option<&str>),
+) -> Value {
     let manifest = package.manifest();
     let granted = policy.map(|policy| policy.granted(manifest.id()));
     let capabilities: Vec<_> = manifest
@@ -468,5 +478,6 @@ pub fn extension_json(package: &CheckedPackage, policy: Option<&PolicySet>) -> V
         })).collect::<Vec<_>>(),
         "emits": emits,
         "listens": listens,
+        "endpoints": endpoints::json_of(manifest, origin),
     })
 }

@@ -20,19 +20,19 @@ function optional(object: Json, name: string): string | null {
 }
 
 /** The text named `name` of `object`, or nothing. */
-function text(object: Json, name: string): string {
+export function text(object: Json, name: string): string {
   const value = optional(object, name);
   return value == null ? "" : value;
 }
 
 /** The whole number named `name` of `object`, or 0. */
-function number(object: Json, name: string): i32 {
+export function number(object: Json, name: string): i32 {
   const value = object.get(name);
   return value != null && value.kind == Kind.Number && value.whole ? <i32>value.integer : 0;
 }
 
 /** The object named `name` of `object`, or `null`. */
-function inner(object: Json, name: string): Json | null {
+export function inner(object: Json, name: string): Json | null {
   const value = object.get(name);
   return value != null && value.kind == Kind.Object ? value : null;
 }
@@ -44,7 +44,7 @@ function list(object: Json, name: string): Json[] {
 }
 
 /** The texts of `items`. */
-function texts(items: Json[]): string[] {
+export function texts(items: Json[]): string[] {
   const texts: string[] = [];
   for (let index = 0; index < items.length; index++) texts.push(items[index].text);
   return texts;

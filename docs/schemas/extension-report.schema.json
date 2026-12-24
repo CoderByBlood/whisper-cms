@@ -107,7 +107,8 @@
         "path",
         "replaced_version",
         "recovered",
-        "notices"
+        "notices",
+        "endpoint_changes"
       ],
       "additionalProperties": false,
       "properties": {
@@ -145,6 +146,33 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/notice"
+          }
+        },
+        "endpoint_changes": {
+          "description": "How its endpoints differ from those of the version that gave way to it. Empty when none did.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "change"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "description": "The endpoint.",
+                "type": "string"
+              },
+              "change": {
+                "description": "What is different; `unproven` when anybody can send messages where a proof was needed before.",
+                "enum": [
+                  "added",
+                  "changed",
+                  "unproven",
+                  "removed"
+                ]
+              }
+            }
           }
         }
       },
@@ -188,7 +216,8 @@
             "events",
             "emits",
             "listens",
-            "routes"
+            "routes",
+            "endpoints"
           ],
           "additionalProperties": false,
           "properties": {
@@ -265,6 +294,13 @@
               "type": "array",
               "items": {
                 "type": "string"
+              }
+            },
+            "endpoints": {
+              "description": "Its endpoints, in the order of their names (docs/guide/extensions.md, Endpoints). Empty for one that has none.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/endpoint"
               }
             }
           }
@@ -424,7 +460,8 @@
         "not_accepted",
         "events",
         "emits",
-        "listens"
+        "listens",
+        "endpoints"
       ],
       "additionalProperties": false,
       "properties": {
@@ -583,6 +620,13 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/listened"
+          }
+        },
+        "endpoints": {
+          "description": "Its endpoints, in the order of their names (docs/guide/extensions.md, Endpoints). Empty for one that has none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/endpoint"
           }
         }
       }
@@ -785,6 +829,96 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/value"
+          }
+        }
+      }
+    },
+    "endpoint": {
+      "description": "An address at which a plugin answers.",
+      "type": "object",
+      "required": [
+        "name",
+        "methods",
+        "address",
+        "description",
+        "headers",
+        "largest_message",
+        "proof"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Its name in the manifest.",
+          "type": "string"
+        },
+        "methods": {
+          "description": "The methods that it answers.",
+          "type": "array",
+          "items": {
+            "enum": [
+              "GET",
+              "HEAD",
+              "POST"
+            ]
+          }
+        },
+        "address": {
+          "description": "Its full address if a site is named, and otherwise from the top of the host. A part in braces is any one segment.",
+          "type": "string"
+        },
+        "description": {
+          "description": "What it is for, if the manifest says so.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "headers": {
+          "description": "The headers of a request that the plugin is given.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "largest_message": {
+          "description": "The bytes of the largest message that it takes; 0 when it is only read.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "proof": {
+          "description": "What a caller has to prove who they are with; `null` when anybody can send messages to it.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "signature",
+            "token",
+            "secret"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "signature": {
+              "description": "The form of the signature, such as `github`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "token": {
+              "description": "The header with the token.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "secret": {
+              "description": "The full name of the secret, as `whisper secret set` takes it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         }
       }

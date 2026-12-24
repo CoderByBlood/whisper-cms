@@ -6,7 +6,7 @@ use std::time::Duration;
 use hyper::body::Bytes;
 use hyper::header::{
     ALLOW, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HeaderName,
-    HeaderValue, LOCATION, RETRY_AFTER, X_CONTENT_TYPE_OPTIONS,
+    HeaderValue, LOCATION, RETRY_AFTER, WWW_AUTHENTICATE, X_CONTENT_TYPE_OPTIONS,
 };
 use hyper::{Response, StatusCode};
 
@@ -142,6 +142,58 @@ pub(crate) fn bad_method() -> Page {
     page
 }
 
+/// The answer to a method that none of the endpoints at an address has, which have `methods`.
+pub(crate) fn other_method(methods: &str) -> Page {
+    let mut page = short(
+        StatusCode::METHOD_NOT_ALLOWED,
+        NO_STORE,
+        "Method not allowed",
+        "This address is asked in another way.",
+    );
+    let methods = HeaderValue::from_str(methods).ok();
+    page.headers_mut()
+        .extend(methods.map(|methods| (ALLOW, methods)));
+    page
+}
+
+/// The answer to a request without the right proof, always the same, whatever is wrong with it.
+pub(crate) fn unproven() -> Page {
+    let mut page = short(
+        StatusCode::UNAUTHORIZED,
+        NO_STORE,
+        "Not accepted",
+        "This request does not prove who sent it.",
+    );
+    page.headers_mut()
+        .insert(WWW_AUTHENTICATE, HeaderValue::from_static("Proof"));
+    page
+}
+
+/// The answer to a message that did not arrive in time.
+pub(crate) fn message_too_slow() -> Page {
+    short(
+        StatusCode::REQUEST_TIMEOUT,
+        NO_STORE,
+        "Request took too long",
+        "This request did not arrive in time.",
+    )
+}
+
+/// The answer to a request that nothing can answer now. It may be sent again after `wait`, if that is
+/// known.
+pub(crate) fn not_now(wait: Option<Duration>) -> Page {
+    let page = short(
+        StatusCode::SERVICE_UNAVAILABLE,
+        NO_STORE,
+        "Not available now",
+        "This request cannot be answered at the moment. Please try again later.",
+    );
+    match wait {
+        Some(wait) => after(page, wait),
+        None => page,
+    }
+}
+
 /// The answer to an address that no site can have.
 pub(crate) fn malformed() -> Page {
     short(
@@ -216,10 +268,16 @@ pub(crate) fn proof(text: String) -> Page {
 }
 
 /// The answer at an address that has moved to `location`, which is made of the site's own address and
-/// one that was asked for, and so fits into a header.
-pub(crate) fn moved(location: &str) -> Page {
+/// one that was asked for, and so fits into a header. What was `sent` there is sent again, which other
+/// redirects do not ask for.
+pub(crate) fn moved(location: &str, sent: bool) -> Page {
+    let status = if sent {
+        StatusCode::PERMANENT_REDIRECT
+    } else {
+        StatusCode::MOVED_PERMANENTLY
+    };
     let mut page = short(
-        StatusCode::MOVED_PERMANENTLY,
+        status,
         "max-age=3600",
         "Moved",
         "This page is at the address of the site.",

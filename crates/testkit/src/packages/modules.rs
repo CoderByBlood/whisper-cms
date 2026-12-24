@@ -219,6 +219,154 @@ pub fn answering_shape() -> ModuleShape {
     }
 }
 
+/// A module that answers every request to an endpoint with `head` and `content`
+/// (specs/027-plugin-endpoints contracts/host-interface.md).
+#[must_use]
+pub fn replying(head: &str, content: &[u8]) -> Vec<u8> {
+    let data = [head.as_bytes(), content].concat();
+    let escaped: Vec<_> = data.iter().map(|byte| format!("\\{byte:02x}")).collect();
+    text(&format!(
+        r#"(module
+            (import "whispercms:endpoint" "answer"
+                (func $answer (param i32 i32 i32 i32) (result i32)))
+            (memory (export "memory") {})
+            (data (i32.const 0) "{}")
+            (func (export "whispercms_endpoint") (param i32 i32)
+                (drop (call $answer
+                    (i32.const 0) (i32.const {head}) (i32.const {head}) (i32.const {content})))))"#,
+        data.len() / 65_536 + 1,
+        escaped.concat(),
+        head = head.len(),
+        content = content.len(),
+    ))
+}
+
+/// What the content of an answer of [`Handling`] is.
+#[derive(Clone, Copy, Debug)]
+pub enum Said<'a> {
+    /// These bytes.
+    Bytes(&'a [u8]),
+    /// What the handler is told of the request.
+    Request,
+    /// The message.
+    Message,
+}
+
+/// What the handler of an endpoint does.
+#[derive(Clone, Copy, Debug)]
+pub struct Handling<'a> {
+    /// The head of its answer.
+    pub head: &'a str,
+    /// The content of its answer.
+    pub content: Said<'a>,
+    /// The events that it emits before.
+    pub emits: &'a [&'a str],
+    /// What it does afterwards, in WebAssembly's text form.
+    pub end: &'a str,
+}
+
+impl<'a> Handling<'a> {
+    /// A handler that only answers.
+    #[must_use]
+    pub const fn saying(head: &'a str, content: Said<'a>) -> Self {
+        Self {
+            head,
+            content,
+            emits: &[],
+            end: "",
+        }
+    }
+}
+
+/// A plugin's module whose endpoints do what `all` say, in the order of their names. It imports only
+/// what it uses.
+#[must_use]
+pub fn handling(all: &[Handling<'_>]) -> Vec<u8> {
+    let mut data = Vec::new();
+    let mut put = |bytes: &[u8]| {
+        let place = format!("(i32.const {}) (i32.const {})", data.len(), bytes.len());
+        data.extend_from_slice(bytes);
+        place
+    };
+    // Where a message or a request is read to, after the texts.
+    let sizes = |one: &Handling<'_>| {
+        let emitted: usize = one.emits.iter().map(|event| event.len()).sum();
+        let said = match one.content {
+            Said::Bytes(bytes) => bytes.len(),
+            Said::Request | Said::Message => 0,
+        };
+        one.head.len() + emitted + said
+    };
+    let room = (all.iter().map(sizes).sum::<usize>() / 65_536 + 1) * 65_536;
+    let bodies = all.iter().enumerate().map(|(number, one)| {
+        let emits = one.emits.iter();
+        let emits = emits.map(|event| format!("(drop (call $emit {}))", put(event.as_bytes())));
+        let emits = emits.collect::<Vec<_>>().concat();
+        let head = put(one.head.as_bytes());
+        let content = match one.content {
+            Said::Bytes(bytes) => put(bytes),
+            Said::Request => read("request", room),
+            Said::Message => read("message", room),
+        };
+        format!(
+            "(if (i32.eq (local.get $number) (i32.const {number}))
+                (then {emits} (drop (call $answer {head} {content})) {}))",
+            one.end
+        )
+    });
+    let bodies = bodies.collect::<Vec<_>>().concat();
+    let uses = |function: &str| bodies.contains(&format!("(call ${function} "));
+    let imports = [
+        ("endpoint", "request", "i32 i32"),
+        ("endpoint", "message", "i32 i32"),
+        ("endpoint", "answer", "i32 i32 i32 i32"),
+        ("plugin-events", "emit", "i32 i32"),
+    ];
+    let imports = imports.iter().filter(|(_, function, _)| uses(function));
+    let imports = imports.map(|(module, function, parameters)| {
+        format!(
+            "(import \"whispercms:{module}\" \"{function}\"
+                (func ${function} (param {parameters}) (result i32)))"
+        )
+    });
+    let escaped: Vec<_> = data.iter().map(|byte| format!("\\{byte:02x}")).collect();
+    text(&format!(
+        r#"(module
+            {}
+            (memory (export "memory") {})
+            (data (i32.const 0) "{}")
+            (func (export "whispercms_endpoint") (param $number i32) (param i32) {bodies}))"#,
+        imports.collect::<Vec<_>>().concat(),
+        room / 65_536 + 17,
+        escaped.concat(),
+    ))
+}
+
+/// Reads with `function` to `room`: where that is, and how much it was.
+fn read(function: &str, room: usize) -> String {
+    format!("(i32.const {room}) (call ${function} (i32.const {room}) (i32.const 1114112))")
+}
+
+/// What a module of [`replying`] imports and exports.
+#[must_use]
+pub fn replying_shape() -> ModuleShape {
+    let function = |signature: &str| Item::Function(signature.to_owned());
+    ModuleShape {
+        imports: vec![Import {
+            module: "whispercms:endpoint".to_owned(),
+            name: "answer".to_owned(),
+            item: function("(i32, i32, i32, i32) -> (i32)"),
+        }],
+        exports: vec![
+            ("memory".to_owned(), Item::Memory),
+            (
+                "whispercms_endpoint".to_owned(),
+                function("(i32, i32) -> ()"),
+            ),
+        ],
+    }
+}
+
 /// The module of [`Package::theme`](super::Package::theme): it answers its only route with the
 /// template `post` and a title.
 #[must_use]

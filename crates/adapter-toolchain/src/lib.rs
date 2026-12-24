@@ -6,6 +6,7 @@
 //! target directory. [`Folders`] writes each file through a temporary file in the same folder.
 
 mod assemblyscript;
+mod assemblyscript_endpoints;
 mod assemblyscript_events;
 mod cargo;
 mod declared;

@@ -170,22 +170,23 @@ fn what_was_not_requested_is_not_there() {
         "{:?}",
         result.ending
     );
-    let emits = modules::text(
-        r#"(module
-            (import "whispercms:plugin-events" "emit" (func (param i32 i32) (result i32)))
-            (func (export "whispercms_start")))"#,
-    );
-    let result = sandbox.run(
-        &sandbox.prepare(&emits).unwrap(),
-        &Call::start(&InvocationLimits::STANDARD),
-        &Access::default(),
-        &mut FakeSurroundings::default(),
-    );
-    assert!(
-        is_fault(&result.ending, "whispercms:plugin-events"),
-        "{:?}",
-        result.ending
-    );
+    for (from, name) in [
+        ("whispercms:plugin-events", "emit"),
+        ("whispercms:endpoint", "message"),
+    ] {
+        let asks = modules::text(&format!(
+            r#"(module
+                (import "{from}" "{name}" (func (param i32 i32) (result i32)))
+                (func (export "whispercms_start")))"#
+        ));
+        let result = sandbox.run(
+            &sandbox.prepare(&asks).unwrap(),
+            &Call::start(&InvocationLimits::STANDARD),
+            &Access::default(),
+            &mut FakeSurroundings::default(),
+        );
+        assert!(is_fault(&result.ending, from), "{:?}", result.ending);
+    }
 }
 
 #[test]

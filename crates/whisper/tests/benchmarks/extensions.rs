@@ -13,9 +13,9 @@ use adapter_sandbox::{MemoryStates, WasmSandbox};
 use adapter_signing::SshSignatures;
 use adapter_wasm::WasmModules;
 use application::extensions::{
-    AnswerFacts, Call, CheckPorts, EventBus, InvokePorts, Invoked, LoadedExtension,
-    LoadedExtensions, Operation, RequestFacts, RequestPhases, Sandbox, SentFacts, check_package,
-    invoke,
+    AnswerFacts, Call, CheckPorts, EndpointAsked, EndpointOutcome, EventBus, InvokePorts, Invoked,
+    Keys, LoadedExtension, LoadedExtensions, Operation, Registered, RequestFacts, RequestPhases,
+    Sandbox, SentFacts, check_package, endpoint_table, invoke,
 };
 use application::proposals::Made;
 use application::serving::FoundItem;
@@ -23,8 +23,11 @@ use application::telemetry::catalogue::EXTENSION_HANDLED;
 use application::telemetry::{Counter, Gauge, Histogram, Label, Metrics};
 use domain::certificate::CertificateFacts;
 use domain::content::ContentKind;
+use domain::endpoint::Lookup;
 use domain::extension::{Access, Capability, InvocationLimits, Need};
+use domain::proof::Proven;
 use domain::repository::CommitId;
+use jiff::Timestamp;
 use testkit::conformance::sandbox::log_access;
 use testkit::fakes::{FakePackageFiles, proposing};
 use testkit::git::Signer;
@@ -64,6 +67,14 @@ pub const BENCHMARKS: &[Benchmark] = &[
         at_most: None,
         site: None,
         work: |_, rounds| emit(rounds),
+    },
+    Benchmark {
+        name: "extensions/endpoint",
+        rounds: 800,
+        tolerance: None,
+        at_most: None,
+        site: None,
+        work: |_, rounds| endpoint(rounds),
     },
 ];
 
@@ -143,9 +154,75 @@ fn emit(rounds: u32) -> Result<Duration, String> {
     requests(rounds, plugins.collect(), 1 + 5)
 }
 
-/// Requests through every phase with `plugins` in the order of their names, each with its module, whose
-/// handlers must all complete: `heard` in each request.
-fn requests(rounds: u32, plugins: Vec<(Package, Vec<u8>)>, heard: u64) -> Result<Duration, String> {
+/// The path of the endpoint of [`webhook`].
+pub const WEBHOOK: &str = "/_whisper/plugins/acme/shop/orders/17/paid";
+
+/// A message of 1 KB, as services send them.
+pub const MESSAGE: &[u8] = &[b'm'; 1_000];
+
+/// A plugin with an endpoint that reads the message and answers with it.
+fn webhook() -> (Package, Vec<u8>) {
+    let echo = modules::Handling::saying(
+        r#"{"status":200,"type":"text/plain"}"#,
+        modules::Said::Message,
+    );
+    let module = modules::handling(&[echo]);
+    let package = Package::plugin("acme/shop", "1.0.0")
+        .with("module.wasm", &module)
+        .requesting(Capability::ServeEndpoints, Need::Required)
+        .stating(
+            "[endpoints.paid]\nmethod = \"POST\"\npath = \"orders/{number}/paid\"\n\
+             headers = [\"webhook-id\"]\n",
+        );
+    (package, module)
+}
+
+/// The bus of a site with the plugin of [`webhook`].
+pub fn webhook_phases() -> Result<impl RequestPhases, String> {
+    loaded(vec![webhook()]).map(|(bus, _)| bus)
+}
+
+/// Requests to an endpoint, from its path to its checked answer (specs/027-plugin-endpoints SC-002).
+fn endpoint(rounds: u32) -> Result<Duration, String> {
+    let (bus, _) = loaded(vec![webhook()])?;
+    let request = RequestFacts {
+        method: "POST".to_owned(),
+        path: WEBHOOK.to_owned(),
+        query: None,
+        headers: vec![("webhook-id".to_owned(), b"msg_1".to_vec())],
+    };
+    let ask = || {
+        let Lookup::Found(found) = bus.endpoints().table().find(WEBHOOK, "POST") else {
+            return Err("the endpoint is not found".to_owned());
+        };
+        let message = Proven::needless(found.endpoint, MESSAGE.to_vec());
+        let message = message.ok_or("the endpoint needs a proof")?;
+        let asked = EndpointAsked::new(&found, &request, Timestamp::UNIX_EPOCH, message);
+        let (proposed, _) = bus.propose(bus.observe(|| (request.clone(), None)));
+        let answer = |_: &EndpointOutcome| AnswerFacts {
+            status: 200,
+            headers: Vec::new(),
+        };
+        let (answered, outcome) = bus.endpoint(proposed, asked, |outcome| outcome, answer);
+        bus.finalize(bus.apply(answered, Made::Endpoint).0, SENT);
+        let right = matches!(&outcome, EndpointOutcome::Answered(answer) if answer.status() == 200);
+        expect(right, outcome)
+    };
+    ask()?;
+    timed(rounds, |_| ask())
+}
+
+/// What is sent of an answer.
+const SENT: SentFacts = SentFacts {
+    status: 200,
+    bytes: 1_000,
+    complete: true,
+    time: Duration::from_millis(1),
+};
+
+/// A bus with `plugins` in the order of their names, each with its module, and what counts the handlers
+/// that complete.
+fn loaded(plugins: Vec<(Package, Vec<u8>)>) -> Result<(impl RequestPhases, Completed), String> {
     let sandbox = WasmSandbox::default();
     let loaded = plugins.into_iter().map(|(package, module)| {
         let folder = Path::new("/package");
@@ -179,6 +256,7 @@ fn requests(rounds: u32, plugins: Vec<(Package, Vec<u8>)>, heard: u64) -> Result
     };
     let commit = CommitId::parse(&"a".repeat(40)).map_err(text)?;
     let completed = Completed::default();
+    let table = endpoint_table(&extensions);
     let bus = EventBus::new(
         sandbox,
         MemoryStates::default(),
@@ -187,6 +265,17 @@ fn requests(rounds: u32, plugins: Vec<(Package, Vec<u8>)>, heard: u64) -> Result
         commit,
         proposing("https://example.com/", None).map_err(text)?,
     );
+    let registered = Registered::new(table, Keys::default());
+    Ok((
+        bus.with_endpoints(WasmSandbox::default(), registered),
+        completed,
+    ))
+}
+
+/// Requests through every phase with `plugins` in the order of their names, each with its module, whose
+/// handlers must all complete: `heard` in each request.
+fn requests(rounds: u32, plugins: Vec<(Package, Vec<u8>)>, heard: u64) -> Result<Duration, String> {
+    let (bus, completed) = loaded(plugins)?;
     let item = FoundItem {
         kind: ContentKind::Page,
         address: "/about/".to_owned(),
@@ -204,17 +293,11 @@ fn requests(rounds: u32, plugins: Vec<(Package, Vec<u8>)>, heard: u64) -> Result
         status: 200,
         headers: vec![("content-type".to_owned(), b"text/html".to_vec())],
     };
-    let sent = SentFacts {
-        status: 200,
-        bytes: 1_000,
-        complete: true,
-        time: Duration::from_millis(1),
-    };
     let request = || {
         let before = completed.0.load(Ordering::Relaxed);
         let (proposed, _) = bus.propose(bus.observe(facts));
         let (answered, ()) = bus.answer(proposed, || (), answer);
-        bus.finalize(bus.apply(answered, Made::Other).0, sent);
+        bus.finalize(bus.apply(answered, Made::Other).0, SENT);
         completed.0.load(Ordering::Relaxed) - before
     };
     // The first makes the places that handlers run in. Under a profiler that takes so long that an emitter

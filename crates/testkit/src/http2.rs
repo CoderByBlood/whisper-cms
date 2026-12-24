@@ -105,7 +105,7 @@ impl Http2 {
         method: &str,
         address: &str,
         headers: &[(&str, &str)],
-        body: Option<&str>,
+        body: Option<&[u8]>,
     ) -> io::Result<Pending> {
         let request = headers
             .iter()
@@ -120,7 +120,7 @@ impl Http2 {
             let ready = timeout(PATIENCE, sender.ready()).await;
             let ready = ready.map_err(io::Error::from);
             let mut sender = ready.and_then(|ready| ready.map_err(io::Error::other))?;
-            let body = body.map(|body| Bytes::copy_from_slice(body.as_bytes()));
+            let body = body.map(Bytes::copy_from_slice);
             sender
                 .send_request(request, body.is_none())
                 .map(|(answer, mut sending)| {

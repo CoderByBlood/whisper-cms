@@ -1,0 +1,18 @@
+[package]
+name = "endpoints"
+version = "0.1.0"
+edition = "2024"
+description = "Answers with every status, type, and header, and to every form of proof."
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+whispercms.workspace = true
+
+[package.metadata.whispercms]
+id = "fixtures/endpoints"
+name = "Endpoints"
+optional = ["log"]

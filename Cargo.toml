@@ -38,6 +38,8 @@ prost = "0.14"
 url = "2.5"
 jiff = { version = "1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 sha2 = "0.11"
+# Proofs of messages (specs/027-plugin-endpoints/research.md R9).
+hmac = { version = "0.13", features = ["zeroize"] }
 strsim = "0.11"
 # Git read side (specs/007-git-repository-access/research.md R1, R3, R11).
 gix = { version = "0.91", default-features = false, features = ["parallel", "sha1", "blocking-network-client", "blocking-http-transport-reqwest-rust-tls", "index", "credentials"] }

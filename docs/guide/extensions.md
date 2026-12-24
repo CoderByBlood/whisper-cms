@@ -7,7 +7,7 @@ publishers that its policy trusts.
 
 This version of WhisperCMS checks, installs, and loads packages, and runs their modules in a sandbox:
 plugins handle the [events](#events) of the server and of each request, [propose](#proposals) changes to
-pages, and tell each other [what happens in them](#events-of-plugins), and the theme that the site names shows its pages. [Themes](themes.md) describes how to choose
+pages, tell each other [what happens in them](#events-of-plugins), and answer at [addresses of their own](#endpoints), and the theme that the site names shows its pages. [Themes](themes.md) describes how to choose
 one, and how to write one.
 
 Extensions are written in Rust or in AssemblyScript with the SDK, which `whisper` builds, tests, and
@@ -132,17 +132,18 @@ module. A Rust project has its settings in `Cargo.toml`, and an AssemblyScript p
 | `accepts` | `package.metadata.whispercms.accepts` | `whispercms.accepts` |
 
 The [events of plugins](#events-of-plugins), `emits` and `listens` in the manifest, come from `event!` and `plugin!` in Rust. In AssemblyScript,
-`whispercms.emits` and `whispercms.listens` declare them.
+`whispercms.emits` and `whispercms.listens` declare them. The [endpoints](#endpoints) come from `endpoint!` and `plugin!` in Rust, and from
+`whispercms.endpoints` in AssemblyScript.
 
 A theme's [routes](themes.md#routes) come from `theme!` in Rust. In AssemblyScript, `whispercms.kind` is `"theme"`, and
 `whispercms.routes` binds the routes that the name of a function cannot say.
 
 The manifest subscribes to the events that the module handles, and requests what the module uses: `log`
-for the log, `observe-requests` when it handles the events of requests, and `emit-events` when it emits
-[events of its own](#events-of-plugins). Each is `required`, unless
+for the log, `observe-requests` when it handles the events of requests, `emit-events` when it emits
+[events of its own](#events-of-plugins), and `serve-endpoints` when it has [endpoints](#endpoints). Each is `required`, unless
 `optional` names it, and then the plugin runs without it where it is not granted. A plugin that only listens to other plugins requests
 `observe-requests` as optional. `optional` may also name an event of another plugin. `host_interface` is
-the SDK's, `^0.3.2` for a plugin that proposes something, and `^0.3.3` for one that emits or listens. `optional` naming something that the module does not use is
+the SDK's, `^0.3.2` for a plugin that proposes something, `^0.3.3` for one that emits or listens, and `^0.3.4` for one with endpoints. `optional` naming something that the module does not use is
 refused. `scripts` are the addresses that a plugin that adds scripts wants them from, and `accepts` is what a theme
 [accepts of plugins](themes.md#what-plugins-propose).
 
@@ -202,6 +203,8 @@ not signed for this: `whisper extension test` runs it only here, never for a sit
 | `[[test]]` `name` | string | required | The test's name, unique in the file. |
 | `grants` | array of capabilities | what the manifest requests | What the site grants. |
 | `scripts` | array of texts | what the manifest wants | The addresses that the site lets [scripts](#proposals) come from. |
+| `moment` | date and time with an offset | none | The moment of every call, without quotes, such as `2026-12-23T10:00:00Z`; required in a test with a `call`. |
+| `secrets` | table of texts | none | [Secrets](#prove-who-sent-a-message) made up for the test, each by what the plugin calls it. No report shows them. |
 | `[test.start]` | expectations | none | What `start` must give, when the plugin has one. |
 | `[[test.step]]` `send` | event | required | The event to send, such as `request.received`. |
 | `method`, `path`, `query`, `headers` | text, text, text, table of texts | `"GET"`, `"/"`, none, none | The request, for `request.received`. Only the headers that the host passes reach the plugin. |
@@ -211,7 +214,14 @@ not signed for this: `whisper extension test` runs it only here, never for a sit
 | `commit` | text | 40 zeroes | The commit, for `system.started` and `system.stopping`. |
 | `values` | table | none | The values, for an [event of another plugin](#events-of-plugins), whose full name `send` has. They must be those that the manifest names. |
 | `during` | event | `content.resolved`, or `system.started` without `observe-requests` | The event of WhisperCMS during which the other plugin emitted it. |
-| `expect.outcome` | text | any | `completed`, `fault`, `out-of-work`, `out-of-time`, `over-budget`, `busy`, `used-up`, `not-loaded`, `not-subscribed`, or `quarantined`. |
+| `call` | path | — | In the place of `send`: the [endpoint](#endpoints) to call, by its path below the plugin's address, with a query if need be, such as `/orders/17/paid?from=shop`. |
+| `method`, `headers` | text, table of texts | `"GET"`, none | The request, for `call`. |
+| `message`, `message_file` | text, path | none | The message, for `call`: a text, or a file, below the folder of the test file. |
+| `sign` | text | none | The secret, one of `secrets`, with which the message gets a right proof of the form that the endpoint needs. Headers that `headers` gives take the place of those of the proof. |
+| `signed_at` | date and time with an offset | `moment` | When `sign` signs it. |
+| `expect.outcome` | text | any | `completed`, `fault`, `bad-answer`, `out-of-work`, `out-of-time`, `over-budget`, `busy`, `used-up`, `not-loaded`, `not-subscribed`, `quarantined`, or for a `call` also `not-called` (404 or 405), `no-secret`, `too-large`, or `unproven`. |
+| `expect.status`, `expect.type`, `expect.headers`, `expect.redirect` | integer, text, table of texts, path | any | What the caller of an endpoint gets, for `call`. |
+| `expect.content`, `expect.content_file` | text, path | any | The content that the caller gets: a text, or what a file has. |
 | `expect.fault` | text | any | Text that the reason of a fault contains. |
 | `expect.lines` | array of `{ level, text }` | any | Every line written, in order. |
 | `expect.lines-left-out` | integer | any | The lines over the limit. |
@@ -322,6 +332,7 @@ a capability only if both say so, and there is no grant for every extension.
 | `observe-requests` | receive the method, path, query, and some headers of each visitor request, and what other plugins tell about requests |
 | `propose-responses` | suggest changes to pages: a status, a redirect, headers, how long pages are kept, and HTML |
 | `read-content` | read all published content of the site |
+| `serve-endpoints` | answer at addresses of its own, to which anybody on the internet can send messages |
 
 ```toml
 [capabilities.log]
@@ -355,6 +366,7 @@ one that requests it as optional receives only the events of the system.
 | `events-not-matched` | An installed plugin needs an event of another, and the two do not fit, so a server does not load it. Only an install tells of this as a notice. | Install the other plugin, or versions that fit. |
 | `events-left-out` | A plugin runs without an event of another that does not fit. | The same, if you want the plugin to have it. |
 | `never-emitted` | A plugin listens to one that may not emit events. | Grant the other `emit-events`, if you want to allow it. |
+| `proof-dropped` | Anybody can send messages to an endpoint, where the version before needed a proof of who sent them. | Ask the publisher why, before you commit the new version. |
 | `requests-not-observed` | A plugin listens to others and may not observe requests, so it is told only of what they emit while the server starts or stops. | Grant it `observe-requests`, if you want to allow it. |
 | `grant-without-extension` | Grants for an extension that is not installed. | Delete them, or install the extension. |
 
@@ -961,6 +973,356 @@ reason, and a module gets the number:
 The log has the reason at most once a minute for each plugin, never a value, and the metric `whisper.events.refused` counts every one. The metric
 `whisper.events.emitted` counts those that were taken: `sent`, `unheard` when nobody may be told, and `discarded`.
 
+## Endpoints
+
+A plugin can answer at **addresses of its own**: a payment provider tells it that an order was paid, a chat sends it a message, or a
+calendar reads the events of the site. Such an address is an **endpoint**. It answers with data, never with a page: pages are the theme's.
+
+This does what `register_rest_route` and `admin-ajax.php` do in WordPress, with two differences. A plugin has endpoints only where the site
+grants it `serve-endpoints`, and WhisperCMS itself checks who sent a message, before the plugin runs.
+
+Three things to know first:
+
+- **Anybody on the internet can call an endpoint.** One that receives something from a service should need a [proof](#prove-who-sent-a-message).
+  Check everything else that a caller can choose: the path, the query, and the message.
+- **A message can come twice.** Services send again when they get no answer in time, and some send twice by themselves. A handler must do no harm
+  then. Many services give each message an identifier, such as `webhook-id`, which can be passed on.
+- **Nothing can be stored yet.** A handler remembers nothing after it has answered. It can write to the log, and
+  [tell other plugins](#events-of-plugins) what it was told. A later version of WhisperCMS lets plugins propose changes to content.
+
+### A plugin with endpoints
+
+This plugin takes the message of a payment provider that signs as Stripe does, and offers a calendar. In a [new project](#start-a-project), put it in the
+place of the starter's plugin, and delete the starter's tests, `tests/hello.toml` and, in Rust, `tests/hello.rs`.
+
+In Rust, `endpoint!` declares each in `src/lib.rs`, and `plugin!` names its handler. The comment above an endpoint is what administrators read:
+
+<!-- endpoints: rust src/lib.rs -->
+```rust
+//! Is told of payments, and offers a calendar.
+
+use whispercms::{Answer, EndpointRequest, Host};
+
+whispercms::endpoint! {
+    /// The payment provider says that an order was paid.
+    pub OrderPaid = POST "order-paid" at "orders/{number}/paid" {
+        largest_message: 16_384,
+        signature: Stripe("signing"),
+    }
+}
+
+whispercms::endpoint! {
+    /// What happens soon, for calendars.
+    pub Calendar = GET "calendar" at "events.ics" {}
+}
+
+whispercms::event! {
+    /// An order was paid.
+    pub struct Paid = "order.paid" { pub order: String }
+}
+
+fn order_paid(request: &EndpointRequest, host: &impl Host) -> Answer {
+    let number = request.segment("number").unwrap_or_default();
+    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Answer::status(400);
+    }
+    let paid = Paid { order: number.to_owned() };
+    if host.emit(&paid).is_err() {
+        return Answer::status(503);
+    }
+    Answer::json(&format!("{{\"order\":\"{number}\"}}"))
+}
+
+fn calendar(_: &EndpointRequest, _: &impl Host) -> Answer {
+    Answer::calendar("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:shop\r\nEND:VCALENDAR\r\n").cache_for(3_600)
+}
+
+whispercms::plugin! {
+    endpoints: [OrderPaid => order_paid, Calendar => calendar],
+    emits: [Paid],
+}
+```
+
+In AssemblyScript, `package.json` declares them, beside the other settings in `whispercms`:
+
+<!-- endpoints: assemblyscript package.json -->
+```json
+{
+  "whispercms": {
+    "endpoints": {
+      "order-paid": {
+        "method": "POST",
+        "path": "orders/{number}/paid",
+        "description": "The payment provider says that an order was paid.",
+        "largest_message": 16384,
+        "proof": { "signature": "stripe", "secret": "signing" }
+      },
+      "calendar": {
+        "method": "GET",
+        "path": "events.ics",
+        "description": "What happens soon, for calendars."
+      }
+    },
+    "emits": {
+      "order.paid": { "description": "An order was paid.", "values": { "order": "text" } }
+    }
+  }
+}
+```
+
+`assembly/index.ts` exports a function for each, with the name of the endpoint: `orderPaid` for `order-paid`. What endpoints use comes from
+`@whispercms/sdk/endpoint`, as themes have another `Answer`:
+
+<!-- endpoints: assemblyscript assembly/index.ts -->
+```ts
+// Is told of payments, and offers a calendar.
+import { Emitted } from "@whispercms/sdk";
+import { Answer, EndpointRequest } from "@whispercms/sdk/endpoint";
+import { OrderPaid } from "./events";
+
+export function orderPaid(request: EndpointRequest): Answer {
+  const number = request.segment("number");
+  if (number == null || number.length == 0) return Answer.status(400);
+  for (let index = 0; index < number.length; index++) {
+    const digit = number.charCodeAt(index);
+    if (digit < 0x30 || digit > 0x39) return Answer.status(400);
+  }
+  if (new OrderPaid(number).emit() != Emitted.Taken) return Answer.status(503);
+  return Answer.json('{"order":"' + number + '"}');
+}
+
+export function calendar(request: EndpointRequest): Answer {
+  return Answer.calendar(
+    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:shop\r\nEND:VCALENDAR\r\n",
+  ).cacheFor(3600);
+}
+```
+
+A module in AssemblyScript frees no memory before its handler has ended, so collect a long text in a list and join it, and do not
+make it longer one character at a time.
+
+A [test file](#test) calls them as a server would, `tests/shop.toml`:
+
+<!-- endpoints: both tests/shop.toml -->
+```toml
+format = 1
+
+[[test]]
+name = "tells others that an order was paid"
+moment = 2026-12-23T10:00:00Z
+secrets = { signing = "made up for this test" }
+
+[[test.step]]
+call = "/orders/17/paid"
+method = "POST"
+message = '{"paid":true}'
+sign = "signing"
+[test.step.expect]
+status = 200
+type = "application/json"
+content = '{"order":"17"}'
+emitted = [{ event = "order.paid", values = { order = "17" } }]
+
+[[test.step]]
+call = "/orders/all/paid"
+method = "POST"
+sign = "signing"
+expect = { status = 400, emitted = [] }
+
+# Nobody else can say that an order was paid.
+[[test.step]]
+call = "/orders/17/paid"
+method = "POST"
+message = '{"paid":true}'
+expect = { outcome = "unproven", status = 401 }
+
+[[test]]
+name = "offers a calendar"
+moment = 2026-12-23T10:00:00Z
+
+[[test.step]]
+call = "/events.ics"
+expect = { status = 200, type = "text/calendar", headers = { cache-control = "public, max-age=3600" } }
+```
+
+On a site, the policy grants what it needs, and the secret is stored where the server runs:
+
+```toml
+[grants."acme/shop"]
+capabilities = ["emit-events", "serve-endpoints"]
+```
+
+```sh
+whisper secret set plugin.acme.shop.signing --environment production
+```
+
+Once the plugin is [published](#publish) and installed there and the server runs, call it as the service would, with the secret that you stored:
+
+```sh
+message='{"paid":true}'
+moment=$(date +%s)
+read -rs secret     # type or paste it, so that it is not in the shell's history
+signature=$(printf '%s.%s' "$moment" "$message" | openssl dgst -sha256 -hmac "$secret" | sed 's/.* //')
+curl -i -H "Stripe-Signature: t=$moment,v1=$signature" --data "$message" \
+  http://127.0.0.1:8080/_whisper/plugins/acme/shop/orders/17/paid
+```
+
+It answers 200 and `{"order":"17"}`. With any other message, or more than 5 minutes later, the same signature gets 401.
+
+### Declare an endpoint
+
+The build writes the declarations into the manifest, and requests `serve-endpoints` as `required`, unless
+[`optional`](#the-settings-of-a-project) names it. In the manifest, each endpoint is a table with its name, which is lower-case letters, digits, and `-`,
+begins with a letter, and has at most 32 characters:
+
+```toml
+[capabilities.serve-endpoints]
+need = "required"
+
+[endpoints.order-paid]
+method = "POST"
+path = "orders/{number}/paid"
+description = "The payment provider says that an order was paid."
+headers = ["webhook-id"]
+largest_message = 16384
+proof = { signature = "stripe", secret = "signing" }
+```
+
+| Setting | Required | Default | Meaning |
+| ------- | -------- | ------- | ------- |
+| `method` | yes | — | `GET` to read something, which also answers `HEAD`, or `POST` to receive a message. |
+| `path` | yes | — | The path below the plugin's address. A part in braces, such as `{number}`, is any one segment. |
+| `description` | no | — | What it is for, on one line of at most 500 characters. Administrators read it before they grant anything. |
+| `headers` | no | none | The headers of a request that the handler sees, at most 20. |
+| `largest_message` | no | 65536 | The most bytes of a message, up to 1048576; only for `POST`. |
+| `proof` | no | none | [What proves who sent a message](#prove-who-sent-a-message). |
+
+A plugin has at most 50 endpoints. No two of the same method may have an address in common: `orders/{number}` and `orders/new` cannot both be there.
+
+These headers can never be asked for, as they say who a visitor is, or prove something: `authorization`, `proxy-authorization`, `cookie`,
+`x-api-key`, `x-csrf-token`, `forwarded`, `x-real-ip`, `x-client-ip`, `x-cluster-client-ip`, `true-client-ip`, `cf-connecting-ip`,
+`fastly-client-ip`, `via`, `x-hub-signature`, `x-hub-signature-256`, `stripe-signature`, `x-shopify-hmac-sha256`,
+`shopify-hmac-sha256`, `x-slack-signature`, `x-slack-request-timestamp`, `webhook-signature`, and `x-gitlab-token`. Nor can any that
+begins with `x-forwarded-`, or that has the endpoint's own token.
+
+### Its address
+
+The address is `/_whisper/plugins/<publisher>/<name>/` and the path, at the top of the host, whatever the site's base address: for `acme/shop`,
+`https://example.com/_whisper/plugins/acme/shop/orders/17/paid`. A slash at the end makes no difference. No content, theme, redirect, or other
+plugin can have an address there, and none of them learns of a request that no endpoint answers. `whisper extension validate`,
+`whisper extension install`, and `whisper serve` list every endpoint with its full address, to give to a service.
+
+A [proxy](usage.md#behind-a-proxy) in front of the server must pass on `/_whisper/plugins/`, with the method, the message, and the headers unchanged.
+
+Scripts of other websites may read an endpoint only if a [`[[cors]]` rule](configuration.md#other-websites) with `path = "/"` permits them, which is a rule for the whole
+site too. A rule for an address below `/_whisper/` alone is refused, and a site whose base address has a path can permit nobody.
+
+### What a handler is given
+
+| Rust | AssemblyScript | What it is |
+| ---- | -------------- | ---------- |
+| `method` | `method` | `GET`, for `HEAD` too, or `POST` |
+| `path` | `path` | the path as the caller wrote it |
+| `moment` | `moment` | when the request arrived, such as `2026-12-23T10:00:00Z` |
+| `segment(name)` | `segment(name)` | a part of the path in braces, decoded |
+| `query(name)`, `queries(name)` | `query(name)`, `queries(name)` | the first value in the query, and every one |
+| `header(name)` | `header(name)` | a header that the endpoint declares |
+| `message()` | `message` | the message, byte for byte |
+| `text()` | `text()` | the message as text, if it is UTF-8 |
+
+A handler gets the whole message, never a part of one. It is never given the caller's network address, a cookie, a password, or the proof.
+
+It may write to the log and [emit events](#events-of-plugins). What it emits is sent before the answer, and only if the handler succeeds, to plugins that are granted
+`observe-requests`. It cannot propose changes to pages, read content, or reach the network.
+
+### What it can answer
+
+`Answer::json`, `text`, `calendar`, `svg`, and `content` give content of a type, `status` only a status, and `redirect` leads to another address of the
+site. `with_status`, `cache_for`, and `with_header` change an answer; in AssemblyScript they are `withStatus`, `cacheFor`, and `withHeader`.
+
+| What | Permitted |
+| ---- | --------- |
+| Statuses | `200`, `201`, `202`, `400`, `403`, `404`, `409`, `410`, `422`, `429`, `503` |
+| Status without content | `204` |
+| Redirects | `301`, `302`, `303`, to a path of the site below its base address |
+| Types of text, in UTF-8 | `text/plain`, `text/csv`, `text/calendar`, `application/json`, `application/problem+json`, `application/feed+json`, `application/rss+xml`, `application/atom+xml`, `image/svg+xml` |
+| Types of bytes | `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/avif` |
+| Headers | `cache-control`, `content-language`, `retry-after`, `vary`, `x-robots-tag` |
+
+HTML, scripts, style sheets, and cookies are not permitted. Every answer tells browsers not to guess another type and to run nothing in it. Caches do not
+keep an answer unless `cache-control` says so, and never one of an endpoint that needs a proof. WhisperCMS gives an answer to `GET` an `ETag`,
+and sends nothing again to a caller that has it already (304).
+
+An answer that breaks a rule is a failure of the plugin. The caller gets 500 with a reference that is in the log too, with the reason.
+
+### Prove who sent a message
+
+A service and the site share a **secret**. With each message the service sends a proof that it has it, and WhisperCMS checks that before the plugin runs. The plugin never
+sees the secret or the proof. An endpoint names one form of proof, and what it calls the secret:
+
+| Proof | Services | What the service sends |
+| ----- | -------- | ---------------------- |
+| `signature = "github"` | GitHub, and others that sign as it does | `X-Hub-Signature-256` |
+| `signature = "stripe"` | Stripe | `Stripe-Signature`, with the time |
+| `signature = "shopify"` | Shopify | `X-Shopify-Hmac-Sha256` or `Shopify-Hmac-Sha256` |
+| `signature = "slack"` | Slack | `X-Slack-Signature`, and the time in `X-Slack-Request-Timestamp` |
+| `signature = "standard-webhooks"` | every service that follows [Standard Webhooks](https://www.standardwebhooks.com) | `webhook-signature`, `webhook-id`, and the time in `webhook-timestamp` |
+| `token = "X-Gitlab-Token"` | GitLab, and services that send the secret itself in a header, whichever `token` names | the header; in `Authorization`, the secret comes after `Bearer ` |
+
+In Rust, they are `signature: Github("…")`, `Stripe`, `Shopify`, `Slack`, and `StandardWebhooks`, and `token: ("X-Gitlab-Token", "…")`.
+
+Prefer a signature. It proves the message too, and one with a time is refused when it is more than 5 minutes from now, so an old message cannot be sent
+again later; within that time it can. A token proves only who sent it. A signature is possible only for `POST`.
+
+A request without the right proof gets 401, always the same, whatever was wrong. The log has the reason at most once a minute for each endpoint, and never the
+proof or the message.
+
+**The secret** has the name `plugin.`, the publisher, the plugin's name, and what the endpoint calls it, such as `plugin.acme.shop.signing`. In the
+publisher's and the plugin's name, `.` is written `_.` and `_` is written `__`; reports always show the full name. It is stored for each environment on
+the machine of the server ([secrets](secrets.md#secrets-of-plugins)). For `standard-webhooks` it is as the service shows it, `whsec_…`. A token is visible characters without spaces.
+
+**To change a secret**, make a new one at the service, store it with the same command, and start the server again. Between the two, messages are refused with
+401, and services send them again later. A service that signs with the old and the new secret for a while, as Stripe can, loses none.
+
+An endpoint whose secret is not stored answers 503 to everybody. `whisper serve` warns of it at the start, with the command to run.
+
+### Limits of endpoints
+
+| What | Limit |
+| ---- | ----- |
+| Endpoints of a plugin | 50 |
+| Headers that an endpoint sees | 20 |
+| A message, if the endpoint says nothing | 64 KiB |
+| A message, at most | 1 MiB |
+| Content of an answer | 1 MiB |
+| Type, status, and headers of an answer, as JSON | 16 KiB |
+| Time for a message to arrive | 30 seconds |
+| Messages of one caller at the same moment | 4 MiB |
+| Messages of all callers at the same moment | 64 MiB |
+| Wait for a free place | 1 second |
+
+A handler may take what [an invocation may](#what-an-invocation-may-take), and runs in places apart from those of pages and events, so callers cannot
+keep visitors waiting. The [limits for visitors](configuration.md#limits-for-visitors) count for callers too.
+
+A handler that fails 5 times in a minute puts its plugin in [quarantine](#quarantine). As anybody can call it, a handler must not fail when a caller sends
+nonsense: answer 400.
+
+### What a caller is told
+
+What an endpoint does not answer itself, the server answers, with a short page that names neither the plugin nor a reason:
+
+| Status | When | What to do |
+| ------ | ---- | ---------- |
+| 401 | The message has no right proof. | Compare the secret at the service with the one that is stored, and the clocks. |
+| 404 | There is no such endpoint: the path is wrong, the plugin is not loaded, or it is not granted `serve-endpoints`. | See which endpoints `whisper serve` lists. |
+| 405 | The endpoint has another method, which `Allow` names. | Use that one. |
+| 408 | The message took too long to arrive. | Send it again. |
+| 413 | The message is larger than the endpoint takes. | Send less, or raise `largest_message`. |
+| 500 | The plugin failed. | Look up the reference in the log. |
+| 503 | The secret is not stored, the plugin is in quarantine, or there is no room for now; then `Retry-After` says when to try again. | Read the warnings of the server. |
+
+The metrics `whisper.endpoint.requests` and `whisper.endpoint.unproven` count what became of requests, and why proofs were refused.
+
 ## The sandbox
 
 A module runs apart from the server and from every other extension. It has a memory of its own, and
@@ -1076,6 +1438,7 @@ homepage = "https://acme.example/gallery"
 | `events` | array of strings | no | — | The events it subscribes to, such as `["request.received"]`; plugins only. |
 | `emits` | table | no | — | The events it defines for other plugins, each an `[emits."<name>"]` table; plugins only. |
 | `listens` | table | no | — | The events of other plugins it subscribes to, each a `[listens."<publisher>/<plugin>:<name>"]` table; plugins only. |
+| `endpoints` | table | no | — | The addresses it answers itself, each an `[endpoints.<name>]` table; plugins only. |
 | `routes` | array of strings | no | — | The routes it answers, such as `["GET post", "GET fallback"]`; themes only, which need `GET fallback`. |
 | `template_language` | string | no | — | The language of its templates, `jinja`; themes with templates only. |
 | `accepts.status` | boolean | no | true | Whether the theme accepts the statuses that plugins suggest. |
@@ -1125,13 +1488,15 @@ does not listen to itself, and a theme has neither table.
 
 `[accepts]` says what a theme accepts of what plugins propose. It accepts everything that it does not mention. A plugin has no such table.
 
+`[endpoints.<name>]` declares an [endpoint](#declare-an-endpoint). A plugin with any requests `serve-endpoints`, and a theme has none.
+
 Any other setting is refused. `configuration` and `agents` are refused with
 `not-supported-yet`: later versions of WhisperCMS will support them.
 
 ### The host interface
 
 The **host interface** is what WhisperCMS offers to modules. It has a version of its own, which is
-`0.3.3` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
+`0.3.4` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
 version, and `>=1.2, <1.5` those between. An extension whose range does not include the version of
 the running WhisperCMS is refused with `incompatible-host`, which says which of the two to update.
 
@@ -1144,7 +1509,7 @@ and exports that do not fit the host interface.
 
 ## The host interface for modules
 
-This is all of version 0.3.3. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
+This is all of version 0.3.4. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
 reference for a module written in another language.
 
 ### What WhisperCMS calls
@@ -1156,6 +1521,7 @@ A module may export these functions. Any other export whose name begins with `wh
 | `whispercms_start` | `() -> ()` | Once when a server starts, before it answers. If it fails, the extension is not loaded. |
 | `whispercms_event` | `(i32, i32) -> ()` | For each [event](#events) that the manifest subscribes to. A module has it when, and only when, `events` or `listens` has any. |
 | `whispercms_route` | `(i32, i32) -> ()` | For each request that one of a theme's `routes` answers. A theme's module has it, and no plugin's. |
+| `whispercms_endpoint` | `(i32, i32) -> ()` | For each request to one of a plugin's `endpoints`. A module has it when, and only when, there are any. |
 
 ### What a module can call
 
@@ -1174,6 +1540,9 @@ Any other import is refused. A module that imports one of these also exports its
 | `whispercms:response` | `propose` | `(i32, i32) -> (i32)` | `propose-responses` |
 | `whispercms:script` | `propose` | `(i32, i32) -> (i32)` | `add-scripts` |
 | `whispercms:plugin-events` | `emit` | `(i32, i32) -> (i32)` | `emit-events` |
+| `whispercms:endpoint` | `request` | `(i32, i32) -> (i32)` | `serve-endpoints` |
+| `whispercms:endpoint` | `message` | `(i32, i32) -> (i32)` | `serve-endpoints` |
+| `whispercms:endpoint` | `answer` | `(i32, i32, i32, i32) -> (i32)` | `serve-endpoints` |
 
 `write(level, address, length)` writes a line to the site's log, with the extension's name. `level` is
 0 for debug, 1 for information, 2 for a warning, and 3 for an error. `address` and `length` say where
@@ -1212,6 +1581,24 @@ length of the request's data. All texts are UTF-8, and all data is JSON.
 only for scripts, and needs `propose-responses` too. They return `0` when the proposal was taken, `-2` when the extension is not
 granted the capability, and otherwise the number of [the reason](#refused-proposals). JSON that is not UTF-8 is a fault, as bytes outside
 the memory are.
+
+The functions of `whispercms:endpoint` are for plugins only, and are allowed only in `whispercms_endpoint(endpoint, length)`: `endpoint` is the
+number of the [endpoint](#endpoints), from 0 in the order of their names, and `length` the length of the request's data. All three return `-2` when the
+extension is not granted `serve-endpoints`.
+
+- `request(address, capacity)` copies the request, as `read` does, and returns its length either way. It is JSON, as below. `message` is the number
+  of bytes of the message, `query` has every value of each name, and nothing is ever cut.
+- `message(address, capacity)` does the same with the bytes of the message.
+- `answer(head, head length, content, content length)` gives the answer, and returns `0`. The last one counts, and it is checked when the handler has
+  ended. The head is JSON: `status`, `type` if there is content, `headers` as a list of names and values, and `redirect` for a redirect.
+
+```json
+{"endpoint":"order-paid","headers":{"webhook-id":"m_1"},"message":13,"method":"POST","moment":"2026-12-23T10:00:00Z","path":"/_whisper/plugins/acme/shop/orders/17/paid","query":{"from":["shop"]},"segments":{"number":"17"}}
+```
+
+```json
+{"status":200,"type":"application/json","headers":[["cache-control","public, max-age=60"]]}
+```
 
 `emit(address, length)` of `whispercms:plugin-events` emits the [event](#events-of-plugins) whose JSON is there, such as
 `{"event":"product.viewed","data":{"product":"/boat/","on_sale":true}}`. It returns `0` when the event was taken, `-2` when the extension is
@@ -1295,6 +1682,7 @@ only what that phase allows:
 | observe | WhisperCMS gathers the request and finds its content | — |
 | propose | handlers of `request.received` and `content.resolved`, in this order | `log.write`, `events.read`, `response.propose`, `script.propose`, `plugin-events.emit` |
 | answer | the theme's handler answers its route; then handlers of `response.answering`, with what propose allows | `log.write`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, `content.read` |
+| endpoint | instead of a theme's route, the handler of a plugin's endpoint; what it emits is handled before the answer is sent, and those handlers may only call `log.write` and `events.read` | `log.write`, `plugin-events.emit`, `endpoint.request`, `endpoint.message`, `endpoint.answer` |
 | apply | WhisperCMS applies to the page what plugins proposed and the theme accepts | — |
 | finalize | handlers of `response.sent`, after the answer was sent | `log.write`, `events.read`, `plugin-events.emit` |
 | system | handlers of `system.started` and `system.stopping` | `log.write`, `events.read`, `plugin-events.emit` |
@@ -1307,6 +1695,7 @@ can call what the phase allows, but for `plugin-events.emit`.
 The handlers of `request.received`, `content.resolved`, and `response.answering` share a budget of
 40,000,000 units of work and 50 milliseconds for each request. Each handler gets an equal share, and at
 most what an invocation may take: with 4 handlers, each gets 10,000,000 units and 12.5 milliseconds. The
+handler of an [endpoint](#endpoints) gets what an invocation may take, beside this budget. The
 handlers of `response.sent` have a budget of the same size of their own, and handlers of the system's
 events get what an invocation may take. A handler that does not run, because its extension is in
 quarantine or no place is free, leaves its share unused. The [events that a handler emits](#leave-work-for-those-who-listen) are paid for with
@@ -1453,6 +1842,7 @@ A package is refused with every problem that can be found, each with its file an
 | `duplicate-event` | The manifest lists an event twice. | Delete one of them. |
 | `theme-events` | A theme subscribes to events. | Delete `events`, or make it a plugin. |
 | `plugin-event` | An event in `[emits]` or `[listens]` has a bad name or type, there are too many, a plugin listens to itself, a theme has either table, or `emit-events` is requested and nothing is declared. | Correct the event at the place that is shown. |
+| `endpoint` | An endpoint in `[endpoints]` has a bad name, method, path, header, size, or proof, two have some of the same addresses, there are too many, a theme has the table, or `serve-endpoints` is requested and nothing is declared. | Correct the endpoint at the place that is shown. |
 | `template-language` | A theme has templates and names no language, or one that this version does not have; or a plugin names one. | Name `jinja`, or delete `template_language` from a plugin. |
 | `plugin-routes` | A plugin has `routes`, which only themes have. | Delete `routes`, or make it a theme. |
 | `plugin-accepts` | A plugin has `[accepts]`, which only themes have. | Delete it, or make it a theme. |
@@ -1466,6 +1856,8 @@ A package is refused with every problem that can be found, each with its file an
 | `route-fallback` | A theme has no route for the pages that no other route answers. | Add `"GET fallback"` to `routes`, and a handler for it. |
 | `routes-without-handler` | A theme's module does not export `whispercms_route`. | Export it. |
 | `not-for-kind` | The module uses or exports what only another kind of extension may. | Build it without that, or change `kind`. |
+| `endpoints-without-handler` | The manifest declares endpoints, and the module does not export `whispercms_endpoint`. | Export it, or delete `[endpoints]`. |
+| `handler-without-endpoints` | The module exports `whispercms_endpoint`, and the manifest declares no endpoint. | Declare each in `[endpoints]`, or delete the export. |
 | `events-without-handler` | The manifest subscribes to events, and the module does not export `whispercms_event`. | Export it, or delete `events` and `[listens]`. |
 | `handler-without-events` | The module exports `whispercms_event`, and the manifest subscribes to no event. | List the events in `events` or `[listens]`, or delete the export. |
 | `unknown-import` | The module imports what the host interface does not have. | Build it without that import. |

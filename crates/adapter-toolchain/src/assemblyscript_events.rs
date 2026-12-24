@@ -173,6 +173,11 @@ pub struct Classes {
     classes: Vec<Class>,
 }
 
+/// Whether `AssemblyScript` reserves `name`, so that nothing can be called that.
+pub fn reserved(name: &str) -> bool {
+    RESERVED.contains(&name) || ALSO_RESERVED.contains(&name)
+}
+
 fn refused(reason: String) -> ToolchainError {
     ToolchainError::Refused { reason }
 }
@@ -184,7 +189,7 @@ fn class_of(event: &str) -> String {
 }
 
 /// `word` with a capital at its beginning.
-fn capitalized(word: &str) -> String {
+pub fn capitalized(word: &str) -> String {
     let mut letters = word.chars();
     let first = letters.next().map(|letter| letter.to_ascii_uppercase());
     first.into_iter().chain(letters).collect()
@@ -366,7 +371,7 @@ fn member(name: &str) -> String {
 
 /// The parameter of the constructor for the value `name`.
 fn parameter(name: &str) -> String {
-    if RESERVED.contains(&name) || ALSO_RESERVED.contains(&name) {
+    if reserved(name) {
         format!("{name}_")
     } else {
         member(name)

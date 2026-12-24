@@ -15,7 +15,10 @@ use adapter_index::RedbIndex;
 use adapter_markup::Markdown;
 use adapter_sandbox::{MemoryStates, WasmSandbox};
 use adapter_templates::Templates;
-use application::extensions::{AnswerFacts, RequestFacts, RequestPhases, SentFacts, TraceHeaders};
+use application::extensions::{
+    AnswerFacts, EndpointAsked, EndpointOutcome, Registered, RequestFacts, RequestPhases,
+    SentFacts, TraceHeaders,
+};
 use application::index::IndexStore;
 use application::proposals::Made;
 use application::repository::{SiteRepositories, SiteRepository};
@@ -28,11 +31,13 @@ use domain::serving_way::LoopbackAddress;
 use jiff::Timestamp;
 use testkit::http::Connection;
 
+use crate::extensions::{MESSAGE, WEBHOOK, webhook_phases};
 use crate::sites::{ITEMS, MOMENT, MOVED, Site, Which};
 use crate::{Benchmark, Discarded, expect, text, timed};
 
 /// The phases of requests of a site without extensions.
-struct NoExtensions;
+#[derive(Default)]
+struct NoExtensions(Registered);
 
 impl RequestPhases for NoExtensions {
     type State = ();
@@ -41,6 +46,14 @@ impl RequestPhases for NoExtensions {
 
     fn proposing(&self, (): &mut ()) -> Option<Detour> {
         None
+    }
+
+    fn endpoints(&self) -> &Registered {
+        &self.0
+    }
+
+    fn serving(&self, (): &mut (), _: EndpointAsked) -> EndpointOutcome {
+        EndpointOutcome::Busy
     }
 
     fn answering(&self, (): &mut (), _: impl FnOnce() -> AnswerFacts) {}
@@ -80,6 +93,14 @@ pub const BENCHMARKS: &[Benchmark] = &[
         at_most: None,
         site: Some(Which::Full),
         work: request,
+    },
+    Benchmark {
+        name: "serving/endpoint",
+        rounds: 1000,
+        tolerance: None,
+        at_most: None,
+        site: Some(Which::Plain),
+        work: endpoint,
     },
 ];
 
@@ -222,33 +243,11 @@ fn reuse(folder: &Path, rounds: u32) -> Result<Duration, String> {
 /// Sends requests as a browser does over one connection to a server in this process, for a post
 /// that was rendered before, a post that has moved, and an address that names nothing.
 fn request(folder: &Path, rounds: u32) -> Result<Duration, String> {
-    let site = Arc::new(served(&Site::full(folder), folder)?);
+    let site = served(&Site::full(folder), folder)?;
     let moment = MOMENT.parse().map_err(text)?;
     let half = u32::try_from(MOVED / 2).map_err(text)?;
     warm(&site, moment, half)?;
-    let listen = "127.0.0.1:0".parse().map_err(text)?;
-    let listen = LoopbackAddress::new(listen).ok_or("no loopback address")?;
-    let server = Server::bind(Listening::SameMachine(listen)).map_err(text)?;
-    let (address, stopper) = (server.address(), server.stopper());
-    let rules = IngressRules {
-        trusted_proxies: TrustedProxies::default(),
-        rate_limit: Some(RateLimit::new(1_000_000, Some(1_000_000)).map_err(text)?),
-        cors: site.site.cors().clone(),
-        base_address: site.site.base_address().clone(),
-    };
-    let running = thread::spawn(move || {
-        let phases = Arc::new(NoExtensions);
-        server.run(
-            Limits::default(),
-            rules,
-            site,
-            phases,
-            move || moment,
-            &Discarded,
-        )
-    });
-    let connection = RefCell::new(Connection::open(address).map_err(text)?);
-    let measured = timed(rounds, |round| {
+    sending(site, moment, NoExtensions::default(), rounds, |round| {
         let place = usize::try_from(round / 3 % half).map_err(text)?;
         let (path, status) = match round % 3 {
             0 => (unmoved(place), 200),
@@ -261,12 +260,66 @@ fn request(folder: &Path, rounds: u32) -> Result<Duration, String> {
              Accept-Encoding: gzip, deflate, br\r\nConnection: keep-alive\r\n\
              X-Forwarded-For: 203.0.113.9\r\n\r\n"
         );
+        Ok((request, status))
+    })
+}
+
+/// Sends messages as a service does over one connection to a server in this process, to an endpoint of a
+/// plugin that reads and answers them (specs/027-plugin-endpoints SC-002).
+fn endpoint(folder: &Path, rounds: u32) -> Result<Duration, String> {
+    let site = served(&Site::plain(folder), folder)?;
+    let moment = MOMENT.parse().map_err(text)?;
+    let request = format!(
+        "POST {WEBHOOK} HTTP/1.1\r\nHost: example.com\r\nUser-Agent: Service/1.0\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\nWebhook-Id: msg_1\r\n\
+         Connection: keep-alive\r\nX-Forwarded-For: 203.0.113.9\r\n\r\n{}",
+        MESSAGE.len(),
+        String::from_utf8_lossy(MESSAGE)
+    );
+    sending(site, moment, webhook_phases()?, rounds, |_| {
+        Ok((request.clone(), 200))
+    })
+}
+
+/// Sends what `ask` gives for each round, with the status that it must get, to a server of `site` with
+/// `phases`.
+fn sending(
+    site: Served,
+    moment: Timestamp,
+    phases: impl RequestPhases,
+    rounds: u32,
+    ask: impl Fn(u32) -> Result<(String, u16), String>,
+) -> Result<Duration, String> {
+    let site = Arc::new(site);
+    let listen = "127.0.0.1:0".parse().map_err(text)?;
+    let listen = LoopbackAddress::new(listen).ok_or("no loopback address")?;
+    let server = Server::bind(Listening::SameMachine(listen)).map_err(text)?;
+    let (address, stopper) = (server.address(), server.stopper());
+    let rules = IngressRules {
+        trusted_proxies: TrustedProxies::default(),
+        rate_limit: Some(RateLimit::new(1_000_000, Some(1_000_000)).map_err(text)?),
+        cors: site.site.cors().clone(),
+        base_address: site.site.base_address().clone(),
+    };
+    let running = thread::spawn(move || {
+        server.run(
+            Limits::default(),
+            rules,
+            site,
+            Arc::new(phases),
+            move || moment,
+            &Discarded,
+        )
+    });
+    let connection = RefCell::new(Connection::open(address).map_err(text)?);
+    let measured = timed(rounds, |round| {
+        let (request, status) = ask(round)?;
         let mut connection = connection.borrow_mut();
         let reply = connection
             .send(&request)
             .and_then(|()| connection.answer())
             .map_err(text)?;
-        expect(reply.status == status, (path, reply.status))
+        expect(reply.status == status, (request, reply.status))
     });
     drop(connection);
     stopper.stop();

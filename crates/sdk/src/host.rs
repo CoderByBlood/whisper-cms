@@ -1,4 +1,4 @@
-//! The commands of host interface 0.3.3 and their results (docs/guide/extensions.md, *Functions*).
+//! The commands of host interface 0.3.4 and their results (docs/guide/extensions.md, *Functions*).
 
 use std::fmt;
 
@@ -179,6 +179,27 @@ pub trait Host {
         -2
     }
 
+    /// `whispercms:endpoint.request`: copies the data of the request to an endpoint into `into`, if it is
+    /// large enough, and returns its length either way; `-1` when none is answered.
+    fn read_endpoint(&self, into: &mut [u8]) -> i32 {
+        let _ = into;
+        -1
+    }
+
+    /// `whispercms:endpoint.message`: does so with the message that came with it.
+    fn read_message(&self, into: &mut [u8]) -> i32 {
+        let _ = into;
+        -1
+    }
+
+    /// `whispercms:endpoint.answer`: answers with the JSON `head` and the `content`, and returns `0` when
+    /// it was taken, `-1` where nothing is answered, and `-2` when the site does not grant
+    /// `serve-endpoints`. The last answer counts.
+    fn write_answer(&self, head: &[u8], content: &[u8]) -> i32 {
+        let _ = (head, content);
+        -2
+    }
+
     /// Sends `event` to the plugins that listen to it, after all handlers of the current event have
     /// run. If this handler fails, it is not sent.
     ///
@@ -258,15 +279,23 @@ pub(crate) fn read_event<E: Event, H: Host + ?Sized>(
     read_data(host, capacity).and_then(|data| E::from_json(&data))
 }
 
-/// Reads the event's data into a buffer of `capacity` bytes, and again into one of its length when
-/// that is not enough.
+/// Reads the event's data, which should have `capacity` bytes.
 pub(crate) fn read_data<H: Host + ?Sized>(host: &H, capacity: usize) -> Result<Vec<u8>, ReadError> {
+    read_all(capacity, |into| host.read(into))
+}
+
+/// Reads what `read` copies into a buffer of `capacity` bytes, and again into one of its length when that
+/// is not enough.
+pub(crate) fn read_all(
+    capacity: usize,
+    read: impl Fn(&mut [u8]) -> i32,
+) -> Result<Vec<u8>, ReadError> {
     let mut data = vec![0; capacity];
-    let length = usize::try_from(host.read(&mut data)).or(Err(ReadError::OutOfPhase))?;
+    let length = usize::try_from(read(&mut data)).or(Err(ReadError::OutOfPhase))?;
     if length > data.len() {
         data.resize(length, 0);
-        // The same event, in the same phase, has the same length.
-        let _: i32 = host.read(&mut data);
+        // The same thing, in the same phase, has the same length.
+        let _: i32 = read(&mut data);
     }
     data.truncate(length);
     Ok(data)

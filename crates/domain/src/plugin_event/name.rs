@@ -6,7 +6,7 @@ use crate::configuration::InvalidValue;
 use crate::policy::ExtensionId;
 
 /// `text`, if it has at most `max` bytes and is `right`; if not, `reason` says what it must be.
-fn checked(
+pub(crate) fn checked(
     text: &str,
     max: usize,
     right: impl FnOnce(&str) -> bool,
@@ -23,7 +23,7 @@ fn checked(
 }
 
 /// Whether `text` begins with a lower-case letter, and all of it is such letters, digits, and `also`.
-fn plain(text: &str, also: u8) -> bool {
+pub(crate) fn plain(text: &str, also: u8) -> bool {
     text.starts_with(|first: char| first.is_ascii_lowercase())
         && text
             .bytes()

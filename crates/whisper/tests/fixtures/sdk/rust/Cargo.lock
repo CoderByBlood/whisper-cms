@@ -59,6 +59,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "endpoints"
+version = "0.1.0"
+dependencies = [
+ "whispercms",
+]
+
+[[package]]
 name = "forever"
 version = "0.1.0"
 dependencies = [

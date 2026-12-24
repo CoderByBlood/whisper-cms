@@ -17,11 +17,13 @@ use application::extensions::parse_manifest;
 use domain::configuration::BaseAddress;
 use domain::content::{ContentKind, TypeSlug};
 use domain::extension::trial::{
-    Expectation, ExpectedAnswer, Get, Inputs, Level, Line, Outcome, Sent, Step, TestFile, Trial,
+    EndpointSent, Expectation, ExpectedAnswer, ExpectedReply, Get, Inputs, Level, Line,
+    MadeUpSecret, Outcome, Sent, SignedBy, Step, TestFile, Trial,
 };
 use domain::extension::{Capability, EventName, HostCall, Manifest};
 use domain::plugin_event::{Emission, EmitRefusal, PluginEvent};
 use domain::policy::ExtensionId;
+use domain::proof::SecretLabel;
 use domain::proposal::{Decision, Proposal, ProposalRefusal, ProposalRules, ScriptSources};
 use domain::repository::CommitId;
 use domain::template::{Decimal, Value as Shown};
@@ -57,8 +59,17 @@ fn checked(written: &WrittenProposal<'_>) -> Option<Result<Proposal, ProposalRef
     })
 }
 
+/// The files beside a test file: one that is there, and its path.
+fn load(path: &str) -> Result<Vec<u8>, String> {
+    if path == "messages/paid.bin" {
+        Ok(vec![0xff, 0])
+    } else {
+        Err("it is not there".to_owned())
+    }
+}
+
 fn read(text: &str) -> TestFile {
-    match test_file(text, &hello(), checked) {
+    match test_file(text, &hello(), load, checked) {
         Ok(file) => file,
         Err(problems) => panic!("refused: {problems:?}"),
     }
@@ -66,7 +77,7 @@ fn read(text: &str) -> TestFile {
 
 /// The problems of `text` as `line:column: message`.
 fn refused(text: &str, manifest: &Manifest) -> Vec<String> {
-    match test_file(text, manifest, checked) {
+    match test_file(text, manifest, load, checked) {
         Ok(file) => panic!("accepted: {file:?}"),
         Err(problems) => problems.iter().map(ToString::to_string).collect(),
     }
@@ -140,6 +151,7 @@ expect.outcome = "not-subscribed"
         tests: vec![Trial {
             name: "everything".to_owned(),
             moment: None,
+            secrets: BTreeMap::new(),
             scripts: None,
             grants: Some([Capability::Log, Capability::ObserveRequests].into()),
             start: Some(Expectation {
@@ -275,7 +287,7 @@ fn each_refusal_has_its_line_and_column() {
         // Line 4 is the first after the name.
         (
             "color = 1\n",
-            "4:1: `color` is not a key of a test; its keys are `name`, `moment`, `grants`, `scripts`, `start`, and `step`",
+            "4:1: `color` is not a key of a test; its keys are `name`, `moment`, `secrets`, `grants`, `scripts`, `start`, and `step`",
         ),
         (
             "[[test.step]]\nsend = \"request.received\"\nstatus = 200\n",
@@ -291,7 +303,7 @@ fn each_refusal_has_its_line_and_column() {
         ),
         (
             "grants = [\"network\"]\n",
-            "4:11: a grant cannot be `network`; it is one of `add-scripts`, `emit-events`, `log`, `observe-requests`, `propose-responses`, and `read-content`",
+            "4:11: a grant cannot be `network`; it is one of `add-scripts`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, and `serve-endpoints`",
         ),
         (
             "[[test.step]]\nsend = \"response.sent\"\nbytes = -1\ncomplete = \"yes\"\n",
@@ -311,7 +323,7 @@ fn each_refusal_has_its_line_and_column() {
         ),
         (
             "[[test.step]]\nmethod = \"GET\"\n",
-            "4:1: a step must name the event it sends with `send`, or the address that a theme answers with `get`",
+            "4:1: a step must name the event it sends with `send`, the address that a theme answers with `get`, or that of an endpoint with `call`",
         ),
         (
             "[[test.step]]\nsend = 1\n",
@@ -327,7 +339,7 @@ fn each_refusal_has_its_line_and_column() {
         ),
         (
             "name2 = 1\nstart = 3\n",
-            "4:1: `name2` is not a key of a test; its keys are `name`, `moment`, `grants`, `scripts`, `start`, and `step`",
+            "4:1: `name2` is not a key of a test; its keys are `name`, `moment`, `secrets`, `grants`, `scripts`, `start`, and `step`",
         ),
     ];
     for (test, expected) in cases {
@@ -437,8 +449,8 @@ step = 2
 "#;
     let problems = refused(text, &hello());
     let expected = [
-        "4:11: a grant cannot be `root`; it is one of `add-scripts`, `emit-events`, `log`, `observe-requests`, `propose-responses`, and `read-content`",
-        "5:21: `outcome` cannot be `fine`; it is one of `completed`, `fault`, `out-of-work`, `out-of-time`, `over-budget`, `bad-answer`, `busy`, `used-up`, `not-loaded`, `not-subscribed`, `quarantined`, and `not-called`",
+        "4:11: a grant cannot be `root`; it is one of `add-scripts`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, and `serve-endpoints`",
+        "5:21: `outcome` cannot be `fine`; it is one of `completed`, `fault`, `out-of-work`, `out-of-time`, `over-budget`, `bad-answer`, `busy`, `used-up`, `not-loaded`, `not-subscribed`, `quarantined`, `not-called`, `no-secret`, `too-large`, and `unproven`",
         "5:37: `fault` must be a string, not an integer",
         "5:49: a line must have a `text`",
         "5:59: `level` cannot be `loud`; it is one of `debug`, `info`, `warning`, and `error`",
@@ -449,9 +461,9 @@ step = 2
         "9:1: `path` is not a key of a `system.started` step; its keys are `send`, `expect`, and `commit`",
         "11:16: `fault` is only for `outcome = \"fault\"` and `outcome = \"bad-answer\"`",
         "12:25: `lines-left-out` must be an integer, not a string",
-        "13:28: `root` is not a key of `denied`; its keys are `add-scripts`, `emit-events`, `log`, `observe-requests`, `propose-responses`, and `read-content`",
+        "13:28: `root` is not a key of `denied`; its keys are `add-scripts`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, and `serve-endpoints`",
         "14:39: `log.write` must be at least 0, not -1",
-        "14:43: `net.open` is not a key of `out-of-phase`; its keys are `log.write`, `events.read`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, `content.read`, `response.propose`, `script.propose`, and `plugin-events.emit`",
+        "14:43: `net.open` is not a key of `out-of-phase`; its keys are `log.write`, `events.read`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, `content.read`, `response.propose`, `script.propose`, `plugin-events.emit`, `endpoint.request`, `endpoint.message`, and `endpoint.answer`",
         "15:8: `wish` is not a key of `expect`; its keys are `outcome`, `fault`, `lines`, `lines-left-out`, `denied`, `out-of-phase`, `proposals`, `refused`, `emitted`, and `not_emitted`",
         "19:22: the header `accept` must be a string, not an integer",
         "20:10: `expect` must be a table, not an integer",
@@ -547,7 +559,7 @@ redirect = "/new/"
             ..Trial::default()
         }],
     };
-    assert_eq!(test_file(text, &plain(), checked), Ok(expected));
+    assert_eq!(test_file(text, &plain(), load, checked), Ok(expected));
 }
 
 #[test]
@@ -685,7 +697,7 @@ proposals = [
 ]
 refused = { source = 1, too-many = 2 }
 "#;
-    let file = test_file(text, &adds(), checked).unwrap();
+    let file = test_file(text, &adds(), load, checked).unwrap();
     let sources = ScriptSources::new(&["https://stats.example/js/s.js"]).unwrap();
     assert_eq!(file.tests[0].scripts, Some(sources));
     let expected = [
@@ -709,7 +721,7 @@ fn the_proposals_for_a_page_of_a_theme_are_read() {
              proposals = [{{ from = \"acme/notice\", status = 410 }}]\n\
              expect = {{ decisions = [\"applied\", \"no-place\"] }}\n"
         );
-        test_file(&text, &plain(), checked).unwrap()
+        test_file(&text, &plain(), load, checked).unwrap()
     };
     let step = file("s").tests[0].steps[0].clone();
     let decisions = vec![Decision::Applied, Decision::NoPlace];
@@ -839,7 +851,7 @@ fn step_of(keys: &str, step: &str) -> String {
 
 /// The event of another plugin that is sent, with the host's event during which it comes.
 fn told(keys: &str, step: &str) -> (PluginEvent, EventName) {
-    let file = test_file(&step_of(keys, step), &shop(), checked).unwrap();
+    let file = test_file(&step_of(keys, step), &shop(), load, checked).unwrap();
     let mut steps = file.tests.iter().flat_map(|test| &test.steps);
     match steps.next().map(|step| &step.sent) {
         Some(Sent::PluginEvent { event, during }) => (event.clone(), *during),
@@ -880,7 +892,7 @@ fn the_events_that_a_plugin_emits_are_expected() {
     let step = "send = \"request.received\"\n[test.step.expect]\nemitted = [\n\
                 { event = \"cart.filled\", values = { product = \"A\", sizes = [1, 2] } },\n\
                 { event = \"cart.left\" },\n]\nnot_emitted = { values = 1, too-many = 2 }";
-    let file = test_file(&step_of("", step), &shop(), checked).unwrap();
+    let file = test_file(&step_of("", step), &shop(), load, checked).unwrap();
     let expect = &file.tests[0].steps[0].expect;
     let emitted: Vec<String> = expect
         .emitted
@@ -977,4 +989,167 @@ fn an_event_of_plugins_that_does_not_fit_is_refused_at_its_place() {
     for (step, expected) in cases {
         assert_eq!(refused(&step_of("", &step), &shop()), [expected], "{step}");
     }
+}
+
+/// A plugin with endpoints: one that anybody may read, and one that needs a proof.
+fn orders() -> Manifest {
+    let text = "schema = 1\nid = \"acme/shop\"\nversion = \"1.0.0\"\nkind = \"plugin\"\n\
+         host_interface = \"^0.3.4\"\n[capabilities.serve-endpoints]\nneed = \"required\"\n\
+         [endpoints.calendar]\nmethod = \"GET\"\npath = \"events.ics\"\n\
+         [endpoints.paid]\nmethod = \"POST\"\npath = \"orders/{order}/paid\"\n\
+         proof = { signature = \"stripe\", secret = \"signing\" }\n";
+    parse_manifest(&TomlFiles, Path::new("extension.toml"), text.as_bytes()).unwrap()
+}
+
+const MOMENT: &str = "moment = 2026-12-23T10:00:00Z\n";
+const SECRETS: &str = "secrets = { signing = \"made up\" }\n";
+
+/// specs/027-plugin-endpoints/contracts/test-file.md.
+#[test]
+fn an_endpoint_is_called() {
+    let step = r#"call = "/orders/17/paid?source=shop"
+method = "POST"
+headers = { Content-Type = "application/json" }
+message = '{"paid":true}'
+sign = "signing"
+signed_at = 2026-12-23T09:00:00Z
+[test.step.expect]
+outcome = "completed"
+status = 200
+type = "application/json"
+headers = { Vary = "X-Kind" }
+redirect = "/a/"
+content = "ok"
+
+[[test.step]]
+call = "/events.ics"
+message_file = "messages/paid.bin"
+expect = { content_file = "messages/paid.bin" }"#;
+    let text = step_of(&format!("{MOMENT}{SECRETS}"), step);
+    let file = test_file(&text, &orders(), load, checked).unwrap();
+    let trial = &file.tests[0];
+    let signing = SecretLabel::new("signing").unwrap();
+    let secret = MadeUpSecret::new("made up").unwrap();
+    assert_eq!(trial.secrets, [(signing.clone(), secret)].into());
+    let header = |name: &str, value: &str| [(name.to_owned(), value.to_owned())].into();
+    let paid = Step {
+        sent: Sent::Endpoint(EndpointSent {
+            address: "/orders/17/paid?source=shop".to_owned(),
+            method: "POST".to_owned(),
+            headers: header("content-type", "application/json"),
+            message: br#"{"paid":true}"#.to_vec(),
+            signed: Some(SignedBy {
+                secret: signing,
+                at: "2026-12-23T09:00:00Z".parse().ok(),
+            }),
+        }),
+        expect: Expectation {
+            outcome: Some(Outcome::Completed),
+            reply: ExpectedReply {
+                status: Some(200),
+                of: Some("application/json".to_owned()),
+                headers: header("vary", "X-Kind"),
+                redirect: Some("/a/".to_owned()),
+                content: Some(b"ok".to_vec()),
+            },
+            ..Expectation::default()
+        },
+    };
+    let calendar = Step {
+        sent: Sent::Endpoint(EndpointSent {
+            address: "/events.ics".to_owned(),
+            method: "GET".to_owned(),
+            headers: BTreeMap::new(),
+            message: vec![0xff, 0],
+            signed: None,
+        }),
+        expect: Expectation {
+            reply: ExpectedReply {
+                content: Some(vec![0xff, 0]),
+                ..ExpectedReply::default()
+            },
+            ..Expectation::default()
+        },
+    };
+    assert_eq!(trial.steps, [paid, calendar]);
+}
+
+#[test]
+fn mistakes_in_a_call_are_refused_at_their_places() {
+    let call = "call = \"/orders/1/paid\"";
+    let refuse = |keys: &str, step: &str| refused(&step_of(keys, step), &orders());
+    let both = format!("{MOMENT}{SECRETS}");
+    let cases = [
+        ("call = \"orders\"", "8:8: `call` must be a path below the plugin's own address that begins with `/`, not `orders`".to_owned()),
+        ("call = 1", "8:8: `call` must be a string, not an integer".to_owned()),
+        (&*format!("{call}\nsend = \"x\""), "9:1: `send` is not a key of a `call` step; its keys are `call`, `method`, `headers`, `message`, `message_file`, `sign`, `signed_at`, and `expect`".to_owned()),
+        (&*format!("{call}\nsign = 1"), "9:8: `sign` must be a string, not an integer".to_owned()),
+        (&*format!("{call}\nmessage_file = 1"), "9:16: `message_file` must be a string, not an integer".to_owned()),
+        (&*format!("{call}\nsign = \"other\""), "9:8: the test gives no secret `other`; add it to the `secrets` of the test".to_owned()),
+        (&*format!("{call}\nsigned_at = 2026-12-23T10:00:00Z"), "9:13: `signed_at` is only for a step with `sign`".to_owned()),
+        (&*format!("{call}\nsign = \"signing\"\nsigned_at = \"now\""), "10:13: `signed_at` must be a date and a time with an offset, such as 2026-12-21T09:00:00Z".to_owned()),
+        (&*format!("{call}\nmessage = \"a\"\nmessage_file = \"b\""), "10:16: a step has either `message` or `message_file`".to_owned()),
+        (&*format!("{call}\nmessage_file = \"none\""), "9:16: `message_file` cannot be read: it is not there".to_owned()),
+        (&*format!("{call}\nexpect = {{ content_file = \"none\" }}"), "9:27: `content_file` cannot be read: it is not there".to_owned()),
+        (&*format!("{call}\nexpect = 1"), "9:10: `expect` must be a table, not an integer".to_owned()),
+        (&*format!("{call}\nexpect = {{ route = \"post\" }}"), "9:12: `route` is not a key of `expect`; its keys are `outcome`, `fault`, `lines`, `lines-left-out`, `denied`, `out-of-phase`, `status`, `type`, `headers`, `redirect`, `content`, `content_file`, `emitted`, and `not_emitted`".to_owned()),
+    ];
+    for (step, expected) in cases {
+        assert_eq!(refuse(&both, step), [expected], "{step}");
+    }
+    for outside in ["/etc/a", "../a", "a/./b", "a//b", "a\\\\b", "c:a", ""] {
+        let step = format!("{call}\nmessage_file = \"{outside}\"");
+        let shown = outside.replace("\\\\", "\\");
+        let expected = format!(
+            "9:16: `message_file` must be the path of a file below the folder of the test file, not `{shown}`"
+        );
+        assert_eq!(refuse(&both, &step), [expected], "{outside}");
+    }
+    assert_eq!(
+        refuse("", call),
+        [
+            "2:1: a test with a `call` step must say when it is asked with `moment`, such as `moment = 2026-12-21T09:00:00Z`"
+        ]
+    );
+    let theme = format!(
+        "format = 1\nsite = \"s\"\n[[test]]\nname = \"t\"\n{MOMENT}[[test.step]]\n{call}\n"
+    );
+    assert_eq!(
+        refused(&theme, &plain()),
+        ["7:8: a theme has no endpoints; ask for an address with `get`"]
+    );
+}
+
+#[test]
+fn no_problem_shows_a_secret() {
+    let refuse = |secrets: &str| {
+        let keys = format!("{MOMENT}secrets = {secrets}\n");
+        refused(&step_of(&keys, "call = \"/events.ics\""), &orders())
+    };
+    let cases = [
+        (
+            "{ other = \"s3cret\" }",
+            "5:13: the manifest does not declare the secret `other`; those that it does are `signing`",
+        ),
+        (
+            "{ signing = \"\" }",
+            "5:23: the secret `signing` must be between 1 byte and 64 KiB long",
+        ),
+        (
+            "{ signing = 7345 }",
+            "5:23: a secret must be a string, not an integer",
+        ),
+        (
+            "\"s3cret\"",
+            "5:11: `secrets` must be a table, not a string",
+        ),
+    ];
+    for (secrets, expected) in cases {
+        assert_eq!(refuse(secrets), [expected]);
+    }
+    let damaged = refuse("{ signing = \"s3cret\" \"s3cret\" }");
+    assert!(
+        !damaged.is_empty() && !damaged.join(" ").contains("s3cret"),
+        "{damaged:?}"
+    );
 }

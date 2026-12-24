@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use application::extensions::{Call, Invocation, Surroundings};
+use application::extensions::{Call, During, Invocation, Surroundings};
 use domain::content::ContentKind;
 use domain::extension::{
     Access, Capability, Ending, EntryPoint, Event, EventName, HostCall, InvocationLimits, Need,
@@ -44,10 +44,10 @@ fn viewed() -> Option<PluginEvent> {
         .map(|(emission, shop)| emission.for_subscriber(&shop, &EventShape::default()))
 }
 
-/// The handling of an event of a plugin that was emitted `during` one of WhisperCMS, with the
-/// limits of an invocation.
+/// The handling of an event of a plugin that was emitted `during` something, with the limits of an
+/// invocation.
 #[must_use]
-pub fn told(during: EventName) -> Call {
+pub fn told(during: impl Into<During>) -> Call {
     let limits = InvocationLimits::STANDARD;
     viewed().map_or(Call::start(&limits), |event| {
         Call::plugin_event(event, during, limits.work, limits.time)
@@ -163,7 +163,7 @@ pub fn emission_samples() -> Vec<EmissionSample> {
 }
 
 /// Every event of WhisperCMS.
-fn events() -> [Event; 6] {
+pub(super) fn events() -> [Event; 6] {
     let commit = CommitId::from_bytes([1; 20]);
     [
         Event::request("GET", "/", None, &[]),

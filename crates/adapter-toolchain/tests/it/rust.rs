@@ -5,6 +5,7 @@ use std::path::Path;
 
 use adapter_toolchain::Compilers;
 use application::extensions::{RawSettings, Toolchain, ToolchainError};
+use domain::endpoint::SeenHeader;
 use domain::extension::project::{Built, Language};
 use domain::extension::{EventName, ShownText};
 use domain::plugin_event::{LocalEventName, PluginEventName};
@@ -288,6 +289,75 @@ fn events_that_no_manifest_can_have_are_refused_naming_them() -> Result<(), Stri
             "unknown\n",
             "the module of `scratch` was not built with the WhisperCMS SDK",
         ),
+    ];
+    for (lines, expected) in cases {
+        let said = with_section(root.path(), lines).err();
+        let said = said.map_or_else(String::new, |error| error.to_string());
+        assert!(said.starts_with(expected), "{lines}: {said}");
+    }
+    Ok(())
+}
+
+/// specs/027-plugin-endpoints/contracts/sdk.md: what the section says of endpoints.
+#[test]
+fn the_section_says_at_which_addresses_a_plugin_answers() -> Result<(), String> {
+    let root = scratch()?;
+    let lines = "endpoint b\nabout \nabout  What   it\nabout  is for. \nabout \nabout More.\n\
+                 method POST\npath b/{c}\nheader X-B\nheader x-a\nlargest-message 7\nsignature slack\n\
+                 secret signing\nemits a\nabout An event.\nendpoint a\nmethod GET\npath a\ntoken X-T\n\
+                 secret other\n";
+    let built = with_section(root.path(), lines).map_err(|error| error.to_string())?;
+    assert_eq!(built.emits.len(), 1);
+    let endpoints: Vec<_> = built
+        .endpoints
+        .all()
+        .iter()
+        .map(|(name, one)| {
+            let about = one.description().map_or("-", ShownText::as_str);
+            let headers: Vec<_> = one.headers().iter().map(SeenHeader::as_str).collect();
+            let secret = one.proof().map(|need| need.secret.to_string());
+            format!(
+                "{name} {} {} {about} {headers:?} {} {secret:?}",
+                one.method(),
+                one.path(),
+                one.limit().bytes()
+            )
+        })
+        .collect();
+    assert_eq!(
+        endpoints,
+        [
+            "a GET a - [] 0 Some(\"other\")",
+            "b POST b/{c} What it is for. [\"x-a\", \"x-b\"] 7 Some(\"signing\")"
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn endpoints_that_no_manifest_can_have_are_refused_naming_them() -> Result<(), String> {
+    let root = scratch()?;
+    let foreign = "the module of `scratch` was not built with the WhisperCMS SDK";
+    let cases = [
+        (
+            "endpoint A\nmethod GET\npath a\n",
+            "the endpoint `A` is refused: its name ",
+        ),
+        (
+            "endpoint a\nmethod PUT\npath /a\n",
+            "the endpoint `a` is refused: `method` must be `GET` or `POST`; `path` ",
+        ),
+        (
+            "endpoint a\nmethod GET\npath a\nendpoint a\nmethod GET\npath b\n",
+            "the endpoint `a` is refused: it is declared twice",
+        ),
+        (
+            "endpoint a\nmethod GET\npath {b}\nendpoint b\nmethod GET\npath a\n",
+            "the endpoint `b` has some of the addresses of `a`, with the same method",
+        ),
+        ("endpoint a\nlargest-message much\n", foreign),
+        ("endpoint a\nvalue b text\n", foreign),
+        ("method GET\n", foreign),
     ];
     for (lines, expected) in cases {
         let said = with_section(root.path(), lines).err();

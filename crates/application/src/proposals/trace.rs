@@ -38,11 +38,12 @@ impl RequestTrace {
     }
 
     /// The headers for an answer that was `made`, for which plugins proposed `collected`. An answer
-    /// that is not the theme's has none.
+    /// that is neither the theme's nor that of an endpoint has none.
     pub(crate) fn headers(&self, made: &Made<'_>, collected: &Collected) -> TraceHeaders {
         let route = match made {
             Made::Page(page) => page.route.as_deref(),
             Made::Detour(route) => *route,
+            Made::Endpoint => None,
             Made::Other => return Vec::new(),
         };
         let decided = collected.decided().map(|(plugin, proposal, decision)| {

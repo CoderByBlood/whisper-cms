@@ -68,3 +68,36 @@ export function utf8(text: string): ArrayBuffer {
   }
   return bytes;
 }
+
+/** Whether `bytes` are UTF-8. */
+export function isUtf8(bytes: Uint8Array): bool {
+  const length = bytes.length;
+  let index = 0;
+  while (index < length) {
+    const first = <u32>bytes[index++];
+    if (first < 0x80) continue;
+    // How many bytes follow, and the bounds of the next one, which leave out what is written longer than
+    // it needs to be, surrogates, and what is no character.
+    let more = 1;
+    let low: u32 = 0x80;
+    let high: u32 = 0xbf;
+    if (first < 0xc2 || first > 0xf4) return false;
+    if (first >= 0xf0) {
+      more = 3;
+      if (first == 0xf0) low = 0x90;
+      if (first == 0xf4) high = 0x8f;
+    } else if (first >= 0xe0) {
+      more = 2;
+      if (first == 0xe0) low = 0xa0;
+      if (first == 0xed) high = 0x9f;
+    }
+    if (index + more > length) return false;
+    for (; more > 0; more--) {
+      const next = <u32>bytes[index++];
+      if (next < low || next > high) return false;
+      low = 0x80;
+      high = 0xbf;
+    }
+  }
+  return true;
+}

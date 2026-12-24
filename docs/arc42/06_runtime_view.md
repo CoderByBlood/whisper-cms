@@ -75,11 +75,11 @@ The flow diagrams are generated from PlantUML sources in `docs/flows/`; change t
    - The event bus is built from the loaded extensions: each subscription in a manifest, in the order of the extensions' names. A subscription to an event of requests is left out, with a warning, when the extension requests `observe-requests` as optional and is not granted it (AD-083).
 
 7. **Web Server Bootstrapping**
-   - Give the web server the active theme with its routes, and later Plugin endpoint routes. A route of the theme at a fixed address that content has is a warning: content wins (AD-091).
+   - Give the web server the active theme with its routes, and the table of the Plugins' endpoints, with the secrets that their proofs need. A missing secret is a warning, and that endpoint answers 503 (AD-107). A route of the theme at a fixed address that content has is a warning: content wins (AD-091).
    - Start the event bus and tracing layers. The handlers of `system.started` run, each within the limits of one invocation, before the server announces that it is ready and answers anyone.
    - Bind network ports and start the ingress controller. This comes last: until then nothing listens, so a server that cannot start never answers.
 
-`whisper serve` runs this sequence today, but for registering endpoint routes and agents (steps 6 and 7): it gets the repository, cloned or pulled; verifies every environment's commits; checks integrity; loads the configuration and the policy of the served commit; checks, prepares, and tries the extensions; builds the event bus from their subscriptions; opens the index, or rebuilds it when it is not of that commit; empties the folder media are delivered from; and listens (AD-064). Each step runs in a span and is reported, and the first that fails ends the start with the exit status of the command that checks the same thing. A remote that cannot be used is a warning when the repository is there: the site is served as it was last pulled. The report ends with the *state fingerprint*, over the environment, the commit, the configuration, the policy, the loaded extensions with what they are granted, and the content of the index, so two servers can show that they give the same answers.
+`whisper serve` runs this sequence today, but for registering agents (steps 6 and 7): it gets the repository, cloned or pulled; verifies every environment's commits; checks integrity; loads the configuration and the policy of the served commit; checks, prepares, and tries the extensions; builds the event bus from their subscriptions; opens the index, or rebuilds it when it is not of that commit; empties the folder media are delivered from; and listens (AD-064). Each step runs in a span and is reported, and the first that fails ends the start with the exit status of the command that checks the same thing. A remote that cannot be used is a warning when the repository is there: the site is served as it was last pulled. The report ends with the *state fingerprint*, over the environment, the commit, the configuration, the policy, the loaded extensions with what they are granted, and the content of the index, so two servers can show that they give the same answers.
 
 8. **Ready State**
    - WhisperCMS listens for incoming requests.
@@ -126,7 +126,7 @@ Which of the four ways a site is served follows from the settings, and a way tha
 - **Persistence Layer (content index + Git)**
 
 ### **Sequence**
-`whisper serve` runs this flow today for `GET` and `HEAD`. Form submissions and endpoint routes come with later features. [One contract](../../specs/025-theme-runtime/contracts/http.md) lists the answers of pages and assets, and [another](../../specs/026-plugin-response-proposals/contracts/http.md) what plugins can change of them.
+`whisper serve` runs this flow today for `GET` and `HEAD`. Requests to endpoints of plugins have [a flow of their own](#610-a-call-to-an-endpoint). Form submissions come with a later feature. [One contract](../../specs/025-theme-runtime/contracts/http.md) lists the answers of pages and assets, and [another](../../specs/026-plugin-response-proposals/contracts/http.md) what plugins can change of them.
 
 ![WhisperCMS Server Delivery](../diagrams/WhisperCMS-Flow-Server-Delivery.svg)
 
@@ -139,7 +139,7 @@ Which of the four ways a site is served follows from the settings, and a way tha
 2. **Routing**
    - The host resolves the address, in a fixed order: the health address, media, the theme's assets, what the content index has, redirects included, the addresses of the theme's own, and *not found* (AD-091). What it finds is a page kind, such as a post or an archive.
    - The page kind chooses the route of the active theme, which its manifest lists; `fallback` answers every kind without a route of its own.
-   - Later, a Plugin's endpoint route is matched here too.
+   - Everything below `/_whisper/` is decided before: it is the server's own, an endpoint of a Plugin, or not found, and no theme learns of it (AD-105).
    - A Theme handling a form submission, which comes with a later feature, validates the visitor input and may turn it into a change proposal; it never writes directly. Visitor personal data in the submission goes only to the operational store.
 
 3. **Event Dispatch (Request Stage)**
@@ -419,7 +419,30 @@ The `whisper secret` commands find the instance and load its configuration as `w
 - The same sources give the same manifest on every platform, and the same module on every build of one platform (TD-52).
 - A test file gives the same result on every platform when it expects `over-budget` of a runaway handler.
 
-## 6.10 Summary
+## 6.10 A Call to an Endpoint
+**Summary:** A service or a program calls an address of a plugin. Nothing of the plugin runs before the whole message is there and its sender is proven.
+
+### **Actors**
+- **Caller**: a service that sends messages, or a program or browser that reads
+- **Ingress Controller**
+- **Web Server**
+- **Event Bus**
+- **Plugin** in the sandbox
+
+### **Sequence**
+
+![WhisperCMS Call to an Endpoint](../diagrams/WhisperCMS-Flow-Server-Endpoint.svg)
+
+1. **Ingress.** Every check is as for a page. Only the last one, of the method, asks the table of endpoints: a registered one goes on; otherwise the answer is 405 with the methods there are, or the server's own 404.
+2. **The message.** Without a thread or a place, the web server refuses what it can before it reads: an endpoint without its secret (503), a length over the limit (413), and a proof that is wrong whatever the message is (401). Then it reads, within 30 seconds (408) and within the memory for one caller and for all (503), and checks the proof of the whole message (401).
+3. **A place.** The request waits up to one second for one of the places of endpoints, without a thread, and else gets 503.
+4. **The phases.** `request.received` is handled as for a page, without the query. Then, in the phase *endpoint*, the handler gets the request and the message, may write to the log and emit events, and answers. The events it emitted are handled, then `response.answering`. No proposal is applied, as there is no page.
+5. **The answer** is checked as a whole before any of it is sent (AD-108). A handler that fails gives a plain 500 with a reference, and counts towards quarantine, in which the endpoint answers 503.
+6. `response.sent` is handled as for a page.
+
+[The contract](../../specs/027-plugin-endpoints/contracts/http.md) lists every answer.
+
+## 6.11 Summary
 **Summary:** WhisperCMS runtime flows are deterministic, observable, and safe.
 
 - **Startup Flow:** Deterministic initialization, signer and signature verification, and safe registration; content updates re-ingested, configuration updates applied by blue-green swap.

@@ -4,11 +4,12 @@
 use std::collections::BTreeSet;
 
 use application::extensions::ToolchainError;
+use domain::endpoint::{Endpoints, WrittenEndpoint};
 use domain::extension::{EventName, HostRequirement};
 use domain::theme::{Route, RouteProblem, Routes};
 use wasmparser::{Parser, Payload};
 
-use crate::declared::Declared;
+use crate::declared::{Declared, Serving};
 
 /// The custom section of a module built with the Rust SDK.
 pub const SECTION: &str = "whispercms-sdk";
@@ -58,6 +59,8 @@ pub struct Section {
     pub handled: BTreeSet<EventName>,
     /// The events that a plugin declares for others, and listens to.
     pub declared: Declared,
+    /// The addresses at which a plugin answers.
+    pub endpoints: Endpoints,
     /// The routes that a theme answers.
     pub routes: Option<Routes>,
 }
@@ -111,37 +114,109 @@ pub fn sdk_section(crate_name: &str, section: Option<&[u8]>) -> Result<Section, 
             host_interface,
             handled: BTreeSet::new(),
             declared: Declared::default(),
+            endpoints: Endpoints::default(),
             routes: Some(routes),
         });
     }
     let mut handled = BTreeSet::new();
-    let mut events: Vec<Event<'_>> = Vec::new();
+    let mut parts: Vec<Part<'_>> = Vec::new();
     for line in lines {
-        let of_event = match line.split_once(' ') {
+        let known = match line.split_once(' ') {
             Some((kind @ ("emits" | "listens"), name)) => {
-                events.push(Event::new(kind == "listens", name));
+                parts.push(Part::Event(Event::new(kind == "listens", name)));
                 Some(())
             }
-            Some((kind, text)) => events.last_mut().and_then(|event| event.add(kind, text)),
+            Some(("endpoint", name)) => {
+                parts.push(Part::Endpoint(Served {
+                    name,
+                    ..Served::default()
+                }));
+                Some(())
+            }
+            Some((kind, text)) => parts.last_mut().and_then(|part| match part {
+                Part::Event(event) => event.add(kind, text),
+                Part::Endpoint(endpoint) => endpoint.add(kind, text),
+            }),
             None => EventName::named(line).map(|event| {
                 handled.insert(event);
             }),
         };
-        if of_event.is_none() {
+        if known.is_none() {
             return Err(refused);
         }
     }
     let mut declared = Declared::default();
-    events
+    let mut serving = Serving::default();
+    parts
         .iter()
-        .try_for_each(|event| event.declare(&mut declared))
+        .try_for_each(|part| match part {
+            Part::Event(event) => event.declare(&mut declared),
+            Part::Endpoint(endpoint) => endpoint.declare(&mut serving),
+        })
+        .and_then(|()| serving.all())
         .map_err(|reason| ToolchainError::Refused { reason })
-        .map(|()| Section {
+        .map(|endpoints| Section {
             host_interface,
             handled,
             declared,
+            endpoints,
             routes: None,
         })
+}
+
+/// What a section tells of in several lines.
+enum Part<'a> {
+    /// An event of plugins.
+    Event(Event<'a>),
+    /// An address at which the plugin answers.
+    Endpoint(Served<'a>),
+}
+
+/// The first paragraph of the comment with the lines `about`, if it says anything.
+fn paragraph(about: &[&str]) -> Option<String> {
+    let about = about.iter().skip_while(|line| line.is_empty());
+    let about = about.take_while(|line| !line.is_empty());
+    let about: Vec<_> = about.flat_map(|line| line.split_whitespace()).collect();
+    (!about.is_empty()).then(|| about.join(" "))
+}
+
+/// An endpoint, as the lines of a section tell of it.
+#[derive(Default)]
+struct Served<'a> {
+    name: &'a str,
+    /// The lines of the comment above it.
+    about: Vec<&'a str>,
+    /// The rest.
+    written: WrittenEndpoint<'a>,
+}
+
+impl<'a> Served<'a> {
+    /// Adds what a line of the `kind` says of it in `text`, if there is such a kind.
+    fn add(&mut self, kind: &str, text: &'a str) -> Option<()> {
+        let written = &mut self.written;
+        match kind {
+            "about" => self.about.push(text.trim()),
+            "method" => written.method = Some(text),
+            "path" => written.path = Some(text),
+            "header" => written.headers.push(text),
+            "largest-message" => written.largest_message = Some(text.parse().ok()?),
+            "signature" => written.proof.get_or_insert_default().signature = Some(text),
+            "token" => written.proof.get_or_insert_default().token = Some(text),
+            "secret" => written.proof.get_or_insert_default().secret = Some(text),
+            _ => return None,
+        }
+        Some(())
+    }
+
+    /// Adds it to those that are `serving`, with the first paragraph of its comment.
+    fn declare(&self, serving: &mut Serving) -> Result<(), String> {
+        let about = paragraph(&self.about);
+        let written = WrittenEndpoint {
+            description: about.as_deref(),
+            ..self.written.clone()
+        };
+        serving.add(self.name, &written)
+    }
 }
 
 /// An event of plugins, as the lines of a section tell of it.
@@ -181,10 +256,7 @@ impl<'a> Event<'a> {
         if self.listens {
             return declared.listen(self.name, values);
         }
-        let about = self.about.iter().skip_while(|line| line.is_empty());
-        let about = about.take_while(|line| !line.is_empty());
-        let about: Vec<_> = about.flat_map(|line| line.split_whitespace()).collect();
-        let about = (!about.is_empty()).then(|| about.join(" "));
+        let about = paragraph(&self.about);
         declared.emit(self.name, about.as_deref(), values)
     }
 }

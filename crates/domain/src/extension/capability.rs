@@ -18,6 +18,8 @@ pub enum Capability {
     ProposeResponses,
     /// To ask for published content, for themes (specs/025-theme-runtime research R7).
     ReadContent,
+    /// To answer at addresses of its own, for plugins (specs/027-plugin-endpoints research R2).
+    ServeEndpoints,
 }
 
 impl Capability {
@@ -29,6 +31,7 @@ impl Capability {
         Self::ObserveRequests,
         Self::ProposeResponses,
         Self::ReadContent,
+        Self::ServeEndpoints,
     ];
 
     /// The name in manifests and in the policy.
@@ -41,6 +44,7 @@ impl Capability {
             Self::ProposeResponses => "propose-responses",
             Self::AddScripts => "add-scripts",
             Self::EmitEvents => "emit-events",
+            Self::ServeEndpoints => "serve-endpoints",
         }
     }
 
@@ -68,6 +72,7 @@ impl Capability {
             Self::ProposeResponses => Some("whispercms:response"),
             Self::AddScripts => Some("whispercms:script"),
             Self::EmitEvents => Some("whispercms:plugin-events"),
+            Self::ServeEndpoints => Some("whispercms:endpoint"),
         }
     }
 
@@ -91,6 +96,9 @@ impl Capability {
             Self::AddScripts => {
                 "add scripts to pages; it, and whoever controls the scripts' addresses, can change \
                  what visitors see and read what they enter on the page"
+            }
+            Self::ServeEndpoints => {
+                "answer at addresses of its own, to which anybody on the internet can send messages"
             }
         }
     }

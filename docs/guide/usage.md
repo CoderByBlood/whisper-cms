@@ -93,13 +93,14 @@ the index or the folder for media cannot be written.
 - Each visitor may send 600 requests at once and 1,200 a minute, unless the site
   [sets other limits](configuration.md#limits-for-visitors). More is refused (429) with the seconds to wait in
   `Retry-After`. Each may have 100 connections open; more are closed.
-- Only `GET` and `HEAD` are offered (405). Refused before anything is looked up are requests that name no valid
+- Only `GET` and `HEAD` are offered (405), but for [endpoints of plugins](extensions.md#endpoints) that take `POST`. Refused before anything is looked up are requests that name no valid
   host or repeat a header that they may have once (400), an address over 8 KiB (414), a body over 1 MiB (413), and
-  a head over 16 KiB or 100 headers (431). Bodies are never read.
+  a head over 16 KiB or 100 headers (431). Bodies are never read, but for messages to such endpoints.
 - Other websites' scripts may read what [the site permits them](configuration.md#other-websites), and nothing by
   default.
 - `/_whisper/health` answers `healthy` (200) while the server accepts requests, for monitoring. Addresses
-  that start with `/_whisper/` belong to the server, whatever the site's base address.
+  that start with `/_whisper/` belong to the server, whatever the site's base address. Below `/_whisper/plugins/` are the
+  [endpoints of plugins](extensions.md#endpoints), and everything else there is not found.
 
 ### Open a server to others
 
@@ -110,7 +111,7 @@ step, and what the other ways are.
 ### Behind a proxy
 
 A [proxy that encrypts](https.md#behind-a-proxy) can stand in front of the server. It must pass on the path as the
-visitor sent it. `Host` changes no answer then: `site.base_address` says where the site is.
+visitor sent it, that of `/_whisper/plugins/` too when plugins have [endpoints](extensions.md#its-address), whose messages it must leave as they are. `Host` changes no answer then: `site.base_address` says where the site is.
 
 The limits are for each visitor, so the proxy must say who that is, in `X-Forwarded-For`. The server believes it
 from the machines in [`server.trusted_proxies`](configuration.md#local-instance-settings), by default this machine
@@ -548,7 +549,7 @@ package is run.
 ```text
 $ whisper extension validate gallery
 acme/gallery 1.2.0, a plugin by acme
-requires   host interface ^0.3; this version of WhisperCMS has 0.3.3
+requires   host interface ^0.3; this version of WhisperCMS has 0.3.4
 files      14, 1.3 MB
 signed by  SHA256:OFQ/ueQbrVt02DGMQdRjRubNIMqML7xSQLKEWcTyb24
 package    sha256:7b1912ea579f9ec27edb35d5c1a535076c6384e569778d9f645cacd638c26633
@@ -561,7 +562,20 @@ events
 
 The list `events` is there only when the plugin subscribes to any. It says what each event shows the plugin, and
 the capability that it needs, if any. The lists `emits` and `listens to` have the [events of plugins](extensions.md#events-of-plugins) that the plugin
-declares and those of others that it is told of, each with the names and types of its values. For a theme with [templates](templates.md), a line after `files` names their
+declares and those of others that it is told of, each with the names and types of its values. The list `endpoints` has the [endpoints](extensions.md#endpoints)
+of a plugin, each with its methods, its full address where the site is known, and the proof that it needs, or that anybody can send messages to it:
+
+```text
+endpoints
+  order-paid  POST https://example.com/_whisper/plugins/acme/shop/orders/{number}/paid
+    The payment provider says that an order was paid.
+    messages of up to 16384 bytes
+    needs a signature of the form `stripe`, made with the secret `plugin.acme.shop.signing`
+```
+
+`whisper extension install --replace` also tells how they changed, and warns of one that no longer needs a proof.
+
+For a theme with [templates](templates.md), a line after `files` names their
 language and how many there are, such as `templates  jinja, 12 templates`, and the JSON report lists their names. The list
 `routes` has the [routes](themes.md#routes) that a theme answers.
 A problem of a template is reported with its file, line, and column, and what to do, as every other problem is.
@@ -662,7 +676,7 @@ With `--format json`, the report's `outcome` is `built`, with the `package` fold
 | ------ | ------- |
 | 0 | Built. |
 | 2 | Bad options. |
-| 65 | The project or its module is refused: the compiler stopped, the settings have problems, the folder has both or neither of `Cargo.toml` and `package.json`, an export is no event or route, a route is refused, the host would refuse the module, an event of a plugin is refused, or `optional` names something that the module does not use. |
+| 65 | The project or its module is refused: the compiler stopped, the settings have problems, the folder has both or neither of `Cargo.toml` and `package.json`, an export is no event or route, a route is refused, the host would refuse the module, an event or an endpoint of a plugin is refused, or `optional` names something that the module does not use. |
 | 66 | The project's folder does not exist or cannot be read. |
 | 69 | A compiler is missing. |
 | 73 | The package folder holds other files, or cannot be written. |

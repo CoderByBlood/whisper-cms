@@ -172,7 +172,7 @@ The server's components are shown in views drawn from the same model, one per ru
 | **Encryption** | The module `tls` of `adapter-http`: TLS 1.3 and 1.2 and the choice between HTTP/2 and HTTP/1.1. The certificate in use can be replaced at any moment through the port `CertificateUse`; connections that are open stay (AD-071). |
 | **Certificate Keeping** | The use cases `KeepOwn` and `KeepAutomatic` of `application`: look at the operator's files, or ask an authority through the port `CertificateAuthority`, which `adapter-acme` implements, and keep what it gives in the secrets store (AD-072). |
 | **Ingress Controller** | Edge entry point (the module `ingress` of `adapter-http`): decides who the visitor is, limits how much each may ask for, checks host, headers, sizes, and method, answers other websites' advance questions (CORS), and gives the web server the one type it can answer, `Admitted`, which nothing else can make (AD-068, AD-069). |
-| **Web Server** | HTTP router that takes each request through its phases, sends what the site answers, and will map endpoint routes to the plugins that declared them. What is at an address is resolved by the host; the active theme shows it (AD-091). |
+| **Web Server** | HTTP router that takes each request through its phases, sends what the site answers, and hands requests to endpoints, with their whole messages, to the plugins that declared them (AD-105, AD-106). What is at an address is resolved by the host; the active theme shows it (AD-091). |
 | **Theme Handlers** | Theme code, running in the sandbox, that owns page routes and request handling, says in its manifest which response proposals it accepts, and controls presentation. Today its handlers answer `GET` and `HEAD` with a template and its values, or a redirect (AD-092). With later features it handles form submissions, and may turn validated visitor input into change proposals. |
 | **Built-in Pages** | Templates of the `whisper` program, rendered by the host with no extension involved, that show the content when the active theme gives no page or there is none (AD-096). |
 | **Plugin Handlers** | Plugin code, running in the sandbox, that reacts to events with response proposals, serves the plugin's own endpoint routes (for example webhooks and callbacks), and may submit change proposals. |
@@ -197,7 +197,7 @@ The server's components are shown in views drawn from the same model, one per ru
 4. The theme's handler names a template and its values, and the host renders it; validated visitor input (for example a form submission) may later become a change proposal.
 5. Response written to stream → Plugin processing finalized: the handlers of `response.sent` run when the body is dropped, written to its end or cut short.
 
-A request to a plugin endpoint route passes the same ingress validation and is handled by that plugin under the same budgets. No step in this flow performs or waits for a model interaction. Agent tasks run outside it (see 5.5).
+A request to an endpoint of a plugin passes the same ingress validation, and then a flow of its own (6.10): its message is read in full, its proof is checked, and that plugin handles it, within one invocation's limits and in places apart from those of pages and events. No step in this flow performs or waits for a model interaction. Agent tasks run outside it (see 5.5).
 
 ## 5.4 Level 3: Admin Client Runtime
 **Summary:** The admin client provides a local management and authoring interface on desktop and mobile platforms, whose user interface is separated from a trusted backend.
@@ -236,13 +236,13 @@ A request to a plugin endpoint route passes the same ingress validation and is h
 | **WebAssembly Sandbox** | Executes extension modules with isolated memory, bounded resources, and only the host interfaces their capabilities allow. |
 | **Event Interface** | Six events: `request.received`, `content.resolved`, `response.answering`, `response.sent`, `system.started`, and `system.stopping`. A handler reads the data of its event as canonical JSON through the host call `read` (AD-082). |
 | **Theme Interface** | The entry point `whispercms_route` and the host functions of `whispercms:theme` (the request, what was found, an asset's address, the answer) and `whispercms:content` (lookups). `application::themes` turns an answer into a rendered page. |
-| **Plugin Adapter** | Delivers events to plugin handlers, collects their response proposals, and invokes their endpoint routes. Today the event bus delivers events, and handlers only observe them. |
+| **Plugin Adapter** | Delivers events to plugin handlers, collects their response proposals, and invokes their endpoints. The event bus does this today. |
 | **Agent Runtime** | Runtime adapter that schedules and supervises agent tasks outside the request path. |
 | **Model Gateway** | Outbound adapter (`adapter-models`); the only route from an agent to a model; applies capability, policy, credential, and usage controls. |
 
 ### Extension Package
 An extension is delivered as a package, a folder (AD-074) containing:
-- a **manifest**, `extension.toml`, describing its type, version, and the host interface it requires, the capabilities it requests, the events it subscribes to, a theme's routes, and later its configuration schema, endpoint routes, and any agents;
+- a **manifest**, `extension.toml`, describing its type, version, and the host interface it requires, the capabilities it requests, the events it subscribes to, a theme's routes, a plugin's endpoints, and later its configuration schema and any agents;
 - a **WebAssembly module**, `module.wasm`, containing all of its executable logic;
 - for themes, **templates and static assets**, in `templates/` and `assets/`;
 - the **list** of every file with its SHA-256, `files.sha256`, whose own SHA-256 is the package's fingerprint;
@@ -280,7 +280,7 @@ Plugins change behavior. They observe events, analyze them, and answer with **re
 - a header of a fixed list
 - an insertion: an entry of the head, HTML, or a script, at one of four places of the page
 
-Plugins may also declare **endpoint routes** of their own, such as webhooks and callbacks, outside the theme's page routes. Endpoint routes are registered at startup and pass through the same ingress validation and budgets as page routes. A plugin that needs to change anything that persists submits a change proposal (see Change Proposals below).
+Plugins may also declare **endpoint routes** of their own, such as webhooks and callbacks, outside the theme's page routes. Endpoints are registered at startup, only with the capability `serve-endpoints`, below `/_whisper/plugins/<publisher>/<name>/` (AD-105), and pass through the same ingress validation. Their rules are pure functions in `domain::endpoint` and `domain::proof`: names, addresses, limits, answers, and proofs. `application::extensions` has the table of those that are registered and asks their handlers through the event bus, `adapter-http` reads the messages, and `adapter-sandbox` has the host module `whispercms:endpoint` (host interface 0.3.4) and a second set of places for them. A plugin that needs to change anything that persists submits a change proposal (see Change Proposals below).
 
 An insertion says what a Plugin suggests (for example, “insert this HTML before `</body>`”), where, and under which conditions, which are page kinds and the start of the path; it does not say how or when it is applied. The host cleans the HTML, bounds the number and size, and refuses what breaks a rule when it is proposed (AD-097). Scripts need a capability of their own, whose grant names their addresses (AD-099).
 
@@ -303,7 +303,7 @@ Each request passes through five phases, each once and in this order (AD-081, AD
 
 The phases are types in `application`: the trait `RequestPhases` gives `Observed`, `Proposed`, `Answered`, and `Applied`, each of which only the next phase takes, so a phase cannot be skipped or repeated, and the compiler says so. `adapter-http` is generic over the trait, with no `dyn`, and gathers the facts of a request only if someone observes them. `system.started` and `system.stopping` run in a phase of their own, outside requests.
 
-Each phase allows some host calls: `read` of events in propose, answer, finalize, and system; `propose` in propose and while `response.answering` is handled; `emit` while any event of WhisperCMS is handled; a theme's calls in answer; `write` in all of those and at start. A call that is not allowed returns −1 and does nothing; it is counted and logged at most once a minute for each extension. What a plugin emits is handled after the current event, in the same phase, and a handler of such an event cannot emit another, so there is no feedback loop (AD-102).
+Each phase allows some host calls: `read` of events in propose, answer, finalize, and system; `propose` in propose and while `response.answering` is handled; `emit` while any event of WhisperCMS is handled; a theme's calls in answer; `request`, `message`, and `answer` of an endpoint, and `emit`, in endpoint; `write` in all of those and at start. A call that is not allowed returns −1 and does nothing; it is counted and logged at most once a minute for each extension. What a plugin emits is handled after the current event, in the same phase, and a handler of such an event cannot emit another, so there is no feedback loop (AD-102).
 
 ### Change Proposals
 No extension code — plugin, theme, or agent — has direct write access to content, configuration, data stores, or Git. The only way extension code changes anything that persists is by submitting a **change proposal** to the core. A change proposal is distinct from a response proposal, which affects only the response being served and never persists.

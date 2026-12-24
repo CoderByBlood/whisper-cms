@@ -2,7 +2,7 @@
 //! authority its proof (specs/019-ingress-controller contracts/http.md, The plain port).
 
 use domain::configuration::BaseAddress;
-use hyper::Request;
+use hyper::{Method, Request};
 
 use crate::pages::{self, Page};
 use crate::respond::Outcome;
@@ -30,5 +30,6 @@ pub(crate) fn answer<B>(
 pub(crate) fn to_site<B>(request: &Request<B>, base: &BaseAddress) -> Page {
     let wanted = request.uri().path_and_query();
     let wanted = wanted.map_or("/", |wanted| wanted.as_str());
-    pages::moved(&format!("{}{wanted}", base.origin()))
+    let sent = !matches!(*request.method(), Method::GET | Method::HEAD);
+    pages::moved(&format!("{}{wanted}", base.origin()), sent)
 }

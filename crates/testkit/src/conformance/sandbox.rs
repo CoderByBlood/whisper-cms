@@ -10,6 +10,7 @@ use domain::extension::{
     Access, Capability, Ending, EntryPoint, Event, EventName, HostCall, InvocationLimits, Need,
 };
 
+use super::answering::{self, answer_samples};
 use super::emitting::{self, emission_samples, told};
 use super::proposing::{self, proposal_samples};
 use super::surroundings::{here, route, route_samples};
@@ -125,8 +126,18 @@ fn handling(event: &Event) -> Call {
 /// What `call` of `module` gave, run twice with the access of [`log_access`]: the first result, if
 /// the module was accepted and both gave the same, or the time ran out.
 fn twice(sandbox: &impl Sandbox, module: &[u8], call: &Call, granted: bool) -> Option<Invocation> {
+    twice_with(sandbox, module, call, &log_access(granted))
+}
+
+/// As [`twice`], with `access`.
+fn twice_with(
+    sandbox: &impl Sandbox,
+    module: &[u8],
+    call: &Call,
+    access: &Access,
+) -> Option<Invocation> {
     sandbox.prepare(module).ok().and_then(|module| {
-        let once = || sandbox.run(&module, call, &log_access(granted), &mut NoSurroundings);
+        let once = || sandbox.run(&module, call, access, &mut NoSurroundings);
         let (first, second) = (once(), once());
         let late = [&first, &second].map(|one| one.ending == Ending::OutOfTime);
         // Time, unlike work, may run out on one machine and not on another.
@@ -155,6 +166,7 @@ pub fn check(sandbox: &impl Sandbox) -> Result<(), String> {
         routes(sandbox),
         proposals(sandbox),
         emissions(sandbox),
+        endpoints(sandbox),
     ]
     .into_iter()
     .filter_map(Result::err)
@@ -296,6 +308,9 @@ fn withstands(sandbox: &impl Sandbox) -> Result<(), String> {
     let samples = Samples::default();
     let [small, _] = events();
     let limits = InvocationLimits::STANDARD;
+    let all = [Capability::Log, Capability::ServeEndpoints];
+    let requests = all.map(|one| (one, Need::Optional)).into();
+    let access = Access::decide(&requests, &all.into()).unwrap_or_default();
     let beside = || twice(sandbox, &samples.echoing, &handling(&small), true);
     let before = beside();
     let failed = hostile_handlers().into_iter().filter(|hostile| {
@@ -303,8 +318,9 @@ fn withstands(sandbox: &impl Sandbox) -> Result<(), String> {
             EntryPoint::Start => Call::start(&limits),
             EntryPoint::Event => handling(&small),
             EntryPoint::Route => Call::route(route(), &limits),
+            EntryPoint::Endpoint => answering::asked(),
         };
-        let ended = twice(sandbox, &hostile.module(), &call, true).is_some_and(|result| {
+        let ended = twice_with(sandbox, &hostile.module(), &call, &access).is_some_and(|result| {
             let held = match (hostile.expected, &result.ending) {
                 (Expected::Fault(text), Ending::Fault { reason }) => reason.contains(text),
                 (Expected::Stopped, ending) => {
@@ -379,6 +395,28 @@ fn emissions(sandbox: &impl Sandbox) -> Result<(), String> {
             let conforms = sandbox.prepare(&sample.module).is_ok_and(|module| {
                 let run = || {
                     let mut around = emitting::here();
+                    let result = sandbox.run(&module, &sample.call, &sample.access(), &mut around);
+                    (result, around)
+                };
+                let first = run();
+                sample.accepts(&first.0, &first.1) && first == run()
+            });
+            !conforms
+        })
+        .map(|sample| format!("a handler that {} must end as it must", sample.name))
+        .collect();
+    verdict("Sandbox", failed.iter().map(|rule| (false, rule.as_str())))
+}
+
+/// The rules of `whispercms_endpoint` and `whispercms:endpoint` (specs/027-plugin-endpoints
+/// contracts/host-interface.md): every sample ends as it must, each time.
+fn endpoints(sandbox: &impl Sandbox) -> Result<(), String> {
+    let failed: Vec<_> = answer_samples()
+        .into_iter()
+        .filter(|sample| {
+            let conforms = sandbox.prepare(&sample.module).is_ok_and(|module| {
+                let run = || {
+                    let mut around = answering::here(sample);
                     let result = sandbox.run(&module, &sample.call, &sample.access(), &mut around);
                     (result, around)
                 };

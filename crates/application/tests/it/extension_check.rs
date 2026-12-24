@@ -29,7 +29,9 @@ use ProblemCode::{
     UnexpectedFile, UnlistedFile, Unreadable, Unsigned,
 };
 
-use crate::support::packages::{FOLDER, Shop, key, place, places, policy, problems, signed};
+use crate::support::packages::{
+    FOLDER, Shop, key, place, places, policy, problems, serving, signed,
+};
 
 fn plugin() -> Package {
     Package::plugin("acme/gallery", "1.2.0")
@@ -343,7 +345,7 @@ fn what_another_host_interface_needs_is_refused_with_who_must_be_updated() {
         assert_eq!(found[0].position.map(|at| at.line), Some(5));
         let message = &found[0].message;
         assert!(
-            message.contains(range) && message.contains("0.3.3"),
+            message.contains(range) && message.contains("0.3.4"),
             "{message}"
         );
         assert!(
@@ -781,6 +783,38 @@ fn a_handler_is_exported_when_and_only_when_events_are_listed() {
             .unwrap_or_default()
             .contains("`events`")
     );
+}
+
+/// specs/027-plugin-endpoints contracts/configuration.md.
+#[test]
+fn a_handler_of_endpoints_is_exported_when_and_only_when_there_are_any() {
+    let declared = requesting(
+        "[endpoints.x]\nmethod = \"GET\"\npath = \"x\"\n\
+         [capabilities.serve-endpoints]\nneed = \"optional\"\n",
+    );
+    assert_eq!(
+        refused(&signed(declared.clone())),
+        one("module.wasm", ProblemCode::EndpointsWithoutHandler)
+    );
+    let whole = declared.with(PackagePath::MODULE, &serving());
+    assert!(Shop::with(&signed(whole)).check(None, None).is_ok());
+    let exported = plugin().with(PackagePath::MODULE, &serving()).requesting(
+        Capability::ServeEndpoints,
+        domain::extension::Need::Required,
+    );
+    let found = problems(Shop::with(&signed(exported)).check(None, None));
+    assert_eq!(
+        found.iter().map(place).collect::<Vec<_>>(),
+        [
+            ("extension.toml".to_owned(), ProblemCode::Endpoint),
+            (
+                "module.wasm".to_owned(),
+                ProblemCode::HandlerWithoutEndpoints
+            ),
+        ]
+    );
+    let help = found[1].help.clone().unwrap_or_default();
+    assert!(help.contains("`[endpoints]`"), "{help}");
 }
 
 #[test]

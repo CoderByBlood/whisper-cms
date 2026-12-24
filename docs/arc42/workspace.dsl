@@ -52,7 +52,7 @@ workspace {
 
                 group "Inbound adapters" {
                     IngressController = component IngressController "Ingress Controller (adapter-http; encryption, rate limits, host, headers, sizes, CORS, methods)" "Rust" "Component,Adapter,Inbound"
-                    WebServer = component WebServer "HTTP Router (adapter-http; asks the core what each address answers, sends pages, media, and assets; endpoint routes of plugins later)" "Rust" "Component,Adapter,Inbound"
+                    WebServer = component WebServer "HTTP Router (adapter-http; asks the core what each address answers, sends pages, media, and assets, and reads the messages to endpoints of plugins)" "Rust" "Component,Adapter,Inbound"
                 }
 
                 # Core (kernel), trusted

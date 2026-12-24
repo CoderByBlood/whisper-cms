@@ -11,7 +11,7 @@ use domain::template::TemplateLanguage;
 use domain::theme::Routes;
 use testkit::packages::{Package, modules};
 
-use crate::support::packages::{Shop, place, problems, signed};
+use crate::support::packages::{Shop, place, problems, serving, signed};
 
 /// The problems of a package whose manifest has `from` replaced by `to`.
 fn refused(from: &str, to: &str) -> Vec<Problem> {
@@ -736,4 +736,170 @@ fn a_plugin_that_listens_has_a_handler_and_no_other_has() {
     assert!(listening(&modules::echoing(1)).is_ok());
     let without = problems(listening(&modules::small()));
     assert_eq!(without[0].code, ProblemCode::EventsWithoutHandler);
+}
+
+/// The lines that request `serve-endpoints`.
+const SERVES: &str = "[capabilities.serve-endpoints]\nneed = \"optional\"\n";
+
+/// specs/027-plugin-endpoints contracts/configuration.md, *Manifest*.
+#[test]
+fn the_endpoints_that_a_plugin_declares_are_read() {
+    let more = "[endpoints.order-paid]\nmethod = \"POST\"\npath = \"orders/{number}/paid\"\n\
+                description = \"An order was paid.\"\nheaders = [\"Webhook-Id\"]\n\
+                largest_message = 16384\nproof = { signature = \"stripe\", secret = \"signing\" }\n\
+                [endpoints.sync]\nmethod = \"POST\"\npath = \"sync\"\n\
+                proof = { token = \"X-Gitlab-Token\", secret = \"gitlab\" }\n\
+                [endpoints.calendar]\nmethod = \"GET\"\npath = \"events.ics\"\n";
+    let package = Package::plugin("acme/shop", "1.2.0")
+        .requesting(Capability::ServeEndpoints, Need::Required)
+        .stating(more)
+        .with("module.wasm", &serving());
+    let checked = Shop::with(&signed(package)).check(None, None).unwrap();
+    let text = checked.manifest().to_toml();
+    for part in [
+        "[endpoints.calendar]\nmethod = \"GET\"\npath = \"events.ics\"\n",
+        "[endpoints.order-paid]\nmethod = \"POST\"\npath = \"orders/{number}/paid\"\n\
+         description = \"An order was paid.\"\nheaders = [\"webhook-id\"]\n\
+         largest_message = 16384\nproof = { signature = \"stripe\", secret = \"signing\" }\n",
+        "[endpoints.sync]\nmethod = \"POST\"\npath = \"sync\"\n\
+         proof = { token = \"x-gitlab-token\", secret = \"gitlab\" }\n",
+    ] {
+        assert!(text.contains(part), "{text}");
+    }
+}
+
+#[test]
+fn every_problem_of_an_endpoint_is_reported_where_it_is() {
+    let code = ProblemCode::Endpoint;
+    // An endpoint `x` with `more` from line 9 on.
+    let one =
+        |more: &str| format!("[endpoints.x]\nmethod = \"POST\"\npath = \"x\"\n{more}\n{SERVES}");
+    let of = |part: &str| format!("endpoints.\"x\"{part}");
+    for (more, part, line, code) in [
+        ("description = 1", ".description", 9, ProblemCode::WrongType),
+        ("description = \" a\"", ".description", 9, code),
+        ("headers = 1", ".headers", 9, ProblemCode::WrongType),
+        ("headers = [1]", ".headers", 9, ProblemCode::WrongType),
+        ("headers = [\"Cookie\"]", ".headers", 9, code),
+        (
+            "largest_message = \"1\"",
+            ".largest_message",
+            9,
+            ProblemCode::WrongType,
+        ),
+        ("largest_message = 0", ".largest_message", 9, code),
+        ("proof = 1", ".proof", 9, ProblemCode::WrongType),
+        ("proof = {}", ".proof", 9, code),
+        (
+            "proof = { token = 1, secret = \"a\" }",
+            ".proof.token",
+            9,
+            ProblemCode::WrongType,
+        ),
+        (
+            "proof = { signature = \"md5\", secret = \"a\" }",
+            ".proof",
+            9,
+            code,
+        ),
+        (
+            "proof = { key = \"a\" }",
+            ".proof.key",
+            9,
+            ProblemCode::UnknownSetting,
+        ),
+        ("prove = 1", ".prove", 9, ProblemCode::UnknownSetting),
+    ] {
+        assert_eq!(found(&one(more)), [(of(part), line, code)], "{more}");
+    }
+    let missing = ProblemCode::MissingSetting;
+    let many: Vec<_> = (0..51)
+        .map(|at| format!("e{at} = {{ method = \"GET\", path = \"e{at}\" }}\n"))
+        .collect();
+    let many = many.concat();
+    for (more, expected) in [
+        (
+            "endpoints = 1\n".to_owned(),
+            vec![("endpoints", 6, ProblemCode::WrongType)],
+        ),
+        (
+            format!("[endpoints]\nx = 1\n{SERVES}"),
+            vec![("endpoints.\"x\"", 7, ProblemCode::WrongType)],
+        ),
+        (
+            format!("[endpoints.x]\n{SERVES}"),
+            vec![
+                ("endpoints.\"x\".method", 6, missing),
+                ("endpoints.\"x\".path", 6, missing),
+            ],
+        ),
+        (
+            format!("[endpoints.X]\nmethod = \"PUT\"\npath = \"a//b\"\n{SERVES}"),
+            vec![
+                ("endpoints.\"X\"", 6, code),
+                ("endpoints.\"X\".method", 7, code),
+                ("endpoints.\"X\".path", 8, code),
+            ],
+        ),
+        (
+            format!(
+                "[endpoints.b]\nmethod = \"GET\"\npath = \"{{one}}\"\n\
+                 [endpoints.a]\nmethod = \"GET\"\npath = \"x\"\n{SERVES}"
+            ),
+            vec![("endpoints.\"b\".path", 6, code)],
+        ),
+        (
+            format!("[endpoints]\n{many}{SERVES}"),
+            vec![("endpoints", 6, code)],
+        ),
+        (
+            "[endpoints.x]\nmethod = \"GET\"\npath = \"x\"\n".to_owned(),
+            vec![
+                ("endpoints", 6, ProblemCode::CapabilityNotRequested),
+                ("", 0, ProblemCode::EndpointsWithoutHandler),
+            ],
+        ),
+        (
+            SERVES.to_owned(),
+            vec![("capabilities.serve-endpoints", 6, code)],
+        ),
+    ] {
+        let expected: Vec<_> = expected
+            .into_iter()
+            .map(|(setting, line, code)| (setting.to_owned(), line, code))
+            .collect();
+        assert_eq!(found(&more), expected, "{more}");
+    }
+}
+
+/// research R10: the name of a secret has that of the plugin, and the store has a limit.
+#[test]
+fn a_secret_whose_full_name_is_too_long_is_reported() {
+    let id = format!("{}/{}", "a".repeat(60), "b".repeat(60));
+    let package = Package::plugin(&id, "1.0.0")
+        .requesting(Capability::ServeEndpoints, Need::Required)
+        .stating(
+            "[endpoints.x]\nmethod = \"POST\"\npath = \"x\"\n\
+             proof = { token = \"X-Token\", secret = \"signing\" }\n",
+        )
+        .with("module.wasm", &serving());
+    let found = problems(Shop::with(&signed(package)).check(None, None));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].code, ProblemCode::Endpoint);
+    assert_eq!(found[0].setting.as_deref(), Some("endpoints.\"x\".proof"));
+    assert!(found[0].message.contains("full name"), "{found:?}");
+}
+
+#[test]
+fn a_theme_has_no_endpoints() {
+    let theme = Package::theme("acme/plain", "1.0.0").stating(&format!(
+        "[endpoints.x]\nmethod = \"GET\"\npath = \"x\"\n{SERVES}"
+    ));
+    let found = problems(Shop::with(&signed(theme)).check(None, None));
+    let settings: Vec<_> = found
+        .iter()
+        .map(|one| (one.setting.as_deref().unwrap_or_default(), one.code))
+        .collect();
+    assert_eq!(settings, [("endpoints", ProblemCode::Endpoint)]);
+    assert!(found[0].message.contains("only plugins"), "{found:?}");
 }

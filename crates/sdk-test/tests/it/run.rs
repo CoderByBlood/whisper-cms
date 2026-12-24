@@ -7,8 +7,8 @@ use std::process::Command;
 
 use serde_json::Value;
 use whispercms_test::{
-    Answer, Difference, Error, Expect, Level, Line, Outcome, Plugin, Report, Step, StepResult,
-    Test, Whisper,
+    Answer, Difference, Error, Expect, Level, Line, Outcome, Plugin, Reply, Report, Step,
+    StepResult, Test, Whisper,
 };
 
 use crate::support::{built, whisper};
@@ -573,4 +573,115 @@ fn the_values_of_an_event_are_written_as_toml() {
         assert!(error.to_string().starts_with(&format!("`{none}` is not")));
         assert!(Expect::nothing().emitted("sold", none).is_err());
     }
+}
+
+/// A secret of this test only.
+const MADE_UP: &str = "made up for this test";
+
+#[test]
+fn an_endpoint_is_called_and_answers() {
+    let plugin = built("rust", "endpoints");
+    let test = |step: Step| {
+        plugin
+            .test("calls")
+            .moment("2026-12-23T10:00:00Z")
+            .secret("signing", MADE_UP)
+            .secret("gitlab", "made-up")
+            .send(step)
+    };
+    let kind = Expect::outcome(Outcome::Completed)
+        .status(201)
+        .content_type("text/calendar")
+        .header("content-type", "text/calendar; charset=utf-8")
+        .header("vary", "X-Kind")
+        .content("ccc");
+    run(&test(Step::call("GET", "/kinds/2").expect(kind))).assert_passed();
+    let away = Expect::nothing().status(303).redirect("/about/");
+    run(&test(Step::call("GET", "/status/303").expect(away))).assert_passed();
+
+    let report = run(&test(Step::call("POST", "/echo/a/b?a=1").message("x")));
+    let [step] = report.steps() else {
+        panic!("{:?}", report.steps());
+    };
+    assert_eq!(
+        (&*step.send, step.call.as_deref()),
+        ("call", Some("/echo/a/b?a=1"))
+    );
+    let Some(Reply {
+        status,
+        content,
+        bytes,
+        content_type,
+        redirect,
+        headers,
+    }) = &step.reply
+    else {
+        panic!("{step:?}");
+    };
+    let content = content.as_deref().unwrap_or_default();
+    assert!(
+        content.starts_with("POST|/_whisper/plugins/fixtures/endpoints/echo/a/b|"),
+        "{content}"
+    );
+    assert_eq!((*status, *bytes), (200, content.len() as u64));
+    assert_eq!(
+        (content_type.as_deref(), redirect),
+        (Some("text/plain"), &None)
+    );
+    assert_eq!(headers["cache-control"], "no-store");
+
+    let long = "a".repeat(65);
+    let large = Step::call("POST", "/echo/a/b").message(&long);
+    let refused = Expect::outcome(Outcome::TooLarge).status(413);
+    run(&test(large.expect(refused))).assert_passed();
+
+    // What a file has, also when it is no text.
+    let file = "tests/it/main.rs";
+    let same = || {
+        Step::call("POST", "/slack")
+            .message_file(file)
+            .sign("signing")
+    };
+    run(&test(same().expect(Expect::nothing().content_file(file)))).assert_passed();
+}
+
+#[test]
+fn every_proof_is_made_and_a_wrong_one_is_refused() {
+    let plugin = built("rust", "endpoints");
+    let whsec = "whsec_bWFkZSB1cCBmb3IgdGhpcyB0ZXN0IGFuZCBmb3Igbm8gb3RoZXI=";
+    for (name, label, secret) in [
+        ("github", "signing", MADE_UP),
+        ("shopify", "signing", MADE_UP),
+        ("slack", "signing", MADE_UP),
+        ("standard", "signing", whsec),
+        ("stripe", "signing", MADE_UP),
+        ("token", "gitlab", "made-up"),
+    ] {
+        let address = format!("/{name}");
+        let step = || Step::call("POST", &address).message("paid");
+        let refused = |outcome, status| Expect::outcome(outcome).status(status);
+        let calls = plugin
+            .test(name)
+            .moment("2026-12-23T10:00:00Z")
+            .secret(label, secret)
+            .send(
+                step()
+                    .sign(label)
+                    .expect(Expect::nothing().status(200).content("paid")),
+            )
+            .send(step().expect(refused(Outcome::Unproven, 401)));
+        run(&calls).assert_passed();
+        let without = plugin.test(name).moment("2026-12-23T10:00:00Z");
+        run(&without.send(step().expect(refused(Outcome::NoSecret, 503)))).assert_passed();
+    }
+    let old = Step::call("POST", "/stripe")
+        .sign("signing")
+        .signed_at("2026-12-23T09:00:00Z")
+        .expect(Expect::nothing().status(200));
+    let test = plugin.test("old").moment("2026-12-23T10:00:00Z");
+    let report = run(&test.secret("signing", MADE_UP).send(old));
+    assert!(!report.passed());
+    let shown = format!("{report:?}{}", report.human());
+    assert!(shown.contains("signed more than 5 minutes"), "{shown}");
+    assert!(!shown.contains(MADE_UP), "{shown}");
 }

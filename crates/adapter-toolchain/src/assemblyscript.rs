@@ -13,6 +13,7 @@ use domain::extension::{EventName, HostInterface, HostRequirement};
 use domain::theme::Routes;
 use serde_json::Value;
 
+use crate::assemblyscript_endpoints::Served;
 use crate::assemblyscript_events::{Classes, InOrder};
 use crate::cargo::{accepted, names, text};
 use crate::module::{facts, routes};
@@ -222,6 +223,12 @@ pub fn export(event: EventName) -> String {
     })
 }
 
+/// What a project declares of events of plugins and of endpoints.
+struct Declarations {
+    classes: Classes,
+    served: Served,
+}
+
 /// The module of the `AssemblyScript` project at `project`: compiled alone to read its exports,
 /// then through the generated entry, and with its top-level code run by `wasm-ctor-eval`.
 pub fn compile(node: &Path, project: &Path) -> Result<Built, ToolchainError> {
@@ -231,30 +238,32 @@ pub fn compile(node: &Path, project: &Path) -> Result<Built, ToolchainError> {
     };
     kind(project)
         .and_then(|kind| {
-            let classes = Classes::read(project, matches!(kind, Project::Plugin))?;
-            Ok((kind, classes))
+            let plugin = matches!(kind, Project::Plugin);
+            let classes = Classes::read(project, plugin)?;
+            let served = Served::read(project, plugin, classes.handlers())?;
+            Ok((kind, Declarations { classes, served }))
         })
-        .and_then(|(kind, classes)| {
+        .and_then(|(kind, declared)| {
             let range = match kind {
                 Project::Plugin => "hostInterface",
                 Project::Theme(_) => "themeHostInterface",
             };
-            tools(project, range).map(|tools| (kind, classes, tools))
+            tools(project, range).map(|tools| (kind, declared, tools))
         })
-        .and_then(|(kind, classes, tools)| {
+        .and_then(|(kind, declared, tools)| {
             fs::create_dir_all(project.join(&place))
                 .or(Err(unwritable))
-                .and_then(|()| classes.write(project))
-                .map(|()| (kind, classes, tools))
+                .and_then(|()| declared.classes.write(project))
+                .map(|()| (kind, declared, tools))
         })
-        .and_then(|(kind, classes, tools)| {
+        .and_then(|(kind, declared, tools)| {
             let output = place.join(unique("exports", "wasm"));
             let flags = ["--runtime", "stub", "--noAssert"];
             asc(node, project, &tools, Path::new(SOURCE), &output, &flags)
-                .and_then(|exported| Entry::of(&kind, &classes, &exported))
-                .map(|entry| (tools, classes, entry))
+                .and_then(|exported| Entry::of(&kind, &declared, &exported))
+                .map(|entry| (tools, declared, entry))
         })
-        .and_then(|(tools, classes, exported)| {
+        .and_then(|(tools, declared, exported)| {
             let entry = place.join("entry.ts");
             let unwritten = ToolchainError::Failed {
                 output: format!("`{}` cannot be written", project.join(&entry).display()),
@@ -275,14 +284,15 @@ pub fn compile(node: &Path, project: &Path) -> Result<Built, ToolchainError> {
                     ];
                     asc(node, project, &tools, &entry, &output, &flags)
                 })
-                .map(|module| (tools, classes, exported, module))
+                .map(|module| (tools, declared, exported, module))
         })
-        .and_then(|(tools, classes, exported, module)| {
+        .and_then(|(tools, declared, exported, module)| {
             evaluated(node, project, &tools.ctor_eval, &place, &module).map(|module| Built {
                 module,
                 handled: exported.handled,
-                emits: classes.declared.emits,
-                listens: classes.declared.listens,
+                emits: declared.classes.declared.emits,
+                listens: declared.classes.declared.listens,
+                endpoints: declared.served.declared,
                 routes: exported.routes,
                 host_interface: tools.host_interface,
             })
@@ -327,12 +337,12 @@ struct Entry {
 }
 
 impl Entry {
-    /// The entry of a project of `kind`, with the `classes` of its events of plugins, whose entry file
-    /// compiled to `module` alone.
-    fn of(kind: &Project, classes: &Classes, module: &[u8]) -> Result<Self, ToolchainError> {
+    /// The entry of a project of `kind`, with what it has `declared`, whose entry file compiled to `module`
+    /// alone.
+    fn of(kind: &Project, declared: &Declarations, module: &[u8]) -> Result<Self, ToolchainError> {
         match kind {
-            Project::Plugin => handled(module, classes).map(|(handled, start)| Self {
-                text: generated(&handled, start, classes),
+            Project::Plugin => handled(module, declared).map(|(handled, start)| Self {
+                text: generated(&handled, start, declared),
                 handled,
                 routes: None,
             }),
@@ -407,12 +417,13 @@ fn generated_theme(functions: &[&str], start: bool) -> String {
 }
 
 /// The events that the module, which the project's entry file compiled to alone, has handlers
-/// for, and whether it has a start. Each of `classes` that is listened to has a handler too. Any other
-/// export is refused.
+/// for, and whether it has a start. Each event of plugins that is listened to has a handler too, and each
+/// endpoint a function, as they are `declared`. Any other export is refused.
 fn handled(
     module: &[u8],
-    classes: &Classes,
+    declared: &Declarations,
 ) -> Result<(BTreeSet<EventName>, bool), ToolchainError> {
+    let Declarations { classes, served } = declared;
     let exports = facts(module).exports;
     let names: Vec<(String, EventName)> = EventName::ALL
         .iter()
@@ -423,6 +434,7 @@ fn handled(
         .filter(|name| name.as_str() != HostInterface::MEMORY && name.as_str() != START)
         .filter(|name| names.iter().all(|(known, _)| known != *name))
         .filter(|name| classes.handlers().all(|handler| handler != **name))
+        .filter(|name| !served.answers(name))
         .collect();
     let handled = names
         .iter()
@@ -434,12 +446,16 @@ fn handled(
     let refused = others.iter().map(|name| {
         format!(
             "`{SOURCE}` exports `{name}`, which is not an event; the events are {}, and a plugin \
-             may also export `{START}`, and a handler for each event of another plugin that \
-             `whispercms.listens` of `package.json` names",
+             may also export `{START}`, a handler for each event of another plugin that \
+             `whispercms.listens` of `package.json` names, and a function for each endpoint of its \
+             `whispercms.endpoints`",
             listed.join(", ")
         )
     });
-    let refused: Vec<String> = refused.chain(classes.unhandled(&exports)).collect();
+    let refused: Vec<String> = refused
+        .chain(classes.unhandled(&exports))
+        .chain(served.unanswered(&exports))
+        .collect();
     if refused.is_empty() {
         Ok((handled, start))
     } else {
@@ -450,7 +466,7 @@ fn handled(
 }
 
 /// The generated entry, which registers the handlers of the author's entry file.
-fn generated(handled: &BTreeSet<EventName>, start: bool, classes: &Classes) -> String {
+fn generated(handled: &BTreeSet<EventName>, start: bool, declared: &Declarations) -> String {
     let mut text = String::from(
         "// Written by `whisper extension build`: it registers the handlers of `assembly/index.ts`.\n\
          import * as plugin from \"../../assembly/index\";\n\
@@ -468,7 +484,7 @@ fn generated(handled: &BTreeSet<EventName>, start: bool, classes: &Classes) -> S
         text.push_str(&name);
         text.push_str(";\n");
     }
-    if let Some(listening) = classes.entry() {
+    if let Some(listening) = declared.classes.entry() {
         text.push_str(&listening);
     } else if !handled.is_empty() {
         text.push_str(
@@ -476,6 +492,7 @@ fn generated(handled: &BTreeSet<EventName>, start: bool, classes: &Classes) -> S
              dispatch(event, length, handlers);\n}\n",
         );
     }
+    text.extend(declared.served.entry());
     if start {
         text.push_str("\nexport function whispercms_start(): void {\n  start(handlers);\n}\n");
     }

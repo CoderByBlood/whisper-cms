@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::configuration::InvalidValue;
+use domain::endpoint::{Endpoint, EndpointName, Endpoints, WrittenEndpoint};
 use domain::extension::project::{
     Built, Language, ProjectSettings, RawSettings, Setting, SettingsError, SettingsProblem, compose,
 };
@@ -57,6 +58,7 @@ fn built(handled: &[EventName]) -> Result<Built, String> {
         handled: handled.iter().copied().collect(),
         emits: BTreeMap::new(),
         listens: BTreeMap::new(),
+        endpoints: Endpoints::default(),
         routes: None,
         host_interface: HostRequirement::parse("^0.3").map_err(|error| error.to_string())?,
     })
@@ -220,7 +222,7 @@ fn every_invalid_setting_is_reported_together() {
         Some(
             "`package.metadata.whispercms.optional` names `logs`, which is not a capability of \
              this version of WhisperCMS; it has `add-scripts`, `emit-events`, `log`, `observe-requests`, \
-             `propose-responses`, `read-content`"
+             `propose-responses`, `read-content`, `serve-endpoints`"
         )
     );
     assert_eq!(
@@ -575,6 +577,7 @@ fn telling(handled: &[EventName], emits: bool, listens: &[&str]) -> Result<Built
     Ok(Built {
         emits: emits.then_some((own, declaration)).into_iter().collect(),
         listens: listens?,
+        endpoints: Endpoints::default(),
         ..built(handled)?
     })
 }
@@ -670,5 +673,58 @@ fn an_optional_event_is_one_that_the_plugin_listens_to() -> TestResult {
         .map(SettingsProblem::code)
         .collect();
     assert_eq!(codes, ["invalid-value"]);
+    Ok(())
+}
+
+/// specs/027-plugin-endpoints research R13.
+#[test]
+fn a_module_that_answers_at_endpoints_needs_the_host_that_has_them() -> TestResult {
+    let answer = Import {
+        module: "whispercms:endpoint".to_owned(),
+        name: "answer".to_owned(),
+        item: Item::Function("(i32, i32, i32, i32) -> (i32)".to_owned()),
+    };
+    let manifest = compose(&settings(&raw())?, &built(&[])?, &shape(vec![answer]))
+        .map_err(|problems| format!("{problems:?}"))?;
+    assert_eq!(manifest.host.to_string(), "^0.3.4");
+    let requests: Vec<_> = manifest.capabilities.into_iter().collect();
+    assert_eq!(requests, [(Capability::ServeEndpoints, Need::Required)]);
+    Ok(())
+}
+
+/// specs/027-plugin-endpoints contracts/sdk.md, *Build*.
+#[test]
+fn a_plugin_with_endpoints_requests_them_and_says_what_they_are() -> TestResult {
+    let written = WrittenEndpoint {
+        method: Some("GET"),
+        path: Some("events.ics"),
+        ..WrittenEndpoint::default()
+    };
+    let name = EndpointName::new("calendar").map_err(|error| error.to_string())?;
+    let endpoint = Endpoint::read(&written).map_err(|problems| format!("{problems:?}"))?;
+    let all = BTreeMap::from([(name, endpoint)]);
+    let endpoints = Endpoints::new(all).map_err(|conflicts| format!("{conflicts:?}"))?;
+    let built = Built {
+        endpoints: endpoints.clone(),
+        ..telling(&[], true, &[])?
+    };
+    for (optional, need) in [
+        (Vec::new(), Need::Required),
+        (vec!["serve-endpoints".to_owned()], Need::Optional),
+    ] {
+        let raw = RawSettings { optional, ..raw() };
+        let manifest = compose(&settings(&raw)?, &built, &shape(Vec::new()))
+            .map_err(|problems| format!("{problems:?}"))?;
+        assert_eq!(manifest.endpoints, endpoints);
+        assert_eq!(manifest.host.to_string(), "^0.3.4");
+        let requests: Vec<_> = manifest.capabilities.into_iter().collect();
+        assert_eq!(
+            requests,
+            [
+                (Capability::EmitEvents, Need::Required),
+                (Capability::ServeEndpoints, need)
+            ]
+        );
+    }
     Ok(())
 }
