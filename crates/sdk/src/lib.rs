@@ -1,4 +1,4 @@
-//! The WhisperCMS extension SDK for Rust: the typed events and commands of host interface 0.3.2,
+//! The WhisperCMS extension SDK for Rust: the typed events and commands of host interface 0.3.3,
 //! [`plugin!`], which registers a plugin's handlers (specs/024-extension-sdk), and [`theme`], with which
 //! a theme answers visitors' requests (specs/025-theme-runtime).
 //!
@@ -25,6 +25,7 @@ mod dispatch;
 mod events;
 mod host;
 mod plugin;
+mod plugin_event;
 mod proposal;
 #[cfg(not(target_arch = "wasm32"))]
 mod recorder;
@@ -33,12 +34,13 @@ pub mod theme;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
-pub use dispatch::{Handler, Handlers};
+pub use dispatch::{Handler, Handlers, PluginHandlers};
 pub use events::{
     ContentResolved, Event, RequestHeaders, RequestReceived, ResponseAnswering, ResponseHeaders,
     ResponseSent, SystemStarted, SystemStopping,
 };
 pub use host::{Host, Level, LogError, ReadError};
+pub use plugin_event::{EmitError, EmitRefusal, Emits, PluginEvent, PluginValue};
 pub use proposal::{
     BodyEntry, Entry, HeadEntry, Header, Html, Insert, Link, Meta, Proposal, Propose, ProposeError,
     Redirect, Refusal, Script, Status,
@@ -47,8 +49,8 @@ pub use proposal::{
 pub use recorder::Recorder;
 
 /// The versions of the host interface that this SDK works with, which becomes the manifest's
-/// `host_interface`. That of a plugin that proposes something is `^0.3.2`, which
-/// `whisper extension build` writes by itself.
+/// `host_interface`. That of a plugin that proposes something is `^0.3.2`, and that of one that emits
+/// events or listens to other plugins `^0.3.3`, which `whisper extension build` writes by itself.
 ///
 /// ```
 /// assert_eq!(whispercms::HOST_INTERFACE, "^0.3");
@@ -59,6 +61,7 @@ pub const HOST_INTERFACE: &str = "^0.3";
 #[doc(hidden)]
 pub mod __private {
     pub use crate::dispatch::{Failed, dispatch, panic_line, start};
+    pub use crate::plugin_event::{Declared, Values, check, of_another, value_name};
     pub use crate::section::{section, section_len};
     #[cfg(target_arch = "wasm32")]
     pub use crate::wasm::{Wasm, event_export, route_export, start_export};

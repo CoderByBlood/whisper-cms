@@ -1,16 +1,21 @@
 //! Dispatching events to the extensions that subscribe to them, and the phases of a request
 //! (specs/022-event-bus-phases research R7 to R10).
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use domain::extension::{
-    Capability, Event, EventName, HostCall, InvocationLimits, RequestBudget, Subscriptions,
+    Capability, Ending, Event, EventName, HostCall, InvocationLimits, RequestBudget, Subscriptions,
 };
+use domain::plugin_event::PluginEventName;
 use domain::policy::ExtensionId;
 use domain::proposal::Detour;
 use domain::repository::CommitId;
 
+use super::emitting::{Emitted, Plan};
+use super::invoke::tell_too_little;
+use super::matching::{Unfit, settle};
 use super::{
     Call, ExtensionStates, InvokePorts, Judged, LoadedExtension, LoadedExtensions, Sandbox,
     invoke_judged,
@@ -19,13 +24,29 @@ use crate::proposals::{
     Collected, Collector, InsertionMarkup, KeptSnippets, Made, Proposing, RequestTrace,
 };
 use crate::serving::FoundItem;
-use crate::telemetry::catalogue::{EXTENSION_DISPATCH_DURATION, EXTENSION_HANDLED, PROPOSALS};
+use crate::telemetry::catalogue::{
+    EVENTS_EMITTED, EXTENSION_DISPATCH_DURATION, EXTENSION_HANDLED, PROPOSALS,
+};
 use crate::telemetry::{Label, Metrics};
 
 /// The subscriptions of `extensions`: the events that each lists in its manifest, without those of
-/// requests when it is not granted what they need.
+/// requests when it is not granted what they need, and the events of other plugins that fit.
 #[must_use]
 pub fn subscriptions<L, C>(extensions: &LoadedExtensions<L, C>) -> Subscriptions {
+    let unfit = plugin_events_left_out(extensions);
+    let listens: Vec<_> = extensions
+        .loaded
+        .iter()
+        .map(|one| {
+            let fits = |event: &PluginEventName| {
+                let mut unfit = unfit.iter();
+                !unfit.any(|left| left.subscriber == *one.id() && left.event == *event)
+            };
+            let mut listens = one.package.manifest().listens.clone();
+            listens.retain(|event, _| fits(event));
+            (one.id(), listens, observes(one))
+        })
+        .collect();
     let events: Vec<_> = extensions
         .loaded
         .iter()
@@ -35,6 +56,18 @@ pub fn subscriptions<L, C>(extensions: &LoadedExtensions<L, C>) -> Subscriptions
         &extensions.order,
         events.iter().map(|(id, events)| (*id, events)),
     )
+    .with_plugin_events(
+        &extensions.order,
+        listens
+            .iter()
+            .map(|(id, listens, observes)| (*id, listens, *observes)),
+    )
+}
+
+/// Whether `extension` may be told of visitors' requests.
+fn observes<L, C>(extension: &LoadedExtension<L, C>) -> bool {
+    let granted = extension.access.granted();
+    granted.contains(&Capability::ObserveRequests)
 }
 
 /// The events that `extension` receives.
@@ -77,6 +110,14 @@ pub fn subscriptions_left_out<L, C>(extensions: &LoadedExtensions<L, C>) -> Vec<
             })
         })
         .collect()
+}
+
+/// The subscriptions of `extensions` to events of other plugins that do not fit, and that those who
+/// have them can do without (specs/081-plugin-events FR-006).
+#[must_use]
+pub fn plugin_events_left_out<L, C>(extensions: &LoadedExtensions<L, C>) -> Vec<Unfit> {
+    let loaded = extensions.loaded.iter();
+    settle(loaded.map(|one| one.package.manifest())).unfit
 }
 
 /// What a visitor asked for, as it arrived.
@@ -316,6 +357,19 @@ struct Hearing<'a> {
     trace: Option<&'a mut RequestTrace>,
 }
 
+/// An event as the bus tells of it, whether of WhisperCMS or of a plugin.
+#[derive(Clone, Copy)]
+struct Told<'a> {
+    /// Its full name.
+    name: &'a str,
+    /// Its label in metrics: `plugin` for every event of a plugin, so that no plugin can make them
+    /// grow.
+    label: &'static str,
+}
+
+/// The label of the events of plugins.
+const OF_A_PLUGIN: &str = "plugin";
+
 /// `headers` as events take them.
 fn pairs(headers: &[(String, Vec<u8>)]) -> Vec<(&str, &[u8])> {
     headers
@@ -431,72 +485,173 @@ where
     }
 
     /// Runs the handlers of `event`, each with `share`, and keeps what those propose that come to
-    /// their end.
+    /// their end. Then, and never while one of them runs, tells of the events that they emitted.
     fn dispatch(&self, event: &Event, (work, time): (u64, Duration), hearing: &mut Hearing<'_>) {
+        let handlers = self.subscriptions.handlers(event.name());
+        if handlers.is_empty() {
+            return;
+        }
+        let name = event.name().as_str();
+        let told = Told { name, label: name };
+        let call = Call::event(event.clone(), work, time);
+        let calls = handlers.iter().map(|id| (id, Cow::Borrowed(&call)));
+        let emitted = self.run(told, handlers.len(), calls, hearing);
+        for one in &emitted {
+            self.send(one, event.name(), hearing);
+        }
+    }
+
+    /// Tells of what was `emitted` `during` an event of WhisperCMS: of each event all who may hear of
+    /// it, before the next. What they emit is refused, so there is no second round.
+    fn send(&self, emitted: &Emitted<'_>, during: EventName, hearing: &mut Hearing<'_>) {
+        let plan = Plan::of(emitted, during, &self.subscriptions);
+        if plan.part.is_none() && plan.calls > 0 {
+            let now = self.began.elapsed();
+            tell_too_little(&self.states, emitted.emitter, plan.calls, now);
+        }
+        for sending in &plan.sendings {
+            let name = sending.name.to_string();
+            let told = Told {
+                name: &name,
+                label: OF_A_PLUGIN,
+            };
+            let receivers = &sending.receivers;
+            let outcome = match plan.part {
+                _ if receivers.is_empty() => "unheard",
+                None => {
+                    for one in receivers {
+                        self.handled(told, "too-little");
+                        if let Some(trace) = &mut hearing.trace {
+                            let handler = (&one.extension, told.name);
+                            trace.add(handler, ("too-little", Duration::ZERO), None);
+                        }
+                    }
+                    "discarded"
+                }
+                Some((work, time)) => {
+                    let calls = receivers.iter().map(|one| {
+                        let call = Call::plugin_event(sending.event(one), during, work, time);
+                        (&one.extension, Cow::Owned(call))
+                    });
+                    self.run(told, receivers.len(), calls, hearing);
+                    "sent"
+                }
+            };
+            self.emitted(1, outcome);
+        }
+    }
+
+    /// Makes `calls`, one after the other: `count` handlers of the event that is `told`. Keeps what
+    /// those propose that come to their end, and gives what these emitted.
+    fn run<'a, 'c>(
+        &'a self,
+        told: Told<'_>,
+        count: usize,
+        calls: impl Iterator<Item = (&'a ExtensionId, Cow<'c, Call>)>,
+        hearing: &mut Hearing<'_>,
+    ) -> Vec<Emitted<'a>> {
+        let span = tracing::info_span!(
+            "whisper.extension.dispatch",
+            event = told.name,
+            handlers = count
+        );
+        let started = Instant::now();
+        let emitted = span.in_scope(|| {
+            calls
+                .filter_map(|(id, call)| {
+                    let found = self.loaded(id);
+                    found.and_then(|found| self.handle(told, found, &call, hearing))
+                })
+                .collect()
+        });
+        let took = started.elapsed().as_secs_f64();
+        let labels = [Label::new("event", told.label)];
+        self.metrics
+            .record(&EXTENSION_DISPATCH_DURATION, took, &labels);
+        emitted
+    }
+
+    /// The extension `id`, and its place among those that are loaded.
+    fn loaded(&self, id: &ExtensionId) -> Option<(usize, &LoadedExtension<S::Module, C>)> {
+        let loaded = &self.extensions.loaded;
+        let at = loaded.binary_search_by(|one| one.id().cmp(id)).ok();
+        at.and_then(|at| loaded.get(at).map(|one| (at, one)))
+    }
+
+    /// Makes `call` of the `extension` at this place, which handles the event that is `told`. Gives
+    /// what it emitted, if it came to its end and emitted anything.
+    fn handle<'a>(
+        &'a self,
+        told: Told<'_>,
+        (at, extension): (usize, &'a LoadedExtension<S::Module, C>),
+        call: &Call,
+        hearing: &mut Hearing<'_>,
+    ) -> Option<Emitted<'a>> {
         let ports = InvokePorts {
             sandbox: &self.sandbox,
             states: &self.states,
             metrics: &self.metrics,
         };
-        let loaded = &self.extensions.loaded;
-        let name = event.name().as_str();
-        let handlers = self.subscriptions.handlers(event.name());
-        if handlers.is_empty() {
-            return;
+        let declared = &extension.package.manifest().emits;
+        let sources = extension.access.scripts();
+        let (path, made) = (hearing.path, hearing.made);
+        let mut collector = Collector::new(&self.proposing, sources, path, made, declared);
+        let runs = extension.as_invocable();
+        let now = self.began.elapsed();
+        let done = |_: &_, _: &_| Ok(());
+        // How long a handler took matters for its events, and to a developer.
+        let timed = hearing.trace.is_some() || !declared.is_empty();
+        let began = timed.then(Instant::now);
+        let (judged, result) = invoke_judged(&ports, &runs, call, &mut collector, now, done);
+        let took = began.map_or(Duration::ZERO, |began| began.elapsed());
+        let (proposals, events) = collector.into_taken();
+        let outcome = match judged {
+            Judged::Done(()) => "completed",
+            Judged::Failed(Ending::UsedUp) => "used-up",
+            Judged::Failed(_) => "failed",
+            Judged::Quarantined { .. } => "quarantined",
+            Judged::Busy => "busy",
+        };
+        if matches!(outcome, "quarantined" | "busy") {
+            skipped(extension.id(), told.name, outcome);
         }
-        let extensions = handlers.iter().filter_map(|id| {
-            let found = loaded.binary_search_by(|one| one.id().cmp(id));
-            let order = &self.extensions.order;
-            let rank = |at| (order.rank(id), at);
-            found
-                .ok()
-                .and_then(|at| loaded.get(at).map(|one| (rank(at), one)))
-        });
-        let span = tracing::info_span!(
-            "whisper.extension.dispatch",
-            event = name,
-            handlers = handlers.len()
-        );
-        let started = Instant::now();
-        let call = Call::event(event.clone(), work, time);
-        span.in_scope(|| {
-            for (rank, extension) in extensions {
-                let sources = extension.access.scripts();
-                let (path, made) = (hearing.path, hearing.made);
-                let mut collector = Collector::new(&self.proposing, sources, path, made);
-                let runs = extension.as_invocable();
-                let now = self.began.elapsed();
-                let done = |_: &_, _: &_| Ok(());
-                // Only a developer is shown how long a handler took.
-                let began = hearing.trace.as_ref().map(|_| Instant::now());
-                let (judged, result) =
-                    invoke_judged(&ports, &runs, &call, &mut collector, now, done);
-                let took = began.map(|began| began.elapsed());
-                let outcome = match judged {
-                    Judged::Done(()) => {
-                        let taken = collector.into_taken();
-                        hearing.collected.add(rank, extension.id(), taken);
-                        "completed"
-                    }
-                    Judged::Failed(_) => "failed",
-                    Judged::Quarantined { .. } => "quarantined",
-                    Judged::Busy => "busy",
-                };
-                if matches!(outcome, "quarantined" | "busy") {
-                    skipped(extension.id(), name, outcome);
-                }
-                if let Some((trace, took)) = hearing.trace.as_mut().zip(took) {
-                    let handler = (extension.id(), event.name());
-                    trace.add(handler, (outcome, took), result.as_ref());
-                }
-                let labels = [Label::new("event", name), Label::new("outcome", outcome)];
-                self.metrics.add(&EXTENSION_HANDLED, 1, &labels);
-            }
-        });
-        let took = started.elapsed().as_secs_f64();
-        let labels = [Label::new("event", name)];
-        self.metrics
-            .record(&EXTENSION_DISPATCH_DURATION, took, &labels);
+        if let Some(trace) = &mut hearing.trace {
+            let handler = (extension.id(), told.name);
+            trace.add(handler, (outcome, took), result.as_ref());
+        }
+        self.handled(told, outcome);
+        if outcome != "completed" {
+            self.emitted(events.len(), "discarded");
+            return None;
+        }
+        let rank = (self.extensions.order.rank(extension.id()), at);
+        hearing.collected.add(rank, extension.id(), proposals);
+        let work = result.map_or(0, |result| result.work);
+        (!events.is_empty()).then(|| Emitted {
+            emitter: extension.id(),
+            events,
+            left: (
+                call.work.saturating_sub(work),
+                call.time.saturating_sub(took),
+            ),
+        })
+    }
+
+    /// Counts a handler of the event that is `told`, which ended as `outcome`.
+    fn handled(&self, told: Told<'_>, outcome: &'static str) {
+        let labels = [
+            Label::new("event", told.label),
+            Label::new("outcome", outcome),
+        ];
+        self.metrics.add(&EXTENSION_HANDLED, 1, &labels);
+    }
+
+    /// Counts `events` that plugins emitted, and what became of them.
+    fn emitted(&self, events: usize, outcome: &'static str) {
+        if events > 0 {
+            let labels = [Label::new("outcome", outcome)];
+            self.metrics.add(&EVENTS_EMITTED, events as u64, &labels);
+        }
     }
 
     /// Where what a developer is shown of a request is kept, if anywhere.
@@ -519,10 +674,12 @@ fn skipped(extension: &ExtensionId, event: &str, outcome: &str) {
 /// Whether `extension` may propose something for the answers that it is told of.
 fn proposes<L, C>(extension: &LoadedExtension<L, C>) -> bool {
     let granted = extension.access.granted();
+    let listens = &extension.package.manifest().listens;
     granted.contains(&Capability::ProposeResponses)
-        && received(extension)
-            .into_iter()
-            .any(|event| event.phase().allows(HostCall::ResponsePropose))
+        && (observes(extension) && !listens.is_empty()
+            || received(extension)
+                .into_iter()
+                .any(|event| event.phase().allows(HostCall::ResponsePropose)))
 }
 
 impl<S, T, M, X, K, C> RequestPhases for EventBus<S, T, M, X, K, C>

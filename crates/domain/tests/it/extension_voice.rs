@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use domain::extension::{Allowance, Voice};
+use domain::extension::{Allowance, Voice, Warning};
 use proptest::prelude::*;
 
 fn at(seconds: u64) -> Duration {
@@ -47,23 +47,23 @@ fn nothing_to_write_is_no_matter() {
 
 #[test]
 fn that_it_is_slow_is_said_once_a_minute() {
-    let (voice, first) = Voice::default().slow(at(10));
-    let (voice, second) = voice.slow(at(69));
+    let (voice, first) = Voice::default().warn(Warning::Slow, at(10));
+    let (voice, second) = voice.warn(Warning::Slow, at(69));
     // A new minute of lines does not make it news.
     let (voice, _) = voice.allow(at(69), 1, false);
-    let (voice, third) = voice.slow(at(69));
-    let (_, fourth) = voice.slow(at(70));
+    let (voice, third) = voice.warn(Warning::Slow, at(69));
+    let (_, fourth) = voice.warn(Warning::Slow, at(70));
     assert_eq!([first, second, third, fourth], [true, false, false, true]);
 }
 
 #[test]
 fn a_call_out_of_phase_is_said_once_a_minute_apart_from_slowness() {
-    let (voice, first) = Voice::default().out_of_phase(at(10));
-    let (voice, slow) = voice.slow(at(11));
-    let (voice, second) = voice.out_of_phase(at(69));
+    let (voice, first) = Voice::default().warn(Warning::OutOfPhase, at(10));
+    let (voice, slow) = voice.warn(Warning::Slow, at(11));
+    let (voice, second) = voice.warn(Warning::OutOfPhase, at(69));
     let (voice, _) = voice.allow(at(69), 1, false);
-    let (voice, third) = voice.out_of_phase(at(69));
-    let (_, fourth) = voice.out_of_phase(at(70));
+    let (voice, third) = voice.warn(Warning::OutOfPhase, at(69));
+    let (_, fourth) = voice.warn(Warning::OutOfPhase, at(70));
     assert_eq!(
         [first, slow, second, third, fourth],
         [true, true, false, false, true]
@@ -72,15 +72,31 @@ fn a_call_out_of_phase_is_said_once_a_minute_apart_from_slowness() {
 
 #[test]
 fn a_refused_proposal_is_said_once_a_minute_apart_from_the_rest() {
-    let (voice, first) = Voice::default().refused(at(10));
-    let (voice, slow) = voice.slow(at(11));
-    let (voice, second) = voice.refused(at(69));
-    let (voice, phase) = voice.out_of_phase(at(69));
-    let (_, third) = voice.refused(at(70));
+    let (voice, first) = Voice::default().warn(Warning::Refused, at(10));
+    let (voice, slow) = voice.warn(Warning::Slow, at(11));
+    let (voice, second) = voice.warn(Warning::Refused, at(69));
+    let (voice, phase) = voice.warn(Warning::OutOfPhase, at(69));
+    let (_, third) = voice.warn(Warning::Refused, at(70));
     assert_eq!(
         [first, slow, second, phase, third],
         [true, true, false, true, true]
     );
+}
+
+#[test]
+fn every_warning_is_said_once_a_minute_whatever_else_is_said() {
+    let round = |voice: Voice, now: u64| {
+        Warning::ALL
+            .into_iter()
+            .fold((voice, 0), |(voice, said), one| {
+                let (voice, say) = voice.warn(one, at(now));
+                (voice, said + usize::from(say))
+            })
+    };
+    let (voice, first) = round(Voice::default(), 1);
+    let (voice, second) = round(voice, 60);
+    let (_, third) = round(voice, 61);
+    assert_eq!([first, second, third], [6, 0, 6]);
 }
 
 proptest! {

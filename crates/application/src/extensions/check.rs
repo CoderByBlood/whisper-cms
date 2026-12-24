@@ -431,9 +431,8 @@ pub(super) fn module_problems(
         |error| vec![refused_module(path, &error)],
         |shape| {
             let handler = wanted
-                .events
-                .as_ref()
-                .and_then(|events| handler(path, &shape, events));
+                .handles
+                .and_then(|handles| handler(path, &shape, handles));
             let mut problems = misuses(path, &shape, wanted.kind, wanted.requests.as_ref());
             problems.extend(handler);
             problems
@@ -515,7 +514,7 @@ where
     let wanted = Wanted {
         kind: described.kind,
         requests: described.requests.clone(),
-        events: described.events.clone(),
+        handles: described.handles,
     };
     problems.extend(describe_problems(described, &contents, folder));
     let (templates, found) =

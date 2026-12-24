@@ -9,6 +9,7 @@ pub mod certificate_files;
 pub mod certificate_use;
 pub mod configuration_files;
 pub mod content_files;
+pub mod emitting;
 pub mod extension_states;
 pub mod folder;
 pub mod front_matter;

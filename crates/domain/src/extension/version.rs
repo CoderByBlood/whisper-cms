@@ -56,9 +56,9 @@ impl fmt::Display for ExtensionVersion {
 pub struct HostInterface(Version);
 
 impl HostInterface {
-    /// What this version of WhisperCMS offers: 0.3.2, which is the log, the start, events,
-    /// what themes answer routes with, and what plugins propose.
-    pub const CURRENT: Self = Self::new(0, 3, 2);
+    /// What this version of WhisperCMS offers: 0.3.3, which is the log, the start, events,
+    /// what themes answer routes with, what plugins propose, and events of plugins.
+    pub const CURRENT: Self = Self::new(0, 3, 3);
 
     /// The host interface with the version `major.minor.patch`.
     #[must_use]
@@ -111,14 +111,27 @@ impl HostRequirement {
     /// (specs/026-plugin-response-proposals research R14): `^0.3.2` if versions without them are in it.
     #[must_use]
     pub(super) fn with_proposals(&self) -> Self {
-        if self.check(&HostInterface::new(0, 3, 1)).is_err() {
+        self.since(2)
+    }
+
+    /// This range for a plugin that emits events or listens to other plugins, which came with 0.3.3
+    /// (specs/081-plugin-events research R13): `^0.3.3` if versions without them are in it.
+    #[must_use]
+    pub(super) fn with_plugin_events(&self) -> Self {
+        self.since(3)
+    }
+
+    /// This range, or `^0.3.<patch>` if 0.3 versions before that are in it.
+    fn since(&self, patch: u64) -> Self {
+        let before = (0..patch).any(|one| self.check(&HostInterface::new(0, 3, one)).is_ok());
+        if !before {
             return self.clone();
         }
         let since = Comparator {
             op: Op::Caret,
             major: 0,
             minor: Some(3),
-            patch: Some(2),
+            patch: Some(patch),
             pre: Prerelease::EMPTY,
         };
         Self(VersionReq {

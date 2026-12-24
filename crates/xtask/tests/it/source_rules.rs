@@ -595,6 +595,33 @@ fn a_name_that_plugins_can_use_and_no_fixture_names_is_a_finding() {
 }
 
 #[test]
+fn a_method_that_only_the_generated_entry_calls_needs_no_fixture_but_a_comment() {
+    let class =
+        "/** A. */\nexport class A {\n  /** B. */\n  check(): void {}\n  bare(): void {}\n}\n";
+    let undocumented = "undocumented AssemblyScript export";
+    let unnamed = "AssemblyScript export in no fixture";
+    let at = |file: &str, line: u32| format!("sdk/assemblyscript/assembly/{file}:{line}");
+    assert_eq!(
+        sdk_findings(&[("entry.ts", class)], &[]),
+        vec![finding(undocumented, &at("entry.ts", 5))]
+    );
+    // That of a class of plugins is reached by the classes that the build writes into a fixture.
+    let written = "// Written by the build.\nvalues.check(); values.bare();\n";
+    assert_eq!(
+        sdk_findings(&[("plugin-events.ts", class)], &[written]),
+        vec![finding(undocumented, &at("plugin-events.ts", 5))]
+    );
+    assert_eq!(
+        sdk_findings(&[("plugin-events.ts", class)], &[]),
+        vec![
+            finding(undocumented, &at("plugin-events.ts", 5)),
+            finding(unnamed, &at("plugin-events.ts", 4)),
+            finding(unnamed, &at("plugin-events.ts", 5)),
+        ]
+    );
+}
+
+#[test]
 fn the_guardrail_reads_the_assemblyscript_sdk_and_its_fixtures() -> Result<(), String> {
     let fixtures = "crates/whisper/tests/fixtures/sdk/assemblyscript";
     let index: &[u8] = b"/** V. */\nexport const VERSION = 1;\n";

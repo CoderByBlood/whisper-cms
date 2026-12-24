@@ -1,7 +1,7 @@
 //! Contract tests for the settings of a plugin project and the manifest made from them
 //! (specs/024-extension-sdk/data-model.md, research R10).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use domain::configuration::InvalidValue;
 use domain::extension::project::{
@@ -10,6 +10,9 @@ use domain::extension::project::{
 use domain::extension::{
     Capability, EventName, ExtensionKind, HomePage, HostRequirement, Import, Item, ModuleShape,
     Need, ShownText,
+};
+use domain::plugin_event::{
+    Declaration, EventShape, LocalEventName, PluginEventName, ValueName, ValueUse,
 };
 use domain::proposal::{AcceptanceRule, AcceptanceRules};
 use domain::theme::{Route, Routes};
@@ -52,6 +55,8 @@ fn built(handled: &[EventName]) -> Result<Built, String> {
     Ok(Built {
         module: b"\0asm".to_vec(),
         handled: handled.iter().copied().collect(),
+        emits: BTreeMap::new(),
+        listens: BTreeMap::new(),
         routes: None,
         host_interface: HostRequirement::parse("^0.3").map_err(|error| error.to_string())?,
     })
@@ -214,7 +219,7 @@ fn every_invalid_setting_is_reported_together() {
         unknown.as_deref(),
         Some(
             "`package.metadata.whispercms.optional` names `logs`, which is not a capability of \
-             this version of WhisperCMS; it has `add-scripts`, `log`, `observe-requests`, \
+             this version of WhisperCMS; it has `add-scripts`, `emit-events`, `log`, `observe-requests`, \
              `propose-responses`, `read-content`"
         )
     );
@@ -542,4 +547,128 @@ fn what_a_theme_accepts_has_known_keys_and_booleans() {
         boolean,
         "`status` of `whispercms.accepts` must be `true` or `false`"
     );
+}
+
+/// An event with one value, `product`, which is text.
+fn product() -> Result<EventShape, String> {
+    let error = |error: InvalidValue| error.to_string();
+    let name = ValueName::new("product").map_err(error)?;
+    let used = ValueUse::parse("text").map_err(error)?;
+    EventShape::new([(name, used)]).map_err(error)
+}
+
+/// A plugin that emits `product.viewed` if `emits`, and listens to each of `listens`.
+fn telling(handled: &[EventName], emits: bool, listens: &[&str]) -> Result<Built, String> {
+    let shape = product()?;
+    let own = LocalEventName::new("product.viewed").map_err(|error| error.to_string())?;
+    let declaration = Declaration {
+        shape: shape.clone(),
+        description: ShownText::new("A product is seen.", ShownText::DESCRIPTION).ok(),
+    };
+    let listens: Result<_, String> = listens
+        .iter()
+        .map(|name| {
+            let name = PluginEventName::parse(name).map_err(|error| error.to_string())?;
+            Ok((name, shape.clone()))
+        })
+        .collect();
+    Ok(Built {
+        emits: emits.then_some((own, declaration)).into_iter().collect(),
+        listens: listens?,
+        ..built(handled)?
+    })
+}
+
+#[test]
+fn a_plugin_that_emits_requests_that_and_the_host_interface_with_events() -> TestResult {
+    let told = telling(&[], true, &[])?;
+    let manifest = compose(&settings(&raw())?, &told, &shape(Vec::new()))
+        .map_err(|problems| format!("{problems:?}"))?;
+    let requests: Vec<_> = manifest.capabilities.into_iter().collect();
+    assert_eq!(requests, [(Capability::EmitEvents, Need::Required)]);
+    assert_eq!(manifest.host.to_string(), "^0.3.3");
+    assert_eq!(manifest.emits, told.emits);
+    assert!(manifest.listens.is_empty());
+
+    let mut raw = raw();
+    raw.optional = vec!["emit-events".to_owned()];
+    let manifest = compose(&settings(&raw)?, &told, &shape(Vec::new()))
+        .map_err(|problems| format!("{problems:?}"))?;
+    let requests: Vec<_> = manifest.capabilities.into_iter().collect();
+    assert_eq!(requests, [(Capability::EmitEvents, Need::Optional)]);
+    Ok(())
+}
+
+#[test]
+fn a_plugin_that_listens_can_do_without_requests_unless_it_handles_them() -> TestResult {
+    let optional = "acme/till:paid";
+    let mut raw = raw();
+    raw.optional = vec![optional.to_owned()];
+    let settings = settings(&raw)?;
+    let named: Vec<_> = settings
+        .optional_events()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(named, [optional]);
+    assert!(settings.optional().is_empty());
+    let cases = [
+        (EventName::SystemStarted, Need::Optional),
+        (EventName::ContentResolved, Need::Required),
+    ];
+    for (handled, need) in cases {
+        let told = telling(&[handled], false, &["acme/shop:viewed", optional])?;
+        let manifest = compose(&settings, &told, &shape(Vec::new()))
+            .map_err(|problems| format!("{problems:?}"))?;
+        let requests: Vec<_> = manifest.capabilities.into_iter().collect();
+        assert_eq!(
+            requests,
+            [(Capability::ObserveRequests, need)],
+            "{handled:?}"
+        );
+        assert_eq!(manifest.host.to_string(), "^0.3.3");
+        let listens: Vec<_> = manifest
+            .listens
+            .iter()
+            .map(|(event, one)| (event.to_string(), one.need, one.shape.clone()))
+            .collect();
+        let shop = ("acme/shop:viewed".to_owned(), Need::Required, product()?);
+        assert_eq!(
+            listens,
+            [shop, (optional.to_owned(), Need::Optional, product()?)]
+        );
+    }
+    let later = Built {
+        host_interface: HostRequirement::parse(">=0.3.3").map_err(|error| error.to_string())?,
+        ..telling(&[], false, &[optional])?
+    };
+    let manifest = compose(&settings, &later, &shape(Vec::new()))
+        .map_err(|problems| format!("{problems:?}"))?;
+    assert_eq!(manifest.host.to_string(), ">=0.3.3");
+    Ok(())
+}
+
+#[test]
+fn an_optional_event_is_one_that_the_plugin_listens_to() -> TestResult {
+    let mut raw = raw();
+    raw.optional = vec!["acme/till:paid".to_owned(), "acme/till:opened".to_owned()];
+    let built = telling(&[], false, &["acme/till:paid"])?;
+    let Err(problems) = compose(&settings(&raw)?, &built, &shape(Vec::new())) else {
+        return Err("an event that is not listened to is optional".to_owned());
+    };
+    let message = "`package.metadata.whispercms.optional` names `acme/till:opened`, which the plugin \
+                   does not listen to; delete it";
+    assert_eq!(
+        told(&problems),
+        [(Setting::Optional, "invalid-value", message.to_owned())]
+    );
+    raw.optional = vec!["acme:paid".to_owned()];
+    let problems = ProjectSettings::new(Language::Rust, &raw).err();
+    let codes: Vec<_> = problems
+        .iter()
+        .flatten()
+        .map(SettingsProblem::code)
+        .collect();
+    assert_eq!(codes, ["invalid-value"]);
+    Ok(())
 }

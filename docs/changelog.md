@@ -279,6 +279,24 @@
   notice `never-accepted` for a plugin that may propose what the theme never accepts.
 - New metrics: `whisper.proposals` and `whisper.proposals.refused`.
 
+- Plugins can tell other plugins what happens in them, by events of their own: `[emits]` in the manifest declares each with the names and types
+  of its values, and `[listens]` of another plugin names it and the values it uses. WhisperCMS checks that the two fit before a server
+  starts, sends only checked copies, never runs one plugin inside another, and lets events cause no further events. See *Events of plugins* in
+  `docs/guide/extensions.md`.
+- The new capability `emit-events` lets a plugin send events. **`observe-requests` now includes what other plugins tell about requests**: what is emitted
+  while a visitor's request is handled reaches only plugins that have it.
+- The handlers of the events that one handler emitted share what it left of its own work and time, so other plugins have no less.
+- `whisper validate` reports a plugin that needs an event which does not fit (`events-not-matched`), and gives the notices `events-left-out`,
+  `never-emitted`, and `requests-not-observed`. `whisper serve` has a line `told`.
+- The host interface is 0.3.3: `whispercms:plugin-events` with `emit`, and the event number 7. Both SDKs have typed events, `event!` in Rust and classes that the
+  build writes in AssemblyScript, and extensions made before run unchanged.
+- Test files can send events of other plugins with `values` and `during`, and expect `emitted` and `not_emitted`. `whispercms-test` has
+  `Step::plugin_event`, `Expect::emitted`, and `Expect::not_emitted`.
+- New metrics: `whisper.events.emitted` and `whisper.events.refused`.
+- Giving the events of a request to plugins costs about a tenth less work than before, measured with five plugins that do nothing.
+- Fixed: plugins that work long after answers were sent (`response.sent`) could keep other visitors waiting, without end if 64 requests were in
+  that state. That work now gets at most half of the processors, and waits for its turn without a thread.
+
 ## v0.0.1
 
 - Initial Version

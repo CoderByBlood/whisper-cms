@@ -31,6 +31,7 @@ use domain::configuration::{BaseAddress, SiteConfiguration};
 use domain::extension::trial::{Answered, Sent, TestFile};
 use domain::html::PermittedHtml;
 use domain::media::MEDIA_DIRECTORY;
+use domain::plugin_event::Emission;
 use domain::proposal::{AcceptanceRules, Proposal, ProposalRefusal, ProposalRules};
 use domain::repository::CommitId;
 use serde_json::{Map, Value, json};
@@ -380,6 +381,7 @@ fn step_name(step: &StepReport) -> String {
     match &step.sent {
         None => "start".to_owned(),
         Some(Sent::Event(inputs)) => format!("step {} ({})", step.step, inputs.name().as_str()),
+        Some(Sent::PluginEvent { event, .. }) => format!("step {} ({})", step.step, event.name()),
         Some(Sent::Get(get)) => format!("step {} (GET {})", step.step, get.address),
     }
 }
@@ -404,9 +406,10 @@ fn step_json(step: &StepReport) -> Value {
     json!({
         "step": step.step,
         "send": match &step.sent {
-            None => "start",
-            Some(Sent::Event(inputs)) => inputs.name().as_str(),
-            Some(Sent::Get(_)) => "get",
+            None => "start".to_owned(),
+            Some(Sent::Event(inputs)) => inputs.name().as_str().to_owned(),
+            Some(Sent::PluginEvent { event, .. }) => event.name().to_string(),
+            Some(Sent::Get(_)) => "get".to_owned(),
         },
         "outcome": result.outcome.as_str(),
         "fault": result.fault,
@@ -423,6 +426,10 @@ fn step_json(step: &StepReport) -> Value {
         "proposals": result.proposals.iter().map(Proposal::to_json).collect::<Vec<_>>(),
         "refused": counts(
             result.refused.iter().map(|(one, count)| (one.as_str(), *count)).collect()
+        ),
+        "emitted": result.emitted.iter().map(Emission::to_json).collect::<Vec<_>>(),
+        "not_emitted": counts(
+            result.not_emitted.iter().map(|(one, count)| (one.as_str(), *count)).collect()
         ),
         "decisions": result.decisions.iter().map(|one| one.as_str()).collect::<Vec<_>>(),
         "differences": step.differences.iter().map(|difference| json!({

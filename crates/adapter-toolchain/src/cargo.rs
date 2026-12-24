@@ -136,6 +136,8 @@ pub fn compile(cargo: &Path, project: &Path) -> Result<Built, ToolchainError> {
             sdk_section(&name, found.sdk.as_deref()).map(|section| Built {
                 module,
                 handled: section.handled,
+                emits: section.declared.emits,
+                listens: section.declared.listens,
                 routes: section.routes,
                 host_interface: section.host_interface,
             })

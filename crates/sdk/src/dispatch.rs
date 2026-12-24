@@ -1,14 +1,22 @@
 //! The table of handlers, and the dispatcher that calls them (specs/024-extension-sdk
 //! data-model.md, *Handler registration*).
 
-use crate::host::read_event;
+use crate::host::{read_data, read_event};
+use crate::plugin_event::{Values, told};
 use crate::{
-    ContentResolved, Event, Host, RequestReceived, ResponseAnswering, ResponseSent, SystemStarted,
-    SystemStopping,
+    ContentResolved, Event, Host, ReadError, RequestReceived, ResponseAnswering, ResponseSent,
+    SystemStarted, SystemStopping,
 };
 
 /// A handler of the event `E`, given the host `H`.
 pub type Handler<E, H> = fn(&E, &H);
+
+/// What handles the events of other plugins, each given by its name and its values. Only
+/// [`plugin!`](crate::plugin) makes one.
+pub type PluginHandlers<H> = fn(&H, &str, &Values) -> Result<(), ReadError>;
+
+/// The number by which the host tells of an event of another plugin.
+const OF_A_PLUGIN: i32 = 7;
 
 /// The handlers of a plugin: one for each event that it handles, and its start. Only
 /// [`plugin!`](crate::plugin) makes one.
@@ -35,6 +43,9 @@ pub struct Handlers<H> {
     pub system_started: Option<Handler<SystemStarted, H>>,
     /// `system.stopping`.
     pub system_stopping: Option<Handler<SystemStopping, H>>,
+    /// The events of other plugins that [`plugin!`](crate::plugin) lists in `events`: handles the one with this name, or
+    /// does nothing.
+    pub plugin_events: Option<PluginHandlers<H>>,
 }
 
 impl<H> Handlers<H> {
@@ -47,6 +58,7 @@ impl<H> Handlers<H> {
         response_sent: None,
         system_started: None,
         system_stopping: None,
+        plugin_events: None,
     };
 }
 
@@ -77,6 +89,7 @@ pub fn dispatch<H: Host>(
         ResponseSent::NUMBER => run(host, capacity, handlers.response_sent),
         SystemStarted::NUMBER => run(host, capacity, handlers.system_started),
         SystemStopping::NUMBER => run(host, capacity, handlers.system_stopping),
+        OF_A_PLUGIN => run_plugin_event(host, capacity, handlers.plugin_events),
         _ => Ok(()),
     }
 }
@@ -109,6 +122,38 @@ fn run<E: Event, H: Host>(
             Err(Failed)
         }
     }
+}
+
+/// Reads an event of another plugin, and calls its handler, if there are `handlers`.
+fn run_plugin_event<H: Host>(
+    host: &H,
+    capacity: usize,
+    handlers: Option<PluginHandlers<H>>,
+) -> Result<(), Failed> {
+    handlers.map_or(Ok(()), |handlers| {
+        tell_plugin_event(host, capacity, handlers)
+    })
+}
+
+/// Reads an event of another plugin, and gives it to `handlers`.
+fn tell_plugin_event<H: Host>(
+    host: &H,
+    capacity: usize,
+    handlers: PluginHandlers<H>,
+) -> Result<(), Failed> {
+    let read = read_data(host, capacity).and_then(|data| told(&data));
+    let (event, result) = match read {
+        Ok((event, values)) => {
+            let result = handlers(host, &event, &values);
+            (event, result)
+        }
+        Err(error) => ("an event of a plugin".to_owned(), Err(error)),
+    };
+    result.map_err(|error| {
+        // The invocation ends now, whether or not the line was taken.
+        let _ = host.error(&format!("`{event}` could not be handled: {error}"));
+        Failed
+    })
 }
 
 /// The line that a panic writes at the error level (research R9).

@@ -19,7 +19,7 @@ use crate::configuration::{ConfigurationFiles, Invalid, load_site, load_site_at}
 use crate::content::{Formats, FrontMatter, SiteRules};
 use crate::extensions::{
     CheckPorts, CommitPackages, LeftOut, LoadPorts, LoadedExtensions, ModuleReader, RefusedPackage,
-    Sandbox, load_installed, subscriptions_left_out,
+    Sandbox, Unfit, load_installed, plugin_events_left_out, subscriptions_left_out,
 };
 use crate::index::{
     CommitContent, ContentIndex, IndexBuild, IndexError, IndexStore, RebuildError, index_commit,
@@ -92,6 +92,9 @@ pub enum StartWarning {
     /// A loaded extension does not get some of the events it subscribes to, as the policy does not
     /// grant what they need (specs/022-event-bus-phases US4).
     EventsLeftOut(LeftOut),
+    /// A loaded plugin does not get an event of another, as it does not fit
+    /// (specs/081-plugin-events US5).
+    PluginEventLeftOut(Unfit),
     /// The theme that the site names does not show it (specs/025-theme-runtime US3).
     Theme {
         /// Its name.
@@ -269,13 +272,15 @@ where
         let extensions = step_span("extensions")
             .in_scope(|| load_extensions(ports, &repository, &served.commit, &policy, &site))?;
         observer(StartStep::Extensions(&extensions));
-        for package in &extensions.refused {
-            observer(StartStep::Warning(&StartWarning::Extension(
-                package.clone(),
-            )));
-        }
-        for left_out in subscriptions_left_out(&extensions) {
-            observer(StartStep::Warning(&StartWarning::EventsLeftOut(left_out)));
+        let refused = extensions.refused.iter().cloned();
+        let left_out = subscriptions_left_out(&extensions).into_iter();
+        let unfit = plugin_events_left_out(&extensions).into_iter();
+        let warnings = refused
+            .map(StartWarning::Extension)
+            .chain(left_out.map(StartWarning::EventsLeftOut))
+            .chain(unfit.map(StartWarning::PluginEventLeftOut));
+        for warning in warnings {
+            observer(StartStep::Warning(&warning));
         }
         let theme = site.theme();
         observer(StartStep::Theme {

@@ -7,6 +7,10 @@ use domain::extension::{
     Capability, EventName, ExtensionKind, ExtensionVersion, HomePage, HostInterface,
     HostRequirement, Incompatible, Manifest, Need, ShownText, installed_at,
 };
+use domain::plugin_event::{
+    Declaration, EventShape, LocalEventName, PluginEventName, PluginSubscription, ValueName,
+    ValueUse,
+};
 use domain::policy::ExtensionId;
 use domain::proposal::{AcceptanceRule, AcceptanceRules, Place, ScriptSources};
 use domain::template::TemplateLanguage;
@@ -100,9 +104,9 @@ fn a_range_that_excludes_the_host_says_who_has_to_be_updated() -> TestResult {
 
 #[test]
 fn the_host_interface_has_a_version_of_its_own() {
-    assert_eq!(HostInterface::CURRENT.to_string(), "0.3.2");
-    // What was made for 0.3.0 and 0.3.1 still works.
-    for range in ["^0.3", "^0.3.1", "^0.3.2"] {
+    assert_eq!(HostInterface::CURRENT.to_string(), "0.3.3");
+    // What was made for each version before still works.
+    for range in ["^0.3", "^0.3.1", "^0.3.2", "^0.3.3"] {
         let given = HostRequirement::parse(range).map(|range| range.check(&HostInterface::CURRENT));
         assert_eq!(given, Ok(Ok(())), "{range}");
     }
@@ -273,6 +277,55 @@ fn a_manifest_may_say_where_scripts_should_come_from() -> TestResult {
     let expected = "[capabilities.add-scripts]\nneed = \"optional\"\n\
                     from = [\"https://a.example/s.js\", \"https://b.example/js/\"]\n\n\
                     [capabilities.propose-responses]\nneed = \"required\"\n";
+    let text = manifest.to_toml();
+    assert!(text.ends_with(expected), "{text}");
+    Ok(())
+}
+
+/// specs/081-plugin-events contracts/configuration.md, *Manifest*.
+#[test]
+fn a_manifest_has_the_events_that_a_plugin_emits_and_listens_to() -> TestResult {
+    let mut manifest = Manifest::new(
+        ExtensionId::parse("acme/shop")?,
+        ExtensionVersion::parse("0.1.0")?,
+        ExtensionKind::Plugin,
+        HostRequirement::parse("^0.3.3")?,
+    )?;
+    let shape = |values: &[(&str, &str)]| {
+        let values = values
+            .iter()
+            .map(|(name, of)| Ok((ValueName::new(name)?, ValueUse::parse(of)?)));
+        EventShape::new(values.collect::<Result<Vec<_>, InvalidValue>>()?)
+    };
+    let viewed = Declaration {
+        shape: shape(&[("product", "text"), ("note", "text?"), ("ids", "integer[]")])?,
+        description: Some(ShownText::new("Someone \"looks\".", 500)?),
+    };
+    let capability = (Capability::EmitEvents, Need::Required);
+    manifest.capabilities = [capability].into();
+    manifest.emits = [
+        (LocalEventName::new("product.viewed")?, viewed),
+        (LocalEventName::new("closed")?, Declaration::default()),
+    ]
+    .into();
+    let paid = PluginSubscription {
+        shape: shape(&[("total", "number")])?,
+        need: Need::Optional,
+    };
+    manifest.listens = [
+        (PluginEventName::parse("beta/pay:paid")?, paid),
+        (
+            PluginEventName::parse("beta/pay:failed")?,
+            PluginSubscription::default(),
+        ),
+    ]
+    .into();
+    let expected = "\n[capabilities.emit-events]\nneed = \"required\"\n\n\
+        [emits.\"closed\"]\n\n\
+        [emits.\"product.viewed\"]\ndescription = \"Someone \\\"looks\\\".\"\n\
+        values = { ids = \"integer[]\", note = \"text?\", product = \"text\" }\n\n\
+        [listens.\"beta/pay:failed\"]\nneed = \"required\"\n\n\
+        [listens.\"beta/pay:paid\"]\nneed = \"optional\"\nvalues = { total = \"number\" }\n";
     let text = manifest.to_toml();
     assert!(text.ends_with(expected), "{text}");
     Ok(())

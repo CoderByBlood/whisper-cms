@@ -11,17 +11,22 @@ use crate::support::{Running, limits, rules};
 
 /// A server that admits one request of each visitor, and trusts `proxies`.
 fn site(proxies: &[&str]) -> Running {
+    within(limits(), proxies)
+}
+
+/// The same, within `limits`.
+fn within(limits: Limits, proxies: &[&str]) -> Running {
     let networks = proxies.iter().map(|text| Network::parse(text).unwrap());
     let rules = IngressRules {
         trusted_proxies: TrustedProxies::new(networks.collect()).unwrap(),
         rate_limit: Some(RateLimit::new(1, Some(1)).unwrap()),
         ..rules()
     };
-    let one = Limits {
-        visitor_connections: 1,
-        ..limits()
-    };
-    Running::by(rules, one, FakeAnswers::default().with("/", page("hello")))
+    Running::by(
+        rules,
+        limits,
+        FakeAnswers::default().with("/", page("hello")),
+    )
 }
 
 impl Running {
@@ -72,7 +77,11 @@ fn a_visitor_whom_a_proxy_does_not_name_is_not_limited() {
 
 #[test]
 fn a_trusted_proxy_may_have_any_number_of_connections() {
-    let site = site(&["127.0.0.0/8"]);
+    let one = Limits {
+        visitor_connections: 1,
+        ..limits()
+    };
+    let site = within(one, &["127.0.0.0/8"]);
     let mut open: Vec<_> = (0..5).map(|_| site.asking("/")).collect();
     for connection in &mut open {
         assert_eq!(connection.answer().unwrap().status, 200);

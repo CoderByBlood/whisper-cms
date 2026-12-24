@@ -229,6 +229,9 @@ fn shown(step: &StartStep<'_, Vec<u8>, FakeCompiled>) -> String {
             let events: Vec<_> = left.events.iter().map(|event| event.as_str()).collect();
             format!("{} left out {}", left.extension, events.join(" "))
         }
+        StartStep::Warning(StartWarning::PluginEventLeftOut(unfit)) => {
+            format!("{} without {}", unfit.subscriber, unfit.event)
+        }
         StartStep::Warning(StartWarning::Theme { theme, why }) => format!("{theme} {why:?}"),
         StartStep::Warning(StartWarning::RoutesHidden { theme, routes }) => {
             let routes: Vec<_> = routes.iter().map(ToString::to_string).collect();

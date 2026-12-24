@@ -35,6 +35,14 @@ pub enum Error {
         /// Why.
         reason: String,
     },
+    /// A test has an event of a plugin whose values are not the JSON of any.
+    #[error("`{text}` is not the JSON of the values of an event: {reason}")]
+    NoEvent {
+        /// What it has.
+        text: String,
+        /// Why it is none.
+        reason: String,
+    },
     /// A test has a proposal that is not the JSON of one.
     #[error("`{text}` is not the JSON of a proposal: {reason}")]
     NoProposal {

@@ -6,6 +6,7 @@ use std::fmt::{self, Write as _};
 
 use super::{Capability, Phase, PluginOrder};
 use crate::content::ContentKind;
+use crate::plugin_event::{EventShape, PluginEventName, PluginSubscription};
 use crate::policy::ExtensionId;
 use crate::repository::CommitId;
 
@@ -415,10 +416,23 @@ fn visible(value: &[u8]) -> (String, bool) {
     (text, changed)
 }
 
+/// A plugin that subscribes to an event of another (specs/081-plugin-events).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Subscriber {
+    /// The plugin.
+    pub extension: ExtensionId,
+    /// The values that it gets.
+    pub shape: EventShape,
+    /// Whether it is granted `observe-requests`, without which it is not told of what is emitted
+    /// during the events of a request.
+    pub observes: bool,
+}
+
 /// Which extensions receive each event, registered once when a server starts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Subscriptions {
     by_event: BTreeMap<EventName, Vec<ExtensionId>>,
+    of_plugins: BTreeMap<PluginEventName, Vec<Subscriber>>,
 }
 
 impl Subscriptions {
@@ -444,7 +458,48 @@ impl Subscriptions {
             .into_iter()
             .map(|(event, ids)| (event, ids.into_iter().map(|(_, id)| id).collect()))
             .collect();
-        Self { by_event }
+        Self {
+            by_event,
+            ..Self::default()
+        }
+    }
+
+    /// These, and the subscriptions of `plugins` to events of other plugins, each with whether it is
+    /// granted `observe-requests`. The subscribers of each event are kept in the same `order`.
+    #[must_use]
+    pub fn with_plugin_events<'a>(
+        mut self,
+        order: &PluginOrder,
+        plugins: impl IntoIterator<
+            Item = (
+                &'a ExtensionId,
+                &'a BTreeMap<PluginEventName, PluginSubscription>,
+                bool,
+            ),
+        >,
+    ) -> Self {
+        for (id, listens, observes) in plugins {
+            for (event, subscription) in listens {
+                let subscriber = Subscriber {
+                    extension: id.clone(),
+                    shape: subscription.shape.clone(),
+                    observes,
+                };
+                let all = self.of_plugins.entry(event.clone()).or_default();
+                let place = (order.rank(id), id);
+                let before =
+                    |one: &Subscriber| (order.rank(&one.extension), &one.extension) < place;
+                let at = all.partition_point(before);
+                all.insert(at, subscriber);
+            }
+        }
+        self
+    }
+
+    /// The plugins that subscribe to `event` of another, in the order they are invoked.
+    #[must_use]
+    pub fn subscribers(&self, event: &PluginEventName) -> &[Subscriber] {
+        self.of_plugins.get(event).map_or(&[], Vec::as_slice)
     }
 
     /// The extensions that receive `event`, in the order they are invoked.
@@ -479,18 +534,20 @@ impl Subscriptions {
     /// Whether nothing is subscribed at all.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.by_event.is_empty()
+        self.by_event.is_empty() && self.of_plugins.is_empty()
     }
 
     /// One line for each event and its extensions, for fingerprints.
     #[must_use]
     pub fn text(&self) -> String {
-        self.by_event
-            .iter()
-            .fold(String::new(), |mut text, (event, ids)| {
-                let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
-                let _ = writeln!(text, "{event} {}", ids.join(" "));
-                text
-            })
+        let events = self.by_event.iter().map(|(event, ids)| {
+            let ids: Vec<_> = ids.iter().map(ToString::to_string).collect();
+            format!("{event} {}\n", ids.join(" "))
+        });
+        let of_plugins = self.of_plugins.iter().map(|(event, all)| {
+            let ids: Vec<_> = all.iter().map(|one| one.extension.to_string()).collect();
+            format!("{event} {}\n", ids.join(" "))
+        });
+        events.chain(of_plugins).collect()
     }
 }

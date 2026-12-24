@@ -8,6 +8,8 @@ use application::extensions::{Call, LineLevel, NoSurroundings, Sandbox};
 use domain::extension::{Access, Ending, InvocationLimits};
 use testkit::attackers::{Expected, attackers};
 use testkit::conformance::sandbox::log_access;
+use testkit::fakes::FakeSurroundings;
+use testkit::packages::modules;
 
 use crate::support::{PATIENT, is_fault, module, run, texts};
 
@@ -165,6 +167,22 @@ fn what_was_not_requested_is_not_there() {
     );
     assert!(
         is_fault(&result.ending, "whispercms:log"),
+        "{:?}",
+        result.ending
+    );
+    let emits = modules::text(
+        r#"(module
+            (import "whispercms:plugin-events" "emit" (func (param i32 i32) (result i32)))
+            (func (export "whispercms_start")))"#,
+    );
+    let result = sandbox.run(
+        &sandbox.prepare(&emits).unwrap(),
+        &Call::start(&InvocationLimits::STANDARD),
+        &Access::default(),
+        &mut FakeSurroundings::default(),
+    );
+    assert!(
+        is_fault(&result.ending, "whispercms:plugin-events"),
         "{:?}",
         result.ending
     );

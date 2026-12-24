@@ -38,6 +38,9 @@ pub fn whisper(site: &Site, args: &[&str], env: &[(&str, &str)]) -> Command {
 /// How the log says that a call of an extension took longer than it may.
 pub const OUT_OF_TIME: &str = "outcome=\"out-of-time\"";
 
+/// How the log says that a handler used up its part of what another plugin left, of time or of work.
+pub const USED_UP: &str = "used up";
+
 /// A running server, ended when it is dropped.
 pub struct Serving {
     pub child: Child,

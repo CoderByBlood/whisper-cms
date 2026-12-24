@@ -2,7 +2,7 @@
 //! its manifest, and its module (specs/020-extension-packages). And invoking a loaded extension
 //! (specs/021-extension-sandbox-host).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -57,6 +57,14 @@ pub const BENCHMARKS: &[Benchmark] = &[
         site: None,
         work: |_, rounds| dispatch(rounds),
     },
+    Benchmark {
+        name: "extensions/emit",
+        rounds: 250,
+        tolerance: None,
+        at_most: None,
+        site: None,
+        work: |_, rounds| emit(rounds),
+    },
 ];
 
 /// Handles every event, and does nothing with it.
@@ -64,8 +72,16 @@ const IDLE: &str = r#"(module
   (memory (export "memory") 1)
   (func (export "whispercms_event") (param i32 i32)))"#;
 
-/// The events of a request that five idle handlers hear: four each.
-const HEARD: u64 = 5 * 4;
+/// Five plugins.
+const FIVE: [&str; 5] = ["acme/a", "acme/b", "acme/c", "acme/d", "acme/e"];
+
+/// The events of a request.
+const OF_REQUESTS: [&str; 4] = [
+    "request.received",
+    "content.resolved",
+    "response.answering",
+    "response.sent",
+];
 
 /// Counts the handlers that completed.
 #[derive(Clone, Default)]
@@ -83,26 +99,57 @@ impl Metrics for Completed {
     fn set_certificate(&self, _: &Gauge, _: f64, _: &CertificateFacts) {}
 }
 
-/// One request through every phase, with five idle handlers of each of its events, which must all
-/// complete (specs/022-event-bus-phases research R13).
+/// Requests with five idle handlers of each of their events, four each
+/// (specs/022-event-bus-phases research R13).
 fn dispatch(rounds: u32) -> Result<Duration, String> {
-    let module = modules::text(IDLE);
-    let sandbox = WasmSandbox::default();
-    let requests = BTreeMap::from([(Capability::ObserveRequests, Need::Required)]);
-    let access =
-        Access::decide(&requests, &BTreeSet::from([Capability::ObserveRequests])).map_err(text)?;
-    let ids = ["acme/a", "acme/b", "acme/c", "acme/d", "acme/e"];
-    let loaded = ids.iter().map(|id| {
-        let folder = Path::new("/package");
+    let idle = modules::text(IDLE);
+    let plugins = FIVE.map(|id| {
         // After the events, which come with a module of their own.
-        let package = Package::plugin(id, "1.0.0")
-            .subscribing(&[
-                "request.received",
-                "content.resolved",
-                "response.answering",
-                "response.sent",
-            ])
-            .with("module.wasm", &module)
+        let package = Package::plugin(id, "1.0.0").subscribing(&OF_REQUESTS);
+        (package.with("module.wasm", &idle), idle.clone())
+    });
+    requests(rounds, plugins.into(), 5 * 4)
+}
+
+/// Requests during which a plugin emits an event with a text of 1 KB, of which five idle handlers are
+/// told (specs/081-plugin-events SC-002).
+fn emit(rounds: u32) -> Result<Duration, String> {
+    let event = format!(
+        r#"{{"event":"viewed","data":{{"text":"{}"}}}}"#,
+        "a".repeat(1_000)
+    );
+    let emitting = modules::text(&format!(
+        r#"(module
+          (import "whispercms:plugin-events" "emit" (func $emit (param i32 i32) (result i32)))
+          (memory (export "memory") 1)
+          (data (i32.const 0) "{}")
+          (func (export "whispercms_event") (param i32 i32)
+            (if (call $emit (i32.const 0) (i32.const {})) (then unreachable))))"#,
+        event.replace('"', "\\22"),
+        event.len()
+    ));
+    let emitter = Package::plugin("acme/shop", "1.0.0")
+        .subscribing(&["content.resolved"])
+        .with("module.wasm", &emitting)
+        .requesting(Capability::EmitEvents, Need::Required)
+        .stating("[emits.viewed]\nvalues = { text = \"text\" }\n");
+    let idle = modules::text(IDLE);
+    let subscribers = FIVE.map(|id| {
+        let package = Package::plugin(id, "1.0.0").with("module.wasm", &idle);
+        let listens = "[listens.\"acme/shop:viewed\"]\nvalues = { text = \"text\" }\n";
+        (package.stating(listens), idle.clone())
+    });
+    let plugins = subscribers.into_iter().chain([(emitter, emitting)]);
+    requests(rounds, plugins.collect(), 1 + 5)
+}
+
+/// Requests through every phase with `plugins` in the order of their names, each with its module, whose
+/// handlers must all complete: `heard` in each request.
+fn requests(rounds: u32, plugins: Vec<(Package, Vec<u8>)>, heard: u64) -> Result<Duration, String> {
+    let sandbox = WasmSandbox::default();
+    let loaded = plugins.into_iter().map(|(package, module)| {
+        let folder = Path::new("/package");
+        let package = package
             .requesting(Capability::ObserveRequests, Need::Required)
             .signed(&Signer::new(1)?)
             .map_err(text)?;
@@ -115,10 +162,13 @@ fn dispatch(rounds: u32) -> Result<Duration, String> {
             metrics: &Discarded,
             templates: &adapter_templates::Templates,
         };
-        let package = check_package(&ports, folder, None, None, Operation::Validate);
+        let package =
+            check_package(&ports, folder, None, None, Operation::Validate).map_err(text)?;
+        let requested = &package.manifest().capabilities;
+        let granted: BTreeSet<_> = requested.keys().copied().collect();
         Ok(LoadedExtension {
-            package: package.map_err(text)?,
-            access: access.clone(),
+            access: Access::decide(requested, &granted).map_err(text)?,
+            package,
             module: sandbox.prepare(&module).map_err(text)?,
             templates: None::<()>,
         })
@@ -160,12 +210,19 @@ fn dispatch(rounds: u32) -> Result<Duration, String> {
         complete: true,
         time: Duration::from_millis(1),
     };
-    timed(rounds, |round| {
+    let request = || {
+        let before = completed.0.load(Ordering::Relaxed);
         let (proposed, _) = bus.propose(bus.observe(facts));
         let (answered, ()) = bus.answer(proposed, || (), answer);
         bus.finalize(bus.apply(answered, Made::Other).0, sent);
-        let count = completed.0.load(Ordering::Relaxed);
-        expect(count == HEARD * u64::from(round + 1), count)
+        completed.0.load(Ordering::Relaxed) - before
+    };
+    // The first makes the places that handlers run in. Under a profiler that takes so long that an emitter
+    // has no time left for those who listen.
+    request();
+    timed(rounds, |_| {
+        let count = request();
+        expect(count == heard, count)
     })
 }
 

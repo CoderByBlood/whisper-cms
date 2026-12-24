@@ -32,7 +32,9 @@ The line `extensions` is there only when the site has any. It names the loaded o
 [events](extensions.md#events) that each was registered for. A plugin that subscribes to events of requests but
 is not granted `observe-requests`, which it can do without, gets a warning that names the events it does not get. What may change
 pages is there too: `propose-responses`, and `add-scripts`. The line `handlers` has the plugins of each event in the
-[order in which they run](extensions.md#the-order-of-plugins).
+[order in which they run](extensions.md#the-order-of-plugins), and the line `told` those who are told of each
+[event of a plugin](extensions.md#events-of-plugins), by its full name, such as `told        acme/shop:product.viewed beta/notices`. One that is not
+granted `observe-requests` is marked `(not during requests)`.
 
 ### `whisper serve [--listen ADDRESS] [--environment NAME] [--development [--dry-run]] [--format human|json]`
 
@@ -546,7 +548,7 @@ package is run.
 ```text
 $ whisper extension validate gallery
 acme/gallery 1.2.0, a plugin by acme
-requires   host interface ^0.3; this version of WhisperCMS has 0.3.2
+requires   host interface ^0.3; this version of WhisperCMS has 0.3.3
 files      14, 1.3 MB
 signed by  SHA256:OFQ/ueQbrVt02DGMQdRjRubNIMqML7xSQLKEWcTyb24
 package    sha256:7b1912ea579f9ec27edb35d5c1a535076c6384e569778d9f645cacd638c26633
@@ -558,7 +560,8 @@ events
 ```
 
 The list `events` is there only when the plugin subscribes to any. It says what each event shows the plugin, and
-the capability that it needs, if any. For a theme with [templates](templates.md), a line after `files` names their
+the capability that it needs, if any. The lists `emits` and `listens to` have the [events of plugins](extensions.md#events-of-plugins) that the plugin
+declares and those of others that it is told of, each with the names and types of its values. For a theme with [templates](templates.md), a line after `files` names their
 language and how many there are, such as `templates  jinja, 12 templates`, and the JSON report lists their names. The list
 `routes` has the [routes](themes.md#routes) that a theme answers.
 A problem of a template is reported with its file, line, and column, and what to do, as every other problem is.
@@ -635,7 +638,7 @@ acme/hello 0.1.0, a plugin in rust
 module     66882 bytes
 capabilities
   log  required  write lines to the site's log
-  observe-requests  required  receive the method, path, query, and some headers of each visitor request
+  observe-requests  required  receive the method, path, query, and some headers of each visitor request, and what other plugins tell about requests
 events
   request.received  each visitor request: its method, path, query, and some of its headers  needs observe-requests
 
@@ -659,7 +662,7 @@ With `--format json`, the report's `outcome` is `built`, with the `package` fold
 | ------ | ------- |
 | 0 | Built. |
 | 2 | Bad options. |
-| 65 | The project or its module is refused: the compiler stopped, the settings have problems, the folder has both or neither of `Cargo.toml` and `package.json`, an export is no event or route, a route is refused, the host would refuse the module, or `optional` names a capability that the module does not use. |
+| 65 | The project or its module is refused: the compiler stopped, the settings have problems, the folder has both or neither of `Cargo.toml` and `package.json`, an export is no event or route, a route is refused, the host would refuse the module, an event of a plugin is refused, or `optional` names something that the module does not use. |
 | 66 | The project's folder does not exist or cannot be read. |
 | 69 | A compiler is missing. |
 | 73 | The package folder holds other files, or cannot be written. |

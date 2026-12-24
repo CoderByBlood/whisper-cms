@@ -37,7 +37,7 @@ fn is_built_and_tested(docs: &'static str, kind: &str, language: &str, passed: &
     }
     write(docs, "proposals", language, &folder);
     build(&shop, &folder);
-    let (tested, _) = shop.run(&["test", &arg(&folder)], 0);
+    let tested = shop.tested(&[&arg(&folder)], 0);
     assert!(tested.ends_with(passed), "{tested}");
 }
 

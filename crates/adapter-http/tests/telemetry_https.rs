@@ -6,7 +6,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use adapter_http::{IngressRules, Limits, Listening, Server, ServingCertificates};
 use application::certificates::{CertificateUse, Proof};
@@ -21,6 +21,7 @@ use testkit::http2::{Frames, Http2, Windows, kind};
 use testkit::telemetry::capture_process;
 
 const HOST: &str = "secret.example";
+const HANDSHAKES: &str = "whisper.tls.handshakes";
 
 /// Runs a server that listens as `listening` says, and trusts no proxy, while `visits` happen at its ports.
 fn served(
@@ -68,33 +69,51 @@ fn counted(metrics: &FakeMetrics, metric: &str, label: &str) -> Vec<String> {
         .collect()
 }
 
+/// Waits until `count` handshakes were recorded. The visitor can know that one failed before the
+/// server does, and the next would then be recorded first.
+fn ended(metrics: &FakeMetrics, count: usize) {
+    let started = Instant::now();
+    while counted(metrics, HANDSHAKES, "outcome").len() < count {
+        assert!(started.elapsed() < Duration::from_secs(30), "{count}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 /// One visit for each way that a handshake, a request, and a connection can end.
 fn visits(
     address: SocketAddr,
     plain: SocketAddr,
     authority: &TestAuthority,
     certificates: &ServingCertificates,
+    metrics: &FakeMetrics,
 ) {
     let client = |protocol| authority.client(rustls::ALL_VERSIONS, &[protocol]).unwrap();
     let (http1, http2) = (client("http/1.1"), client("h2"));
     let connect = |name| Connection::encrypted(address, name, &http1);
     assert!(connect(HOST).is_err());
+    ended(metrics, 1);
     let pair = || authority.valid(&[HOST]).unwrap();
     certificates.put_in_use(&pair()).unwrap();
     assert!(connect("other.secret.example").is_err());
+    ended(metrics, 2);
     let mut open = Connection::open(address).unwrap();
     open.send("GET /secret HTTP/1.1\r\n\r\n").unwrap();
     let _ = open.rest();
+    ended(metrics, 3);
     // One leaves without a word.
     drop(Connection::open(address).unwrap());
+    ended(metrics, 4);
     let mut silent = Connection::open(address).unwrap();
     let _ = silent.rest();
+    ended(metrics, 5);
     // It does not trust the certificate, and leaves.
     let stranger = TestAuthority::new().unwrap();
     let strange = stranger.client(rustls::ALL_VERSIONS, &[]).unwrap();
     assert!(Connection::encrypted(address, HOST, &strange).is_err());
+    ended(metrics, 6);
     // There is no proof yet.
     assert!(Connection::encrypted(address, HOST, &client("acme-tls/1")).is_err());
+    ended(metrics, 7);
     let proof = Proof::Tls {
         host: HOST.to_owned(),
         pair: pair(),
@@ -102,6 +121,7 @@ fn visits(
     certificates.prove(proof).unwrap();
     let strange = stranger.client(rustls::ALL_VERSIONS, &["acme-tls/1"]);
     assert!(Connection::encrypted(address, HOST, &strange.unwrap()).is_err());
+    ended(metrics, 8);
     let mut shown = Connection::encrypted(address, HOST, &client("acme-tls/1")).unwrap();
     let _ = shown.rest();
 
@@ -152,10 +172,10 @@ fn handshakes_protocols_and_closed_connections_are_recorded_and_name_nobody() {
         certificates: certificates.clone(),
     };
     served(listening, metrics, |address, plain| {
-        visits(address, plain.unwrap(), &authority, &certificates);
+        visits(address, plain.unwrap(), &authority, &certificates, metrics);
     });
     assert_eq!(
-        counted(metrics, "whisper.tls.handshakes", "outcome"),
+        counted(metrics, HANDSHAKES, "outcome"),
         [
             "no_certificate",
             "unknown_name",

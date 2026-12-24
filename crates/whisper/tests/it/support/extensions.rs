@@ -12,6 +12,7 @@ use testkit::git::Signer;
 use testkit::packages::Package;
 
 use crate::process::text;
+use crate::serving::{OUT_OF_TIME, USED_UP};
 use crate::site::{Sandbox, arg};
 use crate::site_repository::assert_status;
 use crate::type_list::conforms;
@@ -112,6 +113,23 @@ impl Shop {
         let output = self.output(args);
         assert_status(&output, status);
         (text(&output.stdout), text(&output.stderr))
+    }
+
+    /// Runs `whisper extension test args`, which must end with `status`, and gives its standard
+    /// output. As in `Serving::get_in_time`, it runs again, twice at most, if a call was over its time,
+    /// also when it ended as it must: a step that expects nothing passes even then.
+    pub fn tested(&self, args: &[&str], status: i32) -> String {
+        let args = [&["test"], args].concat();
+        let mut output = self.output(&args);
+        for _ in 0..2 {
+            let log = text(&output.stderr);
+            if !log.contains(OUT_OF_TIME) && !log.contains(USED_UP) {
+                break;
+            }
+            output = self.output(&args);
+        }
+        assert_status(&output, status);
+        text(&output.stdout)
     }
 
     /// Runs `whisper extension args`.

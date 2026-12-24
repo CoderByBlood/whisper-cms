@@ -344,6 +344,8 @@ const ASSEMBLYSCRIPT_SDK: &str = "sdk/assemblyscript/assembly";
 const ASSEMBLYSCRIPT_FIXTURES: &str = "crates/whisper/tests/fixtures/sdk/assemblyscript";
 /// The file whose exports are what plugins use.
 const ASSEMBLYSCRIPT_INDEX: &str = "index.ts";
+/// The file whose exports only the entry uses that the build generates, so every build reaches them.
+const ASSEMBLYSCRIPT_ENTRY: &str = "entry.ts";
 /// The words that can come before the name in a declaration that is exported.
 const DECLARATIONS: [&str; 7] = [
     "declare ",
@@ -357,16 +359,18 @@ const DECLARATIONS: [&str; 7] = [
 
 /// What no coverage tool measures in the `AssemblyScript` SDK, checked instead (research R17).
 /// Every export in `sdk` (its sources), and every value of an enumeration that is exported, has a
-/// documentation comment, `/** … */`, above it and its decorators. Every name that plugins can use is named in one of `fixtures` (the sources of its
-/// fixture plugins), as a whole word: the exports of `index.ts`, and the members of the namespaces
+/// documentation comment, `/** … */`, above it and its decorators. Every name that plugins can use is named
+/// in one of `fixtures` (the sources of its fixture plugins, with those that the build writes), as a whole word: the exports of `index.ts`, and the members of the namespaces
 /// of every source. So is every method of a class that is exported, but not those that the SDK itself
-/// calls, such as the one that writes a value for the host.
+/// calls, such as the one that writes a value for the host, nor those that only the generated entry calls.
 #[must_use]
 pub fn assemblyscript_findings(sdk: &[ConfigFile], fixtures: &[ConfigFile]) -> Vec<Finding> {
     sdk.iter()
         .flat_map(|file| {
             let lines: Vec<&str> = file.text.lines().collect();
-            let index = file.path.rsplit('/').next() == Some(ASSEMBLYSCRIPT_INDEX);
+            let name = file.path.rsplit('/').next();
+            let index = name == Some(ASSEMBLYSCRIPT_INDEX);
+            let entry = name == Some(ASSEMBLYSCRIPT_ENTRY);
             let at = |line: usize| format!("{}:{}", file.path, line + 1);
             let methods = methods(&lines);
             let undocumented = lines
@@ -390,7 +394,7 @@ pub fn assemblyscript_findings(sdk: &[ConfigFile], fixtures: &[ConfigFile]) -> V
                 let call = format!(".{name}(");
                 sdk.iter().any(|source| source.text.contains(&call))
             };
-            let methods = methods.into_iter().filter(|(_, name)| !called(name));
+            let methods = methods.into_iter().filter(|(_, name)| !entry && !called(name));
             let unnamed = usable(&lines, index)
                 .into_iter()
                 .chain(methods.map(|(number, name)| (number, name.to_owned())))

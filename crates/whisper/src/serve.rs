@@ -35,8 +35,9 @@ use application::serving::{
 use application::themes::{ActiveTheme, BuiltInPages, NotShown, Themes};
 use domain::certificate::CertificateFacts;
 use domain::configuration::{Environments, InstanceSettings, SiteConfiguration};
-use domain::extension::{Capability, EXTENSIONS_DIRECTORY, EventName, FileRole};
+use domain::extension::{Capability, EXTENSIONS_DIRECTORY, EventName, FileRole, Subscriber};
 use domain::ingress::TrustedProxies;
+use domain::plugin_event::PluginEventName;
 use domain::policy::ExtensionId;
 use domain::repository::{BranchUpdate, IntegrityReport};
 use domain::serving_way::{CertificateSource, ServingWay, WayProblem};
@@ -595,6 +596,9 @@ fn warning_text(warning: &StartWarning) -> String {
                 needed.join(", ")
             )
         }
+        StartWarning::PluginEventLeftOut(unfit) => {
+            format!("warning: {unfit}; `whisper validate` tells more\n")
+        }
         StartWarning::Theme { theme, why } => {
             let why = match why {
                 NotShown::NotInstalled => "is not installed",
@@ -646,6 +650,26 @@ fn registered(found: &Extensions, extension: &ExtensionId) -> Vec<&'static str> 
     events
         .filter(|event| subscriptions.handlers(*event).contains(extension))
         .map(EventName::as_str)
+        .collect()
+}
+
+/// The events of other plugins that those of `found` get, each with its subscribers in the order in
+/// which they are told, and whether these hear of visitors' requests.
+fn plugin_events(found: &Extensions) -> Vec<(String, Vec<Subscriber>)> {
+    let subscriptions = subscriptions(found);
+    let emits = found.loaded.iter().flat_map(|one| {
+        let manifest = one.package.manifest();
+        let names = manifest.emits.keys().cloned();
+        names.map(|name| PluginEventName::new(manifest.id().clone(), name))
+    });
+    emits
+        .map(|event| {
+            (
+                event.to_string(),
+                subscriptions.subscribers(&event).to_vec(),
+            )
+        })
+        .filter(|(_, subscribers)| !subscribers.is_empty())
         .collect()
 }
 
@@ -732,9 +756,10 @@ fn extensions_line(found: &Extensions) -> Option<String> {
         ([], []) => None,
         ([], _) => Some("extensions  none\n".to_owned()),
         _ => Some(format!(
-            "extensions  {}\n{}",
+            "extensions  {}\n{}{}",
             loaded.join(", "),
-            handlers_line(found)
+            handlers_line(found),
+            plugin_events_line(found)
         )),
     }
 }
@@ -749,6 +774,29 @@ fn handlers_line(found: &Extensions) -> String {
         String::new()
     } else {
         format!("handlers    {}\n", handlers.join("; "))
+    }
+}
+
+/// Who is told of which event of another plugin, if anyone is.
+fn plugin_events_line(found: &Extensions) -> String {
+    let events: Vec<_> = plugin_events(found)
+        .into_iter()
+        .map(|(event, subscribers)| {
+            let subscribers = subscribers.iter().map(|one| {
+                let only = if one.observes {
+                    ""
+                } else {
+                    " (not during requests)"
+                };
+                format!(" {}{only}", one.extension)
+            });
+            event + &subscribers.collect::<Vec<_>>().concat()
+        })
+        .collect();
+    if events.is_empty() {
+        String::new()
+    } else {
+        format!("told        {}\n", events.join("; "))
     }
 }
 
@@ -811,11 +859,23 @@ fn extensions_json(found: &Extensions) -> Value {
         .into_iter()
         .map(|(event, ids)| json!({ "event": event, "extensions": ids }))
         .collect();
+    let plugin_events = plugin_events(found).into_iter();
+    let plugin_events = plugin_events.map(|(event, subscribers)| {
+        let subscribers = subscribers.iter().map(|one| {
+            json!({
+                "extension": one.extension.to_string(),
+                "during_requests": one.observes,
+            })
+        });
+        json!({ "event": event, "subscribers": subscribers.collect::<Vec<_>>() })
+    });
+    let plugin_events: Vec<Value> = plugin_events.collect();
     json!({
         "loaded": loaded,
         "installed": installed,
         "refused": refused,
         "handlers": handlers,
+        "plugin_events": plugin_events,
     })
 }
 

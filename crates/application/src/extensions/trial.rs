@@ -3,7 +3,8 @@
 //! (specs/024-extension-sdk research R12). A theme answers for a site that the test file names, through
 //! the use case of the server (specs/025-theme-runtime research R16). What a plugin proposes is taken, and
 //! what plugins propose for a theme's page is judged and applied, by the code that serves
-//! (specs/026-plugin-response-proposals FR-028).
+//! (specs/026-plugin-response-proposals FR-028). An event of another plugin comes without that plugin, and
+//! nobody is told of what a plugin emits (specs/081-plugin-events contracts/test-file.md).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -16,8 +17,8 @@ use domain::extension::trial::{
     Answered, Difference, Get, Inputs, Level, Line, Outcome, Sent, StepResult, TestFile, Trial,
 };
 use domain::extension::{
-    Access, Ending, EntryPoint, EventName, InvocationLimits, Manifest, PackageLimits, PackagePath,
-    RequestBudget,
+    Access, Capability, Ending, EntryPoint, EventName, InvocationLimits, Manifest, PackageLimits,
+    PackagePath, RequestBudget,
 };
 use domain::media::{MediaPath, same_name};
 use domain::proposal::{Decision, Detour};
@@ -29,7 +30,7 @@ use super::check::{module_problems, parse_manifest};
 use super::contents::read_presentation;
 use super::invoke::invoke_judged;
 use super::load::failed_start;
-use super::requests::Wanted;
+use super::requests::{Wanted, handles};
 use super::templates::compile_templates;
 use super::{
     Call, CheckError, ExtensionStates, Invocable, Invocation, InvokePorts, Judged, LineLevel,
@@ -196,7 +197,7 @@ where
     let wanted = Wanted {
         kind: Some(manifest.kind),
         requests: Some(manifest.capabilities.clone()),
-        events: Some(manifest.events.iter().copied().collect()),
+        handles: Some(handles(&manifest)),
     };
     let mut problems = module_problems(&module_path, shape, &wanted);
     problems.extend(incompatible(&manifest, &manifest_path));
@@ -561,6 +562,14 @@ where
         }
     });
     let began = Instant::now();
+    let run = |access: &Access, call: &Call, inputs: &Inputs| {
+        let extension = Invocable {
+            manifest,
+            module: &package.module,
+            access,
+        };
+        send(&invoke, ports.proposing, &extension, (call, inputs), began)
+    };
     let steps = trial.steps.iter().enumerate().map(|(index, step)| {
         let result = match (&loaded, &step.sent) {
             (None, _) => StepResult::not_run(Outcome::NotLoaded),
@@ -576,13 +585,24 @@ where
             (Some(_), Sent::Event(inputs)) if !manifest.events.contains(&inputs.name()) => {
                 StepResult::not_run(Outcome::NotSubscribed)
             }
+            (Some(access), Sent::PluginEvent { event, during })
+                if !manifest.listens.contains_key(event.name())
+                    || during.of_a_request()
+                        && !access.granted().contains(&Capability::ObserveRequests) =>
+            {
+                StepResult::not_run(Outcome::NotSubscribed)
+            }
             (Some(access), Sent::Event(inputs)) => {
-                let extension = Invocable {
-                    manifest,
-                    module: &package.module,
-                    access,
-                };
-                send(&invoke, ports.proposing, &extension, inputs, began)
+                let (work, time) = share(inputs.name());
+                run(access, &Call::event(inputs.event(), work, time), inputs)
+            }
+            (Some(access), Sent::PluginEvent { event, during }) => {
+                // All that an emitter that did nothing leaves to its only subscriber.
+                let left = share(*during);
+                let part = RequestBudget::parts(left, 1, &InvocationLimits::STANDARD);
+                let (work, time) = part.unwrap_or(left);
+                let call = Call::plugin_event(event.clone(), *during, work, time);
+                run(access, &call, &Inputs::defaults(*during))
             }
         };
         StepReport {
@@ -598,12 +618,12 @@ where
     }
 }
 
-/// What `extension` makes of the event of `inputs`, on a server that began at `began`.
+/// What `extension` makes of `call`, during the host's event of `inputs`, on a server that began at `began`.
 fn send<S, T, M, X, N>(
     invoke: &InvokePorts<'_, S, T, M>,
     proposing: &Proposing<X, N>,
     extension: &Invocable<'_, S::Module>,
-    inputs: &Inputs,
+    (call, inputs): (&Call, &Inputs),
     began: Instant,
 ) -> StepResult
 where
@@ -613,23 +633,29 @@ where
     X: InsertionMarkup,
     N: KeptSnippets,
 {
-    let (work, time) = share(inputs.name());
-    let call = Call::event(inputs.event(), work, time);
     let (sources, made) = (extension.access.scripts(), inputs.page_is_made());
-    let mut collector = Collector::new(proposing, sources, inputs.path(), made);
+    let mut collector = Collector::new(
+        proposing,
+        sources,
+        inputs.path(),
+        made,
+        &extension.manifest.emits,
+    );
     let done = |_: &_, _: &_| Ok(());
     let now = began.elapsed();
-    let (judged, invocation) = invoke_judged(invoke, extension, &call, &mut collector, now, done);
-    let taken = collector.into_taken();
+    let (judged, invocation) = invoke_judged(invoke, extension, call, &mut collector, now, done);
+    let (taken, emitted) = collector.into_taken();
+    // What failed proposes nothing, and nobody is told of its events.
+    let (proposals, emitted) = match judged {
+        Judged::Done(()) => (taken, emitted),
+        _ => (Vec::new(), Vec::new()),
+    };
     // Only an extension in quarantine is not run.
     invocation.map_or_else(
         || StepResult::not_run(Outcome::Quarantined),
         |one| StepResult {
-            // What failed proposes nothing.
-            proposals: match judged {
-                Judged::Done(()) => taken,
-                _ => Vec::new(),
-            },
+            proposals,
+            emitted,
             ..result(&one)
         },
     )
@@ -668,6 +694,8 @@ fn result(invocation: &Invocation) -> StepResult {
         out_of_phase: invocation.out_of_phase.clone(),
         proposals: Vec::new(),
         refused: invocation.refused.clone(),
+        emitted: Vec::new(),
+        not_emitted: invocation.not_emitted.clone(),
         decisions: Vec::new(),
         work: invocation.work,
         answer: None,

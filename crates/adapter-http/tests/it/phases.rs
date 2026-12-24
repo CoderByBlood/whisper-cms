@@ -145,6 +145,24 @@ fn a_request_is_finalized_the_same_when_that_takes_no_time() {
     }
 }
 
+/// More of them than the server has threads for.
+#[test]
+fn requests_that_are_not_finalized_keep_nobody_waiting() {
+    const MANY: usize = 100;
+    let site = site();
+    let gate = Gate::default();
+    site.phases.hold(&gate);
+    for _ in 0..MANY {
+        assert_eq!(site.get("/post/").status, 200);
+    }
+    gate.open();
+    let driven = site.phases.after(MANY, WAIT);
+    let finalized = driven
+        .iter()
+        .filter(|one| matches!(one, Driven::Finalized(..)));
+    assert_eq!(finalized.count(), MANY);
+}
+
 #[test]
 fn heads_and_parts_report_the_bytes_that_were_written() {
     let site = site();

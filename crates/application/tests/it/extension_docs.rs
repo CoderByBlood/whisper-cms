@@ -119,6 +119,7 @@ fn every_reason_to_refuse_a_package_is_documented_with_what_to_do() {
         ProblemCode::UnknownEvent,
         ProblemCode::DuplicateEvent,
         ProblemCode::ThemeEvents,
+        ProblemCode::PluginEvent,
         ProblemCode::TemplateLanguage,
         ProblemCode::PluginRoutes,
         ProblemCode::PluginAccepts,
@@ -146,6 +147,7 @@ fn every_reason_to_refuse_a_package_is_documented_with_what_to_do() {
         ProblemCode::CapabilityNotRequested,
         ProblemCode::UnknownEntryPoint,
         ProblemCode::NoMemory,
+        ProblemCode::EventsNotMatched,
         ProblemCode::CapabilityNotGranted,
         ProblemCode::FailedStart,
         ProblemCode::UnfinishedInstall,
@@ -542,11 +544,13 @@ fn every_example_taken_from_a_file_is_that_file_byte_for_byte() {
         let wanted = std::fs::read_to_string(&path).unwrap();
         assert_eq!(*text, wanted, "{path}");
     }
-    // Nothing builds an example of AssemblyScript but the tests that build its file, and
-    // `proposals_docs` of the crate `whisper`, which builds those that are named for it.
-    let built = DOCS
-        .matches("<!-- proposals: assemblyscript assembly/")
-        .count();
+    // Nothing builds an example of AssemblyScript but the tests that build its file, and `proposals_docs` and
+    // `plugin_events_docs` of the crate `whisper`, which build those that are named for them.
+    let built: usize = ["proposals", "emits", "listens"]
+        .iter()
+        .map(|name| format!("<!-- {name}: assemblyscript assembly/"))
+        .map(|start| DOCS.matches(&start).count())
+        .sum();
     let elsewhere =
         |(file, language, _): &&(Option<&str>, &str, String)| *language == "ts" && file.is_none();
     assert_eq!(blocks.iter().filter(elsewhere).count(), built);

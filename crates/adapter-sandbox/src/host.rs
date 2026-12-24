@@ -6,8 +6,9 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-use application::extensions::{Call, LineLevel, LogLine, Surroundings};
-use domain::extension::{Access, Capability, HostCall, HostInterface, InvocationLimits, Phase};
+use application::extensions::{Call, LineLevel, LogLine, Occurrence, Surroundings};
+use domain::extension::{Access, Capability, HostCall, HostInterface, InvocationLimits};
+use domain::plugin_event::EmitRefusal;
 use domain::proposal::ProposalRefusal;
 use wasmi::errors::LimiterError;
 use wasmi::{Caller, Error, Extern, Linker, Memory, ResourceLimiter};
@@ -18,6 +19,8 @@ const DENIED: i32 = 1;
 const LEFT_OUT: i32 = 2;
 pub const OUT_OF_PHASE: i32 = -1;
 const NOT_GRANTED: i32 = -2;
+/// A proposal or an event is taken.
+pub const TAKEN: i32 = 0;
 
 /// A text at an address that is not within the memory.
 const OUTSIDE: &str = "it gave the host an address outside its memory";
@@ -31,7 +34,6 @@ const BYTES: usize = 32;
 /// What the host keeps about one invocation.
 pub struct Host<'a, S> {
     limits: InvocationLimits,
-    phase: Phase,
     /// What is handled or answered.
     pub call: &'a Call,
     /// What the extension can ask.
@@ -59,6 +61,8 @@ pub struct Host<'a, S> {
     pub out_of_phase: BTreeMap<HostCall, u64>,
     /// How often a proposal was refused for each reason.
     pub refused: BTreeMap<ProposalRefusal, u64>,
+    /// How often an event that it emitted was refused for each reason.
+    pub not_emitted: BTreeMap<EmitRefusal, u64>,
 }
 
 impl<'a, S> Host<'a, S> {
@@ -71,7 +75,6 @@ impl<'a, S> Host<'a, S> {
     ) -> Self {
         Self {
             limits,
-            phase: call.phase(),
             call,
             surroundings,
             given: String::new(),
@@ -87,6 +90,7 @@ impl<'a, S> Host<'a, S> {
             denied: BTreeMap::new(),
             out_of_phase: BTreeMap::new(),
             refused: BTreeMap::new(),
+            not_emitted: BTreeMap::new(),
         }
     }
 
@@ -174,7 +178,7 @@ pub fn link<S: Surroundings>(linker: &mut Linker<Host<'_, S>>, access: &Access) 
         }
         copy(caller, 0, address, capacity, |host| {
             let event = host.call.event.as_ref();
-            event.map_or("", |event| event.data())
+            event.map_or("", Occurrence::data)
         })
     };
     let _ = linker.func_wrap("whispercms:events", "read", read);
@@ -234,10 +238,10 @@ fn write_line<S>(
     host.write(level, text, line.len())
 }
 
-/// Whether the phase allows `call`. If not, that is counted, and `call` is to give
+/// Whether what is handled allows `call`. If not, that is counted, and `call` is to give
 /// [`OUT_OF_PHASE`].
 pub fn allowed<S>(caller: &mut Caller<'_, Host<'_, S>>, call: HostCall) -> bool {
-    let allowed = caller.data().phase.allows(call);
+    let allowed = caller.data().call.allows(call);
     if !allowed {
         charge(caller, 0);
         *caller.data_mut().out_of_phase.entry(call).or_default() += 1;
@@ -260,6 +264,35 @@ pub fn refusal<S>(
         deny(caller, *capability);
         NOT_GRANTED
     })
+}
+
+/// The `length` bytes of text at `address`, for which the call is charged, and the host. Of more than
+/// `most` it gives one byte more, which tells that they are too many; whatever they say, that is
+/// refused.
+pub fn written<'c, 'a, S>(
+    caller: &'c mut Caller<'_, Host<'a, S>>,
+    address: u32,
+    length: u32,
+    most: usize,
+) -> Result<(&'c [u8], &'c mut Host<'a, S>), Error> {
+    let kept = (length as usize).min(most + 1);
+    charge(caller, kept);
+    let memory = memory(caller)?;
+    let (all, host) = memory.data_and_store_mut(caller);
+    let all = bytes(all, address, length)?;
+    let read = all.get(..kept).unwrap_or_default();
+    if read.len() == all.len() {
+        text(read)?;
+    }
+    Ok((read, host))
+}
+
+/// `given`, unless the time was over when the host had done what is not interrupted.
+pub fn in_time<S>(host: &mut Host<'_, S>, given: i32) -> Result<i32, Error> {
+    host.late = Instant::now() >= host.deadline;
+    (!host.late)
+        .then_some(given)
+        .ok_or_else(|| Error::new("its time was over after a call to the host"))
 }
 
 /// Copies the text that `text` finds to `address` if the `capacity` there is enough, and gives its

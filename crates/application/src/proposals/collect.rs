@@ -1,7 +1,10 @@
 //! Taking the proposals of handlers, and keeping them for the request that they are for
-//! (research R2, R11).
+//! (research R2, R11), and the events that they emit (specs/081-plugin-events research R5).
+
+use std::collections::BTreeMap;
 
 use domain::extension::HostCall;
+use domain::plugin_event::{Declaration, Emission, EmitLimits, EmitRefusal, LocalEventName};
 use domain::policy::ExtensionId;
 use domain::proposal::{
     AcceptanceRules, Decision, Detour, Proposal, ProposalLimits, ProposalRefusal, ProposalRules,
@@ -11,7 +14,7 @@ use domain::proposal::{
 use super::{InsertionMarkup, KeptSnippets, Made, Proposing, judge};
 use crate::extensions::Surroundings;
 
-/// Checks and keeps what one handler proposes while it runs.
+/// Checks and keeps what one handler proposes and emits while it runs.
 #[derive(Debug)]
 pub(crate) struct Collector<'a, X, K> {
     proposing: &'a Proposing<X, K>,
@@ -24,6 +27,9 @@ pub(crate) struct Collector<'a, X, K> {
     taken: Vec<Proposal>,
     /// The bytes of the insertions among them.
     size: usize,
+    /// The events that the plugin declares.
+    declared: &'a BTreeMap<LocalEventName, Declaration>,
+    emitted: Vec<Emission>,
 }
 
 impl<'a, X, K> Collector<'a, X, K> {
@@ -32,6 +38,7 @@ impl<'a, X, K> Collector<'a, X, K> {
         sources: &'a ScriptSources,
         path: &'a str,
         made: bool,
+        declared: &'a BTreeMap<LocalEventName, Declaration>,
     ) -> Self {
         Self {
             proposing,
@@ -40,12 +47,14 @@ impl<'a, X, K> Collector<'a, X, K> {
             made,
             taken: Vec::new(),
             size: 0,
+            declared,
+            emitted: Vec::new(),
         }
     }
 
-    /// What was taken, in the order in which it was made.
-    pub(crate) fn into_taken(self) -> Vec<Proposal> {
-        self.taken
+    /// The proposals and the events that were taken, each in the order in which they were made.
+    pub(crate) fn into_taken(self) -> (Vec<Proposal>, Vec<Emission>) {
+        (self.taken, self.emitted)
     }
 }
 
@@ -76,6 +85,15 @@ impl<X: InsertionMarkup, K: KeptSnippets> Surroundings for Collector<'_, X, K> {
             self.size = size;
         }
         self.taken.push(proposal);
+        Ok(())
+    }
+
+    fn emit(&mut self, event: &[u8]) -> Result<(), EmitRefusal> {
+        if self.emitted.len() == EmitLimits::EVENTS {
+            return Err(EmitRefusal::TooMany);
+        }
+        let emission = Emission::parse(event, self.declared)?;
+        self.emitted.push(emission);
         Ok(())
     }
 }

@@ -7,11 +7,12 @@ use std::collections::BTreeMap;
 use application::extensions::{Call, Invocation, Surroundings};
 use domain::content::ContentKind;
 use domain::extension::{
-    Access, Capability, Ending, EntryPoint, Event, HostCall, InvocationLimits, Need,
+    Access, Capability, Ending, EntryPoint, Event, EventName, HostCall, InvocationLimits, Need,
 };
 use domain::proposal::{ProposalLimits, ProposalRefusal};
 use domain::repository::CommitId;
 
+use super::emitting::told;
 use super::verdict;
 use crate::fakes::FakeSurroundings;
 use crate::packages::modules;
@@ -160,6 +161,17 @@ fn taken() -> Vec<ProposalSample> {
             }
         })
         .collect();
+    // As when it handles the event during which that of the plugin was emitted.
+    samples.push(ProposalSample {
+        call: told(EventName::RequestReceived),
+        proposed: proposed.clone(),
+        ..sample(
+            "proposes when it handles an event of a plugin",
+            &both,
+            &propose_both,
+            ended(200),
+        )
+    });
     samples.push(ProposalSample {
         proposed: vec![(HostCall::ResponsePropose, HTML.to_owned())],
         ..sample(
@@ -259,6 +271,15 @@ fn not_allowed() -> Vec<ProposalSample> {
             }
         })
         .collect();
+    samples.push(ProposalSample {
+        call: told(EventName::ResponseSent),
+        ..sample(
+            "proposes when a plugin tells of something after an answer was sent",
+            "",
+            &both(-1),
+            out_of_phase.clone(),
+        )
+    });
     samples.push(ProposalSample {
         module: module(EntryPoint::Start, 1, "", &both(-1)),
         call: Call::start(&InvocationLimits::STANDARD),

@@ -1,6 +1,8 @@
 # How `cargo nextest` runs the tests (docs/contributing/engineering-standards.md, Tests and coverage).
 # `cargo xtask check` runs both profiles: `tests` the default one, `timing` the other.
 
+experimental = ["setup-scripts"]
+
 # Every test but the timing tests, which are those in a module named `timing` or `*_timing`.
 [profile.default]
 default-filter = "not test(timing::)"
@@ -14,3 +16,16 @@ slow-timeout = { period = "60s", terminate-after = 2 }
 default-filter = "test(timing::)"
 test-threads = 1
 slow-timeout = { period = "60s", terminate-after = 10 }
+
+# On Linux, the tests that compare the times of bodies of several sizes keep the memory that they
+# free. Otherwise the system hands out large bodies' memory anew each time, page by page, which takes
+# time out of proportion to the size on some machines, and says nothing of the work that is compared.
+# One arena, as the system's allocator keeps large memory only in the first, and tests run on other
+# threads. Only these tests: others measure the memory of the servers that they start.
+[scripts.setup.keep-memory]
+command = ["sh", "-c", "printf 'MALLOC_ARENA_MAX=1\nMALLOC_MMAP_THRESHOLD_=4000000000\nMALLOC_TRIM_THRESHOLD_=8000000000\n' >> \"$NEXTEST_ENV\""]
+
+[[profile.timing.scripts]]
+platform = 'cfg(target_os = "linux")'
+filter = "package(adapter-markup) & test(complexity_timing::)"
+setup = "keep-memory"

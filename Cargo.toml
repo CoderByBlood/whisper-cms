@@ -20,7 +20,8 @@ clap = { version = "4.6", features = ["derive"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Decimals are read exactly: plugins exchange them (specs/081-plugin-events research R9).
+serde_json = { version = "1", features = ["float_roundtrip"] }
 syn = { version = "3", features = ["full", "visit", "parsing"] }
 toml = "1.2"
 # Observability (specs/003-observability-errors/plan.md, Dependency Register).

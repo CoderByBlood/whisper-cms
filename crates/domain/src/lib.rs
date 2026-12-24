@@ -12,6 +12,7 @@ pub mod extension;
 pub mod html;
 pub mod ingress;
 pub mod media;
+pub mod plugin_event;
 pub mod policy;
 pub mod proposal;
 pub mod redirect;

@@ -16,6 +16,7 @@ pub struct FakeSandbox {
     refused: BTreeMap<Vec<u8>, String>,
     lookups: BTreeMap<Vec<u8>, Vec<String>>,
     proposals: BTreeMap<Vec<u8>, Vec<(HostCall, String)>>,
+    emissions: BTreeMap<Vec<u8>, Vec<String>>,
     // Interior mutability: the port works through `&self`, and tests inspect the calls afterwards.
     // A `Mutex` keeps the fake `Sync`.
     state: Mutex<State>,
@@ -66,6 +67,15 @@ impl FakeSandbox {
             .map(|(call, proposal)| (*call, (*proposal).to_owned()))
             .collect();
         self.proposals.insert(module.to_vec(), proposals);
+        self
+    }
+
+    /// A fake in which every run of `module` that handles an event emits `events`, one after the
+    /// other, if it is granted that and the call allows it.
+    #[must_use]
+    pub fn emitting(mut self, module: &[u8], events: &[&str]) -> Self {
+        let events = events.iter().map(|one| (*one).to_owned()).collect();
+        self.emissions.insert(module.to_vec(), events);
         self
     }
 
@@ -122,6 +132,27 @@ impl FakeSandbox {
     }
 }
 
+/// Emits `events` in `call` with `access` to `surroundings`, and counts in `result` what became of
+/// those that are not taken.
+fn emit(
+    events: &[String],
+    call: &Call,
+    access: &Access,
+    surroundings: &mut impl Surroundings,
+    result: &mut Invocation,
+) {
+    let (emit, capability) = (HostCall::EventsEmit, Capability::EmitEvents);
+    for event in events.iter().filter(|_| call.event.is_some()) {
+        if !call.allows(emit) {
+            *result.out_of_phase.entry(emit).or_default() += 1;
+        } else if !access.granted().contains(&capability) {
+            *result.denied.entry(capability).or_default() += 1;
+        } else if let Err(refusal) = surroundings.emit(event.as_bytes()) {
+            *result.not_emitted.entry(refusal).or_default() += 1;
+        }
+    }
+}
+
 /// Why one of `replies` ends the call, if one does.
 fn bad(replies: &[Result<String, LookupRefusal>]) -> Option<String> {
     replies.iter().find_map(|reply| match reply {
@@ -173,6 +204,8 @@ impl Sandbox for FakeSandbox {
         for refusal in answers.into_iter().filter_map(Result::err) {
             *result.refused.entry(refusal).or_default() += 1;
         }
+        let events = self.emissions.get(module).map_or(&[][..], Vec::as_slice);
+        emit(events, call, access, surroundings, &mut result);
         result
     }
 }

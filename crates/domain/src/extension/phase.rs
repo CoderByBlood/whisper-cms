@@ -71,7 +71,7 @@ impl Phase {
                 HostCall::LogWrite
             ) | (
                 Self::Propose | Self::Finalize | Self::System,
-                HostCall::EventsRead
+                HostCall::EventsRead | HostCall::EventsEmit
             ) | (
                 Self::Propose,
                 HostCall::ResponsePropose | HostCall::ScriptPropose
@@ -111,6 +111,9 @@ pub enum HostCall {
     ResponsePropose,
     /// `whispercms:script.propose`.
     ScriptPropose,
+    /// `whispercms:plugin-events.emit`. What handles an event of a plugin may not make it, whatever
+    /// its phase (specs/081-plugin-events research R5).
+    EventsEmit,
 }
 
 impl HostCall {
@@ -126,6 +129,7 @@ impl HostCall {
         Self::ContentRead,
         Self::ResponsePropose,
         Self::ScriptPropose,
+        Self::EventsEmit,
     ];
 
     /// The name in metrics and documentation.
@@ -142,6 +146,7 @@ impl HostCall {
             Self::ContentRead => "content.read",
             Self::ResponsePropose => "response.propose",
             Self::ScriptPropose => "script.propose",
+            Self::EventsEmit => "plugin-events.emit",
         }
     }
 }
@@ -179,5 +184,36 @@ impl RequestBudget {
         let work = (self.work / count).min(limits.work);
         let time = (self.time / divisor).min(limits.time);
         (work, time)
+    }
+
+    /// The least work and time that a call may get which an event of a plugin causes
+    /// (specs/081-plugin-events research R6).
+    pub const LEAST_PART: (u64, Duration) = (100_000, Duration::from_micros(100));
+
+    /// The work and time of each of `calls` calls that the events of one handler cause: an equal part
+    /// of what that handler `left` of its share, and never more than one invocation may take under
+    /// `limits`. Nothing if there are no calls, or if a part would be less than [`Self::LEAST_PART`].
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use domain::extension::{InvocationLimits, RequestBudget};
+    ///
+    /// let left = (10_000_000, Duration::from_millis(10));
+    /// let parts = |calls| RequestBudget::parts(left, calls, &InvocationLimits::STANDARD);
+    /// assert_eq!(parts(5), Some((2_000_000, Duration::from_millis(2))));
+    /// assert_eq!(parts(1_000), None);
+    /// ```
+    #[must_use]
+    pub fn parts(
+        left: (u64, Duration),
+        calls: usize,
+        limits: &InvocationLimits,
+    ) -> Option<(u64, Duration)> {
+        let work = left
+            .0
+            .checked_div(u64::try_from(calls).unwrap_or(u64::MAX))?;
+        let time = left.1 / u32::try_from(calls).unwrap_or(u32::MAX);
+        let enough = work >= Self::LEAST_PART.0 && time >= Self::LEAST_PART.1;
+        enough.then(|| (work.min(limits.work), time.min(limits.time)))
     }
 }

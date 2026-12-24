@@ -24,7 +24,9 @@ mod voice;
 
 pub use access::Access;
 pub use capability::{Capability, Need, Requests};
-pub use events::{Event, EventLimits, EventName, REQUEST_HEADERS, RESPONSE_HEADERS, Subscriptions};
+pub use events::{
+    Event, EventLimits, EventName, REQUEST_HEADERS, RESPONSE_HEADERS, Subscriber, Subscriptions,
+};
 pub use health::{Admission, Health, QuarantineChange};
 pub use interface::{EntryPoint, HostFunction, Import, Item, Misuse, ModuleShape};
 pub use limits::{Ending, InvocationLimits};
@@ -34,7 +36,7 @@ pub use order::PluginOrder;
 pub use path::{FileRole, PackagePath};
 pub use phase::{HostCall, Phase, RequestBudget};
 pub use version::{ExtensionVersion, HostInterface, HostRequirement, Incompatible};
-pub use voice::{Allowance, Voice};
+pub use voice::{Allowance, Voice, Warning};
 
 /// The folder of the site repository that holds the installed packages.
 pub const EXTENSIONS_DIRECTORY: &str = "extensions";

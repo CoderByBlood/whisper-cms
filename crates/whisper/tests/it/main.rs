@@ -14,6 +14,8 @@ mod serving;
 mod site;
 #[path = "support/site_repository.rs"]
 mod site_repository;
+#[path = "support/tellers.rs"]
+mod tellers;
 #[path = "support/terminal.rs"]
 mod terminal;
 #[path = "support/themes.rs"]
@@ -40,6 +42,14 @@ mod index_interrupt;
 mod index_timing;
 mod init;
 mod integrity;
+mod plugin_events_docs;
+mod plugin_events_grants;
+mod plugin_events_mismatch;
+mod plugin_events_order;
+mod plugin_events_proposals;
+mod plugin_events_sdk;
+mod plugin_events_serve;
+mod plugin_events_timing;
 mod policy;
 mod proposals_detour;
 mod proposals_development;

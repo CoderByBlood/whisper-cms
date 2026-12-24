@@ -5,13 +5,15 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use crate::plugin_event::{Values, judge};
 use crate::theme::{Found, Item, Listing, Request, Site};
-use crate::{Event, Host, Level, Proposal, ProposeError};
+use crate::{EmitError, Event, Host, Level, PluginEvent, Proposal, ProposeError};
 
 /// A [`Host`] and a [`Site`] for native unit tests: it records the lines that a handler writes, and
 /// gives the event, the request, and the content that it was set up with.
 ///
-/// It keeps proposals as they were made, those of scripts too.
+/// It keeps proposals as they were made, those of scripts too. Of the events that a plugin emits it
+/// refuses those that are too many or too large, as a server does.
 ///
 /// It decides nothing as a server does: it neither checks phases and proposals, nor cuts lines,
 /// nor counts work. To run a plugin as a server would, use `whisper extension test` or the crate
@@ -45,6 +47,10 @@ pub struct Recorder {
     unproposed: Option<ProposeError>,
     /// The proposals that it took.
     proposals: RefCell<Vec<Proposal>>,
+    /// What it says to every event that is emitted, if it takes none.
+    unsent: Option<EmitError>,
+    /// The events that it took.
+    emitted: RefCell<Vec<(String, Values)>>,
     /// What the last lookup gave.
     lookup: RefCell<Vec<u8>>,
     /// The answers that were given.
@@ -160,6 +166,22 @@ impl Recorder {
         self.proposals.borrow().clone()
     }
 
+    /// The same host, which takes no event of the plugin, and says `error` to each.
+    #[must_use]
+    pub fn refusing_events(mut self, error: EmitError) -> Self {
+        self.unsent = Some(error);
+        self
+    }
+
+    /// The events of the type `E` that were emitted, in order.
+    #[must_use]
+    pub fn emitted<E: PluginEvent>(&self) -> Vec<E> {
+        let all = self.emitted.borrow();
+        let of = all.iter().filter(|(name, _)| name == E::NAME);
+        of.filter_map(|(_, values)| E::from_values(values).ok())
+            .collect()
+    }
+
     /// The answers that the host was given, in order, as JSON. Calling a handler gives its answer to
     /// the test, not to the host.
     #[doc(hidden)]
@@ -218,6 +240,18 @@ impl Host for Recorder {
 
     fn write_script(&self, proposal: &[u8]) -> i32 {
         self.write_proposal(proposal)
+    }
+
+    fn write_event(&self, event: &[u8]) -> i32 {
+        let mut emitted = self.emitted.borrow_mut();
+        let judged = self.unsent.map_or_else(
+            || judge(event, emitted.len()).map_err(EmitError::Refused),
+            Err,
+        );
+        judged.map_or_else(EmitError::number, |event| {
+            emitted.push(event);
+            0
+        })
     }
 }
 

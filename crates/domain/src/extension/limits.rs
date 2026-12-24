@@ -69,6 +69,9 @@ pub enum Ending {
     },
     /// There was no free place for it in time. Nothing of it ran.
     Busy,
+    /// It handled an event of another plugin, and used up the part of the work or time that this
+    /// plugin left it (specs/081-plugin-events FR-019). What it did has no effect.
+    UsedUp,
 }
 
 impl Ending {
@@ -76,7 +79,7 @@ impl Ending {
     #[must_use]
     pub const fn is_failure(&self) -> bool {
         match self {
-            Self::Completed | Self::Busy => false,
+            Self::Completed | Self::Busy | Self::UsedUp => false,
             Self::Fault { .. } | Self::OutOfWork | Self::OutOfTime | Self::BadAnswer { .. } => true,
         }
     }
@@ -91,6 +94,7 @@ impl Ending {
             Self::OutOfTime => "out-of-time",
             Self::BadAnswer { .. } => "bad-answer",
             Self::Busy => "busy",
+            Self::UsedUp => "used-up",
         }
     }
 }
@@ -105,6 +109,7 @@ impl std::fmt::Display for Ending {
             Self::OutOfTime => f.write_str("took longer than an extension may at a time"),
             Self::BadAnswer { reason } => write!(f, "gave an answer that cannot be used: {reason}"),
             Self::Busy => f.write_str("found no free place, as too many extensions were running"),
+            Self::UsedUp => f.write_str("used up what the sender of an event left for it"),
         }
     }
 }

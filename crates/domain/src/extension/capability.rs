@@ -8,6 +8,8 @@ use std::fmt;
 pub enum Capability {
     /// To propose scripts from granted addresses. It takes [`Self::ProposeResponses`] too.
     AddScripts,
+    /// To send events to other plugins (specs/081-plugin-events FR-020).
+    EmitEvents,
     /// To write lines to the site's log.
     Log,
     /// To receive the events of visitors' requests (specs/022-event-bus-phases research R3).
@@ -22,6 +24,7 @@ impl Capability {
     /// Every capability there is.
     pub const ALL: &'static [Self] = &[
         Self::AddScripts,
+        Self::EmitEvents,
         Self::Log,
         Self::ObserveRequests,
         Self::ProposeResponses,
@@ -37,6 +40,7 @@ impl Capability {
             Self::ReadContent => "read-content",
             Self::ProposeResponses => "propose-responses",
             Self::AddScripts => "add-scripts",
+            Self::EmitEvents => "emit-events",
         }
     }
 
@@ -63,6 +67,7 @@ impl Capability {
             Self::ReadContent => Some("whispercms:content"),
             Self::ProposeResponses => Some("whispercms:response"),
             Self::AddScripts => Some("whispercms:script"),
+            Self::EmitEvents => Some("whispercms:plugin-events"),
         }
     }
 
@@ -72,7 +77,11 @@ impl Capability {
         match self {
             Self::Log => "write lines to the site's log",
             Self::ObserveRequests => {
-                "receive the method, path, query, and some headers of each visitor request"
+                "receive the method, path, query, and some headers of each visitor request, and what \
+                 other plugins tell about requests"
+            }
+            Self::EmitEvents => {
+                "send events to other plugins, which can tell them about visitors' requests"
             }
             Self::ReadContent => "read all published content of the site",
             Self::ProposeResponses => {

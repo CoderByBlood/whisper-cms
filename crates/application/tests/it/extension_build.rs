@@ -1,7 +1,7 @@
 //! Contract tests for building a plugin project into its package folder
 //! (specs/024-extension-sdk/contracts/library-api.md, research R10, R11).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use application::configuration::Invalid;
@@ -13,6 +13,9 @@ use domain::extension::project::{Built, Language};
 use domain::extension::{
     Capability, EventName, ExtensionKind, HostRequirement, Import, Item, ModuleShape, Need,
     PackageLimits, PackagePath,
+};
+use domain::plugin_event::{
+    Declaration, EventShape, LocalEventName, PluginEventName, ValueName, ValueUse,
 };
 use domain::template::TemplateLanguage;
 use domain::theme::{Route, Routes};
@@ -47,6 +50,8 @@ fn project(language: Language, settings: RawSettings, host: &str) -> FakeProject
             .map(|host_interface| Built {
                 module: modules::echoing(1),
                 handled: BTreeSet::from([EventName::RequestReceived]),
+                emits: BTreeMap::new(),
+                listens: BTreeMap::new(),
                 routes: None,
                 host_interface,
             })
@@ -582,4 +587,48 @@ fn what_a_project_says_of_scripts_and_themes_is_checked() {
         refused.as_ref().err().map(problems),
         Some(vec![problem("unknown-setting", "accepts")])
     );
+}
+
+/// `count` events that a plugin emits, called `a0`, `a1`, and so on.
+fn emitting(count: usize) -> BTreeMap<LocalEventName, Declaration> {
+    (0..count)
+        .filter_map(|one| LocalEventName::new(&format!("a{one}")).ok())
+        .map(|name| (name, Declaration::default()))
+        .collect()
+}
+
+/// specs/081-plugin-events/contracts/sdk.md, *Build*: the manifest says what the module does.
+#[test]
+fn the_manifest_has_the_events_of_plugins_that_the_module_says() {
+    let used = ValueName::new("product")
+        .ok()
+        .zip(ValueUse::parse("text[]?").ok());
+    let shape = EventShape::new(used).unwrap();
+    let paid = PluginEventName::parse("acme/till:paid").unwrap();
+    let mut settings = raw();
+    settings.optional = vec!["acme/till:paid".to_owned(), "log".to_owned()];
+    let telling = |emits: usize| {
+        let mut project = project(Language::Rust, settings.clone(), "^0.3");
+        project.compiled = project.compiled.map(|built| Built {
+            handled: BTreeSet::new(),
+            emits: emitting(emits),
+            listens: BTreeMap::from([(paid.clone(), shape.clone())]),
+            ..built
+        });
+        Bench::new(project).build()
+    };
+    let manifest = telling(50).unwrap().manifest;
+    assert_eq!(manifest.emits, emitting(50));
+    let listens = manifest.listens.get(&paid).unwrap();
+    assert_eq!((listens.need, &listens.shape), (Need::Optional, &shape));
+    assert_eq!(manifest.host.to_string(), "^0.3.3");
+    let requests: Vec<_> = manifest.capabilities.into_iter().collect();
+    let expected = [
+        (Capability::EmitEvents, Need::Required),
+        (Capability::Log, Need::Optional),
+        (Capability::ObserveRequests, Need::Optional),
+    ];
+    assert_eq!(requests, expected);
+    let error = telling(51).unwrap_err();
+    assert_eq!(problems(&error).len(), 1, "{error}");
 }

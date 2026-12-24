@@ -113,7 +113,7 @@ where
     let wanted = Wanted {
         kind: described.kind,
         requests: described.requests.clone(),
-        events: described.events.clone(),
+        handles: described.handles,
     };
     problems.extend(describe_problems(described, &contents, folder));
     let path = at(folder, PackagePath::MODULE);

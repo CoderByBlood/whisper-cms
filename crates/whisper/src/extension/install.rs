@@ -16,12 +16,14 @@ use application::telemetry::Metrics;
 use serde_json::json;
 
 use super::report::{
-    Done, Refusal, capabilities, events, extension_json, origin, refusals, routes, title,
+    Done, Refusal, capabilities, events, extension_json, origin, plugin_events_of, refusals,
+    routes, tell, title,
 };
 use super::{package_folder, ports, resolved};
 use crate::cli::ExtensionInstallArgs;
 use crate::instance::{current_directory, overrides, settings_location};
 use crate::report::ExitStatus;
+use crate::validate::notices_json;
 
 /// Installs the package.
 pub fn run(args: &ExtensionInstallArgs, metrics: &impl Metrics) -> Result<Done, Refusal> {
@@ -57,6 +59,7 @@ pub fn run(args: &ExtensionInstallArgs, metrics: &impl Metrics) -> Result<Done, 
               away was put back first\n",
         );
     }
+    tell(args.format, &installed.notices);
     let path = installed
         .place
         .as_str()
@@ -77,6 +80,7 @@ pub fn run(args: &ExtensionInstallArgs, metrics: &impl Metrics) -> Result<Done, 
             "path": path,
             "replaced_version": replaced,
             "recovered": installed.recovered,
+            "notices": notices_json(&installed.notices),
         }),
     })
 }
@@ -124,6 +128,7 @@ fn text(installed: &Installed, path: &str) -> String {
         none if none.is_empty() => none,
         some => format!("capabilities\n{some}"),
     } + &events(package)
+        + &plugin_events_of(manifest)
         + &routes(package)
         + &refusals(manifest);
     let what = match &installed.outcome {

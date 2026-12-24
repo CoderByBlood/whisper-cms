@@ -284,6 +284,11 @@ capabilities = ["log"]
 An address in `scripts` is an `https://` one without a user name, a query, or a fragment. One that ends in `/`, such as `https://stats.example/js/`, permits
 everything below it; any other permits only itself. Whoever controls such an address controls what your visitors see and can read what they enter on a page.
 
+Two capabilities decide what plugins learn of your visitors. `observe-requests` lets a plugin receive the method, path, query, and some headers
+of each visitor request, and what other plugins tell about requests. `emit-events` lets a plugin
+send events to other plugins, which can tell them about visitors' requests. What a plugin emits while a visitor's request is handled reaches only plugins that have `observe-requests`, so no plugin can pass on what
+you did not permit the other to see ([events of plugins](extensions.md#who-is-told-and-when)).
+
 Every extension is named by its full name. There are no grants for all extensions or for all of one
 publisher, so installing another extension never gives it anything. A grant applies from the next
 start of a server on. Grants say what an extension can reach, and an extension's roles say what it may do

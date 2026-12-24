@@ -147,6 +147,7 @@ Which of the four ways a site is served follows from the settings, and a way tha
    - Plugins subscribed to those events handle them in their sandboxes, under the host's execution budget.
    - Today every admitted request is taken through the phases of `RequestPhases` (AD-081). In *observe*, the web server finds what is at the address; in *propose*, the handlers of `request.received` and `content.resolved` run, in this order, before the page is made; those of `response.answering` run at the end of *answer* (AD-094). Facts are gathered only when some handler subscribes. Their data passes only listed headers (AD-083). They share 40 million units and 50 ms in equal shares.
    - What they propose is checked at once: a handler learns from a number whether its proposal was taken. The proposals of a handler that fails are dropped (AD-097).
+   - A handler may emit events of its plugin, each checked at once against the manifest. When all handlers of the current event have ended, the bus sends them, before the next event: in the order in which they were emitted, each to those who listen in the order of plugins (AD-102). These calls share what the emitting handler left of its own share (AD-104), and only plugins with `observe-requests` hear of them. What they propose counts like any other proposal of this phase.
    - Then the first status or redirect that the theme accepts is decided (AD-100). A redirect is the answer. With a status, the theme's page for *not found* is made, with that status, and it is told nothing of what was found. Media, assets, and the site's own redirects are never affected.
 
 4. **Content Resolution**
@@ -175,7 +176,7 @@ Which of the four ways a site is served follows from the settings, and a way tha
    - Waits for all plugin event processing to finish or exhaust its budget.
    - The web server writes headers and body to the response stream.
    - Returns finalized response to the user.
-   - *Finalize* runs when the body is dropped, written to its end or cut short because the visitor went away: on a blocking thread, the handlers of `response.sent` get the status, the bytes sent, whether they were all sent, and the time, within a budget of their own. The visitor does not wait for them; a server that stops does (6.2).
+   - *Finalize* runs when the body is dropped, written to its end or cut short because the visitor went away: on a blocking thread, the handlers of `response.sent` get the status, the bytes sent, whether they were all sent, and the time, within a budget of their own. The visitor does not wait for them; a server that stops does (6.2). At most half as many requests are finalized at the same moment as the machine can do things at once; the others wait for their place without a thread, so that this work never takes the threads or most of the processors from visitors who wait for an answer.
 
 **Key Safeguards:**
 - Extension execution isolated from core logic in WebAssembly sandboxes.
@@ -258,9 +259,10 @@ Which of the four ways a site is served follows from the settings, and a way tha
 2. The Event Bus rules determine the subscribed handlers and their order from the registrations made at startup: one after another, those that `site.plugin_order` names first and in its order, then the others in the order of their names (AD-101).
 3. The extension host invokes each handler in its sandbox with bounded memory and execution time: `whispercms_event(event, length)`, within its share of the budget (AD-081).
 4. The handler reads the event data with `read`, as canonical JSON (AD-082), and may call the host interfaces its capabilities and its phase allow.
-5. A Plugin handler makes response proposals with `propose`; a Theme handler issues render and write commands. Either may submit change proposals, which the core decides through the policy engine (see 6.6, step 6).
+5. A Plugin handler makes response proposals with `propose`, and tells other plugins what happened with `emit`; a Theme handler issues render and write commands. Either may submit change proposals, which the core decides through the policy engine (see 6.6, step 6).
 6. The host validates each proposal when it is made, and what a Theme handler returns. Calls outside the granted capabilities are denied and logged.
 7. The core waits for the handlers of that stage to complete, or to exhaust their budget, before proceeding to the next stage.
+8. Before it proceeds, it sends the events that the plugins of this stage emitted: `whispercms_event` with the number 7, and as data only the values that the listener's manifest names (AD-102, AD-103). Their handlers cannot emit.
 
 **Properties:**
 - Typed events and commands instead of imperative callbacks or global hooks.

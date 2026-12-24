@@ -114,6 +114,9 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-099 | Scripts need a capability of their own, whose grant names their addresses | Nobody lets foreign code run in visitors' browsers without knowing |
 | AD-100 | A status or redirect of a plugin is decided before the page is made | The page always suits its status, and what is hidden never reaches the theme |
 | AD-101 | The administrator orders plugins in the site configuration | Who wins is one reviewed line, not a race between plugins |
+| AD-102 | Events of plugins are commands, sent after the current event, one level deep | Plugins build on each other without calling each other, and nothing can go in circles |
+| AD-103 | A subscription names the values it uses, and is matched by them, not by versions | An event can grow without breaking anyone, and a real mismatch is found before a server answers |
+| AD-104 | The emitter pays for those who listen from its own share | A plugin that emits much takes nothing from the others |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -1839,3 +1842,55 @@ The handlers of an event ran in the order of names. Now the order decides who wi
 **Consequences:**  
 - A new plugin comes after those that are named, whatever its name is.  
 - A plugin cannot ask to be before another; its guide can.
+
+## 9.103 AD-102 — Events of Plugins Are Commands, Sent After the Current Event
+**Context:**  
+Plugins want to build on each other: a shop says that something was sold, and others count it or send a message. In WordPress, one plugin calls hooks of its own, and the others run inside it, with its rights, its time, and every circle that comes of it.
+
+**Decision:**  
+A plugin declares its events in its manifest, and `emit` hands one to the host, which checks it and copies it. When all handlers of the current event of WhisperCMS have ended, and before the next one, the bus sends what was emitted, in a fixed order. A handler of such an event may do what its phase allows, but not emit. If the emitting handler fails, nothing of it is sent.
+
+**Rationale:**  
+- No plugin runs inside another, waits for another, or learns whether anyone listens.  
+- One level is enough for what hooks of plugins are used for, and circles are impossible instead of limited.  
+- The same events come in the same order everywhere.  
+- Rejected: a call from plugin to plugin (the constitution forbids it); sending at once (a handler inside a handler); several levels with a limit (circles that stop at a number, and a budget that nobody can foresee); a queue that outlives the request (needs a store, and is a task for agents and scheduled work).
+
+**Consequences:**  
+- A plugin cannot ask another for an answer.  
+- What is emitted in `response.answering` comes too late for a status or a redirect.  
+- While a request is handled, only plugins with `observe-requests` hear, so no plugin passes on what the site did not permit (AD-083).
+
+## 9.104 AD-103 — A Subscription Names the Values It Uses
+**Context:**  
+Two plugins of different authors are updated at different times. Someone must notice when they no longer fit.
+
+**Decision:**  
+A subscription names the event by its full name, and the values that it uses with their types. It fits when the other plugin declares them so. Other values are neither compared nor handed over. A required subscription that does not fit keeps the plugin from being loaded, and so, in turn, those that need its events; an optional one is left out.
+
+**Rationale:**  
+- An event can get more values, and nobody has to do anything.  
+- The declaration, the check, and the types in the code of both languages are one thing.  
+- A plugin gets no more than it said it reads.  
+- Rejected: versions of events, or of the other plugin (they say that something changed, not whether it matters); checking when the event is sent (visitors would find the mistake).
+
+**Consequences:**  
+- A value that is taken away or gets another type breaks those that use it (R-32); a new event beside the old one does not.  
+- What an event means can change without its types, and no check finds that.
+
+## 9.105 AD-104 — The Emitter Pays for Those Who Listen
+**Context:**  
+One handler can emit 16 events, and many plugins can listen to each. The handlers of a request share 40 million units and 50 ms (AD-081).
+
+**Decision:**  
+The calls that the events of one handler cause share equally what that handler left of its own work and time. If a part would be less than 100,000 units or 0.1 ms, none of the calls is made. A listener that uses up its part is stopped, which is no failure and does not lead to quarantine.
+
+**Rationale:**  
+- The budget of a request stays what it was, and no other plugin has less because of an event.  
+- A plugin cannot bring another into quarantine by leaving it too little.  
+- All or none is easier to understand than a list that ends somewhere.  
+- Rejected: a budget of its own for events (requests would wait longer); a part of everyone's share (a plugin could slow others by emitting).
+
+**Consequences:**  
+- A plugin with many listeners does well to end soon; the guide says so.  
+- How much time is left depends on the machine, and how much work does not. Both are told in the log and in `whisper.extension.handled`.

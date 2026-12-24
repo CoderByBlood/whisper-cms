@@ -358,35 +358,59 @@ fn greedy_with(
 /// WebAssembly's text form. It imports only what it uses.
 #[must_use]
 pub fn proposing(proposals: &[(EventName, &str, &str)], end: &str) -> Vec<u8> {
-    let data = proposals.iter().map(|(_, _, proposal)| *proposal);
-    let data = data.collect::<Vec<_>>().concat();
+    let actions = proposals.iter();
+    let actions = actions.map(|(event, function, proposal)| (event.number(), *function, *proposal));
+    acting(&actions.collect::<Vec<_>>(), end)
+}
+
+/// The functions that a module of [`acting`] calls with a text: what it calls each, and its module and
+/// name in the host interface.
+const ACTIONS: [(&str, &str, &str); 3] = [
+    ("response", "response", "propose"),
+    ("script", "script", "propose"),
+    ("emit", "plugin-events", "emit"),
+];
+
+/// A plugin's module that takes each of `actions` when the event with its number happens: `response` or
+/// `script` to propose the text, `emit` to emit it, or `echo` to write the event's data to the log as a warning, which
+/// a server shows without being asked.
+/// Then it does what `end` says in WebAssembly's text form. It imports only what it uses.
+#[must_use]
+pub fn acting(actions: &[(i32, &str, &str)], end: &str) -> Vec<u8> {
+    let data: String = actions.iter().map(|(_, _, text)| *text).collect();
     let escaped: Vec<_> = data.bytes().map(|byte| format!("\\{byte:02x}")).collect();
+    // What is read comes after the texts.
+    let room = (data.len() / 65_536 + 1) * 65_536;
     let mut at = 0;
-    let calls: Vec<_> = proposals
-        .iter()
-        .map(|(event, function, proposal)| {
-            let from = at;
-            at += proposal.len();
+    let calls = actions.iter().map(|(event, function, text)| {
+        let call = if *function == "echo" {
             format!(
-                "(if (i32.eq (local.get $event) (i32.const {})) (then
-                    (drop (call ${function} (i32.const {from}) (i32.const {})))))",
-                event.number(),
-                proposal.len()
+                "(call $write (i32.const 2) (i32.const {room})
+                    (call $read (i32.const {room}) (i32.const 65536)))"
             )
-        })
-        .collect();
-    let imports = ["response", "script"].iter().filter(|name| {
-        let mut used = proposals.iter();
-        used.any(|(_, function, _)| function == *name)
+        } else {
+            let length = text.len();
+            format!("(call ${function} (i32.const {at}) (i32.const {length}))")
+        };
+        at += text.len();
+        format!("(if (i32.eq (local.get $event) (i32.const {event})) (then (drop {call})))")
     });
-    let imports: Vec<_> = imports
-        .map(|name| {
+    let calls: Vec<_> = calls.collect();
+    let uses = |wanted: &str| actions.iter().any(|(_, function, _)| *function == wanted);
+    let called = ACTIONS.iter().filter(|(function, ..)| uses(function));
+    let mut imports: Vec<_> = called
+        .map(|(function, module, name)| {
             format!(
-                "(import \"whispercms:{name}\" \"propose\"
-                    (func ${name} (param i32 i32) (result i32)))"
+                "(import \"whispercms:{module}\" \"{name}\"
+                    (func ${function} (param i32 i32) (result i32)))"
             )
         })
         .collect();
+    if uses("echo") {
+        let both = r#"(import "whispercms:events" "read" (func $read (param i32 i32) (result i32)))
+            (import "whispercms:log" "write" (func $write (param i32 i32 i32) (result i32)))"#;
+        imports.push(both.to_owned());
+    }
     text(&format!(
         r#"(module
             {}
@@ -394,8 +418,8 @@ pub fn proposing(proposals: &[(EventName, &str, &str)], end: &str) -> Vec<u8> {
             (data (i32.const 0) "{}")
             (func (export "whispercms_event") (param $event i32) (param i32) {} {end}))"#,
         imports.concat(),
-        data.len() / 65_536 + 1,
+        room / 65_536 + 1,
         escaped.concat(),
-        calls.concat()
+        calls.concat(),
     ))
 }

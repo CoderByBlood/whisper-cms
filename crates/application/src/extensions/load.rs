@@ -8,14 +8,15 @@ use std::time::{Duration, Instant};
 
 use domain::configuration::Fingerprint;
 use domain::extension::{
-    Access, Ending, EntryPoint, ExtensionKind, InvocationLimits, ModuleLimits, Need, PackagePath,
-    PluginOrder,
+    Access, EXTENSIONS_DIRECTORY, Ending, EntryPoint, ExtensionKind, InvocationLimits,
+    ModuleLimits, Need, PackagePath, PluginOrder,
 };
 use domain::policy::{ExtensionId, PolicySet};
 
 use super::contents::at;
 use super::installed::{Candidate, each_portion};
 use super::invoke::{Told, count};
+use super::matching::settle;
 use super::review::not_granted;
 use super::{
     Call, CheckError, CheckPorts, CheckedPackage, ExtensionState, Invocation, ModuleReader,
@@ -192,7 +193,32 @@ where
         }
         refused
     });
+    leave_out_unfit(&mut found, top);
     found
+}
+
+/// Takes the plugins out of `found`, which was loaded from `top`, that require events of others that
+/// do not fit.
+fn leave_out_unfit<L, T>(found: &mut LoadedExtensions<L, T>, top: &Path) {
+    let settled = settle(found.loaded.iter().map(|one| one.package.manifest()));
+    found
+        .loaded
+        .retain(|one| !settled.without.contains(one.id()));
+    for id in &settled.without {
+        let place = format!("{EXTENSIONS_DIRECTORY}/{id}");
+        let folder = top.join(id.publisher().as_str()).join(id.name().as_str());
+        let file = at(&folder, PackagePath::MANIFEST);
+        let unfit = settled.unfit.iter();
+        let unfit = unfit.filter(|one| one.subscriber == *id && one.need == Need::Required);
+        let problems = unfit.map(|one| one.problem(&file)).collect();
+        let error = CheckError::Refused(Invalid::new(problems));
+        found.refused.push(RefusedPackage::of(place, error));
+    }
+    // By folder, as the parts of its path and not their text decide.
+    let parts = |one: &RefusedPackage| -> Vec<String> {
+        one.place.split('/').map(ToOwned::to_owned).collect()
+    };
+    found.refused.sort_by_key(parts);
 }
 
 /// What `access` grants, with `between` in between.

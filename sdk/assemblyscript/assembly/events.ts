@@ -370,6 +370,33 @@ export class SystemStopping {
   }
 }
 
+/**
+ * The data of the event being handled, first asking with room for `capacity` bytes, or `null` with
+ * `events.lastError` saying why, also when it is longer than `most`.
+ */
+export function readObject(capacity: i32, most: i32 = MAX_DATA): Json | null {
+  let data = new Uint8Array(capacity);
+  const length = hostRead(data.dataStart, capacity);
+  if (length < 0) {
+    events.lastError = "out of phase";
+    return null;
+  }
+  if (length > most) {
+    events.lastError = "the data is longer than 16 KiB";
+    return null;
+  }
+  if (length > capacity) {
+    data = new Uint8Array(length);
+    hostRead(data.dataStart, length);
+  }
+  const object = parse(data.subarray(0, length), most);
+  if (object == null || object.kind != Kind.Object) {
+    events.lastError = "the data is not a JSON object";
+    return null;
+  }
+  return object;
+}
+
 /** Reading the event being handled: the command `whispercms:events.read`. */
 export namespace events {
   /** Why the last `read` gave `null`: `"out of phase"`, or what was malformed. */
@@ -383,25 +410,8 @@ export namespace events {
   /** As `read`, first asking with room for `capacity` bytes. */
   export function readWith<E>(capacity: i32): E | null {
     lastError = null;
-    let data = new Uint8Array(capacity);
-    let length = hostRead(data.dataStart, capacity);
-    if (length < 0) {
-      lastError = "out of phase";
-      return null;
-    }
-    if (length > MAX_DATA) {
-      lastError = "the data is longer than 16 KiB";
-      return null;
-    }
-    if (length > capacity) {
-      data = new Uint8Array(length);
-      hostRead(data.dataStart, length);
-    }
-    const object = parse(data.subarray(0, length));
-    if (object == null || object.kind != Kind.Object) {
-      lastError = "the data is not a JSON object";
-      return null;
-    }
+    const object = readObject(capacity);
+    if (object == null) return null;
     const problems = new Problems();
     const event = instantiate<E>();
     event.decode(object, problems);

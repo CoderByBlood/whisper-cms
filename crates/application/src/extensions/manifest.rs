@@ -5,13 +5,14 @@ use std::collections::BTreeSet;
 
 use domain::configuration::{InvalidValue, SchemaVersion};
 use domain::extension::{
-    EventName, ExtensionKind, ExtensionVersion, HomePage, HostRequirement, Manifest, Requests,
-    ShownText, installed_at,
+    ExtensionKind, ExtensionVersion, HomePage, HostRequirement, Manifest, Requests, ShownText,
+    installed_at,
 };
 use domain::policy::ExtensionId;
 use domain::template::TemplateLanguage;
 
 use super::accepts::accepts;
+use super::plugin_events::{emits, listens};
 use super::requests::{events, requests};
 use super::routes::routes;
 use crate::configuration::walk::{Layer, Leaf, Walk, shown, suggestion, take};
@@ -95,6 +96,20 @@ pub const MANIFEST_SCHEMA: &[Field] = &[
         required: false,
         default: None,
         summary: "The events it subscribes to, such as `[\"request.received\"]`; plugins only.",
+    },
+    Field {
+        name: "emits",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "The events it defines for other plugins, each an `[emits.\"<name>\"]` table; plugins only.",
+    },
+    Field {
+        name: "listens",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "The events of other plugins it subscribes to, each a `[listens.\"<publisher>/<plugin>:<name>\"]` table; plugins only.",
     },
     Field {
         name: "routes",
@@ -192,8 +207,8 @@ pub(super) struct ManifestRead {
     pub(super) host: Option<(HostRequirement, Position)>,
     /// The capabilities it requests, unless a problem hides some.
     pub(super) requests: Option<Requests>,
-    /// The events it subscribes to, unless a problem hides some.
-    pub(super) events: Option<BTreeSet<EventName>>,
+    /// Whether it subscribes to any event, unless a problem hides that.
+    pub(super) handles: Option<bool>,
     /// Every problem.
     pub(super) problems: Vec<Problem>,
 }
@@ -252,6 +267,8 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
         })),
         &mut problems,
     );
+    let emits = emits(&walk, kind, capabilities.as_ref(), &mut problems);
+    let listens = listens(&walk, kind, id.as_ref(), &mut problems);
     let routes = take(Some(routes(&walk, kind)), &mut problems);
     let template_language = take(
         walk.leaf("template_language")
@@ -274,6 +291,8 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
             manifest.homepage = homepage;
             manifest.capabilities = capabilities.clone().unwrap_or_default();
             manifest.events = events.clone().unwrap_or_default();
+            manifest.emits = emits.unwrap_or_default();
+            manifest.listens = listens.clone().unwrap_or_default();
             manifest.routes = routes.flatten();
             manifest.template_language = template_language;
             manifest.scripts = scripts.unwrap_or_default();
@@ -286,7 +305,9 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
         kind,
         host: host.zip(place("host_interface")),
         requests: capabilities,
-        events,
+        handles: events
+            .zip(listens)
+            .map(|(events, listens)| !events.is_empty() || !listens.is_empty()),
         problems,
     }
 }

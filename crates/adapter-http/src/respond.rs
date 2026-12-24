@@ -4,8 +4,10 @@
 use std::convert::Infallible;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::net::IpAddr;
+use std::num::NonZero;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread::available_parallelism;
 use std::time::Instant;
 
 use application::extensions::{AnswerFacts, Applied, RequestFacts, RequestPhases, TraceHeaders};
@@ -29,7 +31,7 @@ use crate::ingress::{Admitted, Decided, Ingress, Way};
 use crate::media::deliver;
 use crate::page::{self, Pending, Room};
 use crate::pages::{self, Page};
-use crate::server::{Asked, Port};
+use crate::server::{ANSWERING_THREADS, Asked, Port};
 use crate::stream::{AnswerBody, Content, Finish, Pieces, Sizes};
 use crate::tls::Handshake;
 
@@ -46,10 +48,20 @@ pub(crate) struct Site<A, P, C, M> {
     room: Room,
     /// Each request has a permit until it is finalized.
     unfinished: Arc<Semaphore>,
+    /// The places of requests that are being finalized. The others wait, without a thread.
+    finalizing: Arc<Semaphore>,
 }
 
 /// More requests than can be unfinished at the same moment.
 const REQUESTS: u32 = u32::MAX >> 3;
+
+/// How many requests are finalized at the same moment: half as many as the machine can do things at
+/// once, so that their work leaves room for the visitors who still wait for an answer. At least one,
+/// and never most of the threads that answer.
+fn finalizing() -> usize {
+    let half = available_parallelism().map_or(1, NonZero::get) / 2;
+    half.clamp(1, ANSWERING_THREADS / 4)
+}
 
 impl<A, P, C, M> Site<A, P, C, M> {
     pub(crate) fn new(
@@ -75,6 +87,7 @@ impl<A, P, C, M> Site<A, P, C, M> {
             room,
             // As many as every platform allows: a semaphore holds an eighth of a `usize`.
             unfinished: Arc::new(Semaphore::new(REQUESTS as usize)),
+            finalizing: Arc::new(Semaphore::new(finalizing())),
         }
     }
 
@@ -291,6 +304,7 @@ where
         started,
         runtime: Handle::current(),
         unfinished,
+        places: Arc::clone(&site.finalizing),
     });
     Ok(answer.map(|content| AnswerBody::new(content, share, asking, finish)))
 }

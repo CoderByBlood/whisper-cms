@@ -249,6 +249,13 @@ impl HostInterface {
             capability: Some(Capability::AddScripts),
             ..OF_PLUGIN
         },
+        HostFunction {
+            call: HostCall::EventsEmit,
+            module: "whispercms:plugin-events",
+            capability: Some(Capability::EmitEvents),
+            name: "emit",
+            ..OF_PLUGIN
+        },
     ];
 
     /// The name under which a module exports its memory.

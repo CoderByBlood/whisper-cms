@@ -145,8 +145,27 @@ pub const PROPOSALS_REFUSED: Counter = Counter::new(
     &["reason"],
 );
 
-/// Handlers that a dispatch of an `event` reached; `outcome` is `completed`, `failed`,
-/// `quarantined`, or `busy` (specs/022-event-bus-phases research R11).
+/// Events that plugins emitted and that were taken; `outcome` is `sent`, `unheard` when nobody may
+/// receive it, or `discarded` when its handler failed or left too little for the calls that it would
+/// cause (specs/081-plugin-events contracts/configuration.md).
+pub const EVENTS_EMITTED: Counter = Counter::new(
+    "whisper.events.emitted",
+    Unit::Count,
+    "Events that plugins emitted.",
+    &["outcome"],
+);
+
+/// Events that were refused when they were emitted, by the `reason`, such as `values`.
+pub const EVENTS_REFUSED: Counter = Counter::new(
+    "whisper.events.refused",
+    Unit::Count,
+    "Events of plugins that were refused.",
+    &["reason"],
+);
+
+/// Handlers that a dispatch of an `event` reached, which is `plugin` for every event of a plugin;
+/// `outcome` is `completed`, `failed`, `quarantined`, or `busy` (specs/022-event-bus-phases research
+/// R11), or for an event of a plugin also `used-up` or `too-little`.
 pub const EXTENSION_HANDLED: Counter = Counter::new(
     "whisper.extension.handled",
     Unit::Count,
@@ -331,6 +350,8 @@ pub const CATALOGUE: &[Metric] = &[
     EXTENSION_QUARANTINES.metric(),
     EXTENSION_LINES.metric(),
     EXTENSION_OUT_OF_PHASE.metric(),
+    EVENTS_EMITTED.metric(),
+    EVENTS_REFUSED.metric(),
     EXTENSION_HANDLED.metric(),
     EXTENSION_DISPATCH_DURATION.metric(),
     CONTENT_ITEMS.metric(),

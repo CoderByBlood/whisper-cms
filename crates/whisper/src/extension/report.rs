@@ -7,9 +7,10 @@ use std::path::Path;
 
 use application::configuration::Invalid;
 use application::extensions::{
-    CheckError, CheckedPackage, PlaceError, Trust, first_problem, grant_advice,
+    CheckError, CheckedPackage, Notice, PlaceError, Trust, first_problem, grant_advice,
 };
 use domain::extension::{Capability, HomePage, HostInterface, Manifest, ShownText};
+use domain::plugin_event::EventShape;
 use domain::policy::PolicySet;
 use domain::proposal::AcceptanceRule;
 use domain::template::{TemplateLanguage, TemplateName};
@@ -18,7 +19,7 @@ use serde_json::{Value, json};
 
 use crate::cli::ReportFormat;
 use crate::report::ExitStatus;
-use crate::validate::{files_json, report_invalid};
+use crate::validate::{files_json, notice_lines, report_invalid};
 
 /// What a command did: its report for people, and the fields of the one in JSON.
 pub struct Done {
@@ -28,6 +29,14 @@ pub struct Done {
     pub outcome: &'static str,
     /// The other fields.
     pub fields: Value,
+}
+
+/// Writes `notices` to standard error in a report for people. The one in JSON has them as `notices`.
+pub fn tell(format: ReportFormat, notices: &[Notice]) {
+    if format == ReportFormat::Human {
+        let text: Vec<_> = notices.iter().map(notice_lines).collect();
+        let _ = io::stderr().write_all(text.concat().as_bytes());
+    }
 }
 
 /// Why a command did nothing.
@@ -220,6 +229,7 @@ pub fn description(package: &CheckedPackage, policy: Option<&PolicySet>) -> Stri
     }
     text.push_str(&capabilities(package, policy));
     text.push_str(&events(package));
+    text.push_str(&plugin_events_of(manifest));
     text.push_str(&routes(package));
     text.push_str(&refusals(manifest));
     text
@@ -281,6 +291,71 @@ pub fn events_of(manifest: &Manifest) -> String {
                 text
             })
     })
+}
+
+/// The events that the plugin of `manifest` emits and those of others that it listens to, each with its
+/// values (specs/081-plugin-events contracts/configuration.md). Nothing for one that has neither.
+pub fn plugin_events_of(manifest: &Manifest) -> String {
+    let emits = manifest.emits.iter().map(|(name, event)| {
+        let meaning = event.description.as_ref();
+        let meaning = meaning.map_or_default(|text| format!("  {}", text.as_str()));
+        format!("  {name}{meaning}\n{}", values(&event.shape))
+    });
+    let listens = manifest.listens.iter().map(|(name, subscription)| {
+        let need = subscription.need.as_str();
+        format!("  {name}  {need}\n{}", values(&subscription.shape))
+    });
+    let part = |title: &str, lines: Vec<String>| {
+        if lines.is_empty() {
+            String::new()
+        } else {
+            format!("{title}\n{}", lines.concat())
+        }
+    };
+    part("emits", emits.collect()) + &part("listens to", listens.collect())
+}
+
+/// The lines of the values of an event.
+fn values(shape: &EventShape) -> String {
+    let values = shape.values();
+    let width = values.keys().map(|name| name.as_str().len()).max();
+    let width = width.unwrap_or_default();
+    let lines = values.iter();
+    let lines: Vec<_> = lines
+        .map(|(name, of)| format!("    {:<width$}  {of}\n", name.as_str()))
+        .collect();
+    lines.concat()
+}
+
+/// The events of [`plugin_events_of`], as docs/schemas/extension-report.schema.json describes them:
+/// `emits` and `listens`.
+pub fn plugin_events_json(manifest: &Manifest) -> (Value, Value) {
+    let values = |shape: &EventShape| -> Value {
+        let values = shape.values().iter();
+        let values = values.map(|(name, value)| {
+            json!({
+                "name": name.as_str(),
+                "type": value.of.to_string(),
+                "optional": value.optional,
+            })
+        });
+        values.collect()
+    };
+    let emits = manifest.emits.iter().map(|(name, event)| {
+        json!({
+            "name": name.as_str(),
+            "description": event.description.as_ref().map(ShownText::as_str),
+            "values": values(&event.shape),
+        })
+    });
+    let listens = manifest.listens.iter().map(|(name, subscription)| {
+        json!({
+            "name": name.to_string(),
+            "need": subscription.need.as_str(),
+            "values": values(&subscription.shape),
+        })
+    });
+    (emits.collect(), listens.collect())
 }
 
 /// What `package` requests, whether the site grants it by `policy`, and what would grant the rest.
@@ -359,6 +434,7 @@ pub fn extension_json(package: &CheckedPackage, policy: Option<&PolicySet>) -> V
     let grant = policy
         .and_then(|policy| grant_advice(policy, manifest))
         .map(|advice| advice.lines);
+    let (emits, listens) = plugin_events_json(manifest);
     json!({
         "id": manifest.id().to_string(),
         "version": manifest.version.to_string(),
@@ -390,5 +466,7 @@ pub fn extension_json(package: &CheckedPackage, policy: Option<&PolicySet>) -> V
             "shows": event.shows(),
             "needs": event.needs().map(Capability::as_str),
         })).collect::<Vec<_>>(),
+        "emits": emits,
+        "listens": listens,
     })
 }

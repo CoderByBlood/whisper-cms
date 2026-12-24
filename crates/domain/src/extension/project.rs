@@ -2,7 +2,7 @@
 //! that is made from them and its compiled module (specs/024-extension-sdk/data-model.md, research
 //! R10; specs/025-theme-runtime research R15).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use super::{
@@ -10,6 +10,9 @@ use super::{
     HostRequirement, Manifest, ModuleShape, Need, ShownText,
 };
 use crate::configuration::InvalidValue;
+use crate::plugin_event::{
+    Declaration, EventShape, LocalEventName, PluginEventName, PluginSubscription,
+};
 use crate::policy::ExtensionId;
 use crate::proposal::{AcceptanceRule, AcceptanceRules, ScriptSources};
 use crate::theme::Routes;
@@ -73,7 +76,7 @@ pub enum Setting {
     License,
     /// Where to read more.
     Homepage,
-    /// The capabilities that it can do without.
+    /// The capabilities, and the events of other plugins, that it can do without.
     Optional,
     /// The addresses that its scripts come from.
     Scripts,
@@ -151,7 +154,7 @@ pub struct RawSettings {
     pub license: Option<String>,
     /// Where to read more.
     pub homepage: Option<String>,
-    /// The names of the capabilities that it can do without.
+    /// The names of the capabilities, and of the events of other plugins, that it can do without.
     pub optional: Vec<String>,
     /// The addresses that its scripts come from.
     pub scripts: Vec<String>,
@@ -176,6 +179,11 @@ pub enum SettingsError {
     NotUsed {
         /// The capability.
         capability: Capability,
+    },
+    /// An event of another plugin is called optional, and the plugin does not listen to it.
+    NotListened {
+        /// The event.
+        event: PluginEventName,
     },
     /// There are addresses of scripts, and the module adds none.
     NoScripts,
@@ -228,6 +236,7 @@ impl SettingsProblem {
             SettingsError::PluginAccepts => "plugin-accepts",
             SettingsError::Invalid(_)
             | SettingsError::NotUsed { .. }
+            | SettingsError::NotListened { .. }
             | SettingsError::NoScripts
             | SettingsError::NotBoolean { .. } => "invalid-value",
         }
@@ -259,6 +268,10 @@ impl fmt::Display for SettingsProblem {
             SettingsError::NotUsed { capability } => write!(
                 f,
                 "`{source}` names `{capability}`, which the module does not use; delete it"
+            ),
+            SettingsError::NotListened { event } => write!(
+                f,
+                "`{source}` names `{event}`, which the plugin does not listen to; delete it"
             ),
             SettingsError::NoScripts => write!(
                 f,
@@ -292,6 +305,8 @@ pub struct ProjectSettings {
     /// requests.
     manifest: Manifest,
     optional: BTreeSet<Capability>,
+    /// The events of other plugins that it can do without.
+    unheard: BTreeSet<PluginEventName>,
     scripts: ScriptSources,
     /// What a theme accepts, if the project says anything about it.
     accepts: Option<AcceptanceRules>,
@@ -348,8 +363,13 @@ impl ProjectSettings {
         let description = checked.take(Setting::Description, description);
         let license = checked.take(Setting::License, license);
         let homepage = checked.take(Setting::Homepage, homepage);
+        let (events, capabilities): (Vec<_>, Vec<_>) =
+            raw.optional.iter().partition(|name| name.contains(':'));
+        let events = events.into_iter().map(|name| PluginEventName::parse(name));
+        let events = events.map(|event| checked.take(Setting::Optional, Some(event)));
+        let unheard = events.collect::<Vec<_>>().into_iter().flatten().collect();
         let mut optional = BTreeSet::new();
-        for name in &raw.optional {
+        for name in capabilities {
             match Capability::named(name) {
                 Some(capability) => {
                     optional.insert(capability);
@@ -378,6 +398,7 @@ impl ProjectSettings {
                     language,
                     manifest,
                     optional,
+                    unheard,
                     scripts: scripts.unwrap_or_default(),
                     accepts,
                 })
@@ -434,6 +455,12 @@ impl ProjectSettings {
         &self.optional
     }
 
+    /// The events of other plugins that it can do without.
+    #[must_use]
+    pub const fn optional_events(&self) -> &BTreeSet<PluginEventName> {
+        &self.unheard
+    }
+
     /// The addresses that its scripts come from.
     #[must_use]
     pub const fn scripts(&self) -> &ScriptSources {
@@ -486,6 +513,10 @@ pub struct Built {
     pub module: Vec<u8>,
     /// The events that it has a handler for: those of a plugin.
     pub handled: BTreeSet<EventName>,
+    /// The events that a plugin declares for others.
+    pub emits: BTreeMap<LocalEventName, Declaration>,
+    /// The events of other plugins that it listens to, each with the values that it uses.
+    pub listens: BTreeMap<PluginEventName, EventShape>,
     /// The routes that it answers, each by its position; only a theme has them.
     pub routes: Option<Routes>,
     /// The versions of the host interface that its SDK works with.
@@ -504,6 +535,15 @@ impl Built {
     }
 }
 
+/// The need for something that is `optional` or not.
+const fn needed_unless(optional: bool) -> Need {
+    if optional {
+        Need::Optional
+    } else {
+        Need::Required
+    }
+}
+
 /// The manifest of the extension with `settings`, which was `built` into a module of `shape`
 /// (research R10): it requests the capability of each function that the module imports, and
 /// `observe-requests` when a handled event needs it; those of [`ProjectSettings::optional`] as
@@ -511,9 +551,14 @@ impl Built {
 /// without which it cannot. One that proposes anything, and a theme that does not accept everything,
 /// need the host interface that has proposals.
 ///
+/// One that declares events requests `emit-events`. One that listens to other plugins requests
+/// `observe-requests`, without which it hears nothing during a request: as optional, unless it handles
+/// an event of a request itself. Both need the host interface that has events of plugins.
+///
 /// # Errors
 ///
-/// A [`SettingsError::NotUsed`] for each optional capability that the module does not use,
+/// A [`SettingsError::NotUsed`] for each optional capability that the module does not use, a
+/// [`SettingsError::NotListened`] for each optional event that it does not listen to,
 /// [`SettingsError::NoScripts`], and [`SettingsError::PluginAccepts`].
 pub fn compose(
     settings: &ProjectSettings,
@@ -530,6 +575,11 @@ pub fn compose(
     });
     let needed = built.handled.iter().filter_map(|event| event.needs());
     let mut used: BTreeSet<Capability> = imported.chain(needed).collect();
+    let mut optional = settings.optional.clone();
+    if !built.listens.is_empty() && used.insert(Capability::ObserveRequests) {
+        optional.insert(Capability::ObserveRequests);
+    }
+    used.extend((!built.emits.is_empty()).then_some(Capability::EmitEvents));
     let adds = used.contains(&Capability::AddScripts);
     used.extend(adds.then_some(Capability::ProposeResponses));
     let kind = built.kind();
@@ -539,11 +589,18 @@ pub fn compose(
         };
         (Setting::Optional, error)
     });
+    let unheard = settings.unheard.iter();
+    let unheard = unheard.filter(|event| !built.listens.contains_key(event));
+    let unheard = unheard.map(|event| {
+        let event = event.clone();
+        (Setting::Optional, SettingsError::NotListened { event })
+    });
     let no_scripts = (!adds && !settings.scripts.is_empty())
         .then_some((Setting::Scripts, SettingsError::NoScripts));
     let accepting = settings.accepts.is_some() && kind == ExtensionKind::Plugin;
     let accepting = accepting.then_some((Setting::Accepts, SettingsError::PluginAccepts));
     let problems: Vec<_> = unused
+        .chain(unheard)
         .chain(no_scripts)
         .chain(accepting)
         .map(|(setting, error)| SettingsProblem {
@@ -559,7 +616,10 @@ pub fn compose(
     manifest.accepts = settings.accepts.clone().unwrap_or_default();
     let proposals = used.contains(&Capability::ProposeResponses)
         || manifest.accepts != AcceptanceRules::default();
-    manifest.host = if proposals {
+    let events = !built.emits.is_empty() || !built.listens.is_empty();
+    manifest.host = if events {
+        built.host_interface.with_plugin_events()
+    } else if proposals {
         built.host_interface.with_proposals()
     } else {
         built.host_interface.clone()
@@ -568,14 +628,17 @@ pub fn compose(
     manifest.scripts.clone_from(&settings.scripts);
     manifest.events.clone_from(&built.handled);
     manifest.routes.clone_from(&built.routes);
+    manifest.emits.clone_from(&built.emits);
+    let listens = built.listens.iter().map(|(event, shape)| {
+        let need = needed_unless(settings.unheard.contains(event));
+        let shape = shape.clone();
+        (event.clone(), PluginSubscription { shape, need })
+    });
+    manifest.listens = listens.collect();
     manifest.capabilities = used
         .into_iter()
         .map(|capability| {
-            let need = if settings.optional.contains(&capability) {
-                Need::Optional
-            } else {
-                Need::Required
-            };
+            let need = needed_unless(optional.contains(&capability));
             (capability, need)
         })
         .collect();

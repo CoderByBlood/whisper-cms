@@ -13,6 +13,9 @@ use domain::extension::trial::{
 };
 use domain::extension::{Capability, Ending, Event, EventName, HostCall, Need, Requests};
 use domain::html::RenderedContent;
+use domain::plugin_event::{
+    Declaration, Emission, EmitRefusal, EventShape, LocalEventName, ValueName, ValueUse,
+};
 use domain::proposal::{Decision, Proposal, ProposalRefusal, ProposalRules};
 use domain::repository::CommitId;
 use domain::template::{Decimal, Value};
@@ -182,6 +185,7 @@ fn outcomes_have_names_and_over_budget_admits_either_limit() {
             "over-budget",
             "bad-answer",
             "busy",
+            "used-up",
             "not-loaded",
             "not-subscribed",
             "quarantined",
@@ -190,6 +194,7 @@ fn outcomes_have_names_and_over_budget_admits_either_limit() {
     );
     assert!(Outcome::OverBudget.admits(Outcome::OutOfWork));
     assert!(Outcome::OverBudget.admits(Outcome::OutOfTime));
+    assert!(Outcome::OverBudget.admits(Outcome::UsedUp));
     assert!(!Outcome::OverBudget.admits(Outcome::Fault));
     assert!(!Outcome::OutOfWork.admits(Outcome::OutOfTime));
     let endings = [
@@ -197,6 +202,7 @@ fn outcomes_have_names_and_over_budget_admits_either_limit() {
         (Ending::Fault { reason: text("x") }, Outcome::Fault),
         (Ending::OutOfWork, Outcome::OutOfWork),
         (Ending::OutOfTime, Outcome::OutOfTime),
+        (Ending::UsedUp, Outcome::UsedUp),
         (Ending::BadAnswer { reason: text("x") }, Outcome::BadAnswer),
         (Ending::Busy, Outcome::Busy),
     ];
@@ -231,6 +237,20 @@ fn proposal(json: &str) -> Proposal {
     Proposal::parse(json.as_bytes(), &rules, |html| Some(html.to_owned())).unwrap()
 }
 
+/// The event `event` that a plugin emitted, with `data`.
+fn emission(event: &str, data: &str) -> Emission {
+    let values = [("product", "text"), ("price", "number?")];
+    let values =
+        values.map(|(name, of)| (ValueName::new(name).unwrap(), ValueUse::parse(of).unwrap()));
+    let declaration = Declaration {
+        shape: EventShape::new(values).unwrap(),
+        description: None,
+    };
+    let declared = [(LocalEventName::new(event).unwrap(), declaration)].into();
+    let json = format!(r#"{{"event":"{event}","data":{data}}}"#);
+    Emission::parse(json.as_bytes(), &declared).unwrap()
+}
+
 /// What a step found: a fault, two lines, one left out, a denial, and a call out of phase.
 fn found() -> StepResult {
     StepResult {
@@ -251,6 +271,11 @@ fn found() -> StepResult {
         out_of_phase: [(HostCall::EventsRead, 1)].into(),
         proposals: vec![proposal(r#"{"status":410}"#)],
         refused: [(ProposalRefusal::Value, 1)].into(),
+        emitted: vec![emission(
+            "product.viewed",
+            r#"{"product":"A-17","price":12}"#,
+        )],
+        not_emitted: [(EmitRefusal::Values, 2)].into(),
         decisions: vec![Decision::Applied, Decision::NotHere],
         work: 41,
         answer: None,
@@ -277,6 +302,8 @@ fn only_what_is_expected_is_compared() {
         out_of_phase: Some([(HostCall::EventsRead, 1)].into()),
         proposals: Some(found().proposals),
         refused: Some(found().refused),
+        emitted: Some(found().emitted),
+        not_emitted: Some(found().not_emitted),
         decisions: Some(found().decisions),
         ..Expectation::default()
     };
@@ -300,6 +327,11 @@ fn every_difference_comes_in_the_order_of_the_fields() {
             proposal(r#"{"insert":"body-end","html":"<hr>"}"#),
         ]),
         refused: Some([(ProposalRefusal::Markup, 2)].into()),
+        emitted: Some(vec![
+            emission("product.viewed", r#"{"product":"A-17"}"#),
+            emission("sold", r#"{"product":"\"é\""}"#),
+        ]),
+        not_emitted: Some([(EmitRefusal::TooMany, 1)].into()),
         decisions: Some(Vec::new()),
         ..Expectation::default()
     };
@@ -332,6 +364,13 @@ fn every_difference_comes_in_the_order_of_the_fields() {
             ),
             difference("refused.value", "0", "1"),
             difference("refused.markup", "2", "0"),
+            difference(
+                "emitted",
+                r#"[{"event":"product.viewed","values":{"product":"A-17"}}, {"event":"sold","values":{"product":"\"é\""}}]"#,
+                r#"[{"event":"product.viewed","values":{"price":12.0,"product":"A-17"}}]"#
+            ),
+            difference("not_emitted.too-many", "1", "0"),
+            difference("not_emitted.values", "0", "2"),
             difference("decisions", "[]", "[applied, not-here]"),
         ]
     );

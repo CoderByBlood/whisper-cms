@@ -1,7 +1,8 @@
 //! Tests of an extension, run as a server would run it: the test files of `whisper extension test`,
 //! what each step expects, and how what happened compares
 //! (specs/024-extension-sdk/data-model.md, *Tests*; contracts/test-file.md;
-//! specs/025-theme-runtime/contracts/test-file.md; specs/026-plugin-response-proposals/contracts/test-file.md).
+//! specs/025-theme-runtime/contracts/test-file.md; specs/026-plugin-response-proposals/contracts/test-file.md;
+//! specs/081-plugin-events/contracts/test-file.md).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -10,6 +11,7 @@ use jiff::Timestamp;
 
 use super::{Capability, Ending, Event, EventName, HostCall, Requests};
 use crate::content::ContentKind;
+use crate::plugin_event::{Emission, EmitRefusal, PluginEvent};
 use crate::policy::ExtensionId;
 use crate::proposal::{Decision, Proposal, ProposalRefusal, ScriptSources};
 use crate::repository::CommitId;
@@ -87,6 +89,13 @@ pub struct Step {
 pub enum Sent {
     /// An event, with its inputs, which also name it.
     Event(Inputs),
+    /// An event of another plugin, which is not there itself.
+    PluginEvent {
+        /// The event, as the extension is told of it.
+        event: PluginEvent,
+        /// The event of the host during which it was emitted.
+        during: EventName,
+    },
     /// A visitor's request for a page, which a theme answers.
     Get(Get),
 }
@@ -292,6 +301,8 @@ pub enum Outcome {
     BadAnswer,
     /// There was no free place for it.
     Busy,
+    /// It used up what the sender of an event left for it (specs/081-plugin-events FR-019).
+    UsedUp,
     /// The extension was not loaded: a required capability is not granted, or its start failed.
     NotLoaded,
     /// The manifest does not subscribe to the event.
@@ -312,6 +323,7 @@ impl Outcome {
         Self::OverBudget,
         Self::BadAnswer,
         Self::Busy,
+        Self::UsedUp,
         Self::NotLoaded,
         Self::NotSubscribed,
         Self::Quarantined,
@@ -329,6 +341,7 @@ impl Outcome {
             Self::OverBudget => "over-budget",
             Self::BadAnswer => "bad-answer",
             Self::Busy => "busy",
+            Self::UsedUp => "used-up",
             Self::NotLoaded => "not-loaded",
             Self::NotSubscribed => "not-subscribed",
             Self::Quarantined => "quarantined",
@@ -359,6 +372,7 @@ impl Outcome {
             Ending::OutOfTime => Self::OutOfTime,
             Ending::BadAnswer { .. } => Self::BadAnswer,
             Ending::Busy => Self::Busy,
+            Ending::UsedUp => Self::UsedUp,
         }
     }
 
@@ -366,7 +380,8 @@ impl Outcome {
     #[must_use]
     pub fn admits(self, found: Self) -> bool {
         self == found
-            || (self == Self::OverBudget && matches!(found, Self::OutOfWork | Self::OutOfTime))
+            || (self == Self::OverBudget
+                && matches!(found, Self::OutOfWork | Self::OutOfTime | Self::UsedUp))
     }
 }
 
@@ -439,6 +454,10 @@ pub struct Expectation {
     pub proposals: Option<Vec<Proposal>>,
     /// How often a proposal of it is refused for each reason; those not named, never.
     pub refused: Option<BTreeMap<ProposalRefusal, u64>>,
+    /// Every event that it emits and that is taken, in order.
+    pub emitted: Option<Vec<Emission>>,
+    /// How often an event of it is refused for each reason; those not named, never.
+    pub not_emitted: Option<BTreeMap<EmitRefusal, u64>>,
     /// What becomes of each proposal that a theme gets, in order.
     pub decisions: Option<Vec<Decision>>,
     /// What a theme answers.
@@ -502,6 +521,11 @@ pub struct StepResult {
     pub proposals: Vec<Proposal>,
     /// How often a proposal of it was refused for each reason.
     pub refused: BTreeMap<ProposalRefusal, u64>,
+    /// The events that it emitted and that were taken, in order; none unless it came to its end. Nobody is
+    /// told of them.
+    pub emitted: Vec<Emission>,
+    /// How often an event of it was refused for each reason.
+    pub not_emitted: BTreeMap<EmitRefusal, u64>,
     /// What became of each proposal that a theme got, in order.
     pub decisions: Vec<Decision>,
     /// The units of work that it did.
@@ -523,6 +547,8 @@ impl StepResult {
             out_of_phase: BTreeMap::new(),
             proposals: Vec::new(),
             refused: BTreeMap::new(),
+            emitted: Vec::new(),
+            not_emitted: BTreeMap::new(),
             decisions: Vec::new(),
             work: 0,
             answer: None,
@@ -624,6 +650,7 @@ impl Expectation {
         let refused = self.refused.as_ref().map_or_else(Vec::new, |reasons| {
             counts("refused", reasons, &found.refused, ProposalRefusal::as_str)
         });
+        let events = self.compare_events(found);
         let decisions = self
             .decisions
             .as_ref()
@@ -640,9 +667,29 @@ impl Expectation {
             .chain(out_of_phase)
             .chain(proposals)
             .chain(refused)
+            .chain(events)
             .chain(decisions)
             .chain(self.answer.compare(found.answer.as_ref()))
             .collect()
+    }
+
+    /// What of this does not hold for the events that `found` emitted.
+    fn compare_events(&self, found: &StepResult) -> Vec<Difference> {
+        let shown = |all: &[Emission]| in_brackets(all.iter().map(|one| one.to_json().to_string()));
+        let emitted = self
+            .emitted
+            .as_ref()
+            .filter(|emitted| **emitted != found.emitted)
+            .map(|emitted| Difference::new("emitted", &shown(emitted), &shown(&found.emitted)));
+        let not_emitted = self.not_emitted.as_ref().map_or_else(Vec::new, |reasons| {
+            counts(
+                "not_emitted",
+                reasons,
+                &found.not_emitted,
+                EmitRefusal::as_str,
+            )
+        });
+        emitted.into_iter().chain(not_emitted).collect()
     }
 }
 

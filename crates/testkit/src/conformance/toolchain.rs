@@ -1,12 +1,13 @@
 //! The conformance suite of the `Toolchain` port.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem::discriminant;
 use std::path::Path;
 
 use application::extensions::{RawSettings, Toolchain, ToolchainError};
 use domain::extension::project::Language;
 use domain::extension::{EventName, HostInterface};
+use domain::plugin_event::{Declaration, EventShape, LocalEventName, PluginEventName};
 use domain::theme::Routes;
 
 use super::verdict;
@@ -28,13 +29,17 @@ pub struct Projects<'a> {
     pub settings: &'a RawSettings,
     /// The events that it handles.
     pub handled: &'a BTreeSet<EventName>,
+    /// The events that it declares for other plugins, if any.
+    pub emits: Option<&'a BTreeMap<LocalEventName, Declaration>>,
+    /// The events of other plugins that it listens to, if any.
+    pub listens: Option<&'a BTreeMap<PluginEventName, EventShape>>,
     /// The routes that it answers, when it is a theme.
     pub routes: Option<&'a Routes>,
 }
 
 /// Checks that `toolchain` tells no project from one of the wrong shape, and the language,
-/// settings, and module of a good one; the module handles `projects.handled` and works with this
-/// version of the host interface.
+/// settings, and module of a good one; the module handles `projects.handled`, emits and listens to what
+/// the project says, and works with this version of the host interface.
 ///
 /// # Errors
 ///
@@ -67,6 +72,11 @@ pub fn check(toolchain: &impl Toolchain, projects: &Projects<'_>) -> Result<(), 
     let handled = built
         .as_ref()
         .is_ok_and(|built| &built.handled == projects.handled);
+    let told = built.as_ref().is_ok_and(|built| {
+        let emits = (!built.emits.is_empty()).then_some(&built.emits);
+        let listens = (!built.listens.is_empty()).then_some(&built.listens);
+        (emits, listens) == (projects.emits, projects.listens)
+    });
     let routes = built
         .as_ref()
         .is_ok_and(|built| built.routes.as_ref() == projects.routes);
@@ -97,6 +107,10 @@ pub fn check(toolchain: &impl Toolchain, projects: &Projects<'_>) -> Result<(), 
             (
                 handled,
                 "the module must handle the events that the project handles",
+            ),
+            (
+                told,
+                "the module must emit and listen to the events of plugins that the project declares",
             ),
             (
                 routes,

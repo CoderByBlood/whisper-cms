@@ -161,7 +161,7 @@ fn ran(bus: &Bus) -> Vec<(String, String, u64, Duration)> {
                 .iter()
                 .find(|id| self::module(id) == *module)
                 .unwrap_or(&"?");
-            let event = call.event.map_or("start", |event| event.name().as_str());
+            let event = call.event.map_or("start", |event| event.during().as_str());
             ((*id).to_owned(), event.to_owned(), call.work, call.time)
         })
         .collect()

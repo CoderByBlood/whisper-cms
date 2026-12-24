@@ -6,8 +6,8 @@ templates and assets. Its **publisher** signs it, and a site accepts only packag
 publishers that its policy trusts.
 
 This version of WhisperCMS checks, installs, and loads packages, and runs their modules in a sandbox:
-plugins handle the [events](#events) of the server and of each request, which they observe and do not
-change yet, and the theme that the site names shows its pages. [Themes](themes.md) describes how to choose
+plugins handle the [events](#events) of the server and of each request, [propose](#proposals) changes to
+pages, and tell each other [what happens in them](#events-of-plugins), and the theme that the site names shows its pages. [Themes](themes.md) describes how to choose
 one, and how to write one.
 
 Extensions are written in Rust or in AssemblyScript with the SDK, which `whisper` builds, tests, and
@@ -131,13 +131,18 @@ module. A Rust project has its settings in `Cargo.toml`, and an AssemblyScript p
 | `capabilities` | `package.metadata.whispercms.scripts` | `whispercms.scripts` |
 | `accepts` | `package.metadata.whispercms.accepts` | `whispercms.accepts` |
 
+The [events of plugins](#events-of-plugins), `emits` and `listens` in the manifest, come from `event!` and `plugin!` in Rust. In AssemblyScript,
+`whispercms.emits` and `whispercms.listens` declare them.
+
 A theme's [routes](themes.md#routes) come from `theme!` in Rust. In AssemblyScript, `whispercms.kind` is `"theme"`, and
 `whispercms.routes` binds the routes that the name of a function cannot say.
 
 The manifest subscribes to the events that the module handles, and requests what the module uses: `log`
-for the log, and `observe-requests` when it handles the events of requests. Each is `required`, unless
-`optional` names it, and then the plugin runs without it where it is not granted. `host_interface` is
-the SDK's, and `^0.3.2` for a plugin that proposes something. `optional` naming a capability that the module does not use is
+for the log, `observe-requests` when it handles the events of requests, and `emit-events` when it emits
+[events of its own](#events-of-plugins). Each is `required`, unless
+`optional` names it, and then the plugin runs without it where it is not granted. A plugin that only listens to other plugins requests
+`observe-requests` as optional. `optional` may also name an event of another plugin. `host_interface` is
+the SDK's, `^0.3.2` for a plugin that proposes something, and `^0.3.3` for one that emits or listens. `optional` naming something that the module does not use is
 refused. `scripts` are the addresses that a plugin that adds scripts wants them from, and `accepts` is what a theme
 [accepts of plugins](themes.md#what-plugins-propose).
 
@@ -204,7 +209,9 @@ not signed for this: `whisper extension test` runs it only here, never for a sit
 | `status`, `headers` | integer, table of texts | `200`, none | The answer, for `response.answering`. |
 | `status`, `bytes`, `complete`, `milliseconds` | integer, integer, boolean, integer | `200`, `0`, `true`, `0` | What was sent, for `response.sent`. |
 | `commit` | text | 40 zeroes | The commit, for `system.started` and `system.stopping`. |
-| `expect.outcome` | text | any | `completed`, `fault`, `out-of-work`, `out-of-time`, `over-budget`, `busy`, `not-loaded`, `not-subscribed`, or `quarantined`. |
+| `values` | table | none | The values, for an [event of another plugin](#events-of-plugins), whose full name `send` has. They must be those that the manifest names. |
+| `during` | event | `content.resolved`, or `system.started` without `observe-requests` | The event of WhisperCMS during which the other plugin emitted it. |
+| `expect.outcome` | text | any | `completed`, `fault`, `out-of-work`, `out-of-time`, `over-budget`, `busy`, `used-up`, `not-loaded`, `not-subscribed`, or `quarantined`. |
 | `expect.fault` | text | any | Text that the reason of a fault contains. |
 | `expect.lines` | array of `{ level, text }` | any | Every line written, in order. |
 | `expect.lines-left-out` | integer | any | The lines over the limit. |
@@ -212,6 +219,8 @@ not signed for this: `whisper extension test` runs it only here, never for a sit
 | `expect.out-of-phase` | table of calls to integers | any | The calls made where the phase does not allow them, such as `log.write` or `events.read`; those not named, none. |
 | `expect.proposals` | array of tables | any | Every [proposal](#proposals) that is taken, in order, with its HTML as the page gets it. |
 | `expect.refused` | table of reasons to integers | any | The proposals refused for each [reason](#proposals), such as `source`; those not named, none. |
+| `expect.emitted` | array of `{ event, values }` | any | Every [event](#events-of-plugins) that the plugin emits and that is taken, in order. |
+| `expect.not_emitted` | table of reasons to integers | any | The events refused for each [reason](#refused-events), such as `values`; those not named, none. |
 
 An expectation that is not given is not compared. A key that is not in the table, or does not belong to
 the step's event, a value of the wrong type, and two tests with the same name are refused before anything
@@ -308,8 +317,9 @@ a capability only if both say so, and there is no grant for every extension.
 | Capability | What it allows |
 | ---------- | -------------- |
 | `add-scripts` | add scripts to pages; it, and whoever controls the scripts' addresses, can change what visitors see and read what they enter on the page |
+| `emit-events` | send events to other plugins, which can tell them about visitors' requests |
 | `log` | write lines to the site's log |
-| `observe-requests` | receive the method, path, query, and some headers of each visitor request |
+| `observe-requests` | receive the method, path, query, and some headers of each visitor request, and what other plugins tell about requests |
 | `propose-responses` | suggest changes to pages: a status, a redirect, headers, how long pages are kept, and HTML |
 | `read-content` | read all published content of the site |
 
@@ -342,6 +352,10 @@ one that requests it as optional receives only the events of the system.
 | `needless-grant` | A grant of something that the extension does not request. | Delete it, so that a later version does not have it unnoticed. |
 | `theme-not-chosen` | Themes are installed, and `site.toml` names none. | Write `theme = "publisher/name"` under `[site]`, or keep the built-in pages. |
 | `never-accepted` | A plugin may propose, and the theme of the site accepts nothing of it. | Take the grant back, or choose another theme. |
+| `events-not-matched` | An installed plugin needs an event of another, and the two do not fit, so a server does not load it. Only an install tells of this as a notice. | Install the other plugin, or versions that fit. |
+| `events-left-out` | A plugin runs without an event of another that does not fit. | The same, if you want the plugin to have it. |
+| `never-emitted` | A plugin listens to one that may not emit events. | Grant the other `emit-events`, if you want to allow it. |
+| `requests-not-observed` | A plugin listens to others and may not observe requests, so it is told only of what they emit while the server starts or stops. | Grant it `observe-requests`, if you want to allow it. |
 | `grant-without-extension` | Grants for an extension that is not installed. | Delete them, or install the extension. |
 
 ## Proposals
@@ -664,6 +678,289 @@ x-whisper-proposals: acme/seo header x-robots-tag applied, acme/shop html body-e
 A header without anything to say is left out, and one over 4,096 bytes ends in `+N more`. No values, addresses, or HTML are in them. The mode
 is only for the machine that the server runs on: a server that others can reach, or that is behind a proxy, does not start with it.
 
+## Events of plugins
+
+A plugin can tell other plugins what happens in it. It **declares** its own events, with the names and types of their values, and **emits**
+them. Others **listen** to them, and WhisperCMS checks that the two fit. No plugin ever calls another: each gets a copy of the values that
+it named, and nothing comes back. This does what `do_action` of a plugin such as WooCommerce does in WordPress, without a hook that breaks silently.
+
+### A plugin that emits
+
+This plugin tells others that a visitor looks at a product, on a site that [declares the content type](configuration.md#custom-content-types) `products`. In a [new project](#start-a-project) with `--id acme/shop`, put it in the place of
+the starter's plugin, and delete the starter's tests, `tests/hello.toml` and, in Rust, `tests/hello.rs`.
+
+In Rust, the event is a type with the values as its fields, in `src/lib.rs`:
+
+<!-- emits: rust src/lib.rs -->
+```rust
+//! Tells other plugins which products visitors look at.
+
+use whispercms::{ContentResolved, Host};
+
+whispercms::event! {
+    /// A visitor looks at a product.
+    pub struct ProductViewed = "product.viewed" {
+        pub product: String,
+        pub on_sale: bool,
+        pub season: Option<String>,
+    }
+}
+
+fn on_content(content: &ContentResolved, host: &impl Host) {
+    if content.kind != "products" {
+        return;
+    }
+    let summer = content.address.contains("/summer/");
+    let viewed = ProductViewed {
+        product: content.address.clone(),
+        on_sale: content.address.contains("/sale/"),
+        season: summer.then(|| "summer".to_owned()),
+    };
+    if let Err(error) = host.emit(&viewed) {
+        let _ = host.warning(&format!("nobody is told of a product: {error}"));
+    }
+}
+
+whispercms::plugin! {
+    content_resolved: on_content,
+    emits: [ProductViewed],
+}
+```
+
+In AssemblyScript, the settings in `package.json` say what the event has, beside the others in `whispercms`:
+
+<!-- emits: assemblyscript package.json -->
+```json
+{
+  "whispercms": {
+    "emits": {
+      "product.viewed": {
+        "description": "A visitor looks at a product.",
+        "values": { "product": "text", "on_sale": "boolean", "season": "text?" }
+      }
+    }
+  }
+}
+```
+
+`whisper extension build` writes a class for it into `assembly/events.ts`, for `assembly/index.ts` to use. Commit that file too, and never change
+it by hand:
+
+<!-- emits: assemblyscript assembly/index.ts -->
+```ts
+// Tells other plugins which products visitors look at.
+import { ContentResolved, Emitted, log } from "@whispercms/sdk";
+import { ProductViewed } from "./events";
+
+export function contentResolved(content: ContentResolved): void {
+  if (content.kind != "products") return;
+  const viewed = new ProductViewed(content.address, content.address.includes("/sale/"));
+  if (content.address.includes("/summer/")) viewed.season = "summer";
+  if (viewed.emit() != Emitted.Taken) log.warning("nobody is told of a product");
+}
+```
+
+Its [test](#test) is the same in both languages, `tests/shop.toml`. What a plugin emits in a test is compared, and sent to nobody:
+
+<!-- emits: both tests/shop.toml -->
+```toml
+format = 1
+
+[[test]]
+name = "tells of products only"
+
+[[test.step]]
+send = "content.resolved"
+kind = "products"
+address = "/products/sale/boat/"
+expect = { emitted = [{ event = "product.viewed", values = { product = "/products/sale/boat/", on_sale = true } }] }
+
+[[test.step]]
+send = "content.resolved"
+kind = "post"
+expect = { emitted = [] }
+```
+
+### A plugin that listens
+
+This plugin logs each product that visitors look at, and adds a notice to the pages of those on sale. It names the event by its full name,
+`acme/shop:product.viewed`, and only the values that it uses. Its project is another one, such as one with `--id beta/notices`.
+
+In Rust, `src/lib.rs`:
+
+<!-- listens: rust src/lib.rs -->
+```rust
+//! Tells visitors of a product on sale when the sale ends.
+
+use whispercms::{Host, Html, Insert};
+
+whispercms::event! {
+    pub struct ProductViewed = "acme/shop:product.viewed" {
+        pub product: String,
+        pub on_sale: bool,
+    }
+}
+
+fn on_viewed(viewed: &ProductViewed, host: &impl Host) {
+    let _ = host.info(&viewed.product);
+    if viewed.on_sale {
+        let notice = Html::new("<p>The sale ends on Sunday.</p>");
+        let _ = host.propose(Insert::body_end(notice));
+    }
+}
+
+whispercms::plugin! {
+    events: [ProductViewed => on_viewed],
+}
+```
+
+In AssemblyScript, `package.json` and `assembly/index.ts`. The function has the name of the class, with a small first letter:
+
+<!-- listens: assemblyscript package.json -->
+```json
+{
+  "whispercms": {
+    "listens": {
+      "acme/shop:product.viewed": { "values": { "product": "text", "on_sale": "boolean" } }
+    }
+  }
+}
+```
+
+<!-- listens: assemblyscript assembly/index.ts -->
+```ts
+// Tells visitors of a product on sale when the sale ends.
+import { Place, log, propose } from "@whispercms/sdk";
+import { ProductViewed } from "./events";
+
+export function productViewed(viewed: ProductViewed): void {
+  log.info(viewed.product);
+  if (viewed.on_sale) propose.html(Place.BodyEnd, "<p>The sale ends on Sunday.</p>");
+}
+```
+
+Its test sends the event without the other plugin, `tests/notices.toml`:
+
+<!-- listens: both tests/notices.toml -->
+```toml
+format = 1
+
+[[test]]
+name = "adds a notice to what is on sale"
+
+[[test.step]]
+send = "acme/shop:product.viewed"
+values = { product = "/products/sale/boat/", on_sale = true }
+[test.step.expect]
+lines = [{ level = "info", text = "/products/sale/boat/" }]
+proposals = [{ insert = "body-end", html = "<p>The sale ends on Sunday.</p>" }]
+
+[[test.step]]
+send = "acme/shop:product.viewed"
+values = { product = "/products/boat/", on_sale = false }
+expect = { proposals = [] }
+```
+
+[Install](#use-an-extension) both on a site, and grant the first `emit-events` and both `observe-requests`:
+
+```toml
+[grants."acme/shop"]
+capabilities = ["emit-events", "log", "observe-requests"]
+
+[grants."beta/notices"]
+capabilities = ["log", "observe-requests", "propose-responses"]
+```
+
+### Names, values, and types
+
+The name of an event is lower-case letters, digits, and `-` in parts joined by `.`, such as `product.viewed`, at most 100 characters. Its full name
+begins with that of its plugin. The name of a value is lower-case letters, digits, and `_`, such as `on_sale`, at most 50 characters. Every part begins
+with a letter. A value has one of these types, `[]` after it makes a list, and `?` at the end says that it
+may be missing:
+
+| Type | Rust | AssemblyScript | What it is |
+| ---- | ---- | -------------- | ---------- |
+| `text` | `String` | `string` | any text |
+| `integer` | `i64` | `i64` | a whole number of 64 bits |
+| `number` | `f64` | `f64` | any number but infinity and "not a number" |
+| `boolean` | `bool` | `bool` | `true` or `false` |
+
+`text[]` is `Vec<String>` in Rust and `string[]` in AssemblyScript, and `text?` is `Option<String>`. In AssemblyScript, a value that may be missing is
+a field that the constructor does not take. It is `null` until it is set when it is a text or a list; beside any other, as beside `price`, `hasPrice`
+says whether it is there. `"as": "ShopSold"` in the settings of an event gives its class another name, which two events with the same last name need.
+
+Data is not nested further. A plugin that has more to say sends an identifier, or several events.
+
+### Whether two plugins fit
+
+A subscription fits when the other plugin is installed and loaded, declares the event, and has every value that is named, of the same type. A
+value that may be missing must be used as one. Other values make no difference.
+
+A plugin **needs** an event that it listens to, and is not loaded where it does not fit, unless `optional` in its [settings](#the-settings-of-a-project)
+names the event. Then it is loaded, and is not told of it:
+
+```toml
+[package.metadata.whispercms]
+optional = ["acme/shop:product.viewed"]
+```
+
+`whisper validate` reports what does not fit before a server starts, with both plugins, the event, and the value. `whisper extension install` tells of
+it as a [notice](#capabilities), so that plugins can be installed in any order.
+
+**To change an event without breaking others**, add values, and leave those that are there: plugins that were made before go on. A value that is taken
+away, gets another type, or may be missing from now on breaks those that use it. Give the changed event a new name instead, such as
+`product.viewed-2`, and emit both for a while.
+
+### Who is told, and when
+
+An event is sent when all handlers of the current event of WhisperCMS have ended, and before its next one. The events of the first plugin come
+first, in the order in which it emitted them, and those who listen to one are told in the [order of the plugins](#the-order-of-plugins). A handler
+never runs inside another.
+
+- A plugin can emit in any handler of an event of WhisperCMS. A handler of an event of a plugin cannot, so events cause no further events, and
+  neither can `start`.
+- A handler may do what is allowed in the [phase](#phases) in which the event was emitted. So one that is told while content is resolved
+  can propose a redirect, and one that is told in `response.answering` cannot.
+- If the handler that emitted fails afterwards, none of its events is sent.
+- What is emitted while a visitor's request is handled, `response.sent` included, can tell about that visitor. So only plugins that are granted
+  `observe-requests` hear of it. What is emitted in `system.started` and `system.stopping` needs no grant to hear.
+- An emitter does not learn whether anyone listens.
+
+### Leave work for those who listen
+
+The handlers of the events that one handler emitted share what it left of its own work and time, in equal parts, so nobody else has less for them. A
+handler that ends soon leaves most. If each would get less than the least part below, none of them is called, and the log tells of it, at most once a
+minute.
+
+A handler that uses up its part is stopped, and what it did is ignored. That is no failure, and does not lead to [quarantine](#quarantine). Any other
+failure is one of the plugin that listens, and never of the one that emits.
+
+| What | Limit |
+| ---- | ----- |
+| Events that one handler may emit | 16 |
+| Data of one event | 16 KiB |
+| One value | 4 KiB |
+| Events that a plugin may declare, and that it may listen to | 50 |
+| Values of an event | 50 |
+| Work of the least part | 100,000 units |
+| Time of the least part | 0.1 milliseconds |
+
+### Refused events
+
+An event that breaks a rule is refused at once, never cut, and the handler goes on. Refused ones do not count towards the 16. The SDKs give the
+reason, and a module gets the number:
+
+| Number | Reason | Meaning |
+| ------ | ------ | ------- |
+| 1 | `malformed` | It is not the JSON of an event. |
+| 2 | `too-many` | The handler emitted 16 already. |
+| 3 | `too-large` | Its data, or one of its values, is over the limit. |
+| 4 | `not-declared` | The manifest does not declare this event. |
+| 5 | `values` | A value is missing, there twice, not declared, or of another type. |
+
+The log has the reason at most once a minute for each plugin, never a value, and the metric `whisper.events.refused` counts every one. The metric
+`whisper.events.emitted` counts those that were taken: `sent`, `unheard` when nobody may be told, and `discarded`.
+
 ## The sandbox
 
 A module runs apart from the server and from every other extension. It has a memory of its own, and
@@ -777,6 +1074,8 @@ homepage = "https://acme.example/gallery"
 | `homepage` | string | no | — | Where to read more: an `https` or `http` address without credentials. |
 | `capabilities` | table | no | — | The capabilities it requests, each a `[capabilities.<name>]` table. |
 | `events` | array of strings | no | — | The events it subscribes to, such as `["request.received"]`; plugins only. |
+| `emits` | table | no | — | The events it defines for other plugins, each an `[emits."<name>"]` table; plugins only. |
+| `listens` | table | no | — | The events of other plugins it subscribes to, each a `[listens."<publisher>/<plugin>:<name>"]` table; plugins only. |
 | `routes` | array of strings | no | — | The routes it answers, such as `["GET post", "GET fallback"]`; themes only, which need `GET fallback`. |
 | `template_language` | string | no | — | The language of its templates, `jinja`; themes with templates only. |
 | `accepts.status` | boolean | no | true | Whether the theme accepts the statuses that plugins suggest. |
@@ -805,6 +1104,25 @@ Write it before any table too.
 `template_language` names the language that a theme's templates are written in
 ([Templates](templates.md)). A theme that has templates names one; a plugin has none.
 
+`[emits."<name>"]` declares an [event of the plugin](#events-of-plugins), and `[listens."<publisher>/<plugin>:<name>"]` subscribes to one of another. A
+plugin with either has a module that handles or emits them, and one that emits requests `emit-events`:
+
+```toml
+[capabilities.emit-events]
+need = "required"
+
+[emits."product.viewed"]
+description = "A visitor looks at a product."
+values = { product = "text", on_sale = "boolean", season = "text?" }
+
+[listens."acme/till:sold"]
+need = "optional"
+values = { product = "text" }
+```
+
+`description` is one line of at most 500 characters. `need` is `required` unless it is given. `values` may be left out when there are none. A plugin
+does not listen to itself, and a theme has neither table.
+
 `[accepts]` says what a theme accepts of what plugins propose. It accepts everything that it does not mention. A plugin has no such table.
 
 Any other setting is refused. `configuration` and `agents` are refused with
@@ -813,7 +1131,7 @@ Any other setting is refused. `configuration` and `agents` are refused with
 ### The host interface
 
 The **host interface** is what WhisperCMS offers to modules. It has a version of its own, which is
-`0.3.2` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
+`0.3.3` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
 version, and `>=1.2, <1.5` those between. An extension whose range does not include the version of
 the running WhisperCMS is refused with `incompatible-host`, which says which of the two to update.
 
@@ -826,7 +1144,7 @@ and exports that do not fit the host interface.
 
 ## The host interface for modules
 
-This is all of version 0.3.2. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
+This is all of version 0.3.3. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
 reference for a module written in another language.
 
 ### What WhisperCMS calls
@@ -836,7 +1154,7 @@ A module may export these functions. Any other export whose name begins with `wh
 | Export | Type | When it is called |
 | ------ | ---- | ----------------- |
 | `whispercms_start` | `() -> ()` | Once when a server starts, before it answers. If it fails, the extension is not loaded. |
-| `whispercms_event` | `(i32, i32) -> ()` | For each [event](#events) that the manifest subscribes to. A module has it when, and only when, `events` lists any. |
+| `whispercms_event` | `(i32, i32) -> ()` | For each [event](#events) that the manifest subscribes to. A module has it when, and only when, `events` or `listens` has any. |
 | `whispercms_route` | `(i32, i32) -> ()` | For each request that one of a theme's `routes` answers. A theme's module has it, and no plugin's. |
 
 ### What a module can call
@@ -855,6 +1173,7 @@ Any other import is refused. A module that imports one of these also exports its
 | `whispercms:content` | `read` | `(i32, i32) -> (i32)` | `read-content` |
 | `whispercms:response` | `propose` | `(i32, i32) -> (i32)` | `propose-responses` |
 | `whispercms:script` | `propose` | `(i32, i32) -> (i32)` | `add-scripts` |
+| `whispercms:plugin-events` | `emit` | `(i32, i32) -> (i32)` | `emit-events` |
 
 `write(level, address, length)` writes a line to the site's log, with the extension's name. `level` is
 0 for debug, 1 for information, 2 for a warning, and 3 for an error. `address` and `length` say where
@@ -894,6 +1213,11 @@ only for scripts, and needs `propose-responses` too. They return `0` when the pr
 granted the capability, and otherwise the number of [the reason](#refused-proposals). JSON that is not UTF-8 is a fault, as bytes outside
 the memory are.
 
+`emit(address, length)` of `whispercms:plugin-events` emits the [event](#events-of-plugins) whose JSON is there, such as
+`{"event":"product.viewed","data":{"product":"/boat/","on_sale":true}}`. It returns `0` when the event was taken, `-2` when the extension is
+not granted `emit-events`, and otherwise the number of [the reason](#refused-events). A whole number is written without a fraction or an exponent.
+Text that is not UTF-8 is a fault.
+
 A call that is not allowed where it is made returns `-1` and does nothing. It is counted, and told in
 the log at most once a minute for each extension. The table of [phases](#phases) says which calls are
 allowed where.
@@ -912,6 +1236,8 @@ event, and `length` the length of its data, which `read` gives.
 | 4 | `response.sent` | The answer was sent, or the visitor went away. | `observe-requests` |
 | 5 | `system.started` | The server has started, before it listens. | — |
 | 6 | `system.stopping` | The server was told to stop, before it closes. | — |
+
+The number 7 is an [event of another plugin](#events-of-plugins), one that `listens` names. Its data has its name.
 
 A server that stops gives requests, and the handlers of `response.sent` and `system.stopping`, up to
 30 seconds together. They run side by side, so the last `response.sent` can come after
@@ -937,6 +1263,13 @@ For example:
 {"method":"GET","path":"/blog/","query":"page=2","headers":{"accept":"text/html","user-agent":"Browser/1.0"},"cut":[]}
 ```
 
+An event of another plugin has its full name, and the values that `listens` names for it, in the order of their names; one that is missing is
+left out. Nothing of it is ever cut:
+
+```json
+{"event":"acme/shop:product.viewed","data":{"on_sale":true,"product":"/products/sale/boat/"}}
+```
+
 `headers` has these headers, when the request or the answer has them, with names in lower case and in
 this order. No other header is ever passed, and neither is the visitor's address, a cookie, a
 password, or the body.
@@ -960,14 +1293,14 @@ only what that phase allows:
 | ----- | --------- | ------------- |
 | start | `whispercms_start` | `log.write` |
 | observe | WhisperCMS gathers the request and finds its content | — |
-| propose | handlers of `request.received` and `content.resolved`, in this order | `log.write`, `events.read`, `response.propose`, `script.propose` |
+| propose | handlers of `request.received` and `content.resolved`, in this order | `log.write`, `events.read`, `response.propose`, `script.propose`, `plugin-events.emit` |
 | answer | the theme's handler answers its route; then handlers of `response.answering`, with what propose allows | `log.write`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, `content.read` |
 | apply | WhisperCMS applies to the page what plugins proposed and the theme accepts | — |
-| finalize | handlers of `response.sent`, after the answer was sent | `log.write`, `events.read` |
-| system | handlers of `system.started` and `system.stopping` | `log.write`, `events.read` |
+| finalize | handlers of `response.sent`, after the answer was sent | `log.write`, `events.read`, `plugin-events.emit` |
+| system | handlers of `system.started` and `system.stopping` | `log.write`, `events.read`, `plugin-events.emit` |
 
-The handlers of one event run one after another, in the [order of the plugins](#the-order-of-plugins). A handler
-cannot cause another event.
+The handlers of one event run one after another, in the [order of the plugins](#the-order-of-plugins). Then, before the next event, come the [events of plugins](#events-of-plugins) that they emitted. Their handlers
+can call what the phase allows, but for `plugin-events.emit`.
 
 ### Budgets
 
@@ -976,7 +1309,8 @@ The handlers of `request.received`, `content.resolved`, and `response.answering`
 most what an invocation may take: with 4 handlers, each gets 10,000,000 units and 12.5 milliseconds. The
 handlers of `response.sent` have a budget of the same size of their own, and handlers of the system's
 events get what an invocation may take. A handler that does not run, because its extension is in
-quarantine or no place is free, leaves its share unused.
+quarantine or no place is free, leaves its share unused. The [events that a handler emits](#leave-work-for-those-who-listen) are paid for with
+what it left of its share.
 
 A handler that fails, or runs out of its share, counts as a failure towards
 [quarantine](#quarantine). The answer is as it would be without this handler.
@@ -1118,6 +1452,7 @@ A package is refused with every problem that can be found, each with its file an
 | `unknown-event` | The manifest subscribes to an event that does not exist. | Correct its name, or update WhisperCMS. |
 | `duplicate-event` | The manifest lists an event twice. | Delete one of them. |
 | `theme-events` | A theme subscribes to events. | Delete `events`, or make it a plugin. |
+| `plugin-event` | An event in `[emits]` or `[listens]` has a bad name or type, there are too many, a plugin listens to itself, a theme has either table, or `emit-events` is requested and nothing is declared. | Correct the event at the place that is shown. |
 | `template-language` | A theme has templates and names no language, or one that this version does not have; or a plugin names one. | Name `jinja`, or delete `template_language` from a plugin. |
 | `plugin-routes` | A plugin has `routes`, which only themes have. | Delete `routes`, or make it a theme. |
 | `plugin-accepts` | A plugin has `[accepts]`, which only themes have. | Delete it, or make it a theme. |
@@ -1131,13 +1466,14 @@ A package is refused with every problem that can be found, each with its file an
 | `route-fallback` | A theme has no route for the pages that no other route answers. | Add `"GET fallback"` to `routes`, and a handler for it. |
 | `routes-without-handler` | A theme's module does not export `whispercms_route`. | Export it. |
 | `not-for-kind` | The module uses or exports what only another kind of extension may. | Build it without that, or change `kind`. |
-| `events-without-handler` | The manifest subscribes to events, and the module does not export `whispercms_event`. | Export it, or delete `events`. |
-| `handler-without-events` | The module exports `whispercms_event`, and the manifest subscribes to no event. | List the events in `events`, or delete the export. |
+| `events-without-handler` | The manifest subscribes to events, and the module does not export `whispercms_event`. | Export it, or delete `events` and `[listens]`. |
+| `handler-without-events` | The module exports `whispercms_event`, and the manifest subscribes to no event. | List the events in `events` or `[listens]`, or delete the export. |
 | `unknown-import` | The module imports what the host interface does not have. | Build it without that import. |
 | `wrong-import-type` | The module imports a function with another type than it has. | Declare it as the table of functions says. |
 | `capability-not-requested` | The module uses a capability that its manifest does not request, or the manifest subscribes to events that need one. | Add the lines that are shown to the manifest. |
 | `unknown-entry-point` | The module exports a name that begins with `whispercms_` and is never called. | Correct the name, or choose another. |
 | `no-memory` | The module calls functions that read its memory, and does not export it. | Export the memory as `memory`. |
+| `events-not-matched` | A plugin needs an event of another, and that one is not there, does not declare the event, or declares its values differently. | Install the other plugin, or versions that fit. The message names both and each value. |
 | `capability-not-granted` | The policy does not grant the extension what it requires. | Add the lines that are shown to the policy, if you want to allow it. |
 | `failed-start` | The extension failed when it was tried at the start. | Tell its publisher, or install another version. |
 | `asset-type` | A file in `assets/` whose name does not end as those of the types that assets may have. | Rename it, or delete it. |

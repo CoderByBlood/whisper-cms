@@ -1,22 +1,17 @@
 //! What the handler of a plugin calls to propose: `whispercms:response` and `whispercms:script`
 //! (specs/026-plugin-response-proposals contracts/host-interface.md).
 
-use std::time::Instant;
-
 use application::extensions::Surroundings;
 use domain::extension::{Access, Capability, HostCall};
 use domain::proposal::ProposalLimits;
 use wasmi::{Caller, Error, Linker};
 
-use crate::host::{Host, bytes, charge, memory, refusal, text, work};
+use crate::host::{Host, TAKEN, in_time, refusal, work, written};
 
 /// The modules of the functions here.
 pub const MODULES: [&str; 2] = [RESPONSE, SCRIPT];
 const RESPONSE: &str = "whispercms:response";
 const SCRIPT: &str = "whispercms:script";
-
-/// The answer when a proposal is taken.
-const TAKEN: i32 = 0;
 
 /// Offers each function to a module as `access` has its capability, granted or denied. A script needs
 /// the capability to propose too.
@@ -56,17 +51,7 @@ fn propose<S: Surroundings>(
     address: u32,
     length: u32,
 ) -> Result<i32, Error> {
-    // One byte more than a proposal may have, which tells that it is too large.
-    let kept = (length as usize).min(ProposalLimits::BYTES + 1);
-    charge(&mut caller, kept);
-    let memory = memory(&caller)?;
-    let (all, host) = memory.data_and_store_mut(&mut caller);
-    let written = bytes(all, address, length)?;
-    let proposal = written.get(..kept).unwrap_or_default();
-    // One that is too large is refused, whatever it says.
-    if proposal.len() == written.len() {
-        text(proposal)?;
-    }
+    let (proposal, host) = written(&mut caller, address, length, ProposalLimits::BYTES)?;
     let cleaning = match call {
         HostCall::ResponsePropose => ProposalLimits::cleaning(proposal),
         _ => 0,
@@ -78,10 +63,7 @@ fn propose<S: Surroundings>(
             refusal.number()
         }
     };
-    host.late = Instant::now() >= host.deadline;
-    let late = host.late;
+    let given = in_time(host, given);
     work(&mut caller, cleaning);
-    (!late)
-        .then_some(given)
-        .ok_or_else(|| Error::new("its time was over after a proposal"))
+    given
 }

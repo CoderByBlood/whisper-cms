@@ -311,14 +311,14 @@ fn only_what_the_extension_did_is_a_failure() {
         reason: "there is none".to_owned(),
     };
     let failures = [fault, answer, Ending::OutOfWork, Ending::OutOfTime];
-    let others = [Ending::Completed, Ending::Busy];
+    let others = [Ending::Completed, Ending::Busy, Ending::UsedUp];
     assert!(failures.iter().all(Ending::is_failure));
     assert!(!others.iter().any(Ending::is_failure));
     let all = failures.iter().chain(&others);
     let names: BTreeSet<_> = all.clone().map(Ending::as_str).collect();
-    assert_eq!(names.len(), 6);
+    assert_eq!(names.len(), 7);
     let texts: BTreeSet<_> = all.map(ToString::to_string).collect();
-    assert_eq!(texts.len(), 6);
+    assert_eq!(texts.len(), 7);
     assert!(texts.contains("failed: unreachable"));
 }
 
@@ -379,4 +379,33 @@ fn script_addresses_come_only_with_the_right_to_add_scripts() {
         .unwrap()
         .with_scripts(&sources);
     assert!(denied.scripts().is_empty());
+}
+
+/// specs/081-plugin-events contracts/host-interface.md.
+#[test]
+fn a_plugin_emits_with_what_it_requests_and_a_theme_does_not() {
+    let shape = ModuleShape {
+        imports: vec![import(
+            "whispercms:plugin-events",
+            "emit",
+            function("(i32, i32) -> (i32)"),
+        )],
+        exports: vec![("memory".to_owned(), Item::Memory)],
+    };
+    let capability = Capability::EmitEvents;
+    let requests = [(capability, Need::Optional)].into();
+    let plugin = Some(ExtensionKind::Plugin);
+    let fits = HostInterface::misuses(&shape, plugin, &requests);
+    assert_eq!(fits, BTreeSet::new());
+    let without = HostInterface::misuses(&shape, plugin, &Requests::new());
+    assert_eq!(without, [Misuse::NotRequested { capability }].into());
+    let theme = HostInterface::misuses(&shape, Some(ExtensionKind::Theme), &requests);
+    assert!(theme.contains(&Misuse::NotForKind {
+        name: "whispercms:plugin-events.emit".to_owned(),
+        only: ExtensionKind::Plugin,
+    }));
+    // Whoever grants either is told that visitors' requests can be told of (FR-021).
+    assert!(capability.allows().contains("about visitors' requests"));
+    let observes = Capability::ObserveRequests.allows();
+    assert!(observes.contains("what other plugins tell about requests"));
 }

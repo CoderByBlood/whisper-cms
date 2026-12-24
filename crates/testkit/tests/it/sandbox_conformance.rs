@@ -6,14 +6,15 @@
 use std::collections::BTreeMap;
 
 use application::extensions::{
-    Call, ExtensionState, ExtensionStates, Invocation, LineLevel, LogLine, NoSurroundings, Sandbox,
-    SandboxError, Surroundings,
+    Call, ExtensionState, ExtensionStates, Invocation, LineLevel, LogLine, NoSurroundings,
+    Occurrence, Sandbox, SandboxError, Surroundings,
 };
-use domain::extension::{Access, Ending, HostCall, InvocationLimits};
+use domain::extension::{Access, Ending, EventName, HostCall, InvocationLimits};
+use domain::plugin_event::EmitRefusal;
 use domain::policy::ExtensionId;
 use domain::proposal::ProposalRefusal;
 use testkit::attackers::{Expected, hostile_handlers};
-use testkit::conformance::{extension_states, proposing, sandbox, surroundings};
+use testkit::conformance::{emitting, extension_states, proposing, sandbox, surroundings};
 use testkit::fakes::{FakeExtensionStates, FakeSandbox, FakeSurroundings};
 
 /// A fake that knows the samples of the suite.
@@ -58,8 +59,11 @@ fn fake() -> FakeSandbox {
         .fold(hostile, |fake, one| {
             fake.running(&one.module, [one.expected.clone()])
         });
-    proposing(routed)
-        .running(&samples.echoing, [writing(small.data())])
+    let of_plugin = emitting::told(EventName::RequestReceived).event;
+    let echoed = of_plugin.as_ref().map_or("", Occurrence::data);
+    let echoing = [small.data(), small.data(), echoed, echoed, small.data()];
+    emitting(proposing(routed))
+        .running(&samples.echoing, echoing.map(writing))
         .running(&samples.cramped, [writing("untouched")])
         .running(&samples.outside, [Invocation::ended(fault.clone())])
         .running(&samples.beyond, [Invocation::ended(fault.clone())])
@@ -99,6 +103,31 @@ fn proposing(fake: FakeSandbox) -> FakeSandbox {
     })
 }
 
+/// `fake`, which also knows the samples that emit, and counts by itself what becomes of that.
+fn emitting(fake: FakeSandbox) -> FakeSandbox {
+    let samples = emitting::emission_samples();
+    let results = |module: &[u8]| -> Vec<Invocation> {
+        let own = samples.iter().filter(|one| one.module == module);
+        own.flat_map(|one| [one, one])
+            .map(|one| match one.call.event {
+                Some(_) => Invocation {
+                    work: one.expected.work,
+                    ..Invocation::ended(one.expected.ending.clone())
+                },
+                None => one.expected.clone(),
+            })
+            .collect()
+    };
+    samples.iter().fold(fake, |fake, one| {
+        let faulty = one.expected.ending != Ending::Completed;
+        let nothing = if faulty { vec![] } else { vec![""] };
+        let emitted: Vec<_> = one.emitted.iter().map(String::as_str).collect();
+        let emitted = if emitted.is_empty() { nothing } else { emitted };
+        fake.running(&one.module, results(&one.module))
+            .emitting(&one.module, &emitted)
+    })
+}
+
 #[test]
 fn the_fake_sandbox_conforms() {
     let fake = fake();
@@ -112,7 +141,11 @@ fn the_fake_sandbox_conforms() {
     assert_eq!(calls.len(), runs.len());
     assert!(calls.contains(&Call::start(&InvocationLimits::STANDARD)));
     let [small, _] = sandbox::events();
-    assert!(calls.iter().any(|call| call.event.as_ref() == Some(&small)));
+    assert!(
+        calls
+            .iter()
+            .any(|call| call.event == Some(Occurrence::Host(small.clone())))
+    );
     let error = fake.prepare(&samples.broken).unwrap_err();
     assert!(error.to_string().ends_with("it is no module"));
 }
@@ -190,6 +223,12 @@ fn what_breaks_a_rule_does_not_conform() {
         "is refused as too-late",
         "proposes without a grant",
         "proposes from outside its memory",
+        "an event of a plugin",
+        "emits when it handles system.started",
+        "emits what is refused as values",
+        "emits when a plugin tells of something during response.sent",
+        "emits without a grant",
+        "emits without a memory",
     ] {
         assert!(error.contains(rule), "{rule}: {error}");
     }
@@ -250,6 +289,20 @@ fn the_fake_surroundings_that_take_proposals_conform() {
     assert!(error.contains("must be taken"), "{error}");
     let error = surroundings::check(&mut surroundings::here().taking()).unwrap_err();
     assert!(error.contains("able to propose"), "{error}");
+    assert!(error.contains("able to emit"), "{error}");
+}
+
+#[test]
+fn the_fake_surroundings_that_take_events_conform() {
+    let mut fake = emitting::here();
+    let mut refusing = fake
+        .clone()
+        .refusing_event("no event", EmitRefusal::Malformed);
+    assert_eq!(emitting::check(&mut refusing), Ok(()));
+    let error = emitting::check(&mut fake).unwrap_err();
+    assert!(error.contains("what is no event"), "{error}");
+    let error = emitting::check(&mut NoSurroundings).unwrap_err();
+    assert!(error.contains("must be taken"), "{error}");
 }
 
 #[test]

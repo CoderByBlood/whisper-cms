@@ -25,7 +25,7 @@ use crate::signals::{Signals, stop_at};
 use crate::tls::ServingCertificates;
 
 /// The most requests that are answered at the same moment; more wait.
-const ANSWERING_THREADS: usize = 64;
+pub(crate) const ANSWERING_THREADS: usize = 64;
 
 /// What one visitor, or all of them together, may take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

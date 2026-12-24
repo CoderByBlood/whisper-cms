@@ -133,6 +133,21 @@ fn a_trial_without_a_place_is_none() {
     assert_eq!(change, Ok(Some(QuarantineChange::Extended { wait })));
 }
 
+/// What uses up a part that another plugin left it is not to blame (specs/081-plugin-events FR-019).
+#[test]
+fn a_part_that_was_used_up_counts_neither_way() {
+    let working = (0..100).fold(Health::default(), |health, second| {
+        let (health, change) = once(health, &Ending::UsedUp, at(second));
+        assert_eq!(change, Ok(None));
+        health
+    });
+    assert_eq!(working, Health::default());
+    let (health, change) = once(resting(Duration::ZERO), &Ending::UsedUp, MINUTE);
+    assert_eq!(change, Ok(None));
+    let (_, change) = once(health, &Ending::Completed, MINUTE);
+    assert_eq!(change, Ok(Some(QuarantineChange::Ended)));
+}
+
 #[test]
 fn a_trial_of_which_nothing_is_heard_is_given_up() {
     let (health, lost) = trial(resting(Duration::ZERO), MINUTE);

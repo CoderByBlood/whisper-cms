@@ -97,6 +97,7 @@ Quality
 | **S-16** | A theme's template shows a hostile value: markup, a quote that closes an attribute, a `javascript:` address, or text that closes an element. | Every output is escaped for its place, chosen when the theme is checked; a value inside a script, style, event attribute, or unquoted attribute is refused before the theme is installed; only HTML the host cleaned is shown as it is (AD-085; a million random templates with hostile values, read back by a browser-grade parser in the timing test). |
 | **S-17** | A theme tries to show HTML of its own, set a cookie or a header that is not listed, weaken the default policy, read what is hidden, or learn who asks. | None of it is possible: its answer is refused, and visitors get a built-in page; hidden content is answered as missing; the request holds no address, cookie, or credential. Every refused header and every form of answer has a test, and a theme sees the same answers for a hidden and a missing item (AD-092, AD-093). |
 | **S-18** | A plugin tries to put a script, an event attribute, or an unclosed element on a page, set a cookie, loosen a policy, lead visitors to another site, or use a script from an address that was not granted. | Every one is refused when it is proposed, with a reason; what is applied never changes the theme's own part of the page (AD-097, AD-099; a million random proposals, read back by a browser-grade parser in the timing test). |
+| **S-19** | A plugin emits events that it did not declare, with wrong or oversized values, from a handler of another plugin's event, or about visitors to a plugin that may not observe requests. | Each is refused with a reason or a number, or reaches nobody. No listener ever gets data that does not fit the declaration, no handler starts inside another, and there is no second level (AD-102, AD-103; a million random emissions in the timing test, and every combination of grants). |
 
 ### 10.4.2 Performance Scenarios
 | ID | Scenario | Response / Mechanism |
@@ -123,6 +124,7 @@ Quality
 | **P-20** | 50 visitors at a time ask for the pages of a theme that looks up other content for each. | 95 % are answered in under 50 ms, handler, lookups, and rendering included (`theme_timing`). |
 | **P-21** | The active theme fails for every request, or loops. | Visitors get the built-in pages, 95 % of them in under 50 ms; once the theme is in quarantine it costs nothing more. Media, redirects, and plugins are not held up (AD-096; `theme_timing`). |
 | **P-22** | 20 plugins propose a header and a notice for every page. | The answer takes at most 5 ms longer than without plugins. Plugins that propose nothing cost no more than plugins that only watch (AD-097; `proposals_timing`). |
+| **P-23** | A plugin emits an event of 1 KB for every request, and 20 plugins listen. | 95 % of requests take at most 3 ms longer than without them. No request waits more than 50 ms for handlers, whatever plugins emit. Without events of plugins, an answer costs what it did before (AD-104; `plugin_events_timing`, benchmark `extensions/emit`). |
 
 ### 10.4.3 User Experience Scenarios
 | ID | Scenario | Response / Mechanism |

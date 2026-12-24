@@ -1,15 +1,16 @@
 //! Contract tests of events, their data, the phases, and the budget of a request
 //! (specs/022-event-bus-phases/data-model.md, research R1, R5, R6, R8).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use domain::configuration::InvalidValue;
 use domain::content::{ContentKind, TypeSlug};
 use domain::extension::{
     Capability, Event, EventLimits, EventName, HostCall, HostInterface, InvocationLimits, Phase,
-    PluginOrder, REQUEST_HEADERS, RESPONSE_HEADERS, RequestBudget, Subscriptions,
+    PluginOrder, REQUEST_HEADERS, RESPONSE_HEADERS, RequestBudget, Subscriber, Subscriptions,
 };
+use domain::plugin_event::{EventShape, PluginEventName, PluginSubscription, ValueName, ValueUse};
 use domain::policy::ExtensionId;
 use domain::repository::CommitId;
 use proptest::prelude::*;
@@ -279,7 +280,8 @@ fn each_phase_allows_its_calls() {
                     "log.write",
                     "events.read",
                     "response.propose",
-                    "script.propose"
+                    "script.propose",
+                    "plugin-events.emit",
                 ]
             ),
             (
@@ -295,8 +297,14 @@ fn each_phase_allows_its_calls() {
                 ]
             ),
             ("apply", vec![]),
-            ("finalize", vec!["log.write", "events.read"]),
-            ("system", vec!["log.write", "events.read"]),
+            (
+                "finalize",
+                vec!["log.write", "events.read", "plugin-events.emit"]
+            ),
+            (
+                "system",
+                vec!["log.write", "events.read", "plugin-events.emit"]
+            ),
         ]
     );
 }
@@ -350,6 +358,37 @@ fn handlers_share_the_budget_of_a_request_equally() {
     assert_eq!(budget.share(1, &tight).1, Duration::from_millis(1));
 }
 
+/// specs/081-plugin-events research R6.
+#[test]
+fn what_an_emitter_left_is_divided_among_all_that_it_causes() {
+    let limits = InvocationLimits::STANDARD;
+    let (least_work, least_time) = RequestBudget::LEAST_PART;
+    assert_eq!(
+        (least_work, least_time),
+        (100_000, Duration::from_micros(100))
+    );
+    let parts = |work, time, calls| RequestBudget::parts((work, time), calls, &limits);
+    let ms = Duration::from_millis;
+    assert_eq!(
+        parts(20_000_000, ms(50), 20),
+        Some((1_000_000, Duration::from_micros(2_500)))
+    );
+    // Never more than an invocation may take.
+    let much = parts(90_000_000, ms(900), 1);
+    assert_eq!(much, Some((limits.work, limits.time)));
+    // At the least amount, and just below it in either.
+    let calls = 200;
+    let (work, time) = (least_work * 200, least_time * 200);
+    assert_eq!(parts(work, time, calls), Some((least_work, least_time)));
+    assert_eq!(parts(work - 1, time, calls), None);
+    let shorter = time.saturating_sub(Duration::from_nanos(200));
+    assert_eq!(parts(work, shorter, calls), None);
+    assert_eq!(parts(0, Duration::ZERO, 1), None);
+    assert_eq!(parts(work, time, usize::MAX), None);
+    // Of no calls, there is nothing to divide.
+    assert_eq!(parts(work, time, 0), None);
+}
+
 fn id(name: &str) -> Option<ExtensionId> {
     ExtensionId::parse(name).ok()
 }
@@ -392,6 +431,59 @@ fn subscriptions_keep_each_events_extensions_in_name_order() {
     let empty = Subscriptions::default();
     assert!(empty.is_empty() && empty.none_for_requests());
     assert_eq!(empty.text(), "");
+}
+
+/// specs/081-plugin-events research R5, R7.
+#[test]
+fn a_plugin_event_has_its_subscribers_in_the_order_of_the_site() {
+    let names = ["acme/a", "acme/b", "beta/c"].map(id);
+    let [Some(a), Some(b), Some(c)] = &names else {
+        return;
+    };
+    let event = |text: &str| PluginEventName::parse(text).expect("a name");
+    let (viewed, paid) = (event("acme/shop:viewed"), event("acme/shop:paid"));
+    let shape = |value: &str| {
+        let of = ValueUse::parse("text").expect("a type");
+        EventShape::new([(ValueName::new(value).expect("a name"), of)]).expect("one value")
+    };
+    let listens = |value: &str| PluginSubscription {
+        shape: shape(value),
+        ..PluginSubscription::default()
+    };
+    let of_a = BTreeMap::from([(viewed.clone(), listens("x"))]);
+    let of_b = BTreeMap::from([(viewed.clone(), listens("y")), (paid.clone(), listens("z"))]);
+    let of_c = BTreeMap::from([(viewed.clone(), listens("x"))]);
+    let order = PluginOrder::new(vec![c.clone()]).unwrap_or_default();
+    let host = BTreeSet::from([EventName::SystemStarted]);
+    let without = Subscriptions::new(&order, [(a, &host)]);
+    let subscriptions = without.clone().with_plugin_events(
+        &order,
+        [(b, &of_b, true), (a, &of_a, false), (c, &of_c, true)],
+    );
+    let subscriber = |extension: &ExtensionId, value: &str, observes| Subscriber {
+        extension: extension.clone(),
+        shape: shape(value),
+        observes,
+    };
+    assert_eq!(
+        subscriptions.subscribers(&viewed),
+        [
+            subscriber(c, "x", true),
+            subscriber(a, "x", false),
+            subscriber(b, "y", true),
+        ]
+    );
+    assert_eq!(subscriptions.subscribers(&paid), [subscriber(b, "z", true)]);
+    assert_eq!(subscriptions.subscribers(&event("other/shop:viewed")), []);
+    assert_eq!(
+        subscriptions.text(),
+        "system.started acme/a\nacme/shop:paid acme/b\nacme/shop:viewed beta/c acme/a acme/b\n"
+    );
+    // Without any, nothing changes.
+    let same = without.clone().with_plugin_events(&order, []);
+    assert_eq!((same.text(), &same), (without.text(), &without));
+    let only = Subscriptions::default().with_plugin_events(&order, [(a, &of_a, false)]);
+    assert!(!only.is_empty() && only.none_for_requests());
 }
 
 /// specs/026-plugin-response-proposals US5.

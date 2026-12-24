@@ -1,7 +1,7 @@
 //! What a build records: the span `whisper.extension.build` with its language, outcome, and reason,
 //! and never what the project's files say (specs/024-extension-sdk/contracts/library-api.md).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use application::extensions::{BuildPorts, RawSettings, build};
@@ -22,6 +22,8 @@ fn recorded(settings: RawSettings) -> Vec<[String; 3]> {
     let built = host_interface.map(|host_interface| Built {
         module: modules::echoing(1),
         handled: BTreeSet::from([EventName::RequestReceived]),
+        emits: BTreeMap::new(),
+        listens: BTreeMap::new(),
         routes: None,
         host_interface,
     });

@@ -75,6 +75,13 @@ impl Package {
         self.with(PackagePath::MANIFEST, text.as_bytes())
     }
 
+    /// This package, whose manifest also has the tables `toml` at its end.
+    #[must_use]
+    pub fn stating(self, toml: &str) -> Self {
+        let text = format!("{}\n{toml}", self.text(PackagePath::MANIFEST));
+        self.with(PackagePath::MANIFEST, text.as_bytes())
+    }
+
     /// This package, whose manifest also subscribes to `events`, which are written as they are, and
     /// whose module is [`modules::echoing`], at the level of information.
     #[must_use]
@@ -198,7 +205,8 @@ impl Package {
 }
 
 /// Parses `text` as [`manifest`] writes it, a value a line: `key = "text"`, `key = 1`, or a line
-/// `[table]` or `[table.inner]`, whose keys follow; any other value is a boolean. For fakes of the
+/// `[table]` or `[table."inner"]`, whose keys follow; a value may be a list, or a table as in
+/// `{ key = 1 }`, of such; any other value is a boolean. For fakes of the
 /// configuration files, which know no format.
 #[must_use]
 pub fn document(text: &str) -> Node {
@@ -207,31 +215,33 @@ pub fn document(text: &str) -> Node {
     for (line, text) in (1..).zip(text.lines()) {
         let at = |column| Position::new(line, column);
         if let Some(name) = text.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
-            table = name.split('.').collect();
+            table = parts(name);
             put(&mut top, &table, at(1), None);
         } else if let Some((key, value)) = text.split_once(" = ") {
             let column = u32::try_from(key.len() + 4).unwrap_or(u32::MAX);
-            let listed = value.strip_prefix('[').and_then(|v| v.strip_suffix(']'));
-            let parsed = listed.map_or_else(
-                || scalar(value),
-                |inner| {
-                    let mut next = column + 1;
-                    let mut nodes = Vec::new();
-                    for part in inner.split(", ").filter(|part| !part.is_empty()) {
-                        nodes.push(Node {
-                            position: at(next),
-                            value: scalar(part),
-                        });
-                        next += u32::try_from(part.len() + 2).unwrap_or(u32::MAX);
-                    }
-                    Value::Array(nodes)
-                },
-            );
+            let within = |begin, end| value.strip_prefix(begin).and_then(|v| v.strip_suffix(end));
+            let parsed = if let Some(inner) = within('[', ']') {
+                let nodes = listed(inner, column + 1).map(|(next, part)| Node {
+                    position: at(next),
+                    value: scalar(part),
+                });
+                Value::Array(nodes.collect())
+            } else if let Some(inner) = within('{', '}') {
+                let entries = listed(inner.trim(), column + 2).filter_map(|(next, part)| {
+                    part.split_once(" = ").map(|(key, value)| {
+                        let before = u32::try_from(key.len() + 3).unwrap_or_default();
+                        entry(key, at(next), at(next + before), scalar(value))
+                    })
+                });
+                Value::Table(entries.collect())
+            } else {
+                scalar(value)
+            };
             put(
                 &mut top,
                 &table,
                 at(1),
-                Some(entry(key, at(1), at(column), parsed)),
+                Some(entry(key.trim_matches('"'), at(1), at(column), parsed)),
             );
         }
     }
@@ -239,6 +249,29 @@ pub fn document(text: &str) -> Node {
         position: Position::new(1, 1),
         value: Value::Table(top),
     }
+}
+
+/// The parts of the name of a table, which are joined by `.`, and in quotes if they have one.
+fn parts(name: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    for (at, text) in name.split('"').enumerate() {
+        if at % 2 == 1 {
+            parts.push(text);
+        } else {
+            parts.extend(text.split('.').filter(|part| !part.is_empty()));
+        }
+    }
+    parts
+}
+
+/// The parts of `inner`, which are separated by `, `, each with its column; the first is at `first`.
+fn listed(inner: &str, first: u32) -> impl Iterator<Item = (u32, &str)> {
+    let parts = inner.split(", ").filter(|part| !part.is_empty());
+    parts.scan(first, |next, part| {
+        let at = *next;
+        *next += u32::try_from(part.len() + 2).unwrap_or(u32::MAX);
+        Some((at, part))
+    })
 }
 
 /// The value that `text` writes: a quoted string, a whole number, or `true` or `false`.

@@ -11,11 +11,14 @@ import {
   SystemStarted,
   SystemStopping,
   events,
+  readObject,
 } from "./events";
 import { log } from "./log";
 import { Answer } from "./answer";
 import { Request, readRequest } from "./theme";
 import { themeAnswer } from "./host";
+import { PluginValues } from "./plugin-events";
+import { Kind, MAX_DATA } from "./json";
 import { utf8 } from "./text";
 
 /** The version of the generated entry that this SDK works with. */
@@ -89,6 +92,46 @@ export function dispatch(event: i32, length: i32, handlers: Handlers): void {
     if (data == null) return fail(SystemStopping.NAME);
     handler(data);
   }
+}
+
+/** The number by which the host tells of an event of another plugin. */
+export const PLUGIN_EVENT: i32 = 7;
+
+/** An event of another plugin, as the host tells of it. */
+export class PluginEvent {
+  constructor(
+    /** Its full name, such as `acme/shop:product.viewed`. */
+    public name: string,
+    /** Its values. */
+    public values: PluginValues,
+  ) {}
+
+  /** Goes on if every value could be read; otherwise says why at the error level, and traps. */
+  check(): void {
+    const problem = this.values.problem;
+    if (problem != null) unhandled(this.name, "the event's data is malformed: " + problem);
+  }
+}
+
+/** Reads the event of another plugin, whose data has `length` bytes, or traps when there is none. */
+export function pluginEvent(length: i32): PluginEvent {
+  // Its values have 16 KiB, and its name comes with them.
+  const told = readObject(length, MAX_DATA + 1024);
+  if (told != null) {
+    const name = told.get("event");
+    const data = told.get("data");
+    if (name != null && name.kind == Kind.String && data != null && data.kind == Kind.Object) {
+      return new PluginEvent(name.text, new PluginValues(data));
+    }
+  }
+  unhandled("an event of a plugin", "the event's data is malformed: it does not tell of one");
+  return new PluginEvent("", new PluginValues());
+}
+
+/** Writes why `event` could not be handled at the error level, and traps. */
+function unhandled(event: string, why: string): void {
+  log.error("`" + event + "` could not be handled: " + why);
+  unreachable();
 }
 
 /** The function of a theme that answers a route. */

@@ -1,5 +1,5 @@
 /**
- * The functions of host interface 0.3.2 that a plugin or a theme imports (docs/guide/extensions.md,
+ * The functions of host interface 0.3.3 that a plugin or a theme imports (docs/guide/extensions.md,
  * *Functions*). Only the SDK calls them.
  */
 
@@ -32,6 +32,14 @@ export declare function responsePropose(address: usize, length: i32): i32;
 // @ts-ignore: decorator
 @external("whispercms:script", "propose")
 export declare function scriptPropose(address: usize, length: i32): i32;
+
+/**
+ * `whispercms:plugin-events.emit`: sends the event of the JSON of `length` bytes at `address` to the
+ * plugins that listen to it, and returns an `Emitted`.
+ */
+// @ts-ignore: decorator
+@external("whispercms:plugin-events", "emit")
+export declare function pluginEventsEmit(address: usize, length: i32): i32;
 
 /**
  * `whispercms:theme.request`: copies the data of the request to `address` when `capacity` is enough,

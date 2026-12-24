@@ -116,6 +116,33 @@ fn modules_have_the_size_and_shape_asked_for() {
 
 /// As a manifest with a mistake may have it.
 #[test]
+fn a_document_may_have_names_in_quotes_and_tables_in_a_line() {
+    let whole = document("[a.\"b.c:d\"]\nx = { y = \"z\", n = 1 }\n\"e.f\" = {}");
+    let Value::Table(top) = &whole.value else {
+        panic!("{whole:?}")
+    };
+    let mut found = Vec::new();
+    let mut open: Vec<_> = top.iter().collect();
+    while let Some((key, node)) = open.pop() {
+        found.push((key.name.as_str(), key.position.column, node.position.column));
+        if let Value::Table(inner) = &node.value {
+            open.extend(inner.iter().rev());
+        }
+    }
+    assert_eq!(
+        found,
+        [
+            ("a", 1, 1),
+            ("b.c:d", 1, 1),
+            ("x", 1, 5),
+            ("y", 7, 11),
+            ("n", 16, 20),
+            ("e.f", 1, 9),
+        ]
+    );
+}
+
+#[test]
 fn what_is_below_a_value_is_left_out_of_a_document() {
     assert_eq!(document("a = 1\n[a]\nb = 2"), document("a = 1"));
 }

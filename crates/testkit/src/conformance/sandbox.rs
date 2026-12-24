@@ -3,11 +3,14 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use application::extensions::{Call, Invocation, LineLevel, LogLine, NoSurroundings, Sandbox};
+use application::extensions::{
+    Call, Invocation, LineLevel, LogLine, NoSurroundings, Occurrence, Sandbox,
+};
 use domain::extension::{
-    Access, Capability, Ending, EntryPoint, Event, HostCall, InvocationLimits, Need,
+    Access, Capability, Ending, EntryPoint, Event, EventName, HostCall, InvocationLimits, Need,
 };
 
+use super::emitting::{self, emission_samples, told};
 use super::proposing::{self, proposal_samples};
 use super::surroundings::{here, route, route_samples};
 use super::verdict;
@@ -151,6 +154,7 @@ pub fn check(sandbox: &impl Sandbox) -> Result<(), String> {
         withstands(sandbox),
         routes(sandbox),
         proposals(sandbox),
+        emissions(sandbox),
     ]
     .into_iter()
     .filter_map(Result::err)
@@ -233,6 +237,7 @@ fn events_are_read(sandbox: &impl Sandbox) -> Result<(), String> {
         read.filter(|read| read.ending == Ending::Completed)
             .map_or(0, |read| read.work)
     });
+    let plugin = told(EventName::RequestReceived);
     let bytes = (large.data().len() - small.data().len()) as u64;
     let spin = |work, time| ending(&samples.spinning, &Call::event(small.clone(), work, time));
     verdict(
@@ -260,6 +265,14 @@ fn events_are_read(sandbox: &impl Sandbox) -> Result<(), String> {
                     )
                 }),
                 "reading outside the memory must be a fault",
+            ),
+            (
+                twice(sandbox, &samples.echoing, &plugin, true).is_some_and(|result| {
+                    let data = plugin.event.as_ref().map(Occurrence::data);
+                    result.ending == Ending::Completed
+                        && Some(result.lines) == data.map(|data| vec![line(data)])
+                }),
+                "a handler must read the whole data of an event of a plugin",
             ),
             (
                 small_work > 0 && large_work >= small_work + bytes / 32,
@@ -344,6 +357,28 @@ fn proposals(sandbox: &impl Sandbox) -> Result<(), String> {
             let conforms = sandbox.prepare(&sample.module).is_ok_and(|module| {
                 let run = || {
                     let mut around = proposing::here();
+                    let result = sandbox.run(&module, &sample.call, &sample.access(), &mut around);
+                    (result, around)
+                };
+                let first = run();
+                sample.accepts(&first.0, &first.1) && first == run()
+            });
+            !conforms
+        })
+        .map(|sample| format!("a handler that {} must end as it must", sample.name))
+        .collect();
+    verdict("Sandbox", failed.iter().map(|rule| (false, rule.as_str())))
+}
+
+/// The rules of `whispercms:plugin-events` (specs/081-plugin-events contracts/host-interface.md):
+/// every sample ends as it must, each time.
+fn emissions(sandbox: &impl Sandbox) -> Result<(), String> {
+    let failed: Vec<_> = emission_samples()
+        .into_iter()
+        .filter(|sample| {
+            let conforms = sandbox.prepare(&sample.module).is_ok_and(|module| {
+                let run = || {
+                    let mut around = emitting::here();
                     let result = sandbox.run(&module, &sample.call, &sample.access(), &mut around);
                     (result, around)
                 };

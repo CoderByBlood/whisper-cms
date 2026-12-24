@@ -18,6 +18,7 @@ crates = [
 # Where a request's code starts. A root is a module or a whole crate, with everything below it.
 # Nothing a root uses, directly or through other modules, may name one of `gateway_modules`.
 roots = [
+    "application::extensions::emitting",
     "application::proposals",
     "application::serving",
     "application::themes",
