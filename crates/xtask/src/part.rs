@@ -20,9 +20,10 @@ pub struct Part {
 }
 
 impl Part {
-    /// What `cargo nextest` is told, to run this part alone: it deals out each binary's tests in turn.
+    /// What `cargo nextest` is told, to run this part alone. A test's name decides its part, so that it
+    /// stays there when others are added.
     pub(crate) fn argument(self) -> String {
-        format!("--partition=count:{self}")
+        format!("--partition=hash:{self}")
     }
 }
 

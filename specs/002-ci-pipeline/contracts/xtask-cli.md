@@ -11,7 +11,8 @@ subcommand exits 0 on success, 1 when it ran and found a failure, and 2 on a usa
 ### `--part <number>/<of>` (new)
 
 Runs one part of the `tests` or `timing` guardrail, such as `--only tests --part 2/3`, so that several machines
-can share it. Every test is in exactly one part: `cargo nextest` deals out the tests of each binary in turn.
+can share it. Every test is in exactly one part: its name decides which
+(`cargo nextest --partition hash:`), so it stays there when others are added.
 A usage error without `--only`, with any other guardrail (one part does not reach 100 % coverage: export each
 part's and merge them), and for a number that is not from 1 to `<of>`.
 

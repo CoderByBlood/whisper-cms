@@ -23,8 +23,8 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # The local check on each platform. Windows runs the tests two to three times slower than the others, so
-  # it has more parts. All jobs together stay within the twenty that GitHub runs at a time, five on macOS.
+  # The local check on each platform. Windows runs the tests two to three times slower than Linux, and the
+  # runners of macOS have fewer processors, so they have more parts. All jobs together stay within the twenty that GitHub runs at a time, five on macOS.
   linux:
     uses: ./.github/workflows/platform.yml
     with:
@@ -37,7 +37,7 @@ jobs:
     with:
       platform: macos
       runner: macos-latest
-      parts: "[1, 2]"
+      parts: "[1, 2, 3]"
 
   windows:
     uses: ./.github/workflows/platform.yml
@@ -88,13 +88,13 @@ jobs:
 
   # On Linux only: macOS and Windows contributors run the timing tests on demand, with
   # `cargo xtask check --only timing` (docs/contributing/engineering-standards.md).
-  # Each runs one test at a time, so that none measures another's work, and four machines share them.
+  # Each runs one test at a time, so that none measures another's work, and five machines share them.
   timing:
     name: timing ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

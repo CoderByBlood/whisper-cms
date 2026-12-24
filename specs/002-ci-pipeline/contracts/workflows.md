@@ -11,9 +11,9 @@ cancel-in-progress: ${{ github.event_name == 'pull_request' }} }`.
 
 | Job (check name) | Runs on | Steps |
 | ---------------- | ------- | ----- |
-| `linux`, `macos`, `windows`: calls of `platform.yml` | see below | the local check on one platform, its tests in 2, 2, and 5 parts |
+| `linux`, `macos`, `windows`: calls of `platform.yml` | see below | the local check on one platform, its tests in 2, 3, and 5 parts |
 | `check (linux)`, `check (macos)`, `check (windows)`, each `needs` its platform, `if: always()` | `ubuntu-latest` | fail unless the platform's result is `success` |
-| `timing 1` to `timing 4` — matrix, `fail-fast: false`, timeout 45 min; on macOS and Windows the timing tests are run on demand, outside CI | `ubuntu-latest` | checkout; rust-cache; install-action: `cargo-nextest@0.9.111`; Node.js; `cargo xtask check --only timing --part <part>/<parts>` |
+| `timing 1` to `timing 5` — matrix, `fail-fast: false`, timeout 45 min; on macOS and Windows the timing tests are run on demand, outside CI | `ubuntu-latest` | checkout; rust-cache; install-action: `cargo-nextest@0.9.111`; Node.js; `cargo xtask check --only timing --part <part>/<parts>` |
 | `timing (linux)`, `needs: timing`, `if: always()` | `ubuntu-latest` | fail unless every part's result is `success` |
 | `benchmarks (linux)` | `ubuntu-latest` | `cargo xtask check --only benchmarks` (specs/017-performance-benchmarks) |
 | `coverage`, `needs` the three platforms, `if: always()` | `ubuntu-latest` | fail unless all three succeeded; checkout; download every `coverage-*` artifact; `cargo xtask coverage merge` of them all |

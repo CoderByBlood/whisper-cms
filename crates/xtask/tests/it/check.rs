@@ -482,7 +482,7 @@ fn a_part_of_the_tests_is_run_alone() {
     };
     for name in [GuardrailName::Tests, GuardrailName::Timing] {
         let part = run(name, Some("2/3"));
-        assert!(part.contains("--partition=count:2/3"), "{part}");
+        assert!(part.contains("--partition=hash:2/3"), "{part}");
         let whole = run(name, None);
         assert!(!whole.contains("--partition"), "{whole}");
     }

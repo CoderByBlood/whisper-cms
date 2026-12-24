@@ -369,9 +369,9 @@ commands, so a failing check is reproduced locally with the same command.
 | Check | Runner | What runs |
 | ----- | ------ | --------- |
 | `check (linux)` | `ubuntu-latest` | every guardrail but `timing` and `benchmarks`, including the mobile builds and Miri, on several runners at once: the tests in 2 parts (`--only tests --part 1/2`), and the others |
-| `check (macos)` | `macos-latest` | the same |
+| `check (macos)` | `macos-latest` | the same, with the tests in 3 parts |
 | `check (windows)` | `windows-latest` | the same, with the tests in 5 parts |
-| `timing (linux)` | `ubuntu-latest` | `cargo xtask check --only timing` in 4 parts, at the same time as `check` |
+| `timing (linux)` | `ubuntu-latest` | `cargo xtask check --only timing` in 5 parts, at the same time as `check` |
 | `benchmarks (linux)` | `ubuntu-latest` | `cargo xtask check --only benchmarks`, at the same time as `check`, with the whole history and `valgrind` from the runner's packages |
 | `coverage` | `ubuntu-latest` | `cargo xtask coverage merge` of the three platforms' exports; fails if any `check` failed |
 
