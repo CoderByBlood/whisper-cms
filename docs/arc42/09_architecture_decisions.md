@@ -1449,7 +1449,7 @@ The server runs on macOS, Windows, and Linux, and admin clients will also run ex
 An extension must not hold a server up. A limit in time alone ends the same invocation in different places on different machines, and on a busy one at random.
 
 **Decision:**  
-An invocation may do 20 million units of work: one for an instruction, and more for what takes longer. The engine gets them in portions of a million, and the host looks at the clock between two, so that none takes longer than 100 ms. Both are failures. Making the instance is counted too. 16 invocations run at once; others wait within their own time.
+An invocation may do 20 million units of work: one for an instruction, and more for what takes longer. The engine gets them in portions of 200,000, and the host looks at the clock between two and begins none in the last twentieth of the time, so that none takes longer than 100 ms. A call that may do only a part of the work, as a handler of a request may, gets portions that are smaller by as much, so its shorter time holds as well. Both are failures. Making the instance is counted too. 16 invocations run at once; others wait within their own time.
 
 **Rationale:**  
 - What an extension can do is the same everywhere and can be tested by its publisher.  

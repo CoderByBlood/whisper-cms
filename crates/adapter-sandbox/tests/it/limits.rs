@@ -113,6 +113,30 @@ fn an_invocation_ends_when_its_time_is_over() {
     assert_eq!(short.ending, Ending::Completed);
 }
 
+/// A handler of a request, or of an event of a plugin, may do only a part of the work, which can be less
+/// than a portion of the whole. Its time counts all the same.
+#[test]
+fn a_call_that_may_do_little_ends_when_its_time_is_over_too() {
+    let sandbox = WasmSandbox::new(PATIENT);
+    let endless = sandbox.prepare(&module(ENDLESS)).unwrap();
+    for part in [2, 20, 1_000] {
+        let work = PATIENT.portion / part;
+        let run = |time| {
+            let limits = InvocationLimits {
+                work,
+                time,
+                ..PATIENT
+            };
+            let call = Call::start(&limits);
+            sandbox.run(&endless, &call, &log_access(true), &mut NoSurroundings)
+        };
+        let late = run(Duration::ZERO);
+        assert_eq!(late.ending, Ending::OutOfTime, "{part}");
+        assert!(late.work < work, "{part}");
+        assert_eq!(run(PATIENT.time).ending, Ending::OutOfWork, "{part}");
+    }
+}
+
 #[test]
 fn a_memory_has_at_most_its_limit() {
     let of = |pages: usize| module(&format!("(memory {pages}) (func $start)"));
