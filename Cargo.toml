@@ -111,8 +111,17 @@ miri-toolchain = "nightly-2026-12-14"
 [profile.dev]
 debug = "line-tables-only"
 
-# Without this, an extension that uses its whole budget takes seconds in tests.
+# Without these, an extension that uses its whole budget takes seconds in tests, and the first call of one
+# takes several times as long as later ones: the others read and translate its code for `wasmi`.
 [profile.dev.package.wasmi]
+opt-level = 3
+[profile.dev.package.wasmi_collections]
+opt-level = 3
+[profile.dev.package.wasmi_core]
+opt-level = 3
+[profile.dev.package.wasmi_ir]
+opt-level = 3
+[profile.dev.package.wasmparser]
 opt-level = 3
 
 [workspace.lints.rust]
