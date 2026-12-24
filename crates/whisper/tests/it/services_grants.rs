@@ -264,12 +264,13 @@ fn only_what_is_granted_is_called() {
     assert!(matches!(said[..], [one] if one.contains(&unknown)), "{log}");
 }
 
-/// Scenario 3: the name of this machine leads to an address of its own.
+/// Scenario 3: the name of this machine leads to an address of its own, or nowhere on Windows, where the
+/// call is tried three times before its plugin is told.
 #[test]
 fn an_internal_address_needs_a_grant_that_says_so() {
     let (mail, address) = service(vec![Answering::Echo]);
     let port = address.rsplit(':').next().unwrap();
-    // A name with a dot that every system leads to this machine.
+    // A name with a dot that other systems lead to this machine.
     let host = format!("shop.localhost:{port}");
     let head = head(&host, "GET", "/", "");
     let calling = Calling {
@@ -281,9 +282,15 @@ fn an_internal_address_needs_a_grant_that_says_so() {
     grant(&site, &format!("\"{host}\""));
     let server = Serving::start(&site, &[]);
     let _ = server.get("/about/");
-    let log = server.log_with(&["\\\"failure\\\":\\\""]);
-    let not_reached = ["not-permitted", "no-address"];
-    assert!(not_reached.iter().any(|kind| log.contains(kind)), "{log}");
+    let told = "\\\"failure\\\":\\\"";
+    let mut logs = (0..5).map(|_| server.log_with(&[told]));
+    let log = logs.find(|log| log.contains(told));
+    let log = log.unwrap_or_else(|| server.log());
+    let is = |kind| log.contains(&format!("{told}{kind}"));
+    assert!(
+        is("not-permitted") || cfg!(windows) && is("not-found"),
+        "{log}"
+    );
     assert_eq!(mail.connections(), 0, "{log}");
 }
 

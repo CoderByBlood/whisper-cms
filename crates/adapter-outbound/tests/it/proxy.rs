@@ -19,6 +19,9 @@ const NAME: &str = "api.mail.example";
 const UNPROVABLE: &str = "proxy..example";
 const GET: &str = r#""method":"GET","path":"/","seconds":2"#;
 
+/// The same with more time: Windows takes two seconds to say that nobody listens at an address.
+const PATIENT: &str = r#""method":"GET","path":"/","seconds":7"#;
+
 /// A service that proves [`NAME`], and a proxy that leads there.
 struct Scene {
     authority: TestAuthority,
@@ -49,7 +52,7 @@ impl Scene {
     /// `known`.
     fn call(&self, through: &OutboundProxy, host: &str, known: &[&'static str]) -> Attempted {
         let client = client_through(Some(through), &self.authority, Names::here(known));
-        let ready = attempt(&grant(host, false, true), None, GET, b"");
+        let ready = attempt(&grant(host, false, true), None, PATIENT, b"");
         result(&client, ready)
     }
 }
@@ -188,12 +191,13 @@ fn a_proxy_that_opens_no_tunnel_ends_the_call() {
 fn a_silent_proxy_is_waited_for_as_long_as_the_call_has() {
     let scene = Scene::new();
     scene.proxy.change(Proxying::Silent);
+    let client = client_through(Some(&scene.named()), &scene.authority, Names::default());
     let began = Instant::now();
-    let answer = scene.call(&scene.named(), NAME, &[]);
-    assert_eq!(answer, Err(CallFailure::TimedOut { sent: false }));
+    let ready = attempt(&grant(NAME, false, true), None, GET, b"");
+    let timed_out = Err(CallFailure::TimedOut { sent: false });
+    assert_eq!(result(&client, ready), timed_out);
     assert!(began.elapsed() < Duration::from_secs(5));
     // And not longer than a proxy may take.
-    let client = client_through(Some(&scene.named()), &scene.authority, Names::default());
     let more = r#""method":"GET","path":"/","seconds":30"#;
     let ready = attempt(&grant(NAME, false, true), None, more, b"");
     assert_eq!(result(&client, ready), Err(CallFailure::NoProxy));
