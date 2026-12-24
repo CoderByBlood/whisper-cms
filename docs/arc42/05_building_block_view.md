@@ -357,11 +357,12 @@ Today there are two capabilities: `log`, and `observe-requests`, which lets an e
 Every extension declares a Capability Manifest specifying which events it may observe and which host interfaces it may call. The manifest is checked at load time, and only the granted host interfaces are made available to that extension’s module. Capabilities are additive but not hierarchical — Themes require response-writing capabilities, whereas Plugins may be restricted to read and response-proposal capabilities. No capability grants a direct persistent write; persistent changes are always change proposals. Endpoint routes, per-extension data storage, and outbound network access are separate capabilities. Model access is a separate capability that must be declared per agent and granted explicitly.
 
 ### Host Services for Extensions
-The extension host offers these services to extension code, each only with the corresponding granted capability. The first two, writing to the site's log and reading the event being handled, are there today:
+The extension host offers these services to extension code, each only with the corresponding granted capability. Writing to the site's log, reading the event being handled, and reading its own settings are among those that are there today:
 
 | Service | Description |
 | ------- | ----------- |
 | **Log** | Lines for the site's log, with the extension's name; limited in length and number, and shown without effect on a terminal. |
+| **Settings** | The checked values of the extension's own settings, one at a time as JSON, by `read` (AD-116). A site gives them in `settings/`; the rules are pure functions in `domain::setting`, and `application::extensions::settings` finds, reads, and checks the files (AD-115). |
 | **Events** | The data of the event being handled, as canonical JSON of at most 16 KiB, copied into the module's memory by `read` (AD-082). Only listed headers pass, and never cookies, credentials, the visitor's address, or the body (AD-083). |
 | **Content queries** | Read access to content and metadata in the content index. |
 | **Change-proposal submission** | The only write path for extension code (see Change Proposals). |

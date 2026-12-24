@@ -98,8 +98,8 @@ fn an_old_address_leads_to_the_present_one_in_one_step() {
 
 #[test]
 fn what_visitors_see_at_an_address_wins_over_a_redirect_from_it() {
-    let soon = published("slug = \"one\"\ndate = 2025-01-02", "New\n")
-        .replace("2025-01-02", "2025-01-02T12:00:00Z");
+    let soon = published("slug = \"one\"\ndate = 2025-01-02T00:00:00Z", "New\n")
+        .replace("2025-01-02T00:00:00Z", "2025-01-02T12:00:00Z");
     let store = index(
         SITE,
         &[
@@ -170,7 +170,7 @@ fn a_target_visitors_do_not_see_is_not_found_and_the_first_they_see_is_taken() {
 fn rust_posts() -> Vec<(String, String)> {
     (1..=3)
         .map(|day| {
-            let fields = format!("date = 2025-01-0{day}\ncategories = [\"rust\"]");
+            let fields = format!("date = 2025-01-0{day}T00:00:00Z\ncategories = [\"rust\"]");
             (
                 format!("content/posts/{day}.md"),
                 published(&fields, "Hi\n"),

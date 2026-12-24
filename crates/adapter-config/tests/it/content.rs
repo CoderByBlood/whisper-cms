@@ -11,8 +11,8 @@ use testkit::conformance::content_files::{self, Tree};
 use testkit::conformance::front_matter::{self, Samples};
 use testkit::content::{sample_field_items, sample_items};
 
-const SAME_TOML: &str = "title = \"Hello\"\ntags = [\"a\", \"b\"]\ncount = 3\nratio = 1.5\nsticky = true\ndate = 2026-12-17\n\n[extra]\nkey = \"v\"\n";
-const SAME_YAML: &str = "title: Hello\ntags: [a, b]\ncount: 3\nratio: 1.5\nsticky: true\ndate: 2026-12-17\nextra:\n  key: v\n";
+const SAME_TOML: &str = "title = \"Hello\"\ntags = [\"a\", \"b\"]\ncount = 3\nratio = 1.5\nsticky = true\ndate = 2026-12-17T00:00:00Z\n\n[extra]\nkey = \"v\"\n";
+const SAME_YAML: &str = "title: Hello\ntags: [a, b]\ncount: 3\nratio: 1.5\nsticky: true\ndate: 2026-12-17T00:00:00Z\nextra:\n  key: v\n";
 
 #[test]
 fn the_document_front_matter_conforms() {

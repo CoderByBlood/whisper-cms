@@ -12,6 +12,7 @@ use domain::extension::{
 
 use super::answering::{self, answer_samples};
 use super::calling::{self, call_samples};
+use super::configured::{SettingsSample, settings_samples};
 use super::emitting::{self, emission_samples, told};
 use super::proposing::{self, proposal_samples};
 use super::surroundings::{here, route, route_samples};
@@ -169,6 +170,7 @@ pub fn check(sandbox: &impl Sandbox) -> Result<(), String> {
         emissions(sandbox),
         endpoints(sandbox),
         services(sandbox),
+        settings(sandbox),
     ]
     .into_iter()
     .filter_map(Result::err)
@@ -455,6 +457,27 @@ fn services(sandbox: &impl Sandbox) -> Result<(), String> {
             !conforms
         })
         .map(|sample| format!("a handler that {} must end as it must", sample.name))
+        .collect();
+    verdict("Sandbox", failed.iter().map(|rule| (false, rule.as_str())))
+}
+
+/// The rules of `whispercms:settings` (specs/029-extension-configuration contracts/host-interface.md): every
+/// sample ends as it must, each time, also when that of another extension ran in between.
+fn settings(sandbox: &impl Sandbox) -> Result<(), String> {
+    let samples = settings_samples();
+    let run = |sample: &SettingsSample| {
+        let module = sandbox.prepare(&sample.module).ok();
+        module.map(|module| sandbox.run(&module, &sample.call, &sample.access, &mut NoSurroundings))
+    };
+    let first: Vec<_> = samples.iter().map(run).collect();
+    let failed: Vec<_> = samples
+        .iter()
+        .zip(&first)
+        .filter(|(sample, first)| {
+            let conforms = first.as_ref().is_some_and(|first| sample.accepts(first));
+            !conforms || run(sample) != **first
+        })
+        .map(|(sample, _)| format!("a handler that {} must end as it must", sample.name))
         .collect();
     verdict("Sandbox", failed.iter().map(|rule| (false, rule.as_str())))
 }

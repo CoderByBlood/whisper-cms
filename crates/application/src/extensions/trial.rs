@@ -5,7 +5,8 @@
 //! what plugins propose for a theme's page is judged and applied, by the code that serves
 //! (specs/026-plugin-response-proposals FR-028). An event of another plugin comes without that plugin, and
 //! nobody is told of what a plugin emits (specs/081-plugin-events contracts/test-file.md). Services answer
-//! what the test says (specs/028-outbound-network contracts/test-file.md).
+//! what the test says (specs/028-outbound-network contracts/test-file.md). A test gives settings, and with
+//! any that a server refuses it has no steps (specs/029-extension-configuration contracts/test-file.md).
 
 mod request;
 mod services;
@@ -18,8 +19,8 @@ use std::time::{Duration, Instant};
 use domain::address::{RequestPath, Resolution};
 use domain::configuration::SiteConfiguration;
 use domain::extension::trial::{
-    Answered, Difference, Get, Inputs, Level, Line, Outcome, Sent, Step, StepResult, TestFile,
-    Trial,
+    Answered, Difference, Get, Inputs, Level, Line, Outcome, RefusedSetting, Sent, Step,
+    StepResult, TestFile, Trial, Unsettled,
 };
 use domain::extension::{
     Access, Capability, Ending, EntryPoint, EventName, InvocationLimits, Manifest, PackageLimits,
@@ -27,6 +28,7 @@ use domain::extension::{
 };
 use domain::media::{MediaPath, same_name};
 use domain::proposal::{Decision, Detour};
+use domain::setting::Settings;
 use domain::theme::{Assets, RouteMethod};
 use jiff::Timestamp;
 use request::{Asking, Refused};
@@ -144,13 +146,17 @@ pub struct TrialReport {
     pub name: String,
     /// Its steps: the start first, for a module that has one.
     pub steps: Vec<StepReport>,
+    /// The settings that are refused, for which it has no steps, as a server would not load the extension.
+    pub refused_settings: Vec<RefusedSetting>,
+    /// What differs from the settings that it expects to be refused.
+    pub differences: Vec<Difference>,
 }
 
 impl TrialReport {
-    /// Whether every step gave what it expects.
+    /// Whether every step gave what it expects, and just those settings are refused that it expects to be.
     #[must_use]
     pub fn passed(&self) -> bool {
-        self.steps.iter().all(|step| step.differences.is_empty())
+        self.differences.is_empty() && self.steps.iter().all(|step| step.differences.is_empty())
     }
 }
 
@@ -508,13 +514,19 @@ where
     })
 }
 
-/// What an extension with `manifest` may use in `trial`, unless something that it needs is not granted.
-fn access(manifest: &Manifest, trial: &Trial) -> Option<Access> {
+/// What an extension with `manifest` and `settings` may use in `trial`, unless something that it needs is not
+/// granted.
+fn access(manifest: &Manifest, trial: &Trial, settings: Settings) -> Option<Access> {
     let granted = trial.granted(&manifest.capabilities);
     let access = Access::decide(&manifest.capabilities, &granted).ok()?;
     let sources = trial.scripts.as_ref().unwrap_or(&manifest.scripts);
     let services = services::grants(manifest);
-    Some(access.with_scripts(sources).with_services(services))
+    let access = access.with_scripts(sources).with_services(services);
+    Some(if manifest.settings.is_empty() {
+        access
+    } else {
+        access.with_settings(Arc::new(settings))
+    })
 }
 
 /// Runs `trial`, whose addresses `get` answers.
@@ -522,6 +534,35 @@ fn run_one<S, T, M, X, N, C>(
     ports: &TrialPorts<'_, S, T, M, X, N>,
     package: &TrialPackage<S::Module, C>,
     trial: &Trial,
+    get: impl Fn(&Running<'_, T>, &Get, Timestamp) -> StepResult,
+) -> TrialReport
+where
+    S: Sandbox,
+    T: ExtensionStates,
+    M: Metrics,
+    X: InsertionMarkup,
+    N: KeptSnippets,
+{
+    match trial.settle(&package.manifest.settings, &ports.proposing.base) {
+        Ok(settings) => run_steps(ports, package, trial, settings, get),
+        Err(Unsettled {
+            refused,
+            differences,
+        }) => TrialReport {
+            name: trial.name.clone(),
+            steps: Vec::new(),
+            refused_settings: refused,
+            differences,
+        },
+    }
+}
+
+/// Runs the start and the steps of `trial` for the extension with `settings`.
+fn run_steps<S, T, M, X, N, C>(
+    ports: &TrialPorts<'_, S, T, M, X, N>,
+    package: &TrialPackage<S::Module, C>,
+    trial: &Trial,
+    settings: Settings,
     get: impl Fn(&Running<'_, T>, &Get, Timestamp) -> StepResult,
 ) -> TrialReport
 where
@@ -539,7 +580,7 @@ where
         metrics: ports.metrics,
     };
     // A required capability that is not granted, and a failing start, leave the plugin out.
-    let access = access(manifest, trial);
+    let access = access(manifest, trial, settings);
     let start = access.as_ref().map_or_else(
         || StepResult::not_run(Outcome::NotLoaded),
         |access| {
@@ -628,6 +669,8 @@ where
     TrialReport {
         name: trial.name.clone(),
         steps: start_report.into_iter().chain(steps).collect(),
+        refused_settings: Vec::new(),
+        differences: Vec::new(),
     }
 }
 

@@ -4,9 +4,10 @@
 use application::extensions::Surroundings;
 use domain::extension::{Access, Capability, HostCall};
 use domain::service::{CallRefusal, ServiceCallLimits};
-use wasmi::{Caller, Error, Linker};
+use wasmi::{Caller, Error};
 
 use crate::host::{Host, TAKEN, bytes, charge, copy, in_time, memory, refusal};
+use crate::offer::Offered;
 
 /// The modules of the functions here.
 pub const MODULES: [&str; 2] = [SERVICES, WAIT];
@@ -14,13 +15,13 @@ const SERVICES: &str = "whispercms:services";
 const WAIT: &str = "whispercms:services-wait";
 
 /// Offers the functions to a module as `access` has their capabilities, granted or denied.
-pub fn link<S: Surroundings>(linker: &mut Linker<Host<'_, S>>, access: &Access) {
+pub fn link<S: Surroundings>(offered: &mut Offered<'_, Host<'_, S>>, access: &Access) {
     let granted = |capability| {
         let granted = access.granted().contains(&capability);
         (granted || access.denied().contains(&capability)).then_some([(capability, granted)])
     };
     if let Some(needs) = granted(Capability::CallServices) {
-        offer(linker, needs);
+        offer(offered, needs);
     }
     if let Some(needs) = granted(Capability::WaitForServices) {
         let wait = move |mut caller: Caller<'_, Host<'_, S>>,
@@ -33,13 +34,12 @@ pub fn link<S: Surroundings>(linker: &mut Linker<Host<'_, S>>, access: &Access) 
                 None => wait(caller, [(head, head_length), (message, length)]),
             }
         };
-        // It fails only for a name that is there already.
-        let _ = linker.func_wrap(WAIT, "wait", wait);
+        offered.add(WAIT, "wait", wait);
     }
 }
 
 /// Offers the functions of `whispercms:services`, which need `needs`.
-fn offer<S: Surroundings>(linker: &mut Linker<Host<'_, S>>, needs: [(Capability, bool); 1]) {
+fn offer<S: Surroundings>(offered: &mut Offered<'_, Host<'_, S>>, needs: [(Capability, bool); 1]) {
     let call = move |mut caller: Caller<'_, Host<'_, S>>,
                      head: u32,
                      head_length: u32,
@@ -73,9 +73,9 @@ fn offer<S: Surroundings>(linker: &mut Linker<Host<'_, S>>, needs: [(Capability,
             }),
         };
     // Each fails only for a name that is there already.
-    let _ = linker.func_wrap(SERVICES, "call", call);
-    let _ = linker.func_wrap(SERVICES, "outcome", outcome);
-    let _ = linker.func_wrap(SERVICES, "content", content);
+    offered.add(SERVICES, "call", call);
+    offered.add(SERVICES, "outcome", outcome);
+    offered.add(SERVICES, "content", content);
 }
 
 /// `whispercms:services.call`, with the addresses and lengths of the head and the message. Of one that

@@ -22,7 +22,7 @@ use crate::site_repository::{
 };
 use crate::type_list::conforms;
 
-const HELLO: &[u8] = b"+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17\n+++\nBody\n";
+const HELLO: &[u8] = b"+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17T00:00:00Z\n+++\nBody\n";
 
 const HEALTH: &str = "/_whisper/health";
 
@@ -373,7 +373,7 @@ fn a_start_after_one_that_was_killed_while_it_moved_a_branch_is_a_normal_start()
 /// The fingerprint of the fixed site below, which every platform must give. It changes with the
 /// program's index schema and with what is indexed; then start the test, see that only that changed,
 /// and write the new one here.
-const FIXED: &str = "sha256:39d600248234081b59fa30a6278c974a87d8cdbc351e4baf43186a25c940b5b8";
+const FIXED: &str = "sha256:a5ae9a4a4872900aef158adee09faf50b22c4436c2a2bd589f50b5ea5e8190f2";
 
 /// A commit of the `git fast-import` stream of the fixed site.
 fn fixed_commit(time: u32, from: &str, files: &[(&str, &str)]) -> String {
@@ -399,7 +399,7 @@ fn every_platform_gives_the_same_fingerprint_to_the_same_commit() {
     let post = |title: &str, more: &str| {
         format!(
             "+++\ntitle = \"{title}\"\nauthor = \"ana\"\nstatus = \"published\"\n\
-             date = 2026-12-17\n{more}+++\nA [link](../pages/about.md).\r\nEnd\n"
+             date = 2026-12-17T00:00:00Z\n{more}+++\nA [link](../pages/about.md).\r\nEnd\n"
         )
     };
     let people = identities(crate::site_repository::PEOPLE);

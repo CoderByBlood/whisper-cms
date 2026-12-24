@@ -176,11 +176,11 @@ export class PluginValues {
 }
 
 /** `value` as a whole number, which the host sends without a fraction or an exponent. */
-function whole(value: Json): i64 {
+export function whole(value: Json): i64 {
   return value.whole ? <i64>value.integer : I64.parseInt(value.text);
 }
 
 /** `value` as a number. */
-function real(value: Json): f64 {
+export function real(value: Json): f64 {
   return value.whole ? <f64>value.integer : decimal(value.text);
 }

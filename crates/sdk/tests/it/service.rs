@@ -350,9 +350,9 @@ fn the_section_has_what_the_manifest_says_of_services() {
         Printer::DECLARED,
         Spam::DECLARED,
     ];
-    const LENGTH: usize = section_len(&["services"], &[], &[], ALL);
-    let written = section::<LENGTH>(&["services"], &[], &[], black_box(ALL));
-    assert_eq!(section_len(&[], &[], &[], black_box(ALL)), LENGTH);
+    const LENGTH: usize = section_len(&["services"], &[], &[], ALL, &[]);
+    let written = section::<LENGTH>(&["services"], &[], &[], black_box(ALL), &[]);
+    assert_eq!(section_len(&[], &[], &[], black_box(ALL), &[]), LENGTH);
     assert_eq!(
         String::from_utf8_lossy(&written),
         "host-interface=^0.3\n\

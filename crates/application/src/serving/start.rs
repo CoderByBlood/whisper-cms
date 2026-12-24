@@ -12,14 +12,16 @@ use domain::policy::ExtensionId;
 use domain::repository::{
     BranchUpdate, CommitId, EnvironmentHead, IntegrityReport, PullOutcome, UpdateStatus,
 };
+use domain::setting::SETTINGS_DIRECTORY;
 use domain::theme::Route;
 use tracing::Span;
 
-use crate::configuration::{ConfigurationFiles, Invalid, load_site, load_site_at};
+use crate::configuration::{ConfigurationFiles, Invalid, Problem, load_site, load_site_at};
 use crate::content::{Formats, FrontMatter, SiteRules};
 use crate::extensions::{
-    CheckPorts, CommitPackages, LeftOut, LoadPorts, LoadedExtensions, ModuleReader, RefusedPackage,
-    Sandbox, Unfit, load_installed, plugin_events_left_out, subscriptions_left_out,
+    CheckPorts, CommitPackages, LeftOut, LoadPorts, LoadedExtensions, ModuleReader, Notice,
+    RefusedPackage, Sandbox, SiteSettings, Unfit, load_installed, plugin_events_left_out,
+    subscriptions_left_out,
 };
 use crate::index::{
     CommitContent, ContentIndex, IndexBuild, IndexError, IndexStore, RebuildError, index_commit,
@@ -95,6 +97,11 @@ pub enum StartWarning {
     /// A loaded plugin does not get an event of another, as it does not fit
     /// (specs/081-plugin-events US5).
     PluginEventLeftOut(Unfit),
+    /// A settings file that nothing reads, or a mistake in one for another environment
+    /// (specs/029-extension-configuration).
+    Settings(Problem),
+    /// There are settings for an extension that is not installed.
+    SettingsNotInstalled(Notice),
     /// The theme that the site names does not show it (specs/025-theme-runtime US3).
     Theme {
         /// Its name.
@@ -217,6 +224,27 @@ pub type Ready<I, E, X, Y> = Started<
     <Y as TemplateEngine>::Templates,
 >;
 
+/// What the operator is told of `extensions`: those that are left out, the site's settings files, and
+/// events that nobody gets.
+fn warnings_of<T, L>(extensions: &LoadedExtensions<T, L>) -> Vec<StartWarning> {
+    let refused = extensions.refused.iter().cloned();
+    let left_out = subscriptions_left_out(extensions).into_iter();
+    let unfit = plugin_events_left_out(extensions).into_iter();
+    let settings = extensions.review.clone();
+    let warnings = refused
+        .map(StartWarning::Extension)
+        .chain(settings.problems.into_iter().map(StartWarning::Settings))
+        .chain(
+            settings
+                .notices
+                .into_iter()
+                .map(StartWarning::SettingsNotInstalled),
+        )
+        .chain(left_out.map(StartWarning::EventsLeftOut))
+        .chain(unfit.map(StartWarning::PluginEventLeftOut));
+    warnings.collect()
+}
+
 /// Prepares the site of `settings` to be served, in this order, telling `observer` of each step once
 /// it is done: gets the repository, cloned or brought up to date with the configured remote, and
 /// verifies every environment's commits; checks its integrity; loads the configuration and the
@@ -269,17 +297,11 @@ where
         let (site, configuration, policy) = step_span("configuration")
             .in_scope(|| load_settled(ports, &repository, &served.commit))?;
         observer(StartStep::Configuration);
+        let of = (&served.environment, &served.commit);
         let extensions = step_span("extensions")
-            .in_scope(|| load_extensions(ports, &repository, &served.commit, &policy, &site))?;
+            .in_scope(|| load_extensions(ports, &repository, of, &policy, &site))?;
         observer(StartStep::Extensions(&extensions));
-        let refused = extensions.refused.iter().cloned();
-        let left_out = subscriptions_left_out(&extensions).into_iter();
-        let unfit = plugin_events_left_out(&extensions).into_iter();
-        let warnings = refused
-            .map(StartWarning::Extension)
-            .chain(left_out.map(StartWarning::EventsLeftOut))
-            .chain(unfit.map(StartWarning::PluginEventLeftOut));
-        for warning in warnings {
+        for warning in warnings_of(&extensions) {
             observer(StartStep::Warning(&warning));
         }
         let theme = site.theme();
@@ -531,7 +553,7 @@ where
 fn load_extensions<R, S, F, E, P, K, W, X, I, M, Y, C>(
     ports: &StartPorts<'_, R, S, F, E, P, K, W, X, I, M, Y>,
     repository: &impl SiteRepository,
-    commit: &CommitId,
+    (environment, commit): (&EnvironmentName, &CommitId),
     policy: &LoadedPolicy<C>,
     site: &SiteConfiguration,
 ) -> Result<LoadedExtensions<X::Module, Y::Templates>, GitError>
@@ -553,6 +575,12 @@ where
                 modules: ports.modules,
                 metrics: ports.metrics,
                 templates: ports.templates,
+                settings: Some(SiteSettings {
+                    folder: Path::new(SETTINGS_DIRECTORY),
+                    environments: site.environments(),
+                    serving: Some(environment),
+                    base: site.base_address(),
+                }),
             },
             sandbox: ports.sandbox,
         },

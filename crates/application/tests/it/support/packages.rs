@@ -87,6 +87,7 @@ impl Shop {
             modules: &self.modules,
             metrics: &self.metrics,
             templates: &self.templates,
+            settings: None,
         }
     }
 

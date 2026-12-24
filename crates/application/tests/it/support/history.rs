@@ -147,7 +147,10 @@ pub fn published(fields: &str, body: &str) -> String {
 
 /// A post published on 2 January 2025, with `slug`.
 pub fn post(slug: &str, body: &str) -> String {
-    published(&format!("slug = \"{slug}\"\ndate = 2025-01-02"), body)
+    published(
+        &format!("slug = \"{slug}\"\ndate = 2025-01-02T00:00:00Z"),
+        body,
+    )
 }
 
 /// A site whose commits are made one by one on `main`.

@@ -16,6 +16,7 @@ mod terms;
 mod text;
 mod value;
 mod visibility;
+mod written;
 
 pub use date::{ContentDate, Dates, WrittenDate};
 pub use field::{FieldDeclaration, FieldName, FieldOptions, FieldProblem, FieldRules, FieldType};
@@ -32,3 +33,4 @@ pub use terms::{TermConflict, TermCounts, TermPlace, TermReason, TermSet};
 pub use text::{ContentTitle, Excerpt};
 pub use value::{Decimal, FieldText, FieldValue, Fields};
 pub use visibility::{Sticky, VisibleFrom};
+pub use written::{NotOfType, Written};

@@ -36,7 +36,7 @@ Types are listed by crate. Everything not named here is unchanged from features 
 |-------|------|------|
 | `schema_version` | `u32` | `INDEX_SCHEMA_VERSION` when written. |
 | `commit` | `CommitId` | The commit the content was read from. |
-| `zone` | `TimeZoneName` | The site's time zone, in which dates without an offset were read; decoding an item needs it to rebuild its dates (added during implementation). |
+| `zone` | `TimeZoneName` | The site's time zone, in which the dates of addresses and archives are shown (added during implementation). Dates are stored in UTC, so decoding an item does not need it (since 2026-12-24). |
 | `posts` | `u64` | Number of posts. |
 | `pages` | `u64` | Number of pages. |
 

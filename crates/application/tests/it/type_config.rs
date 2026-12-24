@@ -386,8 +386,8 @@ fn every_field() -> Vec<(Key, Node)> {
             "cooked_on",
             vec![
                 ("type", text("date")),
-                ("min", date_value("2020-01-01")),
-                ("default", date_value("2026-01-01T09:00")),
+                ("min", date_value("2020-01-01T00:00:00Z")),
+                ("default", date_value("2026-01-01T09:00:00Z")),
             ],
         ),
         declared(
@@ -471,7 +471,7 @@ fn every_type_and_rule_of_a_field_is_read() {
             .default
             .as_ref()
             .map(ToString::to_string),
-        Some("2026-01-01T09:00:00".to_owned())
+        Some("2026-01-01T09:00:00Z".to_owned())
     );
     assert_eq!(
         field("parent_recipe")
@@ -733,6 +733,19 @@ fn defaults_and_bounds_must_be_values_of_the_field_s_type() {
         ("text", true, text("x"), "wrong-type"),
         ("decimal", false, Value::Float(f64::NAN), "invalid-value"),
         ("date", false, date_value("2026-13-01"), "invalid-value"),
+        ("date", false, date_value("2026-01-01"), "invalid-value"),
+        (
+            "date",
+            false,
+            date_value("2026-01-01T09:00"),
+            "invalid-value",
+        ),
+        (
+            "date",
+            false,
+            date_value("2026-01-01T09:00:00+01:00"),
+            "invalid-value",
+        ),
         ("reference", false, text("events/a"), "invalid-value"),
         ("reference", false, text("soup"), "invalid-value"),
         ("reference", false, text("recipes/"), "invalid-value"),

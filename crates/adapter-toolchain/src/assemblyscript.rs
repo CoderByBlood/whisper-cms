@@ -17,6 +17,7 @@ use serde_json::Value;
 use crate::assemblyscript_endpoints::Served;
 use crate::assemblyscript_events::{Classes, InOrder};
 use crate::assemblyscript_services;
+use crate::assemblyscript_settings::Configured;
 use crate::cargo::{accepted, names, text};
 use crate::module::{facts, routes};
 use crate::run::{failed, replace_file, run, unique};
@@ -225,11 +226,12 @@ pub fn export(event: EventName) -> String {
     })
 }
 
-/// What a project declares of events of plugins, of endpoints, and of services.
+/// What a project declares of events of plugins, of endpoints, of services, and of settings.
 struct Declarations {
     classes: Classes,
     served: Served,
     services: Services,
+    configured: Configured,
 }
 
 /// The module of the `AssemblyScript` project at `project`: compiled alone to read its exports,
@@ -249,6 +251,7 @@ pub fn compile(node: &Path, project: &Path) -> Result<Built, ToolchainError> {
                 classes,
                 served,
                 services,
+                configured: Configured::read(project)?,
             };
             Ok((kind, declared))
         })
@@ -263,6 +266,7 @@ pub fn compile(node: &Path, project: &Path) -> Result<Built, ToolchainError> {
             fs::create_dir_all(project.join(&place))
                 .or(Err(unwritable))
                 .and_then(|()| declared.classes.write(project))
+                .and_then(|()| declared.configured.write(project))
                 .map(|()| (kind, declared, tools))
         })
         .and_then(|(kind, declared, tools)| {
@@ -303,6 +307,7 @@ pub fn compile(node: &Path, project: &Path) -> Result<Built, ToolchainError> {
                 listens: declared.classes.declared.listens,
                 endpoints: declared.served.declared,
                 services: declared.services,
+                settings: declared.configured.declared,
                 routes: exported.routes,
                 host_interface: tools.host_interface,
             })
@@ -437,6 +442,7 @@ fn handled(
         classes,
         served,
         services,
+        configured: _,
     } = declared;
     let exports = facts(module).exports;
     let names: Vec<(String, EventName)> = EventName::ALL

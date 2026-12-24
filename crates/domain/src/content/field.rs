@@ -122,7 +122,7 @@ impl FieldType {
             Self::Integer => "an integer",
             Self::Decimal => "a number",
             Self::Boolean => "`true` or `false`",
-            Self::Date => "a date",
+            Self::Date => "a date and time in UTC",
             Self::Address => "an `https://` address",
             Self::Media => "a media path or an `https://` address",
             Self::Reference => "the path of an item, such as `recipes/2026/soup`",
@@ -503,8 +503,12 @@ impl FieldDeclaration {
         }
     }
 
-    /// Checks one value against its type and rules.
-    fn check_one(&self, value: &FieldValue) -> Result<(), FieldProblem> {
+    /// Checks one value, that of the field or one of its list, against its type and rules.
+    ///
+    /// # Errors
+    ///
+    /// The first rule it breaks.
+    pub fn check_one(&self, value: &FieldValue) -> Result<(), FieldProblem> {
         let rules = &self.options.rules;
         let length = |text: &super::FieldText| {
             let count = text.as_str().chars().count();

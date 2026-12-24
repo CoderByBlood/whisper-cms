@@ -352,6 +352,7 @@ fn loaded(sandbox: &Recording, packages: &[(&str, Package)]) -> LoadedExtensions
                 modules: &WasmModules::default(),
                 metrics: &FakeMetrics::default(),
                 templates: &adapter_templates::Templates,
+                settings: None,
             };
             let package = check_package(&ports, &folder, None, None, Operation::Validate).unwrap();
             let requests = package.manifest().capabilities.clone();
@@ -363,6 +364,8 @@ fn loaded(sandbox: &Recording, packages: &[(&str, Package)]) -> LoadedExtensions
                 package,
                 module,
                 templates: None::<()>,
+                settings: None,
+                sources: application::extensions::CheckedSettings::default(),
             }
         })
         .collect();

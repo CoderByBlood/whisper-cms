@@ -249,6 +249,14 @@ impl HostInterface {
             signature: "(i32, i32, i32) -> (i32)",
         },
         HostFunction {
+            call: HostCall::SettingsRead,
+            module: "whispercms:settings",
+            capability: Some(Capability::ReadSettings),
+            only: None,
+            name: "read",
+            signature: "(i32, i32, i32, i32) -> (i32)",
+        },
+        HostFunction {
             call: HostCall::EventsRead,
             module: "whispercms:events",
             capability: None,

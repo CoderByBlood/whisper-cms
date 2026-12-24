@@ -230,6 +230,7 @@ fn messages_never_echo_the_value() {
     let messages = [
         InvalidValue::Slug { suggestion: None }.to_string(),
         InvalidValue::Date.to_string(),
+        InvalidValue::NotUtc.to_string(),
         InvalidValue::NoSuchLocalTime.to_string(),
         InvalidValue::AmbiguousLocalTime.to_string(),
         InvalidValue::UpdatedBeforeDate.to_string(),

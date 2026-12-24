@@ -140,7 +140,7 @@ fn every_value_shows_as_front_matter_writes_it() -> TestResult {
         (FieldValue::Integer(-3), "-3"),
         (FieldValue::Decimal(Decimal::new(2.5)?), "2.5"),
         (FieldValue::Boolean(true), "true"),
-        (FieldValue::Date(date), "2026-12-17"),
+        (FieldValue::Date(date), "2026-12-17T00:00:00Z"),
         (FieldValue::Choice("thai".to_owned()), "thai"),
         (
             FieldValue::address("https://example.com/")?,
@@ -164,7 +164,7 @@ fn every_value_shows_as_front_matter_writes_it() -> TestResult {
                     "-3" => "integer",
                     "2.5" => "decimal",
                     "true" => "boolean",
-                    "2026-12-17" => "date",
+                    "2026-12-17T00:00:00Z" => "date",
                     "thai" => "choice",
                     "https://example.com/" => "address",
                     "a.jpg" => "media",

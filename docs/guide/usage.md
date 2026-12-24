@@ -332,7 +332,7 @@ interrupted leaves the previous index as it was. It finds the instance as `whisp
 
 ```text
 $ whisper rebuild-index
-indexed 3 posts, 2 pages, 4 recipes, 5 terms, 15 addresses, 2 declared and 4 automatic redirects from 5b6c7d8e9f0a (schema 8) in 0.2 s
+indexed 3 posts, 2 pages, 4 recipes, 5 terms, 15 addresses, 2 declared and 4 automatic redirects from 5b6c7d8e9f0a (schema 9) in 0.2 s
 ```
 
 Each content type `site.toml` declares that has items is counted after posts and pages, by slug.
@@ -352,7 +352,7 @@ It refuses, and leaves the index untouched, when:
 - the configuration, the policy, or the content is invalid, which it reports as `whisper validate`
   does.
 
-`--format json` prints `{"outcome":"built","commit":…,"schema_version":8,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"declared_redirects":…,"automatic_redirects":…,"seconds":…}`,
+`--format json` prints `{"outcome":"built","commit":…,"schema_version":9,"posts":…,"pages":…,"custom":{"recipes":4},"terms":…,"addresses":…,"declared_redirects":…,"automatic_redirects":…,"seconds":…}`,
 or `{"outcome":"refused"|"failed","reason":…,"message":…}`, with `changes` for uncommitted changes
 and the `whisper validate` fields `format`, `valid`, and `files` for invalid content.
 
@@ -369,8 +369,8 @@ and the `whisper validate` fields `format`, `valid`, and `files` for invalid con
 
 ### `whisper content list [--at MOMENT] [--type KIND] [--format human|json]`
 
-Lists every post, page, and item of a declared type in the index, with its status, its date as
-written, and whether visitors see it at a moment, then the next instant at which that changes
+Lists every post, page, and item of a declared type in the index, with its status, its date in
+the site's time zone, and whether visitors see it at a moment, then the next instant at which that changes
 (docs/guide/content.md, Statuses and what visitors see). Posts come newest first, as administration lists
 them; pages come depth first, each page's children by slug. Each declared type follows pages in a
 section of its own, by slug, its items newest first if it is dated and depth first if it is
@@ -379,23 +379,24 @@ hierarchical. Each line ends with the item's address, written under the site's b
 kind only: `posts`, `pages`, or the slug of a declared type; any other is a bad option. It finds
 the instance as `whisper validate` does.
 
-`--at` takes a moment in a form front matter accepts for dates: a day (`2026-12-21`, its first
+`--at` takes a moment in UTC, as dates are stored, or in a form that is easier to type: a day (`2026-12-21`, its first
 instant), a local date-time (`2026-12-21T09:00`) read in the site's time zone, or a date-time with
-an offset (`2026-12-21T09:00:00+01:00`, `…Z`). Without `--at`, the moment is now.
+another offset (`2026-12-21T09:00:00+01:00`). Without `--at`, the moment is now. JSON gives every date
+and moment in UTC.
 
 ```text
 $ whisper content list --at 2026-12-21T08:00:00Z
 at 2026-12-21T08:00:00+00:00 [Europe/London], commit 5b6c7d8e9f0a
 
 posts
-  hidden   scheduled  2026-12-21T09:00:00  -       2026/launch    https://example.com/2026/12/21/launch/
-  visible  published  2026-12-17           sticky  2026/hello     https://example.com/2026/12/17/hello/
-  hidden   private    2026-12-01           -       2026/internal  https://example.com/2026/12/01/internal/
-  hidden   draft      -                    -       2026/notes     (no address)
+  hidden   scheduled  2026-12-21T09:00:00+00:00  -       2026/launch    https://example.com/2026/12/21/launch/
+  visible  published  2026-12-17T00:00:00+00:00  sticky  2026/hello     https://example.com/2026/12/17/hello/
+  hidden   private    2026-12-01T00:00:00+00:00  -       2026/internal  https://example.com/2026/12/01/internal/
+  hidden   draft      -                          -       2026/notes     (no address)
 
 pages
-  visible  published  -                    about          https://example.com/about/
-  hidden   draft      -                    about/team     https://example.com/about/team/
+  visible  published  -                          about          https://example.com/about/
+  hidden   draft      -                          about/team     https://example.com/about/team/
 
 next change: 2026-12-21T09:00:00+00:00 [Europe/London]
 ```
@@ -589,7 +590,7 @@ package is run.
 ```text
 $ whisper extension validate gallery
 acme/gallery 1.2.0, a plugin by acme
-requires   host interface ^0.3; this version of WhisperCMS has 0.3.5
+requires   host interface ^0.3; this version of WhisperCMS has 0.3.6
 files      14, 1.3 MB
 signed by  SHA256:OFQ/ueQbrVt02DGMQdRjRubNIMqML7xSQLKEWcTyb24
 package    sha256:7b1912ea579f9ec27edb35d5c1a535076c6384e569778d9f645cacd638c26633
@@ -615,7 +616,27 @@ endpoints
 
 The list `services` has the [services](extensions.md#calling-services) that a plugin calls, each with what it is for, the secret of its key, and what the policy grants or lacks.
 
-`whisper extension install --replace` also tells how endpoints and services changed, and warns of an endpoint that no longer needs a proof.
+The list `settings` has the [settings](extensions.md#settings) that a site can give the extension, each with its type, its rules, and its default. With a site, it says where each has its value from in
+every environment, never the value, and shows the lines for what is missing:
+
+```text
+settings
+  currency (Currency): choice, one of `EUR`, `USD`; needed
+    The currency of all prices.
+    production: none
+  days: integer, at least 1, at most 90; default 14
+    production: default
+  A site must give a value in settings/acme/shop/settings.toml, such as:
+    schema = 1
+
+    [settings]
+    currency = "EUR"
+  Everybody who can read the site's repository can read settings. Keep passwords and keys in the secrets store.
+```
+
+After it come the mistakes in the site's settings files for this extension. They do not keep it from being installed, but a server would not load it.
+
+`whisper extension install --replace` also tells how endpoints, services, and settings changed, and warns of an endpoint that no longer needs a proof.
 
 For a theme with [templates](templates.md), a line after `files` names their
 language and how many there are, such as `templates  jinja, 12 templates`, and the JSON report lists their names. The list
@@ -683,7 +704,7 @@ refusal's `reason` is `invalid-value`, `not-empty`, or `cannot-write`.
 
 For authors: compiles the project of a plugin or a theme in `PROJECT`, the current folder without one, with `cargo` or with the
 AssemblyScript compiler, and writes its package folder: `extension.toml` and `module.wasm` in `PROJECT/package`,
-or in `--out`, with the `templates/` and `assets/` of a theme. The manifest comes from the project's settings and from what the module uses, as
+or in `--out`, with the `templates/` and `assets/` of a theme. In AssemblyScript, it also writes `assembly/settings.ts` for an extension with [settings](extensions.md#read-settings). The manifest comes from the project's settings and from what the module uses, as
 [Build](extensions.md#build) and [The settings of a project](extensions.md#the-settings-of-a-project) describe.
 The package is checked as every site will check it; it is not sealed or signed.
 

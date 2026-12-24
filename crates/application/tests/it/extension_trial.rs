@@ -10,9 +10,10 @@ use application::extensions::{
     CheckError, Invocation, LineLevel, LogLine, TrialLoadPorts, TrialPackage, TrialPorts,
     TrialReport, load_trial, run_trial,
 };
+use domain::content::Written;
 use domain::extension::trial::{
-    Difference, EndpointSent, Expectation, Inputs, Level, Line, MadeUpSecret, Outcome, Replied,
-    Sent, SignedBy, Step, StepResult, TestFile, Trial,
+    Difference, EndpointSent, Expectation, GivenSettings, Inputs, Level, Line, MadeUpSecret,
+    Outcome, RefusedSetting, Replied, Sent, SignedBy, Step, StepResult, TestFile, Trial,
 };
 use domain::extension::{
     Capability, Ending, EventName, Health, HostCall, InvocationLimits, Item, ModuleShape, Need,
@@ -998,4 +999,64 @@ fn what_an_endpoint_emits_is_reported_unless_it_failed() {
     };
     assert_eq!(emitted(r#"{"status":202}"#), 1);
     assert_eq!(emitted(r#"{"status":999}"#), 0);
+}
+
+/// The plugin `acme/adapts`, which needs the setting `currency` and may read settings.
+fn adapts() -> Package {
+    Package::plugin("acme/adapts", "1.0.0")
+        .subscribing(&["system.started"])
+        .requesting(Capability::Log, Need::Optional)
+        .requesting(Capability::ReadSettings, Need::Optional)
+        .stating("[settings.currency]\ntype = \"text\"\nrequired = true\n[settings.days]\ntype = \"integer\"\ndefault = 14\n")
+        .with("module.wasm", &module("handler"))
+}
+
+/// specs/029-extension-configuration/contracts/test-file.md.
+#[test]
+fn a_test_gives_an_extension_its_settings_as_a_server_does() {
+    let names = ["currency", "days"];
+    let sandbox = FakeSandbox::default().reading(&module("handler"), &names);
+    let bench = Bench::new(&adapts(), sandbox);
+    let package = bench.load().unwrap();
+    let declared = &package.manifest().settings;
+    let (values, wrong) = declared.read(&[("currency", Written::Text("EUR"))]);
+    assert!(wrong.is_empty(), "{wrong:?}");
+    let settings = GivenSettings {
+        values,
+        refused: Vec::new(),
+    };
+    let steps = || vec![step(EventName::SystemStarted, Expectation::default())];
+    let given = Trial {
+        settings: settings.clone(),
+        ..trial("given", steps())
+    };
+    let denied = Trial {
+        grants: Some(BTreeSet::new()),
+        settings,
+        ..trial("denied", steps())
+    };
+    let expected = Trial {
+        refused_settings: ["currency".to_owned()].into(),
+        ..trial("expected", Vec::new())
+    };
+    let reports = bench.run(vec![given, denied, expected, trial("missing", steps())]);
+    let passed: Vec<_> = reports.iter().map(TrialReport::passed).collect();
+    assert_eq!(passed, [true, true, true, false]);
+    let read = names.map(str::to_owned).into_iter();
+    let values = [r#""EUR""#, "14"].map(|value| Some(value.to_owned()));
+    // At the start and in the step.
+    let read: Vec<_> = read.zip(values).collect();
+    assert_eq!(bench.sandbox.read(), [&read[..], &read].concat());
+    let result = &reports[1].steps[0].result;
+    assert_eq!(result.denied, [(Capability::ReadSettings, 2)].into());
+    // A server would not load it, so nothing was sent.
+    let refused = RefusedSetting {
+        setting: "currency".to_owned(),
+        message: "`currency` needs a value, and has none".to_owned(),
+    };
+    for (report, differences) in [(&reports[2], 0), (&reports[3], 1)] {
+        assert_eq!(report.steps, []);
+        assert_eq!(report.refused_settings, std::slice::from_ref(&refused));
+        assert_eq!(report.differences.len(), differences);
+    }
 }

@@ -860,6 +860,17 @@ fn filter(name: &str) -> Rule {
     }
 }
 
+/// Whether the filter `css` is the last of an output.
+pub(crate) fn ends_in_css(tokens: &[Token<'_>]) -> bool {
+    let kinds: Vec<_> = tokens
+        .iter()
+        .rev()
+        .take(2)
+        .map(|token| token.kind)
+        .collect();
+    kinds == [Kind::Name("css"), Kind::Op("|")]
+}
+
 /// Whether a token before `-` ends a value, so that `-` subtracts.
 fn ends_value(before: Option<Kind<'_>>) -> bool {
     match before {

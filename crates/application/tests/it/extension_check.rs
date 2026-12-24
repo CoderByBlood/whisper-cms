@@ -345,7 +345,7 @@ fn what_another_host_interface_needs_is_refused_with_who_must_be_updated() {
         assert_eq!(found[0].position.map(|at| at.line), Some(5));
         let message = &found[0].message;
         assert!(
-            message.contains(range) && message.contains("0.3.5"),
+            message.contains(range) && message.contains("0.3.6"),
             "{message}"
         );
         assert!(
@@ -537,6 +537,7 @@ fn a_file_that_cannot_be_read_is_reported() {
         modules: ports.modules,
         metrics: ports.metrics,
         templates: ports.templates,
+        settings: None,
     };
     let checked = check_package(&ports, Path::new(FOLDER), None, None, Operation::Validate);
     let found = places(checked);

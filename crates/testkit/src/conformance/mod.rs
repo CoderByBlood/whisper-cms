@@ -10,6 +10,7 @@ pub mod certificate_authority;
 pub mod certificate_files;
 pub mod certificate_use;
 pub mod configuration_files;
+pub mod configured;
 pub mod content_files;
 pub mod emitting;
 pub mod extension_states;

@@ -62,6 +62,12 @@ impl Decimal {
     }
 }
 
+impl From<crate::content::Decimal> for Decimal {
+    fn from(number: crate::content::Decimal) -> Self {
+        Self(number.get())
+    }
+}
+
 /// HTML that the host's markup port produced, under the site's `[html]` rules (feature 16). It is
 /// made only from [`RenderedContent`], so no context that arrives from outside can mark markup as
 /// cleaned.

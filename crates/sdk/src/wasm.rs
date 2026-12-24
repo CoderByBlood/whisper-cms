@@ -1,4 +1,4 @@
-//! The bridge to the host on `wasm32`: the imports of host interface 0.3.5, and what the exports of
+//! The bridge to the host on `wasm32`: the imports of host interface 0.3.6, and what the exports of
 //! `plugin!` and `theme!` call (specs/024-extension-sdk research R3, R9; specs/025-theme-runtime). It is the only code of the
 //! SDK that is not safe Rust, because calling an import is reachable only through FFI.
 
@@ -77,6 +77,13 @@ unsafe extern "C" {
     /// `wait(head, head length, message, message length) -> result`.
     #[link_name = "wait"]
     fn services_wait(head: *const u8, head_length: i32, message: *const u8, length: i32) -> i32;
+}
+
+#[link(wasm_import_module = "whispercms:settings")]
+unsafe extern "C" {
+    /// `read(name, length, address, capacity) -> length`.
+    #[link_name = "read"]
+    fn settings_read(name: *const u8, length: i32, address: *mut u8, capacity: i32) -> i32;
 }
 
 #[link(wasm_import_module = "whispercms:theme")]
@@ -212,6 +219,13 @@ impl Host for Wasm {
     fn read_content(&self, into: &mut [u8]) -> i32 {
         // SAFETY: as in `read_outcome`.
         unsafe { services_content(into.as_mut_ptr(), length(into)) }
+    }
+
+    fn read_setting(&self, name: &str, into: &mut [u8]) -> i32 {
+        let name = name.as_bytes();
+        // SAFETY: the host reads only the bytes of `name`, which are borrowed here, keeps no reference to
+        // them, and writes into `into` as in `read_endpoint` (host interface 0.3.6).
+        unsafe { settings_read(name.as_ptr(), length(name), into.as_mut_ptr(), length(into)) }
     }
 }
 

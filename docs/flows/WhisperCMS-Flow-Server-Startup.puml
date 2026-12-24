@@ -48,11 +48,15 @@ partition "4. Extension check and trial\n(adapter-signing, adapter-wasm, adapter
   while (Another extension package in the commit?) is (yes)
     if (Files, publisher signature, manifest, host interface,\nmodule, and a theme's templates are valid?) then (yes)
       if (Policy grants what it requires?) then (yes)
-        :Prepare the module;
-        if (Entry point start succeeds\nin the sandbox, or there is none?) then (yes)
-          :Keep it, with a theme's compiled templates, for registration;
+        if (The site's settings for it are valid\nin this environment?) then (yes)
+          :Prepare the module;
+          if (Entry point start succeeds\nin the sandbox, or there is none?) then (yes)
+            :Keep it, with a theme's compiled templates, for registration;
+          else (no)
+            :Warn with the reason; leave it out;
+          endif
         else (no)
-          :Warn with the reason; leave it out;
+          :Warn with every mistake; leave it out;
         endif
       else (no)
         :Warn with the reason; leave it out;

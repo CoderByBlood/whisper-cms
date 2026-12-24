@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::configuration::InvalidValue;
+use domain::content::FieldRules;
 use domain::endpoint::{Endpoint, EndpointName, Endpoints, WrittenEndpoint};
 use domain::extension::project::{
     Built, Language, ProjectSettings, RawSettings, Setting, SettingsError, SettingsProblem, compose,
@@ -17,6 +18,7 @@ use domain::plugin_event::{
 };
 use domain::proposal::{AcceptanceRule, AcceptanceRules};
 use domain::service::{Service, ServiceHost, Services, WrittenService};
+use domain::setting::{About, SettingDeclaration, SettingDeclarations, SettingName, SettingType};
 use domain::theme::{Route, Routes};
 
 type TestResult = Result<(), String>;
@@ -61,6 +63,7 @@ fn built(handled: &[EventName]) -> Result<Built, String> {
         listens: BTreeMap::new(),
         endpoints: Endpoints::default(),
         services: Services::default(),
+        settings: SettingDeclarations::default(),
         routes: None,
         host_interface: HostRequirement::parse("^0.3").map_err(|error| error.to_string())?,
     })
@@ -224,8 +227,8 @@ fn every_invalid_setting_is_reported_together() {
         Some(
             "`package.metadata.whispercms.optional` names `logs`, which is not a capability of \
              this version of WhisperCMS; it has `add-scripts`, `call-services`, `emit-events`, `log`, \
-             `observe-requests`, `propose-responses`, `read-content`, `serve-endpoints`, \
-             `wait-for-services`"
+             `observe-requests`, `propose-responses`, `read-content`, `read-settings`, \
+             `serve-endpoints`, `wait-for-services`"
         )
     );
     assert_eq!(
@@ -794,5 +797,61 @@ fn a_plugin_with_services_requests_them_and_waiting_and_says_what_they_are() -> 
     };
     let refused = compose(&settings(&raw)?, &calling(&[false])?, &shape(Vec::new()));
     assert_eq!(refused.map_err(|problems| problems.len()), Err(1));
+    Ok(())
+}
+
+/// specs/029-extension-configuration contracts/sdk.md, *Build*.
+#[test]
+fn an_extension_with_settings_requests_them_and_says_what_they_are() -> TestResult {
+    let days = SettingName::new("days").and_then(|name| {
+        let of = (SettingType::Integer, false);
+        SettingDeclaration::single(name, About::default(), of, FieldRules::default(), None)
+    });
+    let days = days.map_err(|error| error.to_string())?;
+    let declared = SettingDeclarations::new(vec![days]).map_err(|error| error.to_string())?;
+    // It says that of a plugin with services too, which came before settings.
+    let calling = |settings| -> Result<Built, String> {
+        Ok(Built {
+            settings,
+            ..telling(&[], true, &[])?
+        })
+    };
+    for (optional, need) in [
+        (Vec::new(), Need::Required),
+        (vec!["read-settings".to_owned()], Need::Optional),
+    ] {
+        let raw = RawSettings { optional, ..raw() };
+        let built = calling(declared.clone())?;
+        let manifest = compose(&settings(&raw)?, &built, &shape(Vec::new()))
+            .map_err(|problems| format!("{problems:?}"))?;
+        assert_eq!(manifest.settings, declared);
+        assert_eq!(manifest.host.to_string(), "^0.3.6");
+        let requests: Vec<_> = manifest.capabilities.into_iter().collect();
+        assert_eq!(
+            requests,
+            [
+                (Capability::EmitEvents, Need::Required),
+                (Capability::ReadSettings, need)
+            ]
+        );
+    }
+    // Code that reads requests the capability by its import, whatever is declared.
+    let read = shape(vec![Import {
+        module: "whispercms:settings".to_owned(),
+        name: "read".to_owned(),
+        item: Item::Function("(i32, i32, i32, i32) -> (i32)".to_owned()),
+    }]);
+    let manifest = compose(
+        &settings(&raw())?,
+        &calling(SettingDeclarations::default())?,
+        &read,
+    )
+    .map_err(|problems| format!("{problems:?}"))?;
+    assert!(
+        manifest
+            .capabilities
+            .contains_key(&Capability::ReadSettings)
+    );
+    assert_eq!(manifest.host.to_string(), "^0.3.6");
     Ok(())
 }

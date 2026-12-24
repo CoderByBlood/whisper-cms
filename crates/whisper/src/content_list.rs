@@ -200,13 +200,14 @@ fn print(text: &str) {
 
 /// `moment` in `zone`, to the second, with its offset and the zone's name.
 pub(crate) fn in_zone(moment: Timestamp, zone: &TimeZoneName) -> String {
+    format!("{} [{}]", local(moment, zone), zone.as_str())
+}
+
+/// `moment` in `zone`, to the second, with its offset.
+fn local(moment: Timestamp, zone: &TimeZoneName) -> String {
     let tz = jiff::tz::TimeZone::get(zone.as_str()).unwrap_or(jiff::tz::TimeZone::UTC);
     let local = moment.to_zoned_datetime(tz);
-    format!(
-        "{} [{}]",
-        local.strftime("%Y-%m-%dT%H:%M:%S%:z"),
-        zone.as_str()
-    )
+    local.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string()
 }
 
 /// The sections of `listing`: posts, pages, then each declared type, each named by its folder,
@@ -237,7 +238,7 @@ fn human(
     let commit = listing.commit.as_str();
     let date = |item: &ListedItem| {
         item.date
-            .map_or_else(|| "-".to_owned(), |date| date.to_string())
+            .map_or_else(|| "-".to_owned(), |date| local(date.instant(), zone))
     };
     let shown: Vec<_> = sections(listing)
         .into_iter()

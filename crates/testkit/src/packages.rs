@@ -3,6 +3,7 @@
 
 pub mod modules;
 pub mod services;
+pub mod settings;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -205,50 +206,60 @@ impl Package {
     }
 }
 
-/// Parses `text` as [`manifest`] writes it, a value a line: `key = "text"`, `key = 1`, or a line
-/// `[table]` or `[table."inner"]`, whose keys follow; a value may be a list, or a table as in
-/// `{ key = 1 }`, of such; any other value is a boolean. For fakes of the
-/// configuration files, which know no format.
+/// Parses `text` as [`manifest`] writes it, a value a line: `key = "text"`, or a line `[table]`,
+/// `[table."inner"]`, or `[[entries]]`, whose keys follow. A value is a text without quotes in it, a
+/// number, `true` or `false`, a date and time, or a list or a table, as in `{ key = 1 }`, of such. For
+/// fakes of the configuration files, which know no format.
 #[must_use]
 pub fn document(text: &str) -> Node {
     let mut top: Vec<(Key, Node)> = Vec::new();
     let mut table: Vec<&str> = Vec::new();
     for (line, text) in (1..).zip(text.lines()) {
         let at = |column| Position::new(line, column);
-        if let Some(name) = text.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
+        let named = |begin, end| text.strip_prefix(begin).and_then(|t| t.strip_suffix(end));
+        if let Some(name) = named("[[", "]]") {
             table = parts(name);
-            put(&mut top, &table, at(1), None);
+            put(&mut top, &table, at(1), New::Entry);
+        } else if let Some(name) = named("[", "]") {
+            table = parts(name);
+            put(&mut top, &table, at(1), New::Table);
         } else if let Some((key, value)) = text.split_once(" = ") {
-            let column = u32::try_from(key.len() + 4).unwrap_or(u32::MAX);
-            let within = |begin, end| value.strip_prefix(begin).and_then(|v| v.strip_suffix(end));
-            let parsed = if let Some(inner) = within('[', ']') {
-                let nodes = listed(inner, column + 1).map(|(next, part)| Node {
-                    position: at(next),
-                    value: scalar(part),
-                });
-                Value::Array(nodes.collect())
-            } else if let Some(inner) = within('{', '}') {
-                let entries = listed(inner.trim(), column + 2).filter_map(|(next, part)| {
-                    part.split_once(" = ").map(|(key, value)| {
-                        let before = u32::try_from(key.len() + 3).unwrap_or_default();
-                        entry(key, at(next), at(next + before), scalar(value))
-                    })
-                });
-                Value::Table(entries.collect())
-            } else {
-                scalar(value)
-            };
-            put(
-                &mut top,
-                &table,
-                at(1),
-                Some(entry(key.trim_matches('"'), at(1), at(column), parsed)),
-            );
+            let column = columns(key) + 4;
+            let new = entry(key.trim_matches('"'), at(1), value_at(value, line, column));
+            put(&mut top, &table, at(1), New::Value(new));
         }
     }
     Node {
         position: Position::new(1, 1),
         value: Value::Table(top),
+    }
+}
+
+/// How many columns `text` takes.
+fn columns(text: &str) -> u32 {
+    u32::try_from(text.chars().count()).unwrap_or(u32::MAX)
+}
+
+/// The value that `text` writes at `column` of `line`.
+fn value_at(text: &str, line: u32, column: u32) -> Node {
+    let within = |begin, end| text.strip_prefix(begin).and_then(|v| v.strip_suffix(end));
+    let value = if let Some(inner) = within('[', ']') {
+        let nodes = listed(inner, column + 1);
+        Value::Array(nodes.map(|(at, part)| value_at(part, line, at)).collect())
+    } else if let Some(inner) = within('{', '}') {
+        let entries = listed(inner.trim(), column + 2).filter_map(|(at, part)| {
+            part.split_once(" = ").map(|(key, value)| {
+                let value = value_at(value, line, at + columns(key) + 3);
+                entry(key, Position::new(line, at), value)
+            })
+        });
+        Value::Table(entries.collect())
+    } else {
+        scalar(text)
+    };
+    Node {
+        position: Position::new(line, column),
+        value,
     }
 }
 
@@ -265,61 +276,93 @@ fn parts(name: &str) -> Vec<&str> {
     parts
 }
 
-/// The parts of `inner`, which are separated by `, `, each with its column; the first is at `first`.
+/// The parts of `inner`, which are separated by `, ` outside of lists, tables, and texts, each with its
+/// column; the first is at `first`.
 fn listed(inner: &str, first: u32) -> impl Iterator<Item = (u32, &str)> {
-    let parts = inner.split(", ").filter(|part| !part.is_empty());
-    parts.scan(first, |next, part| {
-        let at = *next;
-        *next += u32::try_from(part.len() + 2).unwrap_or(u32::MAX);
-        Some((at, part))
-    })
+    let mut parts = Vec::new();
+    let (mut begin, mut depth, mut quoted) = (0, 0_i32, false);
+    for (at, character) in inner.char_indices() {
+        match character {
+            '"' => quoted = !quoted,
+            '[' | '{' if !quoted => depth += 1,
+            ']' | '}' if !quoted => depth -= 1,
+            ',' if !quoted && depth == 0 => {
+                parts.push((begin, inner.get(begin..at).unwrap_or_default()));
+                begin = at + 2;
+            }
+            _ => {}
+        }
+    }
+    parts.push((begin, inner.get(begin..).unwrap_or_default()));
+    let filled = parts.into_iter().filter(|(_, part)| !part.is_empty());
+    filled.map(move |(at, part)| (first + columns(inner.get(..at).unwrap_or_default()), part))
 }
 
-/// The value that `text` writes: a quoted string, a whole number, or `true` or `false`.
+/// The value that `text` writes: a quoted string, a number, a date and time, or `true` or `false`.
 fn scalar(text: &str) -> Value {
     let quoted = text.strip_prefix('"').and_then(|v| v.strip_suffix('"'));
-    quoted.map_or_else(
-        || {
-            text.parse()
-                .map_or(Value::Boolean(text == "true"), Value::Integer)
-        },
-        |text| Value::String(text.to_owned()),
-    )
+    let date = |text: &str| text.as_bytes().get(4) == Some(&b'-') && !text.starts_with('-');
+    match quoted {
+        Some(text) => Value::String(text.to_owned()),
+        None if date(text) => Value::DateTime(text.to_owned()),
+        None => text
+            .parse()
+            .map(Value::Integer)
+            .or_else(|_| text.parse().map(Value::Float))
+            .unwrap_or(Value::Boolean(text == "true")),
+    }
 }
 
-/// The entry of `name` at `key_at` with `value` at `value_at`.
-fn entry(name: &str, key_at: Position, value_at: Position, value: Value) -> (Key, Node) {
+/// The entry of `name` at `key_at` with `value`.
+fn entry(name: &str, key_at: Position, value: Node) -> (Key, Node) {
     (
         Key {
             name: name.to_owned(),
             position: key_at,
         },
-        Node {
-            position: value_at,
-            value,
-        },
+        value,
     )
 }
 
-/// Adds `new` to the table at `path` below `entries`. Tables that are missing are made at `position`.
-fn put(
-    entries: &mut Vec<(Key, Node)>,
-    path: &[&str],
-    position: Position,
-    new: Option<(Key, Node)>,
-) {
+/// What a line adds.
+enum New {
+    /// A table, if it is not there.
+    Table,
+    /// One more table of a list.
+    Entry,
+    /// A value of the table.
+    Value((Key, Node)),
+}
+
+/// Adds `new` to the table at `path` below `entries`, where a list means its last table. Tables that are
+/// missing are made at `position`.
+fn put(entries: &mut Vec<(Key, Node)>, path: &[&str], position: Position, new: New) {
     let Some((name, rest)) = path.split_first() else {
-        entries.extend(new);
+        if let New::Value(new) = new {
+            entries.push(new);
+        }
         return;
     };
+    let node = |value| Node { position, value };
     let found = entries.iter().position(|(key, _)| key.name == *name);
     let index = found.unwrap_or(entries.len());
+    let is_entry = rest.is_empty() && matches!(new, New::Entry);
     if found.is_none() {
-        entries.push(entry(name, position, position, Value::Table(Vec::new())));
+        let empty = if is_entry {
+            Value::Array(Vec::new())
+        } else {
+            Value::Table(Vec::new())
+        };
+        entries.push(entry(name, position, node(empty)));
     }
-    if let Some((_, node)) = entries.get_mut(index)
-        && let Value::Table(inner) = &mut node.value
-    {
-        put(inner, rest, position, new);
+    match entries.get_mut(index).map(|(_, node)| &mut node.value) {
+        Some(Value::Array(items)) if is_entry => items.push(node(Value::Table(Vec::new()))),
+        Some(Value::Table(inner)) => put(inner, rest, position, new),
+        Some(Value::Array(items)) => {
+            if let Some(Value::Table(inner)) = items.last_mut().map(|item| &mut item.value) {
+                put(inner, rest, position, new);
+            }
+        }
+        _ => {}
     }
 }

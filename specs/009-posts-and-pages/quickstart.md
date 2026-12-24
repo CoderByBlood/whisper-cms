@@ -18,7 +18,7 @@ check                                             # checked 0 posts and 0 pages,
 
 ```sh
 mkdir -p "$repo/content/posts" "$repo/content/pages"
-printf '+++\ntitle = "Hello"\nauthor = "ana"\nstatus = "published"\ndate = 2026-12-17\n+++\nHi.\n' \
+printf '+++\ntitle = "Hello"\nauthor = "ana"\nstatus = "published"\ndate = 2026-12-17T08:30:00Z\n+++\nHi.\n' \
   > "$repo/content/posts/hello.md"
 printf -- '---\ntitle: About\nauthor: ana\n---\n' > "$repo/content/pages/about.md"
 printf -- '---\ntitle: Team\nauthor: ana\nparent: about\n---\n' > "$repo/content/pages/team.md"

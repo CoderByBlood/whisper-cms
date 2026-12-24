@@ -4,6 +4,8 @@
 //! Everything that comes from an extension is checked here, and copied.
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
+use std::sync::Arc;
 use std::time::Instant;
 
 use application::extensions::{Call, LineLevel, LogLine, Occurrence, Reply, Surroundings};
@@ -11,8 +13,11 @@ use domain::extension::{Access, Capability, HostCall, HostInterface, InvocationL
 use domain::plugin_event::EmitRefusal;
 use domain::proposal::ProposalRefusal;
 use domain::service::CallRefusal;
+use domain::setting::Settings;
 use wasmi::errors::LimiterError;
-use wasmi::{Caller, Error, Extern, Linker, Memory, ResourceLimiter};
+use wasmi::{Caller, Error, Extern, Memory, ResourceLimiter};
+
+use crate::offer::Offered;
 
 /// The answers of functions of the host.
 const DONE: i32 = 0;
@@ -37,6 +42,8 @@ pub struct Host<'a, S> {
     limits: InvocationLimits,
     /// What is handled or answered.
     pub call: &'a Call,
+    /// The settings of the extension, if it may read them.
+    pub settings: Option<&'a Settings>,
     /// What the extension can ask.
     pub surroundings: &'a mut S,
     /// The answer to its last lookup.
@@ -52,6 +59,8 @@ pub struct Host<'a, S> {
     pub late: bool,
     /// Whether it is stopped, as it waits for a service.
     pub waits: bool,
+    /// The memory that the module exports, once the host has looked for it: it stays the same.
+    exported: Option<Memory>,
     memory: usize,
     table_entries: usize,
     /// Work of the host that the present portion did not cover.
@@ -73,16 +82,17 @@ pub struct Host<'a, S> {
 }
 
 impl<'a, S> Host<'a, S> {
-    /// That of an invocation of `call` within `limits` and until `deadline`, in `surroundings`.
+    /// That of an invocation of `call` with `access` within `limits` and until `deadline`, in `surroundings`.
     pub fn new(
         limits: InvocationLimits,
-        call: &'a Call,
+        (call, access): (&'a Call, &'a Access),
         surroundings: &'a mut S,
         deadline: Instant,
     ) -> Self {
         Self {
             limits,
             call,
+            settings: access.settings().map(Arc::as_ref),
             surroundings,
             given: String::new(),
             asset: String::new(),
@@ -91,6 +101,7 @@ impl<'a, S> Host<'a, S> {
             deadline,
             late: false,
             waits: false,
+            exported: None,
             memory: 0,
             table_entries: 0,
             debt: 0,
@@ -180,8 +191,7 @@ impl<S> ResourceLimiter for Host<'_, S> {
 /// those that are denied are there and say so. Any other is missing, so that a module that imports
 /// it has no instance. In this version a call to `write` is allowed in every phase in which a module
 /// runs.
-pub fn link<S: Surroundings>(linker: &mut Linker<Host<'_, S>>, access: &Access) {
-    // It fails only for a name that is there already.
+pub fn link<S: Surroundings>(offered: &mut Offered<'_, Host<'_, S>>, access: &Access) {
     let read = |mut caller: Caller<'_, Host<'_, S>>, address: u32, capacity: u32| {
         if !allowed(&mut caller, HostCall::EventsRead) {
             return Ok(OUT_OF_PHASE);
@@ -191,7 +201,7 @@ pub fn link<S: Surroundings>(linker: &mut Linker<Host<'_, S>>, access: &Access) 
             event.map_or("", Occurrence::data).as_bytes()
         })
     };
-    let _ = linker.func_wrap("whispercms:events", "read", read);
+    offered.add("whispercms:events", "read", read);
     let log = Capability::Log;
     let granted = access.granted().contains(&log);
     if granted || access.denied().contains(&log) {
@@ -204,9 +214,9 @@ pub fn link<S: Surroundings>(linker: &mut Linker<Host<'_, S>>, access: &Access) 
                     Ok(DENIED)
                 }
             };
-        // As above. The capability has a module.
+        // The capability has a module.
         let module = log.import_module().unwrap_or_default();
-        let _ = linker.func_wrap(module, "write", write);
+        offered.add(module, "write", write);
     }
 }
 
@@ -241,7 +251,7 @@ fn write_line<S>(
             ));
         }
     };
-    let memory = memory(&caller)?;
+    let memory = memory(&mut caller)?;
     let (all, host) = memory.data_and_store_mut(&mut caller);
     let line = bytes(all, address, length)?;
     let text = line.get(..read).unwrap_or_default();
@@ -314,29 +324,45 @@ pub fn copy<S>(
     capacity: u32,
     found: impl for<'h> Fn(&'h Host<'_, S>) -> &'h [u8],
 ) -> Result<i32, Error> {
-    let (address, capacity) = (address as usize, capacity as usize);
     let length = found(caller.data()).len();
-    let copied = if capacity >= length { length } else { 0 };
-    charge(&mut caller, read + copied);
-    let memory = memory(&caller)?;
-    let (bytes, host) = memory.data_and_store_mut(&mut caller);
-    let room = bytes
-        .get_mut(address..)
-        .and_then(|bytes| bytes.get_mut(..capacity))
+    charge(&mut caller, read + copied(length, capacity));
+    let memory = memory(&mut caller)?;
+    let (all, host) = memory.data_and_store_mut(&mut caller);
+    put(all, address, capacity, found(host))
+}
+
+/// How many of `length` bytes are copied to where there is room for `capacity`: all or none.
+pub const fn copied(length: usize, capacity: u32) -> usize {
+    if capacity as usize >= length {
+        length
+    } else {
+        0
+    }
+}
+
+/// Copies `found` to `address` of `memory` if the `capacity` there is enough, and gives its length either way.
+pub fn put(memory: &mut [u8], address: u32, capacity: u32, found: &[u8]) -> Result<i32, Error> {
+    let mut room = memory
+        .get_mut(address as usize..)
+        .and_then(|bytes| bytes.get_mut(..capacity as usize))
         .ok_or_else(|| Error::new(OUTSIDE))?;
-    let found = found(host).get(..copied).unwrap_or_default();
-    room.iter_mut()
-        .zip(found)
-        .for_each(|(to, from)| *to = *from);
-    Ok(i32::try_from(length).unwrap_or(i32::MAX))
+    let copied = found.get(..copied(found.len(), capacity));
+    // There is room for all of it, and writing to memory does not fail.
+    let _ = room.write(copied.unwrap_or_default());
+    Ok(i32::try_from(found.len()).unwrap_or(i32::MAX))
 }
 
 /// The memory that the module exports.
-pub fn memory<S>(caller: &Caller<'_, Host<'_, S>>) -> Result<Memory, Error> {
-    caller
+pub fn memory<S>(caller: &mut Caller<'_, Host<'_, S>>) -> Result<Memory, Error> {
+    if let Some(memory) = caller.data().exported {
+        return Ok(memory);
+    }
+    let memory = caller
         .get_export(HostInterface::MEMORY)
         .and_then(Extern::into_memory)
-        .ok_or_else(|| Error::new(NO_MEMORY))
+        .ok_or_else(|| Error::new(NO_MEMORY))?;
+    caller.data_mut().exported = Some(memory);
+    Ok(memory)
 }
 
 /// The `length` bytes at `address` of `memory`.

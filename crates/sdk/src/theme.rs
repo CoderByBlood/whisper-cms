@@ -165,9 +165,12 @@ pub fn route<S: Site>(
 /// A handler is `fn(&Request, &impl Site) -> Answer`, and `start`, called once when a server starts, is
 /// `fn(&impl Host)`.
 ///
+/// `settings: [Accent, Columns]` lists the [settings](crate::setting) that a site can give values, which
+/// handlers can [read](crate::Host::setting), and which templates have as `settings`.
+///
 /// On `wasm32` it also exports `whispercms_route`, and `whispercms_start` when `start` is given, and
 /// writes the custom section `whispercms-sdk`, from which `whisper extension build` writes the
-/// manifest's `routes` and `host_interface`. A crate has one of `theme!` and
+/// manifest's `routes`, `settings`, and `host_interface`. A crate has one of `theme!` and
 /// [`plugin!`](crate::plugin).
 ///
 /// ```
@@ -226,15 +229,35 @@ pub fn route<S: Site>(
 /// ```
 #[macro_export]
 macro_rules! theme {
-    ($($name:ident $(($of:literal))? : $handler:expr),* $(,)?) => {
-        $crate::__whispercms_theme!(@scan [] [] [] [] $($name $(($of))? : $handler,)*);
+    ($($entries:tt)*) => {
+        $crate::__whispercms_theme!(@read [] [] $($entries)*);
     };
 }
 
-/// Sorts the entries of [`theme!`]: `start`, `fallback`, the other names, and every route in order.
+/// Takes `settings` out of the entries of [`theme!`], and sorts the others: `start`, `fallback`, the other names, and every route in order.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __whispercms_theme {
+    (@read [$($settings:tt)*] $entries:tt
+        settings: [$($setting:ty),* $(,)?] $(, $($rest:tt)*)?) => {
+        $crate::__whispercms_theme!(@read [$($settings)* $(($setting))*] $entries $($($rest)*)?);
+    };
+    (@read $settings:tt [$($entries:tt)*]
+        $name:ident $(($of:literal))? : $handler:expr $(, $($rest:tt)*)?) => {
+        $crate::__whispercms_theme!(
+            @read $settings [$($entries)* $name $(($of))? : $handler,] $($($rest)*)?
+        );
+    };
+    (@read [$(($setting:ty))*] [$($entries:tt)*]) => {
+        $(impl $crate::Listed for $setting {})*
+
+        /// What the manifest says of the theme's settings.
+        #[cfg(target_arch = "wasm32")]
+        const __WHISPERCMS_SETTINGS: &[$crate::__private::DeclaredSetting] =
+            &[$(<$setting as $crate::Setting>::DECLARED),*];
+
+        $crate::__whispercms_theme!(@scan [] [] [] [] $($entries)*);
+    };
     (@scan [$($start:tt)*] [$($fallback:tt)*] [$($named:tt)*] [$($routes:tt)*]
         start : $handler:expr, $($rest:tt)*) => {
         $crate::__whispercms_theme!(@scan [$($start)* start: $handler,] [$($fallback)*]
@@ -294,8 +317,10 @@ macro_rules! __whispercms_theme {
         #[unsafe(link_section = "whispercms-sdk")]
         #[used]
         static __WHISPERCMS_SDK:
-            [u8; $crate::theme::section_len(&[$((stringify!($name), $of)),*])] =
-            $crate::theme::section(&[$((stringify!($name), $of)),*]);
+            [u8; $crate::theme::section_len(
+                &[$((stringify!($name), $of)),*], __WHISPERCMS_SETTINGS
+            )] =
+            $crate::theme::section(&[$((stringify!($name), $of)),*], __WHISPERCMS_SETTINGS);
     };
     (@start $start:ident $handler:expr) => {
         /// Called by the host once when a server starts.

@@ -106,7 +106,7 @@ fn post(index: usize, classified: bool, size: usize) -> Vec<u8> {
     let sticky = index.is_multiple_of(50);
     let mut text = format!(
         "+++\ntitle = \"Post {index}\"\nauthor = \"ana\"\nstatus = \"{status}\"\n\
-         date = {year}-{:02}-{:02}T09:30:00\nsticky = {sticky}\n{}+++\n",
+         date = {year}-{:02}-{:02}T09:30:00Z\nsticky = {sticky}\n{}+++\n",
         1 + index % 12,
         1 + index % 28,
         if classified {
@@ -358,7 +358,7 @@ fn typed_item(index: usize, fields: bool) -> (String, Vec<u8>) {
         String::new()
     } else {
         format!(
-            "date = {year}-{:02}-{:02}T09:30:00\n",
+            "date = {year}-{:02}-{:02}T09:30:00Z\n",
             1 + index % 12,
             1 + index % 28
         )
@@ -370,7 +370,7 @@ fn typed_item(index: usize, fields: bool) -> (String, Vec<u8>) {
             text,
             "[fields]\nrank = {}\nscore = {}.5\ngroup = \"g{}\"\nlabels = [\"l{}\", \"m{}\"]\n\
              subtitle = \"Subtitle {index}\"\nnotes = \"One line\\nand another\"\n\
-             on = 2025-{:02}-01\nflag = {}\nlink = \"https://example.com/{index}\"\n\
+             on = 2025-{:02}-01T00:00:00Z\nflag = {}\nlink = \"https://example.com/{index}\"\n\
              photo = \"https://example.com/{index}.jpg\"\n",
             index % 1_000,
             index % 97,
@@ -529,7 +529,7 @@ fn addressed_item(index: usize) -> (String, Vec<u8>) {
         };
         let mut text = format!(
             "+++\ntitle = \"{name} {index}\"\nauthor = \"ana\"\nstatus = \"{status}\"\n\
-             date = 2026-{:02}-{:02}T09:30:00\n+++\n",
+             date = 2026-{:02}-{:02}T09:30:00Z\n+++\n",
             1 + index % 12,
             1 + index % 28
         );

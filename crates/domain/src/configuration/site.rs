@@ -11,6 +11,7 @@ use crate::html::PermittedHtml;
 use crate::ingress::{CorsRules, RateLimit};
 use crate::policy::ExtensionId;
 use crate::redirect::Redirects;
+use crate::setting::SETTINGS_FILE_SCHEMA;
 
 /// A schema version this release reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -42,6 +43,15 @@ impl SchemaVersion {
     /// [`InvalidValue::Unsupported`] for any value other than [`MANIFEST_SCHEMA`].
     pub fn manifest(found: i64) -> Result<Self, InvalidValue> {
         Self::check(found, MANIFEST_SCHEMA)
+    }
+
+    /// Checks the `schema` value of a file with an extension's settings.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::Unsupported`] for any value other than [`SETTINGS_FILE_SCHEMA`].
+    pub fn extension_settings(found: i64) -> Result<Self, InvalidValue> {
+        Self::check(found, SETTINGS_FILE_SCHEMA)
     }
 
     fn check(found: i64, newest: u32) -> Result<Self, InvalidValue> {

@@ -80,13 +80,18 @@ line's end. Lines end with LF or CRLF. Front matter over 64 KiB and files over 1
 
 ## R5. Dates
 
-**Decision**: A date keeps what the author wrote (a day, a local date-time, or a date-time with an
-offset) and the instant it means in the site's time zone, computed with `jiff`. A day means its first
-instant. A local time that does not exist, or that happens twice, is refused with a request for an
-offset. "Updated not before date" compares instants.
+**Decision** (the user, 2026-12-24): A date is an instant, stored in UTC as `2026-12-17T08:30:00Z`. The
+site's time zone, an IANA name, holds the rules for showing it as local time, with `jiff`. A day, a
+local time, and another offset are refused. "Updated not before date" compares instants.
 
-**Rationale**: Saving an item must not turn `2026-12-17` into a UTC time (FR-017), and later features
-need both the instant (ordering, feeds) and the local date (permalinks).
+**Rationale**: An offset is not a time zone: `+02:00` is right for one moment and says nothing about
+other dates. A local time means an instant only together with another file, and changes with it. In
+UTC, the file alone says what the date is.
+
+**Replaced**: Until 2026-12-24 a date kept what the author wrote, in any of TOML's forms, with the
+instant it meant in the site's time zone. The content schema becomes version 2. Version 1 was in no
+release, so nothing reads or converts it (the user, 2026-12-24). `WrittenDate` and `ContentDate::new`
+still read every form, for moments that somebody asks about: `--at`, and the queries of themes.
 
 ## R6. Names, slugs, and Unicode
 
@@ -150,7 +155,7 @@ defaults (`application::content::fields`). Text is written in double quotes with
 both formats: `\"`, `\\`, `\n`, `\t`, and `\uXXXX` for other control characters and the
 characters YAML would refuse or change. Both formats read that form the same way, so no text can be
 read back as another type, and a multi-line excerpt cannot contain a line that closes the front
-matter. Dates are written unquoted, as written.
+matter. Dates are written unquoted, in UTC.
 
 **Rationale**: Reading back gives an equal item (FR-017), shown by property tests in both formats.
 Emitting one flat map is a few lines; the crate that has a YAML emitter, `saphyr`, adds a second data

@@ -207,6 +207,7 @@ dependencies = [
  "html5ever",
  "jiff 1.1.1",
  "minijinja",
+ "proptest",
  "testkit",
  "thiserror 2.0.21",
  "url",

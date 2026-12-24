@@ -225,12 +225,12 @@ pub enum InvalidValue {
     /// Not a status of content.
     #[error("must be `draft`, `published`, `scheduled`, or `private`")]
     Status,
-    /// Not a date in one of the accepted forms.
-    #[error(
-        "must be a date such as 2026-12-17, or a date and time such as 2026-12-17T09:30:00, \
-         with or without an offset such as +01:00"
-    )]
+    /// Not a date, or one outside the supported years.
+    #[error("must be a date and time such as 2026-12-17T08:30:00Z")]
     Date,
+    /// A date that a file holds in another form than UTC.
+    #[error("must be a date and time in UTC, such as 2026-12-17T08:30:00Z")]
+    NotUtc,
     /// A local time the site's time zone skips.
     #[error(
         "does not exist in the site's time zone, whose clocks skip it; give an offset such as \

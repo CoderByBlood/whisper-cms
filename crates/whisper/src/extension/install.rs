@@ -9,21 +9,24 @@ use adapter_policy::CedarEngine;
 use adapter_wasm::WasmModules;
 use application::configuration::load_settings;
 use application::extensions::{
-    InstallError, InstallOutcome, Installation, Installed, install_package,
+    CheckPorts, InstallError, InstallOutcome, Installation, Installed, install_package,
 };
 use application::repository::SiteRepositories;
 use application::telemetry::Metrics;
+use domain::setting::SETTINGS_DIRECTORY;
 use serde_json::json;
 
 use super::report::{
-    Done, Refusal, capabilities, events, extension_json, origin, plugin_events_of, refusals,
-    routes, tell, title,
+    Done, OnSite, Refusal, capabilities, events, extension_json, origin, plugin_events_of,
+    refusals, routes, tell, title,
 };
-use super::{endpoints, package_folder, ports, resolved, services, site_origin};
+use super::{
+    endpoints, package_folder, ports, resolved, services, settings, settings_of, site_configuration,
+};
 use crate::cli::ExtensionInstallArgs;
 use crate::instance::{current_directory, overrides, settings_location};
 use crate::report::ExitStatus;
-use crate::validate::notices_json;
+use crate::validate::{files_json, notices_json};
 
 /// Installs the package.
 pub fn run(args: &ExtensionInstallArgs, metrics: &impl Metrics) -> Result<Done, Refusal> {
@@ -46,13 +49,17 @@ pub fn run(args: &ExtensionInstallArgs, metrics: &impl Metrics) -> Result<Done, 
         site: &site,
         replace: args.replace,
     };
-    let installed = install_package(
-        &ports(&WasmModules::default(), metrics),
-        &CedarEngine,
-        &repository,
-        installation,
-    )
-    .map_err(|error| refusal(&installation, error))?;
+    let configuration = site_configuration(&site, metrics);
+    let settings = site.join(SETTINGS_DIRECTORY);
+    let modules = WasmModules::default();
+    let ports = CheckPorts {
+        settings: configuration
+            .as_ref()
+            .map(|configuration| settings_of(configuration, &settings)),
+        ..ports(&modules, metrics)
+    };
+    let installed = install_package(&ports, &CedarEngine, &repository, installation)
+        .map_err(|error| refusal(&installation, error))?;
     if installed.recovered {
         let _ = io::stderr().write_all(
             b"warning: an earlier install had been interrupted; the extension that it had taken \
@@ -60,7 +67,7 @@ pub fn run(args: &ExtensionInstallArgs, metrics: &impl Metrics) -> Result<Done, 
         );
     }
     tell(args.format, &installed.notices);
-    let origin = site_origin(&site, metrics);
+    let origin = configuration.map(|one| one.base_address().origin());
     let path = installed
         .place
         .as_str()
@@ -73,7 +80,12 @@ pub fn run(args: &ExtensionInstallArgs, metrics: &impl Metrics) -> Result<Done, 
         InstallOutcome::Replaced { from } => ("replaced", from.as_ref().map(ToString::to_string)),
         InstallOutcome::Unchanged => ("unchanged", None),
     };
-    let by = (Some(&installed.policy), origin.as_deref());
+    let checked = installed.settings.as_ref();
+    let by = OnSite {
+        policy: Some(&installed.policy),
+        origin: origin.as_deref(),
+        settings: checked,
+    };
     Ok(Done {
         text: text(&installed, &path, origin.as_deref()),
         outcome,
@@ -84,6 +96,11 @@ pub fn run(args: &ExtensionInstallArgs, metrics: &impl Metrics) -> Result<Done, 
             "recovered": installed.recovered,
             "notices": notices_json(&installed.notices),
             "endpoint_changes": installed.endpoints.iter().map(|(name, change)| json!({
+                "name": name.as_str(),
+                "change": change.as_str(),
+            })).collect::<Vec<_>>(),
+            "settings_problems": files_json(&settings::problems(checked)),
+            "setting_changes": installed.setting_changes.iter().map(|(name, change)| json!({
                 "name": name.as_str(),
                 "change": change.as_str(),
             })).collect::<Vec<_>>(),
@@ -144,6 +161,9 @@ fn text(installed: &Installed, path: &str, at: Option<&str>) -> String {
         + &endpoints::changes(&installed.endpoints)
         + &services::lines_of(manifest, Some(&granted))
         + &services::changes(&installed.services)
+        + &settings::lines_of(manifest, installed.settings.as_ref())
+        + &settings::changes(&installed.setting_changes)
+        + &settings::problems_text(installed.settings.as_ref())
         + &routes(package)
         + &refusals(manifest);
     let what = match &installed.outcome {

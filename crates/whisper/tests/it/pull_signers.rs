@@ -512,3 +512,68 @@ fn a_branch_moved_by_hand_is_reported_then_restored() {
     assert_eq!(fs::read(index).unwrap(), b"hello\n");
     assert_status(&site.whisper(&["integrity"], &[], None), 0);
 }
+
+/// specs/029-extension-configuration FR-008: a person whom a rule lets change the settings of one
+/// extension changes these and nothing else, and one whom a rule lets change those for `staging`, the same.
+#[test]
+fn a_signer_of_settings_changes_these_and_nothing_else() {
+    let mut site = Site::new(ONE);
+    let roles = "schema = 1\nkind = \"roles\"\n\n[roles.administrator]\n\
+                 grants = [{ action = \"policy.change\" }]\n\n[roles.shopkeeper]\n\n[roles.tester]\n";
+    let signers = "schema = 1\nkind = \"signers\"\n\n[[rules]]\npaths = [\"*\"]\n\
+                   roles = [\"administrator\"]\n\n[[rules]]\npaths = [\"settings/acme/shop/*\"]\n\
+                   roles = [\"shopkeeper\"]\n\n[[rules]]\n\
+                   paths = [\"settings/*/settings.staging.toml\"]\nroles = [\"tester\"]\n";
+    let people = identities(&[
+        ("ana", "administrator"),
+        ("bo", "shopkeeper"),
+        ("cy", "tester"),
+    ]);
+    site.trusted = site.commit(
+        "main",
+        &[
+            ("policy/roles.toml", roles.as_bytes()),
+            ("policy/signers.toml", signers.as_bytes()),
+            (IDENTITIES, people.as_bytes()),
+        ],
+    );
+    site.settings(&site.origin.display().to_string(), "");
+    let start = site.trusted.clone();
+    let shared = "settings/acme/shop/settings.toml";
+    let own = "settings/acme/shop/settings.staging.toml";
+    for (name, path, permitted) in [
+        ("bo", shared, true),
+        ("bo", own, true),
+        ("bo", "settings/acme/other/settings.toml", false),
+        ("bo", "site.toml", false),
+        ("bo", "extensions/acme/shop/extension.toml", false),
+        ("bo", "policy/grants.toml", false),
+        ("cy", own, true),
+        ("cy", shared, false),
+        ("cy", "settings/acme/shop/settings.production.toml", false),
+    ] {
+        // The files that the commit before added are not part of the next one.
+        let _ = git(&site, &["reset", "--hard", &start]);
+        let _ = fs::remove_dir_all(site.repository());
+        let tip = site.commit_by(name, "main", &[(path, b"schema = 1\n")]);
+        if permitted {
+            let output = site.pull(&[]);
+            assert_status(&output, 0);
+            let head = site.git.head(&site.repository(), "HEAD").unwrap();
+            assert_eq!(head.as_str(), tip, "{name} {path}");
+        } else {
+            let id = format!("admin:{name}");
+            let key = fingerprint(name);
+            let output = site.pull(&["--format", "json"]);
+            assert_status(&output, 65);
+            let json = json(&output);
+            let refusal = json.pointer("/branches/0/refusal").unwrap();
+            assert_eq!(refusal["reason"], "not_authorized", "{name} {path}");
+            assert_eq!(refusal["path"], path);
+            assert_eq!(
+                (&refusal["signer"], &refusal["key"]),
+                (&id.into(), &key.into())
+            );
+        }
+    }
+}

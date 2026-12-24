@@ -54,7 +54,7 @@ see, and check that exactly the published items are listed and found, in the rig
 
 ### User Story 2 - Scheduling a post for later (Priority: P1)
 
-An author sets a post's status to `scheduled` and its `date` to next Monday at 09:00 in the site's
+An author sets a post's status to `scheduled` and its `date`, which is stored in UTC, to the moment that is next Monday at 09:00 in the site's
 time zone. Until that moment visitors do not see it; from that moment on they do, without anyone
 committing, pulling, or restarting anything. Asked at any moment, the site gives the same answer
 for the same commit, so what visitors saw at a given time can always be reproduced.
@@ -151,7 +151,7 @@ its human and JSON output with the expected list.
 2. **Given** the same site, **When** the command is run with JSON output, **Then** the same
    information is printed as one JSON document.
 3. **Given** a moment written without an offset, **When** the command is run, **Then** it means
-   that time in the site's time zone, as dates in front matter do.
+   that time in the site's time zone. (Dates in front matter are always in UTC.)
 4. **Given** no index, or an index of another commit than the one checked out, **When** the
    command is run, **Then** it refuses and says to run `whisper rebuild-index`.
 
@@ -165,12 +165,11 @@ its human and JSON output with the expected list.
   WordPress does, so a date can never show something early.
 - **The exact moment**: an item scheduled for an instant is visible at that instant, not only
   after it.
-- **A date without a time**: a day means the first instant of that day in the site's time zone, as
-  dates already do (docs/guide/content.md).
-- **A local time the time zone skips or repeats**: already refused by validation, so every date is
-  one instant.
-- **Changing the site's time zone**: a configuration change; local dates then mean instants in the
-  new zone, and the index is rebuilt, as feature 10 already requires.
+- **A date without a time, or a local time**: already refused by validation, as dates are stored in
+  UTC (docs/guide/content.md), so every date is one instant.
+- **Changing the site's time zone**: a configuration change; what is visible when stays the same, as
+  dates are in UTC, but dates are shown in the new zone, so addresses may change, and the index is
+  rebuilt, as feature 10 already requires.
 - **Hidden ancestors**: a page is visible only when it and every page above it are visible.
 - **Scheduled or private pages**: pages have the same four statuses as posts.
 - **Sticky on a page**: already refused by validation (`field-of-other-kind`).

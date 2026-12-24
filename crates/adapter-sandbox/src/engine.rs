@@ -2,16 +2,18 @@
 //! (specs/021-extension-sandbox-host/research.md R1 to R5).
 
 use std::fmt;
+use std::sync::Arc;
 use std::time::Instant;
 
 use application::extensions::{Call, Invocation, Sandbox, SandboxError, Surroundings};
 use domain::extension::{Access, Ending, InvocationLimits};
 use wasmi::{
-    CompilationMode, Config, CustomFuelCosts, Engine, Error, Func, Linker, Module, OperatorCost,
-    Store, TypedResumableCall, Val, WasmParams,
+    CompilationMode, Config, CustomFuelCosts, Engine, Error, Func, Module, OperatorCost, Store,
+    TypedResumableCall, Val, WasmParams,
 };
 
 use crate::host::{Host, TAKEN, link};
+use crate::offer::{Offered, Wanted, wanted};
 use crate::places::{Held, Places};
 
 /// The work of growing a memory or a table, which takes far longer than other instructions.
@@ -50,19 +52,21 @@ impl WasmSandbox {
 pub struct PreparedModule {
     engine: Engine,
     module: Module,
+    wanted: Arc<[Wanted]>,
     /// Whether it asks for the functions of each of [`GROUPS`], which cost every invocation if they are
     /// offered.
-    asks: [bool; 5],
+    asks: [bool; 6],
 }
 
 /// The modules of functions that are only offered to a module that asks for them: those of themes, those
-/// that propose, that which emits, those of endpoints, and those of services. [`Run::play`] offers them in this order.
-const GROUPS: [&[&str]; 5] = [
+/// that propose, that which emits, those of endpoints, those of services, and that which reads settings. [`Run::play`] offers them in this order.
+const GROUPS: [&[&str]; 6] = [
     &crate::theme::MODULES,
     &crate::proposals::MODULES,
     &crate::events::MODULES,
     &crate::endpoint::MODULES,
     &crate::services::MODULES,
+    &crate::settings::MODULES,
 ];
 
 impl fmt::Debug for PreparedModule {
@@ -87,6 +91,7 @@ impl Sandbox for WasmSandbox {
                 };
                 PreparedModule {
                     asks: GROUPS.map(asks),
+                    wanted: wanted(&module).into(),
                     engine,
                     module,
                 }
@@ -110,7 +115,7 @@ impl Sandbox for WasmSandbox {
         let mut run = Run {
             store: Store::new(
                 &module.engine,
-                Host::new(self.limits, call, surroundings, deadline),
+                Host::new(self.limits, (call, access), surroundings, deadline),
             ),
             portion: portion(&self.limits, budget),
             budget,
@@ -148,6 +153,9 @@ fn portion(limits: &InvocationLimits, budget: u64) -> u64 {
     u64::try_from(part).unwrap_or(u64::MAX).max(1)
 }
 
+/// The stacks that an extension keeps for its next invocations.
+const STACKS: usize = 4;
+
 /// How the engine works. It knows nothing that the check of packages refuses. It looks at a function
 /// only when that is called first, and one that it does not accept is a fault then.
 fn config(limits: &InvocationLimits) -> Config {
@@ -168,7 +176,8 @@ fn config(limits: &InvocationLimits) -> Config {
         })
         .set_max_recursion_depth(limits.depth)
         .set_max_stack_height(limits.stack)
-        .set_max_cached_stacks(1)
+        // Invocations at the same moment would otherwise wait for each other to make stacks.
+        .set_max_cached_stacks(STACKS)
         .ignore_custom_sections(true)
         .allow_start_fn(false)
         .wasm_tail_call(false)
@@ -205,28 +214,29 @@ struct Run<'a, S> {
 }
 
 /// Offers functions of the host to a module.
-type Offer<'a, S> = fn(&mut Linker<Host<'a, S>>, &Access);
+type Offer<'a, S> = fn(&mut Offered<'_, Host<'a, S>>, &Access);
 
 impl<'a, S: Surroundings> Run<'a, S> {
     /// Makes an instance of `module` and calls the entry point of `call`, if it has that.
     fn play(&mut self, module: &PreparedModule, call: &Call, access: &Access) -> Ending {
         self.store.limiter(|host| host);
-        let mut linker = Linker::new(&module.engine);
-        link(&mut linker, access);
-        let [themed, proposes, emits, answers, calls] = module.asks;
-        let more: [(bool, Offer<'a, S>); 5] = [
+        let mut offered = Offered::new(&mut self.store, &module.wanted);
+        link(&mut offered, access);
+        let [themed, proposes, emits, answers, calls, reads] = module.asks;
+        let more: [(bool, Offer<'a, S>); 6] = [
             (themed, crate::theme::link),
             (proposes, crate::proposals::link),
             (emits, crate::events::link),
             (answers, crate::endpoint::link),
             (calls, crate::services::link),
+            (reads, crate::settings::link),
         ];
         for (_, link) in more.into_iter().filter(|(asks, _)| *asks) {
-            link(&mut linker, access);
+            link(&mut offered, access);
         }
         // This cannot be interrupted, nor does the engine count it. Nothing of the module runs, and
         // no more data is copied than the module has.
-        let instance = match linker.instantiate_and_start(&mut self.store, &module.module) {
+        let instance = match offered.instantiate(&module.module) {
             Ok(instance) => instance,
             Err(error) => return ending(&error),
         };

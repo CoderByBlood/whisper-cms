@@ -1,7 +1,9 @@
 //! Loading the installed extensions when a server starts: each is checked, gets what the site
 //! grants it, is prepared, and is tried once (specs/021-extension-sandbox-host research R11).
 
+use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -12,15 +14,16 @@ use domain::extension::{
     ModuleLimits, Need, PackagePath, PluginOrder,
 };
 use domain::policy::{ExtensionId, PolicySet};
+use domain::setting::Settings;
 
 use super::contents::at;
-use super::installed::{Candidate, each_portion};
+use super::installed::{Candidate, Given, each_portion};
 use super::invoke::{Told, count};
 use super::matching::settle;
 use super::review::not_granted;
 use super::{
-    Call, CheckError, CheckPorts, CheckedPackage, ExtensionState, Invocation, ModuleReader,
-    NoSurroundings, PackageFiles, RefusedPackage, Sandbox,
+    Call, CheckError, CheckPorts, CheckedPackage, CheckedSettings, ExtensionState, Invocation,
+    ModuleReader, NoSurroundings, PackageFiles, RefusedPackage, Sandbox, SettingsReview,
 };
 use crate::configuration::walk::shown_up_to;
 use crate::configuration::{ConfigurationFiles, Invalid, Problem, ProblemCode};
@@ -49,6 +52,11 @@ pub struct LoadedExtension<L, T = ()> {
     pub module: L,
     /// The compiled templates of a theme that has them.
     pub templates: Option<T>,
+    /// Its settings in the environment of the server, also when it may not read them; `None` if it
+    /// declares none.
+    pub settings: Option<Arc<Settings>>,
+    /// Where they come from, in each environment.
+    pub sources: CheckedSettings,
 }
 
 impl<L, T> LoadedExtension<L, T> {
@@ -71,6 +79,8 @@ pub struct LoadedExtensions<L, T = ()> {
     pub refused: Vec<RefusedPackage>,
     /// The order in which their handlers run.
     pub order: PluginOrder,
+    /// What there is to say of settings that keeps nothing from being loaded.
+    pub review: SettingsReview,
 }
 
 impl<L, T> Default for LoadedExtensions<L, T> {
@@ -80,6 +90,7 @@ impl<L, T> Default for LoadedExtensions<L, T> {
             installed: Vec::new(),
             refused: Vec::new(),
             order: PluginOrder::default(),
+            review: SettingsReview::default(),
         }
     }
 }
@@ -97,17 +108,20 @@ impl<L, T> LoadedExtensions<L, T> {
                     access: one.access,
                     module: one.module,
                     templates: None,
+                    settings: one.settings,
+                    sources: one.sources,
                 })
                 .collect(),
             installed: self.installed,
             refused: self.refused,
             order: self.order,
+            review: self.review,
         }
     }
 
     /// Identifies which packages are loaded with which capabilities, which are refused for what
-    /// reason, who subscribes to which events, and which endpoints
-    /// are registered.
+    /// reason, who subscribes to which events, which endpoints are registered, and what their settings
+    /// are.
     #[must_use]
     pub fn fingerprint(&self) -> Fingerprint {
         let loaded = self.loaded.iter().map(|one| {
@@ -121,6 +135,11 @@ impl<L, T> LoadedExtensions<L, T> {
         let mut text: String = loaded.chain(refused).collect();
         text.push_str(&super::subscriptions(self).text());
         text.push_str(&super::endpoint_table(self).text());
+        let settings = self.loaded.iter().filter_map(|one| {
+            let settings = one.settings.as_ref()?;
+            Some(format!("{} settings {}\n", one.id(), settings.json()))
+        });
+        text.extend(settings);
         Fingerprint::of(text.as_bytes())
     }
 }
@@ -151,30 +170,77 @@ where
     S: Sandbox,
 {
     let metrics = ports.check.metrics;
+    let given = Given::find(&ports.check);
+    let serving = ports.check.settings.and_then(|site| site.serving);
+    let mut places = BTreeSet::new();
+    let mut elsewhere = Vec::new();
     let mut found = LoadedExtensions {
         order: order.clone(),
         ..LoadedExtensions::default()
     };
     found.refused = each_portion(&ports.check, top, Some(policy), |candidates| {
-        let tried = in_parallel(candidates, |candidate| {
+        // One after the other, as files of a commit are read so.
+        let decided = candidates.into_iter().map(|candidate| {
             let Candidate {
                 place,
                 folder,
                 watch,
                 checked,
             } = candidate;
-            let tried = checked.map(|(package, module, templates)| {
+            places.insert(place.clone());
+            let decided = checked.and_then(|(package, module, templates)| {
                 let manifest = package.manifest();
-                if manifest.kind == ExtensionKind::Theme && Some(manifest.id()) != theme {
-                    return Err(Box::new(package));
+                let count = manifest.settings.all().len();
+                watch.span.record("settings", count);
+                let sources = given.check(manifest);
+                let (wrong, others) =
+                    serving.map_or_default(|environment| sources.split(environment));
+                elsewhere.extend(others);
+                let shows = manifest.kind != ExtensionKind::Theme || Some(manifest.id()) == theme;
+                let access = match Access::of(manifest, policy.grants_for(manifest.id())) {
+                    Err(missing) if shows => {
+                        let file = at(&folder, PackagePath::MANIFEST);
+                        Err(not_granted(&file, policy, manifest, &missing))
+                    }
+                    decided => Ok(decided.ok()),
+                };
+                let (access, missing) = match access {
+                    Ok(access) => (access, Vec::new()),
+                    Err(missing) => (None, missing),
+                };
+                let problems = [missing, wrong].concat();
+                if !problems.is_empty() {
+                    return Err(CheckError::Refused(Invalid::new(problems)));
                 }
-                Ok(try_once(
-                    ports.sandbox,
-                    &folder,
-                    policy,
-                    (package, templates),
-                    &module,
-                ))
+                let settings = serving.and_then(|name| sources.settings(name)).cloned();
+                let settings = settings.filter(|_| count > 0);
+                Ok(match access.filter(|_| shows) {
+                    None => Err(Box::new(package)),
+                    Some(access) => {
+                        let access = match &settings {
+                            Some(settings) => access.with_settings(Arc::clone(settings)),
+                            None => access,
+                        };
+                        let extension = LoadedExtension {
+                            package,
+                            access,
+                            module: (),
+                            templates,
+                            settings,
+                            sources,
+                        };
+                        Ok((extension, module))
+                    }
+                })
+            });
+            (place, folder, watch, decided)
+        });
+        let decided = decided.collect();
+        let tried = in_parallel(decided, |(place, folder, watch, decided)| {
+            let decided: Result<Result<_, _>, _> = decided;
+            let tried = decided.map(|decided| {
+                decided
+                    .map(|(extension, module)| try_once(ports.sandbox, &folder, extension, &module))
             });
             (place, watch, tried)
         });
@@ -196,6 +262,8 @@ where
         refused
     });
     leave_out_unfit(&mut found, top);
+    found.review = given.review(&places);
+    found.review.problems.extend(elsewhere);
     found
 }
 
@@ -237,30 +305,18 @@ struct Tried<L, T> {
     result: Result<LoadedExtension<L, T>, CheckError>,
 }
 
-/// Decides what `package` at `folder` may use, and prepares and tries its `module`.
+/// Prepares and tries the `module` of `extension`, which is at `folder`.
 fn try_once<S: Sandbox, T>(
     sandbox: &S,
     folder: &Path,
-    policy: &PolicySet,
-    (package, templates): (CheckedPackage, Option<T>),
+    extension: LoadedExtension<(), T>,
     module: &[u8],
 ) -> Tried<S::Module, T> {
-    let manifest = package.manifest();
-    let id = manifest.id().clone();
+    let id = extension.id().clone();
     let refused = |problems, trial| Tried {
         id: id.clone(),
         trial,
         result: Err(CheckError::Refused(Invalid::new(problems))),
-    };
-    let access = match Access::of(manifest, policy.grants_for(&id)) {
-        Ok(access) => access,
-        Err(missing) => {
-            let file = at(folder, PackagePath::MANIFEST);
-            return refused(
-                not_granted(&file, policy, package.manifest(), &missing),
-                None,
-            );
-        }
     };
     let module = match sandbox.prepare(module) {
         Ok(module) => module,
@@ -272,7 +328,7 @@ fn try_once<S: Sandbox, T>(
     let trial = sandbox.run(
         &module,
         &Call::start(&InvocationLimits::STANDARD),
-        &access,
+        &extension.access,
         &mut NoSurroundings,
     );
     let time = started.elapsed();
@@ -284,10 +340,12 @@ fn try_once<S: Sandbox, T>(
         id: id.clone(),
         trial: Some((trial, time)),
         result: Ok(LoadedExtension {
-            package,
-            access,
+            package: extension.package,
+            access: extension.access,
             module,
-            templates,
+            templates: extension.templates,
+            settings: extension.settings,
+            sources: extension.sources,
         }),
     }
 }
@@ -307,19 +365,20 @@ pub(super) fn failed_start(folder: &Path, what: &str) -> Problem {
     ))
 }
 
+/// Writes to the log and counts what the `trial` of the extension `id` came to, if there was one.
+fn tell_trial(id: &ExtensionId, trial: Option<&(Invocation, Duration)>, metrics: &impl Metrics) {
+    if let Some((trial, time)) = trial {
+        let (_, told) = Told::decide(ExtensionState::default(), Duration::ZERO, trial, *time);
+        told.write(metrics, id, EntryPoint::Start, trial);
+        let ending = trial.ending.as_str();
+        count(metrics, EntryPoint::Start, ending, Some(*time));
+    }
+}
+
 impl<L, T> Tried<L, T> {
     /// Writes to the log and counts what happened, and gives the extension.
     fn tell(self, metrics: &impl Metrics) -> Result<LoadedExtension<L, T>, CheckError> {
-        if let Some((trial, time)) = self.trial {
-            let (_, told) = Told::decide(ExtensionState::default(), Duration::ZERO, &trial, time);
-            told.write(metrics, &self.id, EntryPoint::Start, &trial);
-            count(
-                metrics,
-                EntryPoint::Start,
-                trial.ending.as_str(),
-                Some(time),
-            );
-        }
+        tell_trial(&self.id, self.trial.as_ref(), metrics);
         let extension = self.result?;
         let requested: Vec<_> = extension
             .package

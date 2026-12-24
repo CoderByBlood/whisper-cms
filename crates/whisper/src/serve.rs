@@ -54,7 +54,7 @@ use serde_json::{Value, json};
 use crate::certificate::{Keeper, KeptFor, NoCertificate};
 use crate::cli::{ReportFormat, ServeArgs};
 use crate::extension::endpoints::{json, lines};
-use crate::extension::services;
+use crate::extension::{services, settings};
 use crate::instance::{current_directory, overrides, settings_location, variable};
 use crate::outbound::{self, Calling};
 use crate::proxy;
@@ -322,7 +322,7 @@ fn prepare(
     let (service_keys, services) = outbound::services(&table, secrets, proxy.as_ref(), metrics);
     if format == ReportFormat::Human {
         print(&(proxy::line(proxy.as_ref()) + &endpoints_lines(&registered, &origin)));
-        print(&services_lines(&extensions, &service_keys));
+        print(&(services_lines(&extensions, &service_keys) + &settings_lines(&extensions)));
     }
     let told = (
         theme_json(named.as_ref(), &extensions),
@@ -465,6 +465,27 @@ fn services_json(found: &Extensions, keys: &ServiceKeys) -> Value {
                 let available = granted.get(host).is_some() && has_key;
                 json.insert("extension".to_owned(), json!(id.to_string()));
                 json.insert("available".to_owned(), json!(available));
+            });
+            json
+        })
+    });
+    all.collect()
+}
+
+/// The settings that the loaded extensions declare, each with where its value comes from.
+fn settings_lines(found: &Extensions) -> String {
+    let all = found.loaded.iter();
+    settings::lines_of_all(all.map(|one| (one.package.manifest(), &one.sources)))
+}
+
+/// The same as docs/schemas/serve.schema.json describes it.
+fn settings_json(found: &Extensions) -> Value {
+    let all = found.loaded.iter().flat_map(|one| {
+        let id = one.id().to_string();
+        let all = settings::json_of(one.package.manifest(), Some(&one.sources));
+        all.into_iter().map(move |mut json| {
+            json.as_object_mut().into_iter().for_each(|json| {
+                json.insert("extension".to_owned(), json!(id));
             });
             json
         })
@@ -771,6 +792,17 @@ fn warning_text(warning: &StartWarning) -> String {
                  `whisper validate` tells more\n"
             )
         }
+        StartWarning::Settings(problem) => format!(
+            "warning: {}: {} ({}); `whisper validate` tells more\n",
+            problem.file.display(),
+            problem.message,
+            problem.code
+        ),
+        StartWarning::SettingsNotInstalled(notice) => format!(
+            "warning: {}: {}; `whisper validate` tells more\n",
+            notice.file.display(),
+            notice.message
+        ),
         StartWarning::RoutesHidden { theme, routes } => {
             let routes: Vec<_> = routes.iter().map(|route| format!("`{route}`")).collect();
             format!(
@@ -1044,6 +1076,7 @@ fn extensions_json(
         "plugin_events": plugin_events,
         "endpoints": endpoints_json(endpoints, origin),
         "services": services_json(found, keys),
+        "settings": settings_json(found),
     })
 }
 

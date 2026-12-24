@@ -39,15 +39,18 @@ fn after_pages(id: &str, hosts: &[&str], calls: &[Made<'_>]) -> (String, Package
     (id.to_owned(), plugin(id, &services, &calling))
 }
 
-/// The plugin `id` that is told of each page like those of [`after_pages`], with as much memory, and
-/// knows nothing of services.
+/// The plugin `id` that is told of each page like those of [`after_pages`], and knows nothing of services.
+/// Its memory is as large and begins with as many bytes at the same place, as preparing these for each call
+/// takes time that has nothing to do with services.
 fn without_services(id: &str) -> (String, Package) {
     let module = modules::text(&format!(
         r#"(module
             (import "whispercms:log" "write" (func $write (param i32 i32 i32) (result i32)))
             (memory (export "memory") 19)
+            (data (i32.const 1179648) "{data}")
             (func (export "whispercms_event") (param $event i32) (param i32)
                 (if (i32.eq (local.get $event) (i32.const {SENT})) (then))))"#,
+        data = "a".repeat(34),
     ));
     let plugin = Package::plugin(id, "1.0.0")
         .requesting(Capability::Log, Need::Optional)

@@ -213,12 +213,23 @@ pub struct StepResult {
     pub calls: Vec<Called>,
 }
 
+/// A setting of a test for which a server would not load the extension.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct RefusedSetting {
+    /// Which, and which part of it, such as `rates[1].country`; `*` when the values are too large together.
+    pub setting: String,
+    /// Why, without its value.
+    pub message: String,
+}
+
 /// What came of a test.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
     name: String,
     passed: bool,
     steps: Vec<StepResult>,
+    refused_settings: Vec<RefusedSetting>,
+    differences: Vec<Difference>,
 }
 
 /// A report of `whisper extension test` on one test: one file with one test.
@@ -237,6 +248,8 @@ struct TestedTest {
     name: String,
     passed: bool,
     steps: Vec<StepResult>,
+    refused_settings: Vec<RefusedSetting>,
+    differences: Vec<Difference>,
 }
 
 impl Report {
@@ -250,6 +263,8 @@ impl Report {
                     name: test.name,
                     passed: test.passed,
                     steps: test.steps,
+                    refused_settings: test.refused_settings,
+                    differences: test.differences,
                 },
             )
             .map_err(|error| Error::Unreadable {
@@ -275,11 +290,37 @@ impl Report {
         &self.steps
     }
 
+    /// The settings that were refused, for which there are no steps.
+    #[must_use]
+    pub fn refused_settings(&self) -> &[RefusedSetting] {
+        &self.refused_settings
+    }
+
+    /// What differs from the settings that the test expects to be refused.
+    #[must_use]
+    pub fn differences(&self) -> &[Difference] {
+        &self.differences
+    }
+
     /// The report for people, as `whisper extension test` writes it.
     #[must_use]
     pub fn human(&self) -> String {
         let mark = if self.passed { "ok  " } else { "FAIL" };
         let mut text = format!("  {mark}  {}\n", self.name);
+        let mut differs = |of: &str,
+                           Difference {
+                               field,
+                               expected,
+                               found,
+                           }: &Difference| {
+            let _ = writeln!(
+                text,
+                "        {of}{field}: expected {expected}, found {found}"
+            );
+        };
+        for difference in &self.differences {
+            differs("", difference);
+        }
         for step in &self.steps {
             let name = if step.step == 0 {
                 "start".to_owned()
@@ -292,11 +333,7 @@ impl Report {
                 )
             };
             for difference in &step.differences {
-                let _ = writeln!(
-                    text,
-                    "        {name} {}: expected {}, found {}",
-                    difference.field, difference.expected, difference.found
-                );
+                differs(&format!("{name} "), difference);
             }
         }
         text

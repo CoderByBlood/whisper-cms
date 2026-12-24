@@ -9,6 +9,7 @@ use domain::endpoint::SeenHeader;
 use domain::extension::project::{Built, Language};
 use domain::extension::{EventName, ShownText};
 use domain::plugin_event::{LocalEventName, PluginEventName};
+use domain::setting::SettingDeclaration;
 
 use crate::support::{fixture, host_functions, scratch, shape, write};
 
@@ -436,6 +437,104 @@ fn services_that_no_manifest_can_have_are_refused_naming_them() -> Result<(), St
         ("service a.example\nwait false\n", foreign),
         ("service a.example\nmethod GET\n", foreign),
         ("bearer mail\n", foreign),
+    ];
+    for (lines, expected) in cases {
+        let said = with_section(root.path(), lines).err();
+        let said = said.map_or_else(String::new, |error| error.to_string());
+        assert!(said.starts_with(expected), "{lines}: {said}");
+    }
+    Ok(())
+}
+
+/// specs/029-extension-configuration/contracts/sdk.md: what the section says of settings.
+#[test]
+fn the_section_says_which_settings_an_extension_has() -> Result<(), String> {
+    let root = scratch()?;
+    let lines = "service a.example\nsetting days\nabout  How   many\nabout  days. \nabout \nabout More.\n\
+                 is {\"type\":\"integer\",\"min\":1,\"default\":14}\n\
+                 setting told\nabout  Not this.\n\
+                 is {\"type\":\"text\",\"description\":\"This.\"}\n\
+                 setting rates\nabout  All.\nis {\"type\":\"group\",\"max_count\":2}\n\
+                 field price\nabout  In euros.\nis {\"type\":\"decimal\",\"min\":0}\n\
+                 field from\nis {\"type\":\"date\",\"default\":\"2026-12-24T08:00:00Z\"}\n";
+    let built = with_section(root.path(), lines).map_err(|error| error.to_string())?;
+    assert_eq!(built.services.all().len(), 1);
+    let all = built.settings.all().iter();
+    let written: String = all.map(SettingDeclaration::to_toml).collect();
+    assert_eq!(
+        written,
+        "\n[settings.days]\ntype = \"integer\"\ndescription = \"How many days.\"\nmin = 1\ndefault = 14\n\
+         \n[settings.told]\ntype = \"text\"\ndescription = \"This.\"\n\
+         \n[settings.rates]\ntype = \"group\"\ndescription = \"All.\"\nmax_count = 2\n\
+         \n[settings.rates.fields.price]\ntype = \"decimal\"\ndescription = \"In euros.\"\nmin = 0.0\n\
+         \n[settings.rates.fields.from]\ntype = \"date\"\ndefault = 2026-12-24T08:00:00Z\n"
+    );
+    let theme = "kind=theme\nGET fallback\nsetting a\nis {\"type\":\"text\"}\n";
+    let built = with_section(root.path(), theme).map_err(|error| error.to_string())?;
+    assert_eq!(built.settings.names(), ["a"]);
+    assert_eq!(built.routes.map(|routes| routes.all().len()), Some(1));
+    Ok(())
+}
+
+#[test]
+fn settings_that_no_manifest_can_have_are_refused_naming_them() -> Result<(), String> {
+    let root = scratch()?;
+    let foreign = "the module of `scratch` was not built with the WhisperCMS SDK";
+    let json = "is refused: its options must be written as JSON has them, such as `1000` and not `1_000`: ";
+    let [days, price] = ["days", "rates.price"].map(|name| format!("the setting `{name}` {json}"));
+    let many: Vec<_> = (0..101)
+        .map(|one| format!("setting s{one}\nis {{\"type\":\"text\"}}\n"))
+        .collect();
+    let many = many.concat();
+    let cases = [
+        (
+            "setting Days\nis {\"type\":\"text\"}\n",
+            "the setting name `Days` must be ",
+        ),
+        (
+            "setting days\nis {\"type\":\"integer\",\"max\":1_000}\n",
+            &days,
+        ),
+        (
+            "setting days\nis {\"type\":\"integer\",\"max\":9223372036854775808}\n",
+            &days,
+        ),
+        (
+            "setting days\nis {\"type\":\"text\",\"type\":\"text\"}\n",
+            &days,
+        ),
+        (
+            "setting days\nis {\"type\":\"text\",\"default\":\"a\tb\"}\n",
+            &days,
+        ),
+        (
+            "setting rates\nis {\"type\":\"group\"}\nfield price\nis {\"min\":0x1}\n",
+            &price,
+        ),
+        (
+            "setting days\nis {\"type\":\"integer\",\"max\":3,\"default\":\"a\"}\n",
+            "`settings.days.default` must be an integer, but is a string",
+        ),
+        (
+            "setting days\nis {\"type\":\"integer\",\"most\":3}\n",
+            "unknown setting `settings.days.most`",
+        ),
+        (
+            "setting days\nis {\"type\":\"text\",\"label\":null}\n",
+            "`settings.days.label` ",
+        ),
+        (
+            "setting days\nis []\n",
+            "the required setting `settings.days.type` is missing",
+        ),
+        (&many, "`settings`, with the fields of groups, "),
+        (
+            "setting a\nis {\"type\":\"text\"}\nsetting a\nis {\"type\":\"text\"}\n",
+            "`settings`, with the fields of groups, ",
+        ),
+        ("setting a\nmethod GET\n", foreign),
+        ("setting a\nstart\n", foreign),
+        ("field a\n", foreign),
     ];
     for (lines, expected) in cases {
         let said = with_section(root.path(), lines).err();

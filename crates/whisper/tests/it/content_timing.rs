@@ -37,7 +37,7 @@ fn write(path: &Path, front_matter: &str) {
 fn post(index: usize) -> String {
     if index.is_multiple_of(2) {
         format!(
-            "+++\ntitle = \"Post {index}\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17T09:30:00\nexcerpt = \"About post {index}.\"\n+++\n"
+            "+++\ntitle = \"Post {index}\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17T09:30:00Z\nexcerpt = \"About post {index}.\"\n+++\n"
         )
     } else {
         format!("---\ntitle: Post {index}\nauthor: ana\nsticky: true\n---\n")

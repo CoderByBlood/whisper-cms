@@ -5,6 +5,7 @@ use std::fs;
 
 use adapter_toolchain::{Compilers, Folders};
 use application::extensions::RawSettings;
+use domain::content::{FieldRules, FieldValue, Written};
 use domain::endpoint::{Endpoint, EndpointName, Endpoints, WrittenEndpoint, WrittenProof};
 use domain::extension::project::Language;
 use domain::extension::{EventName, ShownText};
@@ -12,6 +13,7 @@ use domain::plugin_event::{
     Declaration, EventShape, LocalEventName, PluginEventName, ValueName, ValueUse,
 };
 use domain::service::{Service, ServiceHost, Services, WrittenKey, WrittenService, WrittenUser};
+use domain::setting::{About, SettingDeclaration, SettingDeclarations, SettingName, SettingType};
 use domain::theme::{Route, Routes};
 use testkit::conformance::{folder, toolchain};
 
@@ -176,6 +178,41 @@ fn called() -> Result<(Endpoints, Services), String> {
     Ok((endpoints, services))
 }
 
+/// The settings of the fixture `theme-settings`.
+fn configured() -> Result<SettingDeclarations, String> {
+    let about = About {
+        description: ShownText::new("The colour of links.", ShownText::DESCRIPTION).ok(),
+        ..About::default()
+    };
+    let range = FieldRules {
+        min: Some(FieldValue::Integer(1)),
+        max: Some(FieldValue::Integer(6)),
+        ..FieldRules::default()
+    };
+    let blue = Written::Text("#336699");
+    let one = |name, about, of, rules, default: Option<&Written<'_>>| {
+        let name = SettingName::new(name)?;
+        SettingDeclaration::single(name, about, (of, false), rules, default)
+    };
+    let accent = one(
+        "accent",
+        about,
+        SettingType::Color,
+        FieldRules::default(),
+        Some(&blue),
+    );
+    let columns = one(
+        "columns",
+        About::default(),
+        SettingType::Integer,
+        range,
+        None,
+    );
+    accent
+        .and_then(|accent| SettingDeclarations::new(vec![accent, columns?]))
+        .map_err(|error| error.to_string())
+}
+
 /// The shape of the event `everything.sent` of the fixture `emitter`: a value of every type, and one more
 /// of each that may be missing.
 fn everything() -> Result<EventShape, String> {
@@ -288,6 +325,7 @@ fn events_of_plugins(language: Language) -> Result<(), String> {
                 listens,
                 endpoints: None,
                 services: None,
+                configured: None,
                 routes: None,
             },
         )?;
@@ -335,6 +373,16 @@ fn the_compilers_conform_with_endpoints_in_assemblyscript() -> Result<(), String
     conform(Language::AssemblyScript, "endpoints")
 }
 
+#[test]
+fn the_compilers_conform_with_settings_in_rust() -> Result<(), String> {
+    conform(Language::Rust, "theme-settings")
+}
+
+#[test]
+fn the_compilers_conform_with_settings_in_assemblyscript() -> Result<(), String> {
+    conform(Language::AssemblyScript, "theme-settings")
+}
+
 /// Checks the fixture `project` of `language`. One at a time, as a test has only so long.
 fn conform(language: Language, project: &str) -> Result<(), String> {
     let root = scratch()?;
@@ -354,6 +402,11 @@ fn conform(language: Language, project: &str) -> Result<(), String> {
         id: Some("fixtures/theme-small".to_owned()),
         name: Some("Small theme".to_owned()),
         ..hello("Answers the front page, posts, categories, and an address of its own.")
+    };
+    let shows = RawSettings {
+        id: Some("fixtures/theme-settings".to_owned()),
+        name: Some("Theme with settings".to_owned()),
+        ..hello("Shows its settings, which the handler and the template read.")
     };
     let answers = RawSettings {
         id: Some("fixtures/endpoints".to_owned()),
@@ -379,9 +432,18 @@ fn conform(language: Language, project: &str) -> Result<(), String> {
     };
     let (settings, handled) = match project {
         "theme-small" => (&small, &BTreeSet::new()),
+        "theme-settings" => (&shows, &BTreeSet::new()),
         "endpoints" => (&answers, &BTreeSet::new()),
         "services" => (&calls, &BTreeSet::new()),
         _ => (&settings, &handled),
+    };
+    let configured = configured()?;
+    let any = Route::parse("GET fallback").map_err(|error| error.to_string())?;
+    let any = Routes::new(vec![any]).map_err(|problems| format!("{problems:?}"))?;
+    let routes = match project {
+        "theme-small" => Some(&routes),
+        "theme-settings" => Some(&any),
+        _ => None,
     };
     toolchain::check(
         &Compilers::new(),
@@ -397,7 +459,8 @@ fn conform(language: Language, project: &str) -> Result<(), String> {
             listens: None,
             endpoints,
             services: (project == "services").then_some(&called),
-            routes: (project == "theme-small").then_some(&routes),
+            configured: (project == "theme-settings").then_some(&configured),
+            routes,
         },
     )
 }

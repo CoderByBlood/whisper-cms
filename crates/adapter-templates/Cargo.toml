@@ -18,6 +18,7 @@ url.workspace = true
 
 [dev-dependencies]
 html5ever.workspace = true
+proptest.workspace = true
 testkit = { path = "../testkit" }
 
 [lints]

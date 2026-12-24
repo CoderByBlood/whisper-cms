@@ -17,6 +17,7 @@ use super::declared_services::services;
 use super::plugin_events::{emits, listens};
 use super::requests::{events, requests};
 use super::routes::routes;
+use super::settings::settings;
 use crate::configuration::walk::{Layer, Leaf, Walk, shown, suggestion, take};
 use crate::configuration::{Field, FieldKind, Position, Problem, ProblemCode, SourceFile};
 
@@ -128,6 +129,13 @@ pub const MANIFEST_SCHEMA: &[Field] = &[
         summary: "The services of others that it calls, each a `[services.\"<host>\"]` table; plugins only.",
     },
     Field {
+        name: "settings",
+        kind: FieldKind::Table,
+        required: false,
+        default: None,
+        summary: "What a site can set for it, each a `[settings.<name>]` table.",
+    },
+    Field {
         name: "routes",
         kind: FieldKind::StringArray,
         required: false,
@@ -208,7 +216,7 @@ pub const MANIFEST_SCHEMA: &[Field] = &[
 
 /// Settings that later versions of WhisperCMS will support. A manifest that has one is refused, as
 /// the extension would not work as its author meant.
-pub const RESERVED_MANIFEST_SETTINGS: &[&str] = &["configuration", "agents"];
+pub const RESERVED_MANIFEST_SETTINGS: &[&str] = &["agents"];
 
 /// What could be read of a manifest.
 #[derive(Debug, Default)]
@@ -284,6 +292,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
     let (own, asked) = (id.as_ref(), capabilities.as_ref());
     let endpoints = endpoints(&walk, kind, own, asked, &mut problems);
     let services = services(&walk, kind, own, asked, &mut problems);
+    let settings = settings(&walk, asked, &mut problems);
     let routes = take(Some(routes(&walk, kind)), &mut problems);
     let template_language = take(
         walk.leaf("template_language")
@@ -310,6 +319,7 @@ pub(super) fn read_manifest(file: &SourceFile) -> ManifestRead {
             manifest.listens = listens.clone().unwrap_or_default();
             manifest.endpoints = endpoints.clone().unwrap_or_default();
             manifest.services = services.clone().unwrap_or_default();
+            manifest.settings = settings.unwrap_or_default();
             manifest.routes = routes.flatten();
             manifest.template_language = template_language;
             manifest.scripts = scripts.unwrap_or_default();

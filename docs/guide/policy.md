@@ -304,6 +304,9 @@ says it is for, the key it needs, and the line that grants it. Grant only servic
 service with `wait = true` has answered; pages never wait. `internal = true` lets the plugin reach a machine in your own network, so give it only to a service that is meant to be there
 ([calling services](extensions.md#calling-services)).
 
+`read-settings` lets an extension read the [settings](extensions.md#settings) that you give it in `settings/<publisher>/<name>/`, and nothing else. An extension that
+needs them is not loaded without the grant.
+
 Every extension is named by its full name. There are no grants for all extensions or for all of one
 publisher, so installing another extension never gives it anything. A grant applies from the next
 start of a server on. Grants say what an extension can reach, and an extension's roles say what it may do

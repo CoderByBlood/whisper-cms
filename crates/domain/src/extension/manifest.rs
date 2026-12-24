@@ -18,6 +18,7 @@ use crate::policy::ExtensionId;
 use crate::proposal::{AcceptanceRules, ScriptSources};
 use crate::repository::RepositoryPath;
 use crate::service::{Service, ServiceHost, Services};
+use crate::setting::{SettingDeclaration, SettingDeclarations};
 use crate::template::TemplateLanguage;
 use crate::theme::Routes;
 
@@ -189,6 +190,8 @@ pub struct Manifest {
     pub endpoints: Endpoints,
     /// The services it calls, which only a plugin does (specs/028-outbound-network).
     pub services: Services,
+    /// What a site can set for it (specs/029-extension-configuration).
+    pub settings: SettingDeclarations,
     /// The routes it answers: every theme has some, and no plugin (feature 25).
     pub routes: Option<Routes>,
     /// The language its templates are written in; themes only (feature 23).
@@ -226,6 +229,7 @@ impl Manifest {
             listens: BTreeMap::new(),
             endpoints: Endpoints::default(),
             services: Services::default(),
+            settings: SettingDeclarations::default(),
             routes: None,
             template_language: None,
             accepts: AcceptanceRules::default(),
@@ -342,6 +346,7 @@ impl Manifest {
         });
         let endpoints = self.endpoints.all().iter().map(endpoint_table);
         let services = self.services.all().iter().map(service_table);
+        let declared = self.settings.all().iter().map(SettingDeclaration::to_toml);
         let mut refused = self.accepts.refused().peekable();
         let accepts = refused.peek().map(|_| "\n[accepts]\n".to_owned());
         let refused = refused.map(|rule| format!("{} = false\n", rule.key()));
@@ -352,6 +357,7 @@ impl Manifest {
             .chain(listens)
             .chain(endpoints)
             .chain(services)
+            .chain(declared)
             .chain(accepts.into_iter().chain(refused))
             .collect()
     }

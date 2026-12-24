@@ -131,7 +131,8 @@ module. A Rust project has its settings in `Cargo.toml`, and an AssemblyScript p
 | `capabilities` | `package.metadata.whispercms.scripts` | `whispercms.scripts` |
 | `accepts` | `package.metadata.whispercms.accepts` | `whispercms.accepts` |
 
-The [events of plugins](#events-of-plugins), `emits` and `listens` in the manifest, come from `event!` and `plugin!` in Rust. In AssemblyScript,
+What a site can choose, the extension's own [`settings`](#settings) in the manifest, come from `setting!` and from `plugin!` or `theme!` in Rust, and
+from `whispercms.settings` in AssemblyScript. The [events of plugins](#events-of-plugins), `emits` and `listens` in the manifest, come from `event!` and `plugin!` in Rust. In AssemblyScript,
 `whispercms.emits` and `whispercms.listens` declare them. The [endpoints](#endpoints) come from `endpoint!` and `plugin!` in Rust, and from
 `whispercms.endpoints` in AssemblyScript. The [services](#calling-services) come from `service!` and `plugin!` in Rust, and from
 `whispercms.services` in AssemblyScript.
@@ -141,11 +142,11 @@ A theme's [routes](themes.md#routes) come from `theme!` in Rust. In AssemblyScri
 
 The manifest subscribes to the events that the module handles, and requests what the module uses: `log`
 for the log, `observe-requests` when it handles the events of requests, `emit-events` when it emits
-[events of its own](#events-of-plugins), `serve-endpoints` when it has [endpoints](#endpoints), and `call-services` and `wait-for-services` when it
+[events of its own](#events-of-plugins), `serve-endpoints` when it has [endpoints](#endpoints), `read-settings` when it has [settings](#settings), and `call-services` and `wait-for-services` when it
 [calls services](#calling-services). Each is `required`, unless
 `optional` names it, and then the plugin runs without it where it is not granted. A plugin that only listens to other plugins requests
 `observe-requests` as optional. `optional` may also name an event of another plugin. `host_interface` is
-the SDK's, `^0.3.2` for a plugin that proposes something, `^0.3.3` for one that emits or listens, `^0.3.4` for one with endpoints, and `^0.3.5` for one that calls services. `optional` naming something that the module does not use is
+the SDK's, `^0.3.2` for a plugin that proposes something, `^0.3.3` for one that emits or listens, `^0.3.4` for one with endpoints, `^0.3.5` for one that calls services, and `^0.3.6` for one with settings. `optional` naming something that the module does not use is
 refused. `scripts` are the addresses that a plugin that adds scripts wants them from, and `accepts` is what a theme
 [accepts of plugins](themes.md#what-plugins-propose).
 
@@ -205,7 +206,9 @@ not signed for this: `whisper extension test` runs it only here, never for a sit
 | `[[test]]` `name` | string | required | The test's name, unique in the file. |
 | `grants` | array of capabilities | what the manifest requests | What the site grants. |
 | `scripts` | array of texts | what the manifest wants | The addresses that the site lets [scripts](#proposals) come from. |
-| `moment` | date and time with an offset | none | The moment of every call, without quotes, such as `2026-12-23T10:00:00Z`; required in a test with a `call`. |
+| `settings` | table | none | Values for the [settings](#settings) that the extension declares, as a settings file has them below `[settings]`. Before the first `[[test]]`, a table `[settings]` has values for all tests of the file, and a value of the test takes the place of that. |
+| `refused_settings` | array of texts | none | The places that the check of the settings must refuse, such as `"rates[2].country"`, and no others. Such a test has no `start` and no steps. |
+| `moment` | date and time in UTC | none | The moment of every call, without quotes, such as `2026-12-23T10:00:00Z`; required in a test with a `call`. |
 | `secrets` | table of texts | none | [Secrets](#prove-who-sent-a-message) made up for the test, each by what the plugin calls it. No report shows them. |
 | `[test.start]` | expectations | none | What `start` must give, when the plugin has one. |
 | `[[test.step]]` `send` | event | required | The event to send, such as `request.received`. |
@@ -220,7 +223,7 @@ not signed for this: `whisper extension test` runs it only here, never for a sit
 | `method`, `headers` | text, table of texts | `"GET"`, none | The request, for `call`. |
 | `message`, `message_file` | text, path | none | The message, for `call`: a text, or a file, below the folder of the test file. |
 | `sign` | text | none | The secret, one of `secrets`, with which the message gets a right proof of the form that the endpoint needs. Headers that `headers` gives take the place of those of the proof. |
-| `signed_at` | date and time with an offset | `moment` | When `sign` signs it. |
+| `signed_at` | date and time in UTC | `moment` | When `sign` signs it. |
 | `expect.outcome` | text | any | `completed`, `fault`, `bad-answer`, `out-of-work`, `out-of-time`, `over-budget`, `busy`, `used-up`, `not-loaded`, `not-subscribed`, `quarantined`, or for a `call` also `not-called` (404 or 405), `no-secret`, `too-large`, or `unproven`. |
 | `expect.status`, `expect.type`, `expect.headers`, `expect.redirect` | integer, text, table of texts, path | any | What the caller of an endpoint gets, for `call`. |
 | `expect.content`, `expect.content_file` | text, path | any | The content that the caller gets: a text, or what a file has. |
@@ -335,6 +338,7 @@ a capability only if both say so, and there is no grant for every extension.
 | `observe-requests` | receive the method, path, query, and some headers of each visitor request, and what other plugins tell about requests |
 | `propose-responses` | suggest changes to pages: a status, a redirect, headers, how long pages are kept, and HTML |
 | `read-content` | read all published content of the site |
+| `read-settings` | read the settings that you give this extension in its folder below `settings/` |
 | `serve-endpoints` | answer at addresses of its own, to which anybody on the internet can send messages |
 | `wait-for-services` | let callers of its endpoints wait up to 3 seconds for these services |
 
@@ -374,7 +378,343 @@ one that requests it as optional receives only the events of the system.
 | `requests-not-observed` | A plugin listens to others and may not observe requests, so it is told only of what they emit while the server starts or stops. | Grant it `observe-requests`, if you want to allow it. |
 | `service-not-granted` | A plugin may call some of its services, and this one is not granted. | Add it to `services` in the grant, if you want to allow it. |
 | `needless-service` | A grant of a service that the plugin does not declare. | Delete it, or correct the host. |
+| `settings-not-installed` | There are settings for an extension that is not installed. | Delete them, or install the extension. |
 | `grant-without-extension` | Grants for an extension that is not installed. | Delete them, or install the extension. |
+
+## Settings
+
+A plugin or a theme can **declare settings**: what a site can choose, such as the currency of a shop or the
+colour of a theme. The site gives them values in its repository. They are checked before anything runs, and
+the extension reads the checked values, and only its own.
+
+### Set up an extension
+
+`whisper extension validate` and `whisper extension install` list the settings of an extension, each with its
+type, its rules, and its default, and show the lines for those that need a value. Write the values into
+`settings/<publisher>/<name>/settings.toml` of the site's repository. For the extension `acme/shop` this is
+`settings/acme/shop/settings.toml`:
+
+```toml
+schema = 1
+
+[settings]
+currency = "EUR"
+
+[[settings.rates]]
+country = "AT"
+
+[[settings.rates]]
+country = "DE"
+price = 6.9
+```
+
+| Setting | Type | Required | Default | Meaning |
+| ------- | ---- | -------- | ------- | ------- |
+| `schema` | integer | yes | — | The version of this format: 1. |
+| `settings` | table | no | — | The value of each setting, by its name. |
+
+Every `[[settings.rates]]` is one entry of the group `rates`. A date is a date and time in UTC, without
+quotes, such as `2026-12-24T08:00:00Z`; an offset such as `+02:00` is refused, as it says nothing of the
+rules of a time zone. Pages show dates in the site's own time zone. A setting without a value has its
+default, and one without a default has none. A list or a group without entries counts as no value.
+
+Then grant the extension `read-settings` ([capabilities](#capabilities)), run `whisper validate`, and commit.
+A server has the values of the commit that it started with, so a change has an effect at the next start.
+WhisperCMS never writes these files: they stay as they are when an extension is installed, replaced, or
+removed. When you install another version, the report says which values no longer fit.
+
+**Everybody who can read the site's repository can read settings. Keep passwords and keys in the
+[secrets store](secrets.md#secrets-of-plugins), and do not write personal data of visitors into settings.**
+
+### Environments
+
+What differs in one [environment](configuration.md#site-configuration) goes into a file of its own beside the
+shared one: `settings/acme/shop/settings.staging.toml` has values for `staging` only.
+
+```toml
+schema = 1
+
+[settings]
+days = 1
+```
+
+| Where the value is | Source in reports |
+| ------------------ | ----------------- |
+| in the file of the environment | `own` |
+| else in `settings.toml` | `shared` |
+| else in the manifest | `default` |
+| nowhere | `none` |
+
+Each value takes the place of the one below it as a whole: the entries of two lists or groups are never
+mixed. As both files are in every branch, merging one environment into another changes nothing about which
+value is meant for which. `whisper validate` checks the files of every environment.
+
+### What a mistake does
+
+`whisper validate` reports every mistake at its place, and never with the value.
+
+| Mistake | What a server does at its start |
+| ------- | ------------------------------- |
+| in the shared file, or that of the server's environment, or a needed value is missing there | does not load the extension, and serves everything else |
+| the same for another environment | warns |
+| a file for an environment that the site does not have, or a file that is no settings file | warns |
+| files for an extension that is not installed | tells of it, as they may be there for later |
+
+When the theme that shows the site is not loaded, the built-in pages are shown.
+
+### Declare a setting
+
+In the manifest, each setting is a table `[settings.<name>]`. A name has lower-case letters, digits, and `_`,
+begins with a letter, and is at most 64 long. An extension with settings requests `read-settings`.
+
+```toml
+[capabilities.read-settings]
+need = "required"
+
+[settings.currency]
+type = "choice"
+values = ["EUR", "USD"]
+label = "Currency"
+description = "The currency of all prices."
+required = true
+
+[settings.days]
+type = "integer"
+min = 1
+max = 90
+default = 14
+
+[settings.rates]
+type = "group"
+description = "What sending costs."
+max_count = 50
+
+[settings.rates.fields.country]
+type = "text"
+max_length = 2
+required = true
+
+[settings.rates.fields.price]
+type = "decimal"
+min = 0
+default = 4.5
+```
+
+| Setting | Type | Required | Default | Meaning |
+| ------- | ---- | -------- | ------- | ------- |
+| `type` | string | yes | — | The type of its value, or `group`. |
+| `label` | string | no | — | Its name for people, at most 200 characters. |
+| `description` | string | no | — | What it does, on one line of at most 500 characters. |
+| `required` | boolean | no | false | Whether a site must give a value; not with a `default`. |
+| `default` | the field's type | no | — | The value when a site gives none; an array of tables for a group. |
+| `list` | boolean | no | false | Whether its value is a list of values of its type; not for a group. |
+| `min_count` | integer | no | — | The fewest values of a list, or entries of a group. |
+| `max_count` | integer | no | — | The most values of a list, or entries of a group; at most 1000. |
+| `min` | the field's type | no | — | The least integer, number, or date. |
+| `max` | the field's type | no | — | The greatest integer, number, or date. |
+| `min_length` | integer | no | — | The fewest characters of a text. |
+| `max_length` | integer | no | — | The most characters of a text; at most 10000. |
+| `values` | array of strings | no | — | The values of a choice, which needs 1 to 100. |
+| `fields` | table | no | — | The fields of each entry of a group, which needs some; declared as settings are, but never a group. |
+
+| Type | Value | What the extension reads |
+| ---- | ----- | ------------------------ |
+| `text` | a text on one line | the text |
+| `long_text` | a text with any lines | the text |
+| `integer` | a whole number of 64 bits | the number |
+| `decimal` | a number, whole or not | the number |
+| `boolean` | `true` or `false` | the same |
+| `date` | a date and time in UTC, without quotes | a text such as `"2026-12-24T08:00:00Z"` |
+| `choice` | one of `values` | the text |
+| `color` | `"#rgb"`, `"#rgba"`, `"#rrggbb"`, or `"#rrggbbaa"` | the text, with 6 or 8 small digits |
+| `address` | an `https` address without a user name or password, or a path on the site that begins with one `/` | the text; a path with the base path of the site |
+| `media` | a file in `media/`, such as `"2026/logo.svg"`, or an `https` address | the address of the picture |
+
+### Read settings
+
+This plugin tells what sending to a country costs, at `/_whisper/plugins/acme/shop/cost/AT`. The site chooses the currency and the prices. In a
+[new project](#start-a-project), put it in the place of the starter's plugin, and delete the starter's tests, `tests/hello.toml` and, in Rust,
+`tests/hello.rs`.
+
+In Rust, `setting!` declares each setting in `src/lib.rs`, and `plugin!` names them. What a handler reads has the type of the setting:
+
+<!-- settings: rust src/lib.rs -->
+```rust
+//! Tells what sending to a country costs.
+
+use whispercms::{Answer, EndpointRequest, Host, setting};
+
+setting! {
+    /// The currency of all prices.
+    Currency = "currency": choice { values: ["EUR", "USD"], required: true, label: "Currency" }
+}
+
+setting! {
+    /// What sending costs.
+    struct Rate = "rates": group { max_count: 50 } {
+        /// Two letters, such as `AT`.
+        country: text { max_length: 2, required: true },
+        price: decimal { min: 0, default: 4.5 },
+    }
+}
+
+whispercms::endpoint! {
+    /// Tells what sending to a country costs.
+    Cost = GET "cost" at "cost/{country}" {}
+}
+
+fn cost(request: &EndpointRequest, host: &impl Host) -> Answer {
+    let (Ok(currency), Ok(rates)) = (host.setting(&Currency), host.setting(&Rate)) else {
+        // The site does not grant `read-settings`.
+        return Answer::status(503);
+    };
+    let country = request.segment("country").unwrap_or_default();
+    let rates = rates.unwrap_or_default();
+    match rates.iter().find(|rate| rate.country == country) {
+        Some(rate) => Answer::text(&format!("{} {currency}", rate.price)),
+        None => Answer::status(404),
+    }
+}
+
+whispercms::plugin! {
+    endpoints: [Cost => cost],
+    settings: [Currency, Rate],
+}
+```
+
+In AssemblyScript, `package.json` declares them, beside the other settings in `whispercms`. `as` names the class of a group's entries:
+
+<!-- settings: assemblyscript package.json -->
+```json
+{
+  "whispercms": {
+    "endpoints": {
+      "cost": {
+        "method": "GET",
+        "path": "cost/{country}",
+        "description": "Tells what sending to a country costs."
+      }
+    },
+    "settings": {
+      "currency": {
+        "type": "choice",
+        "values": ["EUR", "USD"],
+        "required": true,
+        "label": "Currency",
+        "description": "The currency of all prices."
+      },
+      "rates": {
+        "type": "group",
+        "as": "Rate",
+        "description": "What sending costs.",
+        "max_count": 50,
+        "fields": {
+          "country": {
+            "type": "text",
+            "max_length": 2,
+            "required": true,
+            "description": "Two letters, such as `AT`."
+          },
+          "price": { "type": "decimal", "min": 0, "default": 4.5 }
+        }
+      }
+    }
+  }
+}
+```
+
+The build writes `assembly/settings.ts`, with a class that reads them. `assembly/index.ts`:
+
+<!-- settings: assemblyscript assembly/index.ts -->
+```ts
+// Tells what sending to a country costs.
+
+import { Answer, EndpointRequest } from "@whispercms/sdk/endpoint";
+import { Settings } from "./settings";
+
+export function cost(request: EndpointRequest): Answer {
+  const settings = Settings.read();
+  // The site does not grant `read-settings`.
+  if (settings == null) return Answer.status(503);
+  const country = request.segment("country");
+  const rates = settings.rates;
+  if (country == null || rates == null) return Answer.status(404);
+  for (let index = 0; index < rates.length; index++) {
+    const rate = rates[index];
+    if (rate.country == country) {
+      return Answer.text(rate.price.toString() + " " + settings.currency);
+    }
+  }
+  return Answer.status(404);
+}
+```
+
+| A setting that | Rust: `host.setting(&Days)` | AssemblyScript: `Settings.read()` |
+| -------------- | --------------------------- | --------------------------------- |
+| always has a value, as it is `required` or has a `default` | `Ok(value)` | `settings.days` |
+| may have none | `Ok(Some(value))` or `Ok(None)` | a text, a list, or a group is `null`; a number or a boolean has `settings.hasDays` |
+| may not be read, as `read-settings` is not granted | `Err(SettingError::Denied)` | `Settings.read()` gives `null` |
+
+Every handler can read settings, also `start`, and the handlers of a theme, where the first is `site.setting(&Days)`. The values are those of the
+start of the server, so they are the same in each call. Nothing can write them, and no name leads to the settings of another extension.
+
+A [test file](#test) gives the settings values, `tests/shop.toml`. They are checked as those of a site:
+
+<!-- settings: both tests/shop.toml -->
+```toml
+format = 1
+
+[settings]
+currency = "EUR"
+
+[[settings.rates]]
+country = "AT"
+
+[[settings.rates]]
+country = "DE"
+price = 6.25
+
+[[test]]
+name = "tells the price for a country"
+moment = 2026-12-24T10:00:00Z
+
+[[test.step]]
+call = "/cost/AT"
+expect = { status = 200, content = "4.5 EUR" }
+
+[[test.step]]
+call = "/cost/FR"
+expect = { status = 404 }
+
+[[test]]
+name = "takes the currency of the site"
+moment = 2026-12-24T10:00:00Z
+settings = { currency = "USD" }
+
+[[test.step]]
+call = "/cost/DE"
+expect = { status = 200, content = "6.25 USD" }
+
+[[test]]
+name = "takes no other currency"
+settings = { currency = "CHF" }
+refused_settings = ["currency"]
+```
+
+A test with settings that are refused fails with their problems, unless `refused_settings` names them. In Rust, `whispercms-test` has
+`Test::settings`, which takes the lines of such a table as text, and `Test::refuses_setting`.
+
+A theme's templates have the values without any code ([themes](themes.md#settings)).
+
+### Limits of settings
+
+| What | Limit |
+| ---- | ----- |
+| Settings of an extension, fields of groups counted | 100 |
+| Values of a list, entries of a group | 1,000 |
+| Characters of a `text` or `long_text` | 10,000 |
+| Size of a settings file | 1 MiB |
+| Values of an extension, as JSON | 64 KiB |
 
 ## Proposals
 
@@ -1867,6 +2207,7 @@ homepage = "https://acme.example/gallery"
 | `listens` | table | no | — | The events of other plugins it subscribes to, each a `[listens."<publisher>/<plugin>:<name>"]` table; plugins only. |
 | `endpoints` | table | no | — | The addresses it answers itself, each an `[endpoints.<name>]` table; plugins only. |
 | `services` | table | no | — | The services of others that it calls, each a `[services."<host>"]` table; plugins only. |
+| `settings` | table | no | — | What a site can set for it, each a `[settings.<name>]` table. |
 | `routes` | array of strings | no | — | The routes it answers, such as `["GET post", "GET fallback"]`; themes only, which need `GET fallback`. |
 | `template_language` | string | no | — | The language of its templates, `jinja`; themes with templates only. |
 | `accepts.status` | boolean | no | true | Whether the theme accepts the statuses that plugins suggest. |
@@ -1921,13 +2262,15 @@ does not listen to itself, and a theme has neither table.
 `[services."<host>"]` declares a service of others that a plugin calls. A plugin with any requests `call-services`, and with one that has `wait = true` also
 `wait-for-services`. A theme has none.
 
-Any other setting is refused. `configuration` and `agents` are refused with
-`not-supported-yet`: later versions of WhisperCMS will support them.
+`[settings.<name>]` declares a [setting](#settings) that a site can give a value. A plugin or a theme with any requests `read-settings`.
+
+Any other setting is refused. `agents` is refused with `not-supported-yet`: a later version of WhisperCMS will
+support it.
 
 ### The host interface
 
 The **host interface** is what WhisperCMS offers to modules. It has a version of its own, which is
-`0.3.5` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
+`0.3.6` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
 version, and `>=1.2, <1.5` those between. An extension whose range does not include the version of
 the running WhisperCMS is refused with `incompatible-host`, which says which of the two to update.
 
@@ -1940,7 +2283,7 @@ and exports that do not fit the host interface.
 
 ## The host interface for modules
 
-This is all of version 0.3.5. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
+This is all of version 0.3.6. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
 reference for a module written in another language.
 
 ### What WhisperCMS calls
@@ -1962,6 +2305,7 @@ Any other import is refused. A module that imports one of these also exports its
 | Module | Function | Type | Capability |
 | ------ | -------- | ---- | ---------- |
 | `whispercms:log` | `write` | `(i32, i32, i32) -> (i32)` | `log` |
+| `whispercms:settings` | `read` | `(i32, i32, i32, i32) -> (i32)` | `read-settings` |
 | `whispercms:events` | `read` | `(i32, i32) -> (i32)` | — |
 | `whispercms:theme` | `request` | `(i32, i32) -> (i32)` | — |
 | `whispercms:theme` | `found` | `(i32, i32) -> (i32)` | — |
@@ -2074,6 +2418,14 @@ What `call` and `wait` return when the call was not taken:
 - `-7`: more than 5 calls would follow from each other
 - `-8`: the time for waiting is used up
 
+`whispercms:settings.read(name, name length, address, capacity)` copies the value of the extension's own [setting](#settings)
+called *name*, as JSON, as `read` does with the data of an event, and returns its whole length. The same name gives the same value until the server
+stops. It returns:
+
+- `-2`: the extension is not granted `read-settings`
+- `-3`: the setting has no value
+- `-4`: the extension declares no setting of this name; also for a name that is longer than 64 bytes or not UTF-8
+
 A call that is not allowed where it is made returns `-1` and does nothing. It is counted, and told in
 the log at most once a minute for each extension. The table of [phases](#phases) says which calls are
 allowed where.
@@ -2147,15 +2499,15 @@ only what that phase allows:
 
 | Phase | What runs | Calls allowed |
 | ----- | --------- | ------------- |
-| start | `whispercms_start` | `log.write` |
+| start | `whispercms_start` | `log.write`, `settings.read` |
 | observe | WhisperCMS gathers the request and finds its content | — |
-| propose | handlers of `request.received` and `content.resolved`, in this order | `log.write`, `events.read`, `response.propose`, `script.propose`, `plugin-events.emit`, `services.call` |
-| answer | the theme's handler answers its route; then handlers of `response.answering`, with what propose allows but for `services.call` | `log.write`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, `content.read` |
-| endpoint | instead of a theme's route, the handler of a plugin's endpoint; what it emits is handled before the answer is sent, and those handlers may only call `log.write`, `events.read`, and `services.call` | `log.write`, `plugin-events.emit`, `endpoint.request`, `endpoint.message`, `endpoint.answer`, `services.call`, `services.outcome`, `services.content`, `services-wait.wait` |
-| outcome | outside any request, `whispercms_outcome`, and then handlers of what it emitted, which may only call `log.write`, `events.read`, and `services.call` | `log.write`, `plugin-events.emit`, `services.call`, `services.outcome`, `services.content` |
+| propose | handlers of `request.received` and `content.resolved`, in this order | `log.write`, `settings.read`, `events.read`, `response.propose`, `script.propose`, `plugin-events.emit`, `services.call` |
+| answer | the theme's handler answers its route; then handlers of `response.answering`, with what propose allows but for `services.call` | `log.write`, `settings.read`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, `content.read` |
+| endpoint | instead of a theme's route, the handler of a plugin's endpoint; what it emits is handled before the answer is sent, and those handlers may only call `log.write`, `settings.read`, `events.read`, and `services.call` | `log.write`, `settings.read`, `plugin-events.emit`, `endpoint.request`, `endpoint.message`, `endpoint.answer`, `services.call`, `services.outcome`, `services.content`, `services-wait.wait` |
+| outcome | outside any request, `whispercms_outcome`, and then handlers of what it emitted, which may only call `log.write`, `settings.read`, `events.read`, and `services.call` | `log.write`, `settings.read`, `plugin-events.emit`, `services.call`, `services.outcome`, `services.content` |
 | apply | WhisperCMS applies to the page what plugins proposed and the theme accepts | — |
-| finalize | handlers of `response.sent`, after the answer was sent | `log.write`, `events.read`, `plugin-events.emit`, `services.call` |
-| system | handlers of `system.started` and `system.stopping` | `log.write`, `events.read`, `plugin-events.emit`, `services.call` |
+| finalize | handlers of `response.sent`, after the answer was sent | `log.write`, `settings.read`, `events.read`, `plugin-events.emit`, `services.call` |
+| system | handlers of `system.started` and `system.stopping` | `log.write`, `settings.read`, `events.read`, `plugin-events.emit`, `services.call` |
 
 The handlers of one event run one after another, in the [order of the plugins](#the-order-of-plugins). Then, before the next event, come the [events of plugins](#events-of-plugins) that they emitted. Their handlers
 can call what the phase allows, but for `plugin-events.emit`.
@@ -2271,13 +2623,17 @@ WhisperCMS: `cd gallery && shasum -a 256 -c files.sha256`.
 
 ## Problems
 
-A package is refused with every problem that can be found, each with its file and what to do.
+A package is refused with every problem that can be found, each with its file and what to do. The files in
+`settings/` are checked in the same way.
 
 | Code | Meaning | What to do |
 | ---- | ------- | ---------- |
 | `too-many-files` | The package has more files or folders than one may have. | Check that this is the folder of the package. |
 | `is-link` | There is a link in the package. | Put the file itself in its place. |
-| `unexpected-file` | A package, or the folder `extensions/`, has no place for this file. | Delete it, or move it elsewhere. |
+| `unexpected-file` | A package, or the folder `extensions/` or `settings/`, has no place for this file. | Delete it, or move it elsewhere. |
+| `too-many-settings` | The manifest declares more than 100 settings, fields of groups counted. | Declare fewer. |
+| `settings-too-large` | The values of an extension take more than 64 KiB. | Make them shorter; what is long belongs in content or in a data file. |
+| `unknown-environment` | A settings file is for an environment that the site does not have. | Correct its name, delete it, or add the environment to `site.toml`. |
 | `unreadable` | A file or folder cannot be read. | Let the user who runs WhisperCMS read it. |
 | `bad-file-name` | Not every platform can hold a file with this name. | Rename it, or delete it if a tool left it behind. |
 | `duplicate-path` | The names of two files differ only in capitals. | Rename one of them. |

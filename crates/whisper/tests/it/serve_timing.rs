@@ -52,7 +52,7 @@ pub fn site_with(toml: &str, posts: usize, commits: usize) -> Site {
         for index in (commit..posts).step_by(commits) {
             let text = format!(
                 "+++\ntitle = \"Post {index}\"\nauthor = \"ana\"\nstatus = \"published\"\n\
-                 date = 2026-01-01\ntags = [\"t{}\"]\n+++\n{body}",
+                 date = 2026-01-01T00:00:00Z\ntags = [\"t{}\"]\n+++\n{body}",
                 index % 50
             );
             stream.push_str(&inline(&format!("content/posts/p{index}.md"), &text));

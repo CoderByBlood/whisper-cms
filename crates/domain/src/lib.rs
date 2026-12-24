@@ -23,6 +23,7 @@ pub mod secrets;
 mod sensitive;
 pub mod service;
 pub mod serving_way;
+pub mod setting;
 pub mod template;
 pub mod theme;
 

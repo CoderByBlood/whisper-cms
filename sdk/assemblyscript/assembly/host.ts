@@ -1,5 +1,5 @@
 /**
- * The functions of host interface 0.3.5 that a plugin or a theme imports (docs/guide/extensions.md,
+ * The functions of host interface 0.3.6 that a plugin or a theme imports (docs/guide/extensions.md,
  * *Functions*). Only the SDK calls them.
  */
 
@@ -88,6 +88,15 @@ export declare function servicesContent(address: usize, capacity: i32): i32;
 // @ts-ignore: decorator
 @external("whispercms:services-wait", "wait")
 export declare function servicesWait(head: usize, headLength: i32, message: usize, length: i32): i32;
+
+/**
+ * `whispercms:settings.read`: copies the value, as JSON, of the setting whose name has `length` bytes at `name`
+ * to `address` when `capacity` is enough, and returns its length either way; -2 when the site does not grant
+ * `read-settings`, -3 when it has no value, and -4 when there is no such setting.
+ */
+// @ts-ignore: decorator
+@external("whispercms:settings", "read")
+export declare function settingsRead(name: usize, length: i32, address: usize, capacity: i32): i32;
 
 /**
  * `whispercms:theme.request`: copies the data of the request to `address` when `capacity` is enough,

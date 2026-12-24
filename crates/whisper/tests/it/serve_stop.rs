@@ -55,7 +55,7 @@ fn ctrl_c_stops_it() {
     assert!(get(address, "/").is_err());
 
     let mut json = terminal(&site, &["--format", "json"]);
-    json.wait_for("\"services\":[]}}");
+    json.wait_for("\"settings\":[]}}");
     json.type_keys(CTRL_C);
     let (succeeded, shown) = json.finish();
     assert!(succeeded, "{shown}");

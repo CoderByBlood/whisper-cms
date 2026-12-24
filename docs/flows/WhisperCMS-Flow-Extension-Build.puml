@@ -21,7 +21,8 @@ or AssemblyScript and Binaryen through Node.js;
 :Read the handled events or routes and the host interface
 from the module, and check it as the host does;
 :Write the manifest: events or routes from the handlers,
-capabilities from the imports, need from the settings;
+capabilities from the imports, need from the project,
+and the settings that a site can give it;
 :Check the manifest as ""whisper extension validate"" does;
 
 if (Is the project, the module, or the manifest refused?) then (yes)
@@ -45,6 +46,7 @@ but for its list of files and its signature;
 one that does not fit the manifest;
 
 repeat
+  :Check the settings that the test gives;
   :Give the test's grants, and start
   from a fresh state and quarantine record;
 

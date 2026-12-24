@@ -9,11 +9,13 @@ mod assemblyscript;
 mod assemblyscript_endpoints;
 mod assemblyscript_events;
 mod assemblyscript_services;
+mod assemblyscript_settings;
 mod cargo;
 mod declared;
 mod folder;
 mod module;
 mod run;
+mod settings;
 
 use std::path::{Path, PathBuf};
 

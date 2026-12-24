@@ -17,11 +17,11 @@ use domain::repository::CommitId;
 use process::text;
 use site_repository::{ONE, Site, assert_status, short, site_toml};
 
-const HELLO: &[u8] = b"+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17\nsticky = true\n+++\nBody\n";
-const LAUNCH: &[u8] = b"+++\ntitle = \"Launch\"\nauthor = \"ana\"\nstatus = \"scheduled\"\ndate = 2026-12-21T09:00\n+++\n";
+const HELLO: &[u8] = b"+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17T00:00:00Z\nsticky = true\n+++\nBody\n";
+const LAUNCH: &[u8] = b"+++\ntitle = \"Launch\"\nauthor = \"ana\"\nstatus = \"scheduled\"\ndate = 2026-12-21T09:00Z\n+++\n";
 const NOTES: &[u8] = b"---\ntitle: Notes\nauthor: ana\n---\n";
 const INTERNAL: &[u8] =
-    b"---\ntitle: Internal\nauthor: ana\nstatus: private\ndate: 2026-12-01\n---\n";
+    b"---\ntitle: Internal\nauthor: ana\nstatus: private\ndate: 2026-12-01T00:00:00Z\n---\n";
 const ABOUT: &[u8] = b"---\ntitle: About\nauthor: ana\nstatus: published\n---\n";
 const TEAM: &[u8] = b"---\ntitle: Team\nauthor: ana\nparent: about\n---\n";
 
@@ -66,18 +66,18 @@ fn every_item_is_listed_with_what_visitors_see_at_the_moment() {
         "at 2026-12-21T08:00:00+00:00 [Europe/London], commit {}\n\
          \n\
          posts\n\
-         \x20 hidden   scheduled  2026-12-21T09:00:00  -       2026/launch    \
+         \x20 hidden   scheduled  2026-12-21T09:00:00+00:00  -       2026/launch    \
          http://localhost:8080/2026/12/21/launch/\n\
-         \x20 visible  published  2026-12-17           sticky  2026/hello     \
+         \x20 visible  published  2026-12-17T00:00:00+00:00  sticky  2026/hello     \
          http://localhost:8080/2026/12/17/hello/\n\
-         \x20 hidden   private    2026-12-01           -       2026/internal  \
+         \x20 hidden   private    2026-12-01T00:00:00+00:00  -       2026/internal  \
          http://localhost:8080/2026/12/01/internal/\n\
-         \x20 hidden   draft      -                    -       2026/notes     (no address)\n\
+         \x20 hidden   draft      -                          -       2026/notes     (no address)\n\
          \n\
          pages\n\
-         \x20 visible  published  -                    about          \
+         \x20 visible  published  -                          about          \
          http://localhost:8080/about/\n\
-         \x20 hidden   draft      -                    about/team     \
+         \x20 hidden   draft      -                          about/team     \
          http://localhost:8080/about/team/\n\
          \n\
          next change: 2026-12-21T09:00:00+00:00 [Europe/London]\n",
@@ -116,7 +116,7 @@ fn a_scheduled_post_is_visible_from_its_instant_and_json_says_so() {
             "kind": "posts",
             "path": "2026/launch",
             "status": "scheduled",
-            "date": "2026-12-21T09:00:00",
+            "date": "2026-12-21T09:00:00Z",
             "sticky": false,
             "visible": false,
             "address": "http://localhost:8080/2026/12/21/launch/",
@@ -304,8 +304,9 @@ fn invalid_settings_or_options_are_refused() {
 }
 
 const TYPES: &str = "\n[types.recipes]\nname = \"Recipes\"\n\n[types.docs]\nname = \"Docs\"\nhierarchical = true\n\n[taxonomies.cuisines]\nname = \"Cuisines\"\nkinds = [\"recipes\"]\n";
-const SOUP: &[u8] = b"+++\ntitle = \"Soup\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-10\nsticky = true\ncuisines = [\"thai\"]\n+++\n";
-const STEW: &[u8] = b"---\ntitle: Stew\nauthor: ana\ndate: 2026-12-12\ncuisines: [thai]\n---\n";
+const SOUP: &[u8] = b"+++\ntitle = \"Soup\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-10T00:00:00Z\nsticky = true\ncuisines = [\"thai\"]\n+++\n";
+const STEW: &[u8] =
+    b"---\ntitle: Stew\nauthor: ana\ndate: 2026-12-12T00:00:00Z\ncuisines: [thai]\n---\n";
 const INTRO: &[u8] = b"---\ntitle: Intro\nauthor: ana\nstatus: published\n---\n";
 const START: &[u8] = b"---\ntitle: Start\nauthor: ana\nparent: intro\n---\n";
 
@@ -340,20 +341,20 @@ fn declared_types_follow_pages_by_slug_and_type_lists_one_kind() {
         "at 2026-12-21T08:00:00+00:00 [Europe/London], commit {}\n\
          \n\
          posts\n\
-         \x20 visible  published  2026-12-17  sticky  2026/hello   \
+         \x20 visible  published  2026-12-17T00:00:00+00:00  sticky  2026/hello   \
          http://localhost:8080/2026/12/17/hello/\n\
          \n\
          pages\n\
          \n\
          docs\n\
-         \x20 visible  published  -           intro        http://localhost:8080/docs/intro/\n\
-         \x20 hidden   draft      -           intro/start  \
+         \x20 visible  published  -                          intro        http://localhost:8080/docs/intro/\n\
+         \x20 hidden   draft      -                          intro/start  \
          http://localhost:8080/docs/intro/start/\n\
          \n\
          recipes\n\
-         \x20 hidden   draft      2026-12-12  -       stew         \
+         \x20 hidden   draft      2026-12-12T00:00:00+00:00  -       stew         \
          http://localhost:8080/recipes/stew/\n\
-         \x20 visible  published  2026-12-10  sticky  soup         \
+         \x20 visible  published  2026-12-10T00:00:00+00:00  sticky  soup         \
          http://localhost:8080/recipes/soup/\n\
          \n\
          next change: none\n",

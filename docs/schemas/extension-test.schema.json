@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "whisper extension test report",
-  "description": "What `whisper extension test --format json` reports (specs/024-extension-sdk contracts/whisper-cli.md and contracts/test-file.md, specs/025-theme-runtime contracts/test-file.md, specs/026-plugin-response-proposals contracts/test-file.md, specs/027-plugin-endpoints contracts/test-file.md, specs/028-outbound-network contracts/test-file.md). `outcome` says which of the reports it is.",
+  "description": "What `whisper extension test --format json` reports (specs/024-extension-sdk contracts/whisper-cli.md and contracts/test-file.md, specs/025-theme-runtime contracts/test-file.md, specs/026-plugin-response-proposals contracts/test-file.md, specs/027-plugin-endpoints contracts/test-file.md, specs/028-outbound-network contracts/test-file.md, specs/029-extension-configuration contracts/test-file.md). `outcome` says which of the reports it is.",
   "oneOf": [
     {
       "$ref": "#/$defs/tested"
@@ -55,7 +55,9 @@
                   "required": [
                     "name",
                     "passed",
-                    "steps"
+                    "steps",
+                    "refused_settings",
+                    "differences"
                   ],
                   "additionalProperties": false,
                   "properties": {
@@ -69,6 +71,34 @@
                       "type": "array",
                       "items": {
                         "$ref": "#/$defs/step"
+                      }
+                    },
+                    "refused_settings": {
+                      "description": "The settings for which a server would not load the extension, so that the test has no steps; never their values.",
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "setting",
+                          "message"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "setting": {
+                            "description": "The setting, and the part of it, such as `rates[1].country`; `*` when the values are too large together.",
+                            "type": "string"
+                          },
+                          "message": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "differences": {
+                      "description": "What differs from the settings that the test expects to be refused.",
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/difference"
                       }
                     }
                   }
@@ -269,24 +299,7 @@
           "description": "What the step gave other than it expects; empty when it passed.",
           "type": "array",
           "items": {
-            "type": "object",
-            "required": [
-              "field",
-              "expected",
-              "found"
-            ],
-            "additionalProperties": false,
-            "properties": {
-              "field": {
-                "type": "string"
-              },
-              "expected": {
-                "type": "string"
-              },
-              "found": {
-                "type": "string"
-              }
-            }
+            "$ref": "#/$defs/difference"
           }
         },
         "get": {
@@ -468,6 +481,26 @@
               }
             }
           }
+        }
+      }
+    },
+    "difference": {
+      "type": "object",
+      "required": [
+        "field",
+        "expected",
+        "found"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "expected": {
+          "type": "string"
+        },
+        "found": {
+          "type": "string"
         }
       }
     },

@@ -43,11 +43,13 @@ pub enum NoticeCode {
     ServiceNotGranted,
     /// A grant of a service that the plugin does not declare.
     NeedlessService,
+    /// Settings files for an extension that is not installed.
+    SettingsNotInstalled,
 }
 
 impl NoticeCode {
     /// Every kind of notice.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::NeedlessGrant,
         Self::GrantWithoutExtension,
         Self::OptionalNotGranted,
@@ -60,6 +62,7 @@ impl NoticeCode {
         Self::ProofDropped,
         Self::ServiceNotGranted,
         Self::NeedlessService,
+        Self::SettingsNotInstalled,
     ];
 
     /// The stable name in reports.
@@ -78,6 +81,7 @@ impl NoticeCode {
             Self::ProofDropped => "proof-dropped",
             Self::ServiceNotGranted => "service-not-granted",
             Self::NeedlessService => "needless-service",
+            Self::SettingsNotInstalled => "settings-not-installed",
         }
     }
 }

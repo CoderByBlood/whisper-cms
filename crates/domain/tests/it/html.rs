@@ -78,8 +78,14 @@ fn each_built_in_element_has_its_own_attributes() {
             built_in.permits_attribute(name, attribute, value),
             "{name} {attribute}"
         );
-        assert!(
-            built_in.attributes(name).any(|found| found == attribute),
+        let everywhere = ["id", "lang"].contains(&attribute);
+        let own = built_in.attributes(name).any(|found| found == attribute);
+        let shared = built_in
+            .attributes_everywhere()
+            .any(|found| found == attribute);
+        assert_eq!(
+            (own, shared),
+            (!everywhere, everywhere),
             "{name} {attribute}"
         );
     }
@@ -332,7 +338,7 @@ proptest! {
             prop_assert!(!permitted.permits(name));
         }
         for element in permitted.elements() {
-            for attribute in permitted.attributes(element) {
+            for attribute in permitted.attributes(element).chain(permitted.attributes_everywhere()) {
                 prop_assert!(!attribute.starts_with("on") && attribute != "srcdoc" && attribute != "ping");
             }
         }

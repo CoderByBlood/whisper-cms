@@ -95,7 +95,7 @@ pub fn site(files: &[(&str, &str)]) -> Served {
 
 /// A post of the day `day` of January 2026 with `title` and `fields`, a line each.
 pub fn post(title: &str, day: u8, fields: &str, body: &str) -> String {
-    let fields = format!("date = 2026-01-{day:02}\n{fields}");
+    let fields = format!("date = 2026-01-{day:02}T00:00:00Z\n{fields}");
     published(fields.trim_end(), body).replace("title = \"T\"", &format!("title = \"{title}\""))
 }
 

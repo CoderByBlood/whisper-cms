@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use domain::configuration::{InvalidValue, TimeZoneName};
+use domain::configuration::InvalidValue;
 use domain::content::{
     ContentKind, ContentTypes, FieldDeclaration, FieldName, FieldOptions, FieldRules, FieldType,
     FieldValue, TermName,
@@ -12,7 +12,7 @@ use domain::content::{
 use super::validate::{code_of, nested, not_a_table};
 use super::walk::{Leaf, Walk, shown, take};
 use super::{FIELD_SCHEMA, Key, Node, Problem, ProblemCode, SourceFile, Value};
-use crate::content::fields::{NotAValue, ValueRules, field_value};
+use crate::content::fields::{NotAValue, field_value};
 
 /// The help of a problem inside a field's table that has none of its own.
 const FIELD_HELP: &str = "a field has a `type`, and optionally `list`, `required`, `default`, `queryable`, `label`, \
@@ -23,7 +23,6 @@ const FIELD_HELP: &str = "a field has a `type`, and optionally `list`, `required
 pub(super) fn site_fields(
     walk: &Walk<'_>,
     types: ContentTypes,
-    zone: &TimeZoneName,
     problems: &mut Vec<Problem>,
 ) -> Option<ContentTypes> {
     match walk.leaf("fields") {
@@ -31,7 +30,7 @@ pub(super) fn site_fields(
         Some(leaf) => take(
             Some(
                 leaf.table()
-                    .and_then(|entries| declared_kinds(leaf, entries, types, zone)),
+                    .and_then(|entries| declared_kinds(leaf, entries, types)),
             ),
             problems,
         ),
@@ -43,12 +42,11 @@ fn declared_kinds(
     leaf: &Leaf<'_>,
     entries: &[(Key, Node)],
     types: ContentTypes,
-    zone: &TimeZoneName,
 ) -> Result<ContentTypes, Vec<Problem>> {
     let mut problems = Vec::new();
     let mut declared = Vec::new();
     for (key, node) in entries {
-        match kind_fields(leaf, key, node, &types, zone) {
+        match kind_fields(leaf, key, node, &types) {
             Ok(fields) => declared.push(fields),
             Err(found) => problems.extend(found),
         }
@@ -79,7 +77,6 @@ fn kind_fields<'k>(
     key: &'k Key,
     node: &Node,
     types: &ContentTypes,
-    zone: &TimeZoneName,
 ) -> Result<(&'k Key, ContentKind, Vec<FieldDeclaration>), Vec<Problem>> {
     let setting = format!("fields.{}", shown(&key.name));
     let kind = types.kind_of(&key.name).ok_or_else(|| {
@@ -101,11 +98,10 @@ fn kind_fields<'k>(
     });
     let fields = match &node.value {
         Value::Table(entries) => {
-            let rules = ValueRules { zone, types };
             let mut problems = Vec::new();
             let mut fields = Vec::new();
             for (name, field) in entries {
-                match declared_field(leaf, &setting, name, field, rules) {
+                match declared_field(leaf, &setting, name, field, types) {
                     Ok(declared) => fields.push(declared),
                     Err(found) => problems.extend(found),
                 }
@@ -134,16 +130,20 @@ fn kind_fields<'k>(
     }
 }
 
-/// A leaf of a field's table: its setting, `name`, inside the table at `setting`.
-struct FieldLeaves<'a> {
-    file: &'a std::path::Path,
-    setting: String,
-    walk: Walk<'a>,
-    layer: super::walk::Layer,
+/// The settings of a field's table, or of another one that declares values as fields do.
+pub(crate) struct FieldLeaves<'a> {
+    pub(crate) file: &'a std::path::Path,
+    /// The setting that the table is.
+    pub(crate) setting: String,
+    pub(crate) walk: Walk<'a>,
+    pub(crate) layer: super::walk::Layer,
+    /// The help of a problem that has none of its own.
+    pub(crate) help: &'static str,
 }
 
 impl FieldLeaves<'_> {
-    fn get(&self, name: &str) -> Option<Leaf<'_>> {
+    /// Its setting `name`, called by its whole name.
+    pub(crate) fn get(&self, name: &str) -> Option<Leaf<'_>> {
         self.walk.leaf(name).map(|found| Leaf {
             file: self.file,
             field: found.field,
@@ -154,34 +154,47 @@ impl FieldLeaves<'_> {
     }
 }
 
+/// The name `key` of a `noun`, which is at `setting`.
+pub(crate) fn field_name(
+    leaf: &Leaf<'_>,
+    noun: &str,
+    setting: &str,
+    key: &Key,
+) -> Result<FieldName, Vec<Problem>> {
+    FieldName::new(&key.name).map_err(|error| {
+        let lower = key.name.to_lowercase().replace('-', "_");
+        let help = FieldName::new(&lower).map_or_else(
+            |_| "use 1–64 lowercase letters, digits, and `_`, starting with a letter".to_owned(),
+            |_| format!("use `{lower}`"),
+        );
+        vec![
+            Problem::new(
+                code_of(&error),
+                leaf.file,
+                format!("the {noun} name `{}` {error}", shown(&key.name)),
+            )
+            .at(key.position)
+            .setting(setting)
+            .help(Some(help)),
+        ]
+    })
+}
+
 /// Checks the field `key` declares at `kind_setting`: its name, then its settings.
 fn declared_field(
     leaf: &Leaf<'_>,
     kind_setting: &str,
     key: &Key,
     node: &Node,
-    rules: ValueRules<'_>,
+    types: &ContentTypes,
 ) -> Result<FieldDeclaration, Vec<Problem>> {
     let setting = format!("{kind_setting}.{}", shown(&key.name));
-    let name = FieldName::new(&key.name).map_err(|error| {
-        let lower = key.name.to_lowercase().replace('-', "_");
-        let help = FieldName::new(&lower).map_or_else(
-            |_| "use 1–64 lowercase letters, digits, and `_`, starting with a letter".to_owned(),
-            |_| format!("use `{lower}`"),
-        );
-        Problem::new(
-            code_of(&error),
-            leaf.file,
-            format!("the field name `{}` {error}", shown(&key.name)),
-        )
-        .at(key.position)
-        .setting(&setting)
-        .help(Some(help))
-    });
+    let name = field_name(leaf, "field", &setting, key);
     let Value::Table(_) = &node.value else {
         return Err(name
             .err()
             .into_iter()
+            .flatten()
             .chain([not_a_table(leaf, node, &setting, "a `type`")])
             .collect());
     };
@@ -194,6 +207,7 @@ fn declared_field(
         setting: setting.clone(),
         walk: Walk::new(&file, FIELD_SCHEMA, leaf.layer, &[]),
         layer: leaf.layer,
+        help: FIELD_HELP,
     };
     let mut problems: Vec<Problem> = leaves
         .walk
@@ -201,10 +215,10 @@ fn declared_field(
         .iter()
         .map(|problem| nested(problem, &setting, key.position, FIELD_HELP))
         .collect();
-    problems.extend(name.as_ref().err().cloned());
+    problems.extend(name.as_ref().err().cloned().unwrap_or_default());
     let field_type = take(leaves.get("type").as_ref().map(field_type), &mut problems);
     let options = field_type.and_then(|field_type| {
-        take(Some(options(&leaves, field_type, rules)), &mut problems)
+        take(Some(options(&leaves, field_type, types)), &mut problems)
             .map(|options| (field_type, options))
     });
     match (name, options) {
@@ -239,7 +253,7 @@ fn field_type(leaf: &Leaf<'_>) -> Result<FieldType, Vec<Problem>> {
 fn options(
     leaves: &FieldLeaves<'_>,
     field_type: FieldType,
-    rules: ValueRules<'_>,
+    types: &ContentTypes,
 ) -> Result<FieldOptions, Vec<Problem>> {
     let mut problems = Vec::new();
     let flag = |name: &str, problems: &mut Vec<Problem>| {
@@ -268,7 +282,7 @@ fn options(
             leaves
                 .get(name)
                 .as_ref()
-                .map(|leaf| bound_value(leaf, field_type, rules)),
+                .map(|leaf| bound_value(leaf, field_type, types)),
             problems,
         )
     };
@@ -276,10 +290,7 @@ fn options(
     let values =
         take(leaves.get("values").as_ref().map(strings), &mut problems).unwrap_or_default();
     let kinds = take(
-        leaves
-            .get("kinds")
-            .as_ref()
-            .map(|leaf| kinds(leaf, rules.types)),
+        leaves.get("kinds").as_ref().map(|leaf| kinds(leaf, types)),
         &mut problems,
     )
     .unwrap_or_default();
@@ -294,7 +305,7 @@ fn options(
         leaves
             .get("default")
             .as_ref()
-            .map(|leaf| value(leaf, field_type, list, rules)),
+            .map(|leaf| value(leaf, field_type, list, types)),
         &mut problems,
     )
     .flatten();
@@ -331,13 +342,13 @@ fn boolean(leaf: &Leaf<'_>) -> Result<bool, Vec<Problem>> {
 
 /// A length or count: a whole number, which the field's declaration bounds. A negative number
 /// is out of every bound.
-fn count(leaf: &Leaf<'_>) -> Result<usize, Vec<Problem>> {
+pub(crate) fn count(leaf: &Leaf<'_>) -> Result<usize, Vec<Problem>> {
     leaf.integer()
         .map(|number| usize::try_from(number).unwrap_or_default())
 }
 
 /// A list of strings.
-fn strings(leaf: &Leaf<'_>) -> Result<Vec<String>, Vec<Problem>> {
+pub(crate) fn strings(leaf: &Leaf<'_>) -> Result<Vec<String>, Vec<Problem>> {
     match &leaf.node.value {
         Value::Array(nodes) => nodes
             .iter()
@@ -371,10 +382,10 @@ fn kinds(leaf: &Leaf<'_>, types: &ContentTypes) -> Result<BTreeSet<ContentKind>,
 fn bound_value(
     leaf: &Leaf<'_>,
     field_type: FieldType,
-    rules: ValueRules<'_>,
+    types: &ContentTypes,
 ) -> Result<FieldValue, Vec<Problem>> {
     if field_type.has_range() {
-        value(leaf, field_type, false, rules)
+        value(leaf, field_type, false, types)
             .map(|value| value.unwrap_or(FieldValue::Boolean(false)))
     } else {
         let rule = if leaf.field.name == "min" {
@@ -382,17 +393,27 @@ fn bound_value(
         } else {
             "max"
         };
-        Err(vec![rule_problem(leaf, rule, field_type.as_str())])
+        Err(vec![rule_problem(
+            leaf,
+            rule,
+            field_type.as_str(),
+            FIELD_HELP,
+        )])
     }
 }
 
 /// The problem with the rule `rule`, which fields of `field_type` do not have, at `leaf`.
-fn rule_problem(leaf: &Leaf<'_>, rule: &'static str, field_type: &'static str) -> Problem {
+pub(crate) fn rule_problem(
+    leaf: &Leaf<'_>,
+    rule: &'static str,
+    field_type: &'static str,
+    help: &str,
+) -> Problem {
     let error = InvalidValue::RuleNotAllowed { rule, field_type };
     Problem::new(ProblemCode::UnknownSetting, leaf.file, error.to_string())
         .at(leaf.node.position)
         .setting(&leaf.setting)
-        .help(Some(FIELD_HELP.to_owned()))
+        .help(Some(help.to_owned()))
 }
 
 /// A value of the field's type, a list when `list`: `None` for an empty list.
@@ -400,9 +421,9 @@ fn value(
     leaf: &Leaf<'_>,
     field_type: FieldType,
     list: bool,
-    rules: ValueRules<'_>,
+    types: &ContentTypes,
 ) -> Result<Option<FieldValue>, Vec<Problem>> {
-    field_value(leaf.node, field_type, list, rules).map_err(|(position, reason)| {
+    field_value(leaf.node, field_type, list, types).map_err(|(position, reason)| {
         let problem = match reason {
             NotAValue::WrongType { expected, found } => Problem::new(
                 ProblemCode::WrongType,
@@ -420,7 +441,7 @@ fn value(
 }
 
 /// The problem with a declaration the domain refuses, at the setting it is about.
-fn refused(leaves: &FieldLeaves<'_>, key: &Key, error: &InvalidValue) -> Problem {
+pub(crate) fn refused(leaves: &FieldLeaves<'_>, key: &Key, error: &InvalidValue) -> Problem {
     let about = match error {
         InvalidValue::RuleNotAllowed { rule, .. } => Some(*rule),
         InvalidValue::DefaultRefused { .. } | InvalidValue::RequiredWithDefault => Some("default"),
@@ -441,5 +462,5 @@ fn refused(leaves: &FieldLeaves<'_>, key: &Key, error: &InvalidValue) -> Problem
     Problem::new(code, leaves.file, format!("`{setting}` {error}"))
         .at(position)
         .setting(setting)
-        .help(Some(FIELD_HELP.to_owned()))
+        .help(Some(leaves.help.to_owned()))
 }

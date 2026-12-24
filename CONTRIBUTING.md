@@ -231,7 +231,9 @@ Every pull request runs six required checks, and `main` accepts a pull request
 only when all of them pass:
 
 - `check (linux)`, `check (macos)`, and `check (windows)` run
-  `cargo xtask check --except timing benchmarks` on a fresh checkout of each platform. A failure shows the same report you get
+  `cargo xtask check --except timing benchmarks` on a fresh checkout of each platform, with the
+  tests in parts on several machines at once: look for the job `<platform> / tests <part>` or
+  `<platform> / guardrails` that failed. A failure shows the same report you get
   locally, so reproduce it with `cargo xtask check`, or with
   `cargo xtask check --only <guardrail>` for the guardrail that failed. A failure
   on another platform than yours is usually a path or line-ending difference.

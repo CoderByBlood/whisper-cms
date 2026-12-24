@@ -10,6 +10,7 @@ use application::extensions::{
 use domain::extension::{Access, Capability, Ending, HostCall};
 use domain::proposal::ProposalRefusal;
 use domain::service::CallRefusal;
+use domain::setting::Reading;
 
 /// Runs nothing. It says of each module what it was told to, and records what it was asked. A
 /// module of which it was told nothing comes to its end at once.
@@ -21,6 +22,7 @@ pub struct FakeSandbox {
     emissions: BTreeMap<Vec<u8>, Vec<String>>,
     services: BTreeMap<Vec<u8>, Vec<HandedOver>>,
     waits: BTreeMap<Vec<u8>, Vec<HandedOver>>,
+    settings: BTreeMap<Vec<u8>, Vec<String>>,
     // Interior mutability: the port works through `&self`, and tests inspect the calls afterwards.
     // A `Mutex` keeps the fake `Sync`.
     state: Mutex<State>,
@@ -39,6 +41,7 @@ struct State {
     answers: Vec<Result<(), ProposalRefusal>>,
     messages: Vec<Vec<u8>>,
     waited: Vec<Result<(String, Vec<u8>), CallRefusal>>,
+    read: Vec<(String, Option<String>)>,
 }
 
 impl FakeSandbox {
@@ -106,6 +109,38 @@ impl FakeSandbox {
         let calls = calls.map(|(head, message)| (head.to_vec(), message.to_vec()));
         self.waits.insert(module.to_vec(), calls.collect());
         self
+    }
+
+    /// A fake in which every run of `module` reads the settings `names`, one after the other, if it is
+    /// granted that.
+    #[must_use]
+    pub fn reading(mut self, module: &[u8], names: &[&str]) -> Self {
+        let names = names.iter().map(|one| (*one).to_owned()).collect();
+        self.settings.insert(module.to_vec(), names);
+        self
+    }
+
+    /// The settings that every run read, in order, each with its value as JSON if it has one.
+    #[must_use]
+    pub fn read(&self) -> Vec<(String, Option<String>)> {
+        self.lock().read.clone()
+    }
+
+    /// Reads the settings of `module` as `access` allows, and counts in `result` what is denied.
+    fn configure(&self, module: &[u8], access: &Access, result: &mut Invocation) {
+        let capability = Capability::ReadSettings;
+        for name in self.settings.get(module).into_iter().flatten() {
+            if access.granted().contains(&capability) {
+                let found = access.settings().map(|settings| settings.read(name));
+                let value = match found {
+                    Some(Reading::Value(value)) => Some(value.to_owned()),
+                    _ => None,
+                };
+                self.lock().read.push((name.clone(), value));
+            } else {
+                *result.denied.entry(capability).or_default() += 1;
+            }
+        }
     }
 
     /// The outcomes, with the content of the answers, that every run found after it waited, or why it
@@ -311,6 +346,7 @@ impl Sandbox for FakeSandbox {
         let calls = self.services.get(module).map_or(&[][..], Vec::as_slice);
         hand_over(calls, call, access, surroundings, &mut result);
         self.wait(module, (call, access), surroundings, &mut result);
+        self.configure(module, access, &mut result);
         result
     }
 }

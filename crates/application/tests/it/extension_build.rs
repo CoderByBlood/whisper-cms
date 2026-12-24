@@ -9,6 +9,7 @@ use application::extensions::{
     BuildError, BuildPorts, BuildReport, FolderError, ModuleError, RawSettings, ToolchainError,
     build,
 };
+use domain::content::{FieldRules, Written};
 use domain::endpoint::{Endpoint, EndpointName, Endpoints, WrittenEndpoint};
 use domain::extension::project::{Built, Language};
 use domain::extension::{
@@ -19,6 +20,7 @@ use domain::plugin_event::{
     Declaration, EventShape, LocalEventName, PluginEventName, ValueName, ValueUse,
 };
 use domain::service::{Service, ServiceHost, Services};
+use domain::setting::{About, SettingDeclaration, SettingDeclarations, SettingName, SettingType};
 use domain::template::TemplateLanguage;
 use domain::theme::{Route, Routes};
 use testkit::fakes::{
@@ -56,6 +58,7 @@ fn project(language: Language, settings: RawSettings, host: &str) -> FakeProject
                 listens: BTreeMap::new(),
                 endpoints: Endpoints::default(),
                 services: Services::default(),
+                settings: SettingDeclarations::default(),
                 routes: None,
                 host_interface,
             })
@@ -701,6 +704,40 @@ fn a_build_declares_the_services_and_requests_what_they_need() -> Result<(), Bui
     let text = String::from_utf8_lossy(&text);
     assert!(
         text.contains("\n[services.\"api.mail.example\"]\n"),
+        "{text}"
+    );
+    Ok(())
+}
+
+/// specs/029-extension-configuration FR-017.
+#[test]
+fn a_build_declares_the_settings_and_requests_to_read_them() -> Result<(), BuildError> {
+    let days = SettingName::new("days").and_then(|name| {
+        let of = (SettingType::Integer, false);
+        let rules = FieldRules::default();
+        SettingDeclaration::single(
+            name,
+            About::default(),
+            of,
+            rules,
+            Some(&Written::Integer(14)),
+        )
+    });
+    let settings = SettingDeclarations::new(days.into_iter().collect()).unwrap_or_default();
+    let mut project = project(Language::Rust, raw(), "^0.3");
+    if let Ok(built) = &mut project.compiled {
+        built.settings = settings.clone();
+    }
+    let bench = Bench::new(project);
+    let report = bench.build()?;
+    assert_eq!(report.manifest.settings, settings);
+    let capability = report.manifest.capabilities.get(&Capability::ReadSettings);
+    assert_eq!(capability, Some(&Need::Required));
+    assert_eq!(report.manifest.host.to_string(), "^0.3.6");
+    let text = bench.file(PackagePath::MANIFEST).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    assert!(
+        text.contains("\n[settings.days]\ntype = \"integer\"\ndefault = 14\n"),
         "{text}"
     );
     Ok(())

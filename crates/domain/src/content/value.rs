@@ -204,7 +204,7 @@ impl fmt::Display for FieldValue {
             Self::Integer(value) => write!(f, "{value}"),
             Self::Decimal(value) => write!(f, "{}", value.get()),
             Self::Boolean(value) => write!(f, "{value}"),
-            Self::Date(date) => write!(f, "{}", date.written()),
+            Self::Date(date) => write!(f, "{date}"),
             Self::Choice(text) | Self::Address(text) => f.write_str(text),
             Self::Media(media) => f.write_str(media.as_str()),
             Self::Reference(id) => write!(f, "{}/{}", id.kind().folder(), id.path().as_str()),
@@ -224,18 +224,14 @@ impl PartialOrd for FieldValue {
 
 impl Ord for FieldValue {
     /// Values of one type by their value: text and choices by character, numbers and dates by
-    /// value, `false` before `true`, references by identity; dates at one instant by how they
-    /// are written. Values of different types by type.
+    /// value, `false` before `true`, references by identity. Values of different types by type.
     fn cmp(&self, other: &Self) -> Ordering {
         match (self, other) {
             (Self::Text(a), Self::Text(b)) | (Self::LongText(a), Self::LongText(b)) => a.cmp(b),
             (Self::Integer(a), Self::Integer(b)) => a.cmp(b),
             (Self::Decimal(a), Self::Decimal(b)) => a.cmp(b),
             (Self::Boolean(a), Self::Boolean(b)) => a.cmp(b),
-            (Self::Date(a), Self::Date(b)) => a
-                .instant()
-                .cmp(&b.instant())
-                .then_with(|| a.written().to_string().cmp(&b.written().to_string())),
+            (Self::Date(a), Self::Date(b)) => a.cmp(b),
             (Self::Choice(a), Self::Choice(b)) | (Self::Address(a), Self::Address(b)) => a.cmp(b),
             (Self::Media(a), Self::Media(b)) => a.cmp(b),
             (Self::Reference(a), Self::Reference(b)) => a.cmp(b),

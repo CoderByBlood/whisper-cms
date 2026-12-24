@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use domain::configuration::TimeZoneName;
 use domain::content::{
-    ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus, WrittenDate,
+    ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus,
 };
 
 use crate::content::SiteRules;
@@ -23,8 +23,8 @@ pub struct ListedItem {
     pub id: ContentId,
     /// Its status.
     pub status: ContentStatus,
-    /// Its date, as written.
-    pub date: Option<WrittenDate>,
+    /// Its date.
+    pub date: Option<ContentDate>,
     /// Whether it is a sticky item of a dated kind; never for a hierarchical one.
     pub sticky: bool,
     /// Whether visitors see it at the moment.
@@ -285,7 +285,7 @@ fn listed(indexed: &IndexedItem, moment: Timestamp) -> ListedItem {
     ListedItem {
         id: indexed.item.id(),
         status: details.status,
-        date: details.dates.date().map(ContentDate::written),
+        date: details.dates.date().copied(),
         sticky: matches!(&indexed.item, ContentItem::Post(post) if post.sticky()),
         visible: indexed.visible_from.at(moment),
         address: indexed.address.clone(),

@@ -1,11 +1,12 @@
-//! The commands of host interface 0.3.5 and their results (docs/guide/extensions.md, *Functions*).
+//! The commands of host interface 0.3.6 and their results (docs/guide/extensions.md, *Functions*).
 
 use std::fmt;
 
 use crate::plugin_event::message;
 use crate::{
-    Awaited, CallFailure, CallRefusal, EmitError, Emits, Event, Insert, Outcome, Proposal, Propose,
-    ProposeError, Script, Service, ServiceAnswer, ServiceRequest, WaitError,
+    Awaited, CallFailure, CallRefusal, EmitError, Emits, Event, Insert, Listed, Outcome, Proposal,
+    Propose, ProposeError, Script, Service, ServiceAnswer, ServiceRequest, Setting, SettingError,
+    SettingKey, WaitError,
 };
 
 /// How much a line of the log matters.
@@ -228,6 +229,32 @@ pub trait Host {
     fn read_content(&self, into: &mut [u8]) -> i32 {
         let _ = into;
         -1
+    }
+
+    /// `whispercms:settings.read`: copies the value of the extension's setting `name` as JSON into `into`, if
+    /// it is large enough, and returns its length either way; `-2` when the site does not grant
+    /// `read-settings`, `-3` when the setting has no value, and `-4` when there is no such setting. A host
+    /// that does not have the function grants nothing.
+    fn read_setting(&self, name: &str, into: &mut [u8]) -> i32 {
+        let _ = (name, into);
+        -2
+    }
+
+    /// The value of `setting`, which [`setting!`](crate::setting) declared: that of the site, or its default.
+    /// It is the same until the server ends.
+    ///
+    /// # Errors
+    ///
+    /// [`SettingError`], when it cannot be read.
+    fn setting<K: SettingKey>(
+        &self,
+        setting: &K,
+    ) -> Result<<K::Setting as Setting>::Value, SettingError>
+    where
+        K::Setting: Listed,
+    {
+        let _ = setting;
+        crate::setting::read::<K::Setting>(|name, into| self.read_setting(name, into))
     }
 
     /// Hands over a call to `service`, which the server makes after all handlers of the current event

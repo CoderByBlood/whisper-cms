@@ -458,6 +458,160 @@ A theme can set these, and an answer with another cannot be used:
 `Content-Type` is always `text/html; charset=utf-8`, and browsers are told not to guess. There is no `Set-Cookie`: what a page keeps, it
 keeps in the browser. The theme's own scripts and styles run, in its templates and its assets.
 
+## Settings
+
+A theme can leave to the site what differs between sites, such as a colour or a logo, so that nobody has to change the theme for it. It declares
+[settings](extensions.md#declare-a-setting), and the site gives them values in `settings/<publisher>/<name>/settings.toml`
+([set up an extension](extensions.md#set-up-an-extension)). Every template has the values as `settings`, without any code in a handler. Where the site
+does not grant `read-settings`, `settings` is missing, and so are its values.
+
+This theme has a colour for its links, and says how many columns there are. In a [new project](#start), put it in the place of the starter's
+handlers, and delete the starter's tests, `tests/pages.toml` and, in Rust, `tests/pages.rs`. In Rust, `src/lib.rs`:
+
+<!-- settings: rust src/lib.rs -->
+```rust
+//! Shows every page in the colour and the columns that the site chooses.
+
+use whispercms::setting;
+use whispercms::theme::{Answer, Request, Site};
+
+setting! {
+    /// The colour of links.
+    Accent = "accent": color { default: "#336699", label: "Colour" }
+}
+
+setting! {
+    /// How many columns a wide page has.
+    Columns = "columns": integer { min: 1, max: 4, default: 2 }
+}
+
+setting! {
+    /// The picture above every page.
+    Logo = "logo": media
+}
+
+fn any(_: &Request, site: &impl Site) -> Answer {
+    // A handler can read them too.
+    let wide = site.setting(&Columns).is_ok_and(|columns| columns > 2);
+    Answer::page("any").value("found", "found").with("wide", wide)
+}
+
+whispercms::theme! {
+    settings: [Accent, Columns, Logo],
+    fallback: any,
+}
+```
+
+In AssemblyScript, `package.json` declares them. The theme has no other handler, so nothing is left in `routes`:
+
+<!-- settings: assemblyscript package.json -->
+```json
+{
+  "whispercms": {
+    "kind": "theme",
+    "routes": {},
+    "settings": {
+      "accent": {
+        "type": "color",
+        "default": "#336699",
+        "label": "Colour",
+        "description": "The colour of links."
+      },
+      "columns": {
+        "type": "integer",
+        "min": 1,
+        "max": 4,
+        "default": 2,
+        "description": "How many columns a wide page has."
+      },
+      "logo": { "type": "media", "description": "The picture above every page." }
+    }
+  }
+}
+```
+
+and `assembly/index.ts` reads them with the class that the build writes:
+
+<!-- settings: assemblyscript assembly/index.ts -->
+```ts
+// Shows every page in the colour and the columns that the site chooses.
+
+import { Answer, Request } from "@whispercms/sdk";
+import { Settings } from "./settings";
+
+export function fallback(request: Request): Answer {
+  // A handler can read them too.
+  const settings = Settings.read();
+  const wide = settings != null && settings.columns > 2;
+  return Answer.page("any").value("found", "found").with("wide", wide);
+}
+```
+
+`templates/any.html` is the same in both. In a style, a value needs the filter [`css`](templates.md#escaping):
+
+<!-- settings: both templates/any.html -->
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<title>{{ found.item.title|default(site.title) }}</title>
+<style>
+a { color: {{ settings.accent|css }} }
+main { columns: {{ settings.columns|css }} }
+</style>
+</head>
+<body class="{% if wide %}wide{% endif %}">
+{%- if settings.logo %}
+<img src="{{ settings.logo }}" alt="">
+{%- endif %}
+<main>
+{%- if found.item %}
+<h1>{{ found.item.title }}</h1>
+{{ found.item.body }}
+{%- endif %}
+</main>
+</body>
+</html>
+```
+
+`tests/settings.toml` shows a page with and without values of a site:
+
+<!-- settings: both tests/settings.toml -->
+```toml
+format = 1
+site = "site"
+
+[[test]]
+name = "has a look of its own"
+moment = 2026-12-21T09:00:00Z
+
+[[test.step]]
+get = "/"
+[test.step.expect]
+status = 200
+page = ["a { color: #336699 }", "columns: 2"]
+page-without = ["<img", 'class="wide"']
+
+[[test]]
+name = "looks as the site chooses"
+moment = 2026-12-21T09:00:00Z
+settings = { accent = "#C00", columns = 3, logo = "https://pictures.example/logo.svg" }
+
+[[test.step]]
+get = "/"
+[test.step.expect]
+status = 200
+page = [
+  "a { color: #cc0000 }",
+  "columns: 3",
+  'class="wide"',
+  '<img src="https://pictures.example/logo.svg" alt="">',
+]
+```
+
+Mistakes in the settings of a theme stop the theme, not the site: until they are corrected and the server starts again, the
+[built-in pages](#the-built-in-pages) are shown. `whisper validate` tells of them before a commit.
+
 ## What plugins propose
 
 [Plugins](extensions.md#proposals) suggest changes to pages: a status, a redirect, headers, entries of the head, HTML, and scripts.

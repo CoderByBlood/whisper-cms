@@ -3,10 +3,11 @@
 //! (specs/024-extension-sdk/data-model.md, *Tests*; contracts/test-file.md;
 //! specs/025-theme-runtime/contracts/test-file.md; specs/026-plugin-response-proposals/contracts/test-file.md;
 //! specs/081-plugin-events/contracts/test-file.md; specs/027-plugin-endpoints/contracts/test-file.md;
-//! specs/028-outbound-network/contracts/test-file.md).
+//! specs/028-outbound-network/contracts/test-file.md; specs/029-extension-configuration/contracts/test-file.md).
 
 mod request;
 mod service;
+mod settings;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -25,6 +26,7 @@ use crate::template::Value;
 
 pub use request::{EndpointSent, ExpectedReply, MadeUpSecret, Replied, SignedBy};
 pub use service::{MadeCall, MadeUpAnswer};
+pub use settings::{GivenSettings, RefusedSetting, Unsettled};
 
 /// A file of tests.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -63,6 +65,11 @@ pub struct Trial {
     pub grants: Option<BTreeSet<Capability>>,
     /// The addresses that the site lets scripts come from; `None` for those the manifest wants.
     pub scripts: Option<ScriptSources>,
+    /// The settings that the site gives, those for every test of the file among them.
+    pub settings: GivenSettings,
+    /// The settings that must be refused, by their places, such as `rates[1].country`; a test with any has
+    /// no steps.
+    pub refused_settings: BTreeSet<String>,
     /// What the start invocation must give, for a module that has one.
     pub start: Option<Expectation>,
     /// The steps, in order.

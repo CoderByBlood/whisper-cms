@@ -1047,7 +1047,9 @@ mod redirects {
     fn declared_redirects_are_stored_and_decide_which_automatic_ones_are() {
         let tagged = |slug: &str| {
             published(
-                &format!("slug = \"{slug}\"\ndate = 2025-01-02\ntags = [\"fast\", \"small\"]"),
+                &format!(
+                    "slug = \"{slug}\"\ndate = 2025-01-02T00:00:00Z\ntags = [\"fast\", \"small\"]"
+                ),
                 "Hi\n",
             )
         };

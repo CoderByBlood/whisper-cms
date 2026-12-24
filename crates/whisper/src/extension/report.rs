@@ -7,7 +7,8 @@ use std::path::Path;
 
 use application::configuration::Invalid;
 use application::extensions::{
-    CheckError, CheckedPackage, Notice, PlaceError, Trust, first_problem, grant_advice,
+    CheckError, CheckedPackage, CheckedSettings, Notice, PlaceError, Trust, first_problem,
+    grant_advice,
 };
 use domain::extension::{Capability, HomePage, HostInterface, Manifest, ShownText};
 use domain::plugin_event::EventShape;
@@ -17,7 +18,7 @@ use domain::template::{TemplateLanguage, TemplateName};
 use domain::theme::Routes;
 use serde_json::{Value, json};
 
-use super::{endpoints, services};
+use super::{endpoints, services, settings};
 use crate::cli::ReportFormat;
 use crate::report::ExitStatus;
 use crate::validate::{files_json, notice_lines, report_invalid};
@@ -185,12 +186,24 @@ pub fn origin(package: &CheckedPackage) -> String {
     format!("a {} by {}", manifest.kind, manifest.id().publisher())
 }
 
-/// Everything there is to say of `package`, by `policy` if a site was named, whose address begins with
-/// `origin`.
-pub fn description(
-    package: &CheckedPackage,
-    (policy, origin): (Option<&PolicySet>, Option<&str>),
-) -> String {
+/// What is known of the site that was named, if one was.
+#[derive(Clone, Copy)]
+pub struct OnSite<'a> {
+    /// Its policy.
+    pub policy: Option<&'a PolicySet>,
+    /// What its address begins with, if its configuration is valid.
+    pub origin: Option<&'a str>,
+    /// The settings that it gives the extension, likewise.
+    pub settings: Option<&'a CheckedSettings>,
+}
+
+/// Everything there is to say of `package`, on the site `on`.
+pub fn description(package: &CheckedPackage, on: OnSite<'_>) -> String {
+    let OnSite {
+        policy,
+        origin,
+        settings: checked,
+    } = on;
     let manifest = package.manifest();
     let mut text = format!("{}\n", title(package));
     let trust = match package.trust() {
@@ -238,6 +251,8 @@ pub fn description(
     text.push_str(&endpoints::lines_of(manifest, origin));
     let granted = policy.map(|policy| services::granted(policy, manifest));
     text.push_str(&services::lines_of(manifest, granted.as_ref()));
+    text.push_str(&settings::lines_of(manifest, checked));
+    text.push_str(&settings::problems_text(checked));
     text.push_str(&routes(package));
     text.push_str(&refusals(manifest));
     text
@@ -423,12 +438,13 @@ fn size(bytes: u64) -> String {
     format!("{}.{} {name}", tenths / 10, tenths % 10)
 }
 
-/// The fields of a report that describe `package`, by `policy` if a site was named, whose address begins
-/// with `origin`.
-pub fn extension_json(
-    package: &CheckedPackage,
-    (policy, origin): (Option<&PolicySet>, Option<&str>),
-) -> Value {
+/// The fields of a report that describe `package`, on the site `on`.
+pub fn extension_json(package: &CheckedPackage, on: OnSite<'_>) -> Value {
+    let OnSite {
+        policy,
+        origin,
+        settings: checked,
+    } = on;
     let manifest = package.manifest();
     let granted = policy.map(|policy| policy.granted(manifest.id()));
     let capabilities: Vec<_> = manifest
@@ -484,5 +500,6 @@ pub fn extension_json(
         "endpoints": endpoints::json_of(manifest, origin),
         "services": services::json_of(manifest, granted_services.as_ref()),
         "tells_of_visitors": manifest.tells_of_visitors(),
+        "settings": settings::json_of(manifest, checked),
     })
 }

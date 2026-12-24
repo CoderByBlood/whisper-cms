@@ -4,8 +4,9 @@
 use crate::configuration::{Field, FieldKind};
 
 /// The version of the content schema. Files do not state it: a change of the content model is
-/// made by a migration (Principle X.4).
-pub const CONTENT_SCHEMA_VERSION: u32 = 1;
+/// made by a migration (Principle X.4). Version 2 holds dates in UTC only; version 1, which was
+/// never released, also held days, local times, and other offsets.
+pub const CONTENT_SCHEMA_VERSION: u32 = 2;
 
 const TITLE: Field = Field {
     name: "title",
@@ -44,7 +45,7 @@ const UPDATED: Field = Field {
     kind: FieldKind::DateTime,
     required: false,
     default: None,
-    summary: "When it was last changed: a date or date-time, not before `date`, which it needs.",
+    summary: "When it was last changed: a date and time in UTC, not before `date`, which it needs.",
 };
 
 const EXCERPT: Field = Field {
@@ -82,7 +83,7 @@ pub const POST_SCHEMA: &[Field] = &[
         kind: FieldKind::DateTime,
         required: false,
         default: None,
-        summary: "When it is published: a date or date-time; required unless `status` is `draft`.",
+        summary: "When it is published: a date and time in UTC; required unless `status` is `draft`.",
     },
     UPDATED,
     EXCERPT,
@@ -122,7 +123,7 @@ pub const PAGE_SCHEMA: &[Field] = &[
         kind: FieldKind::DateTime,
         required: false,
         default: None,
-        summary: "When it is published: a date or date-time; required when `status` is `scheduled`.",
+        summary: "When it is published: a date and time in UTC; required when `status` is `scheduled`.",
     },
     UPDATED,
     EXCERPT,

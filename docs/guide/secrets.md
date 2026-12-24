@@ -136,6 +136,9 @@ WhisperCMS adds it to each call to that service, and to no other, and the plugin
 
 Nothing keeps secrets of plugins from other parts of WhisperCMS but its own code, which reads each only for its purpose. After a plugin is removed, `whisper secret remove` removes its secrets; nothing else does.
 
+The [settings of an extension](extensions.md#settings) are no place for a password or a key: they are files in the site's repository, which everybody who can read it can read,
+also after they were deleted. An extension that needs a key declares a service or an endpoint, and gets the use of it, never the key itself.
+
 ## The password of a proxy
 
 If the server reaches the internet through [a proxy that asks for a user](usage.md#a-proxy-on-the-way-out), its password is the secret `outbound.proxy.password`.

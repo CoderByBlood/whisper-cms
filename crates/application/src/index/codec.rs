@@ -4,7 +4,7 @@
 //! A record is a version byte, the item's shape (dated or hierarchical), its kind's folder name
 //! (specs/013-custom-content-types research R11), then every field as text, each prefixed with its length
 //! as four little-endian bytes; an optional field is a byte saying whether it is present. Dates
-//! are stored as written and decoded in the index's time zone, so a record decodes only through
+//! are stored in UTC. A record decodes only through
 //! the `domain` constructors: anything they refuse is reported as damage, never accepted. The
 //! item's `visible_from` follows (a tag byte, and for `From` its instant as a little-endian count
 //! of nanoseconds), and must agree with the item's own status and date (specs/011-publishing-states
@@ -24,7 +24,7 @@ use domain::content::{
     ContentTitle, ContentType, ContentTypes, Dates, Details, Excerpt, FeaturedImage,
     FieldDeclaration, FieldName, FieldOptions, FieldRules, FieldType, FieldValue, Fields, Page,
     Post, Slug, Taxonomies, Taxonomy, TaxonomySlug, Term, TermDescription, TermId, TermName,
-    TermPath, TypeSlug, VisibleFrom, WrittenDate,
+    TermPath, TypeSlug, VisibleFrom,
 };
 use domain::policy::IdentityName;
 use domain::redirect::{Declared, Destination, Holder, StoredRedirect};
@@ -33,7 +33,7 @@ use jiff::Timestamp;
 
 use super::ports::{INDEX_SCHEMA_VERSION, IndexBuild, IndexError, IndexedItem, IndexedTerm};
 use crate::configuration::{Node, Position, Value};
-use crate::content::fields::{ValueRules, field_value};
+use crate::content::fields::field_value;
 
 /// The version of the record layout below; part of `INDEX_SCHEMA_VERSION`.
 const RECORD_VERSION: u8 = 5;
@@ -79,16 +79,15 @@ const ELSEWHERE: u8 = 1;
 /// };
 /// let page = Page::new(ContentKind::Page, ContentPath::new("about")?, details, None)?;
 /// let item = IndexedItem::new(ContentItem::Page(page), "Hello\n".to_owned());
-/// let zone = TimeZoneName::utc();
 /// let types = ContentTypes::default();
-/// assert_eq!(decode_item(&encode_item(&item), &zone, &types), Ok(item));
+/// assert_eq!(decode_item(&encode_item(&item), &types), Ok(item));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[must_use]
 pub fn encode_item(item: &IndexedItem) -> Vec<u8> {
     let details = item.item.details();
     let dates = details.dates;
-    let written = |date: Option<&ContentDate>| date.map(|date| date.written().to_string());
+    let written = |date: Option<&ContentDate>| date.map(ToString::to_string);
     let mut record = Record(vec![RECORD_VERSION]);
     match &item.item {
         ContentItem::Post(_) => record.byte(DATED),
@@ -138,17 +137,13 @@ pub fn encode_item(item: &IndexedItem) -> Vec<u8> {
     record.0
 }
 
-/// The item `bytes` holds, its dates meaning instants in `zone`, its kind one of `types` with the
+/// The item `bytes` holds, its kind one of `types` with the
 /// shape the record gives (specs/013-custom-content-types research R11).
 ///
 /// # Errors
 ///
 /// [`IndexError::Damaged`] when `bytes` is not a whole record of a valid item of `types`.
-pub fn decode_item(
-    bytes: &[u8],
-    zone: &TimeZoneName,
-    types: &ContentTypes,
-) -> Result<IndexedItem, IndexError> {
+pub fn decode_item(bytes: &[u8], types: &ContentTypes) -> Result<IndexedItem, IndexError> {
     let mut reader = Reader(bytes);
     if reader.byte()? != RECORD_VERSION {
         return Err(damaged("unknown record version"));
@@ -160,14 +155,8 @@ pub fn decode_item(
     let slug = Slug::new(reader.text()?).map_err(invalid)?;
     let status = ContentStatus::parse(reader.text()?).map_err(invalid)?;
     let author = IdentityName::new(reader.text()?).map_err(invalid)?;
-    let date = reader
-        .optional()?
-        .map(|text| content_date(text, zone))
-        .transpose()?;
-    let updated = reader
-        .optional()?
-        .map(|text| content_date(text, zone))
-        .transpose()?;
+    let date = reader.optional()?.map(content_date).transpose()?;
+    let updated = reader.optional()?.map(content_date).transpose()?;
     let dates = Dates::new(date, updated).map_err(invalid)?;
     let excerpt = reader
         .optional()?
@@ -225,7 +214,7 @@ pub fn decode_item(
             .collect::<Result<Vec<_>, _>>()?;
         terms.with(taxonomy, paths).map_err(invalid)
     })?;
-    let fields = reader.fields(declared, ValueRules { zone, types })?;
+    let fields = reader.fields(declared, types)?;
     let item = item.with_terms(assignments).with_fields(fields);
     let terms = (0..reader.length()?)
         .map(|_| {
@@ -397,17 +386,13 @@ pub fn decode_build(bytes: &[u8]) -> Result<IndexBuild, IndexError> {
     let zone = TimeZoneName::parse(reader.text()?).map_err(invalid)?;
     let declared_types = reader.declared_types()?;
     let types = ContentTypes::new(declared_types).map_err(invalid)?;
-    let rules = ValueRules {
-        zone: &zone,
-        types: &types,
-    };
     let fields = (0..reader.length()?)
         .map(|_| {
             let kind = types
                 .kind_of(reader.text()?)
                 .ok_or_else(|| damaged("fields of a kind the site does not have"))?;
             let fields = (0..reader.length()?)
-                .map(|_| reader.field(rules))
+                .map(|_| reader.field(&types))
                 .collect::<Result<Vec<_>, IndexError>>()?;
             Ok((kind, fields))
         })
@@ -689,7 +674,6 @@ pub fn decode_term(bytes: &[u8]) -> Result<IndexedTerm, IndexError> {
     })
 }
 
-/// The date `text` means in `zone`.
 /// Custom fields as an item's record holds them (research R11): their count, then each name and
 /// value by name. Index adapters store them with an item's rows in other tables, such as those of
 /// queryable fields (research R8).
@@ -699,11 +683,10 @@ pub fn decode_term(bytes: &[u8]) -> Result<IndexedTerm, IndexError> {
 /// use domain::configuration::TimeZoneName;
 /// use domain::content::{ContentKind, ContentTypes, Fields};
 ///
-/// let zone = TimeZoneName::parse("UTC").unwrap();
 /// let types = ContentTypes::default();
 /// let posts = types.get(ContentKind::Post).unwrap();
 /// let bytes = encode_fields(&Fields::default());
-/// assert_eq!(decode_fields(&bytes, posts, &zone, &types), Ok(Fields::default()));
+/// assert_eq!(decode_fields(&bytes, posts, &types), Ok(Fields::default()));
 /// ```
 #[must_use]
 pub fn encode_fields(fields: &Fields) -> Vec<u8> {
@@ -712,8 +695,7 @@ pub fn encode_fields(fields: &Fields) -> Vec<u8> {
     record.0
 }
 
-/// The fields [`encode_fields`] wrote, of an item of `declared`, one of `types`, whose dates mean
-/// instants in `zone`.
+/// The fields [`encode_fields`] wrote, of an item of `declared`, one of `types`.
 ///
 /// # Errors
 ///
@@ -722,18 +704,15 @@ pub fn encode_fields(fields: &Fields) -> Vec<u8> {
 pub fn decode_fields(
     bytes: &[u8],
     declared: &ContentType,
-    zone: &TimeZoneName,
     types: &ContentTypes,
 ) -> Result<Fields, IndexError> {
     let mut reader = Reader(bytes);
-    let fields = reader.fields(declared, ValueRules { zone, types })?;
+    let fields = reader.fields(declared, types)?;
     reader.end().map(|()| fields)
 }
 
-fn content_date(text: &str, zone: &TimeZoneName) -> Result<ContentDate, IndexError> {
-    WrittenDate::parse(text)
-        .and_then(|written| ContentDate::new(written, zone))
-        .map_err(invalid)
+fn content_date(text: &str) -> Result<ContentDate, IndexError> {
+    ContentDate::parse(text).map_err(invalid)
 }
 
 /// The damage a value the domain refuses means.
@@ -842,7 +821,7 @@ impl Record {
             }
             FieldValue::Date(date) => {
                 self.byte(DATE);
-                self.text(&date.written().to_string());
+                self.text(&date.to_string());
             }
             FieldValue::List(values) => {
                 self.byte(LIST);
@@ -1119,13 +1098,13 @@ impl<'a> Reader<'a> {
         &mut self,
         field_type: FieldType,
         list: bool,
-        rules: ValueRules<'_>,
+        types: &ContentTypes,
     ) -> Result<FieldValue, IndexError> {
         let node = Node {
             position: Position::new(1, 1),
             value: self.value()?,
         };
-        field_value(&node, field_type, list, rules)
+        field_value(&node, field_type, list, types)
             .ok()
             .flatten()
             .ok_or_else(|| damaged("a field value its type refuses"))
@@ -1136,10 +1115,10 @@ impl<'a> Reader<'a> {
         &mut self,
         field_type: FieldType,
         list: bool,
-        rules: ValueRules<'_>,
+        types: &ContentTypes,
     ) -> Result<Option<FieldValue>, IndexError> {
         if self.flag()? {
-            self.field_value(field_type, list, rules).map(Some)
+            self.field_value(field_type, list, types).map(Some)
         } else {
             Ok(None)
         }
@@ -1150,7 +1129,7 @@ impl<'a> Reader<'a> {
     fn fields(
         &mut self,
         declared: &ContentType,
-        rules: ValueRules<'_>,
+        types: &ContentTypes,
     ) -> Result<Fields, IndexError> {
         let fields = (0..self.length()?)
             .map(|_| {
@@ -1158,7 +1137,7 @@ impl<'a> Reader<'a> {
                 let field = declared
                     .field(&name)
                     .ok_or_else(|| damaged("a field its kind does not declare"))?;
-                let value = self.field_value(field.field_type(), field.options().list, rules)?;
+                let value = self.field_value(field.field_type(), field.options().list, types)?;
                 field
                     .check(&value)
                     .map_err(|_| damaged("a field value its declaration refuses"))?;
@@ -1183,7 +1162,7 @@ impl<'a> Reader<'a> {
     }
 
     /// A field declaration written by [`Record::field`], its values under `rules`.
-    fn field(&mut self, rules: ValueRules<'_>) -> Result<FieldDeclaration, IndexError> {
+    fn field(&mut self, types: &ContentTypes) -> Result<FieldDeclaration, IndexError> {
         let name = FieldName::new(self.text()?).map_err(invalid)?;
         let field_type =
             FieldType::parse(self.text()?).ok_or_else(|| damaged("an unknown field type"))?;
@@ -1193,21 +1172,20 @@ impl<'a> Reader<'a> {
             .map(TermName::new)
             .transpose()
             .map_err(invalid)?;
-        let default = self.optional_value(field_type, list, rules)?;
+        let default = self.optional_value(field_type, list, types)?;
         let min_length = self.optional_count()?;
         let max_length = self.optional_count()?;
         let min_count = self.optional_count()?;
         let max_count = self.optional_count()?;
-        let min = self.optional_value(field_type, false, rules)?;
-        let max = self.optional_value(field_type, false, rules)?;
+        let min = self.optional_value(field_type, false, types)?;
+        let max = self.optional_value(field_type, false, types)?;
         let values = (0..self.length()?)
             .map(|_| self.text().map(str::to_owned))
             .collect::<Result<Vec<_>, _>>()?;
         let kinds = (0..self.length()?)
             .map(|_| {
                 self.text().and_then(|folder| {
-                    rules
-                        .types
+                    types
                         .kind_of(folder)
                         .ok_or_else(|| damaged("a reference to a kind the site does not have"))
                 })

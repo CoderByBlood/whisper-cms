@@ -30,6 +30,7 @@ fn projects<'a>(settings: &'a RawSettings, handled: &'a BTreeSet<EventName>) -> 
         listens: None,
         endpoints: None,
         services: None,
+        configured: None,
         routes: None,
     }
 }
@@ -93,5 +94,5 @@ fn the_suite_names_every_rule_that_does_not_hold() {
     let rules = error
         .as_deref()
         .map_or(0, |text| text.matches("must").count());
-    assert_eq!(rules, 12, "{error:?}");
+    assert_eq!(rules, 13, "{error:?}");
 }

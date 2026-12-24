@@ -51,14 +51,13 @@ pub(super) struct Past {
 
 /// Whether a content file means the same under `a` and `b`.
 fn read_alike(a: &SiteConfiguration, b: &SiteConfiguration) -> bool {
-    a.time_zone() == b.time_zone()
-        && a.taxonomies() == b.taxonomies()
-        && a.content_types() == b.content_types()
+    a.taxonomies() == b.taxonomies() && a.content_types() == b.content_types()
 }
 
 /// Whether content that did not change has the same addresses under `a` and `b`.
 fn addressed_alike(a: &SiteConfiguration, b: &SiteConfiguration) -> bool {
     read_alike(a, b)
+        && a.time_zone() == b.time_zone()
         && a.permalinks() == b.permalinks()
         && a.base_address().path() == b.base_address().path()
 }

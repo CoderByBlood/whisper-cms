@@ -4,13 +4,14 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use domain::extension::{EXTENSIONS_DIRECTORY, ModuleLimits, PackageLimits};
+use domain::extension::{EXTENSIONS_DIRECTORY, Manifest, ModuleLimits, PackageLimits};
 use domain::policy::{ExtensionId, PolicySet};
 
 use super::check::{Prepared, Watch, prepare};
 use super::contents::{at, why_unreadable};
 use super::{
-    CheckError, CheckPorts, CheckedPackage, ModuleReader, Operation, PackageFiles, first_problem,
+    CheckError, CheckPorts, CheckedPackage, CheckedSettings, ModuleReader, Operation, PackageFiles,
+    SettingsFiles, SettingsReview, SiteSettings, check_settings, first_problem,
 };
 use crate::configuration::walk::shown_up_to;
 use crate::configuration::{
@@ -69,6 +70,10 @@ pub struct InstalledExtensions {
     pub loaded: Vec<CheckedPackage>,
     /// Those that did not, in the order of their folders, after anything that is no package.
     pub refused: Vec<RefusedPackage>,
+    /// The settings of each that passed, in the same order, if the site is known.
+    pub settings: Vec<CheckedSettings>,
+    /// What there is to say of other settings files.
+    pub review: SettingsReview,
 }
 
 /// Checks every package below `top`, the site's folder `extensions`, as
@@ -91,20 +96,61 @@ where
     M: Metrics,
     T: TemplateEngine,
 {
+    let given = Given::find(ports);
     let mut loaded = Vec::new();
+    let mut settings = Vec::new();
+    let mut places = BTreeSet::new();
     let refused = each_portion(ports, top, publishers, |candidates| {
         let mut refused = Vec::new();
         for candidate in candidates {
             let checked = candidate.checked;
+            places.insert(candidate.place.clone());
             candidate.watch.stop(ports.metrics, checked.as_ref().err());
             match checked {
-                Ok((package, _, _)) => loaded.push(package),
+                Ok((package, _, _)) => {
+                    settings.push(given.check(package.manifest()));
+                    loaded.push(package);
+                }
                 Err(error) => refused.push(RefusedPackage::of(candidate.place, error)),
             }
         }
         refused
     });
-    InstalledExtensions { loaded, refused }
+    InstalledExtensions {
+        loaded,
+        refused,
+        settings,
+        review: given.review(&places),
+    }
+}
+
+/// The settings files of a site, and what reads them.
+pub(super) struct Given<'a, F, D> {
+    ports: (&'a F, &'a D),
+    site: Option<(SiteSettings<'a>, SettingsFiles)>,
+}
+
+impl<'a, F: PackageFiles, D: ConfigurationFiles> Given<'a, F, D> {
+    /// Finds those of the site that `ports` are for, if any.
+    pub(super) fn find<V, W, M, T>(ports: &CheckPorts<'a, F, D, V, W, M, T>) -> Self {
+        let site = ports.settings;
+        Self {
+            ports: (ports.files, ports.documents),
+            site: site.map(|site| (site, SettingsFiles::find(ports.files, &site))),
+        }
+    }
+
+    /// The settings of the extension with `manifest`, in every environment.
+    pub(super) fn check(&self, manifest: &Manifest) -> CheckedSettings {
+        let site = self.site.as_ref();
+        site.map_or_default(|(site, files)| check_settings(self.ports, manifest, files, site))
+    }
+
+    /// What there is to say of the other files, where extensions are at `places`.
+    pub(super) fn review(&self, places: &BTreeSet<String>) -> SettingsReview {
+        let site = self.site.as_ref();
+        site.map_or_default(|(_, files)| files.review(places))
+    }
 }
 
 /// A folder where a package must be.
@@ -258,8 +304,34 @@ fn sort(entries: &[ContentEntry]) -> (BTreeSet<(String, String)>, Vec<&ContentEn
     (folders, strangers)
 }
 
+/// What to do with something that is not where it belongs.
+pub(super) const NOT_OURS: &str = "move or remove it";
+
 /// The refusal of everything in `top` that is in no package's folder: at most 50 of them by name.
 fn refused_strangers(top: &Path, strangers: &[&ContentEntry]) -> RefusedPackage {
+    let problems = Invalid::new(strays(
+        top,
+        strangers,
+        "this belongs to no extension; each is in a folder `extensions/<publisher>/<name>`",
+        NOT_OURS,
+        "belong to no extension",
+    ));
+    RefusedPackage {
+        place: EXTENSIONS_DIRECTORY.to_owned(),
+        reason: first_problem(&problems).map_or(ProblemCode::UnexpectedFile, |first| first.code),
+        problems,
+    }
+}
+
+/// The problems of the `strangers` in `top`: at most 50 of them by name, each with `why` it does not
+/// belong there and the `help`, and how many `more` there are.
+pub(super) fn strays(
+    top: &Path,
+    strangers: &[&ContentEntry],
+    why: &str,
+    help: &str,
+    more: &str,
+) -> Vec<Problem> {
     let mut problems: Vec<Problem> = strangers
         .iter()
         .take(MAX_PROBLEMS_PER_FILE)
@@ -274,29 +346,19 @@ fn refused_strangers(top: &Path, strangers: &[&ContentEntry]) -> RefusedPackage 
                     ProblemCode::Unreadable,
                     format!("the folder cannot be read: {reason}"),
                 ),
-                EntryKind::File | EntryKind::Other => (
-                    ProblemCode::UnexpectedFile,
-                    "this belongs to no extension; each is in a folder \
-                     `extensions/<publisher>/<name>`"
-                        .to_owned(),
-                ),
+                EntryKind::File | EntryKind::Other => (ProblemCode::UnexpectedFile, why.to_owned()),
             };
-            Problem::new(code, &file, message).help(Some("move or remove it".to_owned()))
+            Problem::new(code, &file, message).help(Some(help.to_owned()))
         })
         .collect();
-    if let Some(more) = strangers.len().checked_sub(MAX_PROBLEMS_PER_FILE + 1) {
+    if let Some(others) = strangers.len().checked_sub(MAX_PROBLEMS_PER_FILE + 1) {
         problems.push(Problem::new(
             ProblemCode::UnexpectedFile,
             top,
-            format!("{} more entries belong to no extension", more + 1),
+            format!("{} more entries {more}", others + 1),
         ));
     }
-    let problems = Invalid::new(problems);
-    RefusedPackage {
-        place: EXTENSIONS_DIRECTORY.to_owned(),
-        reason: first_problem(&problems).map_or(ProblemCode::UnexpectedFile, |first| first.code),
-        problems,
-    }
+    problems
 }
 
 /// The error of a folder that no extension can be named after.

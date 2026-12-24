@@ -211,6 +211,7 @@ fn an_invocation_that_does_nothing_takes_a_tenth_of_a_millisecond() {
         modules: &WasmModules::default(),
         metrics: &FakeMetrics::default(),
         templates: &adapter_templates::Templates,
+        settings: None,
     };
     let sandbox = WasmSandbox::default();
     let extension = LoadedExtension {
@@ -218,6 +219,8 @@ fn an_invocation_that_does_nothing_takes_a_tenth_of_a_millisecond() {
         access: log_access(true),
         module: sandbox.prepare(&nothing).unwrap(),
         templates: None::<()>,
+        settings: None,
+        sources: application::extensions::CheckedSettings::default(),
     };
     let ports = InvokePorts {
         sandbox: &sandbox,

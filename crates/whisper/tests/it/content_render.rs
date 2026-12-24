@@ -20,8 +20,8 @@ use process::text;
 use serde_json::Value;
 use site_repository::{ONE, Site, assert_status, site_toml};
 
-const HELLO: &str = "+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17\n+++\nSee [us](../../pages/about.md#team), and [later](later.md).\n\n![A soup](../../../media/2026/soup one.jpg)\n";
-const LATER: &str = "+++\ntitle = \"Later\"\nauthor = \"ana\"\nstatus = \"scheduled\"\ndate = 2026-12-24\n+++\n## Soon\n";
+const HELLO: &str = "+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17T00:00:00Z\n+++\nSee [us](../../pages/about.md#team), and [later](later.md).\n\n![A soup](../../../media/2026/soup one.jpg)\n";
+const LATER: &str = "+++\ntitle = \"Later\"\nauthor = \"ana\"\nstatus = \"scheduled\"\ndate = 2026-12-24T00:00:00Z\n+++\n## Soon\n";
 const ABOUT: &str = "---\ntitle: About\nauthor: ana\nstatus: published\n---\n## Team\n\nWrite to [us](../posts/2026/hello.md).\n\n### Überblick & Ziele\n";
 const SOUP: &str = "---\ntitle: Soup\nauthor: ana\n---\n*Hot*.\n";
 

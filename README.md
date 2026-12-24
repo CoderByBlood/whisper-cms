@@ -11,8 +11,9 @@ checks it and serves it. WhisperCMS is being built, feature by feature, and is n
 - **Serve a site** with posts, pages, content types of its own, taxonomies, archives, scheduled posts, permanent
   addresses, redirects, and media, over HTTPS with a certificate that it obtains itself, and HTTP/2.
 - **Take only signed changes**: it verifies who signed each commit, and that the site's policy lets them change what they changed.
-- **Run themes and plugins** in a sandbox, where each can do only what the site grants it. Plugins handle events, propose changes to
-  pages, tell each other what happens, answer at addresses of their own, such as for webhooks, and call the services that the site permits.
+- **Run themes and plugins** in a sandbox, where each can do only what the site grants it. Each has settings, which the site
+  gives it. Plugins handle events, propose changes to pages, tell each other what happens, answer at addresses of their own,
+  such as for webhooks, and call the services that the site permits.
 - **Build and test extensions** in Rust or AssemblyScript.
 
 An editor, a default theme, comments, and search are among what is still to come: the [roadmap](docs/features.md) has every feature, in order,

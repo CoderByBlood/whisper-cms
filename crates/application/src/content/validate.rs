@@ -8,13 +8,13 @@ use domain::configuration::{BaseAddress, InvalidValue, SiteConfiguration, TimeZo
 use domain::content::{
     Assignments, ContentDate, ContentId, ContentItem, ContentKind, ContentPath, ContentStatus,
     ContentTitle, ContentType, ContentTypes, Dates, Details, Excerpt, FeaturedImage, FieldName,
-    Page, Post, Slug, Taxonomies, Taxonomy, TaxonomySlug, TermPath, WrittenDate,
+    Page, Post, Slug, Taxonomies, Taxonomy, TaxonomySlug, TermPath,
 };
 use domain::html::PermittedHtml;
 use domain::policy::IdentityName;
 use domain::redirect::Redirects;
 
-use super::fields::{ValueRules, item_fields, moved_field_help};
+use super::fields::{item_fields, moved_field_help};
 use super::terms::path_help;
 use super::{FrontMatter, FrontMatterFormat, PAGE_SCHEMA, POST_SCHEMA, SplitError, split};
 use crate::configuration::walk::{Layer, Leaf, Walk, shown, suggestion, take};
@@ -45,11 +45,11 @@ pub(crate) struct Places {
     pub(crate) fields: Vec<(FieldName, Position)>,
 }
 
-/// What a site's items are checked against: the time zone dates without an offset are in, its
+/// What a site's items are checked against: the time zone its addresses show dates in, its
 /// taxonomies, and its content types (specs/013-custom-content-types research R3).
 #[derive(Clone, Copy, Debug)]
 pub struct SiteRules<'a> {
-    /// The time zone dates without an offset are in.
+    /// The time zone addresses show dates in.
     pub zone: &'a TimeZoneName,
     /// The taxonomies: a field named after one lists terms.
     pub taxonomies: &'a Taxonomies,
@@ -93,7 +93,7 @@ pub(crate) struct Body<'a> {
 pub(crate) type Inspected<'a> = (FrontMatterFormat, ContentItem, Places, Body<'a>);
 
 /// Checks the content file at `path`, holding `bytes`, as the item `id`, against `rules`: dates
-/// without an offset are in its zone, a field named after one of its taxonomies lists terms
+/// are in UTC, a field named after one of its taxonomies lists terms
 /// (specs/012-taxonomies research R3), and the item has the shape its kind has. Only the file's
 /// own rules are checked: slugs, authors, parents, and whether terms are defined are rules of the
 /// whole site (FR-014).
@@ -259,9 +259,7 @@ fn build(
     node: Node,
     rules: SiteRules<'_>,
 ) -> Result<(ContentItem, Places), Vec<Problem>> {
-    let SiteRules {
-        zone, taxonomies, ..
-    } = rules;
+    let taxonomies = rules.taxonomies;
     let (declared, schema, layer) = shape(id, path, rules.types)?;
     let hierarchical = declared.hierarchical();
     let (node, term_fields) = taxonomy_fields(node, taxonomies);
@@ -280,12 +278,8 @@ fn build(
         .collect();
     let (terms, term_places) = assigned(id.kind(), &term_fields, path, &mut problems);
     let leaf = |name| walk.leaf(name);
-    let values = ValueRules {
-        zone,
-        types: rules.types,
-    };
     let (fields, field_places) = take(
-        Some(item_fields(path, leaf("fields"), declared, values)),
+        Some(item_fields(path, leaf("fields"), declared, rules.types)),
         &mut problems,
     )
     .unwrap_or_default();
@@ -311,8 +305,8 @@ fn build(
         &mut problems,
     );
     let author = take(text(leaf("author"), IdentityName::new), &mut problems);
-    let date = take(leaf("date").map(|l| date_field(l, zone)), &mut problems);
-    let updated = take(leaf("updated").map(|l| date_field(l, zone)), &mut problems);
+    let date = take(leaf("date").map(|l| date_field(l)), &mut problems);
+    let updated = take(leaf("updated").map(|l| date_field(l)), &mut problems);
     let dates = match (leaf("date"), leaf("updated")) {
         (date_leaf, Some(l)) if date_leaf.is_none() || date.is_some() => {
             updated.and_then(|_| take(Some(checked(l, Dates::new(date, updated))), &mut problems))
@@ -367,7 +361,7 @@ fn undated(path: &Path, error: &InvalidValue, status: Option<Position>) -> Vec<P
         .setting("date")
         .expected(FieldKind::DateTime.article())
         .help(Some(
-            "add the date it is published at, such as `date: 2026-12-17`, or make it a draft"
+            "add the date it is published at, such as `date: 2026-12-17T08:30:00Z`, or make it a draft"
                 .to_owned(),
         ));
     vec![status.map_or(problem.clone(), |p| problem.at(p))]
@@ -620,12 +614,9 @@ fn text<T>(
 }
 
 /// A date field.
-fn date_field(leaf: &Leaf<'_>, zone: &TimeZoneName) -> Result<ContentDate, Vec<Problem>> {
+fn date_field(leaf: &Leaf<'_>) -> Result<ContentDate, Vec<Problem>> {
     match &leaf.node.value {
-        Value::DateTime(text) => checked(
-            leaf,
-            WrittenDate::parse(text).and_then(|written| ContentDate::new(written, zone)),
-        ),
+        Value::DateTime(text) => checked(leaf, ContentDate::parse(text)),
         other => Err(vec![wrong_type(leaf, other)]),
     }
 }
@@ -653,10 +644,10 @@ fn wrong_type(leaf: &Leaf<'_>, found: &Value) -> Problem {
         (_, Value::Array(_) | Value::Table(_)) => "give a single value",
         (FieldKind::String, _) => "put the value in quotes",
         (FieldKind::DateTime, Value::String(_)) => {
-            "write the date without quotes, such as 2026-12-17 or 2026-12-17T09:30:00"
+            "write the date without quotes, such as 2026-12-17T08:30:00Z"
         }
         (FieldKind::Boolean, _) => "write `true` or `false`, without quotes",
-        _ => "write a date such as 2026-12-17",
+        _ => "write a date such as 2026-12-17T08:30:00Z",
     };
     leaf.wrong_type(found).help(Some(help.to_owned()))
 }
@@ -686,9 +677,8 @@ fn help(error: &InvalidValue, field: &str) -> String {
             "use lowercase letters and digits with hyphens, such as `my-first-post`"
         }
         InvalidValue::Status => "use `draft`, `published`, `scheduled`, or `private`",
-        InvalidValue::Date => "for example 2026-12-17T09:30:00+01:00",
-        InvalidValue::NoSuchLocalTime | InvalidValue::AmbiguousLocalTime => {
-            "add the offset from UTC, such as +01:00"
+        InvalidValue::Date | InvalidValue::NotUtc => {
+            "write the time in UTC, ending in `Z`, such as 2026-12-17T08:30:00Z"
         }
         InvalidValue::UpdatedBeforeDate => "make `updated` the same as `date` or later",
         InvalidValue::UpdatedWithoutDate => "add a `date`, or remove `updated`",

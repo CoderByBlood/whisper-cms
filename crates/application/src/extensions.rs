@@ -34,6 +34,7 @@ mod review;
 mod routes;
 mod sandbox;
 mod seal;
+mod settings;
 pub mod starter;
 mod tables;
 mod templates;
@@ -77,6 +78,10 @@ pub use sandbox::{
     SandboxError, Surroundings,
 };
 pub use seal::{SealError, SealOutcome, Sealed, seal_package, try_templates};
+pub use settings::{
+    CheckedSettings, InEnvironment, SETTING_SCHEMA, SETTINGS_FILE_SCHEMA, SettingsFiles,
+    SettingsReview, SiteSettings, check_settings, declarations, trial_settings,
+};
 pub use toolchain::{RawSettings, Toolchain, ToolchainError};
 pub use trial::{
     StepReport, TrialLoadPorts, TrialPackage, TrialPorts, TrialReport, TrialSite,

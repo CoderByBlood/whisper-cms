@@ -60,7 +60,7 @@ fn recipes() -> Served {
             &recipe(
                 "A",
                 2,
-                "servings = 2\nrating = 3\nvegan = true\nseason = 2026-03-01\nsubtitle = \"One\"\ningredients = [\"lime\"]",
+                "servings = 2\nrating = 3\nvegan = true\nseason = 2026-03-01T00:00:00Z\nsubtitle = \"One\"\ningredients = [\"lime\"]",
             ),
         ),
         (
@@ -68,7 +68,7 @@ fn recipes() -> Served {
             &recipe(
                 "B",
                 3,
-                "servings = 4\nrating = 5\nvegan = false\nseason = 2026-04-01\ncuisine = \"french\"\ningredients = [\"lime\", \"rice\"]",
+                "servings = 4\nrating = 5\nvegan = false\nseason = 2026-04-01T00:00:00Z\ncuisine = \"french\"\ningredients = [\"lime\", \"rice\"]",
             ),
         ),
         ("content/recipes/c.md", &recipe("C", 4, "servings = 6")),

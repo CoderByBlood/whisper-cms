@@ -10,6 +10,7 @@ use domain::extension::project::Language;
 use domain::extension::{EventName, HostInterface};
 use domain::plugin_event::{Declaration, EventShape, LocalEventName, PluginEventName};
 use domain::service::Services;
+use domain::setting::SettingDeclarations;
 use domain::theme::Routes;
 
 use super::verdict;
@@ -39,6 +40,8 @@ pub struct Projects<'a> {
     pub endpoints: Option<&'a Endpoints>,
     /// The services that it calls, if any.
     pub services: Option<&'a Services>,
+    /// The settings that it declares, if any.
+    pub configured: Option<&'a SettingDeclarations>,
     /// The routes that it answers, when it is a theme.
     pub routes: Option<&'a Routes>,
 }
@@ -91,6 +94,10 @@ pub fn check(toolchain: &impl Toolchain, projects: &Projects<'_>) -> Result<(), 
         let services = (!built.services.is_empty()).then_some(&built.services);
         services == projects.services
     });
+    let configured = built.as_ref().is_ok_and(|built| {
+        let settings = (!built.settings.is_empty()).then_some(&built.settings);
+        settings == projects.configured
+    });
     let routes = built
         .as_ref()
         .is_ok_and(|built| built.routes.as_ref() == projects.routes);
@@ -133,6 +140,10 @@ pub fn check(toolchain: &impl Toolchain, projects: &Projects<'_>) -> Result<(), 
             (
                 services,
                 "the module must call the services that the project declares",
+            ),
+            (
+                configured,
+                "the build must give the settings that the project declares, in their order",
             ),
             (
                 routes,

@@ -1,4 +1,4 @@
-//! The WhisperCMS extension SDK for Rust: the typed events and commands of host interface 0.3.5,
+//! The WhisperCMS extension SDK for Rust: the typed events and commands of host interface 0.3.6,
 //! [`plugin!`], which registers a plugin's handlers (specs/024-extension-sdk), and [`theme`], with which
 //! a theme answers visitors' requests (specs/025-theme-runtime).
 //!
@@ -33,6 +33,7 @@ mod proposal;
 mod recorder;
 mod section;
 mod service;
+mod setting;
 pub mod theme;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
@@ -61,12 +62,14 @@ pub use service::{
 /// The versions of the host interface that this SDK works with, which becomes the manifest's
 /// `host_interface`. That of a plugin that proposes something is `^0.3.2`, and that of one that emits
 /// events or listens to other plugins `^0.3.3`, that of one with endpoints
-/// `^0.3.4`, and that of one that calls services `^0.3.5`, which `whisper extension build` writes by itself.
+/// `^0.3.4`, that of one that calls services `^0.3.5`, and that of one with settings `^0.3.6`, which `whisper extension build` writes by itself.
 ///
 /// ```
 /// assert_eq!(whispercms::HOST_INTERFACE, "^0.3");
 /// ```
 pub const HOST_INTERFACE: &str = "^0.3";
+
+pub use setting::{Entries, Listed, Setting, SettingError, SettingKey, SettingValue};
 
 /// What the expansion of [`plugin!`] calls. Not for plugins.
 #[doc(hidden)]
@@ -76,8 +79,10 @@ pub mod __private {
     pub use crate::plugin_event::{Declared, Values, check, of_another, value_name};
     pub use crate::section::{section, section_len};
     pub use crate::service::{DeclaredService, check_service, check_services};
+    pub use crate::setting::{DeclaredSetting, object, types};
     #[cfg(target_arch = "wasm32")]
     pub use crate::wasm::{
         Wasm, endpoint_export, event_export, outcome_export, route_export, start_export,
     };
+    pub use serde_json::Value as Json;
 }

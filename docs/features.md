@@ -373,7 +373,7 @@ gateway. *(VI, IX, XIII)*
 
 ### 29. Extension configuration
 
-**Status:** Planned
+**Status:** Implemented — specs/029-extension-configuration/
 
 Let each extension declare a configuration schema in its manifest. Values live in versioned site
 configuration and are validated at startup. Extensions read only their own configuration through

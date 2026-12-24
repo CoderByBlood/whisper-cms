@@ -5,10 +5,10 @@ use std::path::Path;
 use application::configuration::{Node, Value};
 use application::extensions::PackageFiles;
 use application::repository::{SignatureVerifier, SignedContent};
-use domain::extension::FileList;
+use domain::extension::{EntryPoint, FileList};
 use testkit::fakes::{FakePackageFiles, FakeSignatures};
 use testkit::git::Signer;
-use testkit::packages::{Package, document, manifest, modules};
+use testkit::packages::{Package, document, manifest, modules, settings};
 
 #[test]
 fn a_package_is_sealed_and_signed() {
@@ -145,4 +145,67 @@ fn a_document_may_have_names_in_quotes_and_tables_in_a_line() {
 #[test]
 fn what_is_below_a_value_is_left_out_of_a_document() {
     assert_eq!(document("a = 1\n[a]\nb = 2"), document("a = 1"));
+    assert_eq!(document("a = [1]\n[a.b]\nc = 2"), document("a = [1]"));
+}
+
+/// What the timing tests and benchmarks of specs/029-extension-configuration measure.
+#[test]
+fn a_module_that_uses_settings_reads_as_many_as_it_is_told_to() {
+    let names = settings::hundred();
+    assert_eq!(names.len(), 100);
+    let declared = document(&settings::texts(&names));
+    assert!(find(&declared, &["settings", "setting_99", "default"]).is_some());
+    let entries = [EntryPoint::Start, EntryPoint::Route];
+    let [all, one, none] =
+        [&names[..], &names[..1], &[]].map(|names| settings::using(names, &entries, "{}"));
+    let handler = settings::using(&names, &[EntryPoint::Event], "");
+    for module in [&all, &one, &none, &handler] {
+        assert!(module.starts_with(b"\0asm"));
+    }
+    let imports = |module: &[u8]| {
+        let name = b"whispercms:settings";
+        module.windows(name.len()).any(|part| part == name)
+    };
+    assert_eq!(
+        [&all, &one, &none].map(|one| imports(one)),
+        [true, true, false]
+    );
+    assert!(all.len() > one.len());
+}
+
+/// As a settings file has them (specs/029-extension-configuration).
+#[test]
+fn a_document_may_have_dates_numbers_and_lists_of_tables() {
+    let whole = document(
+        "a = 2026-12-24T08:00:00Z\nb = -4.5\nc = [[1, 2], \"x, y\"]\n\
+         d = [{ e = \"ä\", f = 1 }, { e = 2 }]\n\
+         [[s.rates]]\nx = 1\n[s.rates.y]\nz = 1\n[[s.rates]]\nx = 2\n[a.b]\nx = 1",
+    );
+    let at = |keys: &[&str]| find(&whole, keys).map(|node| node.value.clone());
+    let date = "2026-12-24T08:00:00Z".to_owned();
+    assert_eq!(at(&["a"]), Some(Value::DateTime(date)));
+    assert_eq!(at(&["b"]), Some(Value::Float(-4.5)));
+    let items = |keys: &[&str]| match at(keys) {
+        Some(Value::Array(items)) => items,
+        other => panic!("{other:?}"),
+    };
+    let columns =
+        |items: &[Node]| -> Vec<u32> { items.iter().map(|one| one.position.column).collect() };
+    let lists = items(&["c"]);
+    assert_eq!(columns(&lists), [6, 14]);
+    assert_eq!(
+        lists.last().unwrap().value,
+        Value::String("x, y".to_owned())
+    );
+    let tables = items(&["d"]);
+    assert_eq!(columns(&tables), [6, 26]);
+    let f = find(&tables[0], &["f"]).unwrap();
+    assert_eq!((&f.value, f.position.column), (&Value::Integer(1), 21));
+    let rates = items(&["s", "rates"]);
+    let x: Vec<_> = rates.iter().filter_map(|one| find(one, &["x"])).collect();
+    assert_eq!(
+        [&x[0].value, &x[1].value],
+        [&Value::Integer(1), &Value::Integer(2)]
+    );
+    assert!(find(&rates[0], &["y", "z"]).is_some());
 }

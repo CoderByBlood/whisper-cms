@@ -11,9 +11,11 @@ mod endpoint;
 mod engine;
 mod events;
 mod host;
+mod offer;
 mod places;
 mod proposals;
 mod services;
+mod settings;
 mod states;
 mod theme;
 

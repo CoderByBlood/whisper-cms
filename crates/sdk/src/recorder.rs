@@ -4,13 +4,15 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::plugin_event::{Values, judge};
 use crate::service::RecordedCall;
 use crate::theme::{Found, Item, Listing, Request, Site};
 use crate::{
-    CallFailure, CallRefusal, EmitError, Event, Host, Level, Outcome, PluginEvent, Proposal,
-    ProposeError, Service, ServiceAnswer,
+    CallFailure, CallRefusal, EmitError, Event, Host, Level, Listed, Outcome, PluginEvent,
+    Proposal, ProposeError, Service, ServiceAnswer, Setting, SettingError, SettingKey,
+    SettingValue as _,
 };
 
 /// A [`Host`] and a [`Site`] for native unit tests: it records the lines that a handler writes, and
@@ -61,6 +63,10 @@ pub struct Recorder {
     answering: RefCell<BTreeMap<&'static str, Answers>>,
     /// The calls that it took.
     calls: RefCell<Vec<RecordedCall>>,
+    /// The settings that have a value here, as JSON, by name.
+    settings: BTreeMap<&'static str, Value>,
+    /// Whether the site does not grant `read-settings`.
+    unset: bool,
     /// What came of the last call that was waited for, and its content.
     outcome: RefCell<Option<(Vec<u8>, Vec<u8>)>>,
     /// What the last lookup gave.
@@ -213,6 +219,45 @@ impl Recorder {
         self
     }
 
+    /// The same host, where the site gives `setting` this `value`. Every other setting has its default, as it
+    /// is declared. Rules are not checked.
+    ///
+    /// ```
+    /// use whispercms::{Host, Recorder, SettingError};
+    ///
+    /// whispercms::setting! { pub Days = "days": integer { min: 1, default: 14 } }
+    /// whispercms::plugin! { settings: [Days] }
+    ///
+    /// assert_eq!(Recorder::new().setting(&Days), Ok(14));
+    /// assert_eq!(Recorder::new().with_setting(&Days, 30).setting(&Days), Ok(30));
+    /// let host = Recorder::new().denying_settings();
+    /// assert_eq!(host.setting(&Days), Err(SettingError::Denied));
+    /// ```
+    #[must_use]
+    pub fn with_setting<K: SettingKey>(
+        mut self,
+        _: &K,
+        value: impl Into<<K::Setting as Setting>::Value>,
+    ) -> Self {
+        self.set(K::Setting::NAME, value.into().write());
+        self
+    }
+
+    /// Gives the setting `name` the value `value`, or none.
+    fn set(&mut self, name: &'static str, value: Option<Value>) {
+        match value {
+            Some(value) => self.settings.insert(name, value),
+            None => self.settings.remove(name),
+        };
+    }
+
+    /// The same host, as on a site that does not grant `read-settings`.
+    #[must_use]
+    pub fn denying_settings(mut self) -> Self {
+        self.unset = true;
+        self
+    }
+
     /// The same host, which takes no call of a service, and says `refusal` to each.
     #[must_use]
     pub fn refusing_calls(mut self, refusal: CallRefusal) -> Self {
@@ -326,6 +371,25 @@ impl Host for Recorder {
     fn read_outcome(&self, into: &mut [u8]) -> i32 {
         let outcome = self.outcome.borrow();
         copy(outcome.as_ref().map(|(told, _)| told.as_slice()), into)
+    }
+
+    fn read_setting(&self, name: &str, into: &mut [u8]) -> i32 {
+        if self.unset {
+            return -2;
+        }
+        let value = self.settings.get(name).map(Value::to_string);
+        value.map_or(-3, |value| copy(Some(value.as_bytes()), into))
+    }
+
+    fn setting<K: SettingKey>(&self, _: &K) -> Result<<K::Setting as Setting>::Value, SettingError>
+    where
+        K::Setting: Listed,
+    {
+        if self.unset || self.settings.contains_key(K::Setting::NAME) {
+            crate::setting::read::<K::Setting>(|name, into| self.read_setting(name, into))
+        } else {
+            crate::setting::unset::<K::Setting>()
+        }
     }
 
     fn read_content(&self, into: &mut [u8]) -> i32 {

@@ -21,8 +21,8 @@ use process::text;
 use serde_json::Value;
 use site_repository::{ONE, Site, assert_status, site_toml};
 
-const HELLO: &[u8] = b"+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17\ncategories = [\"guides\"]\ntags = [\"release\"]\n+++\nBody\n";
-const SECOND: &[u8] = b"---\ntitle: Second\nauthor: ana\nstatus: published\ndate: 2026-12-18\ncategories: [guides]\n---\n";
+const HELLO: &[u8] = b"+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17T00:00:00Z\ncategories = [\"guides\"]\ntags = [\"release\"]\n+++\nBody\n";
+const SECOND: &[u8] = b"---\ntitle: Second\nauthor: ana\nstatus: published\ndate: 2026-12-18T00:00:00Z\ncategories: [guides]\n---\n";
 const DRAFT: &[u8] = b"---\ntitle: Draft\nauthor: ana\n---\n";
 const ABOUT: &[u8] = b"---\ntitle: About\nauthor: ana\nstatus: published\n---\n";
 const CATEGORIES: &[u8] = b"[[terms]]\npath = \"guides\"\nname = \"Guides\"\n";
@@ -273,8 +273,9 @@ fn every_refusal_has_its_status() {
     refused(&output, 65, "nothing_checked_out");
 }
 
-const FILED: &[u8] = b"+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17\ncategories = [\"guides/rust\"]\naudience = [\"beginners\"]\n+++\n";
-const SOUP: &[u8] = b"---\ntitle: Soup\nauthor: ana\nstatus: published\ndate: 2026-11-02\n---\n";
+const FILED: &[u8] = b"+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17T00:00:00Z\ncategories = [\"guides/rust\"]\naudience = [\"beginners\"]\n+++\n";
+const SOUP: &[u8] =
+    b"---\ntitle: Soup\nauthor: ana\nstatus: published\ndate: 2026-11-02T00:00:00Z\n---\n";
 const GUIDES: &[u8] = b"[[terms]]\npath = \"guides\"\nname = \"Guides\"\n\n[[terms]]\npath = \"guides/rust\"\nname = \"Rust\"\n";
 
 /// The `site.toml` of a site under `https://example.com/blog/` whose posts are at `posts`, with

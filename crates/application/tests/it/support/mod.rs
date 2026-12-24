@@ -7,6 +7,7 @@
 )]
 
 pub mod packages;
+pub mod settings;
 pub mod telling;
 
 use std::path::{Component, Path, PathBuf};

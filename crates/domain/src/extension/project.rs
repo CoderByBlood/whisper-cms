@@ -17,6 +17,7 @@ use crate::plugin_event::{
 use crate::policy::ExtensionId;
 use crate::proposal::{AcceptanceRule, AcceptanceRules, ScriptSources};
 use crate::service::{Service, Services};
+use crate::setting::SettingDeclarations;
 use crate::theme::Routes;
 
 /// The language of a plugin project, which decides how it is built.
@@ -523,6 +524,8 @@ pub struct Built {
     pub endpoints: Endpoints,
     /// The services of others that a plugin calls.
     pub services: Services,
+    /// What a site can set for it.
+    pub settings: SettingDeclarations,
     /// The routes that it answers, each by its position; only a theme has them.
     pub routes: Option<Routes>,
     /// The versions of the host interface that its SDK works with.
@@ -562,7 +565,8 @@ const fn needed_unless(optional: bool) -> Need {
 /// an event of a request itself. Both need the host interface that has events of plugins. One that answers
 /// at endpoints requests `serve-endpoints`, and needs the host interface that has them. One that calls
 /// services requests `call-services`, and `wait-for-services` if it waits for one, and needs the host
-/// interface that has these.
+/// interface that has these. One that declares settings requests `read-settings`, and needs the host interface
+/// that has them.
 ///
 /// # Errors
 ///
@@ -591,6 +595,7 @@ pub fn compose(
     used.extend((!built.emits.is_empty()).then_some(Capability::EmitEvents));
     used.extend((!built.endpoints.is_empty()).then_some(Capability::ServeEndpoints));
     used.extend((!built.services.is_empty()).then_some(Capability::CallServices));
+    used.extend((!built.settings.is_empty()).then_some(Capability::ReadSettings));
     let mut services = built.services.all().values();
     let waits = services.any(Service::waits);
     used.extend(waits.then_some(Capability::WaitForServices));
@@ -631,7 +636,9 @@ pub fn compose(
     let proposals = used.contains(&Capability::ProposeResponses)
         || manifest.accepts != AcceptanceRules::default();
     let events = !built.emits.is_empty() || !built.listens.is_empty();
-    manifest.host = if used.contains(&Capability::CallServices) {
+    manifest.host = if used.contains(&Capability::ReadSettings) {
+        built.host_interface.with_settings()
+    } else if used.contains(&Capability::CallServices) {
         built.host_interface.with_services()
     } else if used.contains(&Capability::ServeEndpoints) {
         built.host_interface.with_endpoints()
@@ -649,6 +656,7 @@ pub fn compose(
     manifest.emits.clone_from(&built.emits);
     manifest.endpoints.clone_from(&built.endpoints);
     manifest.services.clone_from(&built.services);
+    manifest.settings.clone_from(&built.settings);
     let listens = built.listens.iter().map(|(event, shape)| {
         let need = needed_unless(settings.unheard.contains(event));
         let shape = shape.clone();

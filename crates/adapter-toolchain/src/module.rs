@@ -3,14 +3,17 @@
 
 use std::collections::BTreeSet;
 
+use application::configuration::Value;
 use application::extensions::ToolchainError;
 use domain::endpoint::{Endpoints, WrittenEndpoint};
 use domain::extension::{EventName, HostRequirement};
 use domain::service::{Services, WrittenKey, WrittenService, WrittenUser};
+use domain::setting::SettingDeclarations;
 use domain::theme::{Route, RouteProblem, Routes};
 use wasmparser::{Parser, Payload};
 
 use crate::declared::{Calling, Declared, Serving};
+use crate::settings::{Ordered, declared, named};
 
 /// The custom section of a module built with the Rust SDK.
 pub const SECTION: &str = "whispercms-sdk";
@@ -64,6 +67,8 @@ pub struct Section {
     pub endpoints: Endpoints,
     /// The services that a plugin calls.
     pub services: Services,
+    /// The settings that a site can give values.
+    pub settings: SettingDeclarations,
     /// The routes that a theme answers.
     pub routes: Option<Routes>,
 }
@@ -103,7 +108,12 @@ pub fn sdk_section(crate_name: &str, section: Option<&[u8]>) -> Result<Section, 
         ),
     };
     let text = section.map(String::from_utf8_lossy);
-    let mut lines = text.iter().flat_map(|text| text.lines()).peekable();
+    let all: Vec<&str> = text.iter().flat_map(|text| text.lines()).collect();
+    // The settings are last. What starts with a field has lost its setting.
+    let first = |line: &&str| line.starts_with("setting ") || line.starts_with("field ");
+    let configured = all.iter().position(first);
+    let (lines, configured) = all.split_at(configured.unwrap_or(all.len()));
+    let mut lines = lines.iter().copied().peekable();
     let host = lines
         .next()
         .and_then(|line| line.strip_prefix(HOST_KEY))
@@ -111,6 +121,10 @@ pub fn sdk_section(crate_name: &str, section: Option<&[u8]>) -> Result<Section, 
     let Some(host_interface) = host else {
         return Err(refused);
     };
+    let Some(configured) = settings_of(configured) else {
+        return Err(refused);
+    };
+    let settings = declared_by(&configured).map_err(|reason| ToolchainError::Refused { reason })?;
     if lines.next_if_eq(&THEME).is_some() {
         let texts: Vec<String> = lines.map(str::to_owned).collect();
         return routes(&texts).map(|routes| Section {
@@ -119,6 +133,7 @@ pub fn sdk_section(crate_name: &str, section: Option<&[u8]>) -> Result<Section, 
             declared: Declared::default(),
             endpoints: Endpoints::default(),
             services: Services::default(),
+            settings,
             routes: Some(routes),
         });
     }
@@ -157,13 +172,13 @@ pub fn sdk_section(crate_name: &str, section: Option<&[u8]>) -> Result<Section, 
             return Err(refused);
         }
     }
-    let mut declared = Declared::default();
+    let mut events = Declared::default();
     let mut serving = Serving::default();
     let mut calling = Calling::default();
     parts
         .iter()
         .try_for_each(|part| match part {
-            Part::Event(event) => event.declare(&mut declared),
+            Part::Event(event) => event.declare(&mut events),
             Part::Endpoint(endpoint) => endpoint.declare(&mut serving),
             Part::Service(service) => service.declare(&mut calling),
         })
@@ -173,11 +188,91 @@ pub fn sdk_section(crate_name: &str, section: Option<&[u8]>) -> Result<Section, 
         .map(|(endpoints, services)| Section {
             host_interface,
             handled,
-            declared,
+            declared: events,
             endpoints,
             services,
+            settings,
             routes: None,
         })
+}
+
+/// A setting, or a field of a group, as the lines of a section tell of it.
+#[derive(Default)]
+struct Configured<'a> {
+    name: &'a str,
+    /// The lines of the comment above it.
+    about: Vec<&'a str>,
+    /// Its type and options, as an object of JSON.
+    is: &'a str,
+    fields: Vec<Self>,
+}
+
+/// The settings that `lines` tell of; `None` if they tell of something else.
+fn settings_of<'a>(lines: &[&'a str]) -> Option<Vec<Configured<'a>>> {
+    let mut all: Vec<Configured<'a>> = Vec::new();
+    for line in lines {
+        let (kind, text) = line.split_once(' ')?;
+        let new = || Configured {
+            name: text,
+            ..Configured::default()
+        };
+        if kind == "setting" {
+            all.push(new());
+            continue;
+        }
+        let setting = all.last_mut()?;
+        if kind == "field" {
+            setting.fields.push(new());
+            continue;
+        }
+        let one = match setting.fields.last_mut() {
+            Some(field) => field,
+            None => setting,
+        };
+        match kind {
+            "about" => one.about.push(text.trim()),
+            "is" => one.is = text,
+            _ => return None,
+        }
+    }
+    Some(all)
+}
+
+/// The declarations of `all`, or what is wrong with them.
+fn declared_by(all: &[Configured<'_>]) -> Result<SettingDeclarations, String> {
+    let read = all
+        .iter()
+        .map(|one| Ok(named(one.name, one.value(one.name)?)));
+    read.collect::<Result<_, String>>().and_then(declared)
+}
+
+impl Configured<'_> {
+    /// What it is, as a table of a manifest. Its whole name is `path`.
+    fn value(&self, path: &str) -> Result<Value, String> {
+        let Ordered(value) = serde_json::from_str(self.is).map_err(|error| {
+            format!(
+                "the setting `{path}` is refused: its options must be written as JSON has them, such as \
+                 `1000` and not `1_000`: {error}"
+            )
+        })?;
+        let mut options = match value {
+            Value::Table(options) => options,
+            _ => Vec::new(),
+        };
+        let about = paragraph(&self.about);
+        if !options.iter().any(|(key, _)| key.name == "description") {
+            options.extend(about.map(|about| named("description", Value::String(about))));
+        }
+        if !self.fields.is_empty() {
+            let fields = self.fields.iter().map(|field| {
+                let path = format!("{path}.{}", field.name);
+                Ok(named(field.name, field.value(&path)?))
+            });
+            let fields = fields.collect::<Result<_, String>>()?;
+            options.push(named("fields", Value::Table(fields)));
+        }
+        Ok(Value::Table(options))
+    }
 }
 
 /// What a section tells of in several lines.

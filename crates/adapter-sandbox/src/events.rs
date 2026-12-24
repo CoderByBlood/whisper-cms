@@ -4,16 +4,17 @@
 use application::extensions::Surroundings;
 use domain::extension::{Access, Capability, HostCall};
 use domain::plugin_event::EmitLimits;
-use wasmi::{Caller, Error, Linker};
+use wasmi::{Caller, Error};
 
 use crate::host::{Host, TAKEN, in_time, refusal, written};
+use crate::offer::Offered;
 
 /// The module of the function here.
 pub const MODULES: [&str; 1] = [EVENTS];
 const EVENTS: &str = "whispercms:plugin-events";
 
 /// Offers the function to a module as `access` has its capability, granted or denied.
-pub fn link<S: Surroundings>(linker: &mut Linker<Host<'_, S>>, access: &Access) {
+pub fn link<S: Surroundings>(offered: &mut Offered<'_, Host<'_, S>>, access: &Access) {
     let capability = Capability::EmitEvents;
     let granted = access.granted().contains(&capability);
     if granted || access.denied().contains(&capability) {
@@ -26,8 +27,7 @@ pub fn link<S: Surroundings>(linker: &mut Linker<Host<'_, S>>, access: &Access) 
                 Some(refused) => Ok(refused),
                 None => emit(caller, address, length),
             };
-        // It fails only for a name that is there already.
-        let _ = linker.func_wrap(EVENTS, "emit", function);
+        offered.add(EVENTS, "emit", function);
     }
 }
 

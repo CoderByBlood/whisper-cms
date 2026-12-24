@@ -7,7 +7,7 @@ whisper content list [--settings FILE] [--site-dir DIR] [--repository DIR] [--at
 
 The instance is found as `whisper validate` finds it, with the same options and variables.
 
-`--at` is a moment in a form front matter accepts for dates (docs/guide/content.md, Dates): a day
+`--at` is a moment, in UTC as dates are stored or in a form that is easier to type: a day
 (`2026-12-21`, the first instant of that day), a local date-time (`2026-12-21T09:00`), or a
 date-time with an offset (`2026-12-21T09:00:00+01:00`, `…Z`). Without an offset it means that time
 in the site's time zone. Without `--at`, the moment is now.
@@ -26,28 +26,27 @@ in the site's time zone. Without `--at`, the moment is now.
 
 ## Human output
 
-On standard output; dates as written in front matter, moments in the site's time zone:
+On standard output; dates and moments in the site's time zone:
 
 ```text
 at 2026-12-21T08:00:00+00:00 [UTC], commit 5b6c7d8e9f0a
 
 posts
-  hidden   scheduled  2026-12-21T09:00:00  -       2026/launch
-  visible  published  2026-12-17           sticky  2026/hello
-  hidden   private    2026-12-01           -       2026/internal
-  hidden   draft      -                    -       2026/notes
+  hidden   scheduled  2026-12-21T09:00:00+00:00  -       2026/launch
+  visible  published  2026-12-17T00:00:00+00:00  sticky  2026/hello
+  hidden   private    2026-12-01T00:00:00+00:00  -       2026/internal
+  hidden   draft      -                          -       2026/notes
 
 pages
-  visible  published  -                    about
-  hidden   draft      -                    about/team
+  visible  published  -                          about
+  hidden   draft      -                          about/team
 
 next change: 2026-12-21T09:00:00+00:00 [UTC]
 ```
 
 When nothing is waiting, the last line is `next change: none`.
 
-Dates are shown as front matter holds them (a local time with its seconds), and the date column
-is as wide as the longest date. Refusals, on standard error, one `error:` line that ends with the
+Dates are shown to the second with their offset, in UTC in JSON, and the date column is as wide as the longest date. Refusals, on standard error, one `error:` line that ends with the
 fix, as `whisper rebuild-index` reports them:
 
 ```text
@@ -62,7 +61,7 @@ error: the content index was built from commit 1a2b3c4d5e6f, but 5b6c7d8e9f0a is
   "commit": "5b6c7d8e9f0a…",
   "moment": "2026-12-21T08:00:00Z",
   "posts": [
-    {"path": "2026/hello", "status": "published", "date": "2026-12-17",
+    {"path": "2026/hello", "status": "published", "date": "2026-12-17T00:00:00Z",
      "sticky": true, "visible": true}
   ],
   "pages": [

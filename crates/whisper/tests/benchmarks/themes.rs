@@ -101,7 +101,7 @@ fn answer(rounds: u32) -> Result<Duration, String> {
     let site = Value::fields([("title", Value::text("Site"))]);
     timed(rounds, |_| {
         let context = ThemeAnswer::parse(given.as_bytes())
-            .and_then(|answer| answer.context(&found, &[], &site))
+            .and_then(|answer| answer.context(&found, &[], &site, None))
             .map_err(text)?;
         let last = context.part("v18") == Some(&Value::text("Title 18"));
         expect(last, &context)

@@ -1,4 +1,4 @@
-//! Dates, as written and as instants (research R5).
+//! Dates, as written and as the instants they mean (research R5).
 
 use std::fmt;
 
@@ -8,10 +8,11 @@ use jiff::tz::{AmbiguousOffset, Offset};
 
 use crate::configuration::{InvalidValue, TimeZoneName};
 
-/// A date as the author wrote it, in one of TOML's date-time forms: a day (`2026-12-17`), a local
+/// A date as somebody wrote it, in one of TOML's date-time forms: a day (`2026-12-17`), a local
 /// date and time (`2026-12-17T09:30:00`), or a date and time with an offset
 /// (`2026-12-17T09:30:00+01:00` or `…Z`). A time without a day is refused. Seconds may be left
-/// out, and fractions of a second beyond nanoseconds are cut.
+/// out, and fractions of a second beyond nanoseconds are cut. Files hold dates in UTC only
+/// ([`ContentDate::parse`]); the other forms are for moments that somebody asks about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct WrittenDate(Form);
 
@@ -121,16 +122,39 @@ impl fmt::Display for WrittenDate {
     }
 }
 
-/// A date as written and the instant it means in the site's time zone. A day means its first
-/// instant. Equal when both are equal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ContentDate {
-    written: WrittenDate,
-    instant: Timestamp,
-}
+/// A date of an item: an instant, always written in UTC. The site's time zone says how it is
+/// shown, never what it is.
+///
+/// ```
+/// # use domain::configuration::{InvalidValue, TimeZoneName};
+/// # use domain::content::{ContentDate, WrittenDate};
+/// let zone = TimeZoneName::parse("Europe/Paris")?;
+/// let date = ContentDate::new(WrittenDate::parse("2026-12-17T09:30:00")?, &zone)?;
+/// assert_eq!(date.to_string(), "2026-12-17T08:30:00Z");
+/// assert_eq!(ContentDate::parse(&date.to_string()), Ok(date));
+/// # Ok::<(), InvalidValue>(())
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ContentDate(Timestamp);
 
 impl ContentDate {
-    /// The instant `written` means in `zone`.
+    /// Reads a date as files and the index hold it: in UTC.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidValue::NotUtc`] for a date in another form, and [`InvalidValue::Date`] for any
+    /// other text and for an instant outside the supported range.
+    pub fn parse(text: &str) -> Result<Self, InvalidValue> {
+        match WrittenDate::parse(text)?.0 {
+            Form::Exact(local, Offset::UTC) => Offset::UTC
+                .to_timestamp(local)
+                .map(Self)
+                .or(Err(InvalidValue::Date)),
+            _ => Err(InvalidValue::NotUtc),
+        }
+    }
+
+    /// The date `written`, in any form, means in `zone`. A day means its first instant.
     ///
     /// # Errors
     ///
@@ -139,7 +163,7 @@ impl ContentDate {
     /// instant outside the supported range.
     pub fn new(written: WrittenDate, zone: &TimeZoneName) -> Result<Self, InvalidValue> {
         let zone = zone.zone();
-        let instant = match written.0 {
+        match written.0 {
             Form::Day(day) => day
                 .to_zoned_datetime(zone)
                 .and_then(|start| start.start_of_day())
@@ -153,20 +177,21 @@ impl ContentDate {
                 AmbiguousOffset::Fold { .. } => Err(InvalidValue::AmbiguousLocalTime),
             },
             Form::Exact(local, offset) => offset.to_timestamp(local).or(Err(InvalidValue::Date)),
-        }?;
-        Ok(Self { written, instant })
+        }
+        .map(Self)
     }
 
-    /// The date as written.
-    #[must_use]
-    pub const fn written(&self) -> WrittenDate {
-        self.written
-    }
-
-    /// The instant it means.
+    /// The instant.
     #[must_use]
     pub const fn instant(&self) -> Timestamp {
-        self.instant
+        self.0
+    }
+}
+
+impl fmt::Display for ContentDate {
+    /// The date in UTC, such as `2026-12-17T08:30:00Z`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
     }
 }
 
@@ -190,9 +215,7 @@ impl Dates {
     ) -> Result<Self, InvalidValue> {
         match (date, updated) {
             (None, Some(_)) => Err(InvalidValue::UpdatedWithoutDate),
-            (Some(date), Some(updated)) if updated.instant < date.instant => {
-                Err(InvalidValue::UpdatedBeforeDate)
-            }
+            (Some(date), Some(updated)) if updated < date => Err(InvalidValue::UpdatedBeforeDate),
             _ => Ok(Self { date, updated }),
         }
     }

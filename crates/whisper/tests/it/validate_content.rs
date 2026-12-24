@@ -52,7 +52,7 @@ fn snapshot(folder: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     files
 }
 
-const TOML_POST: &str = "+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17\n+++\nBody\n";
+const TOML_POST: &str = "+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17T00:00:00Z\n+++\nBody\n";
 const YAML_POST: &str = "---\ntitle: Second\nauthor: ana\n---\nBody\n";
 const ABOUT: &str = "---\ntitle: About\nauthor: ana\n---\n";
 
@@ -318,7 +318,7 @@ fn a_scheduled_post_whose_date_has_passed_is_valid() {
     write(
         &repository,
         "posts/past.md",
-        "+++\ntitle = \"Past\"\nauthor = \"ana\"\nstatus = \"scheduled\"\ndate = 2001-01-01\n+++\n",
+        "+++\ntitle = \"Past\"\nauthor = \"ana\"\nstatus = \"scheduled\"\ndate = 2001-01-01T00:00:00Z\n+++\n",
     );
     write(
         &repository,

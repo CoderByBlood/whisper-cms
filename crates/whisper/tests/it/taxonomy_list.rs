@@ -15,8 +15,8 @@ use domain::repository::CommitId;
 use process::text;
 use site_repository::{ONE, Site, assert_status, site_toml};
 
-const HELLO: &[u8] = b"+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17\ncategories = [\"rust\"]\ntags = [\"release\"]\n+++\nBody\n";
-const LAUNCH: &[u8] = b"+++\ntitle = \"Launch\"\nauthor = \"ana\"\nstatus = \"scheduled\"\ndate = 2026-12-21T09:00\ncategories = [\"guides\", \"news\"]\n+++\n";
+const HELLO: &[u8] = b"+++\ntitle = \"Hello\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-17T00:00:00Z\ncategories = [\"rust\"]\ntags = [\"release\"]\n+++\nBody\n";
+const LAUNCH: &[u8] = b"+++\ntitle = \"Launch\"\nauthor = \"ana\"\nstatus = \"scheduled\"\ndate = 2026-12-21T09:00Z\ncategories = [\"guides\", \"news\"]\n+++\n";
 const NOTES: &[u8] =
     b"---\ntitle: Notes\nauthor: ana\ncategories: [news]\naudience: [experts]\n---\n";
 const ABOUT: &[u8] =
@@ -207,8 +207,9 @@ fn the_refusals_of_content_list_are_those_of_taxonomy_list() {
 }
 
 const TYPES: &str = "\n[types.recipes]\nname = \"Recipes\"\n\n[types.docs]\nname = \"Docs\"\nhierarchical = true\n\n[taxonomies.cuisines]\nname = \"Cuisines\"\nkinds = [\"recipes\"]\n";
-const SOUP: &[u8] = b"+++\ntitle = \"Soup\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-10\nsticky = true\ncuisines = [\"thai\"]\n+++\n";
-const STEW: &[u8] = b"---\ntitle: Stew\nauthor: ana\ndate: 2026-12-12\ncuisines: [thai]\n---\n";
+const SOUP: &[u8] = b"+++\ntitle = \"Soup\"\nauthor = \"ana\"\nstatus = \"published\"\ndate = 2026-12-10T00:00:00Z\nsticky = true\ncuisines = [\"thai\"]\n+++\n";
+const STEW: &[u8] =
+    b"---\ntitle: Stew\nauthor: ana\ndate: 2026-12-12T00:00:00Z\ncuisines: [thai]\n---\n";
 const INTRO: &[u8] = b"---\ntitle: Intro\nauthor: ana\nstatus: published\n---\n";
 const START: &[u8] = b"---\ntitle: Start\nauthor: ana\nparent: intro\n---\n";
 

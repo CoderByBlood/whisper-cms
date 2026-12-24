@@ -19,8 +19,8 @@ use crate::service::{encrypted, encryption, listen, lock};
 /// How long a proxy waits for its caller to say something.
 const PATIENCE: Duration = Duration::from_secs(20);
 
-/// How long one side of a tunnel is listened to before the other is.
-const TURN: Duration = Duration::from_millis(2);
+/// How long a tunnel rests when neither side says anything.
+const REST: Duration = Duration::from_millis(2);
 
 /// What a proxy does when it is asked for a tunnel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,10 +200,8 @@ fn serve(stream: impl Read + Write, plain: &TcpStream, shared: &Shared) -> io::R
     let opened = "HTTP/1.1 200 Connection established\r\n\r\n";
     let server = TcpStream::connect(to);
     let server = server.and_then(|server| say(&mut stream, opened).map(|()| server))?;
-    let _ = plain.set_read_timeout(Some(TURN));
-    let _ = server.set_read_timeout(Some(TURN));
     lock(&shared.connections).extend(server.try_clone());
-    pass(&mut stream, &mut &server, shared);
+    pass((&mut stream, plain), (&mut &server, &server), shared);
     let _ = server.shutdown(Shutdown::Both);
     let _ = plain.shutdown(Shutdown::Both);
     Ok(())
@@ -215,25 +213,40 @@ fn say(stream: &mut impl Write, text: &str) -> io::Result<()> {
     said.and_then(|()| stream.flush())
 }
 
-/// Passes on what either side says until one of them ends.
-fn pass(client: &mut (impl Read + Write), server: &mut (impl Read + Write), shared: &Shared) {
+/// Passes on what either side says until one of them ends. Each side is a stream and the connection below it.
+fn pass(
+    (client, below_client): (&mut (impl Read + Write), &TcpStream),
+    (server, below_server): (&mut (impl Read + Write), &TcpStream),
+    shared: &Shared,
+) {
     let mut goes_on = true;
     while goes_on && !shared.stop.load(Ordering::SeqCst) {
-        goes_on = turn(client, server, shared) && turn(server, client, shared);
+        let before = lock(&shared.seen).len();
+        goes_on = turn((client, below_client), server, shared)
+            && turn((server, below_server), client, shared);
+        if lock(&shared.seen).len() == before {
+            thread::sleep(REST);
+        }
     }
 }
 
 /// Passes on what `from` says now, and gives whether it may say more. A connection that breaks is one that
 /// ends.
-fn turn(from: &mut impl Read, to: &mut impl Write, shared: &Shared) -> bool {
+///
+/// Reading does not wait, rather than for a short time: Windows can lose what arrives at the moment when such
+/// a time is over, and then both sides wait for each other.
+fn turn((from, below): (&mut impl Read, &TcpStream), to: &mut impl Write, shared: &Shared) -> bool {
     let mut piece = [0; 16 << 10];
-    match from.read(&mut piece) {
+    let _ = below.set_nonblocking(true);
+    let read = from.read(&mut piece);
+    let _ = below.set_nonblocking(false);
+    match read {
         Ok(0) => false,
         Ok(length) => {
             let piece = piece.get(..length).unwrap_or_default();
             lock(&shared.seen).extend_from_slice(piece);
             to.write_all(piece).and_then(|()| to.flush()).is_ok()
         }
-        Err(error) => [ErrorKind::WouldBlock, ErrorKind::TimedOut].contains(&error.kind()),
+        Err(error) => error.kind() == ErrorKind::WouldBlock,
     }
 }

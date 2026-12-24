@@ -56,6 +56,39 @@ fn policy(rules: Vec<SignerRule>) -> Result<PolicySet, String> {
     set_with(default_roles(), admins, rules)
 }
 
+/// specs/029-extension-configuration contracts/configuration.md, *Policy*: who may change the settings of
+/// one extension, or those of all in one environment, may change no others.
+#[test]
+fn settings_are_permitted_by_extension_and_by_environment() -> Result<(), String> {
+    let set = policy(vec![
+        rule(0, &["settings/acme/shop/*"], &["editor"], &[])?,
+        rule(1, &["settings/*/settings.staging.toml"], &["author"], &[])?,
+    ])?;
+    let who = |text: &str| IdentityId::parse(text).map_err(|e| e.to_string());
+    let shop = Some(RuleId::new(format!("{FILE}#rules[0]")));
+    let staging = Some(RuleId::new(format!("{FILE}#rules[1]")));
+    let (ed, al) = (who("admin:ed")?, who("admin:al")?);
+    let cases = [
+        (ed.clone(), "settings/acme/shop/settings.toml", shop.clone()),
+        (ed.clone(), "settings/acme/shop/settings.staging.toml", shop),
+        (ed.clone(), "settings/acme/shops/settings.toml", None),
+        (ed, "settings/other/shop/settings.toml", None),
+        (
+            al.clone(),
+            "settings/acme/shop/settings.staging.toml",
+            staging.clone(),
+        ),
+        (
+            al.clone(),
+            "settings/other/stats/settings.staging.toml",
+            staging,
+        ),
+        (al.clone(), "settings/acme/shop/settings.toml", None),
+        (al, "settings/acme/shop/settings.production.toml", None),
+    ];
+    check_paths(&CedarEngine, &set, &cases)
+}
+
 #[test]
 fn a_path_is_permitted_by_the_rule_that_matches_it() -> Result<(), String> {
     let set = policy(vec![

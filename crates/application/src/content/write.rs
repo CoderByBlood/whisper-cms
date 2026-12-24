@@ -1,6 +1,6 @@
 //! Writing an item back as a content file (FR-017, research R11).
 
-use domain::content::{ContentItem, ContentStatus, Slug, WrittenDate};
+use domain::content::{ContentDate, ContentItem, ContentStatus, Slug};
 
 use super::{ContentFile, FrontMatter};
 use crate::configuration::{Key, Node, Position, Value};
@@ -12,8 +12,8 @@ pub enum FieldValue {
     Text(String),
     /// `true` or `false`.
     Boolean(bool),
-    /// A date, as written.
-    Date(WrittenDate),
+    /// A date, written in UTC.
+    Date(ContentDate),
     /// A whole or decimal number, as written: a decimal always with a point or an exponent.
     Number(String),
     /// A list of values.
@@ -28,7 +28,7 @@ impl FieldValue {
             Custom::Integer(number) => Self::Number(number.to_string()),
             Custom::Decimal(number) => Self::Number(format!("{:?}", number.get())),
             Custom::Boolean(value) => Self::Boolean(*value),
-            Custom::Date(date) => Self::Date(date.written()),
+            Custom::Date(date) => Self::Date(*date),
             Custom::List(values) => Self::List(values.iter().map(Self::of).collect()),
             other => Self::Text(other.to_string()),
         }
@@ -55,7 +55,7 @@ pub fn fields(item: &ContentItem) -> Vec<(String, FieldValue)> {
     ];
     for (name, date) in dates {
         if let Some(date) = date {
-            fields.push((name, FieldValue::Date(date.written())));
+            fields.push((name, FieldValue::Date(*date)));
         }
     }
     if let Some(excerpt) = &details.excerpt {

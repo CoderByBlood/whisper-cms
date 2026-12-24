@@ -5,9 +5,11 @@
 use std::borrow::Cow;
 use std::fmt;
 
+use domain::setting::Color;
 use minijinja::value::{Object, Value};
 use minijinja::{Environment, Error, Output, State};
 
+use crate::filters::wrong;
 use crate::object::Html;
 
 /// What an address with a scheme that is not allowed becomes.
@@ -24,6 +26,7 @@ pub(crate) fn register(environment: &mut Environment<'_>) {
     environment.add_filter("__url_start", url_start);
     environment.add_filter("__url_part", url_part);
     environment.add_filter("__srcset", srcset);
+    environment.add_filter("__css", css);
 }
 
 /// Charges the work of `bytes` bytes, as the engine does: one unit of fuel for each 64.
@@ -158,6 +161,23 @@ fn srcset(state: &State<'_, '_>, value: &Value) -> Result<Value, Error> {
             Value::from(INVALID)
         }
     })
+}
+
+/// In CSS, and the filter `css`: a colour or a number, or nothing for a missing value. What it gives has only
+/// `#`, digits, `a` to `f`, `-`, and `.`, which can end no string, comment, rule, element, or attribute
+/// (specs/029-extension-configuration research R5).
+pub(crate) fn css(value: &Value) -> Result<Value, Error> {
+    if value.is_undefined() || value.is_none() {
+        return Ok(Value::from(""));
+    }
+    let number = value.is_number() && f64::try_from(value.clone()).is_ok_and(f64::is_finite);
+    if number || value.as_str() == Some("") {
+        return Ok(value.clone());
+    }
+    let color = value.as_str().and_then(|text| Color::parse(text).ok());
+    color
+        .map(|color| Value::from(color.as_str()))
+        .ok_or_else(|| wrong("a value that is neither a colour nor a number"))
 }
 
 /// Whether a descriptor of `srcset` is nothing, or a number followed by `w` or `x`.

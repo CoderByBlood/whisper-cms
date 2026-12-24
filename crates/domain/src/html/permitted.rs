@@ -2,6 +2,7 @@
 //! (specs/016-content-rendering data-model.md `PermittedHtml`).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use super::{AddressUse, AttributeName, ElementName, names};
 use crate::configuration::InvalidValue;
@@ -151,13 +152,13 @@ impl Value {
 }
 
 /// The HTML that content may hold: the built-in list, with what the site adds to it. Whatever a
-/// site adds, nothing in it can run script in the page or change the page as a whole.
+/// site adds, nothing in it can run script in the page or change the page as a whole. Clones share it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PermittedHtml {
-    elements: BTreeMap<String, BTreeSet<String>>,
-    everywhere: BTreeSet<String>,
-    added_elements: BTreeMap<ElementName, BTreeSet<AttributeName>>,
-    added_everywhere: BTreeSet<AttributeName>,
+    elements: Arc<BTreeMap<String, BTreeSet<String>>>,
+    everywhere: Arc<BTreeSet<String>>,
+    added_elements: Arc<BTreeMap<ElementName, BTreeSet<AttributeName>>>,
+    added_everywhere: Arc<BTreeSet<AttributeName>>,
 }
 
 impl Default for PermittedHtml {
@@ -178,14 +179,14 @@ impl PermittedHtml {
     /// ```
     #[must_use]
     pub fn built_in() -> Self {
+        let elements = BUILT_IN
+            .iter()
+            .map(|(name, own)| ((*name).to_owned(), owned(own)));
         Self {
-            elements: BUILT_IN
-                .iter()
-                .map(|(name, own)| ((*name).to_owned(), owned(own)))
-                .collect(),
-            everywhere: owned(&EVERYWHERE),
-            added_elements: BTreeMap::new(),
-            added_everywhere: BTreeSet::new(),
+            elements: Arc::new(elements.collect()),
+            everywhere: Arc::new(owned(&EVERYWHERE)),
+            added_elements: Arc::default(),
+            added_everywhere: Arc::default(),
         }
     }
 
@@ -214,21 +215,19 @@ impl PermittedHtml {
                     .to_owned(),
             });
         }
-        let mut all = self.elements;
+        let mut all = Arc::unwrap_or_clone(self.elements);
+        let mut attributes = Arc::unwrap_or_clone(self.everywhere);
+        attributes.extend(everywhere.iter().map(|name| name.as_str().to_owned()));
         for (name, more) in &elements {
             all.entry(name.as_str().to_owned())
                 .or_default()
                 .extend(more.iter().map(|attribute| attribute.as_str().to_owned()));
         }
         Ok(Self {
-            elements: all,
-            everywhere: self
-                .everywhere
-                .into_iter()
-                .chain(everywhere.iter().map(|name| name.as_str().to_owned()))
-                .collect(),
-            added_elements: elements,
-            added_everywhere: everywhere,
+            elements: Arc::new(all),
+            everywhere: Arc::new(attributes),
+            added_elements: Arc::new(elements),
+            added_everywhere: Arc::new(everywhere),
         })
     }
 
@@ -281,19 +280,21 @@ impl PermittedHtml {
         self.elements.keys().map(String::as_str)
     }
 
-    /// The attributes `element` may have, for some value at least.
+    /// The attributes that every permitted element may have, for some value at least.
+    pub fn attributes_everywhere(&self) -> impl Iterator<Item = &str> {
+        self.everywhere.iter().map(String::as_str)
+    }
+
+    /// The attributes `element` may have besides [those of every element](Self::attributes_everywhere), for
+    /// some value at least.
     pub fn attributes<'a>(&'a self, element: &'a str) -> impl Iterator<Item = &'a str> {
-        self.elements
-            .get(element)
-            .into_iter()
-            .flat_map(|own| own.iter().chain(&self.everywhere))
-            .map(String::as_str)
-            .chain(
-                WITH_VALUE
-                    .iter()
-                    .filter(move |(of, _, _)| *of == element)
-                    .map(|(_, name, _)| *name),
-            )
+        let own = self.elements.get(element).into_iter().flatten();
+        own.map(String::as_str).chain(
+            WITH_VALUE
+                .iter()
+                .filter(move |(of, _, _)| *of == element)
+                .map(|(_, name, _)| *name),
+        )
     }
 
     /// What the site added, as settings and their values in a fixed order, for its fingerprint.
