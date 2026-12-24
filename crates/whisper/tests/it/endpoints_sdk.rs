@@ -124,8 +124,9 @@ const TYPES: [&str; 14] = [
 /// The endpoints that need a proof.
 const PROVEN: [&str; 6] = ["github", "shopify", "slack", "standard", "stripe", "token"];
 
-/// Bytes at every edge of what UTF-8 is, each part behind its length, and `1` for each that is UTF-8.
-fn parts() -> (Vec<u8>, String) {
+/// Bytes at every edge of what UTF-8 is, each part behind its length, and `1` for each that is UTF-8. They
+/// are in several messages, so that no handler needs much of its time, however slow the machine is.
+fn parts() -> Vec<(Vec<u8>, String)> {
     let second = [0x7f, 0x80, 0x8f, 0x90, 0x9f, 0xa0, 0xbf, 0xc0];
     let mut all: Vec<Vec<u8>> = vec![Vec::new(), "aü€😀".as_bytes().to_vec()];
     for first in 0..=u8::MAX {
@@ -141,18 +142,21 @@ fn parts() -> (Vec<u8>, String) {
             }
         }
     }
-    let mut message = Vec::new();
-    let mut texts = String::new();
-    for part in all {
-        message.push(u8::try_from(part.len()).unwrap_or(0));
-        texts.push(if std::str::from_utf8(&part).is_ok() {
-            '1'
-        } else {
-            '0'
-        });
-        message.extend(part);
-    }
-    (message, texts)
+    let message = |parts: &[Vec<u8>]| {
+        let mut message = Vec::new();
+        let mut texts = String::new();
+        for part in parts {
+            message.push(u8::try_from(part.len()).unwrap_or(0));
+            texts.push(if std::str::from_utf8(part).is_ok() {
+                '1'
+            } else {
+                '0'
+            });
+            message.extend(part);
+        }
+        (message, texts)
+    };
+    all.chunks(400).map(message).collect()
 }
 
 /// What a server with `package` answers to everything, and what the plugin logged. On a busy machine a
@@ -206,13 +210,12 @@ fn everything(address: SocketAddr) -> Vec<Reply> {
         &[],
         &[0xff; 64],
     ));
-    replies.push(call(
-        address,
-        "POST",
-        &format!("{AT}texts"),
-        &[],
-        &parts().0,
-    ));
+    let texts = format!("{AT}texts");
+    replies.extend(
+        parts()
+            .iter()
+            .map(|(message, _)| call(address, "POST", &texts, &[], message)),
+    );
     for name in PROVEN {
         let headers = signed(name, SECRET, b"paid", Timestamp::now());
         let headers: Vec<_> = headers
@@ -277,7 +280,9 @@ fn right(replies: &[Reply]) {
     assert_eq!(next().text(), format!("{told}{sum}|paid ü"));
     let told = format!("POST|{AT}echo/a/b|20|a|b|-|-||-|-|-|-|64|16320|-");
     assert_eq!(next().text(), told);
-    assert_eq!(next().text(), parts().1);
+    for (_, texts) in parts() {
+        assert_eq!(next().text(), texts);
+    }
     for name in PROVEN {
         let reply = next();
         assert_eq!((reply.status, &*reply.text()), (200, "paid"), "{name}");
