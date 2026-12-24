@@ -9,14 +9,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use domain::extension::{Capability, Need};
+use serde_json::json;
 use testkit::http::Connection;
-use testkit::packages::Package;
 use testkit::packages::services::{Calling, Made};
+use testkit::packages::{Package, modules};
 use testkit::service::Answering;
 
 use crate::callers::{endpoint, post};
 use crate::endpoints_timing::{p95, served};
 use crate::events_timing::best;
+use crate::extensions::acme;
 use crate::proposals::site;
 use crate::serve_timing::{MEASURING, SLACK, over, usage};
 use crate::services::{SENT, declared, head, plugin, service};
@@ -36,6 +39,24 @@ fn after_pages(id: &str, hosts: &[&str], calls: &[Made<'_>]) -> (String, Package
     (id.to_owned(), plugin(id, &services, &calling))
 }
 
+/// The plugin `id` that is told of each page like those of [`after_pages`], with as much memory, and
+/// knows nothing of services.
+fn without_services(id: &str) -> (String, Package) {
+    let module = modules::text(&format!(
+        r#"(module
+            (import "whispercms:log" "write" (func $write (param i32 i32 i32) (result i32)))
+            (memory (export "memory") 19)
+            (func (export "whispercms_event") (param $event i32) (param i32)
+                (if (i32.eq (local.get $event) (i32.const {SENT})) (then))))"#,
+    ));
+    let plugin = Package::plugin(id, "1.0.0")
+        .requesting(Capability::Log, Need::Optional)
+        .requesting(Capability::ObserveRequests, Need::Optional)
+        .subscribing(&["response.sent"])
+        .with("module.wasm", &module);
+    (id.to_owned(), plugin.signed(&acme()).expect("not signed"))
+}
+
 /// SC-001, as far as one version can tell: pages of a site whose plugin has a service, which it does not
 /// call, cost what they cost with a plugin that has none. Three starts of each kind are compared, as in
 /// `events_timing`.
@@ -46,10 +67,23 @@ fn services_cost_those_who_read_pages_nothing() {
     let sites: Vec<(Site, Serving)> = [false, true, false, true, false, true]
         .into_iter()
         .map(|has| {
-            let hosts: &[&str] = if has { &[&host] } else { &[] };
-            served(&[after_pages("acme/shop", hosts, &[])])
+            let shop = if has {
+                after_pages("acme/shop", &[&host], &[])
+            } else {
+                without_services("acme/shop")
+            };
+            served(&[shop])
         })
         .collect();
+    for (_, server) in &sites {
+        // A site whose plugin is refused would be measured without any.
+        let extensions = &server.report["extensions"];
+        assert_eq!(extensions["refused"], json!([]));
+        assert_eq!(
+            extensions["handlers"][0]["extensions"],
+            json!(["acme/shop"])
+        );
+    }
     let servers: [&Serving; 6] = std::array::from_fn(|at| &sites.get(at).unwrap().1);
     let [first, has_first, second, has_second, third, has_third] = best(servers, 11);
     println!(
