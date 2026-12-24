@@ -18,6 +18,7 @@ use domain::extension::{
 use domain::plugin_event::{
     Declaration, EventShape, LocalEventName, PluginEventName, ValueName, ValueUse,
 };
+use domain::service::{Service, ServiceHost, Services};
 use domain::template::TemplateLanguage;
 use domain::theme::{Route, Routes};
 use testkit::fakes::{
@@ -54,6 +55,7 @@ fn project(language: Language, settings: RawSettings, host: &str) -> FakeProject
                 emits: BTreeMap::new(),
                 listens: BTreeMap::new(),
                 endpoints: Endpoints::default(),
+                services: Services::default(),
                 routes: None,
                 host_interface,
             })
@@ -666,6 +668,39 @@ fn a_build_declares_the_endpoints_and_requests_what_they_need() -> Result<(), Bu
     let text = String::from_utf8_lossy(&text);
     assert!(
         text.contains("[endpoints.calendar]\nmethod = \"GET\"\npath = \"events.ics\"\n"),
+        "{text}"
+    );
+    Ok(())
+}
+
+/// specs/028-outbound-network FR-028.
+#[test]
+fn a_build_declares_the_services_and_requests_what_they_need() -> Result<(), BuildError> {
+    let host = ServiceHost::parse("api.mail.example").ok();
+    let all = BTreeMap::from_iter(host.zip(Some(Service::default())));
+    let services = Services::new(all).unwrap_or_default();
+    let mut project = project(Language::Rust, raw(), "^0.3.5");
+    let module = modules::text("(module (func (export \"whispercms_outcome\") (param i32 i32)))");
+    if let Ok(built) = &mut project.compiled {
+        built.module.clone_from(&module);
+        built.services = services.clone();
+    }
+    let mut bench = Bench::new(project);
+    let mut shape = modules::outcome_shape();
+    let event = shape
+        .exports
+        .first()
+        .map(|(_, item)| ("whispercms_event".to_owned(), item.clone()));
+    shape.exports.extend(event);
+    bench.modules = FakeModuleReader::default().shaping(&module, shape);
+    let report = bench.build()?;
+    assert_eq!(report.manifest.services, services);
+    let capability = report.manifest.capabilities.get(&Capability::CallServices);
+    assert_eq!(capability, Some(&Need::Required));
+    let text = bench.file(PackagePath::MANIFEST).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    assert!(
+        text.contains("\n[services.\"api.mail.example\"]\n"),
         "{text}"
     );
     Ok(())

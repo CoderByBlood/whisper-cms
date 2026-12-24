@@ -315,6 +315,20 @@ pub(super) const OF_ENDPOINTS: Handler = Handler {
     ],
 };
 
+/// The handler of the outcomes of calls to services.
+pub(super) const OF_OUTCOMES: Handler = Handler {
+    entry: EntryPoint::Outcome,
+    does: ["declares services", "declares no service"],
+    codes: [
+        ProblemCode::ServicesWithoutHandler,
+        ProblemCode::HandlerWithoutServices,
+    ],
+    help: [
+        "`[services]`",
+        "declare each service that it calls in `[services]` of extension.toml",
+    ],
+};
+
 impl Handler {
     /// The problem of the module at `path`, of `shape`, that exports it and is not `wanted` to, or the
     /// reverse.
@@ -365,6 +379,8 @@ pub(super) struct Wanted {
     pub(super) handles: Option<bool>,
     /// Whether it has endpoints.
     pub(super) answers: Option<bool>,
+    /// Whether it calls services.
+    pub(super) calls: Option<bool>,
 }
 
 impl Wanted {
@@ -375,6 +391,7 @@ impl Wanted {
             requests: Some(manifest.capabilities.clone()),
             handles: Some(!manifest.events.is_empty() || !manifest.listens.is_empty()),
             answers: Some(!manifest.endpoints.is_empty()),
+            calls: Some(!manifest.services.is_empty()),
         }
     }
 }

@@ -33,6 +33,12 @@ impl SecretName {
         Self::checked(value.into())
     }
 
+    /// The name of the password for the proxy that the server reaches others through.
+    #[must_use]
+    pub fn proxy_password() -> Self {
+        Self("outbound.proxy.password".to_owned())
+    }
+
     /// The checks of [`SecretName::new`], kept out of the generic function.
     fn checked(value: String) -> Result<Self, InvalidValue> {
         let length = value.chars().count();

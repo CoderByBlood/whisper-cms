@@ -6,6 +6,7 @@
 use std::cell::RefCell;
 use std::time::Duration;
 
+use application::extensions::outbound::{HandlerPlace, NoPlace, ServiceCaller};
 use application::extensions::{
     AnswerFacts, During, EndpointAsked, EndpointOutcome, Invocation, Keys, Need, Occurrence,
     Registered, Reply, RequestFacts, RequestPhases, SecretProblem, SentFacts, endpoint_table,
@@ -78,7 +79,7 @@ fn found<'a>(table: &'a EndpointTable, path: &str, method: &str) -> Found<'a> {
 }
 
 /// The request to `bus` whose message is `message`.
-fn asked(bus: &Bus, message: &[u8]) -> EndpointAsked {
+fn asked<V: ServiceCaller>(bus: &Bus<FakeSandbox, V>, message: &[u8]) -> EndpointAsked {
     let found = found(bus.endpoints().table(), PAID, "POST");
     let message = Proven::needless(found.endpoint, message.to_vec()).unwrap();
     EndpointAsked::new(&found, &asking(), Timestamp::UNIX_EPOCH, message)
@@ -86,7 +87,17 @@ fn asked(bus: &Bus, message: &[u8]) -> EndpointAsked {
 
 /// All phases of a request to the endpoint of the shop, what became of it, and what a developer is
 /// shown.
-pub fn call(bus: &Bus) -> (EndpointOutcome, Vec<(&'static str, String)>) {
+pub fn call<V: ServiceCaller>(
+    bus: &Bus<FakeSandbox, V>,
+) -> (EndpointOutcome, Vec<(&'static str, String)>) {
+    call_at(bus, &mut NoPlace)
+}
+
+/// The same for a handler that has `place`.
+pub fn call_at<V: ServiceCaller>(
+    bus: &Bus<FakeSandbox, V>,
+    place: &mut impl HandlerPlace,
+) -> (EndpointOutcome, Vec<(&'static str, String)>) {
     let observed = bus.observe(|| {
         let request = RequestFacts {
             query: None,
@@ -104,7 +115,7 @@ pub fn call(bus: &Bus) -> (EndpointOutcome, Vec<(&'static str, String)>) {
         headers: vec![],
     };
     let asked = asked(bus, b"\0 a message");
-    let (answered, outcome) = bus.endpoint(proposed, asked, |outcome| outcome, facts);
+    let (answered, outcome) = bus.endpoint(proposed, asked, place, |outcome| outcome, facts);
     let (applied, trace) = bus.apply(answered, Made::Endpoint);
     let sent = SentFacts {
         status: 200,
@@ -353,8 +364,14 @@ fn an_endpoint_that_is_not_registered_fails() {
             status: 500,
             headers: vec![],
         };
-        bus.endpoint(proposed, request.clone(), |outcome| outcome, facts)
-            .1
+        bus.endpoint(
+            proposed,
+            request.clone(),
+            &mut NoPlace,
+            |outcome| outcome,
+            facts,
+        )
+        .1
     };
     let without = bus(&[SHOP], FakeSandbox::default());
     assert!(without.endpoint_sandbox().is_none());
@@ -481,4 +498,13 @@ fn the_handler_of_an_endpoint_is_in_a_phase_of_its_own() {
     let during = std::hint::black_box(During::Endpoint);
     assert_eq!(during.phase(), Phase::Endpoint);
     assert!(during.of_a_request());
+    // So is that of an outcome, whose call can have come from elsewhere (specs/028).
+    for of_a_request in [true, false] {
+        let during = std::hint::black_box(During::Outcome { of_a_request });
+        assert_eq!(
+            (during.phase(), during.as_str()),
+            (Phase::Outcome, "outcome")
+        );
+        assert_eq!(during.of_a_request(), of_a_request);
+    }
 }

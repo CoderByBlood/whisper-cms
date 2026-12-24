@@ -543,6 +543,8 @@ fn trusted_readers_have_telemetry_names() {
     assert_eq!(TrustedReader::CommitSigner.as_str(), "commit_signer");
     assert_eq!(TrustedReader::ModelGateway.as_str(), "model_gateway");
     assert_eq!(TrustedReader::EndpointProofs.as_str(), "endpoint_proofs");
+    assert_eq!(TrustedReader::ServiceKeys.as_str(), "service_keys");
+    assert_eq!(TrustedReader::OutboundProxy.as_str(), "outbound_proxy");
 }
 
 #[test]

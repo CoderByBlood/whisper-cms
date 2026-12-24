@@ -7,6 +7,7 @@ use application::extensions::{Call, Invocation, LookupRefusal, RouteCall, Surrou
 use domain::extension::{Access, Capability, Ending, EntryPoint, HostCall, InvocationLimits, Need};
 use domain::plugin_event::EmitRefusal;
 use domain::proposal::ProposalRefusal;
+use domain::service::CallRefusal;
 use domain::theme::{AnswerLimits, LookupLimits};
 
 use super::verdict;
@@ -46,6 +47,7 @@ pub fn check(surroundings: &mut impl Surroundings) -> Result<(), String> {
     let proposal = br#"{"status":410}"#;
     let proposed = surroundings.propose(HostCall::ResponsePropose, proposal);
     let emitted = surroundings.emit(super::emitting::EVENT.as_bytes());
+    let called = surroundings.call_service(super::calling::HEAD.as_bytes(), b"");
     verdict(
         "Surroundings",
         [
@@ -93,6 +95,10 @@ pub fn check(surroundings: &mut impl Surroundings) -> Result<(), String> {
             (
                 emitted == Err(EmitRefusal::NotDeclared),
                 "a theme must not be able to emit anything",
+            ),
+            (
+                called == Err(CallRefusal::Service),
+                "a theme must not be able to call a service",
             ),
         ],
     )

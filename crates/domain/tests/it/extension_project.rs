@@ -16,6 +16,7 @@ use domain::plugin_event::{
     Declaration, EventShape, LocalEventName, PluginEventName, ValueName, ValueUse,
 };
 use domain::proposal::{AcceptanceRule, AcceptanceRules};
+use domain::service::{Service, ServiceHost, Services, WrittenService};
 use domain::theme::{Route, Routes};
 
 type TestResult = Result<(), String>;
@@ -59,6 +60,7 @@ fn built(handled: &[EventName]) -> Result<Built, String> {
         emits: BTreeMap::new(),
         listens: BTreeMap::new(),
         endpoints: Endpoints::default(),
+        services: Services::default(),
         routes: None,
         host_interface: HostRequirement::parse("^0.3").map_err(|error| error.to_string())?,
     })
@@ -221,8 +223,9 @@ fn every_invalid_setting_is_reported_together() {
         unknown.as_deref(),
         Some(
             "`package.metadata.whispercms.optional` names `logs`, which is not a capability of \
-             this version of WhisperCMS; it has `add-scripts`, `emit-events`, `log`, `observe-requests`, \
-             `propose-responses`, `read-content`, `serve-endpoints`"
+             this version of WhisperCMS; it has `add-scripts`, `call-services`, `emit-events`, `log`, \
+             `observe-requests`, `propose-responses`, `read-content`, `serve-endpoints`, \
+             `wait-for-services`"
         )
     );
     assert_eq!(
@@ -578,6 +581,7 @@ fn telling(handled: &[EventName], emits: bool, listens: &[&str]) -> Result<Built
         emits: emits.then_some((own, declaration)).into_iter().collect(),
         listens: listens?,
         endpoints: Endpoints::default(),
+        services: Services::default(),
         ..built(handled)?
     })
 }
@@ -726,5 +730,69 @@ fn a_plugin_with_endpoints_requests_them_and_says_what_they_are() -> TestResult 
             ]
         );
     }
+    Ok(())
+}
+
+/// specs/028-outbound-network contracts/sdk.md, *Build*.
+#[test]
+fn a_plugin_with_services_requests_them_and_waiting_and_says_what_they_are() -> TestResult {
+    let calling = |waits: &[bool]| -> Result<Built, String> {
+        let all: Result<BTreeMap<_, _>, String> = waits
+            .iter()
+            .enumerate()
+            .map(|(number, waits)| {
+                let host = ServiceHost::parse(&format!("s{number}.example"));
+                let written = WrittenService {
+                    waits: *waits,
+                    ..WrittenService::default()
+                };
+                let service =
+                    Service::read(&written).map_err(|problems| format!("{problems:?}"))?;
+                Ok((host.map_err(|error| error.to_string())?, service))
+            })
+            .collect();
+        let services = Services::new(all?).map_err(|error| error.to_string())?;
+        Ok(Built {
+            services,
+            ..telling(&[], true, &[])?
+        })
+    };
+    let call = (Capability::CallServices, Need::Required);
+    let emit = (Capability::EmitEvents, Need::Required);
+    let wait = |need| (Capability::WaitForServices, need);
+    for (waits, optional, requested) in [
+        (&[false, false][..], &[][..], vec![call, emit]),
+        (&[false, true], &[], vec![call, emit, wait(Need::Required)]),
+        (
+            &[true],
+            &["wait-for-services"],
+            vec![call, emit, wait(Need::Optional)],
+        ),
+        (
+            &[false],
+            &["call-services"],
+            vec![(Capability::CallServices, Need::Optional), emit],
+        ),
+    ] {
+        let optional = optional
+            .iter()
+            .map(|one: &&str| (*one).to_owned())
+            .collect();
+        let raw = RawSettings { optional, ..raw() };
+        let built = calling(waits)?;
+        let manifest = compose(&settings(&raw)?, &built, &shape(Vec::new()))
+            .map_err(|problems| format!("{problems:?}"))?;
+        assert_eq!(manifest.services, built.services);
+        assert_eq!(manifest.host.to_string(), "^0.3.5");
+        let requests: Vec<_> = manifest.capabilities.into_iter().collect();
+        assert_eq!(requests, requested, "{waits:?}");
+    }
+    // Nobody can do without what is not used.
+    let raw = RawSettings {
+        optional: vec!["wait-for-services".to_owned()],
+        ..raw()
+    };
+    let refused = compose(&settings(&raw)?, &calling(&[false])?, &shape(Vec::new()));
+    assert_eq!(refused.map_err(|problems| problems.len()), Err(1));
     Ok(())
 }

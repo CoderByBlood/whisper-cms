@@ -2,6 +2,7 @@
 //! (specs/020-extension-packages).
 
 pub mod modules;
+pub mod services;
 
 use std::collections::BTreeMap;
 use std::fs;

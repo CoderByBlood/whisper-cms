@@ -112,7 +112,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Web Server** | HTTP server routing page requests to Theme handlers and endpoint routes to Plugins, and triggering event dispatch to Plugins. |
 | **Startup Flow** | Deterministic initialization sequence: read local instance settings → open or clone the Git repository and verify commit signers → validate site configuration → ingest content into the content index → verify and register extensions → start the web server. |
 | **Delivery Flow** | Request-handling lifecycle: ingress validation → resolution to a page kind → plugin events → the theme's handler → template rendering → response streaming. |
-| **Request/Response Cycle** | The response-time-sensitive handling of a single visitor request, from ingress to the completed response. No model interaction takes place within it. |
+| **Request/Response Cycle** | The response-time-sensitive handling of a single visitor request, from ingress to the completed response. No page request performs or waits for a model interaction. |
 | **Request Path** | The code that executes within the request/response cycle, including the plugin and theme handlers invoked for a request. |
 | **Sandbox** | Isolated execution context for untrusted plugin or theme code, provided by WebAssembly. |
 | **WebAssembly (WASM)** | A portable binary format executed in a sandbox with isolated memory and no ambient access to the host. WhisperCMS uses it to isolate all extension code. |
@@ -144,13 +144,16 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Endpoint** | An address at which a plugin itself answers, declared in `endpoints` of its manifest, for example for a webhook, a callback, or a calendar; also *endpoint route*. It is below `/_whisper/plugins/`, registered at startup, and needs `serve-endpoints` (AD-105). |
 | **Caller** | Whoever sends a request to an endpoint: a service, a program, or a script. It is no identity of WhisperCMS. |
 | **Message** | The body of a `POST` to an endpoint. It is read in full before the plugin runs (AD-106), and can come twice. |
+| **Service** | A host outside WhisperCMS that a plugin calls, declared in `services` of its manifest and granted by the policy (AD-109). It may be or use a model (AD-112). |
+| **Call** | What a plugin sends to a service, made by WhisperCMS after the handler that hands it over. It can take several attempts, be lost, and arrive twice. |
+| **Outcome** | What came of a call: an answer, or the kind of its failure. The plugin is told in the phase of that name. |
 | **Proof** | What shows that a message comes from who has the shared secret: a signature of the message, or a token in a header. WhisperCMS checks it (AD-107). |
 | **Extension Host** | The runtime adapter managing package verification, sandbox lifecycle, capability enforcement, host services, and communication with extensions. |
 | **Capability** | The right to use one part of what the host interface offers (e.g., writing to the log, and later outbound network, extension data storage, or model access). An extension has it only if its manifest requests it and the policy grants it (AD-079). |
 | **Grant** | What the policy of a site gives an extension, by its full name, in a file of the kind `grants`. |
 | **Invocation** | One call of an extension by the host, in a new instance, with limits on work, time, and memory. |
 | **Quarantine** | The time in which an extension that failed repeatedly is not invoked; it ends with a trial that succeeds (AD-080). |
-| **Outbound Network Service** | The capability-gated host service through which extensions make outbound requests: time-bounded, circuit-broken, outside the request path unless explicitly granted with a strict time budget, and never a route to a model. |
+| **Outbound Network Service** | The capability-gated host service through which extensions make outbound requests: time-bounded, circuit-broken, outside the request path unless explicitly granted with a strict time budget. A grant is honored whatever the service is; it is no way to the model gateway. |
 | **Extension Package** | A folder with everything an extension consists of: manifest, module, a theme's templates and assets, the list of the files with their SHA-256, and the signature over that list (AD-074). |
 | **Package Fingerprint** | The SHA-256 of a package's list of files, written `sha256:<hex>`. It identifies the package with all its contents. |
 | **Package Signature** | The publisher's signature over an extension package's list of files, verified on install and on every load; an unsigned or mismatched package is not loaded. |
@@ -165,7 +168,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Emitter** | The plugin that declares an event and alone can emit it. What its handler leaves of its share pays for the handlers of the event (AD-104). |
 | **Subscriber** | A plugin that handles an event. For a plugin event, it gets only the values that its manifest names (AD-103). |
 | **Handler** | Extension code invoked by the host for an event (plugins) or a route (themes). For an event the host calls the export `whispercms_event`; with the SDK, a handler is an ordinary function of the author's that takes its event's data as a typed value, registered by event name with `plugin!` in Rust, or exported under its event's name in AssemblyScript. |
-| **Phase** | One of the steps of a request, each once and in this order: observe, propose, answer, apply, finalize; *endpoint* in the place of *answer* for a request to an endpoint; and start and system outside requests. Each allows some host calls (AD-081). |
+| **Phase** | One of the steps of a request, each once and in this order: observe, propose, answer, apply, finalize; *endpoint* in the place of *answer* for a request to an endpoint; and start, system, and outcome outside requests. Each allows some host calls (AD-081). |
 | **Dispatch** | Running the handlers of one event, one after another in the order of the extensions' names, each within its share of the budget. |
 | **Response Proposal** | A suggestion a plugin makes for the response being served: a status, a redirect, a header, or an insertion. The host checks it when it is made, the theme accepts or discards it, and it never persists (AD-097). |
 | **Insertion** | A response proposal that puts an entry of the head, HTML, or a script at one of four places of a page, perhaps only under conditions (AD-097). |
@@ -188,7 +191,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Agent Runtime** | The runtime adapter that schedules and supervises agent tasks. |
 | **Model** | An AI model an agent interacts with. External to the core and optional. |
 | **Model Gateway** | The outbound adapter (`adapter-models`) that is the only route from an agent to a model. It applies capability, policy, credential, and usage controls and is not available on the request path. |
-| **Model-Free Request Path** | The invariant that no model interaction takes place within the request/response cycle. |
+| **Model-Free Request Path** | The invariant that neither the core nor a handler of a page request performs or waits for a model interaction. A plugin's endpoint may wait for a service that an administrator granted it to wait for. |
 
 ## 12.6 Security and Policy Concepts
 
@@ -240,7 +243,7 @@ This glossary defines important terms and concepts used throughout WhisperCMS ar
 | **Git Boundary** | Separates admin and server runtimes; all synchronization, including change-proposal review, occurs through Git commits, never direct API calls. |
 | **Ingress Boundary** | Separates external HTTP world from the trusted server runtime. |
 | **Extension Boundary** | Isolates untrusted plugin and theme execution in WebAssembly sandboxes. |
-| **Model Boundary** | Separates models from the system; crossed only by agent tasks through the model gateway. |
+| **Model Boundary** | Separates models from the system; crossed by agent tasks only through the model gateway, and by plugins only as calls to a granted service. |
 | **Admin Client Boundary** | Enforces separation between the admin UI and the trusted backend. |
 | **Secret Boundary** | Restricts sensitive data (keys, tokens) to trusted components only. |
 

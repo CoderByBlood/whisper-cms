@@ -10,6 +10,8 @@ mod content_render;
 mod extension;
 mod init;
 mod instance;
+mod outbound;
+mod proxy;
 mod rebuild_index;
 mod redirect_list;
 mod report;

@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use testkit::http::{Reply, get};
 
@@ -63,7 +63,12 @@ impl Serving {
     pub fn at(site: &Site, listen: &str, args: &[&str]) -> Self {
         let mut all = vec!["serve", "--listen", listen, "--format", "json"];
         all.extend(args);
-        let mut child = whisper(site, &all, &[]).spawn().unwrap();
+        Self::running(whisper(site, &all, &[]))
+    }
+
+    /// Starts `command`, which is `whisper serve --format json`, and waits until it serves.
+    pub fn running(mut command: Command) -> Self {
+        let mut child = command.spawn().unwrap();
         let mut output = BufReader::new(child.stdout.take().unwrap());
         let mut line = String::new();
         output.read_line(&mut line).unwrap();
@@ -105,7 +110,19 @@ impl Serving {
     /// What it logged, once each of `parts` is in it. What it does not log in time is told by the
     /// assertion of the test.
     pub fn log_with(&self, parts: &[&str]) -> String {
-        for _ in 0..200 {
+        self.log_within(Duration::from_secs(10), parts)
+    }
+
+    /// The same, when a plugin is told only after its call was tried three times: that takes twelve
+    /// seconds between the tries, and on Windows each may take many more. A test may take two minutes.
+    pub fn log_after_repeats(&self, parts: &[&str]) -> String {
+        self.log_within(Duration::from_secs(90), parts)
+    }
+
+    /// What it logged, once each of `parts` is in it, or after `time`.
+    fn log_within(&self, time: Duration, parts: &[&str]) -> String {
+        let began = Instant::now();
+        while began.elapsed() < time {
             let log = self.log();
             if parts.iter().all(|part| log.contains(part)) {
                 return log;

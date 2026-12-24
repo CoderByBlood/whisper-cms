@@ -134,13 +134,17 @@ pub fn shown(theme: Option<&str>, packages: &[(&str, &Package)]) -> Site {
     let site = site(packages);
     let grants: Vec<_> = packages
         .iter()
-        .map(|(id, _)| {
-            let all: Vec<_> = Capability::ALL
-                .iter()
-                .map(|one| format!("\"{one}\""))
-                .collect();
+        .map(|(id, package)| {
+            let services = services(package);
+            // These need hosts, and only plugins with services can have any.
+            let all = Capability::ALL.iter().filter(|one| match one {
+                Capability::CallServices => !services.is_empty(),
+                Capability::WaitForServices => services.contains("wait = true"),
+                _ => true,
+            });
+            let all: Vec<_> = all.map(|one| format!("\"{one}\"")).collect();
             format!(
-                "\n[grants.\"{id}\"]\ncapabilities = [{}]\nscripts = [\"{SCRIPTS}\"]\n",
+                "\n[grants.\"{id}\"]\ncapabilities = [{}]\nscripts = [\"{SCRIPTS}\"]\n{services}",
                 all.join(", ")
             )
         })
@@ -155,6 +159,29 @@ pub fn shown(theme: Option<&str>, packages: &[(&str, &Package)]) -> Site {
     }
     site.commit("main", &files);
     site
+}
+
+/// The line that grants `package` every service that it declares, as tests have them: internal, not
+/// encrypted, and to be waited for if it says so. Nothing for a package without services.
+fn services(package: &Package) -> String {
+    let manifest = package.text("extension.toml");
+    let tables = manifest.split("\n[").filter_map(|table| {
+        let (host, rest) = table.strip_prefix("services.\"")?.split_once("\"]")?;
+        let wait = if rest.contains("\nwait = true") {
+            ", wait = true"
+        } else {
+            ""
+        };
+        Some(format!(
+            "{{ host = \"{host}\", internal = true, encrypted = false{wait} }}"
+        ))
+    });
+    let services: Vec<_> = tables.collect();
+    if services.is_empty() {
+        String::new()
+    } else {
+        format!("services = [{}]\n", services.join(", "))
+    }
 }
 
 /// `package`, which also writes to the log.

@@ -17,6 +17,7 @@ use crate::plugin_event::{
 use crate::policy::ExtensionId;
 use crate::proposal::{AcceptanceRules, ScriptSources};
 use crate::repository::RepositoryPath;
+use crate::service::{Service, ServiceHost, Services};
 use crate::template::TemplateLanguage;
 use crate::theme::Routes;
 
@@ -186,6 +187,8 @@ pub struct Manifest {
     pub listens: BTreeMap<PluginEventName, PluginSubscription>,
     /// Its endpoints, which only a plugin has (specs/027-plugin-endpoints).
     pub endpoints: Endpoints,
+    /// The services it calls, which only a plugin does (specs/028-outbound-network).
+    pub services: Services,
     /// The routes it answers: every theme has some, and no plugin (feature 25).
     pub routes: Option<Routes>,
     /// The language its templates are written in; themes only (feature 23).
@@ -222,10 +225,20 @@ impl Manifest {
             emits: BTreeMap::new(),
             listens: BTreeMap::new(),
             endpoints: Endpoints::default(),
+            services: Services::default(),
             routes: None,
             template_language: None,
             accepts: AcceptanceRules::default(),
         })
+    }
+
+    /// Whether it calls services and may learn of visitors: through what they ask for, through messages to
+    /// its endpoints, or from another plugin (specs/028-outbound-network FR-005).
+    #[must_use]
+    pub fn tells_of_visitors(&self) -> bool {
+        let learns = [Capability::ObserveRequests, Capability::ServeEndpoints];
+        let learns = learns.iter().any(|one| self.capabilities.contains_key(one));
+        !self.services.is_empty() && (learns || !self.listens.is_empty())
     }
 
     /// The extension's publisher and name.
@@ -328,6 +341,7 @@ impl Manifest {
             format!("\n[listens.\"{name}\"]\nneed = {need}\n{values}")
         });
         let endpoints = self.endpoints.all().iter().map(endpoint_table);
+        let services = self.services.all().iter().map(service_table);
         let mut refused = self.accepts.refused().peekable();
         let accepts = refused.peek().map(|_| "\n[accepts]\n".to_owned());
         let refused = refused.map(|rule| format!("{} = false\n", rule.key()));
@@ -337,6 +351,7 @@ impl Manifest {
             .chain(emits)
             .chain(listens)
             .chain(endpoints)
+            .chain(services)
             .chain(accepts.into_iter().chain(refused))
             .collect()
     }
@@ -373,6 +388,24 @@ fn endpoint_table((name, endpoint): (&EndpointName, &Endpoint)) -> String {
         .into_iter()
         .filter_map(|(key, value)| value.map(|value| format!("{key} = {value}\n")));
     std::iter::once(format!("\n[endpoints.{name}]\n"))
+        .chain(settings)
+        .collect()
+}
+
+/// The table of a service: what it says of it.
+fn service_table((host, service): (&ServiceHost, &Service)) -> String {
+    let lines = [
+        (
+            "description",
+            service.description().map(|text| quoted(text.as_str())),
+        ),
+        ("key", service.key().map(ToString::to_string)),
+        ("wait", service.waits().then(|| "true".to_owned())),
+    ];
+    let settings = lines
+        .into_iter()
+        .filter_map(|(key, value)| value.map(|value| format!("{key} = {value}\n")));
+    std::iter::once(format!("\n[services.\"{host}\"]\n"))
         .chain(settings)
         .collect()
 }

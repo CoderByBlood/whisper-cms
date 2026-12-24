@@ -10,11 +10,13 @@ use std::path::{Path, PathBuf};
 use application::extensions::{RawSettings, ToolchainError};
 use domain::extension::project::Built;
 use domain::extension::{EventName, HostInterface, HostRequirement};
+use domain::service::Services;
 use domain::theme::Routes;
 use serde_json::Value;
 
 use crate::assemblyscript_endpoints::Served;
 use crate::assemblyscript_events::{Classes, InOrder};
+use crate::assemblyscript_services;
 use crate::cargo::{accepted, names, text};
 use crate::module::{facts, routes};
 use crate::run::{failed, replace_file, run, unique};
@@ -223,10 +225,11 @@ pub fn export(event: EventName) -> String {
     })
 }
 
-/// What a project declares of events of plugins and of endpoints.
+/// What a project declares of events of plugins, of endpoints, and of services.
 struct Declarations {
     classes: Classes,
     served: Served,
+    services: Services,
 }
 
 /// The module of the `AssemblyScript` project at `project`: compiled alone to read its exports,
@@ -241,7 +244,13 @@ pub fn compile(node: &Path, project: &Path) -> Result<Built, ToolchainError> {
             let plugin = matches!(kind, Project::Plugin);
             let classes = Classes::read(project, plugin)?;
             let served = Served::read(project, plugin, classes.handlers())?;
-            Ok((kind, Declarations { classes, served }))
+            let services = assemblyscript_services::read(project, plugin)?;
+            let declared = Declarations {
+                classes,
+                served,
+                services,
+            };
+            Ok((kind, declared))
         })
         .and_then(|(kind, declared)| {
             let range = match kind {
@@ -293,6 +302,7 @@ pub fn compile(node: &Path, project: &Path) -> Result<Built, ToolchainError> {
                 emits: declared.classes.declared.emits,
                 listens: declared.classes.declared.listens,
                 endpoints: declared.served.declared,
+                services: declared.services,
                 routes: exported.routes,
                 host_interface: tools.host_interface,
             })
@@ -423,7 +433,11 @@ fn handled(
     module: &[u8],
     declared: &Declarations,
 ) -> Result<(BTreeSet<EventName>, bool), ToolchainError> {
-    let Declarations { classes, served } = declared;
+    let Declarations {
+        classes,
+        served,
+        services,
+    } = declared;
     let exports = facts(module).exports;
     let names: Vec<(String, EventName)> = EventName::ALL
         .iter()
@@ -435,6 +449,7 @@ fn handled(
         .filter(|name| names.iter().all(|(known, _)| known != *name))
         .filter(|name| classes.handlers().all(|handler| handler != **name))
         .filter(|name| !served.answers(name))
+        .filter(|name| services.is_empty() || *name != assemblyscript_services::HANDLER)
         .collect();
     let handled = names
         .iter()
@@ -447,14 +462,16 @@ fn handled(
         format!(
             "`{SOURCE}` exports `{name}`, which is not an event; the events are {}, and a plugin \
              may also export `{START}`, a handler for each event of another plugin that \
-             `whispercms.listens` of `package.json` names, and a function for each endpoint of its \
-             `whispercms.endpoints`",
-            listed.join(", ")
+             `whispercms.listens` of `package.json` names, a function for each endpoint of its \
+             `whispercms.endpoints`, and `{}` when it has `whispercms.services`",
+            listed.join(", "),
+            assemblyscript_services::HANDLER
         )
     });
     let refused: Vec<String> = refused
         .chain(classes.unhandled(&exports))
         .chain(served.unanswered(&exports))
+        .chain(assemblyscript_services::untold(services, &exports))
         .collect();
     if refused.is_empty() {
         Ok((handled, start))
@@ -493,6 +510,7 @@ fn generated(handled: &BTreeSet<EventName>, start: bool, declared: &Declarations
         );
     }
     text.extend(declared.served.entry());
+    text.extend(assemblyscript_services::entry(&declared.services));
     if start {
         text.push_str("\nexport function whispercms_start(): void {\n  start(handlers);\n}\n");
     }

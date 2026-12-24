@@ -11,11 +11,12 @@ use domain::extension::{Capability, InvocationLimits};
 use domain::proof::{ProofKey, Proven, SecretLabel, Unproven};
 use jiff::Timestamp;
 
-use super::super::endpoints::{self, EndpointAsked, WithMessage};
-use super::super::invoke::invoke_judged;
+use super::super::endpoints::{self, EndpointAsked};
+use super::super::outbound::Origin;
 use super::super::{
     Call, ExtensionStates, Invocable, Invocation, InvokePorts, Judged, RequestFacts, Sandbox,
 };
+use super::services::{Handled, Played};
 use super::{joined, result};
 use crate::proposals::{Collector, InsertionMarkup, KeptSnippets, Proposing};
 use crate::telemetry::Metrics;
@@ -71,12 +72,14 @@ impl Refused {
     }
 }
 
-/// Answers what is `asking` as a server with this one `extension` does.
+/// Answers what is `asking` as a server with this one `extension` does, with the services that are
+/// `played`.
 pub(super) fn ask<S, T, M, X, N>(
     invoke: &InvokePorts<'_, S, T, M>,
     proposing: &Proposing<X, N>,
     extension: &Invocable<'_, S::Module>,
     asking: &Asking<'_>,
+    played: Played,
 ) -> StepResult
 where
     S: Sandbox,
@@ -116,7 +119,7 @@ where
     };
     let asked = EndpointAsked::new(&found, &request, asking.moment, message);
     let asked = (&found, asked, &*sent.method, asking.now);
-    answered(invoke, proposing, extension, asked)
+    answered(invoke, proposing, extension, asked, played)
 }
 
 /// The headers of the request to `endpoint`: those of the proof, if it is signed, and those of the test,
@@ -187,6 +190,7 @@ fn answered<S, T, M, X, N>(
     proposing: &Proposing<X, N>,
     extension: &Invocable<'_, S::Module>,
     (found, asked, method, now): (&Found<'_>, EndpointAsked, &str, Duration),
+    mut played: Played,
 ) -> StepResult
 where
     S: Sandbox,
@@ -199,12 +203,16 @@ where
     let call = Call::endpoint(call, &InvocationLimits::STANDARD);
     let (sources, emits) = (extension.access.scripts(), &extension.manifest.emits);
     let mut collector = Collector::new(proposing, sources, "", true, emits);
-    let mut around = WithMessage {
+    let origin = Origin::first(true);
+    let handled = Handled {
+        call: &call,
         message: &message,
-        kept: &mut collector,
+        outcome: None,
+        origin,
+        now,
     };
-    let judge = |ran: &Invocation, _: &_| endpoints::answer(ran, &proposing.base);
-    let (judged, ran) = invoke_judged(invoke, extension, &call, &mut around, now, judge);
+    let judge = |ran: &Invocation| endpoints::answer(ran, &proposing.base);
+    let (judged, ran, calls) = played.handle(invoke, extension, &handled, &mut collector, judge);
     let (_, taken) = collector.into_taken();
     let status = |status| Replied {
         status,
@@ -216,22 +224,19 @@ where
         Judged::Failed(_) => (status(500), Vec::new()),
         Judged::Quarantined { .. } | Judged::Busy => (status(503), Vec::new()),
     };
-    // Only an extension in quarantine is not run.
-    let result = ran.map_or_else(
-        || StepResult::not_run(Outcome::Quarantined),
-        |ran| result(&ran),
-    );
     // Who asks with `HEAD` gets no content.
     let content = if method == "HEAD" {
         Vec::new()
     } else {
         reply.content
     };
-    StepResult {
+    let found = StepResult {
         emitted,
         reply: Some(Replied { content, ..reply }),
-        ..result
-    }
+        ..result(ran.as_ref())
+    };
+    let calls = (calls, origin, now);
+    played.conclude(invoke, proposing, extension, calls, found)
 }
 
 /// The `answer` of `endpoint` as it is sent.

@@ -1,4 +1,4 @@
-//! The bridge to the host on `wasm32`: the imports of host interface 0.3.4, and what the exports of
+//! The bridge to the host on `wasm32`: the imports of host interface 0.3.5, and what the exports of
 //! `plugin!` and `theme!` call (specs/024-extension-sdk research R3, R9; specs/025-theme-runtime). It is the only code of the
 //! SDK that is not safe Rust, because calling an import is reachable only through FFI.
 
@@ -57,6 +57,26 @@ unsafe extern "C" {
     /// `answer(head, head length, content, content length) -> result`.
     #[link_name = "answer"]
     fn endpoint_answer(head: *const u8, head_length: i32, content: *const u8, length: i32) -> i32;
+}
+
+#[link(wasm_import_module = "whispercms:services")]
+unsafe extern "C" {
+    /// `call(head, head length, message, message length) -> result`.
+    #[link_name = "call"]
+    fn services_call(head: *const u8, head_length: i32, message: *const u8, length: i32) -> i32;
+    /// `outcome(address, capacity) -> length`.
+    #[link_name = "outcome"]
+    fn services_outcome(address: *mut u8, capacity: i32) -> i32;
+    /// `content(address, capacity) -> length`.
+    #[link_name = "content"]
+    fn services_content(address: *mut u8, capacity: i32) -> i32;
+}
+
+#[link(wasm_import_module = "whispercms:services-wait")]
+unsafe extern "C" {
+    /// `wait(head, head length, message, message length) -> result`.
+    #[link_name = "wait"]
+    fn services_wait(head: *const u8, head_length: i32, message: *const u8, length: i32) -> i32;
 }
 
 #[link(wasm_import_module = "whispercms:theme")]
@@ -157,6 +177,42 @@ impl Host for Wasm {
             )
         }
     }
+
+    fn write_call(&self, head: &[u8], message: &[u8]) -> i32 {
+        // SAFETY: the host reads only the bytes of `head` and `message`, which are borrowed here, in this
+        // module's memory, faults the invocation for any byte outside it, and keeps no reference to them
+        // after it returns (host interface 0.3.5).
+        unsafe {
+            services_call(
+                head.as_ptr(),
+                length(head),
+                message.as_ptr(),
+                length(message),
+            )
+        }
+    }
+
+    fn write_wait(&self, head: &[u8], message: &[u8]) -> i32 {
+        // SAFETY: as in `write_call`. While the host waits, nothing of this module runs.
+        unsafe {
+            services_wait(
+                head.as_ptr(),
+                length(head),
+                message.as_ptr(),
+                length(message),
+            )
+        }
+    }
+
+    fn read_outcome(&self, into: &mut [u8]) -> i32 {
+        // SAFETY: as in `read_endpoint` (host interface 0.3.5).
+        unsafe { services_outcome(into.as_mut_ptr(), length(into)) }
+    }
+
+    fn read_content(&self, into: &mut [u8]) -> i32 {
+        // SAFETY: as in `read_outcome`.
+        unsafe { services_content(into.as_mut_ptr(), length(into)) }
+    }
 }
 
 impl Site for Wasm {
@@ -235,6 +291,15 @@ pub fn event_export(event: i32, length: i32, handlers: &Handlers<Wasm>) {
 pub fn endpoint_export(number: i32, length: i32, handlers: &Handlers<Wasm>) {
     report_panics();
     if crate::dispatch::answer(&Wasm, number, length, handlers).is_err() {
+        core::arch::wasm32::unreachable();
+    }
+}
+
+/// The body of `whispercms_outcome`: traps when what came of a call cannot be read.
+#[doc(hidden)]
+pub fn outcome_export(number: i32, length: i32, handlers: &Handlers<Wasm>) {
+    report_panics();
+    if crate::dispatch::outcome(&Wasm, number, length, handlers).is_err() {
         core::arch::wasm32::unreachable();
     }
 }

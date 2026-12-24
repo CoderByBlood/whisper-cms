@@ -108,6 +108,12 @@ pub enum AuthorityError {
         /// Why.
         reason: String,
     },
+    /// The proxy through which it is reached does not lead there.
+    #[error("the proxy does not lead to the certificate authority: {reason}")]
+    Proxy {
+        /// Why.
+        reason: String,
+    },
     /// It did not answer in time.
     #[error("the certificate authority did not answer in time")]
     TimedOut,
@@ -154,6 +160,7 @@ impl AuthorityError {
     pub const fn kind(&self) -> &'static str {
         match self {
             Self::Unreachable { .. } => "unreachable",
+            Self::Proxy { .. } => "proxy",
             Self::TimedOut => "timed_out",
             Self::Refused { .. } => "refused",
             Self::UnknownAccount => "unknown_account",

@@ -19,7 +19,7 @@ fixture-builds = { max-threads = 2 }
 [[profile.default.overrides]]
 filter = """
 (package(adapter-toolchain) & (test(conformance::) | test(rust::)))
-| (package(whisper) & test(/^(sdk|sdk_parity|sdk_serve|sdk_server|theme_sdk|theme_parity|endpoints_sdk|plugin_events_sdk|proposals_sdk|starter)::/))
+| (package(whisper) & test(/^(sdk|sdk_parity|sdk_serve|sdk_server|theme_sdk|theme_parity|endpoints_sdk|plugin_events_sdk|proposals_sdk|services_sdk|starter)::/))
 | (package(whispercms-test) & test(/^run::/))
 """
 test-group = "fixture-builds"

@@ -19,7 +19,7 @@ use super::report::{
     Done, Refusal, capabilities, events, extension_json, origin, plugin_events_of, refusals,
     routes, tell, title,
 };
-use super::{endpoints, package_folder, ports, resolved, site_origin};
+use super::{endpoints, package_folder, ports, resolved, services, site_origin};
 use crate::cli::ExtensionInstallArgs;
 use crate::instance::{current_directory, overrides, settings_location};
 use crate::report::ExitStatus;
@@ -87,6 +87,10 @@ pub fn run(args: &ExtensionInstallArgs, metrics: &impl Metrics) -> Result<Done, 
                 "name": name.as_str(),
                 "change": change.as_str(),
             })).collect::<Vec<_>>(),
+            "service_changes": installed.services.iter().map(|(host, change)| json!({
+                "host": host.as_str(),
+                "change": change.as_str(),
+            })).collect::<Vec<_>>(),
         }),
     })
 }
@@ -130,6 +134,7 @@ fn text(installed: &Installed, path: &str, at: Option<&str>) -> String {
     let package = &installed.package;
     let manifest = package.manifest();
     let (id, version) = (manifest.id(), &manifest.version);
+    let granted = services::granted(&installed.policy, manifest);
     let requests = match capabilities(package, Some(&installed.policy)) {
         none if none.is_empty() => none,
         some => format!("capabilities\n{some}"),
@@ -137,6 +142,8 @@ fn text(installed: &Installed, path: &str, at: Option<&str>) -> String {
         + &plugin_events_of(manifest)
         + &endpoints::lines_of(manifest, at)
         + &endpoints::changes(&installed.endpoints)
+        + &services::lines_of(manifest, Some(&granted))
+        + &services::changes(&installed.services)
         + &routes(package)
         + &refusals(manifest);
     let what = match &installed.outcome {

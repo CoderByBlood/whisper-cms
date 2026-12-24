@@ -11,7 +11,7 @@ use domain::template::TemplateLanguage;
 use domain::theme::Routes;
 use testkit::packages::{Package, modules};
 
-use crate::support::packages::{Shop, place, problems, serving, signed};
+use crate::support::packages::{Shop, concluding, place, problems, serving, signed};
 
 /// The problems of a package whose manifest has `from` replaced by `to`.
 fn refused(from: &str, to: &str) -> Vec<Problem> {
@@ -901,5 +901,145 @@ fn a_theme_has_no_endpoints() {
         .map(|one| (one.setting.as_deref().unwrap_or_default(), one.code))
         .collect();
     assert_eq!(settings, [("endpoints", ProblemCode::Endpoint)]);
+    assert!(found[0].message.contains("only plugins"), "{found:?}");
+}
+
+/// The lines that request `call-services`, and also `wait-for-services`.
+const CALLS: &str = "[capabilities.call-services]\nneed = \"required\"\n";
+const WAITS: &str = "[capabilities.wait-for-services]\nneed = \"optional\"\n";
+
+/// specs/028-outbound-network contracts/configuration.md, *Manifest*.
+#[test]
+fn the_services_that_a_plugin_declares_are_read() {
+    let more = "[services.\"api.mail.example\"]\ndescription = \"Sends mails.\"\n\
+                key = { bearer = \"mail\" }\n\
+                [services.\"pay.example:8443\"]\n\
+                key = { header = \"X-Api-Key\", secret = \"payments\" }\nwait = true\n\
+                [services.\"mailer:8025\"]\nkey = { user = \"api\", secret = \"mail\" }\n\
+                [services.\"open.example\"]\nwait = false\n";
+    let package = Package::plugin("acme/shop", "1.2.0")
+        .requesting(Capability::CallServices, Need::Required)
+        .requesting(Capability::WaitForServices, Need::Optional)
+        .stating(more)
+        .with("module.wasm", &concluding());
+    let checked = Shop::with(&signed(package)).check(None, None).unwrap();
+    let text = checked.manifest().to_toml();
+    let expected = "[services.\"api.mail.example\"]\ndescription = \"Sends mails.\"\n\
+         key = { bearer = \"mail\" }\n\n\
+         [services.\"mailer:8025\"]\nkey = { user = \"api\", secret = \"mail\" }\n\n\
+         [services.\"open.example\"]\n\n\
+         [services.\"pay.example:8443\"]\n\
+         key = { header = \"x-api-key\", secret = \"payments\" }\nwait = true\n";
+    assert!(text.contains(expected), "{text}");
+}
+
+#[test]
+fn every_problem_of_a_service_is_reported_where_it_is() {
+    let code = ProblemCode::Service;
+    let wrong = ProblemCode::WrongType;
+    let place = |part: &str| format!("services.\"a.example\"{part}");
+    for (more, part, code) in [
+        ("description = 1", ".description", wrong),
+        ("description = \" a\"", ".description", code),
+        ("wait = \"yes\"", ".wait", wrong),
+        ("key = \"mail\"", ".key", wrong),
+        ("key = {}", ".key", code),
+        ("key = { bearer = 1 }", ".key.bearer", wrong),
+        ("key = { bearer = \"Mail\" }", ".key", code),
+        ("key = { header = \"Host\", secret = \"a\" }", ".key", code),
+        ("key = { user = \"a:b\", secret = \"a\" }", ".key", code),
+        ("key = { user = \"a\" }", ".key", code),
+        (
+            "key = { token = \"a\" }",
+            ".key.token",
+            ProblemCode::UnknownSetting,
+        ),
+        ("proxy = 1", ".proxy", ProblemCode::UnknownSetting),
+    ] {
+        let more = format!("[services.\"a.example\"]\n{more}\n{CALLS}");
+        assert_eq!(found(&more), [(place(part), 7, code)], "{more}");
+    }
+    let many: Vec<_> = (0..21)
+        .map(|at| format!("\"s{at}.example\" = {{}}\n"))
+        .collect();
+    let many = many.concat();
+    let unrequested = ProblemCode::CapabilityNotRequested;
+    for (more, expected) in [
+        ("services = 1\n".to_owned(), vec![("services", 6, wrong)]),
+        (
+            format!("[services]\n\"a.example\" = 1\n{CALLS}"),
+            vec![("services.\"a.example\"", 7, wrong)],
+        ),
+        (
+            format!("[services.\"*.example\"]\n{CALLS}"),
+            vec![("services.\"*.example\"", 6, code)],
+        ),
+        (
+            format!("[services.\"a.example:443\"]\n[services.\"a.example\"]\n{CALLS}"),
+            vec![("services.\"a.example\"", 7, code)],
+        ),
+        (
+            format!("[services]\n{many}{CALLS}"),
+            vec![("services", 6, code)],
+        ),
+        (
+            "[services.\"a.example\"]\n".to_owned(),
+            vec![
+                ("services", 6, unrequested),
+                ("", 0, ProblemCode::ServicesWithoutHandler),
+            ],
+        ),
+        (
+            format!("[services.\"a.example\"]\nwait = true\n{CALLS}"),
+            vec![
+                ("services", 6, unrequested),
+                ("", 0, ProblemCode::ServicesWithoutHandler),
+            ],
+        ),
+        (
+            CALLS.to_owned(),
+            vec![("capabilities.call-services", 6, code)],
+        ),
+        (
+            format!("[services.\"a.example\"]\n{CALLS}{WAITS}"),
+            vec![
+                ("capabilities.wait-for-services", 7, code),
+                ("", 0, ProblemCode::ServicesWithoutHandler),
+            ],
+        ),
+    ] {
+        let expected: Vec<_> = expected
+            .into_iter()
+            .map(|(setting, line, code)| (setting.to_owned(), line, code))
+            .collect();
+        assert_eq!(found(&more), expected, "{more}");
+    }
+}
+
+#[test]
+fn a_key_whose_full_name_is_too_long_is_reported() {
+    let id = format!("{}/{}", "a".repeat(60), "b".repeat(60));
+    let package = Package::plugin(&id, "1.0.0")
+        .requesting(Capability::CallServices, Need::Required)
+        .stating("[services.\"a.example\"]\nkey = { bearer = \"signing\" }\n")
+        .with("module.wasm", &concluding());
+    let found = problems(Shop::with(&signed(package)).check(None, None));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].code, ProblemCode::Service);
+    let setting = found[0].setting.as_deref();
+    assert_eq!(setting, Some("services.\"a.example\".key"));
+    assert!(found[0].message.contains("full name"), "{found:?}");
+}
+
+#[test]
+fn a_theme_has_no_services() {
+    let theme = Package::theme("acme/plain", "1.0.0")
+        .stating(&format!("[services.\"a.example\"]\n{CALLS}"));
+    let found = problems(Shop::with(&signed(theme)).check(None, None));
+    let settings: Vec<_> = found
+        .iter()
+        .map(|one| (one.setting.as_deref().unwrap_or_default(), one.code))
+        .collect();
+    assert_eq!(settings, [("services", ProblemCode::Service)]);
     assert!(found[0].message.contains("only plugins"), "{found:?}");
 }

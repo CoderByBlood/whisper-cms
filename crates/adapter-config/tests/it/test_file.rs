@@ -18,7 +18,7 @@ use domain::configuration::BaseAddress;
 use domain::content::{ContentKind, TypeSlug};
 use domain::extension::trial::{
     EndpointSent, Expectation, ExpectedAnswer, ExpectedReply, Get, Inputs, Level, Line,
-    MadeUpSecret, Outcome, Sent, SignedBy, Step, TestFile, Trial,
+    MadeUpAnswer, MadeUpSecret, Outcome, Sent, SignedBy, Step, TestFile, Trial,
 };
 use domain::extension::{Capability, EventName, HostCall, Manifest};
 use domain::plugin_event::{Emission, EmitRefusal, PluginEvent};
@@ -26,6 +26,7 @@ use domain::policy::ExtensionId;
 use domain::proof::SecretLabel;
 use domain::proposal::{Decision, Proposal, ProposalRefusal, ProposalRules, ScriptSources};
 use domain::repository::CommitId;
+use domain::service::{CallFailure, CallRefusal, ServiceAnswer, ServiceHost, ServiceMethod};
 use domain::template::{Decimal, Value as Shown};
 
 /// The manifest of a plugin that subscribes to `event` and requests `capabilities` (TOML tables).
@@ -161,6 +162,7 @@ expect.outcome = "not-subscribed"
             }),
             steps: vec![
                 Step {
+                    services: Vec::new(),
                     sent: Sent::Event(Inputs::Request {
                         method: "POST".to_owned(),
                         path: "/hello".to_owned(),
@@ -180,6 +182,7 @@ expect.outcome = "not-subscribed"
                     },
                 },
                 Step {
+                    services: Vec::new(),
                     sent: Sent::Event(Inputs::Content {
                         kind: ContentKind::Custom(TypeSlug::new("gallery").unwrap()),
                         address: "/g/1/".to_owned(),
@@ -187,6 +190,7 @@ expect.outcome = "not-subscribed"
                     expect: Expectation::default(),
                 },
                 Step {
+                    services: Vec::new(),
                     sent: Sent::Event(Inputs::Answering {
                         status: 404,
                         headers: headers(&[("content-type", "text/html")]),
@@ -197,6 +201,7 @@ expect.outcome = "not-subscribed"
                     },
                 },
                 Step {
+                    services: Vec::new(),
                     sent: Sent::Event(Inputs::Sent {
                         status: 500,
                         bytes: 12,
@@ -206,12 +211,14 @@ expect.outcome = "not-subscribed"
                     expect: Expectation::default(),
                 },
                 Step {
+                    services: Vec::new(),
                     sent: Sent::Event(Inputs::Started {
                         commit: commit.clone(),
                     }),
                     expect: Expectation::default(),
                 },
                 Step {
+                    services: Vec::new(),
                     sent: Sent::Event(Inputs::Stopping { commit }),
                     expect: Expectation {
                         outcome: Some(Outcome::NotSubscribed),
@@ -235,6 +242,7 @@ fn what_is_not_given_is_its_default() {
     let steps: Vec<Step> = EventName::ALL
         .iter()
         .map(|name| Step {
+            services: Vec::new(),
             sent: Sent::Event(Inputs::defaults(*name)),
             expect: Expectation::default(),
         })
@@ -291,7 +299,7 @@ fn each_refusal_has_its_line_and_column() {
         ),
         (
             "[[test.step]]\nsend = \"request.received\"\nstatus = 200\n",
-            "6:1: `status` is not a key of a `request.received` step; its keys are `send`, `expect`, `method`, `path`, `query`, and `headers`",
+            "6:1: `status` is not a key of a `request.received` step; its keys are `send`, `services`, `expect`, `method`, `path`, `query`, and `headers`",
         ),
         (
             "[[test.step]]\nsend = \"request.received\"\npath = 5\n",
@@ -303,7 +311,7 @@ fn each_refusal_has_its_line_and_column() {
         ),
         (
             "grants = [\"network\"]\n",
-            "4:11: a grant cannot be `network`; it is one of `add-scripts`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, and `serve-endpoints`",
+            "4:11: a grant cannot be `network`; it is one of `add-scripts`, `call-services`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, `serve-endpoints`, and `wait-for-services`",
         ),
         (
             "[[test.step]]\nsend = \"response.sent\"\nbytes = -1\ncomplete = \"yes\"\n",
@@ -449,7 +457,7 @@ step = 2
 "#;
     let problems = refused(text, &hello());
     let expected = [
-        "4:11: a grant cannot be `root`; it is one of `add-scripts`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, and `serve-endpoints`",
+        "4:11: a grant cannot be `root`; it is one of `add-scripts`, `call-services`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, `serve-endpoints`, and `wait-for-services`",
         "5:21: `outcome` cannot be `fine`; it is one of `completed`, `fault`, `out-of-work`, `out-of-time`, `over-budget`, `bad-answer`, `busy`, `used-up`, `not-loaded`, `not-subscribed`, `quarantined`, `not-called`, `no-secret`, `too-large`, and `unproven`",
         "5:37: `fault` must be a string, not an integer",
         "5:49: a line must have a `text`",
@@ -458,13 +466,13 @@ step = 2
         "5:85: a line must be a table, not an integer",
         "5:85: a line must have a `level`",
         "5:85: a line must have a `text`",
-        "9:1: `path` is not a key of a `system.started` step; its keys are `send`, `expect`, and `commit`",
+        "9:1: `path` is not a key of a `system.started` step; its keys are `send`, `services`, `expect`, and `commit`",
         "11:16: `fault` is only for `outcome = \"fault\"` and `outcome = \"bad-answer\"`",
         "12:25: `lines-left-out` must be an integer, not a string",
-        "13:28: `root` is not a key of `denied`; its keys are `add-scripts`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, and `serve-endpoints`",
+        "13:28: `root` is not a key of `denied`; its keys are `add-scripts`, `call-services`, `emit-events`, `log`, `observe-requests`, `propose-responses`, `read-content`, `serve-endpoints`, and `wait-for-services`",
         "14:39: `log.write` must be at least 0, not -1",
-        "14:43: `net.open` is not a key of `out-of-phase`; its keys are `log.write`, `events.read`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, `content.read`, `response.propose`, `script.propose`, `plugin-events.emit`, `endpoint.request`, `endpoint.message`, and `endpoint.answer`",
-        "15:8: `wish` is not a key of `expect`; its keys are `outcome`, `fault`, `lines`, `lines-left-out`, `denied`, `out-of-phase`, `proposals`, `refused`, `emitted`, and `not_emitted`",
+        "14:43: `net.open` is not a key of `out-of-phase`; its keys are `log.write`, `events.read`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, `content.read`, `response.propose`, `script.propose`, `plugin-events.emit`, `endpoint.request`, `endpoint.message`, `endpoint.answer`, `services.call`, `services.outcome`, `services.content`, and `services-wait.wait`",
+        "15:8: `wish` is not a key of `expect`; its keys are `outcome`, `fault`, `lines`, `lines-left-out`, `denied`, `out-of-phase`, `proposals`, `refused`, `emitted`, `not_emitted`, and `refused_calls`",
         "19:22: the header `accept` must be a string, not an integer",
         "20:10: `expect` must be a table, not an integer",
         "22:1: two tests are named `a`",
@@ -536,6 +544,7 @@ redirect = "/new/"
             name: "a page".to_owned(),
             moment: Some("2026-12-21T09:00:00Z".parse().unwrap()),
             steps: vec![Step {
+                services: Vec::new(),
                 sent: Sent::Get(Get {
                     address: "/recipes/soup/?big=1".to_owned(),
                     headers: headers("cookie", "theme=dark"),
@@ -618,7 +627,7 @@ fn what_a_theme_is_asked_is_refused_at_its_place() {
     assert_eq!(
         refused(sends, &hello()),
         [
-            "6:8: `route` is not a key of `expect`; its keys are `outcome`, `fault`, `lines`, `lines-left-out`, `denied`, `out-of-phase`, `proposals`, `refused`, `emitted`, and `not_emitted`",
+            "6:8: `route` is not a key of `expect`; its keys are `outcome`, `fault`, `lines`, `lines-left-out`, `denied`, `out-of-phase`, `proposals`, `refused`, `emitted`, `not_emitted`, and `refused_calls`",
         ]
     );
     let asks = "[[test]]\nname = \"t\"\n[[test.step]]\nget = \"/\"\n";
@@ -959,7 +968,7 @@ fn an_event_of_plugins_that_does_not_fit_is_refused_at_its_place() {
         ),
         (
             viewed("values = { product = \"A\" }\npath = \"/\""),
-            "8:1: `path` is not a key of a step with an event of another plugin; its keys are `send`, `values`, `during`, and `expect`",
+            "8:1: `path` is not a key of a step with an event of another plugin; its keys are `send`, `values`, `during`, `services`, and `expect`",
         ),
         (
             emitted("{ event = \"cart.lost\" }"),
@@ -1033,6 +1042,7 @@ expect = { content_file = "messages/paid.bin" }"#;
     assert_eq!(trial.secrets, [(signing.clone(), secret)].into());
     let header = |name: &str, value: &str| [(name.to_owned(), value.to_owned())].into();
     let paid = Step {
+        services: Vec::new(),
         sent: Sent::Endpoint(EndpointSent {
             address: "/orders/17/paid?source=shop".to_owned(),
             method: "POST".to_owned(),
@@ -1056,6 +1066,7 @@ expect = { content_file = "messages/paid.bin" }"#;
         },
     };
     let calendar = Step {
+        services: Vec::new(),
         sent: Sent::Endpoint(EndpointSent {
             address: "/events.ics".to_owned(),
             method: "GET".to_owned(),
@@ -1082,7 +1093,7 @@ fn mistakes_in_a_call_are_refused_at_their_places() {
     let cases = [
         ("call = \"orders\"", "8:8: `call` must be a path below the plugin's own address that begins with `/`, not `orders`".to_owned()),
         ("call = 1", "8:8: `call` must be a string, not an integer".to_owned()),
-        (&*format!("{call}\nsend = \"x\""), "9:1: `send` is not a key of a `call` step; its keys are `call`, `method`, `headers`, `message`, `message_file`, `sign`, `signed_at`, and `expect`".to_owned()),
+        (&*format!("{call}\nsend = \"x\""), "9:1: `send` is not a key of a `call` step; its keys are `call`, `method`, `headers`, `message`, `message_file`, `sign`, `signed_at`, `services`, and `expect`".to_owned()),
         (&*format!("{call}\nsign = 1"), "9:8: `sign` must be a string, not an integer".to_owned()),
         (&*format!("{call}\nmessage_file = 1"), "9:16: `message_file` must be a string, not an integer".to_owned()),
         (&*format!("{call}\nsign = \"other\""), "9:8: the test gives no secret `other`; add it to the `secrets` of the test".to_owned()),
@@ -1092,7 +1103,7 @@ fn mistakes_in_a_call_are_refused_at_their_places() {
         (&*format!("{call}\nmessage_file = \"none\""), "9:16: `message_file` cannot be read: it is not there".to_owned()),
         (&*format!("{call}\nexpect = {{ content_file = \"none\" }}"), "9:27: `content_file` cannot be read: it is not there".to_owned()),
         (&*format!("{call}\nexpect = 1"), "9:10: `expect` must be a table, not an integer".to_owned()),
-        (&*format!("{call}\nexpect = {{ route = \"post\" }}"), "9:12: `route` is not a key of `expect`; its keys are `outcome`, `fault`, `lines`, `lines-left-out`, `denied`, `out-of-phase`, `status`, `type`, `headers`, `redirect`, `content`, `content_file`, `emitted`, and `not_emitted`".to_owned()),
+        (&*format!("{call}\nexpect = {{ route = \"post\" }}"), "9:12: `route` is not a key of `expect`; its keys are `outcome`, `fault`, `lines`, `lines-left-out`, `denied`, `out-of-phase`, `status`, `type`, `headers`, `redirect`, `content`, `content_file`, `emitted`, `not_emitted`, and `refused_calls`".to_owned()),
     ];
     for (step, expected) in cases {
         assert_eq!(refuse(&both, step), [expected], "{step}");
@@ -1152,4 +1163,153 @@ fn no_problem_shows_a_secret() {
         !damaged.is_empty() && !damaged.join(" ").contains("s3cret"),
         "{damaged:?}"
     );
+}
+
+/// A plugin that calls a service with a key, and one that it may wait for.
+fn calls() -> Manifest {
+    let text = "schema = 1\nid = \"acme/shop\"\nversion = \"1.0.0\"\nkind = \"plugin\"\n\
+         host_interface = \"^0.3.5\"\nevents = [\"request.received\"]\n\
+         [capabilities.observe-requests]\nneed = \"required\"\n\
+         [capabilities.serve-endpoints]\nneed = \"required\"\n\
+         [capabilities.call-services]\nneed = \"required\"\n\
+         [listens.\"acme/till:paid\"]\n\
+         [endpoints.calendar]\nmethod = \"GET\"\npath = \"events.ics\"\n\
+         [services.\"api.mail.example\"]\nkey = { bearer = \"mail\" }\n\
+         [services.\"pay.example:8443\"]\n";
+    parse_manifest(&TomlFiles, Path::new("extension.toml"), text.as_bytes()).unwrap()
+}
+
+/// specs/028-outbound-network/contracts/test-file.md.
+#[test]
+fn the_answers_of_services_are_read() {
+    let services = r#"services = [
+  { host = "api.mail.example:443", method = "POST", path = "/v1/send?a=1", headers = { X-Kind = "a" }, message = "{}", note = "17", status = 201, type = "text/plain", answer_headers = { X-Id = "9" }, content = "ok" },
+  { host = "pay.example:8443", status = 200, content_file = "messages/paid.bin" },
+  { host = "pay.example:8443", fails = "timed-out" },
+]
+expect = { refused_calls = { chain = 1 } }"#;
+    let keys = format!("{MOMENT}secrets = {{ mail = \"made up\" }}\n");
+    let answer = |status, headers: &[(&str, &str)], content: &[u8]| {
+        let headers = headers.iter();
+        let headers = headers.map(|(name, value)| ((*name).to_owned(), value.as_bytes().to_vec()));
+        ServiceAnswer::new(status, headers.collect(), content.to_vec())
+    };
+    let any = |gives| MadeUpAnswer {
+        host: ServiceHost::parse("pay.example:8443").unwrap(),
+        method: None,
+        path: None,
+        headers: BTreeMap::new(),
+        message: None,
+        note: None,
+        gives,
+    };
+    let mail = MadeUpAnswer {
+        host: ServiceHost::parse("api.mail.example").unwrap(),
+        method: Some(ServiceMethod::Post),
+        path: Some("/v1/send?a=1".to_owned()),
+        headers: [("x-kind".to_owned(), "a".to_owned())].into(),
+        message: Some(b"{}".to_vec()),
+        note: Some("17".to_owned()),
+        gives: answer(201, &[("x-id", "9"), ("content-type", "text/plain")], b"ok"),
+    };
+    let expected = [
+        mail,
+        any(answer(200, &[], &[0xff, 0])),
+        any(Err(CallFailure::TimedOut { sent: true })),
+    ];
+    for step in [
+        "send = \"request.received\"",
+        "send = \"acme/till:paid\"",
+        "call = \"/events.ics\"",
+    ] {
+        let text = step_of(&keys, &format!("{step}\n{services}"));
+        let file = test_file(&text, &calls(), load, checked).unwrap();
+        assert_eq!(file.tests[0].secrets.len(), 1);
+        let read = &file.tests[0].steps[0];
+        assert_eq!(read.services, expected, "{step}");
+        assert_eq!(
+            read.expect.refused_calls,
+            Some([(CallRefusal::Chain, 1)].into())
+        );
+    }
+}
+
+#[test]
+fn mistakes_in_the_answers_of_services_are_refused_at_their_places() {
+    let refuse = |entry: &str| {
+        let step = format!("send = \"request.received\"\nservices = {entry}");
+        refused(&step_of("", &step), &calls())
+    };
+    let pay = "host = \"pay.example:8443\"";
+    let large = format!(
+        "[{{ {pay}, status = 200, content = \"{}\" }}]",
+        "a".repeat((1 << 20) + 1)
+    );
+    let cases = [
+        (
+            "1",
+            vec!["7:12: `services` must be an array, not an integer"],
+        ),
+        (
+            "[1]",
+            vec![
+                "7:13: an entry of `services` must be a table, not an integer",
+                "7:13: an entry of `services` must have the `host` of the service, as in `host = \"api.mail.example\"`",
+                "7:13: an entry of `services` must say what comes of the call, with `status` or `fails`",
+            ],
+        ),
+        (
+            "[{ host = \"a.example\", status = 200 }]",
+            vec![
+                "7:22: the manifest does not declare the service `a.example`; those that it does are `api.mail.example`, and `pay.example:8443`",
+            ],
+        ),
+        (
+            "[{ host = 1, status = 200 }]",
+            vec!["7:22: `host` must be a string, not an integer"],
+        ),
+        (
+            &*format!("[{{ {pay}, status = 199 }}]"),
+            vec!["7:51: `status` must be from 200 to 599, not 199"],
+        ),
+        (
+            &*format!("[{{ {pay}, status = 200, waits = true }}]"),
+            vec![
+                "7:56: `waits` is not a key of an entry of `services`; its keys are `host`, `method`, `path`, `headers`, `message`, `note`, `status`, `fails`, `type`, `answer_headers`, `content`, and `content_file`",
+            ],
+        ),
+        (
+            &*format!("[{{ {pay}, fails = \"late\" }}]"),
+            vec![
+                "7:50: `fails` cannot be `late`; it is one of `not-permitted`, `not-found`, `no-proxy`, `no-connection`, `bad-certificate`, `timed-out`, `broken-off`, `too-large`, `bad-answer`, `gave-key`, `no-key`, and `paused`",
+            ],
+        ),
+        (
+            &*format!("[{{ {pay}, fails = \"no-key\", status = 200, content = \"a\" }}]"),
+            vec![
+                "7:69: a call that fails has no answer; delete this, or `fails`",
+                "7:84: a call that fails has no answer; delete this, or `fails`",
+            ],
+        ),
+        (
+            &*format!("[{{ {pay}, method = \"TRACE\", status = 200 }}]"),
+            vec![
+                "7:51: `method` cannot be `TRACE`; it is one of `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, and `DELETE`",
+            ],
+        ),
+        (
+            &*large,
+            vec![
+                "7:13: a plugin would never get this answer: the call would end as `too-large`, which `fails = \"too-large\"` says",
+            ],
+        ),
+    ];
+    for (entry, expected) in cases {
+        assert_eq!(
+            refuse(entry),
+            expected,
+            "{}",
+            entry.get(..90).unwrap_or(entry)
+        );
+    }
 }

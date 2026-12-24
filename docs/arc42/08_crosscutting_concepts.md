@@ -12,7 +12,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 
 - **Sandboxed Extensions:**
   - All plugins and themes execute as WebAssembly modules inside sandboxes run by the extension host, a runtime adapter.
-  - A module has no ambient authority: no filesystem, network, or environment access without a declared and granted capability. Network access goes only through the outbound network service: time-bounded, circuit-broken, outside the request path unless explicitly granted with a strict time budget, and never a route to a model.
+  - A module has no ambient authority: no filesystem, network, or environment access without a declared and granted capability. Network access goes only through the outbound network service: time-bounded, circuit-broken, outside the request path unless explicitly granted with a strict time budget, and only to the services that are granted, whatever they are (AD-112).
   - No extension writes anything directly; persistent changes are change proposals decided by policy (8.5).
   - Each instance has isolated, bounded memory and a bounded execution time.
   - Capabilities validated at load time and logged for audit.
@@ -29,7 +29,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - To recover from a refused commit, take it out of the branch, or name a later commit as `trusted_commit` after reviewing everything up to it.
 
 - **Model Isolation:**
-  - Models are reached only through the model gateway, only by agent tasks.
+  - Agents reach models only through the model gateway. A plugin may call a granted service that is or uses a model, without the gateway, its credentials, or its budgets (AD-112).
   - The request/response cycle has no access to the model gateway.
   - Model output is untrusted data.
 
@@ -55,7 +55,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - The store is one file sealed with XChaCha20-Poly1305 under a 256-bit protection key, with a new random nonce for every write. Its header, including a key check, is authenticated with the contents, so a change to any byte is detected before any secret is used, and a wrong key is told apart from an altered file.
   - The protection key comes from the platform's credential store on desktops, or from a key file or the `WHISPER_SECRETS_KEY` variable on servers and containers, as the `[secrets]` instance settings choose. Settings and site configuration never hold a key.
   - Changes are written atomically under a lock, and a re-key is crash-safe. Re-keying replaces the key, so the old key no longer opens the store.
-  - Only trusted components read values, through `read_secret` with a trusted reader: the Git remote, the commit signer, the check of messages to endpoints of plugins, and the model gateway. Secrets never reach extension contexts, including model credentials: no adapter may depend on another, so the extension host cannot reach the store's adapter.
+  - Only trusted components read values, through `read_secret` with a trusted reader: the Git remote, the commit signer, the check of messages to endpoints of plugins, the keys of services and the password of a proxy, and the model gateway. Secrets never reach extension contexts, including model credentials: no adapter may depend on another, so the extension host cannot reach the store's adapter.
   - A value is `Sensitive`, cannot be compared, cloned, or serialized, and is wiped from memory when dropped. No command prints a value, and no log, metric, trace, or error contains one. The reference is [docs/guide/secrets.md](../guide/secrets.md).
 
 - **Deterministic Execution:**
@@ -194,6 +194,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Event Types:** request, content, response, and system events: `request.received`, `content.resolved`, `response.answering`, `response.sent`, `system.started`, and `system.stopping`. Their data is canonical JSON, the same for the same facts on every platform (AD-082).
 - **Events of Plugins:** a plugin declares events of its own in `[emits]`, with typed values, and emits them with the capability `emit-events`. Another names one in `[listens]`, with the values it uses. Whether the two fit is decided when a server starts, and reported by `whisper validate` before (AD-103). They are commands of the emitting handler: the bus sends them after the current event, one level deep (AD-102), and the emitter pays for them (AD-104).
 - **Messages from Outside:** a service reaches a plugin through one of its endpoints. The bus asks the handler in a phase of its own, `endpoint`, in the place of the theme, with a budget and places apart from those of events (6.10). It gets a whole message whose sender WhisperCMS has checked (AD-106, AD-107). A message can come twice, and handlers are told to expect it.
+- **Calls to Outside:** a plugin hands a call over, and is told what came of it in a phase of its own, `outcome`, on one thread and in a sandbox apart from those of visitors (6.11). It names a host that it declared and the policy grants, never an address. A call can be lost or arrive twice, and what a service answers, a model too, is as untrusted as anything else from outside.
 - **Dispatch Model:**
   - Core emits typed events.
   - Extensions declare their subscriptions in their manifests (`events`); subscriptions are registered at startup. Those to requests' events need `observe-requests` (AD-083).
@@ -248,7 +249,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Event subscriptions, page routes, what a theme refuses of plugins, the addresses of a plugin's scripts, or endpoint routes.
   - Agents, if any.
 
-- **Host Services:** Capability-gated services the extension host offers: content queries; change-proposal submission; per-extension data storage in the extension data store (an authoritative store; writes only through change proposals decided by policy); plugin endpoint routes registered at startup; an outbound network service (time-bounded, circuit-broken, outside the request path by default, never a route to a model); extension points for media providers; and translatable strings in the extension SDK. Features such as email and media handling are extensions built on these services, not core functions.
+- **Host Services:** Capability-gated services the extension host offers: content queries; change-proposal submission; per-extension data storage in the extension data store (an authoritative store; writes only through change proposals decided by policy); plugin endpoint routes registered at startup; an outbound network service (time-bounded, circuit-broken, outside the request path by default); extension points for media providers; and translatable strings in the extension SDK. Features such as email and media handling are extensions built on these services, not core functions.
 
 - **Lifecycle:**
   1. Installed via Git or marketplace; publisher signature verified.
@@ -267,15 +268,16 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - **Cost:** reading and handling a 16 KiB event with either SDK takes at most 2,000,000 units, 10 % of an invocation's work: Rust takes about 0.46 million and AssemblyScript about 0.92 million. A starter's module is at most 256 KiB. Both are ordinary tests, as work is counted, not timed.
 
 ## 8.8 Agents and Model Interaction
-**Summary:** WhisperCMS hosts agents that belong to extensions. Model interaction is confined to agent tasks and never enters the request/response cycle.
+**Summary:** WhisperCMS hosts agents that belong to extensions. Agents interact with models only in their tasks, and no page request waits for a model.
 
 - **Agentic Extensions:** An extension that declares agents. Agents are extension code: same module, same sandbox, same capability rules, no additional trust.
 - **Hosting, Not Intelligence:** The agent runtime (a runtime adapter) schedules agent tasks, the model gateway (an outbound adapter) mediates model access, and the extension host enforces limits. The core contains no agents and no AI features of its own.
 - **Model-Free Request Path:**
   - Request-path handlers cannot reach the model gateway.
   - No request waits for an agent task.
+  - A plugin's endpoint may wait, within a strict time budget, for an external service that an administrator granted it to wait for, also one that is or uses a model. A page request cannot.
 - **Model Access:**
-  - Only through the model gateway.
+  - For agents, only through the model gateway.
   - Requires a model capability, declared per agent and granted explicitly.
   - Subject to policy, usage limits, and credentials the extension never sees.
 - **Results:**
@@ -325,7 +327,7 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 **Summary:** Faults are isolated and contained to preserve uptime.
 
 - **Error Typing:** Typed, contextual errors: each library crate defines `thiserror` types with their causes as sources; untyped catch-all errors are refused in library code by a source rule. Binaries report an error as one `error:` line and one `caused by:` line per cause, and map it to a documented exit status (`docs/contributing/observability.md`).
-- **Circuit Breaking:** Protects external calls, including Git remotes, model endpoints, and extensions' outbound network requests.
+- **Circuit Breaking:** Protects external calls, including Git remotes, model endpoints, and extensions' outbound network requests. Of these, a service of a plugin is left alone after 5 failures in a row, for 30 seconds and then for twice as long each time, at most 10 minutes; then one call tries.
 - **Retry Policies:** deterministic retry with exponential backoff for transient Git or I/O errors.
 - **Containment:** Extension failures logged and quarantined; core continues unaffected. A sandbox fault or exhausted budget ends only that invocation. Quarantine begins with five failures in a minute and ends with a trial that succeeds (AD-080).
 - **Agent Failures:** A failed or slow agent task, or an unavailable model, has no effect on content delivery.

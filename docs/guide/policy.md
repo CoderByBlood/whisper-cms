@@ -280,6 +280,11 @@ capabilities = ["log"]
 | `grants.<id>` | table | yes | — | An extension, `publisher/name`; the file must name at least one. |
 | `grants.<id>.capabilities` | array of strings | yes | — | The capabilities that the site grants the extension, at least one. |
 | `grants.<id>.scripts` | array of strings | no | — | The addresses that its scripts may come from, 1 to 20; needed with `add-scripts`, and only with it. |
+| `grants.<id>.services` | array of strings or tables | no | — | The services that it may call, 1 to 20, each a host or a table with the settings below; needed with `call-services`, and only with it. |
+| `grants.<id>.services.host` | string | yes | — | The service's host, with its port if that is not 443. |
+| `grants.<id>.services.internal` | boolean | no | `false` | Whether the host may have addresses of the server's own network. |
+| `grants.<id>.services.encrypted` | boolean | no | `true` | Whether calls are encrypted; `false` only with `internal`. |
+| `grants.<id>.services.wait` | boolean | no | `false` | Whether the plugin's endpoints may wait for it; needs `wait-for-services`. |
 
 An address in `scripts` is an `https://` one without a user name, a query, or a fragment. One that ends in `/`, such as `https://stats.example/js/`, permits
 everything below it; any other permits only itself. Whoever controls such an address controls what your visitors see and can read what they enter on a page.
@@ -292,6 +297,12 @@ you did not permit the other to see ([events of plugins](extensions.md#who-is-to
 `serve-endpoints` lets a plugin answer at addresses of its own, to which anybody on the internet can send messages. Before you grant it, see in what
 `whisper extension install` lists which addresses these are, and which of them need a proof of who sent a message
 ([endpoints](extensions.md#endpoints)). Without the grant, none of them is there.
+
+`call-services` lets a plugin send messages to the services in `services`, and to no others. What it learns, it can send there: if it also has `observe-requests` or
+endpoints, or hears events of other plugins, that includes what these tell of your visitors. `whisper extension install` shows each service with what the plugin
+says it is for, the key it needs, and the line that grants it. Grant only services that you trust with this. `wait-for-services` lets its endpoints make a caller wait, for at most 3 seconds, until a
+service with `wait = true` has answered; pages never wait. `internal = true` lets the plugin reach a machine in your own network, so give it only to a service that is meant to be there
+([calling services](extensions.md#calling-services)).
 
 Every extension is named by its full name. There are no grants for all extensions or for all of one
 publisher, so installing another extension never gives it anything. A grant applies from the next

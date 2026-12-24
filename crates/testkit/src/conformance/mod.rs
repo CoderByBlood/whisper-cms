@@ -5,6 +5,7 @@
 //! implements, and this crate's own tests run each suite against its fake.
 
 pub mod answering;
+pub mod calling;
 pub mod certificate_authority;
 pub mod certificate_files;
 pub mod certificate_use;
@@ -14,6 +15,7 @@ pub mod emitting;
 pub mod extension_states;
 pub mod folder;
 pub mod front_matter;
+pub mod handler_place;
 pub mod index_store;
 pub mod insertion_markup;
 pub mod kept_snippets;
@@ -31,6 +33,7 @@ pub mod repository;
 pub mod repository_initializer;
 pub mod sandbox;
 pub mod secrets_store;
+pub mod service_caller;
 pub mod signature_verifier;
 pub mod site_files;
 pub mod surroundings;

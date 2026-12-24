@@ -319,8 +319,20 @@ pub const fn check_endpoint(endpoint: &DeclaredEndpoint) {
     }
 }
 
+/// Whether `text` has at least one character, and only visible ones of ASCII without `:`.
+pub(crate) const fn is_visible(text: &str) -> bool {
+    let mut rest = text.as_bytes();
+    while let [byte, more @ ..] = rest {
+        if !byte.is_ascii_graphic() || *byte == b':' {
+            return false;
+        }
+        rest = more;
+    }
+    !text.is_empty()
+}
+
 /// Stops the compiler when `secret` is no name of a secret.
-const fn check_secret(secret: &str) {
+pub(crate) const fn check_secret(secret: &str) {
     assert!(
         named(secret),
         "the name of a secret has at most 32 lower-case letters, digits, and `-`, beginning with a \

@@ -62,6 +62,7 @@ fn handlers() -> Handlers<Counting> {
         }),
         plugin_events: None,
         endpoints: None,
+        services: None,
     }
 }
 

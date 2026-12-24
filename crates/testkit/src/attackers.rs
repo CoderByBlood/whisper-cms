@@ -300,7 +300,8 @@ pub struct HostileHandler {
     /// Where the host calls it: `$run` is exported as that.
     pub entry: EntryPoint,
     /// The fields of the module, in text form, which can read events with `$read`, write to the
-    /// log with `$write`, and in a route and at an endpoint answer with `$answer`.
+    /// log with `$write`, in a route and at an endpoint answer with `$answer`, and in an outcome call
+    /// services with `$call`.
     fields: &'static str,
     /// How it must end.
     pub expected: Expected,
@@ -318,6 +319,10 @@ impl HostileHandler {
             EntryPoint::Endpoint => {
                 "(import \"whispercms:endpoint\" \"answer\" \
                  (func $answer (param i32 i32 i32 i32) (result i32)))"
+            }
+            EntryPoint::Outcome => {
+                "(import \"whispercms:services\" \"call\" \
+                 (func $call (param i32 i32 i32 i32) (result i32)))"
             }
             EntryPoint::Start | EntryPoint::Event => "",
         };
@@ -410,6 +415,23 @@ const HANDLERS: &[(&str, EntryPoint, &str, Expected)] = &[
         EntryPoint::Endpoint,
         "(memory (export \"memory\") 1) (func $run (param i32 i32)
             (drop (call $answer (i32.const 0) (i32.const 2) (i32.const 16) (i32.const -1))))",
+        Fault(ADDRESS),
+    ),
+    (
+        "calls services again and again",
+        EntryPoint::Outcome,
+        "(memory (export \"memory\") 16) (func $run (param i32 i32)
+            (loop
+                (drop (call $call
+                    (i32.const 0) (i32.const 262144) (i32.const 0) (i32.const 1048576)))
+                (br 0)))",
+        Stopped,
+    ),
+    (
+        "calls a service with what wraps around",
+        EntryPoint::Outcome,
+        "(memory (export \"memory\") 1) (func $run (param i32 i32)
+            (drop (call $call (i32.const 0) (i32.const 2) (i32.const 16) (i32.const -1))))",
         Fault(ADDRESS),
     ),
 ];

@@ -203,6 +203,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "services"
+version = "0.1.0"
+dependencies = [
+ "whispercms",
+]
+
+[[package]]
 name = "start"
 version = "0.1.0"
 dependencies = [

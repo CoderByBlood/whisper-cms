@@ -60,6 +60,7 @@ fn package(routes: &[&str]) -> Package {
 /// A step that asks for `address`.
 fn get(address: &str, expect: ExpectedAnswer) -> Step {
     Step {
+        services: Vec::new(),
         sent: Sent::Get(Get {
             address: address.to_owned(),
             headers: BTreeMap::from([("cookie".to_owned(), "theme=dark".to_owned())]),
@@ -297,6 +298,7 @@ fn a_site_that_cannot_be_read_is_told() {
 fn events_are_sent_to_a_theme_as_to_a_plugin_and_addresses_need_a_site() {
     let sandbox = FakeSandbox::default();
     let send = Step {
+        services: Vec::new(),
         sent: Sent::Event(Inputs::defaults(EventName::RequestReceived)),
         expect: Expectation::default(),
     };
@@ -337,6 +339,7 @@ fn proposing_at(address: &str, proposals: &[&str]) -> Step {
     let read = |json: &str| written_proposal(json, address).unwrap();
     let proposals = proposals.iter().enumerate();
     Step {
+        services: Vec::new(),
         sent: Sent::Get(Get {
             address: address.to_owned(),
             proposals: proposals.map(|(at, json)| (from(at), read(json))).collect(),

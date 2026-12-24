@@ -129,7 +129,17 @@ whisper secret set plugin.acme.shop.signing --environment production
 
 `whisper serve` reads it once, at its start, so start the server again after a change. The plugin never gets it: WhisperCMS checks each message itself,
 and calls the plugin only for those that are proven. While the secret is not stored, or does not fit the form that the endpoint names, the server warns at the
-start, and the endpoint answers 503. After a plugin is removed, `whisper secret remove` removes its secrets; nothing else does.
+start, and the endpoint answers 503.
+
+A [service that a plugin calls](extensions.md#the-key-of-a-service) may ask for a key, which is stored in the same way, under what the service's declaration calls it.
+WhisperCMS adds it to each call to that service, and to no other, and the plugin never gets it. While it is not stored, the server warns at the start, and calls that need it fail with `no-key`.
+
+Nothing keeps secrets of plugins from other parts of WhisperCMS but its own code, which reads each only for its purpose. After a plugin is removed, `whisper secret remove` removes its secrets; nothing else does.
+
+## The password of a proxy
+
+If the server reaches the internet through [a proxy that asks for a user](usage.md#a-proxy-on-the-way-out), its password is the secret `outbound.proxy.password`.
+`whisper serve` reads it once, at its start.
 
 ## Backup and restore
 
@@ -162,6 +172,7 @@ Errors name the environment and the secret, and never the value or the key.
 
 Every operation opens a `whisper.secrets.operation` span, with fields `operation` (`set`, `list`,
 `remove`, `read`, `rekey`), `environment`, `name`, `reader` (for reads: `git_remote`,
-`commit_signer`, `model_gateway`, `certificate_keeper`), and `outcome`. It also adds one to the
+`commit_signer`, `model_gateway`, `certificate_keeper`, `endpoint_proofs`, `service_keys`,
+`outbound_proxy`), and `outcome`. It also adds one to the
 `whisper.secrets.operations` counter, labelled `operation` and `outcome`
 ([observability](../contributing/observability.md)). Values and keys are never recorded.

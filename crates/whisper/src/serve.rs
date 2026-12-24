@@ -13,6 +13,7 @@ use adapter_git::CommitFiles;
 use adapter_http::{IngressRules, Limits, Listening, Server, ServingCertificates, Stopped};
 use adapter_index::RedbIndex;
 use adapter_markup::{Insertions, Markdown};
+use adapter_outbound::OutboundServices;
 use adapter_policy::CedarEngine;
 use adapter_sandbox::{MemoryStates, PreparedModule, WasmSandbox};
 use adapter_secrets::{AnyKeySource, FileSecretsStore};
@@ -22,8 +23,9 @@ use adapter_templates::{Compiled, Templates};
 use adapter_wasm::WasmModules;
 use application::certificates::Step;
 use application::configuration::ProblemCode;
-use application::configuration::{Overrides, load_settings};
+use application::configuration::{OutboundProxy, Overrides, load_settings};
 use application::content::Formats;
+use application::extensions::outbound::{ServiceKeys, service_table};
 use application::extensions::{
     CheckedPackage, EventBus, LoadedExtensions, Registered, SecretProblem, SecretWarning,
     endpoint_table, subscriptions, take_secrets,
@@ -52,7 +54,10 @@ use serde_json::{Value, json};
 use crate::certificate::{Keeper, KeptFor, NoCertificate};
 use crate::cli::{ReportFormat, ServeArgs};
 use crate::extension::endpoints::{json, lines};
+use crate::extension::services;
 use crate::instance::{current_directory, overrides, settings_location, variable};
+use crate::outbound::{self, Calling};
+use crate::proxy;
 use crate::rebuild_index::{items, rebuild_status, refuse_invalid};
 use crate::report::{ExitStatus, render};
 use crate::repository::{git_status, problem_lines, repositories, token_environment};
@@ -82,7 +87,15 @@ type Index = <RedbIndex as IndexStore>::Index;
 type Extensions = LoadedExtensions<PreparedModule, Compiled>;
 
 /// What runs the extensions' handlers of events.
-type Bus = EventBus<WasmSandbox, MemoryStates, OtelMetrics, Insertions, MemorySnippets, Compiled>;
+pub type Bus = EventBus<
+    WasmSandbox,
+    MemoryStates,
+    OtelMetrics,
+    Insertions,
+    MemorySnippets,
+    Compiled,
+    OutboundServices,
+>;
 
 /// The site as this server answers from it.
 type Site = ServedSite<
@@ -170,6 +183,7 @@ pub struct Announcement {
     index: IndexUse,
     /// The theme that shows the site, and the installed extensions, as JSON has them.
     theme: Value,
+    proxy: Value,
     extensions: Value,
 }
 
@@ -231,6 +245,7 @@ impl Announcement {
                 Mode::Development { dry_run: true } => "dry-run",
             },
             "theme": self.theme,
+            "proxy": self.proxy,
             "extensions": self.extensions,
         })
     }
@@ -301,22 +316,21 @@ fn prepare(
     let named = site.theme().cloned();
     let registered = endpoints(&extensions, &state.environment, (&store, &keys), metrics);
     let origin = site.base_address().origin();
+    let secrets = (&state.environment, &store, &keys);
+    let table = service_table(&extensions);
+    let proxy = proxy::proxy(settings, !table.is_empty(), secrets, metrics);
+    let (service_keys, services) = outbound::services(&table, secrets, proxy.as_ref(), metrics);
     if format == ReportFormat::Human {
-        print(&endpoints_lines(&registered, &origin));
+        print(&(proxy::line(proxy.as_ref()) + &endpoints_lines(&registered, &origin)));
+        print(&services_lines(&extensions, &service_keys));
     }
     let told = (
         theme_json(named.as_ref(), &extensions),
-        extensions_json(&extensions, &registered, &origin),
+        extensions_json(&extensions, &registered, &origin, &service_keys),
     );
-    let themes = Themes {
-        sandbox: WasmSandbox::default(),
-        states: MemoryStates::default(),
-        engine: Templates,
-        active: named
-            .and_then(|named| ActiveTheme::of(&mut extensions, &named, site.base_address())),
-        built_in: BuiltInPages::compile(&Templates, &PAGES),
-        began: Instant::now(),
-    };
+    let active =
+        named.and_then(|named| ActiveTheme::of(&mut extensions, &named, site.base_address()));
+    let themes = themes(active);
     let proposing = proposing(mode, &site, themes.active.as_ref());
     let site = ServedSite {
         index,
@@ -335,14 +349,29 @@ fn prepare(
         state.commit.clone(),
         proposing,
     )
-    .with_endpoints(WasmSandbox::default(), registered);
+    .with_endpoints(WasmSandbox::default(), registered)
+    .with_services(services);
     open(
         (format, mode),
         settings,
         site,
         ((state, used, told), events),
-        (store, keys),
+        (store, keys, proxy),
     )
+}
+
+/// What shows the site: its `active` theme, or the built-in pages.
+fn themes(
+    active: Option<ActiveTheme<PreparedModule, Compiled>>,
+) -> Themes<WasmSandbox, MemoryStates, Templates> {
+    Themes {
+        sandbox: WasmSandbox::default(),
+        states: MemoryStates::default(),
+        engine: Templates,
+        active,
+        built_in: BuiltInPages::compile(&Templates, &PAGES),
+        began: Instant::now(),
+    }
 }
 
 /// The endpoints that `extensions` may have, with the secrets of `environment` that their proofs need.
@@ -403,6 +432,46 @@ fn endpoints_json(registered: &Registered, origin: &str) -> Value {
     all.collect()
 }
 
+/// The services that the loaded plugins declare, each with what the site grants, and whether the server
+/// has its key.
+fn services_lines(found: &Extensions, keys: &ServiceKeys) -> String {
+    let plugins = found.loaded.iter();
+    let plugins = plugins.filter(|one| !one.package.manifest().services.is_empty());
+    let lines = plugins.map(|one| {
+        let (id, granted) = (one.id(), one.access.services());
+        let state = |host: &_| {
+            if granted.get(host).is_none() || keys.has(id, host) {
+                ""
+            } else {
+                ", which is not there"
+            }
+        };
+        let services = &one.package.manifest().services;
+        let lines = services::lines(id, services, Some(granted), state);
+        format!("services    {id}\n{lines}")
+    });
+    lines.collect::<Vec<_>>().concat()
+}
+
+/// The same as docs/schemas/serve.schema.json describes it.
+fn services_json(found: &Extensions, keys: &ServiceKeys) -> Value {
+    let all = found.loaded.iter().flat_map(|one| {
+        let (id, granted) = (one.id(), one.access.services());
+        let all = one.package.manifest().services.all().iter();
+        all.map(move |(host, service)| {
+            let has_key = service.key().is_none() || keys.has(id, host);
+            let mut json = services::json(id, (host, service), Some(granted));
+            json.as_object_mut().into_iter().for_each(|json| {
+                let available = granted.get(host).is_some() && has_key;
+                json.insert("extension".to_owned(), json!(id.to_string()));
+                json.insert("available".to_owned(), json!(available));
+            });
+            json
+        })
+    });
+    all.collect()
+}
+
 /// What the operator is told of an endpoint without its secret for `environment`, and what they can do.
 fn secret_text(warning: &SecretWarning, environment: &EnvironmentName) -> String {
     let SecretWarning {
@@ -444,7 +513,7 @@ fn open(
     settings: &InstanceSettings,
     site: Site,
     ((state, index, (theme, extensions)), events): ((ServedState, IndexUse, (Value, Value)), Bus),
-    (store, keys): (FileSecretsStore, AnyKeySource),
+    (store, keys, proxy): (FileSecretsStore, AnyKeySource, Option<OutboundProxy>),
 ) -> Result<Ready, ExitStatus> {
     let base_address = site.site.base_address();
     let way = ServingWay::of(settings.server(), base_address)
@@ -470,7 +539,7 @@ fn open(
             store: Arc::new(store),
             keys: Arc::new(keys),
         };
-        Keeper::start(source, kept, &certificates, &site.metrics)
+        Keeper::start(source, kept, proxy.as_ref(), &certificates, &site.metrics)
             .map(Some)
             .map_err(|error| refuse_certificate(format, &error))?
     } else {
@@ -508,6 +577,7 @@ fn open(
             state,
             index,
             theme,
+            proxy: proxy::report(proxy.as_ref()),
             extensions,
         },
         keeper,
@@ -576,6 +646,8 @@ fn serve(format: ReportFormat, ready: Ready, metrics: &OtelMetrics) -> ExitStatu
         keeper,
         events,
     } = ready;
+    let events = Arc::new(events);
+    let calling = Calling::start(&events);
     // Before the first request is answered (specs/022-event-bus-phases research R10).
     events.started();
     match keeper {
@@ -601,10 +673,11 @@ fn serve(format: ReportFormat, ready: Ready, metrics: &OtelMetrics) -> ExitStatu
         Limits::default(),
         rules,
         Arc::new(site),
-        Arc::new(events),
+        events,
         Timestamp::now,
         metrics.clone(),
     );
+    calling.stop();
     if format == ReportFormat::Human {
         print(&stopped_line(stopped));
     }
@@ -901,7 +974,12 @@ fn handlers(found: &Extensions) -> Vec<(&'static str, Vec<String>)> {
 }
 
 /// `found` as docs/schemas/serve.schema.json describes it.
-fn extensions_json(found: &Extensions, endpoints: &Registered, origin: &str) -> Value {
+fn extensions_json(
+    found: &Extensions,
+    endpoints: &Registered,
+    origin: &str,
+    keys: &ServiceKeys,
+) -> Value {
     let loaded: Vec<Value> = found
         .loaded
         .iter()
@@ -965,6 +1043,7 @@ fn extensions_json(found: &Extensions, endpoints: &Registered, origin: &str) -> 
         "handlers": handlers,
         "plugin_events": plugin_events,
         "endpoints": endpoints_json(endpoints, origin),
+        "services": services_json(found, keys),
     })
 }
 
@@ -1030,6 +1109,6 @@ fn print(text: &str) {
 }
 
 /// Writes `text` to standard error, ignoring write failures.
-fn warn(text: &str) {
+pub fn warn(text: &str) {
     let _ = io::stderr().write_all(text.as_bytes());
 }

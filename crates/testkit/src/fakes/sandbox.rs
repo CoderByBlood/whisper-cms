@@ -3,11 +3,13 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use application::extensions::outbound::NoPlace;
 use application::extensions::{
     Call, Invocation, LookupRefusal, Sandbox, SandboxError, Surroundings,
 };
 use domain::extension::{Access, Capability, Ending, HostCall};
 use domain::proposal::ProposalRefusal;
+use domain::service::CallRefusal;
 
 /// Runs nothing. It says of each module what it was told to, and records what it was asked. A
 /// module of which it was told nothing comes to its end at once.
@@ -17,10 +19,15 @@ pub struct FakeSandbox {
     lookups: BTreeMap<Vec<u8>, Vec<String>>,
     proposals: BTreeMap<Vec<u8>, Vec<(HostCall, String)>>,
     emissions: BTreeMap<Vec<u8>, Vec<String>>,
+    services: BTreeMap<Vec<u8>, Vec<HandedOver>>,
+    waits: BTreeMap<Vec<u8>, Vec<HandedOver>>,
     // Interior mutability: the port works through `&self`, and tests inspect the calls afterwards.
     // A `Mutex` keeps the fake `Sync`.
     state: Mutex<State>,
 }
+
+/// The head and the message of a call to a service.
+type HandedOver = (Vec<u8>, Vec<u8>);
 
 #[derive(Debug, Default)]
 struct State {
@@ -31,6 +38,7 @@ struct State {
     replies: Vec<Result<String, LookupRefusal>>,
     answers: Vec<Result<(), ProposalRefusal>>,
     messages: Vec<Vec<u8>>,
+    waited: Vec<Result<(String, Vec<u8>), CallRefusal>>,
 }
 
 impl FakeSandbox {
@@ -71,13 +79,74 @@ impl FakeSandbox {
         self
     }
 
-    /// A fake in which every run of `module` that handles an event or answers at an endpoint emits `events`, one after the
-    /// other, if it is granted that and the call allows it.
+    /// A fake in which every run of `module` that handles an event or an outcome, or answers at an
+    /// endpoint, emits `events`, one after the other, if it is granted that and the call allows it.
     #[must_use]
     pub fn emitting(mut self, module: &[u8], events: &[&str]) -> Self {
         let events = events.iter().map(|one| (*one).to_owned()).collect();
         self.emissions.insert(module.to_vec(), events);
         self
+    }
+
+    /// A fake in which every run of `module` hands over `calls` to services, each a head and a message,
+    /// one after the other, if it is granted that and the call allows it.
+    #[must_use]
+    pub fn calling(mut self, module: &[u8], calls: &[(&[u8], &[u8])]) -> Self {
+        let calls = calls.iter();
+        let calls = calls.map(|(head, message)| (head.to_vec(), message.to_vec()));
+        self.services.insert(module.to_vec(), calls.collect());
+        self
+    }
+
+    /// A fake in which every run of `module` waits for `calls` to services, each a head and a message, one
+    /// after the other, if it is granted that and the call allows it.
+    #[must_use]
+    pub fn waiting(mut self, module: &[u8], calls: &[(&[u8], &[u8])]) -> Self {
+        let calls = calls.iter();
+        let calls = calls.map(|(head, message)| (head.to_vec(), message.to_vec()));
+        self.waits.insert(module.to_vec(), calls.collect());
+        self
+    }
+
+    /// The outcomes, with the content of the answers, that every run found after it waited, or why it
+    /// was refused, in order.
+    #[must_use]
+    pub fn waited(&self) -> Vec<Result<(String, Vec<u8>), CallRefusal>> {
+        self.lock().waited.clone()
+    }
+
+    /// Waits for the calls to services of `module` in `call` with `access` to `surroundings`, and
+    /// counts in `result` what became of those that are not taken.
+    fn wait(
+        &self,
+        module: &[u8],
+        (call, access): (&Call, &Access),
+        surroundings: &mut impl Surroundings,
+        result: &mut Invocation,
+    ) {
+        let (wait, capability) = (HostCall::ServiceWait, Capability::WaitForServices);
+        for (head, message) in self.waits.get(module).into_iter().flatten() {
+            if !call.allows(wait) {
+                *result.out_of_phase.entry(wait).or_default() += 1;
+                continue;
+            }
+            if !access.granted().contains(&capability) {
+                *result.denied.entry(capability).or_default() += 1;
+                continue;
+            }
+            let taken = surroundings.wait_for_service(head, message);
+            if let Err(refusal) = taken {
+                *result.not_called.entry(refusal).or_default() += 1;
+            } else if !surroundings.waited(&mut NoPlace) {
+                result.ending = Ending::Busy;
+                return;
+            }
+            let found = (
+                surroundings.outcome().to_owned(),
+                surroundings.content().to_vec(),
+            );
+            self.lock().waited.push(taken.map(|()| found));
+        }
     }
 
     /// The messages that the handlers of endpoints were given, in order.
@@ -151,7 +220,7 @@ fn emit(
     let (emit, capability) = (HostCall::EventsEmit, Capability::EmitEvents);
     for event in events
         .iter()
-        .filter(|_| call.event.is_some() || call.endpoint.is_some())
+        .filter(|_| call.event.is_some() || call.endpoint.is_some() || call.outcome.is_some())
     {
         if !call.allows(emit) {
             *result.out_of_phase.entry(emit).or_default() += 1;
@@ -159,6 +228,27 @@ fn emit(
             *result.denied.entry(capability).or_default() += 1;
         } else if let Err(refusal) = surroundings.emit(event.as_bytes()) {
             *result.not_emitted.entry(refusal).or_default() += 1;
+        }
+    }
+}
+
+/// Hands over `calls` to services in `call` with `access` to `surroundings`, and counts in `result`
+/// what became of those that are not taken.
+fn hand_over(
+    calls: &[HandedOver],
+    call: &Call,
+    access: &Access,
+    surroundings: &mut impl Surroundings,
+    result: &mut Invocation,
+) {
+    let (service, capability) = (HostCall::ServiceCall, Capability::CallServices);
+    for (head, message) in calls {
+        if !call.allows(service) {
+            *result.out_of_phase.entry(service).or_default() += 1;
+        } else if !access.granted().contains(&capability) {
+            *result.denied.entry(capability).or_default() += 1;
+        } else if let Err(refusal) = surroundings.call_service(head, message) {
+            *result.not_called.entry(refusal).or_default() += 1;
         }
     }
 }
@@ -218,6 +308,9 @@ impl Sandbox for FakeSandbox {
         }
         let events = self.emissions.get(module).map_or(&[][..], Vec::as_slice);
         emit(events, call, access, surroundings, &mut result);
+        let calls = self.services.get(module).map_or(&[][..], Vec::as_slice);
+        hand_over(calls, call, access, surroundings, &mut result);
+        self.wait(module, (call, access), surroundings, &mut result);
         result
     }
 }

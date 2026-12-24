@@ -1,5 +1,6 @@
-//! The events of plugins and the endpoints that a project declares, checked as its manifest will be
-//! (specs/081-plugin-events contracts/sdk.md, specs/027-plugin-endpoints contracts/sdk.md).
+//! The events of plugins, the endpoints, and the services that a project declares, checked as its
+//! manifest will be (specs/081-plugin-events, specs/027-plugin-endpoints, and specs/028-outbound-network,
+//! contracts/sdk.md of each).
 
 use std::collections::BTreeMap;
 
@@ -9,6 +10,7 @@ use domain::extension::ShownText;
 use domain::plugin_event::{
     Declaration, EventShape, LocalEventName, PluginEventName, ValueName, ValueUse,
 };
+use domain::service::{Service, ServiceHost, Services, WrittenService};
 
 /// The events that a plugin emits, and those of other plugins that it listens to.
 #[derive(Debug, Default)]
@@ -107,5 +109,31 @@ impl Serving {
             let conflicts: Vec<_> = conflicts.iter().map(ToString::to_string).collect();
             conflicts.join("\n")
         })
+    }
+}
+
+/// The services that a plugin calls, one by one.
+#[derive(Debug, Default)]
+pub struct Calling(BTreeMap<ServiceHost, Service>);
+
+impl Calling {
+    /// Adds the service at `host`, as it is `written`.
+    pub fn add(&mut self, host: &str, written: &WrittenService<'_>) -> Result<(), String> {
+        let refused = |what: &str| format!("the service `{host}` is refused: {what}");
+        let checked =
+            ServiceHost::parse(host).map_err(|error| refused(&format!("its host {error}")))?;
+        let service = Service::read(written).map_err(|problems| {
+            let problems: Vec<_> = problems.iter().map(ToString::to_string).collect();
+            refused(&problems.join("; "))
+        })?;
+        match self.0.insert(checked, service) {
+            Some(_) => Err(refused("it is declared twice")),
+            None => Ok(()),
+        }
+    }
+
+    /// All of them, together.
+    pub fn all(self) -> Result<Services, String> {
+        Services::new(self.0).map_err(|error| format!("the services of the plugin {error}"))
     }
 }

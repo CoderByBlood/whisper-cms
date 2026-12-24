@@ -8,6 +8,7 @@ mod install;
 mod new;
 mod report;
 mod seal;
+pub mod services;
 mod test;
 mod validate;
 

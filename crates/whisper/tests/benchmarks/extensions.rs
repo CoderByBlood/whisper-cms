@@ -6,31 +6,39 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use adapter_config::TomlFiles;
 use adapter_sandbox::{MemoryStates, WasmSandbox};
 use adapter_signing::SshSignatures;
 use adapter_wasm::WasmModules;
+use application::extensions::outbound::{NoPlace, Outbound, ServiceKeys, service_table};
 use application::extensions::{
-    AnswerFacts, Call, CheckPorts, EndpointAsked, EndpointOutcome, EventBus, InvokePorts, Invoked,
-    Keys, LoadedExtension, LoadedExtensions, Operation, Registered, RequestFacts, RequestPhases,
-    Sandbox, SentFacts, check_package, endpoint_table, invoke,
+    AnswerFacts, Call, CheckPorts, CheckedPackage, EndpointAsked, EndpointOutcome, EventBus,
+    InvokePorts, Invoked, Keys, LoadedExtension, LoadedExtensions, Operation, OutcomeCall,
+    Registered, RequestFacts, RequestPhases, Sandbox, SentFacts, check_package, endpoint_table,
+    invoke,
 };
 use application::proposals::Made;
 use application::serving::FoundItem;
-use application::telemetry::catalogue::EXTENSION_HANDLED;
+use application::telemetry::catalogue::{EXTENSION_HANDLED, SERVICE_CALLS};
 use application::telemetry::{Counter, Gauge, Histogram, Label, Metrics};
 use domain::certificate::CertificateFacts;
 use domain::content::ContentKind;
 use domain::endpoint::Lookup;
-use domain::extension::{Access, Capability, InvocationLimits, Need};
+use domain::extension::{Access, Capability, Ending, Event, EventName, InvocationLimits, Need};
 use domain::proof::Proven;
 use domain::repository::CommitId;
+use domain::service::{ServiceCall, ServiceGrant, ServiceGrants};
 use jiff::Timestamp;
+use testkit::conformance::calling::OUTCOME;
 use testkit::conformance::sandbox::log_access;
-use testkit::fakes::{FakePackageFiles, proposing};
+use testkit::fakes::{
+    FakeInsertionMarkup, FakeKeptSnippets, FakePackageFiles, FakeServiceCaller, FakeSurroundings,
+    proposing,
+};
 use testkit::git::Signer;
+use testkit::packages::services::{self, Calling};
 use testkit::packages::{Package, modules};
 
 use crate::{Benchmark, Discarded, expect, text, timed};
@@ -76,6 +84,15 @@ pub const BENCHMARKS: &[Benchmark] = &[
         site: None,
         work: |_, rounds| endpoint(rounds),
     },
+    Benchmark {
+        name: "extensions/service-call",
+        // A plugin may make 120 calls in a minute.
+        rounds: 100,
+        tolerance: None,
+        at_most: None,
+        site: None,
+        work: |_, rounds| service_call(rounds),
+    },
 ];
 
 /// Handles every event, and does nothing with it.
@@ -94,14 +111,16 @@ const OF_REQUESTS: [&str; 4] = [
     "response.sent",
 ];
 
-/// Counts the handlers that completed.
+/// Counts the handlers of events that completed, and the calls to services that were answered.
 #[derive(Clone, Default)]
 struct Completed(Arc<AtomicU64>);
 
 impl Metrics for Completed {
     fn add(&self, counter: &Counter, value: u64, labels: &[Label]) {
-        let completed = labels.iter().any(|label| label.value() == "completed");
-        if counter.name() == EXTENSION_HANDLED.name() && completed {
+        let is = |wanted: &Counter, outcome: &str| {
+            counter.name() == wanted.name() && labels.iter().any(|label| label.value() == outcome)
+        };
+        if is(&EXTENSION_HANDLED, "completed") || is(&SERVICE_CALLS, "answered") {
             self.0.fetch_add(value, Ordering::Relaxed);
         }
     }
@@ -203,7 +222,8 @@ fn endpoint(rounds: u32) -> Result<Duration, String> {
             status: 200,
             headers: Vec::new(),
         };
-        let (answered, outcome) = bus.endpoint(proposed, asked, |outcome| outcome, answer);
+        let (answered, outcome) =
+            bus.endpoint(proposed, asked, &mut NoPlace, |outcome| outcome, answer);
         bus.finalize(bus.apply(answered, Made::Endpoint).0, SENT);
         let right = matches!(&outcome, EndpointOutcome::Answered(answer) if answer.status() == 200);
         expect(right, outcome)
@@ -220,9 +240,20 @@ const SENT: SentFacts = SentFacts {
     time: Duration::from_millis(1),
 };
 
+/// The bus of the benchmarks.
+type Bus = EventBus<
+    WasmSandbox,
+    MemoryStates,
+    Completed,
+    FakeInsertionMarkup,
+    FakeKeptSnippets,
+    (),
+    FakeServiceCaller,
+>;
+
 /// A bus with `plugins` in the order of their names, each with its module, and what counts the handlers
 /// that complete.
-fn loaded(plugins: Vec<(Package, Vec<u8>)>) -> Result<(impl RequestPhases, Completed), String> {
+fn loaded(plugins: Vec<(Package, Vec<u8>)>) -> Result<(Bus, Completed), String> {
     let sandbox = WasmSandbox::default();
     let loaded = plugins.into_iter().map(|(package, module)| {
         let folder = Path::new("/package");
@@ -244,7 +275,9 @@ fn loaded(plugins: Vec<(Package, Vec<u8>)>) -> Result<(impl RequestPhases, Compl
         let requested = &package.manifest().capabilities;
         let granted: BTreeSet<_> = requested.keys().copied().collect();
         Ok(LoadedExtension {
-            access: Access::decide(requested, &granted).map_err(text)?,
+            access: Access::decide(requested, &granted)
+                .map_err(text)?
+                .with_services(granted_services(&package)?),
             package,
             module: sandbox.prepare(&module).map_err(text)?,
             templates: None::<()>,
@@ -266,10 +299,105 @@ fn loaded(plugins: Vec<(Package, Vec<u8>)>) -> Result<(impl RequestPhases, Compl
         proposing("https://example.com/", None).map_err(text)?,
     );
     let registered = Registered::new(table, Keys::default());
-    Ok((
-        bus.with_endpoints(WasmSandbox::default(), registered),
-        completed,
-    ))
+    let bus = bus.with_endpoints(WasmSandbox::default(), registered);
+    let services = service_table(bus.extensions());
+    let services = (!services.is_empty()).then(|| {
+        let outbound = Outbound::new(&services, &ServiceKeys::default());
+        (
+            WasmSandbox::default(),
+            FakeServiceCaller::default(),
+            outbound,
+        )
+    });
+    Ok((bus.with_services(services), completed))
+}
+
+/// All services that `package` declares.
+fn granted_services(package: &CheckedPackage) -> Result<ServiceGrants, String> {
+    let hosts = package.manifest().services.all().keys();
+    let grants = hosts.map(|host| ServiceGrant::new(host.clone(), false, true, false));
+    let grants = grants.collect::<Result<_, _>>().map_err(text)?;
+    ServiceGrants::new(grants).map_err(|(_, error)| text(error))
+}
+
+/// Runs both handlers of the `module` of [`service_call`] once with a minute for each. The tool that counts
+/// instructions translates all that it sees for the first time, for which a handler of the bus has no time.
+fn warm(module: &[u8], head: &str) -> Result<(), String> {
+    let patient = InvocationLimits {
+        time: Duration::from_mins(1),
+        ..InvocationLimits::STANDARD
+    };
+    let sandbox = WasmSandbox::new(patient);
+    let module = sandbox.prepare(module).map_err(text)?;
+    let all = [Capability::Log, Capability::CallServices];
+    let requests = all.map(|one| (one, Need::Required)).into();
+    let access = Access::decide(&requests, &all.into()).map_err(text)?;
+    let outcome = OutcomeCall {
+        number: 0,
+        length: OUTCOME.len(),
+    };
+    let sent = Event::sent(200, 1_000, true, 1);
+    let mut around = FakeSurroundings::default()
+        .taking()
+        .with_outcome(OUTCOME, MESSAGE);
+    ServiceCall::parse(head.as_bytes(), MESSAGE.to_vec()).map_err(text)?;
+    for call in [
+        Call::event(sent, patient.work, patient.time),
+        Call::outcome(outcome, &patient),
+    ] {
+        let ending = sandbox.run(&module, &call, &access, &mut around).ending;
+        expect(ending == Ending::Completed, ending)?;
+    }
+    Ok(())
+}
+
+/// Calls of two plugins, one each, with a message of 1 KB, from the handler that hands one over to the one that is told of
+/// the answer. The service is a fake that answers at once (specs/028-outbound-network SC-001).
+fn service_call(rounds: u32) -> Result<Duration, String> {
+    let head = r#"{"service":"api.mail.example","method":"POST","path":"/v1/send","note":"17"}"#;
+    let module = services::calling(&Calling {
+        at_events: &[(EventName::ResponseSent.number(), &[(head, MESSAGE)])],
+        ..Calling::default()
+    });
+    warm(&module, head)?;
+    let plugins = ["acme/news", "acme/shop"].map(|id| {
+        let package = Package::plugin(id, "1.0.0")
+            .subscribing(&["response.sent"])
+            .with("module.wasm", &module)
+            .requesting(Capability::Log, Need::Required)
+            .requesting(Capability::CallServices, Need::Required)
+            .stating("[services.\"api.mail.example\"]\n");
+        (package, module.clone())
+    });
+    let (bus, completed) = loaded(plugins.into())?;
+    let call = || {
+        let before = completed.0.load(Ordering::Relaxed);
+        let facts = || {
+            let request = RequestFacts {
+                method: "GET".to_owned(),
+                path: "/about/".to_owned(),
+                query: None,
+                headers: Vec::new(),
+            };
+            (request, None)
+        };
+        let answer = |(): &()| AnswerFacts {
+            status: 200,
+            headers: Vec::new(),
+        };
+        let (proposed, _) = bus.propose(bus.observe(facts));
+        let (answered, ()) = bus.answer(proposed, || (), answer);
+        bus.finalize(bus.apply(answered, Made::Other).0, SENT);
+        bus.work(Instant::now());
+        let count = completed.0.load(Ordering::Relaxed) - before;
+        expect(count == 4, count)
+    };
+    // As in `requests`, what the bus does for the first time can take the time of its handlers under a
+    // profiler: first of those that call, and then of those that are told.
+    for _ in 0..3 {
+        let _ = call();
+    }
+    timed(rounds, |_| call())
 }
 
 /// Requests through every phase with `plugins` in the order of their names, each with its module, whose

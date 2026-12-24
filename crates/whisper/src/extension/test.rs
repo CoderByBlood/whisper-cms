@@ -2,7 +2,8 @@
 //! (specs/024-extension-sdk/contracts/whisper-cli.md, contracts/test-file.md, research R12), a theme on
 //! the site that its test file names (specs/025-theme-runtime research R16), with what plugins propose
 //! (specs/026-plugin-response-proposals FR-028). What endpoints answer is judged as a server judges it
-//! (specs/027-plugin-endpoints FR-024).
+//! (specs/027-plugin-endpoints FR-024), and services answer what the test says
+//! (specs/028-outbound-network contracts/test-file.md).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -29,7 +30,7 @@ use application::index::{IndexError, IndexStore as _, RebuildError, index_files}
 use application::proposals::{InsertionMarkup as _, Mode, Proposing};
 use application::telemetry::Metrics;
 use domain::configuration::{BaseAddress, SiteConfiguration};
-use domain::extension::trial::{Answered, Replied, Sent, TestFile};
+use domain::extension::trial::{Answered, MadeCall, Replied, Sent, TestFile};
 use domain::html::PermittedHtml;
 use domain::media::MEDIA_DIRECTORY;
 use domain::plugin_event::Emission;
@@ -460,6 +461,27 @@ fn step_json(step: &StepReport) -> Value {
             _ => None,
         },
         "reply": result.reply.as_ref().map(reply_json),
+        "refused_calls": counts(
+            result.refused_calls.iter().map(|(one, count)| (one.as_str(), *count)).collect()
+        ),
+        "calls": result.calls.iter().map(call_json).collect::<Vec<_>>(),
+    })
+}
+
+/// The JSON of a call to a service, without what it says.
+fn call_json(
+    MadeCall {
+        call,
+        waited,
+        outcome,
+    }: &MadeCall,
+) -> Value {
+    json!({
+        "host": call.service().as_str(),
+        "method": call.method().as_str(),
+        "path": call.path(),
+        "waited": waited,
+        "outcome": outcome,
     })
 }
 

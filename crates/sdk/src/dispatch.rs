@@ -1,10 +1,10 @@
 //! The table of handlers, and the dispatcher that calls them (specs/024-extension-sdk
 //! data-model.md, *Handler registration*).
 
-use crate::host::{read_all, read_data, read_event};
+use crate::host::{read_all, read_data, read_event, read_outcome};
 use crate::plugin_event::{Values, told};
 use crate::{
-    Answer, ContentResolved, EndpointRequest, Event, Host, ReadError, RequestReceived,
+    Answer, ContentResolved, EndpointRequest, Event, Host, Outcome, ReadError, RequestReceived,
     ResponseAnswering, ResponseSent, SystemStarted, SystemStopping,
 };
 
@@ -52,6 +52,8 @@ pub struct Handlers<H> {
     /// The endpoints that [`plugin!`](crate::plugin) lists in `endpoints`: answers at the one with this
     /// number, if there is one.
     pub endpoints: Option<EndpointHandlers<H>>,
+    /// What came of the calls to the services that [`plugin!`](crate::plugin) lists in `services`.
+    pub services: Option<Handler<Outcome, H>>,
 }
 
 impl<H> Handlers<H> {
@@ -66,6 +68,7 @@ impl<H> Handlers<H> {
         system_stopping: None,
         plugin_events: None,
         endpoints: None,
+        services: None,
     };
 }
 
@@ -136,6 +139,33 @@ pub fn answer<H: Host>(
             Err(Failed)
         }
     }
+}
+
+/// Calls the handler of services with what came of a call to the one numbered `number`, whose data has
+/// `length` bytes. Only the exports of [`plugin!`](crate::plugin) call it.
+///
+/// # Errors
+///
+/// [`Failed`], after writing the reason at the error level, when it cannot be read.
+#[doc(hidden)]
+pub fn outcome<H: Host>(
+    host: &H,
+    number: i32,
+    length: i32,
+    handlers: &Handlers<H>,
+) -> Result<(), Failed> {
+    let Some(handler) = handlers.services else {
+        return Ok(());
+    };
+    if let Some(outcome) = read_outcome(host, usize::try_from(length).unwrap_or(0)) {
+        handler(&outcome, host);
+        return Ok(());
+    }
+    // The invocation ends now, whether or not the line was taken.
+    let _ = host.error(&format!(
+        "what came of a call to service {number} could not be read"
+    ));
+    Err(Failed)
 }
 
 /// Calls the handler of start, if there is one. Only the exports of [`plugin!`](crate::plugin)

@@ -3,6 +3,7 @@
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 
+use super::outbound::OutboundSettings;
 use super::{
     CACHE_DIRECTORY, EnvironmentName, INDEX_DIRECTORY, InvalidValue, REPOSITORY_DIRECTORY,
     SITE_CONFIGURATION_FILE,
@@ -286,6 +287,7 @@ pub struct InstanceSettings {
     trusted_commit: Option<CommitId>,
     secrets: KeySourceSettings,
     server: ServerSettings,
+    outbound: OutboundSettings,
 }
 
 impl InstanceSettings {
@@ -300,6 +302,7 @@ impl InstanceSettings {
             trusted_commit: None,
             secrets: KeySourceSettings::Platform,
             server: ServerSettings::default(),
+            outbound: OutboundSettings::default(),
         }
     }
 
@@ -313,6 +316,18 @@ impl InstanceSettings {
     #[must_use]
     pub fn with_server(self, server: ServerSettings) -> Self {
         Self { server, ..self }
+    }
+
+    /// These settings with a server that reaches others as `outbound` says.
+    #[must_use]
+    pub fn with_outbound(self, outbound: OutboundSettings) -> Self {
+        Self { outbound, ..self }
+    }
+
+    /// How its server reaches others.
+    #[must_use]
+    pub const fn outbound(&self) -> &OutboundSettings {
+        &self.outbound
     }
 
     /// What its server serves, and where.

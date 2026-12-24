@@ -38,12 +38,34 @@
 //!     .assert_passed();
 //! # Ok::<(), whispercms_test::Error>(())
 //! ```
+//!
+//! The services that a plugin calls are not reached: a test says what each of them does.
+//!
+//! ```no_run
+//! use whispercms_test::{Expect, Level, Plugin, Service, Step};
+//!
+//! let plugin = Plugin::build("plugins/orders")?;
+//! plugin
+//!     .test("a paid order is confirmed by mail")
+//!     .moment("2026-12-24T10:00:00Z")
+//!     .secret("mail", "made-for-this-test")
+//!     .send(
+//!         Step::call("POST", "/orders/17/paid")
+//!             .service(Service::fails("api.mail.example", "timed-out").called("POST", "/v1/send"))
+//!             .expect(Expect::nothing().status(202).line(Level::Warning, "order 17: timed-out")),
+//!     )
+//!     .run()?
+//!     .assert_passed();
+//! # Ok::<(), whispercms_test::Error>(())
+//! ```
 
 mod process;
 mod report;
+mod service;
 mod test;
 mod toml;
 
 pub use process::{Error, Whisper};
-pub use report::{Answer, Difference, Level, Line, Outcome, Reply, Report, StepResult};
+pub use report::{Answer, Called, Difference, Level, Line, Outcome, Reply, Report, StepResult};
+pub use service::Service;
 pub use test::{Expect, Given, Plugin, Step, Test};

@@ -2,8 +2,11 @@
 //! specs/025-theme-runtime/contracts/test-file.md,
 //! specs/026-plugin-response-proposals/contracts/test-file.md,
 //! specs/081-plugin-events/contracts/test-file.md,
-//! specs/027-plugin-endpoints/contracts/test-file.md): TOML read into a [`TestFile`], with every problem
+//! specs/027-plugin-endpoints/contracts/test-file.md,
+//! specs/028-outbound-network/contracts/test-file.md): TOML read into a [`TestFile`], with every problem
 //! at its line and column.
+
+mod services;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -23,6 +26,7 @@ use domain::policy::ExtensionId;
 use domain::proof::SecretLabel;
 use domain::proposal::{Decision, Proposal, ProposalRefusal, ProposalRules, ScriptSources};
 use domain::repository::CommitId;
+use domain::service::CallRefusal;
 use domain::template::{Decimal, Value as Shown};
 use jiff::Timestamp;
 use serde_json::Value as Json;
@@ -112,7 +116,13 @@ const EXPECT_KEYS: [&str; 6] = [
     "out-of-phase",
 ];
 /// What only a step that sends an event expects as well.
-const EVENT_KEYS: [&str; 4] = ["proposals", "refused", "emitted", "not_emitted"];
+const EVENT_KEYS: [&str; 5] = [
+    "proposals",
+    "refused",
+    "emitted",
+    "not_emitted",
+    "refused_calls",
+];
 /// What only a step that asks for an address expects as well.
 const ANSWER_KEYS: [&str; 9] = [
     "route",
@@ -127,7 +137,7 @@ const ANSWER_KEYS: [&str; 9] = [
 ];
 
 /// What a step that calls an endpoint has, and what it expects as well.
-const CALL_KEYS: [&str; 8] = [
+const CALL_KEYS: [&str; 9] = [
     "call",
     "method",
     "headers",
@@ -135,9 +145,10 @@ const CALL_KEYS: [&str; 8] = [
     "message_file",
     "sign",
     "signed_at",
+    "services",
     "expect",
 ];
-const REPLY_KEYS: [&str; 8] = [
+const REPLY_KEYS: [&str; 9] = [
     "status",
     "type",
     "headers",
@@ -146,6 +157,7 @@ const REPLY_KEYS: [&str; 8] = [
     "content_file",
     "emitted",
     "not_emitted",
+    "refused_calls",
 ];
 
 /// The inputs of `event`.
@@ -481,12 +493,14 @@ where
         trial
     }
 
-    /// The secrets of `node`, which are some of those that the endpoints of the plugin need. No problem
-    /// shows a value.
+    /// The secrets of `node`, which are some of those that the endpoints and the services of the plugin
+    /// need. No problem shows a value.
     fn secrets(&mut self, node: &Node) -> BTreeMap<SecretLabel, MadeUpSecret> {
         let endpoints = self.manifest.endpoints.all().values();
+        let services = self.manifest.services.all().values();
         let needs: BTreeSet<&SecretLabel> = endpoints
             .filter_map(|endpoint| endpoint.proof().map(|need| &need.secret))
+            .chain(services.filter_map(|service| service.key().map(|need| &need.secret)))
             .collect();
         let entries = self.table(node, "`secrets`");
         entries
@@ -584,6 +598,7 @@ where
             self.problem(send.position, message);
             return Step {
                 sent: Sent::Event(Inputs::defaults(EventName::RequestReceived)),
+                services: Vec::new(),
                 expect: Expectation::default(),
             };
         }
@@ -600,7 +615,7 @@ where
             .iter()
             .flat_map(|one| inputs_of(*one).iter().copied())
             .collect();
-        let allowed: Vec<&str> = ["send", "expect"]
+        let allowed: Vec<&str> = ["send", "services", "expect"]
             .into_iter()
             .chain(if event.is_some() {
                 inputs.to_vec()
@@ -620,13 +635,14 @@ where
         });
         Step {
             sent: Sent::Event(inputs),
+            services: self.services(entries),
             expect,
         }
     }
 
     /// The step with `entries` that sends the event `name` of another plugin, which `send` names.
     fn plugin_event(&mut self, entries: &[(Key, Node)], send: &Node, name: &str) -> Step {
-        let keys = ["send", "values", "during", "expect"];
+        let keys = ["send", "values", "during", "services", "expect"];
         self.keys(entries, &keys, "a step with an event of another plugin");
         let names: Vec<&str> = EventName::ALL.iter().map(|one| one.as_str()).collect();
         let usual = if self.observes {
@@ -660,6 +676,7 @@ where
                 || Sent::Event(Inputs::defaults(during)),
                 |event| Sent::PluginEvent { event, during },
             ),
+            services: self.services(entries),
             expect,
         }
     }
@@ -795,6 +812,7 @@ where
                 headers: headers.unwrap_or_default(),
                 proposals,
             }),
+            services: Vec::new(),
             expect,
         }
     }
@@ -833,6 +851,7 @@ where
                 message: message.unwrap_or_default(),
                 signed: secret.map(|secret| SignedBy { secret, at }),
             }),
+            services: self.services(entries),
             expect,
         }
     }
@@ -1108,6 +1127,13 @@ where
         let reasons: Vec<&str> = EmitRefusal::ALL.iter().map(|one| one.as_str()).collect();
         let not_emitted = get(entries, "not_emitted")
             .map(|node| self.counts(node, "`not_emitted`", &reasons, EmitRefusal::named));
+        let reasons = CallRefusal::ALL.map(CallRefusal::as_str);
+        let reason = |name: &str| {
+            let mut all = CallRefusal::ALL.into_iter();
+            all.find(|one| one.as_str() == name)
+        };
+        let refused_calls = get(entries, "refused_calls")
+            .map(|node| self.counts(node, "`refused_calls`", &reasons, reason));
         let known: Vec<&str> = Decision::ALL.iter().map(|one| one.as_str()).collect();
         let decisions = get(entries, "decisions").map(|node| {
             let items = self.array(node, "`decisions`");
@@ -1127,6 +1153,7 @@ where
             refused,
             emitted,
             not_emitted,
+            refused_calls,
             decisions,
             answer: self.answer(entries),
             reply: ExpectedReply::default(),

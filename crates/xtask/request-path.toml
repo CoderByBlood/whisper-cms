@@ -1,5 +1,5 @@
-# What answers visitors' requests, and what it must never reach: a model (Principle VI, FR-025 of
-# feature 18). The `dependency-graph` and `source-rules` guardrails read this file.
+# What answers visitors' requests, and what it must never reach: the model gateway, or a client for models
+# (Principle VI, FR-025 of feature 18; FR-026 of feature 28). The `dependency-graph` and `source-rules` guardrails read this file.
 
 # The crates that a request runs through. None may reach a crate of the category `model-client` in
 # banned-core-crates.toml, or one of `gateway_crates`, through normal or build dependencies.
@@ -11,6 +11,7 @@ crates = [
     "adapter-index",
     "adapter-git",
     "adapter-markup",
+    "adapter-outbound",
     "adapter-templates",
     "adapter-sandbox",
 ]
@@ -20,6 +21,8 @@ crates = [
 roots = [
     "application::extensions::emitting",
     "application::extensions::endpoints",
+    "application::extensions::outbound",
+    "application::extensions::waits",
     "application::proposals",
     "application::serving",
     "application::themes",

@@ -14,6 +14,7 @@ use domain::plugin_event::{ValueKind, ValueUse};
 use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
 
 use crate::assemblyscript::{START, export};
+use crate::assemblyscript_services::HANDLER;
 use crate::declared::Declared;
 use crate::run::replace_file;
 
@@ -225,7 +226,7 @@ impl Class {
         }
         let handler = self.handler();
         let hosts = EventName::ALL.iter().any(|event| export(*event) == handler);
-        if self.listens && (hosts || handler == START || handler == "memory") {
+        if self.listens && (hosts || [START, HANDLER, "memory"].contains(&handler.as_str())) {
             return Some(format!(
                 "{place} would be handled by `{handler}`, which has another meaning; give it another \
                  name with `\"as\"`, such as `\"as\": \"Their{}\"`",

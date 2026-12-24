@@ -12,6 +12,7 @@ use adapter_telemetry::OtelMetrics;
 use application::certificates::{
     CertificateError, Event, KeepAutomatic, KeepOwn, OpenError, Places, Step,
 };
+use application::configuration::OutboundProxy;
 use domain::configuration::EnvironmentName;
 use domain::serving_way::{CertificateSource, SiteHosts};
 use jiff::Timestamp;
@@ -84,7 +85,7 @@ pub enum Keeper {
 
 impl Keeper {
     /// Puts the certificate from `source` in use, or finds that one must be obtained first, for which
-    /// the server must listen. Asks nothing over the network.
+    /// the server must listen. An authority is reached through `proxy`, if there is one. Asks nothing over the network.
     ///
     /// # Errors
     ///
@@ -92,6 +93,7 @@ impl Keeper {
     pub fn start(
         source: &CertificateSource,
         kept: KeptFor,
+        proxy: Option<&OutboundProxy>,
         certificates: &ServingCertificates,
         metrics: &OtelMetrics,
     ) -> Result<(Self, Step), NoCertificate> {
@@ -110,7 +112,7 @@ impl Keeper {
                     environment: kept.environment,
                     shown,
                 };
-                let authority = AcmeAuthority::new(settings, Patience::default());
+                let authority = AcmeAuthority::new(settings, proxy, Patience::default());
                 KeepAutomatic::open((authority, address), places, metrics, kept.hosts, kept.http)
                     .map(|keeper| Self::Automatic(Box::new(keeper)))?
             }

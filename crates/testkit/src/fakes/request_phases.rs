@@ -2,8 +2,9 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use application::extensions::outbound::HandlerPlace;
 use application::extensions::{
     AnswerFacts, EndpointAsked, EndpointOutcome, Registered, RequestFacts, RequestPhases,
     SentFacts, TraceHeaders,
@@ -68,6 +69,9 @@ pub struct FakeRequestPhases {
     outcome: Mutex<Option<EndpointOutcome>>,
     /// What requests to endpoints wait for in their handlers.
     handling: Mutex<Option<Gate>>,
+    /// What the handlers of endpoints wait for without their place, and how long after that they wait
+    /// for a place at most.
+    waiting: Mutex<Option<(Gate, Duration)>>,
     /// Whether finalizing takes no time.
     quick: AtomicBool,
     /// Whether every request to an endpoint panics.
@@ -92,6 +96,13 @@ impl FakeRequestPhases {
     /// From now on, the handlers of endpoints wait for `gate`.
     pub fn hold_handlers(&self, gate: &Gate) {
         *self.handling.lock().unwrap_or_else(PoisonError::into_inner) = Some(gate.clone());
+    }
+
+    /// From now on, the handlers of endpoints wait for `gate` without their place, as for a service. When
+    /// it takes longer than `time` until they have one again, there was none.
+    pub fn hold_waits(&self, gate: &Gate, time: Duration) {
+        let waiting = Some((gate.clone(), time));
+        *self.waiting.lock().unwrap_or_else(PoisonError::into_inner) = waiting;
     }
 
     /// From now on, every request to an endpoint panics.
@@ -169,7 +180,12 @@ impl RequestPhases for FakeRequestPhases {
         &self.registered
     }
 
-    fn serving(&self, state: &mut usize, asked: EndpointAsked) -> EndpointOutcome {
+    fn serving(
+        &self,
+        state: &mut usize,
+        asked: EndpointAsked,
+        place: &mut impl HandlerPlace,
+    ) -> EndpointOutcome {
         self.lock().push(Driven::Served(*state, asked));
         if self.panics.load(Ordering::Relaxed) {
             std::panic::resume_unwind(Box::new("the fake was told to panic"));
@@ -178,6 +194,15 @@ impl RequestPhases for FakeRequestPhases {
         let gate = gate.unwrap_or_else(PoisonError::into_inner).clone();
         if let Some(gate) = gate {
             gate.pass();
+        }
+        let waiting = self.waiting.lock();
+        let waiting = waiting.unwrap_or_else(PoisonError::into_inner).clone();
+        let on = waiting.is_none_or(|(gate, time)| {
+            let until = Instant::now() + time;
+            place.without(until, || gate.pass()).is_some()
+        });
+        if !on {
+            return EndpointOutcome::Busy;
         }
         let outcome = self.outcome.lock();
         let outcome = outcome.unwrap_or_else(PoisonError::into_inner).clone();

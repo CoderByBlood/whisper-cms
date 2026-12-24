@@ -419,7 +419,8 @@ fn mistakes_in_the_events_of_plugins_are_refused_naming_them() -> Result<(), Str
         unknown.starts_with("`assembly/index.ts` exports `paid`, which is not an event;")
             && unknown.ends_with(
                 "a handler for each event of another plugin that `whispercms.listens` of `package.json` \
-                 names, and a function for each endpoint of its `whispercms.endpoints`"
+                 names, a function for each endpoint of its `whispercms.endpoints`, and `onOutcome` when it \
+                 has `whispercms.services`"
             ),
         "{unknown}"
     );
@@ -432,6 +433,20 @@ fn mistakes_in_the_events_of_plugins_are_refused_naming_them() -> Result<(), Str
         "{wrong}"
     );
 
+    Ok(())
+}
+
+#[test]
+fn a_file_that_the_build_did_not_write_is_kept() -> Result<(), String> {
+    let root = below_the_fixtures()?;
+    let of = |ours: &str, index: &str| -> Result<String, String> {
+        let package = format!("{{\"whispercms\": {ours}}}");
+        write(
+            root.path(),
+            &[("package.json", &package), ("assembly/index.ts", index)],
+        )?;
+        Ok(said(compile(root.path())))
+    };
     let own = "export const MINE: i32 = 1;\n";
     write(root.path(), &[("assembly/events.ts", own)])?;
     assert_eq!(
@@ -554,6 +569,88 @@ fn mistakes_in_the_endpoints_are_refused_naming_them() -> Result<(), String> {
         let said = of(&ours, "")?;
         assert!(said.starts_with(&expected), "{ours}: {said}");
     }
+    Ok(())
+}
+
+/// specs/028-outbound-network/contracts/sdk.md: what `package.json` says of services.
+#[test]
+fn mistakes_in_the_services_are_refused_naming_them() -> Result<(), String> {
+    let root = below_the_fixtures()?;
+    let of = |ours: &str, index: &str| -> Result<String, String> {
+        let package = format!("{{\"whispercms\": {ours}}}");
+        write(
+            root.path(),
+            &[("package.json", &package), ("assembly/index.ts", index)],
+        )?;
+        Ok(said(compile(root.path())))
+    };
+    let shape = "`whispercms.services` of `package.json` must give each host an object, such as `{ \
+                 \"api.mail.example\": { \"key\": { \"bearer\": \"mail\" } } }`: ";
+    let hosts: Vec<_> = (0..21)
+        .map(|one| format!("\"s{one}.example\": {{}}"))
+        .collect();
+    let many = format!("{{\"services\": {{{}}}}}", hosts.join(","));
+    let cases = [
+        (r#"{"services": ["a.example"]}"#, shape),
+        (r#"{"services": {"a.example": {"waits": true}}}"#, shape),
+        (
+            r#"{"services": {"a.example": {"key": {"token": "a"}}}}"#,
+            shape,
+        ),
+        (
+            r#"{"services": {"https://a.example": {}}}"#,
+            "the service `https://a.example` is refused: its host must be a host in lower case",
+        ),
+        (
+            r#"{"services": {"a.example": {"key": {"header": "X-Key"}}}}"#,
+            "the service `a.example` is refused: `key` must be `{ bearer = ",
+        ),
+        (
+            r#"{"services": {"a.example": {}, "a.example:443": {}}}"#,
+            "the service `a.example:443` is refused: it is declared twice",
+        ),
+        (&many, "the services of the plugin "),
+        (
+            r#"{"kind": "theme", "services": {"a.example": {}}}"#,
+            "`package.json` has `whispercms.services`, which only plugins have; delete it",
+        ),
+        (
+            r#"{"services": {"a.example": {}}}"#,
+            "`whispercms.services` of `package.json` has services, and nothing is told what came of the \
+             calls; export `onOutcome(outcome: Outcome): void` from `assembly/index.ts`",
+        ),
+        (
+            r#"{"endpoints": {"on-outcome": {"method": "GET", "path": "a"}}}"#,
+            "the endpoint `on-outcome` of `package.json` would be answered by the function `onOutcome`, \
+             which has another meaning; ",
+        ),
+        (
+            r#"{"listens": {"acme/till:on.outcome": {}}}"#,
+            "`acme/till:on.outcome` of `whispercms.listens` of `package.json` would be handled by \
+             `onOutcome`, which has another meaning; ",
+        ),
+    ];
+    for (ours, expected) in cases {
+        let said = of(ours, "")?;
+        assert!(said.starts_with(expected), "{ours}: {said}");
+    }
+    // A handler that nothing tells, and one of something else.
+    let handler = "import { Outcome } from \"@whispercms/sdk/service\";\n\
+                   export function onOutcome(outcome: Outcome): void {}\n";
+    let unknown = of("{}", handler)?;
+    assert!(
+        unknown.starts_with("`assembly/index.ts` exports `onOutcome`, which is not an event;"),
+        "{unknown}"
+    );
+    let services = r#"{"services": {"a.example": {}}}"#;
+    assert_eq!(of(services, handler)?, "built {}");
+    let other = "import { SystemStarted } from \"@whispercms/sdk\";\n\
+                 export function onOutcome(event: SystemStarted): void {}\n";
+    let wrong = of(services, other)?;
+    assert!(
+        wrong.contains("TS2322") || wrong.contains("TS2345"),
+        "{wrong}"
+    );
     Ok(())
 }
 

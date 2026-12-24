@@ -11,6 +11,7 @@ use domain::extension::{EventName, HostInterface};
 
 use crate::assemblyscript::{START, export};
 use crate::assemblyscript_events::{InOrder, capitalized, reserved};
+use crate::assemblyscript_services::HANDLER;
 use crate::declared::Serving;
 
 /// `package.json`, as far as it is about endpoints.
@@ -119,7 +120,7 @@ impl Served {
         let names = declared.all().keys();
         let functions: Vec<String> = names.clone().map(|name| function(name.as_str())).collect();
         let events = EventName::ALL.iter().map(|event| export(*event));
-        let others = [START, HostInterface::MEMORY].map(str::to_owned);
+        let others = [START, HANDLER, HostInterface::MEMORY].map(str::to_owned);
         let mut taken: BTreeMap<String, String> = events
             .chain(others)
             .map(|name| (name, "which has another meaning".to_owned()))

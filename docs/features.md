@@ -362,13 +362,14 @@ answer within a budget. Persisting what they receive becomes possible with chang
 
 ### 28. Outbound network capability
 
-**Status:** Planned
+**Status:** Implemented — specs/028-outbound-network/
 
 Provide a capability-gated network service that extensions can be granted for calling external
 services (media services, email providers, spam checks, embed providers). Calls are restricted to
 the hosts in the grant, time-bounded, circuit-broken, and traced. They run outside the request path
-by default; request-path use needs an explicit grant and a strict time budget. The service never
-reaches a model. *(VI, IX, XIII)*
+by default; request-path use needs an explicit grant and a strict time budget. A grant is honored
+whatever the service is, one that is or uses a model included; the service is no way to the model
+gateway. *(VI, IX, XIII)*
 
 ### 29. Extension configuration
 

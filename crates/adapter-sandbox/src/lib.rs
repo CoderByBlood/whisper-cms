@@ -13,6 +13,7 @@ mod events;
 mod host;
 mod places;
 mod proposals;
+mod services;
 mod states;
 mod theme;
 

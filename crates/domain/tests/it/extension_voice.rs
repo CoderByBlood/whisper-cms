@@ -96,7 +96,8 @@ fn every_warning_is_said_once_a_minute_whatever_else_is_said() {
     let (voice, first) = round(Voice::default(), 1);
     let (voice, second) = round(voice, 60);
     let (_, third) = round(voice, 61);
-    assert_eq!([first, second, third], [6, 0, 6]);
+    let all = Warning::ALL.len();
+    assert_eq!([first, second, third], [all, 0, all]);
 }
 
 proptest! {

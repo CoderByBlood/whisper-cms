@@ -1,0 +1,63 @@
+@startuml WhisperCMS-Flow-Server-Service
+!include _style.iuml
+title WhisperCMS - A Call to a Service (arc42 6.11)
+
+|Plugin (sandbox)|
+start
+:Hand over a call to a declared service;
+
+|Event Bus|
+if (Is it granted, within the rules and\nthis phase, and is there room?) then (no)
+  :Refuse it at once, and log the reason;
+  stop
+else (yes)
+endif
+if (Did the handler end well?) then (no)
+  :Drop its calls;
+  stop
+else (yes)
+endif
+:Queue the call;
+note right
+  Pages and other handlers go on.
+  One thread takes what is due,
+  and plugins take turns.
+end note
+
+repeat
+  if (Is the service paused\nafter 5 failures?) then (no)
+
+    |Outbound Network|
+    :Look up the name, and keep the
+    addresses that the grant permits;
+    note right
+      With a proxy, ask that for a
+      tunnel to the host instead.
+    end note
+    :Connect, and let the host prove its name;
+    :Add the key, and send the call;
+
+    |Service|
+    :Answer;
+
+    |Outbound Network|
+    :Read the answer within its limits,
+    and withhold one that has the key;
+
+  else (yes)
+
+    |Event Bus|
+    :Make no attempt;
+  endif
+
+  |Event Bus|
+repeat while (May it be tried again?) is (yes, after 2 and 10 seconds) not (no)
+
+:Count the outcome;
+
+|Plugin (sandbox)|
+partition "Phase outcome" {
+  :Get the answer or the failure, and the note;
+}
+stop
+@enduml

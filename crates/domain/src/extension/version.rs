@@ -56,9 +56,10 @@ impl fmt::Display for ExtensionVersion {
 pub struct HostInterface(Version);
 
 impl HostInterface {
-    /// What this version of WhisperCMS offers: 0.3.4, which is the log, the start, events,
-    /// what themes answer routes with, what plugins propose, events of plugins, and endpoints.
-    pub const CURRENT: Self = Self::new(0, 3, 4);
+    /// What this version of WhisperCMS offers: 0.3.5, which is the log, the start, events,
+    /// what themes answer routes with, what plugins propose, events of plugins, endpoints,
+    /// and calls to services.
+    pub const CURRENT: Self = Self::new(0, 3, 5);
 
     /// The host interface with the version `major.minor.patch`.
     #[must_use]
@@ -126,6 +127,13 @@ impl HostRequirement {
     #[must_use]
     pub(super) fn with_endpoints(&self) -> Self {
         self.since(4)
+    }
+
+    /// This range for a plugin that calls services, which came with 0.3.5 (specs/028-outbound-network):
+    /// `^0.3.5` if versions without them are in it.
+    #[must_use]
+    pub(super) fn with_services(&self) -> Self {
+        self.since(5)
     }
 
     /// This range, or `^0.3.<patch>` if 0.3 versions before that are in it.

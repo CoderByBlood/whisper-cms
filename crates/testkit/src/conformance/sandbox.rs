@@ -11,6 +11,7 @@ use domain::extension::{
 };
 
 use super::answering::{self, answer_samples};
+use super::calling::{self, call_samples};
 use super::emitting::{self, emission_samples, told};
 use super::proposing::{self, proposal_samples};
 use super::surroundings::{here, route, route_samples};
@@ -167,6 +168,7 @@ pub fn check(sandbox: &impl Sandbox) -> Result<(), String> {
         proposals(sandbox),
         emissions(sandbox),
         endpoints(sandbox),
+        services(sandbox),
     ]
     .into_iter()
     .filter_map(Result::err)
@@ -308,7 +310,11 @@ fn withstands(sandbox: &impl Sandbox) -> Result<(), String> {
     let samples = Samples::default();
     let [small, _] = events();
     let limits = InvocationLimits::STANDARD;
-    let all = [Capability::Log, Capability::ServeEndpoints];
+    let all = [
+        Capability::Log,
+        Capability::ServeEndpoints,
+        Capability::CallServices,
+    ];
     let requests = all.map(|one| (one, Need::Optional)).into();
     let access = Access::decide(&requests, &all.into()).unwrap_or_default();
     let beside = || twice(sandbox, &samples.echoing, &handling(&small), true);
@@ -319,6 +325,7 @@ fn withstands(sandbox: &impl Sandbox) -> Result<(), String> {
             EntryPoint::Event => handling(&small),
             EntryPoint::Route => Call::route(route(), &limits),
             EntryPoint::Endpoint => answering::asked(),
+            EntryPoint::Outcome => calling::ended(0),
         };
         let ended = twice_with(sandbox, &hostile.module(), &call, &access).is_some_and(|result| {
             let held = match (hostile.expected, &result.ending) {
@@ -417,6 +424,28 @@ fn endpoints(sandbox: &impl Sandbox) -> Result<(), String> {
             let conforms = sandbox.prepare(&sample.module).is_ok_and(|module| {
                 let run = || {
                     let mut around = answering::here(sample);
+                    let result = sandbox.run(&module, &sample.call, &sample.access(), &mut around);
+                    (result, around)
+                };
+                let first = run();
+                sample.accepts(&first.0, &first.1) && first == run()
+            });
+            !conforms
+        })
+        .map(|sample| format!("a handler that {} must end as it must", sample.name))
+        .collect();
+    verdict("Sandbox", failed.iter().map(|rule| (false, rule.as_str())))
+}
+
+/// The rules of `whispercms_outcome`, `whispercms:services`, and `whispercms:services-wait`
+/// (specs/028-outbound-network contracts/host-interface.md): every sample ends as it must, each time.
+fn services(sandbox: &impl Sandbox) -> Result<(), String> {
+    let failed: Vec<_> = call_samples()
+        .into_iter()
+        .filter(|sample| {
+            let conforms = sandbox.prepare(&sample.module).is_ok_and(|module| {
+                let run = || {
+                    let mut around = sample.here.clone();
                     let result = sandbox.run(&module, &sample.call, &sample.access(), &mut around);
                     (result, around)
                 };

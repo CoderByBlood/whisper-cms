@@ -11,7 +11,7 @@ use domain::policy::ExtensionId;
 
 use super::tables::{Entries, Paired};
 use crate::configuration::walk::{Leaf, Walk, take};
-use crate::configuration::{Field, FieldKind, Position, Problem, ProblemCode, Value};
+use crate::configuration::{Field, FieldKind, Problem, ProblemCode, Value};
 
 /// The settings of an endpoint of a plugin, an `[endpoints.<name>]` table of its manifest.
 pub const ENDPOINTS_SCHEMA: &[Field] = &[
@@ -85,6 +85,7 @@ const PAIRED: Paired = Paired {
     capability: Capability::ServeEndpoints,
     table: "endpoints",
     one: "endpoint",
+    many: "endpoints",
     example: "declare each endpoint, as in `[endpoints.order-paid]`",
     code: ProblemCode::Endpoint,
 };
@@ -185,28 +186,11 @@ fn endpoint(walk: &Walk<'_>, problems: &mut Vec<Problem>) -> Option<Endpoint> {
         largest_message,
         proof,
     };
-    let told: Vec<_> = problems
-        .iter()
-        .filter_map(|one| one.setting.clone())
-        .collect();
-    let is_told = |setting: &str| {
-        let part = format!("{setting}.");
-        told.iter()
-            .any(|one| one == setting || one.starts_with(&part))
-    };
     Endpoint::read(&written)
         .map_err(|wrong| {
-            // What is missing, or no text, has a problem already.
-            let more = wrong.iter().filter(|problem| !is_told(problem.at.as_str()));
-            problems.extend(more.map(|problem| {
-                let setting = problem.at.as_str();
-                let place: Option<Position> =
-                    walk.leaf(setting).map(|leaf| leaf.node.position).or(place);
-                let found =
-                    Problem::new(ProblemCode::Endpoint, walk.file_path(), problem.to_string())
-                        .setting(setting);
-                place.map_or(found.clone(), |place| found.at(place))
-            }));
+            let wrong = wrong.iter();
+            let wrong = wrong.map(|problem| (problem.at.as_str(), problem.to_string()));
+            ENTRIES.tell(walk, place, wrong, problems);
         })
         .ok()
 }

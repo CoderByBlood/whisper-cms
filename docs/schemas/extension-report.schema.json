@@ -108,7 +108,8 @@
         "replaced_version",
         "recovered",
         "notices",
-        "endpoint_changes"
+        "endpoint_changes",
+        "service_changes"
       ],
       "additionalProperties": false,
       "properties": {
@@ -174,6 +175,32 @@
               }
             }
           }
+        },
+        "service_changes": {
+          "description": "How its services differ from those of the version that gave way to it. Empty when none did.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "host",
+              "change"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "host": {
+                "description": "The host.",
+                "type": "string"
+              },
+              "change": {
+                "description": "What is different; `changed` for another key, description, or right to wait.",
+                "enum": [
+                  "added",
+                  "changed",
+                  "removed"
+                ]
+              }
+            }
+          }
         }
       },
       "description": "`whisper extension install`: the package is installed."
@@ -217,7 +244,9 @@
             "emits",
             "listens",
             "routes",
-            "endpoints"
+            "endpoints",
+            "services",
+            "tells_of_visitors"
           ],
           "additionalProperties": false,
           "properties": {
@@ -302,6 +331,17 @@
               "items": {
                 "$ref": "#/$defs/endpoint"
               }
+            },
+            "services": {
+              "description": "The services of others that it calls, in the order of their hosts (docs/guide/extensions.md, Services). Empty for one that calls none.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/service"
+              }
+            },
+            "tells_of_visitors": {
+              "description": "Whether it calls services and may learn of visitors: then it can send what it learns to these.",
+              "type": "boolean"
             }
           }
         },
@@ -461,7 +501,9 @@
         "events",
         "emits",
         "listens",
-        "endpoints"
+        "endpoints",
+        "services",
+        "tells_of_visitors"
       ],
       "additionalProperties": false,
       "properties": {
@@ -628,6 +670,17 @@
           "items": {
             "$ref": "#/$defs/endpoint"
           }
+        },
+        "services": {
+          "description": "The services of others that it calls, in the order of their hosts (docs/guide/extensions.md, Services). Empty for one that calls none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/service"
+          }
+        },
+        "tells_of_visitors": {
+          "description": "Whether it calls services and may learn of visitors: then it can send what it learns to these.",
+          "type": "boolean"
         }
       }
     },
@@ -920,6 +973,108 @@
               ]
             }
           }
+        }
+      }
+    },
+    "service": {
+      "description": "A service of others that a plugin calls.",
+      "type": "object",
+      "required": [
+        "host",
+        "description",
+        "key",
+        "waits",
+        "granted",
+        "internal",
+        "encrypted",
+        "wait_granted"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "host": {
+          "description": "Its host, with the port unless that is 443.",
+          "type": "string"
+        },
+        "description": {
+          "description": "What it is for, if the manifest says so.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "description": "The key that WhisperCMS adds to every call; `null` for a service that needs none.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "form",
+            "header",
+            "user",
+            "secret"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "form": {
+              "description": "How it is sent: as a bearer token, alone in a header, or as the password of a user.",
+              "enum": [
+                "bearer",
+                "header",
+                "user"
+              ]
+            },
+            "header": {
+              "description": "The header that has it.",
+              "type": "string"
+            },
+            "user": {
+              "description": "The user whose password it is, for the form `user`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "secret": {
+              "description": "The full name of the secret, as `whisper secret set` takes it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "waits": {
+          "description": "Whether the plugin's endpoints let callers wait for it.",
+          "type": "boolean"
+        },
+        "granted": {
+          "description": "Whether the site lets the plugin call it; `null` when no site is named.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "internal": {
+          "description": "Whether the grant permits addresses of the own network; `null` without a grant.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "encrypted": {
+          "description": "Whether calls are encrypted; `null` without a grant.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "wait_granted": {
+          "description": "Whether the grant lets callers wait for it; `null` without a grant.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         }
       }
     },

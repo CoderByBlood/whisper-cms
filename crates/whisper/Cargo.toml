@@ -16,6 +16,7 @@ adapter-git = { path = "../adapter-git" }
 adapter-http = { path = "../adapter-http" }
 adapter-index = { path = "../adapter-index" }
 adapter-markup = { path = "../adapter-markup" }
+adapter-outbound = { path = "../adapter-outbound" }
 adapter-policy = { path = "../adapter-policy" }
 adapter-sandbox = { path = "../adapter-sandbox" }
 adapter-secrets = { path = "../adapter-secrets" }

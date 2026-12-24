@@ -55,7 +55,7 @@ impl HostName {
 }
 
 /// Whether `name` has the form of a name in DNS.
-fn is_name(name: &str) -> bool {
+pub(crate) fn is_name(name: &str) -> bool {
     name.len() <= MAX_HOST
         && name.split('.').all(|label| {
             (1..=MAX_LABEL).contains(&label.len())

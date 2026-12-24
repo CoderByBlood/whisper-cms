@@ -1,13 +1,17 @@
 //! A host for native unit tests of handlers.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use serde::Deserialize;
 
 use crate::plugin_event::{Values, judge};
+use crate::service::RecordedCall;
 use crate::theme::{Found, Item, Listing, Request, Site};
-use crate::{EmitError, Event, Host, Level, PluginEvent, Proposal, ProposeError};
+use crate::{
+    CallFailure, CallRefusal, EmitError, Event, Host, Level, Outcome, PluginEvent, Proposal,
+    ProposeError, Service, ServiceAnswer,
+};
 
 /// A [`Host`] and a [`Site`] for native unit tests: it records the lines that a handler writes, and
 /// gives the event, the request, and the content that it was set up with.
@@ -51,6 +55,14 @@ pub struct Recorder {
     unsent: Option<EmitError>,
     /// The events that it took.
     emitted: RefCell<Vec<(String, Values)>>,
+    /// What it says to every call of a service, if it takes none.
+    uncalled: Option<CallRefusal>,
+    /// The answers of each service to the calls that are waited for.
+    answering: RefCell<BTreeMap<&'static str, Answers>>,
+    /// The calls that it took.
+    calls: RefCell<Vec<RecordedCall>>,
+    /// What came of the last call that was waited for, and its content.
+    outcome: RefCell<Option<(Vec<u8>, Vec<u8>)>>,
     /// What the last lookup gave.
     lookup: RefCell<Vec<u8>>,
     /// The answers that were given.
@@ -58,6 +70,9 @@ pub struct Recorder {
     // Interior mutability: a handler writes through `&self`, as it does to the real host.
     lines: RefCell<Vec<(Level, String)>>,
 }
+
+/// What a service answers, in order.
+type Answers = VecDeque<Result<ServiceAnswer, CallFailure>>;
 
 impl Recorder {
     /// A host that grants `log`, takes every line, and has no event to read.
@@ -182,6 +197,43 @@ impl Recorder {
             .collect()
     }
 
+    /// The same host, where `service` answers with `answer` when a handler waits for it, or fails. More of
+    /// them are given in order; after the last one, and without any, nobody answers at the service:
+    /// [`CallFailure::NoConnection`]. What comes of a call that is not waited for is given to its handler
+    /// by the test, as an [`Outcome`].
+    #[must_use]
+    pub fn with_answer<S: Service>(
+        self,
+        _: &S,
+        answer: Result<ServiceAnswer, CallFailure>,
+    ) -> Self {
+        let mut answering = self.answering.borrow_mut();
+        answering.entry(S::HOST).or_default().push_back(answer);
+        drop(answering);
+        self
+    }
+
+    /// The same host, which takes no call of a service, and says `refusal` to each.
+    #[must_use]
+    pub fn refusing_calls(mut self, refusal: CallRefusal) -> Self {
+        self.uncalled = Some(refusal);
+        self
+    }
+
+    /// The calls of services that were taken, in order.
+    #[must_use]
+    pub fn calls(&self) -> Vec<RecordedCall> {
+        self.calls.borrow().clone()
+    }
+
+    /// Takes a call, or says why not.
+    fn take(&self, head: &[u8], message: &[u8], waited: bool) -> Result<RecordedCall, CallRefusal> {
+        let call = RecordedCall::read(head, message, waited).ok_or(CallRefusal::Malformed);
+        let call = self.uncalled.map_or(call, Err)?;
+        self.calls.borrow_mut().push(call.clone());
+        Ok(call)
+    }
+
     /// The answers that the host was given, in order, as JSON. Calling a handler gives its answer to
     /// the test, not to the host.
     #[doc(hidden)]
@@ -252,6 +304,36 @@ impl Host for Recorder {
             emitted.push(event);
             0
         })
+    }
+
+    fn write_call(&self, head: &[u8], message: &[u8]) -> i32 {
+        let taken = self.take(head, message, false);
+        taken.map_or_else(CallRefusal::number, |_| 0)
+    }
+
+    fn write_wait(&self, head: &[u8], message: &[u8]) -> i32 {
+        self.take(head, message, true)
+            .map_or_else(CallRefusal::number, |call| {
+                let mut answering = self.answering.borrow_mut();
+                let answers = answering.get_mut(call.service.as_str());
+                let answer = answers.and_then(VecDeque::pop_front);
+                let answer = answer.unwrap_or(Err(CallFailure::NoConnection));
+                *self.outcome.borrow_mut() = Some(Outcome::told(&call, answer));
+                0
+            })
+    }
+
+    fn read_outcome(&self, into: &mut [u8]) -> i32 {
+        let outcome = self.outcome.borrow();
+        copy(outcome.as_ref().map(|(told, _)| told.as_slice()), into)
+    }
+
+    fn read_content(&self, into: &mut [u8]) -> i32 {
+        let outcome = self.outcome.borrow();
+        copy(
+            outcome.as_ref().map(|(_, content)| content.as_slice()),
+            into,
+        )
     }
 }
 

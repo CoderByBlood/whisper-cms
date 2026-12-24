@@ -15,6 +15,7 @@ use adapter_index::RedbIndex;
 use adapter_markup::Markdown;
 use adapter_sandbox::{MemoryStates, WasmSandbox};
 use adapter_templates::Templates;
+use application::extensions::outbound::HandlerPlace;
 use application::extensions::{
     AnswerFacts, EndpointAsked, EndpointOutcome, Registered, RequestFacts, RequestPhases,
     SentFacts, TraceHeaders,
@@ -52,7 +53,7 @@ impl RequestPhases for NoExtensions {
         &self.0
     }
 
-    fn serving(&self, (): &mut (), _: EndpointAsked) -> EndpointOutcome {
+    fn serving(&self, (): &mut (), _: EndpointAsked, _: &mut impl HandlerPlace) -> EndpointOutcome {
         EndpointOutcome::Busy
     }
 

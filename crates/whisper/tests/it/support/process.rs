@@ -27,11 +27,21 @@ pub const LOCATIONS: [&str; 6] = [
     "GIT_CONFIG_NOSYSTEM",
 ];
 
+/// The variables that name a proxy: the machine that runs the tests may have one.
+const PROXIES: [&str; 6] = [
+    "HTTPS_PROXY",
+    "https_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+    "NO_PROXY",
+    "no_proxy",
+];
+
 /// A `whisper` command with `args`, the variables in `env`, and none of the others.
 pub fn command(args: &[&str], env: &[(&str, &str)]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_whisper"));
     command.args(args);
-    for variable in VARIABLES.iter().chain(&LOCATIONS) {
+    for variable in VARIABLES.iter().chain(&LOCATIONS).chain(&PROXIES) {
         command.env_remove(variable);
     }
     command.env("NO_COLOR", "1");

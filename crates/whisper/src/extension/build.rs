@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::report::{
     Done, Refusal, events_of, plugin_events_json, plugin_events_of, refusals, routes_of,
 };
-use super::{endpoints, resolved};
+use super::{endpoints, resolved, services};
 use crate::cli::ExtensionBuildArgs;
 use crate::instance::current_directory;
 use crate::report::ExitStatus;
@@ -91,6 +91,7 @@ fn text(report: &BuildReport) -> String {
     text.push_str(&events_of(manifest));
     text.push_str(&plugin_events_of(manifest));
     text.push_str(&endpoints::lines_of(manifest, None));
+    text.push_str(&services::lines_of(manifest, None));
     text.push_str(&routes_of(manifest));
     text.push_str(&refusals(manifest));
     if manifest.kind == ExtensionKind::Theme {
@@ -130,6 +131,8 @@ fn manifest_json(manifest: &Manifest) -> Value {
         "emits": emits,
         "listens": listens,
         "endpoints": endpoints::json_of(manifest, None),
+        "services": services::json_of(manifest, None),
+        "tells_of_visitors": manifest.tells_of_visitors(),
         "routes": manifest.routes.as_ref().map_or_default(|routes| {
             routes.all().iter().map(ToString::to_string).collect::<Vec<_>>()
         }),

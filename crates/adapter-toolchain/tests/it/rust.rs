@@ -380,3 +380,67 @@ fn endpoints_that_no_manifest_can_have_are_refused_naming_them() -> Result<(), S
     }
     Ok(())
 }
+
+/// specs/028-outbound-network/contracts/sdk.md: what the section says of services.
+#[test]
+fn the_section_says_which_services_a_plugin_calls() -> Result<(), String> {
+    let root = scratch()?;
+    let lines = "endpoint a\nmethod GET\npath a\nservice b.example:8443\nabout  What   it\nabout  is for. \n\
+                 about \nabout More.\nheader X-Key\nsecret pay\nwait true\nservice c.example\n\
+                 service a.example\nbearer mail\nservice d.example\nuser shop\nsecret printer\n";
+    let built = with_section(root.path(), lines).map_err(|error| error.to_string())?;
+    assert_eq!(built.endpoints.all().len(), 1);
+    let services: Vec<_> = built
+        .services
+        .all()
+        .iter()
+        .map(|(host, one)| {
+            let about = one.description().map_or("-", ShownText::as_str);
+            let key = one
+                .key()
+                .map_or_else(|| "-".to_owned(), ToString::to_string);
+            format!("{host} {about} {key} {}", one.waits())
+        })
+        .collect();
+    assert_eq!(
+        services,
+        [
+            "a.example - { bearer = \"mail\" } false",
+            "b.example:8443 What it is for. { header = \"x-key\", secret = \"pay\" } true",
+            "c.example - - false",
+            "d.example - { user = \"shop\", secret = \"printer\" } false",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn services_that_no_manifest_can_have_are_refused_naming_them() -> Result<(), String> {
+    let root = scratch()?;
+    let foreign = "the module of `scratch` was not built with the WhisperCMS SDK";
+    let many: Vec<_> = (0..21)
+        .map(|one| format!("service s{one}.example\n"))
+        .collect();
+    let many = many.concat();
+    let cases = [
+        ("service A\n", "the service `A` is refused: its host "),
+        (
+            "service a.example\nbearer mail\nheader X-Key\n",
+            "the service `a.example` is refused: `key` must be ",
+        ),
+        (
+            "service a.example\nservice a.example\n",
+            "the service `a.example` is refused: it is declared twice",
+        ),
+        (&many, "the services of the plugin "),
+        ("service a.example\nwait false\n", foreign),
+        ("service a.example\nmethod GET\n", foreign),
+        ("bearer mail\n", foreign),
+    ];
+    for (lines, expected) in cases {
+        let said = with_section(root.path(), lines).err();
+        let said = said.map_or_else(String::new, |error| error.to_string());
+        assert!(said.starts_with(expected), "{lines}: {said}");
+    }
+    Ok(())
+}

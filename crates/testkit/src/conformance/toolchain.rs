@@ -9,6 +9,7 @@ use domain::endpoint::Endpoints;
 use domain::extension::project::Language;
 use domain::extension::{EventName, HostInterface};
 use domain::plugin_event::{Declaration, EventShape, LocalEventName, PluginEventName};
+use domain::service::Services;
 use domain::theme::Routes;
 
 use super::verdict;
@@ -36,6 +37,8 @@ pub struct Projects<'a> {
     pub listens: Option<&'a BTreeMap<PluginEventName, EventShape>>,
     /// The addresses at which it answers, if any.
     pub endpoints: Option<&'a Endpoints>,
+    /// The services that it calls, if any.
+    pub services: Option<&'a Services>,
     /// The routes that it answers, when it is a theme.
     pub routes: Option<&'a Routes>,
 }
@@ -84,6 +87,10 @@ pub fn check(toolchain: &impl Toolchain, projects: &Projects<'_>) -> Result<(), 
         let endpoints = (!built.endpoints.is_empty()).then_some(&built.endpoints);
         endpoints == projects.endpoints
     });
+    let services = built.as_ref().is_ok_and(|built| {
+        let services = (!built.services.is_empty()).then_some(&built.services);
+        services == projects.services
+    });
     let routes = built
         .as_ref()
         .is_ok_and(|built| built.routes.as_ref() == projects.routes);
@@ -122,6 +129,10 @@ pub fn check(toolchain: &impl Toolchain, projects: &Projects<'_>) -> Result<(), 
             (
                 endpoints,
                 "the module must answer at the endpoints that the project declares",
+            ),
+            (
+                services,
+                "the module must call the services that the project declares",
             ),
             (
                 routes,

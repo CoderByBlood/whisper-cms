@@ -344,14 +344,22 @@ const ASSEMBLYSCRIPT_SDK: &str = "sdk/assemblyscript/assembly";
 const ASSEMBLYSCRIPT_FIXTURES: &str = "crates/whisper/tests/fixtures/sdk/assemblyscript";
 /// The file whose exports are what plugins use.
 const ASSEMBLYSCRIPT_INDEX: &str = "index.ts";
-/// The other file whose exports are what plugins use, but for those that the entry calls.
-const ASSEMBLYSCRIPT_ENDPOINT: &str = "endpoint.ts";
+/// The other files whose exports are what plugins use, but for those that the entry calls.
+const ASSEMBLYSCRIPT_USED: [&str; 2] = ["endpoint.ts", "service.ts"];
 /// Where what endpoints may answer is decided, and the two that repeat it for plugins.
 const ENDPOINT_ANSWERS: [&str; 3] = [
     "crates/domain/src/endpoint/answer.rs",
     "crates/sdk/src/answer.rs",
     "sdk/assemblyscript/assembly/endpoint.ts",
 ];
+/// Where calls to services are decided, and the two that repeat it for plugins.
+const SERVICE_CALLS: [&str; 3] = [
+    "crates/domain/src/service/call.rs",
+    "crates/sdk/src/service.rs",
+    "sdk/assemblyscript/assembly/service.ts",
+];
+/// Where the failures of calls to services are decided.
+const SERVICE_FAILURES: &str = "crates/domain/src/service/outcome.rs";
 /// The file whose exports only the entry uses that the build generates, so every build reaches them.
 const ASSEMBLYSCRIPT_ENTRY: &str = "entry.ts";
 /// The words that can come before the name in a declaration that is exported.
@@ -369,7 +377,7 @@ const DECLARATIONS: [&str; 7] = [
 /// Every export in `sdk` (its sources), and every value of an enumeration that is exported, has a
 /// documentation comment, `/** … */`, above it and its decorators. Every name that plugins can use is named
 /// in one of `fixtures` (the sources of its fixture plugins, with those that the build writes), as a whole
-/// word: the exports of `index.ts` and of `endpoint.ts`, and the members of the namespaces of every source. So is every method of a class that is exported, but not those that the SDK itself
+/// word: the exports of `index.ts`, `endpoint.ts`, and `service.ts`, and the members of the namespaces of every source. So is every method of a class that is exported, but not those that the SDK itself
 /// calls, such as the one that writes a value for the host, nor those that only the generated entry calls.
 #[must_use]
 pub fn assemblyscript_findings(sdk: &[ConfigFile], fixtures: &[ConfigFile]) -> Vec<Finding> {
@@ -377,8 +385,8 @@ pub fn assemblyscript_findings(sdk: &[ConfigFile], fixtures: &[ConfigFile]) -> V
         .flat_map(|file| {
             let lines: Vec<&str> = file.text.lines().collect();
             let name = file.path.rsplit('/').next();
-            let endpoint = name == Some(ASSEMBLYSCRIPT_ENDPOINT);
-            let index = endpoint || name == Some(ASSEMBLYSCRIPT_INDEX);
+            let used = name.is_some_and(|name| ASSEMBLYSCRIPT_USED.contains(&name));
+            let index = used || name == Some(ASSEMBLYSCRIPT_INDEX);
             let entry = name == Some(ASSEMBLYSCRIPT_ENTRY);
             let at = |line: usize| format!("{}:{}", file.path, line + 1);
             let methods = methods(&lines);
@@ -412,7 +420,7 @@ pub fn assemblyscript_findings(sdk: &[ConfigFile], fixtures: &[ConfigFile]) -> V
             };
             let unnamed = usable(&lines, index)
                 .into_iter()
-                .filter(|(_, name)| !endpoint || !entry_calls(name))
+                .filter(|(_, name)| !used || !entry_calls(name))
                 .chain(methods.map(|(number, name)| (number, name.to_owned())))
                 .filter(|(_, name)| !fixtures.iter().any(|fixture| names(&fixture.text, name)))
                 .map(|(number, name)| {
@@ -505,22 +513,101 @@ pub fn endpoint_findings(files: [&str; 3]) -> Vec<Finding> {
                     Some((path, list))
                 })
                 .collect();
-            let known = lists.first().map(|(_, list)| list.clone());
-            let differ = move |(_, list): &(&str, Vec<String>)| {
-                list.is_empty() || Some(list) != known.as_ref()
-            };
-            lists.into_iter().filter(differ).map(move |(path, _)| {
-                Finding::new(
-                    "source-rules: an SDK that differs from the host",
-                    path,
-                    format!(
-                        "the {what} of endpoints are not found here, or are not those of `{}`; \
-                         change both SDKs with the host (specs/027-plugin-endpoints SC-009)",
-                        ENDPOINT_ANSWERS[0]
-                    ),
-                )
-            })
+            let what = format!("the {what} of endpoints");
+            differing(&what, lists, "specs/027-plugin-endpoints SC-009")
         })
+        .collect()
+}
+
+/// A finding for each of `lists`, by the paths of their files, that is empty or is not the first, which is
+/// the host's. `rule` says why they are the same.
+fn differing(what: &str, lists: Vec<(&str, Vec<String>)>, rule: &str) -> Vec<Finding> {
+    let (host, known) = lists.first().cloned().unwrap_or_default();
+    let differ = |(_, list): &(&str, Vec<String>)| list.is_empty() || *list != known;
+    let finding = |(path, _): (&str, Vec<String>)| {
+        Finding::new(
+            "source-rules: an SDK that differs from the host",
+            path,
+            format!(
+                "{what} are not found here, or are not those of `{host}`; change both SDKs with the \
+                 host ({rule})"
+            ),
+        )
+    };
+    lists.into_iter().filter(differ).map(finding).collect()
+}
+
+/// What is the same for calls to services in `domain` and in both SDKs: for each file, the first words of
+/// the part that has it, of the list in that part, and of what follows the list.
+const SERVICE_LISTS: [(&str, [[&str; 3]; 3]); 4] = [
+    (
+        "methods",
+        [
+            ["impl ServiceMethod", "fn as_str", "\n    }"],
+            ["impl ServiceRequest", "const METHODS", ";\n"],
+            ["class ServiceRequest", "static get(", "header("],
+        ],
+    ),
+    (
+        "refusals",
+        [
+            ["impl CallRefusal", "fn as_str", "\n    }"],
+            ["impl CallRefusal", "fn name(", "\n    }"],
+            ["const REFUSALS", "=", "];"],
+        ],
+    ),
+    (
+        "numbers of refusals",
+        [
+            ["impl CallRefusal", "fn code", "\n    }"],
+            ["impl CallRefusal", "fn number", "\n    }"],
+            ["enum CallRefusal", "{", "\n}"],
+        ],
+    ),
+    (
+        "failures",
+        [
+            ["impl CallFailure", "fn as_str", "\n    }"],
+            ["impl CallFailure", "fn name(", "\n    }"],
+            ["const FAILURES", "=", "];"],
+        ],
+    ),
+];
+
+/// Whether both SDKs know the same methods, refusals, and failures of calls to services as the host, in the
+/// same order (specs/028-outbound-network SC-009). The SDKs have no limits of their own: the host checks
+/// them. `files` are the sources in the order of `domain`, the Rust SDK, and the `AssemblyScript` SDK. What
+/// is no longer found is a finding too.
+#[must_use]
+pub fn service_findings(files: [&str; 3]) -> Vec<Finding> {
+    // What an SDK says of no refusal, and of what a later host may add.
+    let is_own = |item: &String| matches!(&**item, "none" | "other");
+    SERVICE_LISTS
+        .iter()
+        .flat_map(|(what, places)| {
+            let lists = places.iter().zip(files).zip(SERVICE_CALLS);
+            let lists = lists.map(|(([within, start, end], text), path)| {
+                let after = text.split_once(within).map_or("", |(_, after)| after);
+                let found = part(after, start, end).unwrap_or_default();
+                let mut list = if *what == "numbers of refusals" {
+                    negative(found)
+                } else {
+                    items(found)
+                };
+                list.retain(|item| !is_own(item));
+                (path, list)
+            });
+            let what = format!("the {what} of calls to services");
+            differing(&what, lists.collect(), "specs/028-outbound-network SC-009")
+        })
+        .collect()
+}
+
+/// The negative numbers in `part`.
+fn negative(part: &str) -> Vec<String> {
+    part.split(|c: char| c != '-' && !c.is_ascii_digit())
+        .filter(|word| word.parse::<i32>().is_ok_and(|number| number < 0))
+        .map(str::to_owned)
         .collect()
 }
 
@@ -720,6 +807,12 @@ fn assemblyscript_guardrail(root: &Path) -> Vec<Finding> {
         if own.first().is_some_and(Result::is_ok) {
             let own = own.map(Result::unwrap_or_default);
             findings.extend(endpoint_findings(own.each_ref().map(String::as_str)));
+        }
+        let own = SERVICE_CALLS.map(|path| fs::read_to_string(root.join(path)));
+        if own.first().is_some_and(Result::is_ok) {
+            let [mut host, rust, assemblyscript] = own.map(Result::unwrap_or_default);
+            host += &fs::read_to_string(root.join(SERVICE_FAILURES)).unwrap_or_default();
+            findings.extend(service_findings([&host, &rust, &assemblyscript]));
         }
         findings
     } else {

@@ -155,6 +155,47 @@ pub const EVENTS_EMITTED: Counter = Counter::new(
     &["outcome"],
 );
 
+/// Calls of plugins to services by the `outcome`: `answered`, the kind of the failure, `refused`,
+/// `dropped`, or `lost`. Services and plugins are never labels.
+pub const SERVICE_CALLS: Counter = Counter::new(
+    "whisper.service.calls",
+    Unit::Count,
+    "Calls of plugins to services.",
+    &["outcome"],
+);
+
+/// Time from the first attempt of a call to the end of its last one.
+pub const SERVICE_DURATION: Histogram = Histogram::new(
+    "whisper.service.duration",
+    Unit::Seconds,
+    "Time that a call of a plugin to a service took, with its repeats.",
+    &[],
+);
+
+/// Attempts after the first one of a call.
+pub const SERVICE_REPEATS: Counter = Counter::new(
+    "whisper.service.repeats",
+    Unit::Count,
+    "Attempts to repeat a call to a service that failed.",
+    &[],
+);
+
+/// The calls that wait to be made.
+pub const SERVICE_WAITING: Gauge = Gauge::new(
+    "whisper.service.waiting",
+    Unit::Count,
+    "Calls to services that wait to be made.",
+    &[],
+);
+
+/// The bytes that calls hold until their plugins are told.
+pub const SERVICE_HELD: Gauge = Gauge::new(
+    "whisper.service.held",
+    Unit::Bytes,
+    "Messages and notes of calls to services that are held.",
+    &[],
+);
+
 /// Events that were refused when they were emitted, by the `reason`, such as `values`.
 pub const EVENTS_REFUSED: Counter = Counter::new(
     "whisper.events.refused",
@@ -386,6 +427,11 @@ pub const CATALOGUE: &[Metric] = &[
     EXTENSION_OUT_OF_PHASE.metric(),
     EVENTS_EMITTED.metric(),
     EVENTS_REFUSED.metric(),
+    SERVICE_CALLS.metric(),
+    SERVICE_DURATION.metric(),
+    SERVICE_REPEATS.metric(),
+    SERVICE_WAITING.metric(),
+    SERVICE_HELD.metric(),
     EXTENSION_HANDLED.metric(),
     EXTENSION_DISPATCH_DURATION.metric(),
     CONTENT_ITEMS.metric(),

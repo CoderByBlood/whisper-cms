@@ -282,6 +282,7 @@ fn each_phase_allows_its_calls() {
                     "response.propose",
                     "script.propose",
                     "plugin-events.emit",
+                    "services.call",
                 ]
             ),
             (
@@ -304,19 +305,51 @@ fn each_phase_allows_its_calls() {
                     "endpoint.request",
                     "endpoint.message",
                     "endpoint.answer",
+                    "services.call",
+                    "services.outcome",
+                    "services.content",
+                    "services-wait.wait",
+                ]
+            ),
+            (
+                "outcome",
+                vec![
+                    "log.write",
+                    "plugin-events.emit",
+                    "services.call",
+                    "services.outcome",
+                    "services.content",
                 ]
             ),
             ("apply", vec![]),
             (
                 "finalize",
-                vec!["log.write", "events.read", "plugin-events.emit"]
+                vec![
+                    "log.write",
+                    "events.read",
+                    "plugin-events.emit",
+                    "services.call"
+                ]
             ),
             (
                 "system",
-                vec!["log.write", "events.read", "plugin-events.emit"]
+                vec![
+                    "log.write",
+                    "events.read",
+                    "plugin-events.emit",
+                    "services.call"
+                ]
             ),
         ]
     );
+}
+
+/// Principle VI.1: only what the handler of an endpoint waits for may delay a visitor.
+#[test]
+fn only_an_endpoint_may_wait_for_a_service() {
+    let waits = |phase: &&Phase| phase.allows(HostCall::ServiceWait);
+    let phases: Vec<_> = Phase::ALL.iter().filter(waits).collect();
+    assert_eq!(phases, [&Phase::Endpoint]);
 }
 
 #[test]

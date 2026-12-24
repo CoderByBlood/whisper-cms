@@ -9,7 +9,8 @@ use domain::configuration::BaseAddress;
 use domain::content::{ContentKind, TypeSlug};
 use domain::extension::trial::{
     Answered, Difference, EndpointSent, Expectation, ExpectedAnswer, ExpectedReply, Get, Inputs,
-    Level, Line, MadeUpSecret, Outcome, Replied, Sent, Step, StepResult, TestFile, Trial,
+    Level, Line, MadeCall, MadeUpAnswer, MadeUpSecret, Outcome, Replied, Sent, Step, StepResult,
+    TestFile, Trial,
 };
 use domain::extension::{Capability, Ending, Event, EventName, HostCall, Need, Requests};
 use domain::html::RenderedContent;
@@ -18,6 +19,9 @@ use domain::plugin_event::{
 };
 use domain::proposal::{Decision, Proposal, ProposalRefusal, ProposalRules};
 use domain::repository::CommitId;
+use domain::service::{
+    CallFailure, CallRefusal, ServiceAnswer, ServiceCall, ServiceHost, ServiceMethod,
+};
 use domain::template::{Decimal, Value};
 
 fn text(value: &str) -> String {
@@ -34,6 +38,7 @@ fn headers(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
 #[test]
 fn a_test_file_holds_its_tests_in_order_in_format_one() {
     let step = Step {
+        services: Vec::new(),
         sent: Sent::Event(Inputs::defaults(EventName::SystemStarted)),
         expect: Expectation::default(),
     };
@@ -279,6 +284,8 @@ fn found() -> StepResult {
             r#"{"product":"A-17","price":12}"#,
         )],
         not_emitted: [(EmitRefusal::Values, 2)].into(),
+        refused_calls: [(CallRefusal::Room, 1)].into(),
+        calls: Vec::new(),
         decisions: vec![Decision::Applied, Decision::NotHere],
         work: 41,
         answer: None,
@@ -308,6 +315,7 @@ fn only_what_is_expected_is_compared() {
         refused: Some(found().refused),
         emitted: Some(found().emitted),
         not_emitted: Some(found().not_emitted),
+        refused_calls: Some(found().refused_calls),
         decisions: Some(found().decisions),
         ..Expectation::default()
     };
@@ -336,6 +344,7 @@ fn every_difference_comes_in_the_order_of_the_fields() {
             emission("sold", r#"{"product":"\"é\""}"#),
         ]),
         not_emitted: Some([(EmitRefusal::TooMany, 1)].into()),
+        refused_calls: Some([(CallRefusal::Malformed, 1)].into()),
         decisions: Some(Vec::new()),
         ..Expectation::default()
     };
@@ -375,6 +384,8 @@ fn every_difference_comes_in_the_order_of_the_fields() {
             ),
             difference("not_emitted.too-many", "1", "0"),
             difference("not_emitted.values", "0", "2"),
+            difference("refused_calls.malformed", "1", "0"),
+            difference("refused_calls.room", "0", "1"),
             difference("decisions", "[]", "[applied, not-here]"),
         ]
     );
@@ -562,6 +573,7 @@ fn an_address_is_asked_for_by_its_path_and_its_query() {
     assert_eq!(get("/a/").parts(), ("/a/", None));
     let trial = |sent: Sent| Trial {
         steps: vec![Step {
+            services: Vec::new(),
             sent,
             expect: Expectation::default(),
         }],
@@ -664,6 +676,7 @@ fn a_request_to_an_endpoint_has_a_path_and_a_query() {
     assert_eq!(sent("/a?b=1").parts(), ("/a", Some("b=1")));
     assert_eq!(sent("/a").parts(), ("/a", None));
     let step = Step {
+        services: Vec::new(),
         sent: Sent::Endpoint(sent("/a")),
         expect: Expectation::default(),
     };
@@ -681,4 +694,99 @@ fn a_secret_of_a_test_is_never_shown() {
     assert_eq!(secret.value().unwrap().expose(), b"made up");
     assert_eq!(format!("{secret:?}"), "[redacted]");
     assert!(MadeUpSecret::new("").is_err());
+}
+
+fn host(name: &str) -> ServiceHost {
+    ServiceHost::parse(name).unwrap()
+}
+
+/// A call of `service` that was made.
+fn made(service: &str, path: &str) -> MadeCall {
+    let head = format!(
+        r#"{{"service":"{service}","method":"POST","path":"{path}","headers":[["X-A","1"]],"note":"order 17"}}"#
+    );
+    MadeCall {
+        call: ServiceCall::parse(head.as_bytes(), b"{}".to_vec()).unwrap(),
+        waited: false,
+        outcome: "answered",
+    }
+}
+
+/// An answer that wants nothing of the call but its service.
+fn any(service: &str) -> MadeUpAnswer {
+    MadeUpAnswer {
+        host: host(service),
+        method: None,
+        path: None,
+        headers: BTreeMap::new(),
+        message: None,
+        note: None,
+        gives: ServiceAnswer::new(200, Vec::new(), Vec::new()),
+    }
+}
+
+/// What the `services` of a step say of the calls that were `made`.
+fn called(services: Vec<MadeUpAnswer>, made: Vec<MadeCall>) -> Vec<Difference> {
+    let step = Step {
+        sent: Sent::Event(Inputs::defaults(EventName::RequestReceived)),
+        services,
+        expect: Expectation::default(),
+    };
+    step.compare(&StepResult {
+        calls: made,
+        ..StepResult::not_run(Outcome::Completed)
+    })
+}
+
+/// specs/028-outbound-network/contracts/test-file.md: one entry answers one call, in order for each host.
+#[test]
+fn each_answer_of_a_service_has_its_call() {
+    let full = MadeUpAnswer {
+        method: Some(ServiceMethod::Post),
+        path: Some(text("/2")),
+        headers: headers(&[("x-a", "1")]),
+        message: Some(b"{}".to_vec()),
+        note: Some(text("order 17")),
+        gives: Err(CallFailure::Paused),
+        ..any("b.example")
+    };
+    let calls = || vec![made("b.example", "/2"), made("a.example", "/1")];
+    // The order of different hosts does not matter.
+    assert_eq!(called(vec![any("a.example"), full.clone()], calls()), []);
+    let twice = vec![any("b.example"), full, any("a.example")];
+    assert_eq!(
+        called(twice, calls()),
+        [difference("services.2", "a call of `b.example`", "none")]
+    );
+    assert_eq!(
+        called(vec![any("b.example")], calls()),
+        [difference(
+            "services",
+            "an entry for each call",
+            "`POST a.example/1`, which has none"
+        )]
+    );
+}
+
+#[test]
+fn each_part_of_a_call_that_differs_is_told_in_order() {
+    let other = MadeUpAnswer {
+        method: Some(ServiceMethod::Get),
+        path: Some(text("/2")),
+        headers: headers(&[("x-a", "2"), ("x-b", "3")]),
+        message: Some(vec![0xff]),
+        note: Some(text("order 18")),
+        ..any("a.example")
+    };
+    assert_eq!(
+        called(vec![other], vec![made("a.example", "/1")]),
+        [
+            difference("services.1.method", "GET", "POST"),
+            difference("services.1.path", "/2", "/1"),
+            difference("services.1.headers.x-a", "2", "1"),
+            difference("services.1.headers.x-b", "3", "nothing"),
+            difference("services.1.message", "1 bytes", "2 other bytes"),
+            difference("services.1.note", "\"order 18\"", "\"order 17\""),
+        ]
+    );
 }

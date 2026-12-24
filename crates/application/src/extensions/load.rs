@@ -247,14 +247,13 @@ fn try_once<S: Sandbox, T>(
 ) -> Tried<S::Module, T> {
     let manifest = package.manifest();
     let id = manifest.id().clone();
-    let requests = &manifest.capabilities;
     let refused = |problems, trial| Tried {
         id: id.clone(),
         trial,
         result: Err(CheckError::Refused(Invalid::new(problems))),
     };
-    let access = match Access::decide(requests, &policy.granted(&id)) {
-        Ok(access) => access.with_scripts(&policy.scripts(&id)),
+    let access = match Access::of(manifest, policy.grants_for(&id)) {
+        Ok(access) => access,
         Err(missing) => {
             let file = at(folder, PackagePath::MANIFEST);
             return refused(

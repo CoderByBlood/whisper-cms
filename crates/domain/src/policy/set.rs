@@ -166,6 +166,12 @@ impl PolicySet {
         self.grants.values()
     }
 
+    /// The grants of `extension`, if it has any.
+    #[must_use]
+    pub fn grants_for(&self, extension: &ExtensionId) -> Option<&Grants> {
+        self.grants.get(extension)
+    }
+
     /// The capabilities that the site grants `extension`.
     #[must_use]
     pub fn granted(&self, extension: &ExtensionId) -> BTreeSet<Capability> {

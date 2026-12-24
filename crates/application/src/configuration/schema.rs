@@ -21,6 +21,8 @@ pub enum FieldKind {
     Table,
     /// An array of tables.
     TableArray,
+    /// An array whose values are texts or tables.
+    StringOrTableArray,
     /// A value of a custom field's own type, or a list of them.
     FieldValue,
 }
@@ -38,6 +40,7 @@ impl FieldKind {
             Self::StringArray => "array of strings",
             Self::Table => "table",
             Self::TableArray => "array of tables",
+            Self::StringOrTableArray => "array of strings or tables",
             Self::FieldValue => "the field's type",
         }
     }
@@ -54,6 +57,7 @@ impl FieldKind {
             Self::StringArray => "an array of strings",
             Self::Table => "a table",
             Self::TableArray => "an array of tables",
+            Self::StringOrTableArray => "an array of strings or tables",
             Self::FieldValue => "a value of the field's type",
         }
     }
@@ -622,6 +626,27 @@ pub const SETTINGS_SCHEMA: &[Field] = &[
         required: false,
         default: None,
         summary: "A PEM file with the only root trusted for a private certificate authority; relative to this file.",
+    },
+    Field {
+        name: "outbound.proxy",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The proxy through which `whisper serve` calls services and its certificate authority: an address with a port, or `none`. That of `HTTPS_PROXY` or `ALL_PROXY` when not given.",
+    },
+    Field {
+        name: "outbound.proxy_user",
+        kind: FieldKind::String,
+        required: false,
+        default: None,
+        summary: "The user that the proxy asks for; the password is the secret `outbound.proxy.password`.",
+    },
+    Field {
+        name: "outbound.direct",
+        kind: FieldKind::StringArray,
+        required: false,
+        default: None,
+        summary: "The hosts, with those below them, and the networks that are reached without the proxy.",
     },
 ];
 

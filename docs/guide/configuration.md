@@ -548,6 +548,9 @@ repository = "https://git.example.com/example.git"
 | `server.automatic_certificate.contact` | string | no | — | An e-mail address at which the authority may reach you. |
 | `server.automatic_certificate.authority` | string | no | `"https://acme-v02.api.letsencrypt.org/directory"` | The `https://` address of the directory of a certificate authority (ACME). |
 | `server.automatic_certificate.authority_root` | string | no | — | A PEM file with the only root that is trusted for a private authority; relative to the settings file's directory. |
+| `outbound.proxy` | string | no | — | The [proxy](usage.md#a-proxy-on-the-way-out) through which `whisper serve` calls the services of plugins and its certificate authority: `http://` or `https://` with a host and a port, such as `http://proxy.example.lan:3128`, without a path, user, or password; or `none`. When not given, that of the variable `HTTPS_PROXY` or `ALL_PROXY` |
+| `outbound.proxy_user` | string | no | — | The user that the proxy asks for: 1 to 128 visible characters without `:`. Its password is the [secret](secrets.md) `outbound.proxy.password`. Only with a proxy in `outbound.proxy` |
+| `outbound.direct` | array of strings | no | — | At most 100 host names, such as `example.lan`, which hold for those below them too, and IP addresses and networks, such as `10.0.0.0/8`, that are reached without the proxy. Only with a proxy in `outbound.proxy` |
 
 With the default `server.listen`, only this machine can reach the server. A server that others can reach
 encrypts, with your own or an automatic certificate, or is behind a proxy that does: without one of them

@@ -14,9 +14,11 @@ A server speaks to few others, and each can fail without taking the site away fr
 | --------- | ----------------- | ------------- |
 | **Visitors' browsers** | Requests and answers, encrypted unless both are on one machine or a named proxy encrypts (AD-070). | — |
 | **Services that call** (optional) | Messages to endpoints of plugins, such as that an order was paid, each with a proof that the server checks (AD-107), and requests for data, such as a calendar. | The site is as before; most services send again later. |
+| **Services that plugins call** (optional) | Calls of plugins to hosts that the policy grants, such as to send an email or to ask a model, with a key that only WhisperCMS has (AD-109, AD-112). | Calls are repeated or fail, and the plugin is told. Pages do not wait for them; an endpoint that waits for one answers later, by at most 3 seconds. |
 | **Proxy in front of the server** (optional) | The visitors' requests with their addresses, in plain text inside the operator's own network. | Visitors get no answer. |
 | **Git remote** | Content, configuration, and change proposals. | The server stays at its last verified commit. |
 | **Certificate authority** (optional) | By default Let's Encrypt, through the ACME protocol: the site's host names, proofs that they lead to this server, and certificates (AD-072). Every certificate is entered in public lists. | The certificate in use stays until it ends, after a third of its life with attempts; only a first start needs the authority. |
+| **Proxy on the way out** (optional) | The names of the hosts that the server asks for: services of plugins and the certificate authority, encrypted from the server to them (AD-113). | Calls and new certificates fail; nothing goes around it. |
 | **Telemetry collector** (optional) | Metrics and spans. | They are lost. |
 | **Model endpoint** (optional) | Requests of agent tasks, never of the request path. | Agent tasks wait or fail. |
 

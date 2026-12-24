@@ -10,6 +10,7 @@ use application::extensions::{
 use domain::endpoint::{EndpointAnswerLimits, MessageLimit};
 use domain::extension::{Access, Capability, Ending, EntryPoint, HostCall, InvocationLimits, Need};
 
+use super::calling::ended;
 use super::emitting::{EVENT, told};
 use super::surroundings::route;
 use super::verdict;
@@ -126,7 +127,7 @@ fn module(entry: EntryPoint, pages: u32, data: &str, body: &str) -> Vec<u8> {
 }
 
 /// The call of `$name` with `arguments`, which must give `result`, or trap.
-fn gives(name: &str, arguments: &[i32], result: i32) -> String {
+pub(super) fn gives(name: &str, arguments: &[i32], result: i32) -> String {
     let arguments: Vec<_> = arguments
         .iter()
         .map(|argument| format!("(i32.const {argument})"))
@@ -271,7 +272,7 @@ fn all(result: i32) -> String {
 }
 
 /// Every call in which nothing of an endpoint is allowed, with its name.
-fn others() -> Vec<(String, Call)> {
+pub(super) fn others() -> Vec<(String, Call)> {
     let limits = InvocationLimits::STANDARD;
     let events = super::emitting::events().map(|event| {
         let name = event.name();
@@ -308,8 +309,10 @@ fn not_allowed() -> Vec<AnswerSample> {
         HostCall::EndpointMessage,
         HostCall::EndpointAnswer,
     ];
+    let outcome = ("outcome of a call".to_owned(), ended(0));
     let mut samples: Vec<_> = others()
         .into_iter()
+        .chain([outcome])
         .map(|(name, call)| AnswerSample {
             module: module(call.entry, 1, "", &all(-1)),
             call,

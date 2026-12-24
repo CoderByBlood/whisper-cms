@@ -179,9 +179,12 @@ fn a_handler_is_given_the_whole_request() {
 fn the_section_has_what_the_manifest_says_of_endpoints() {
     const ALL: &[whispercms::__private::DeclaredEndpoint] =
         &[OrderPaid::DECLARED, Calendar::DECLARED, Sync::DECLARED];
-    const LENGTH: usize = section_len(&["endpoints"], &[], ALL);
-    let written = section::<LENGTH>(&["endpoints"], &[], std::hint::black_box(ALL));
-    assert_eq!(section_len(&[], &[], std::hint::black_box(ALL)), LENGTH);
+    const LENGTH: usize = section_len(&["endpoints"], &[], ALL, &[]);
+    let written = section::<LENGTH>(&["endpoints"], &[], std::hint::black_box(ALL), &[]);
+    assert_eq!(
+        section_len(&[], &[], std::hint::black_box(ALL), &[]),
+        LENGTH
+    );
     assert_eq!(
         String::from_utf8_lossy(&written),
         "host-interface=^0.3\n\
@@ -224,7 +227,7 @@ fn declarations_are_written_and_checked() {
     };
     for endpoint in [large, larger] {
         check_endpoint(&endpoint);
-        let written = section::<100>(&[], &[], &[endpoint]);
+        let written = section::<100>(&[], &[], &[endpoint], &[]);
         let text = String::from_utf8_lossy(&written).into_owned();
         let line = format!(
             "largest-message {}\n",

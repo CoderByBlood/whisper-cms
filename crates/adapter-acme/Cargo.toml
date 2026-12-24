@@ -11,6 +11,9 @@ repository.workspace = true
 [dependencies]
 application = { path = "../application" }
 domain = { path = "../domain" }
+hyper = { workspace = true, features = ["client"] }
+hyper-rustls.workspace = true
+hyper-util = { workspace = true, features = ["client-legacy", "client-proxy"] }
 instant-acme.workspace = true
 jiff.workspace = true
 rcgen.workspace = true
