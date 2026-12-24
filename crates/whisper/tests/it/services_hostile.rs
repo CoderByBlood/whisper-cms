@@ -117,12 +117,7 @@ fn a_call_that_did_not_arrive_is_repeated() {
     let began = Instant::now();
     assert_eq!(told(server.address), "0");
     // The first attempt fails at once, and the plugin is told only when the last one did.
-    let log = server.log_with(&["no-connection"]);
-    let log = if log.contains("no-connection") {
-        log
-    } else {
-        server.log_with(&["no-connection"])
-    };
+    let log = server.log_after_repeats(&["no-connection"]);
     assert!(log.contains(r#"\"failure\":\"no-connection\""#), "{log}");
     assert!(
         began.elapsed() >= Duration::from_secs(12),

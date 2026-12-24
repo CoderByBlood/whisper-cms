@@ -283,9 +283,7 @@ fn an_internal_address_needs_a_grant_that_says_so() {
     let server = Serving::start(&site, &[]);
     let _ = server.get("/about/");
     let told = "\\\"failure\\\":\\\"";
-    let mut logs = (0..5).map(|_| server.log_with(&[told]));
-    let log = logs.find(|log| log.contains(told));
-    let log = log.unwrap_or_else(|| server.log());
+    let log = server.log_after_repeats(&[told]);
     let is = |kind| log.contains(&format!("{told}{kind}"));
     assert!(
         is("not-permitted") || cfg!(windows) && is("not-found"),

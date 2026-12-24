@@ -71,8 +71,7 @@ fn calls_go_through_the_proxy_of_the_settings_and_internal_ones_around_it() {
     assert_eq!(server.report["proxy"], expected);
     assert_eq!(server.get("/about/").status, 200);
     // The plugin is told after the call was repeated twice, 12 seconds later.
-    let _ = server.log_with(&["bad-certificate"]);
-    let log = server.log_with(&["bad-certificate"]);
+    let log = server.log_after_repeats(&["bad-certificate"]);
     assert!(log.contains("bad-certificate"), "{log}");
     assert_eq!(received(&printer, 1).len(), 1);
     assert_eq!(mail.received().len(), 0);
