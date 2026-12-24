@@ -133,17 +133,19 @@ module. A Rust project has its settings in `Cargo.toml`, and an AssemblyScript p
 
 The [events of plugins](#events-of-plugins), `emits` and `listens` in the manifest, come from `event!` and `plugin!` in Rust. In AssemblyScript,
 `whispercms.emits` and `whispercms.listens` declare them. The [endpoints](#endpoints) come from `endpoint!` and `plugin!` in Rust, and from
-`whispercms.endpoints` in AssemblyScript.
+`whispercms.endpoints` in AssemblyScript. The [services](#calling-services) come from `service!` and `plugin!` in Rust, and from
+`whispercms.services` in AssemblyScript.
 
 A theme's [routes](themes.md#routes) come from `theme!` in Rust. In AssemblyScript, `whispercms.kind` is `"theme"`, and
 `whispercms.routes` binds the routes that the name of a function cannot say.
 
 The manifest subscribes to the events that the module handles, and requests what the module uses: `log`
 for the log, `observe-requests` when it handles the events of requests, `emit-events` when it emits
-[events of its own](#events-of-plugins), and `serve-endpoints` when it has [endpoints](#endpoints). Each is `required`, unless
+[events of its own](#events-of-plugins), `serve-endpoints` when it has [endpoints](#endpoints), and `call-services` and `wait-for-services` when it
+[calls services](#calling-services). Each is `required`, unless
 `optional` names it, and then the plugin runs without it where it is not granted. A plugin that only listens to other plugins requests
 `observe-requests` as optional. `optional` may also name an event of another plugin. `host_interface` is
-the SDK's, `^0.3.2` for a plugin that proposes something, `^0.3.3` for one that emits or listens, and `^0.3.4` for one with endpoints. `optional` naming something that the module does not use is
+the SDK's, `^0.3.2` for a plugin that proposes something, `^0.3.3` for one that emits or listens, `^0.3.4` for one with endpoints, and `^0.3.5` for one that calls services. `optional` naming something that the module does not use is
 refused. `scripts` are the addresses that a plugin that adds scripts wants them from, and `accepts` is what a theme
 [accepts of plugins](themes.md#what-plugins-propose).
 
@@ -327,12 +329,14 @@ a capability only if both say so, and there is no grant for every extension.
 | Capability | What it allows |
 | ---------- | -------------- |
 | `add-scripts` | add scripts to pages; it, and whoever controls the scripts' addresses, can change what visitors see and read what they enter on the page |
+| `call-services` | send what it knows to the services named in the grant, and get their answers |
 | `emit-events` | send events to other plugins, which can tell them about visitors' requests |
 | `log` | write lines to the site's log |
 | `observe-requests` | receive the method, path, query, and some headers of each visitor request, and what other plugins tell about requests |
 | `propose-responses` | suggest changes to pages: a status, a redirect, headers, how long pages are kept, and HTML |
 | `read-content` | read all published content of the site |
 | `serve-endpoints` | answer at addresses of its own, to which anybody on the internet can send messages |
+| `wait-for-services` | let callers of its endpoints wait up to 3 seconds for these services |
 
 ```toml
 [capabilities.log]
@@ -368,6 +372,8 @@ one that requests it as optional receives only the events of the system.
 | `never-emitted` | A plugin listens to one that may not emit events. | Grant the other `emit-events`, if you want to allow it. |
 | `proof-dropped` | Anybody can send messages to an endpoint, where the version before needed a proof of who sent them. | Ask the publisher why, before you commit the new version. |
 | `requests-not-observed` | A plugin listens to others and may not observe requests, so it is told only of what they emit while the server starts or stops. | Grant it `observe-requests`, if you want to allow it. |
+| `service-not-granted` | A plugin may call some of its services, and this one is not granted. | Add it to `services` in the grant, if you want to allow it. |
+| `needless-service` | A grant of a service that the plugin does not declare. | Delete it, or correct the host. |
 | `grant-without-extension` | Grants for an extension that is not installed. | Delete them, or install the extension. |
 
 ## Proposals
@@ -1233,7 +1239,7 @@ site too. A rule for an address below `/_whisper/` alone is refused, and a site 
 A handler gets the whole message, never a part of one. It is never given the caller's network address, a cookie, a password, or the proof.
 
 It may write to the log and [emit events](#events-of-plugins). What it emits is sent before the answer, and only if the handler succeeds, to plugins that are granted
-`observe-requests`. It cannot propose changes to pages, read content, or reach the network.
+`observe-requests`. It can [call services](#calling-services). It cannot propose changes to pages or read content.
 
 ### What it can answer
 
@@ -1323,11 +1329,432 @@ What an endpoint does not answer itself, the server answers, with a short page t
 
 The metrics `whisper.endpoint.requests` and `whisper.endpoint.unproven` count what became of requests, and why proofs were refused.
 
+## Calling services
+
+A plugin can call **services** of others on the internet: it sends an email through a provider, asks whether an order was paid, has a comment checked
+for spam, or asks an AI model. WhisperCMS makes the call for it. The plugin never opens a connection itself, and it never sees the key of the service.
+
+This does what `wp_remote_get`, `wp_remote_post`, and `wp_mail` through a provider do in WordPress, with one difference: nobody waits. A plugin hands a call over,
+and is told later what came of it. Only an endpoint can wait for an answer, for 3 seconds at most, and only where the site permits it.
+
+Five things to know first:
+
+- **A plugin reaches only the hosts that it declares, and that the site grants.** Everything else is refused, and nothing leaves the server.
+- **A call can be lost.** Calls that wait to be made are kept in memory only. When the server stops, they are gone, and the log says how many. Don't let anything depend on a call that must
+  not be missed.
+- **A service can get a call more than once.** A call that failed is [repeated](#repeats-and-pauses). Where that would do harm, send the service something by which it knows the call again,
+  such as an `Idempotency-Key`, which many services understand.
+- **What a service answers is not to be trusted.** Check it as you check what a visitor sends. That holds for the answer of an AI model too, which can be wrong, and can
+  say what somebody else told it to say.
+- **What you send, you give away.** Send no more about visitors than the service needs.
+
+### A plugin that calls services
+
+This plugin says whether an order was paid, for which it asks the payment provider and waits. When the provider tells it that an order was paid, it sends
+an email. In a [new project](#start-a-project), put it in the place of the starter's plugin, and delete the starter's tests, `tests/hello.toml` and, in Rust,
+`tests/hello.rs`.
+
+In Rust, `service!` declares each service in `src/lib.rs`, and `plugin!` names those that are called and the function that is told what came of the calls:
+
+<!-- services: rust src/lib.rs -->
+```rust
+//! Says whether orders are paid, and sends an email when one is.
+
+use whispercms::{Answer, EndpointRequest, Host, Outcome, ServiceRequest};
+
+whispercms::service! {
+    /// Sends the confirmation of an order.
+    Mail = "api.mail.example" { bearer: "mail" }
+}
+
+whispercms::service! {
+    /// Knows whether an order was paid.
+    Payments = "pay.example" { header: ("X-Api-Key", "payments"), wait: true }
+}
+
+whispercms::endpoint! {
+    /// Says whether an order was paid.
+    State = GET "state" at "orders/{number}" {}
+}
+
+whispercms::endpoint! {
+    /// The payment provider says that an order was paid.
+    Paid = POST "paid" at "orders/{number}/paid" { signature: Stripe("signing") }
+}
+
+/// The number of the order, if it is one.
+fn number(request: &EndpointRequest) -> Option<&str> {
+    let number = request.segment("number")?;
+    let digits = !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
+    digits.then_some(number)
+}
+
+fn state(request: &EndpointRequest, host: &impl Host) -> Answer {
+    let Some(number) = number(request) else {
+        return Answer::status(404);
+    };
+    let question = ServiceRequest::get(format!("/v1/orders/{number}"));
+    match host.wait(&Payments, question) {
+        Ok(answer) if answer.status() == 200 => {
+            let paid = answer.text().is_some_and(|text| text.contains("\"paid\":true"));
+            Answer::text(if paid { "paid" } else { "open" })
+        }
+        Ok(answer) if answer.status() == 404 => Answer::status(404),
+        _ => Answer::status(503),
+    }
+}
+
+fn paid(request: &EndpointRequest, host: &impl Host) -> Answer {
+    let Some(number) = number(request) else {
+        return Answer::status(404);
+    };
+    let mail = format!("{{\"to\":\"shop@example.com\",\"subject\":\"Order {number} is paid\"}}");
+    let call = ServiceRequest::post("/v1/send")
+        .json(mail)
+        .header("Idempotency-Key", &format!("order-{number}"))
+        .repeat()
+        .note(number);
+    match host.call(&Mail, call) {
+        Ok(()) => Answer::status(204),
+        Err(_) => Answer::status(503),
+    }
+}
+
+fn answered(outcome: &Outcome, host: &impl Host) {
+    let number = outcome.note();
+    let _ = match outcome.result() {
+        Ok(answer) if answer.status() < 300 => Ok(()),
+        Ok(answer) => host.warning(&format!("order {number}: no email, {}", answer.status())),
+        Err(failure) => host.warning(&format!("order {number}: no email, {failure}")),
+    };
+}
+
+whispercms::plugin! {
+    endpoints: [State => state, Paid => paid],
+    services: [Mail, Payments] => answered,
+}
+```
+
+In AssemblyScript, `package.json` declares them, beside the other settings in `whispercms`:
+
+<!-- services: assemblyscript package.json -->
+```json
+{
+  "whispercms": {
+    "endpoints": {
+      "state": {
+        "method": "GET",
+        "path": "orders/{number}",
+        "description": "Says whether an order was paid."
+      },
+      "paid": {
+        "method": "POST",
+        "path": "orders/{number}/paid",
+        "description": "The payment provider says that an order was paid.",
+        "proof": { "signature": "stripe", "secret": "signing" }
+      }
+    },
+    "services": {
+      "api.mail.example": {
+        "description": "Sends the confirmation of an order.",
+        "key": { "bearer": "mail" }
+      },
+      "pay.example": {
+        "description": "Knows whether an order was paid.",
+        "key": { "header": "X-Api-Key", "secret": "payments" },
+        "wait": true
+      }
+    }
+  }
+}
+```
+
+`assembly/index.ts` exports `onOutcome`, which is told what came of the calls:
+
+<!-- services: assemblyscript assembly/index.ts -->
+```ts
+// Says whether orders are paid, and sends an email when one is.
+import { log } from "@whispercms/sdk";
+import { Answer, EndpointRequest } from "@whispercms/sdk/endpoint";
+import { CallRefusal, Outcome, ServiceRequest, call, failureName, wait } from "@whispercms/sdk/service";
+
+const MAIL = "api.mail.example";
+const PAYMENTS = "pay.example";
+
+// The number of the order, or nothing if it is none.
+function number(request: EndpointRequest): string {
+  const number = request.segment("number");
+  if (number == null) return "";
+  for (let index = 0; index < number.length; index++) {
+    const digit = number.charCodeAt(index);
+    if (digit < 0x30 || digit > 0x39) return "";
+  }
+  return number;
+}
+
+export function state(request: EndpointRequest): Answer {
+  const order = number(request);
+  if (order.length == 0) return Answer.status(404);
+  const answer = wait(PAYMENTS, ServiceRequest.get("/v1/orders/" + order)).answer;
+  if (answer == null) return Answer.status(503);
+  if (answer.status == 404) return Answer.status(404);
+  if (answer.status != 200) return Answer.status(503);
+  const text = answer.text();
+  return Answer.text(text != null && text.includes('"paid":true') ? "paid" : "open");
+}
+
+export function paid(request: EndpointRequest): Answer {
+  const order = number(request);
+  if (order.length == 0) return Answer.status(404);
+  const mail = '{"to":"shop@example.com","subject":"Order ' + order + ' is paid"}';
+  const request_ = ServiceRequest.post("/v1/send")
+    .json(mail)
+    .header("Idempotency-Key", "order-" + order)
+    .repeat()
+    .note(order);
+  return Answer.status(call(MAIL, request_) == CallRefusal.None ? 204 : 503);
+}
+
+export function onOutcome(outcome: Outcome): void {
+  const answer = outcome.answer;
+  if (answer != null && answer.status < 300) return;
+  const why = answer == null ? failureName(outcome.failure) : answer.status.toString();
+  log.warning("order " + outcome.note + ": no email, " + why);
+}
+```
+
+A [test file](#test) says what the services answer, `tests/shop.toml`. Nothing uses the network, and no service or key is needed:
+
+<!-- services: both tests/shop.toml -->
+```toml
+format = 1
+
+[[test]]
+name = "asks whether an order was paid"
+moment = 2026-12-24T10:00:00Z
+secrets = { payments = "made up for this test" }
+
+[[test.step]]
+call = "/orders/17"
+services = [
+  { host = "pay.example", method = "GET", path = "/v1/orders/17", status = 200, content = '{"paid":true}' },
+]
+expect = { status = 200, content = "paid" }
+
+[[test.step]]
+call = "/orders/17"
+services = [{ host = "pay.example", fails = "timed-out" }]
+expect = { status = 503 }
+
+[[test]]
+name = "sends an email when an order was paid"
+moment = 2026-12-24T10:00:00Z
+secrets = { mail = "made up for this test", signing = "made up for this test" }
+
+[[test.step]]
+call = "/orders/17/paid"
+method = "POST"
+sign = "signing"
+[[test.step.services]]
+host = "api.mail.example"
+method = "POST"
+path = "/v1/send"
+headers = { idempotency-key = "order-17" }
+message = '{"to":"shop@example.com","subject":"Order 17 is paid"}'
+status = 202
+[test.step.expect]
+status = 204
+lines = []
+
+[[test.step]]
+call = "/orders/18/paid"
+method = "POST"
+sign = "signing"
+services = [{ host = "api.mail.example", fails = "no-connection" }]
+expect = { status = 204, lines = [{ level = "warning", text = "order 18: no email, no-connection" }] }
+```
+
+Each entry of `services` answers one call, in their order for each host. `method`, `path`, `headers`, `message`, and `note` are compared when they are given. A call without an
+entry fails the test, and so does an entry without a call. A made-up key needs at least 8 characters. Nothing is repeated in a test.
+
+On a site, the policy grants what it needs, and names each service that it may call ([policy](policy.md#grants-file)):
+
+```toml
+[grants."acme/shop"]
+capabilities = ["call-services", "log", "serve-endpoints", "wait-for-services"]
+services = ["api.mail.example", { host = "pay.example", wait = true }]
+```
+
+```sh
+whisper secret set plugin.acme.shop.mail --environment production
+whisper secret set plugin.acme.shop.payments --environment production
+whisper secret set plugin.acme.shop.signing --environment production
+```
+
+### Declare a service
+
+The build writes the declarations into the manifest, and requests `call-services`, and `wait-for-services` when a service has `wait`, as `required`, unless
+[`optional`](#the-settings-of-a-project) names them. In the manifest, each service is a table with its host, and the port if that is not 443:
+
+```toml
+[capabilities.call-services]
+need = "required"
+
+[services."api.mail.example"]
+description = "Sends the confirmation of an order."
+key = { bearer = "mail" }
+
+[services."pay.example:8443"]
+key = { header = "X-Api-Key", secret = "payments" }
+wait = true
+```
+
+| Setting | Required | Default | Meaning |
+| ------- | -------- | ------- | ------- |
+| `description` | no | — | What it is for, on one line of at most 500 characters. Administrators read it before they grant anything. |
+| `key` | no | none | [How the service is given its key](#the-key-of-a-service). |
+| `wait` | no | `false` | Whether an endpoint waits for its answers. |
+
+A host is one name, without `https://`, a path, or `*`. Name every one that you call: `api.mail.example` does not include `eu.api.mail.example`. The report of
+`whisper extension validate`, `whisper extension install`, and `whisper serve` lists every service, with its key and whether the site grants it.
+
+### The key of a service
+
+WhisperCMS adds the key to each call to its service, and to no other. What the plugin declares is only the form, and what it calls the secret:
+
+| In the manifest | In Rust | What the service gets |
+| --------------- | ------- | --------------------- |
+| `{ bearer = "mail" }` | `bearer: "mail"` | `Authorization: Bearer …` |
+| `{ header = "X-Api-Key", secret = "mail" }` | `header: ("X-Api-Key", "mail")` | the secret alone, in that header |
+| `{ user = "shop", secret = "mail" }` | `user: ("shop", "mail")` | `Authorization: Basic …`, with that user and the secret as the password |
+
+The secret has the name `plugin.`, the publisher, the plugin's name, and what the plugin calls it, as [those of endpoints](#prove-who-sent-a-message) have. Its value has at least
+8 visible characters. It is stored where the server runs, for each environment, and read once at the start. Without it, `whisper serve` warns with the command to run, and
+calls to the service end as `no-key`.
+
+A service that sends the key back in its answer has given it away: the plugin is told `gave-key` and not the answer. WhisperCMS finds the key as it is, as it was sent, in base64, and in
+percent-encoding. A key that a service changed in any other way is **not** found, so don't call a service that shows keys.
+
+### Make a call
+
+`get`, `head`, `post`, `put`, `patch`, and `delete` take the path, with the query. Then:
+
+| Rust | AssemblyScript | What it does |
+| ---- | -------------- | ------------ |
+| `header(name, value)` | `header(name, value)` | adds a header |
+| `json(text)`, `text(text)`, `form(pairs)`, `bytes(bytes)` | `json(text)`, `text(text)`, `form(pairs)`, `bytes(bytes)` | the message, and its `Content-Type` except for `bytes` |
+| `note(text)` | `note(text)` | what the plugin is told again with the answer; the service never sees it |
+| `repeat()` | `repeat()` | that a `POST` or `PATCH` does no harm when it arrives twice |
+| `seconds(number)` | `seconds(number)` | the most time that it takes, 30 seconds if nothing is said |
+
+`call` hands it over, and says at once whether WhisperCMS takes it. It is made after all handlers of the event have run, and only if this one succeeds. Handlers of all events may call
+services, but for `response.answering`. The plugin's function for outcomes is then told what came of each call: the answer or the failure, and the note. It has no other memory of the call, so put into the note what
+it needs. It may make the next call: at most 5 follow from each other.
+
+`wait` can only be used in the handler of an endpoint, for a service with `wait`, and gives the answer itself. [Waiting](#wait-for-an-answer) has its own rules.
+
+These headers are refused, as WhisperCMS sets them or they say who somebody is: `host`, `connection`, `keep-alive`, `content-length`, `transfer-encoding`, `te`, `trailer`, `upgrade`,
+`expect`, `http2-settings`, `accept-encoding`, `user-agent`, `via`, `forwarded`, `x-real-ip`, every one that begins with `x-forwarded-` or `proxy-`, and the one that carries the
+service's key. Every call says `User-Agent: WhisperCMS (publisher/name)`.
+
+Whatever a service answers with a status from 200 to 599 is an answer, 404 and 500 too. A redirect is an answer as well: WhisperCMS does not follow it, as it could lead to a host that nobody granted.
+
+### Refused calls
+
+A call that breaks a rule is refused at once, and the log says so, once a minute for each reason:
+
+| Refusal | Why | What to do |
+| ------- | --- | ---------- |
+| `phase` | This handler may not make this call. | Make it in a handler that may. |
+| `capability` | The site does not grant `call-services`, or `wait-for-services`. | Grant it, if you want to allow it. |
+| `malformed` | The path, a header, the message, the note, or the time breaks a rule. | Compare the call with the rules and limits here. |
+| `service` | The plugin does not declare the service, or the site does not grant it. | Declare it, or add it to `services` in the grant. |
+| `room` | The handler, or the plugin, has handed over as many calls as it may, or as much. | Make fewer or smaller calls, or make them later. |
+| `minute` | The plugin has made as many calls as it may in a minute. | Make fewer calls. |
+| `chain` | It would be the sixth call that follows from another. | End the chain. |
+| `time` | No time is left to wait. | Wait for fewer calls. |
+
+### Failures
+
+A call that was taken and got no answer has failed for one of these reasons:
+
+| Failure | When | Repeated |
+| ------- | ---- | -------- |
+| `not-permitted` | The name leads only to addresses of the server's own network, and the grant does not say `internal`. | no |
+| `not-found` | The name leads nowhere. | yes |
+| `no-proxy` | The [proxy](usage.md#a-proxy-on-the-way-out) of the server is not reached, or refuses the call. | yes |
+| `no-connection` | Nobody answers at the address, within 5 seconds. | yes |
+| `bad-certificate` | The service cannot prove its name, or cannot encrypt. | yes |
+| `timed-out` | The time of the call is over. | if nothing was sent, or the call can be repeated |
+| `broken-off` | The connection ended before the answer did. | if the call can be repeated |
+| `too-large` | The answer is larger than permitted. | no |
+| `bad-answer` | The answer is no HTTP, or is compressed. | no |
+| `gave-key` | The key is in the answer. | no |
+| `no-key` | The server does not have the key. | no |
+| `paused` | The service failed too often, and is left alone for a while. | no |
+
+### Repeats and pauses
+
+A call that failed is made again after 2 seconds, and once more after 10. The statuses 502, 503, and 504 count as failures here, and the last one is the answer. Once something was sent, only a call that can
+be repeated is: one with `GET`, `HEAD`, `PUT`, or `DELETE`, or one that says `repeat`. The plugin is told once, at the end.
+
+When a service fails 5 times in a row, calls to it end as `paused` for 30 seconds, without being made. Then one is tried. While that fails too, the pause doubles, up to 10 minutes. The log says when a pause
+begins, and when the service works again. Each plugin has pauses of its own.
+
+### Wait for an answer
+
+A caller of an endpoint waits while the endpoint waits for a service, so this needs `wait = true` twice, in the declaration and in the grant, and `wait-for-services`. All that an endpoint waits for takes
+at most 2.5 seconds, and its whole answer 3. After that, the caller gets 503. A call that is waited for is not repeated, and the plugin's function for outcomes is not told of it.
+
+Only 8 callers can wait on the whole server at the same time, and 2 for each plugin. The others get 503 with `Retry-After`. So wait only for services that answer quickly; otherwise, answer
+at once and `call` the service. Visitors who read pages never wait for a service.
+
+### Limits of calls
+
+| What | Limit |
+| ---- | ----- |
+| Services of a plugin | 20 |
+| Path with its query | 8192 bytes |
+| Headers of a call | 40 |
+| Names and values of these headers | 16 KiB |
+| Message | 1 MiB |
+| Note | 4096 bytes |
+| Time for a call | 30 seconds |
+| Headers of an answer | 100 |
+| Names and values of these headers | 64 KiB |
+| Content of an answer | 1 MiB |
+| Calls that one handler hands over | 16 |
+| Calls of a plugin that wait to be made | 64 |
+| Calls of a plugin in a minute | 120 |
+| Calls that follow from each other | 5 |
+
+Of all messages that wait, a plugin may have 4 MiB, or less when more than 8 plugins call services. It has 4 calls under way at the same moment, or fewer when more than 4 plugins do.
+
+### Services in your own network
+
+The name of a granted service must lead to an address on the internet. One that leads to the server itself or into its own network is refused, so that nobody can reach your printer, your database, or
+the settings of your cloud through a plugin. For a service that is meant to be there, the grant says so:
+
+```toml
+services = [{ host = "crm.example.lan", internal = true }, { host = "printer.example.lan:631", internal = true, encrypted = false }]
+```
+
+Every call is encrypted, and the service must prove its name with a certificate that the server's operating system trusts. Only for an internal host can the grant permit calls without that, with
+`encrypted = false`: then everybody in that network can read them, the key too.
+
+If your server reaches the internet only through a proxy, see [A proxy on the way out](usage.md#a-proxy-on-the-way-out).
+
+### What administrators see
+
+The metrics `whisper.service.calls` and `whisper.service.duration` count what came of calls, and how long they took. The log and the traces name the plugin, the host, the method, and the outcome, and never
+a path, a message, an answer, a note, or a key. A plugin that calls services and also learns of visitors, through `observe-requests`, endpoints, or events of others, can send away what it
+learns. Reports say so, and it is what you decide on when you grant `call-services`.
+
 ## The sandbox
 
 A module runs apart from the server and from every other extension. It has a memory of its own, and
 reaches nothing outside it: no files, no network, no clock, no random numbers, and no other extension.
-It can only call the functions of the [host interface](#the-host-interface-for-modules).
+What a plugin asks of [services](#calling-services), WhisperCMS sends in its place. It can only call the functions of the [host interface](#the-host-interface-for-modules).
 
 Each call into a module is an **invocation**. It gets a new instance: memory, global values, and
 tables are as the module defines them, whatever happened before. Nothing stays after it.
@@ -1439,6 +1866,7 @@ homepage = "https://acme.example/gallery"
 | `emits` | table | no | — | The events it defines for other plugins, each an `[emits."<name>"]` table; plugins only. |
 | `listens` | table | no | — | The events of other plugins it subscribes to, each a `[listens."<publisher>/<plugin>:<name>"]` table; plugins only. |
 | `endpoints` | table | no | — | The addresses it answers itself, each an `[endpoints.<name>]` table; plugins only. |
+| `services` | table | no | — | The services of others that it calls, each a `[services."<host>"]` table; plugins only. |
 | `routes` | array of strings | no | — | The routes it answers, such as `["GET post", "GET fallback"]`; themes only, which need `GET fallback`. |
 | `template_language` | string | no | — | The language of its templates, `jinja`; themes with templates only. |
 | `accepts.status` | boolean | no | true | Whether the theme accepts the statuses that plugins suggest. |
@@ -1490,13 +1918,16 @@ does not listen to itself, and a theme has neither table.
 
 `[endpoints.<name>]` declares an [endpoint](#declare-an-endpoint). A plugin with any requests `serve-endpoints`, and a theme has none.
 
+`[services."<host>"]` declares a service of others that a plugin calls. A plugin with any requests `call-services`, and with one that has `wait = true` also
+`wait-for-services`. A theme has none.
+
 Any other setting is refused. `configuration` and `agents` are refused with
 `not-supported-yet`: later versions of WhisperCMS will support them.
 
 ### The host interface
 
 The **host interface** is what WhisperCMS offers to modules. It has a version of its own, which is
-`0.3.4` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
+`0.3.5` in this version. `host_interface` is a range as Cargo writes it: `^0.3` accepts every `0.3`
 version, and `>=1.2, <1.5` those between. An extension whose range does not include the version of
 the running WhisperCMS is refused with `incompatible-host`, which says which of the two to update.
 
@@ -1509,7 +1940,7 @@ and exports that do not fit the host interface.
 
 ## The host interface for modules
 
-This is all of version 0.3.4. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
+This is all of version 0.3.5. The SDK does all of it for a plugin in Rust or AssemblyScript; it is the
 reference for a module written in another language.
 
 ### What WhisperCMS calls
@@ -1522,6 +1953,7 @@ A module may export these functions. Any other export whose name begins with `wh
 | `whispercms_event` | `(i32, i32) -> ()` | For each [event](#events) that the manifest subscribes to. A module has it when, and only when, `events` or `listens` has any. |
 | `whispercms_route` | `(i32, i32) -> ()` | For each request that one of a theme's `routes` answers. A theme's module has it, and no plugin's. |
 | `whispercms_endpoint` | `(i32, i32) -> ()` | For each request to one of a plugin's `endpoints`. A module has it when, and only when, there are any. |
+| `whispercms_outcome` | `(i32, i32) -> ()` | Once for each call to one of a plugin's `services` that it handed over and that has ended. A module has it when, and only when, there are any. |
 
 ### What a module can call
 
@@ -1543,6 +1975,10 @@ Any other import is refused. A module that imports one of these also exports its
 | `whispercms:endpoint` | `request` | `(i32, i32) -> (i32)` | `serve-endpoints` |
 | `whispercms:endpoint` | `message` | `(i32, i32) -> (i32)` | `serve-endpoints` |
 | `whispercms:endpoint` | `answer` | `(i32, i32, i32, i32) -> (i32)` | `serve-endpoints` |
+| `whispercms:services` | `call` | `(i32, i32, i32, i32) -> (i32)` | `call-services` |
+| `whispercms:services` | `outcome` | `(i32, i32) -> (i32)` | `call-services` |
+| `whispercms:services` | `content` | `(i32, i32) -> (i32)` | `call-services` |
+| `whispercms:services-wait` | `wait` | `(i32, i32, i32, i32) -> (i32)` | `wait-for-services` |
 
 `write(level, address, length)` writes a line to the site's log, with the extension's name. `level` is
 0 for debug, 1 for information, 2 for a warning, and 3 for an error. `address` and `length` say where
@@ -1604,6 +2040,39 @@ extension is not granted `serve-endpoints`.
 `{"event":"product.viewed","data":{"product":"/boat/","on_sale":true}}`. It returns `0` when the event was taken, `-2` when the extension is
 not granted `emit-events`, and otherwise the number of [the reason](#refused-events). A whole number is written without a fraction or an exponent.
 Text that is not UTF-8 is a fault.
+
+The functions of `whispercms:services` and `whispercms:services-wait` are for plugins only. `whispercms_outcome(service, length)` gets the number of
+the service, from 0 in the order of the names in the manifest, and the length of the outcome.
+
+- `call(head, head length, message, message length)` hands over a call to a service. The head is JSON, as below; `service`, `method`, and `path` are
+  needed. The call is made after the handler has ended, and not at all if the handler fails. It returns `0` when the call was taken.
+- `wait(head, head length, message, message length)` makes the call at once, and returns `0` when it has ended. The time does not count as the
+  handler's own.
+- `outcome(address, capacity)` copies the outcome, as `read` does, and returns its length either way: in `whispercms_outcome` the one that is
+  handled, and otherwise that of the last `wait` that returned `0`. Before one, the length is 0.
+- `content(address, capacity)` does the same with the bytes of the answer's content.
+
+```json
+{"service":"api.mail.example","method":"POST","path":"/v1/send?draft=0","headers":[["Content-Type","application/json"]],"note":"order 17","repeat":true,"seconds":10}
+```
+
+```json
+{"service":"api.mail.example","note":"order 17","status":202,"headers":[["content-type","application/json"]],"content":27}
+```
+
+```json
+{"service":"api.mail.example","note":"order 17","failure":"timed-out"}
+```
+
+What `call` and `wait` return when the call was not taken:
+
+- `-2`: the extension is not granted `call-services`, or `wait-for-services`
+- `-3`: it is not written as a call has to be
+- `-4`: the service is not declared, not granted, or not granted for waiting
+- `-5`: there is no room: too many calls wait, are under way, or were handed over by this handler
+- `-6`: there were too many calls in this minute
+- `-7`: more than 5 calls would follow from each other
+- `-8`: the time for waiting is used up
 
 A call that is not allowed where it is made returns `-1` and does nothing. It is counted, and told in
 the log at most once a minute for each extension. The table of [phases](#phases) says which calls are
@@ -1680,12 +2149,13 @@ only what that phase allows:
 | ----- | --------- | ------------- |
 | start | `whispercms_start` | `log.write` |
 | observe | WhisperCMS gathers the request and finds its content | — |
-| propose | handlers of `request.received` and `content.resolved`, in this order | `log.write`, `events.read`, `response.propose`, `script.propose`, `plugin-events.emit` |
-| answer | the theme's handler answers its route; then handlers of `response.answering`, with what propose allows | `log.write`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, `content.read` |
-| endpoint | instead of a theme's route, the handler of a plugin's endpoint; what it emits is handled before the answer is sent, and those handlers may only call `log.write` and `events.read` | `log.write`, `plugin-events.emit`, `endpoint.request`, `endpoint.message`, `endpoint.answer` |
+| propose | handlers of `request.received` and `content.resolved`, in this order | `log.write`, `events.read`, `response.propose`, `script.propose`, `plugin-events.emit`, `services.call` |
+| answer | the theme's handler answers its route; then handlers of `response.answering`, with what propose allows but for `services.call` | `log.write`, `theme.request`, `theme.found`, `theme.asset`, `theme.answer`, `content.find`, `content.read` |
+| endpoint | instead of a theme's route, the handler of a plugin's endpoint; what it emits is handled before the answer is sent, and those handlers may only call `log.write`, `events.read`, and `services.call` | `log.write`, `plugin-events.emit`, `endpoint.request`, `endpoint.message`, `endpoint.answer`, `services.call`, `services.outcome`, `services.content`, `services-wait.wait` |
+| outcome | outside any request, `whispercms_outcome`, and then handlers of what it emitted, which may only call `log.write`, `events.read`, and `services.call` | `log.write`, `plugin-events.emit`, `services.call`, `services.outcome`, `services.content` |
 | apply | WhisperCMS applies to the page what plugins proposed and the theme accepts | — |
-| finalize | handlers of `response.sent`, after the answer was sent | `log.write`, `events.read`, `plugin-events.emit` |
-| system | handlers of `system.started` and `system.stopping` | `log.write`, `events.read`, `plugin-events.emit` |
+| finalize | handlers of `response.sent`, after the answer was sent | `log.write`, `events.read`, `plugin-events.emit`, `services.call` |
+| system | handlers of `system.started` and `system.stopping` | `log.write`, `events.read`, `plugin-events.emit`, `services.call` |
 
 The handlers of one event run one after another, in the [order of the plugins](#the-order-of-plugins). Then, before the next event, come the [events of plugins](#events-of-plugins) that they emitted. Their handlers
 can call what the phase allows, but for `plugin-events.emit`.
@@ -1856,6 +2326,9 @@ A package is refused with every problem that can be found, each with its file an
 | `route-fallback` | A theme has no route for the pages that no other route answers. | Add `"GET fallback"` to `routes`, and a handler for it. |
 | `routes-without-handler` | A theme's module does not export `whispercms_route`. | Export it. |
 | `not-for-kind` | The module uses or exports what only another kind of extension may. | Build it without that, or change `kind`. |
+| `service` | A service in `[services]` has a bad host, description, or key, one is there twice, there are too many, a theme has the table, or `call-services` or `wait-for-services` is requested and no such service is declared. | Correct the service at the place that is shown. |
+| `services-without-handler` | The manifest declares services, and the module does not export `whispercms_outcome`. | Export it, or delete `[services]`. |
+| `handler-without-services` | The module exports `whispercms_outcome`, and the manifest declares no service. | Declare them in `[services]`, or delete the export. |
 | `endpoints-without-handler` | The manifest declares endpoints, and the module does not export `whispercms_endpoint`. | Export it, or delete `[endpoints]`. |
 | `handler-without-endpoints` | The module exports `whispercms_endpoint`, and the manifest declares no endpoint. | Declare each in `[endpoints]`, or delete the export. |
 | `events-without-handler` | The manifest subscribes to events, and the module does not export `whispercms_event`. | Export it, or delete `events` and `[listens]`. |

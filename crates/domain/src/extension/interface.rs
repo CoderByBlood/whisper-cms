@@ -82,11 +82,20 @@ pub enum EntryPoint {
     /// For each request that one of a plugin's endpoints answers (specs/027-plugin-endpoints
     /// research R1).
     Endpoint,
+    /// For each call to a service that was handed over and has ended (specs/028-outbound-network
+    /// research R2).
+    Outcome,
 }
 
 impl EntryPoint {
     /// Every entry point there is.
-    pub const ALL: &'static [Self] = &[Self::Start, Self::Event, Self::Route, Self::Endpoint];
+    pub const ALL: &'static [Self] = &[
+        Self::Start,
+        Self::Event,
+        Self::Route,
+        Self::Endpoint,
+        Self::Outcome,
+    ];
 
     /// The name of the function that the module exports for it.
     #[must_use]
@@ -96,6 +105,7 @@ impl EntryPoint {
             Self::Event => "whispercms_event",
             Self::Route => "whispercms_route",
             Self::Endpoint => "whispercms_endpoint",
+            Self::Outcome => "whispercms_outcome",
         }
     }
 
@@ -104,7 +114,7 @@ impl EntryPoint {
     pub const fn signature(self) -> &'static str {
         match self {
             Self::Start => "() -> ()",
-            Self::Event | Self::Route | Self::Endpoint => "(i32, i32) -> ()",
+            Self::Event | Self::Route | Self::Endpoint | Self::Outcome => "(i32, i32) -> ()",
         }
     }
 
@@ -116,6 +126,7 @@ impl EntryPoint {
             Self::Event => "event",
             Self::Route => "route",
             Self::Endpoint => "endpoint",
+            Self::Outcome => "outcome",
         }
     }
 
@@ -125,7 +136,7 @@ impl EntryPoint {
         match self {
             Self::Start | Self::Event => None,
             Self::Route => Some(ExtensionKind::Theme),
-            Self::Endpoint => Some(ExtensionKind::Plugin),
+            Self::Endpoint | Self::Outcome => Some(ExtensionKind::Plugin),
         }
     }
 }
@@ -215,6 +226,16 @@ const OF_ENDPOINT: HostFunction = HostFunction {
     signature: COPY,
 };
 
+/// A function by which a plugin calls services: what all of them have in common.
+const OF_SERVICES: HostFunction = HostFunction {
+    call: HostCall::ServiceCall,
+    module: "whispercms:services",
+    capability: Some(Capability::CallServices),
+    only: Some(ExtensionKind::Plugin),
+    name: "call",
+    signature: "(i32, i32, i32, i32) -> (i32)",
+};
+
 impl HostInterface {
     /// The functions that extensions can call. Each reads or writes the memory that the module
     /// exports as [`Self::MEMORY`].
@@ -283,6 +304,26 @@ impl HostInterface {
             name: "answer",
             signature: "(i32, i32, i32, i32) -> (i32)",
             ..OF_ENDPOINT
+        },
+        OF_SERVICES,
+        HostFunction {
+            call: HostCall::ServiceOutcome,
+            name: "outcome",
+            signature: COPY,
+            ..OF_SERVICES
+        },
+        HostFunction {
+            call: HostCall::ServiceContent,
+            name: "content",
+            signature: COPY,
+            ..OF_SERVICES
+        },
+        HostFunction {
+            call: HostCall::ServiceWait,
+            module: "whispercms:services-wait",
+            capability: Some(Capability::WaitForServices),
+            name: "wait",
+            ..OF_SERVICES
         },
     ];
 

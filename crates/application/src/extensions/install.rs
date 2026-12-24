@@ -7,6 +7,7 @@ use domain::endpoint::{EndpointChange, EndpointName};
 use domain::extension::{EXTENSIONS_DIRECTORY, ExtensionVersion, Manifest, PackagePath};
 use domain::policy::{ExtensionId, PolicySet};
 use domain::repository::RepositoryPath;
+use domain::service::{ServiceChange, ServiceHost};
 
 use super::check::prepare;
 use super::contents::at;
@@ -64,6 +65,8 @@ pub struct Installed {
     pub notices: Vec<Notice>,
     /// How its endpoints differ from those of the version that it took the place of.
     pub endpoints: Vec<(EndpointName, EndpointChange)>,
+    /// How its services do.
+    pub services: Vec<(ServiceHost, ServiceChange)>,
 }
 
 /// Why nothing was installed. The working copy is as it was.
@@ -137,12 +140,14 @@ where
         .map_err(InstallError::Check)?;
     let place = package.manifest().place().clone();
     let mut endpoints = Vec::new();
+    let mut services = Vec::new();
     let outcome = match present(ports, &at(site, place.as_str()), &package, &policy) {
         Present::Nothing => InstallOutcome::Installed,
         Present::Same => InstallOutcome::Unchanged,
         Present::Other(installed) => {
             if let Some(before) = &installed {
                 endpoints = package.manifest().endpoints.changes(&before.endpoints);
+                services = package.manifest().services.changes(&before.services);
             }
             let installed = installed.map(|before| before.version);
             if !replace {
@@ -191,6 +196,7 @@ where
         policy,
         notices,
         endpoints,
+        services,
     })
 }
 

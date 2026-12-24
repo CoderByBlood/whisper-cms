@@ -367,6 +367,18 @@ pub fn replying_shape() -> ModuleShape {
     }
 }
 
+/// What a plugin's module that only handles outcomes imports and exports.
+#[must_use]
+pub fn outcome_shape() -> ModuleShape {
+    ModuleShape {
+        imports: Vec::new(),
+        exports: vec![(
+            "whispercms_outcome".to_owned(),
+            Item::Function("(i32, i32) -> ()".to_owned()),
+        )],
+    }
+}
+
 /// The module of [`Package::theme`](super::Package::theme): it answers its only route with the
 /// template `post` and a title.
 #[must_use]

@@ -22,6 +22,9 @@ pub enum Phase {
     /// (specs/027-plugin-endpoints research R7). Handlers of what it emitted run then, and may only
     /// read their event and write to the log.
     Endpoint,
+    /// The handler for the outcome of a call to a service runs, outside any request
+    /// (specs/028-outbound-network research R2), and then those of what it emitted.
+    Outcome,
     /// The answer is final. No extension code runs.
     Apply,
     /// The response is written; handlers of `response.sent` run, and everything of the request is
@@ -39,6 +42,7 @@ impl Phase {
         Self::Propose,
         Self::Answer,
         Self::Endpoint,
+        Self::Outcome,
         Self::Apply,
         Self::Finalize,
         Self::System,
@@ -53,6 +57,7 @@ impl Phase {
             Self::Propose => "propose",
             Self::Answer => "answer",
             Self::Endpoint => "endpoint",
+            Self::Outcome => "outcome",
             Self::Apply => "apply",
             Self::Finalize => "finalize",
             Self::System => "system",
@@ -77,6 +82,7 @@ impl Phase {
                     | Self::Propose
                     | Self::Answer
                     | Self::Endpoint
+                    | Self::Outcome
                     | Self::Finalize
                     | Self::System,
                 HostCall::LogWrite
@@ -86,21 +92,29 @@ impl Phase {
                     | HostCall::EndpointMessage
                     | HostCall::EndpointAnswer
                     | HostCall::EventsEmit
-            ) | (
-                Self::Propose | Self::Finalize | Self::System,
-                HostCall::EventsRead | HostCall::EventsEmit
-            ) | (
-                Self::Propose,
-                HostCall::ResponsePropose | HostCall::ScriptPropose
-            ) | (
-                Self::Answer,
-                HostCall::ThemeRequest
-                    | HostCall::ThemeFound
-                    | HostCall::ThemeAsset
-                    | HostCall::ThemeAnswer
-                    | HostCall::ContentFind
-                    | HostCall::ContentRead
-            )
+                    | HostCall::ServiceWait
+            ) | (Self::Outcome, HostCall::EventsEmit)
+                | (
+                    Self::Endpoint | Self::Outcome,
+                    HostCall::ServiceCall | HostCall::ServiceOutcome | HostCall::ServiceContent
+                )
+                | (
+                    Self::Propose | Self::Finalize | Self::System,
+                    HostCall::EventsRead | HostCall::EventsEmit | HostCall::ServiceCall
+                )
+                | (
+                    Self::Propose,
+                    HostCall::ResponsePropose | HostCall::ScriptPropose
+                )
+                | (
+                    Self::Answer,
+                    HostCall::ThemeRequest
+                        | HostCall::ThemeFound
+                        | HostCall::ThemeAsset
+                        | HostCall::ThemeAnswer
+                        | HostCall::ContentFind
+                        | HostCall::ContentRead
+                )
         )
     }
 }
@@ -137,6 +151,15 @@ pub enum HostCall {
     EndpointMessage,
     /// `whispercms:endpoint.answer`.
     EndpointAnswer,
+    /// `whispercms:services.call`.
+    ServiceCall,
+    /// `whispercms:services.outcome`.
+    ServiceOutcome,
+    /// `whispercms:services.content`.
+    ServiceContent,
+    /// `whispercms:services-wait.wait`. Nothing but the handler of an endpoint may make it, so that no
+    /// page ever waits for a service (Principle VI.1).
+    ServiceWait,
 }
 
 impl HostCall {
@@ -156,6 +179,10 @@ impl HostCall {
         Self::EndpointRequest,
         Self::EndpointMessage,
         Self::EndpointAnswer,
+        Self::ServiceCall,
+        Self::ServiceOutcome,
+        Self::ServiceContent,
+        Self::ServiceWait,
     ];
 
     /// The name in metrics and documentation.
@@ -176,6 +203,10 @@ impl HostCall {
             Self::EndpointRequest => "endpoint.request",
             Self::EndpointMessage => "endpoint.message",
             Self::EndpointAnswer => "endpoint.answer",
+            Self::ServiceCall => "services.call",
+            Self::ServiceOutcome => "services.outcome",
+            Self::ServiceContent => "services.content",
+            Self::ServiceWait => "services-wait.wait",
         }
     }
 }

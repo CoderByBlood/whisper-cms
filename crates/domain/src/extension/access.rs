@@ -2,8 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use super::{Capability, Need, Requests};
+use super::{Capability, Manifest, Need, Requests};
+use crate::policy::Grants;
 use crate::proposal::ScriptSources;
+use crate::service::ServiceGrants;
 
 /// The capabilities that an extension runs with.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -11,9 +13,33 @@ pub struct Access {
     granted: BTreeSet<Capability>,
     denied: BTreeSet<Capability>,
     scripts: ScriptSources,
+    services: ServiceGrants,
 }
 
 impl Access {
+    /// What the extension with this `manifest` gets from a site whose `grants` for it are these. It
+    /// may call services only if the grant names one that it declares, and wait only for one that it
+    /// declares and is granted so.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::decide`].
+    pub fn of(manifest: &Manifest, grants: Option<&Grants>) -> Result<Self, BTreeSet<Capability>> {
+        let services = grants.map(|grants| grants.services().among(&manifest.services));
+        let services = services.unwrap_or_default();
+        let given = grants.into_iter().flat_map(Grants::capabilities).copied();
+        let given = given.filter(|one| match one {
+            Capability::CallServices => !services.is_empty(),
+            Capability::WaitForServices => services.waits(),
+            _ => true,
+        });
+        let access = Self::decide(&manifest.capabilities, &given.collect())?;
+        let scripts = grants.map(|grants| grants.scripts().clone());
+        Ok(access
+            .with_scripts(&scripts.unwrap_or_default())
+            .with_services(services))
+    }
+
     /// What an extension that requests `requests` gets from a site that grants it `grants`: what is
     /// both requested and granted. Grants that it does not request give it nothing.
     ///
@@ -47,6 +73,7 @@ impl Access {
                 granted,
                 denied: missing,
                 scripts: ScriptSources::default(),
+                services: ServiceGrants::default(),
             })
         } else {
             Err(required)
@@ -60,6 +87,25 @@ impl Access {
             self.scripts = sources.clone();
         }
         self
+    }
+
+    /// The same, with `services` if it may call any at all. None is waited for if it may not wait.
+    #[must_use]
+    pub fn with_services(mut self, services: ServiceGrants) -> Self {
+        if self.granted.contains(&Capability::CallServices) {
+            self.services = if self.granted.contains(&Capability::WaitForServices) {
+                services
+            } else {
+                services.without_waiting()
+            };
+        }
+        self
+    }
+
+    /// The services that it may call.
+    #[must_use]
+    pub const fn services(&self) -> &ServiceGrants {
+        &self.services
     }
 
     /// Where the scripts that it adds may come from.

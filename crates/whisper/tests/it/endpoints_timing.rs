@@ -21,12 +21,13 @@ use crate::serving::Serving;
 use crate::site_repository::Site;
 
 /// The 95th percentile of `times`.
-fn p95(mut times: Vec<Duration>) -> Duration {
+pub fn p95(mut times: Vec<Duration>) -> Duration {
     times.sort();
     times.get(times.len() * 95 / 100).copied().unwrap()
 }
 
-fn served(plugins: &[(String, Package)]) -> (Site, Serving) {
+/// A server for a site with these `plugins`.
+pub fn served(plugins: &[(String, Package)]) -> (Site, Serving) {
     let plugins: Vec<_> = plugins.iter().map(|(id, one)| (id.as_str(), one)).collect();
     let site = site(&plugins);
     let server = Serving::start(&site, &[]);

@@ -12,6 +12,7 @@ use domain::policy::{
     Publisher, Role, RoleName, SignerRule, SigningKey, Status, SystemIdentity,
 };
 use domain::proposal::ScriptSources;
+use domain::service::{ServiceGrant, ServiceGrants, ServiceHost};
 
 use super::schema::{
     COMMON_SCHEMA, GRANTS_SCHEMA, IDENTITIES_SCHEMA, PUBLISHERS_SCHEMA, ROLES_SCHEMA,
@@ -755,11 +756,16 @@ impl Checker {
                 .push(cx.wrong_type(node, &setting, "grants.<id>"));
             return;
         };
-        self.problems
-            .extend(cx.unknown_keys(entries, &setting, &["capabilities", "scripts"]));
+        self.problems.extend(cx.unknown_keys(
+            entries,
+            &setting,
+            &["capabilities", "scripts", "services"],
+        ));
         let before = self.problems.len();
         let scripts = get(entries, "scripts")
             .and_then(|(_, list)| self.script_sources(cx, list, &format!("{setting}.scripts")));
+        let services = get(entries, "services")
+            .and_then(|(_, list)| self.service_grants(cx, list, &format!("{setting}.services")));
         let field = "grants.<id>.capabilities";
         let setting = format!("{setting}.capabilities");
         let Some((_, list)) = get(entries, "capabilities") else {
@@ -782,10 +788,100 @@ impl Checker {
             .collect();
         // One that does not exist is a problem already; that none is left would only distract.
         if let Some(extension) = extension.filter(|_| self.problems.len() == before) {
-            let grants = Grants::with_scripts(extension, capabilities, scripts.unwrap_or_default());
+            let grants = Grants::with_services(
+                extension,
+                capabilities,
+                scripts.unwrap_or_default(),
+                services.unwrap_or_default(),
+            );
             let grants = self.check(cx, list.position, &setting, grants);
             self.grants.extend(grants);
         }
+    }
+
+    /// Checks the list of services `node`, which `setting` has.
+    fn service_grants(
+        &mut self,
+        cx: &Context<'_>,
+        node: &Node,
+        setting: &str,
+    ) -> Option<ServiceGrants> {
+        let Value::Array(items) = &node.value else {
+            self.problems
+                .push(cx.wrong_type(node, setting, "grants.<id>.services"));
+            return None;
+        };
+        let before = self.problems.len();
+        let grants = items
+            .iter()
+            .filter_map(|item| self.service_grant(cx, item, setting));
+        let grants: Vec<_> = grants.collect();
+        if self.problems.len() > before {
+            return None;
+        }
+        let grants = if grants.is_empty() {
+            Err((0, InvalidValue::TooFew { min: 1 }))
+        } else {
+            ServiceGrants::new(grants)
+        };
+        let (position, grants) = match grants {
+            Ok(grants) => (node.position, Ok(grants)),
+            // That there are too many is a problem of the whole list.
+            Err((_, error @ InvalidValue::TooMany { .. })) => (node.position, Err(error)),
+            Err((at, error)) => {
+                let item = items.get(at).unwrap_or(node);
+                (item.position, Err(error))
+            }
+        };
+        self.check(cx, position, setting, grants)
+    }
+
+    /// Checks one service `node` of the list that `setting` has.
+    fn service_grant(
+        &mut self,
+        cx: &Context<'_>,
+        node: &Node,
+        setting: &str,
+    ) -> Option<ServiceGrant> {
+        let grant = match &node.value {
+            Value::String(host) => ServiceHost::parse(host).and_then(ServiceGrant::of),
+            Value::Table(entries) => {
+                let before = self.problems.len();
+                let known = ["host", "internal", "encrypted", "wait"];
+                self.problems
+                    .extend(cx.unknown_keys(entries, setting, &known));
+                let place = |name: &str| format!("{setting}.{name}");
+                let field = |name: &str| format!("grants.<id>.services.{name}");
+                let mut flag = |name: &str, otherwise: bool| {
+                    get(entries, name).map_or(Some(otherwise), |(_, node)| {
+                        self.boolean(cx, node, &place(name), &field(name))
+                    })
+                };
+                let internal = flag("internal", false);
+                let encrypted = flag("encrypted", true);
+                let wait = flag("wait", false);
+                let host = if let Some((_, node)) = get(entries, "host") {
+                    self.string(cx, node, &place("host"), &field("host"))
+                } else {
+                    self.problems
+                        .push(cx.missing(node.position, &place("host"), &field("host")));
+                    None
+                };
+                let ((internal, encrypted), (wait, host)) =
+                    internal.zip(encrypted).zip(wait.zip(host))?;
+                if self.problems.len() > before {
+                    return None;
+                }
+                ServiceHost::parse(host)
+                    .and_then(|host| ServiceGrant::new(host, internal, encrypted, wait))
+            }
+            _ => {
+                self.problems
+                    .push(cx.wrong_type(node, setting, "grants.<id>.services"));
+                return None;
+            }
+        };
+        self.check(cx, node.position, setting, grant)
     }
 
     /// Checks the list of addresses `node`, which `setting` has.

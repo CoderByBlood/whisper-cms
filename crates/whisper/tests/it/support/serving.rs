@@ -63,7 +63,12 @@ impl Serving {
     pub fn at(site: &Site, listen: &str, args: &[&str]) -> Self {
         let mut all = vec!["serve", "--listen", listen, "--format", "json"];
         all.extend(args);
-        let mut child = whisper(site, &all, &[]).spawn().unwrap();
+        Self::running(whisper(site, &all, &[]))
+    }
+
+    /// Starts `command`, which is `whisper serve --format json`, and waits until it serves.
+    pub fn running(mut command: Command) -> Self {
+        let mut child = command.spawn().unwrap();
         let mut output = BufReader::new(child.stdout.take().unwrap());
         let mut line = String::new();
         output.read_line(&mut line).unwrap();

@@ -10,6 +10,8 @@ mod extensions;
 mod process;
 #[path = "support/proposals.rs"]
 mod proposals;
+#[path = "support/services.rs"]
+mod services;
 #[path = "support/serving.rs"]
 mod serving;
 #[path = "support/site.rs"]
@@ -92,6 +94,16 @@ mod serve_https;
 mod serve_ingress;
 mod serve_stop;
 mod serve_timing;
+mod services_docs;
+mod services_grants;
+mod services_hostile;
+mod services_keys;
+mod services_models;
+mod services_proxy;
+mod services_sdk;
+mod services_serve;
+mod services_timing;
+mod services_waiting;
 mod signers_timing;
 mod starter;
 mod taxonomy_list;

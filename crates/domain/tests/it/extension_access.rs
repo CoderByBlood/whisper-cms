@@ -4,10 +4,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::extension::{
-    Access, Capability, Ending, EntryPoint, ExtensionKind, HostInterface, Import, InvocationLimits,
-    Item, Misuse, ModuleShape, Need, Requests, Voice,
+    Access, Capability, Ending, EntryPoint, ExtensionKind, ExtensionVersion, HostInterface,
+    HostRequirement, Import, InvocationLimits, Item, Manifest, Misuse, ModuleShape, Need, Requests,
+    Voice,
 };
+use domain::policy::{ExtensionId, Grants};
 use domain::proposal::ScriptSources;
+use domain::service::{
+    Service, ServiceGrant, ServiceGrants, ServiceHost, Services, WrittenService,
+};
 
 /// The type of `whispercms:log.write`.
 const WRITE: &str = "(i32, i32, i32) -> (i32)";
@@ -456,4 +461,143 @@ fn a_plugin_answers_at_endpoints_with_what_it_requests_and_a_theme_does_not() {
         capability.allows(),
         "answer at addresses of its own, to which anybody on the internet can send messages"
     );
+}
+
+/// A plugin that declares `services`, the second of each with whether it is waited for, and requests
+/// `requests`.
+fn calling(services: &[(&str, bool)], requests: &[(Capability, Need)]) -> Option<Manifest> {
+    let services = services.iter().map(|(host, waits)| {
+        let written = WrittenService {
+            waits: *waits,
+            ..WrittenService::default()
+        };
+        Some((
+            ServiceHost::parse(host).ok()?,
+            Service::read(&written).ok()?,
+        ))
+    });
+    let mut manifest = Manifest::new(
+        ExtensionId::parse("acme/shop").ok()?,
+        ExtensionVersion::parse("0.1.0").ok()?,
+        ExtensionKind::Plugin,
+        HostRequirement::parse("^0.3.5").ok()?,
+    )
+    .ok()?;
+    manifest.services = Services::new(services.collect::<Option<_>>()?).ok()?;
+    manifest.capabilities = requests.iter().copied().collect();
+    Some(manifest)
+}
+
+/// Grants of `services`, the second of each with whether it may be waited for.
+fn granting(services: &[(&str, bool)]) -> Option<Grants> {
+    let grants = services.iter().map(|(host, wait)| {
+        let host = ServiceHost::parse(host).ok()?;
+        ServiceGrant::new(host, false, true, *wait).ok()
+    });
+    let grants = ServiceGrants::new(grants.collect::<Option<_>>()?).ok()?;
+    let mut capabilities = vec![Capability::CallServices];
+    capabilities.extend(grants.waits().then_some(Capability::WaitForServices));
+    let id = ExtensionId::parse("acme/shop").ok()?;
+    Grants::with_services(id, capabilities, ScriptSources::default(), grants).ok()
+}
+
+/// specs/028-outbound-network contracts/configuration.md, *Policy*.
+#[test]
+fn a_plugin_may_call_what_it_declares_and_the_site_grants() {
+    use Capability::{CallServices, WaitForServices};
+    let both = [
+        (CallServices, Need::Required),
+        (WaitForServices, Need::Optional),
+    ];
+    let manifest = calling(
+        &[
+            ("a.example", true),
+            ("b.example", false),
+            ("c.example", true),
+        ],
+        &both,
+    )
+    .unwrap();
+    let services = |access: &Access| -> Vec<(String, bool)> {
+        let all = access.services().iter();
+        all.map(|one| (one.host().to_string(), one.wait()))
+            .collect()
+    };
+    let may = |grants: &[(&str, bool)]| Access::of(&manifest, granting(grants).as_ref());
+
+    let access = may(&[
+        ("a.example", true),
+        ("b.example", true),
+        ("d.example", true),
+    ])
+    .unwrap();
+    // One is not waited for by the plugin, one it does not declare, and one the site does not grant.
+    assert_eq!(
+        services(&access),
+        [
+            ("a.example".to_owned(), true),
+            ("b.example".to_owned(), false)
+        ]
+    );
+    assert_eq!(access.granted(), &[CallServices, WaitForServices].into());
+
+    let access = may(&[("a.example", false), ("b.example", true)]).unwrap();
+    assert_eq!(access.granted(), &[CallServices].into());
+    assert_eq!(access.denied(), &[WaitForServices].into());
+    assert!(access.services().iter().all(|one| !one.wait()));
+
+    // A grant for other hosts is none for this plugin.
+    let missing = Err([CallServices].into());
+    assert_eq!(may(&[("d.example", true)]), missing);
+    assert_eq!(Access::of(&manifest, None), missing);
+}
+
+#[test]
+fn services_come_only_with_the_right_to_call_them() {
+    let optional = [(Capability::CallServices, Need::Optional)];
+    let manifest = calling(&[("a.example", false)], &optional).unwrap();
+    let grants = granting(&[("a.example", false)]).unwrap();
+    let access = Access::of(&manifest, Some(&grants)).unwrap();
+    assert_eq!(access.services(), grants.services());
+    let access = Access::of(&manifest, None).unwrap();
+    assert!(access.services().is_empty());
+    assert_eq!(access.denied(), &[Capability::CallServices].into());
+    let access = Access::decide(&manifest.capabilities, &BTreeSet::new());
+    let access = access.unwrap().with_services(grants.services().clone());
+    assert!(access.services().is_empty());
+}
+
+/// specs/028-outbound-network contracts/host-interface.md.
+#[test]
+fn a_plugin_calls_services_with_what_it_requests_and_a_theme_does_not() {
+    let copy = "(i32, i32) -> (i32)";
+    let call = "(i32, i32, i32, i32) -> (i32)";
+    let shape = ModuleShape {
+        imports: vec![
+            import("whispercms:services", "call", function(call)),
+            import("whispercms:services", "outcome", function(copy)),
+            import("whispercms:services", "content", function(copy)),
+            import("whispercms:services-wait", "wait", function(call)),
+        ],
+        exports: vec![
+            ("memory".to_owned(), Item::Memory),
+            (
+                "whispercms_outcome".to_owned(),
+                function("(i32, i32) -> ()"),
+            ),
+        ],
+    };
+    let wanted = [Capability::CallServices, Capability::WaitForServices];
+    let requests = wanted.map(|one| (one, Need::Optional)).into();
+    let plugin = Some(ExtensionKind::Plugin);
+    let misuses = |kind, requests: &Requests| HostInterface::misuses(&shape, kind, requests);
+    assert_eq!(misuses(plugin, &requests), BTreeSet::new());
+    assert_eq!(
+        misuses(plugin, &Requests::new()),
+        wanted
+            .map(|capability| Misuse::NotRequested { capability })
+            .into()
+    );
+    // Each of the five, and that it has no handler for routes.
+    assert_eq!(misuses(Some(ExtensionKind::Theme), &requests).len(), 6);
 }

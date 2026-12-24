@@ -139,6 +139,7 @@ pub fn compile(cargo: &Path, project: &Path) -> Result<Built, ToolchainError> {
                 emits: section.declared.emits,
                 listens: section.declared.listens,
                 endpoints: section.endpoints,
+                services: section.services,
                 routes: section.routes,
                 host_interface: section.host_interface,
             })

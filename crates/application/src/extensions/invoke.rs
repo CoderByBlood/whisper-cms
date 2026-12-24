@@ -1,12 +1,14 @@
 //! Invoking an extension: not while it is in quarantine, and with everything that happened in the
 //! log and the metrics (specs/021-extension-sandbox-host research R9, R10, R13).
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use domain::extension::{
     Access, Ending, EntryPoint, InvocationLimits, Manifest, QuarantineChange, Warning,
 };
 use domain::policy::ExtensionId;
+use domain::service::CallRefusal;
 
 use super::{
     Call, ExtensionState, ExtensionStates, Invocation, LineLevel, LoadedExtension, LogLine,
@@ -274,6 +276,31 @@ pub(super) fn tell_too_little(
             "an extension left too little time or work for its events, and nobody was told of them; \
              for a minute this is not said again"
         );
+    }
+}
+
+/// Says once in a minute for each reason that calls of `extension` to services were `refused`, with the
+/// service of the first one, as the plugin wrote it.
+pub(super) fn tell_not_called(
+    states: &impl ExtensionStates,
+    extension: &ExtensionId,
+    refused: &BTreeMap<CallRefusal, String>,
+    now: Duration,
+) {
+    for (reason, host) in refused {
+        let say = states.update(extension, |state| {
+            let (voice, say) = state.voice.warn(Warning::NotCalled(*reason), now);
+            (ExtensionState { voice, ..state }, say)
+        });
+        if say {
+            tracing::warn!(
+                %extension,
+                host,
+                reason = reason.as_str(),
+                help = %reason,
+                "a call of a plugin to a service was refused; for a minute this is not said again"
+            );
+        }
     }
 }
 

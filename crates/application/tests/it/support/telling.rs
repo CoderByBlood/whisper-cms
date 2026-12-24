@@ -6,6 +6,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use application::extensions::outbound::{NoServices, ServiceCaller};
 use application::extensions::{
     AnswerFacts, EventBus, LoadPorts, LoadedExtensions, Occurrence, RequestEvents, RequestFacts,
     RequestPhases, Sandbox, SentFacts, load_installed,
@@ -15,7 +16,9 @@ use application::serving::FoundItem;
 use domain::content::ContentKind;
 use domain::extension::{Capability, ModuleShape, Need, PluginOrder};
 use domain::policy::Grants;
+use domain::proposal::ScriptSources;
 use domain::repository::CommitId;
+use domain::service::{ServiceGrant, ServiceGrants, ServiceHost};
 use testkit::fakes::{
     FakeExtensionStates, FakeInsertionMarkup, FakeKeptSnippets, FakeMetrics, FakePackageFiles,
     FakeProposing, FakeSandbox, proposing,
@@ -69,14 +72,45 @@ pub fn viewed(price: u32) -> String {
     format!(r#"{{"event":"viewed","data":{{"product":"secret-7","price":{price}}}}}"#)
 }
 
+/// Whether `plugin` is granted to wait for its services: if it asks for that.
+fn waits(plugin: &Plugin<'_>) -> bool {
+    plugin.tables.contains("\nwait = true")
+}
+
+/// The services that `plugin` declares. It is granted all of them.
+fn services(plugin: &Plugin<'_>) -> ServiceGrants {
+    let lines = plugin.tables.lines();
+    let hosts = lines.filter_map(|line| line.strip_prefix("[services.\"")?.strip_suffix("\"]"));
+    let wait = waits(plugin);
+    let grants = hosts.map(|host| {
+        let host = ServiceHost::parse(host).unwrap();
+        ServiceGrant::new(host, false, true, wait).unwrap()
+    });
+    ServiceGrants::new(grants.collect()).unwrap()
+}
+
 /// What the module of `plugin` exports: a handler of what it has.
 fn shape(plugin: &Plugin<'_>) -> ModuleShape {
+    let mut shape = handlers(plugin);
+    if !services(plugin).is_empty() {
+        shape.exports.extend(modules::outcome_shape().exports);
+    }
+    shape
+}
+
+/// The handlers of events and of endpoints among them.
+fn handlers(plugin: &Plugin<'_>) -> ModuleShape {
     let events = modules::echoing_shape();
+    let hears = !plugin.events.is_empty() || plugin.tables.contains("[listens.");
     if !plugin.tables.contains("[endpoints.") {
-        return events;
+        return if hears || services(plugin).is_empty() {
+            events
+        } else {
+            ModuleShape::default()
+        };
     }
     let mut shape = modules::replying_shape();
-    if !plugin.events.is_empty() || plugin.tables.contains("[listens.") {
+    if hears {
         let handler = |(name, _): &(String, _)| name == "whispercms_event";
         shape
             .exports
@@ -101,6 +135,12 @@ pub fn load(plugins: &[Plugin<'_>]) -> LoadedExtensions<Vec<u8>> {
             if plugin.tables.contains("[endpoints.") {
                 package = package.requesting(Capability::ServeEndpoints, Need::Optional);
             }
+            if !services(plugin).is_empty() {
+                package = package.requesting(Capability::CallServices, Need::Optional);
+            }
+            if waits(plugin) {
+                package = package.requesting(Capability::WaitForServices, Need::Optional);
+            }
             let package = package
                 .stating(plugin.tables)
                 .with("module.wasm", &module(plugin.id));
@@ -115,8 +155,18 @@ pub fn load(plugins: &[Plugin<'_>]) -> LoadedExtensions<Vec<u8>> {
         shop.modules = shop.modules.shaping(&module(plugin.id), shape);
     }
     let grants = plugins.iter().map(|plugin| {
-        let granted = [&[Capability::Log], plugin.granted].concat();
-        Grants::new(extension(plugin.id), granted).unwrap()
+        let services = services(plugin);
+        let calls = (!services.is_empty()).then_some(Capability::CallServices);
+        let waits = waits(plugin).then_some(Capability::WaitForServices);
+        let granted = [
+            &[Capability::Log],
+            plugin.granted,
+            calls.as_slice(),
+            waits.as_slice(),
+        ];
+        let granted = granted.concat();
+        let sources = ScriptSources::default();
+        Grants::with_services(extension(plugin.id), granted, sources, services).unwrap()
     });
     let policy = policy(&[("acme", &[1]), ("beta", &[2])])
         .with_grants(grants.collect())
@@ -131,8 +181,8 @@ pub fn load(plugins: &[Plugin<'_>]) -> LoadedExtensions<Vec<u8>> {
     loaded
 }
 
-pub type Bus<S = FakeSandbox> =
-    EventBus<S, FakeExtensionStates, FakeMetrics, FakeInsertionMarkup, FakeKeptSnippets>;
+pub type Bus<S = FakeSandbox, V = NoServices> =
+    EventBus<S, FakeExtensionStates, FakeMetrics, FakeInsertionMarkup, FakeKeptSnippets, (), V>;
 
 /// A bus for `plugins` that run in `sandbox`.
 pub fn bus<S: Sandbox<Module = Vec<u8>>>(plugins: &[Plugin<'_>], sandbox: S) -> Bus<S> {
@@ -181,7 +231,7 @@ pub fn facts() -> (RequestFacts, Option<FoundItem>) {
 }
 
 /// All phases of one request.
-pub fn request<S: Sandbox + 'static>(bus: &Bus<S>) {
+pub fn request<S: Sandbox + 'static, V: ServiceCaller>(bus: &Bus<S, V>) {
     let (proposed, _) = bus.propose(bus.observe(facts));
     let answer = |(): &()| AnswerFacts {
         status: 200,

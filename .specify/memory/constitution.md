@@ -139,8 +139,10 @@ engine crates confined to their owning adapter; plan review checks store entries
    decision, automatic or human, MUST be recorded with the policy or person that made it.
 5. Extensions MUST NOT approve change proposals, change approval policy, or widen their own
    permissions.
-6. Every model request MUST go through the model gateway and requires a model capability
-   declared per agent and explicitly granted by an administrator. Model output is untrusted data.
+6. Every model request of an agent MUST go through the model gateway and requires a model
+   capability declared per agent and explicitly granted by an administrator. A plugin MAY call an
+   external service that is or uses a model through the outbound network service, when it requests
+   the service's host and an administrator explicitly grants it. Model output is untrusted data.
 7. Agent tasks MUST run under their own execution and model-usage budgets, and every task MUST
    record its trigger, model interactions, change proposals submitted, and outcome.
 
@@ -154,9 +156,11 @@ that a change proposal no policy covers is held for human approval.
 
 ### VI. No Model Calls in the Request Path
 
-1. Serving a request MUST NOT wait on, call, or depend on an AI model, local or remote.
-2. Model work MUST run in the background. Its results become change proposals (Principle V) or
-   precomputed artefacts that are approved before use.
+1. Serving a request MUST NOT wait on, call, or depend on an AI model, local or remote. The one
+   exception is a plugin's endpoint, which MAY wait, within a strict time budget, for an external
+   service that an administrator explicitly granted it to wait for. Page requests have no exception.
+2. Model work of agents MUST run in the background. Its results become change proposals (Principle
+   V) or precomputed artefacts that are approved before use.
 3. The site MUST serve every request correctly with all model providers unavailable. No model is
    required to run WhisperCMS.
 4. The model gateway MUST NOT be reachable from request-path extension handlers; such attempts are
@@ -166,9 +170,10 @@ that a change proposal no policy covers is held for human approval.
 system; keeping them out of delivery protects latency and correctness.
 
 **Enforcement:** Request-path use cases in `application` take no model-gateway port, and the host
-interface offered to request-path handlers contains no model operation, so the call cannot be
-expressed. An acceptance test runs the full suite with model access disabled. Invariant tests
-confirm request-path handlers cannot reach the gateway.
+interface offers no model operation to request-path handlers, and no way to wait for an external
+service to handlers of page requests, so the call cannot be expressed. An acceptance test runs the
+full suite with model access disabled. Invariant tests confirm request-path handlers cannot reach
+the gateway.
 
 ### VII. Priority Order: Safety → Performance → UX → DX (NON-NEGOTIABLE)
 
@@ -483,7 +488,7 @@ Specifications and plans MUST state which targets they affect and how they are v
 | Extension isolation | 100 % of plugin actions run inside the sandbox; 0 privilege violations in penetration tests |
 | Content integrity | All writes are signed Git commits; SHA validated per commit; integrity checked at startup |
 | Determinism | Identical configuration checksum → identical runtime state |
-| Model-free request path | 0 model requests from request-path handlers; full suite passes with model access disabled |
+| Model-free request path | 0 model requests from the core and from handlers of page requests; full suite passes with model access disabled |
 | Agent containment | 100 % of agent-originated changes arrive as change proposals recorded in the operational store |
 | Index rebuild | `rebuild-index` output matches the incrementally maintained index |
 | Startup | < 1 s for a medium site (< 1 000 posts) on a 2 GHz 4-core baseline |
@@ -577,4 +582,4 @@ open critical risk has been mitigated to Medium or below.
   clarifications and wording.
 - Compliance is reviewed at every pull request and in a quarterly architectural risk audit.
 
-**Version**: 4.1.1 | **Ratified**: 2026-12-14 | **Last Amended**: 2026-12-22
+**Version**: 5.0.0 | **Ratified**: 2026-12-14 | **Last Amended**: 2026-12-24

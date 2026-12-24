@@ -79,6 +79,18 @@ authority = "https://acme-staging-v02.api.letsencrypt.org/directory"
 Any other authority that speaks ACME can be named as well. One of your own network may need
 `authority_root`, a PEM file with the root certificate that the server trusts for it.
 
+### Through a proxy
+
+If the server reaches the internet only through a proxy, it asks the authority through that one as well: [a proxy on the way
+out](usage.md#a-proxy-on-the-way-out) says how to name it. Two things stay as they are:
+
+- The authority checks your host names by connecting to them, from the internet. That does not go through the proxy, so the ports 443 and 80 must be
+  reachable as above.
+- An authority of your own network is asked through the proxy too, unless its host is in `outbound.direct`, or in `NO_PROXY` if a variable names the
+  proxy.
+
+When the proxy does not lead to the authority, the log says that it is the proxy, and the server tries again as it does when the authority cannot be reached.
+
 ## Your own certificate
 
 Name the files of the certificate and its key, both in PEM:

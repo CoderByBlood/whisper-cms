@@ -30,7 +30,7 @@ use ProblemCode::{
 };
 
 use crate::support::packages::{
-    FOLDER, Shop, key, place, places, policy, problems, serving, signed,
+    FOLDER, Shop, concluding, key, place, places, policy, problems, serving, signed,
 };
 
 fn plugin() -> Package {
@@ -345,7 +345,7 @@ fn what_another_host_interface_needs_is_refused_with_who_must_be_updated() {
         assert_eq!(found[0].position.map(|at| at.line), Some(5));
         let message = &found[0].message;
         assert!(
-            message.contains(range) && message.contains("0.3.4"),
+            message.contains(range) && message.contains("0.3.5"),
             "{message}"
         );
         assert!(
@@ -815,6 +815,27 @@ fn a_handler_of_endpoints_is_exported_when_and_only_when_there_are_any() {
     );
     let help = found[1].help.clone().unwrap_or_default();
     assert!(help.contains("`[endpoints]`"), "{help}");
+}
+
+/// specs/028-outbound-network contracts/configuration.md.
+#[test]
+fn a_handler_of_outcomes_is_exported_when_and_only_when_there_are_services() {
+    let declared =
+        requesting("[services.\"a.example\"]\n[capabilities.call-services]\nneed = \"optional\"\n");
+    assert_eq!(
+        refused(&signed(declared.clone())),
+        one("module.wasm", ProblemCode::ServicesWithoutHandler)
+    );
+    let whole = declared.with(PackagePath::MODULE, &concluding());
+    assert!(Shop::with(&signed(whole)).check(None, None).is_ok());
+    let exported = plugin().with(PackagePath::MODULE, &concluding());
+    let found = problems(Shop::with(&signed(exported)).check(None, None));
+    assert_eq!(
+        found.iter().map(place).collect::<Vec<_>>(),
+        one("module.wasm", ProblemCode::HandlerWithoutServices)
+    );
+    let help = found[0].help.clone().unwrap_or_default();
+    assert!(help.contains("`[services]`"), "{help}");
 }
 
 #[test]

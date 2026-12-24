@@ -8,11 +8,11 @@ use application::extensions::{Call, Invocation, Sandbox, SandboxError, Surroundi
 use domain::extension::{Access, Ending, InvocationLimits};
 use wasmi::{
     CompilationMode, Config, CustomFuelCosts, Engine, Error, Func, Linker, Module, OperatorCost,
-    Store, TypedResumableCall, WasmParams,
+    Store, TypedResumableCall, Val, WasmParams,
 };
 
-use crate::host::{Host, link};
-use crate::places::Places;
+use crate::host::{Host, TAKEN, link};
+use crate::places::{Held, Places};
 
 /// The work of growing a memory or a table, which takes far longer than other instructions.
 const GROW: u8 = 100;
@@ -52,16 +52,17 @@ pub struct PreparedModule {
     module: Module,
     /// Whether it asks for the functions of each of [`GROUPS`], which cost every invocation if they are
     /// offered.
-    asks: [bool; 4],
+    asks: [bool; 5],
 }
 
 /// The modules of functions that are only offered to a module that asks for them: those of themes, those
-/// that propose, that which emits, and those of endpoints. [`Run::play`] offers them in this order.
-const GROUPS: [&[&str]; 4] = [
+/// that propose, that which emits, those of endpoints, and those of services. [`Run::play`] offers them in this order.
+const GROUPS: [&[&str]; 5] = [
     &crate::theme::MODULES,
     &crate::proposals::MODULES,
     &crate::events::MODULES,
     &crate::endpoint::MODULES,
+    &crate::services::MODULES,
 ];
 
 impl fmt::Debug for PreparedModule {
@@ -102,7 +103,7 @@ impl Sandbox for WasmSandbox {
         let time = call.time.min(self.limits.time);
         let began = Instant::now();
         let deadline = began + time;
-        let Some(_place) = self.places.take(deadline) else {
+        let Some(place) = self.places.hold(deadline) else {
             return Invocation::ended(Ending::Busy);
         };
         let budget = call.work.min(self.limits.work);
@@ -115,6 +116,7 @@ impl Sandbox for WasmSandbox {
             budget,
             rest: budget,
             last_look: began + time.saturating_sub(time / RESERVE),
+            place,
         };
         let ending = run.play(module, call, access);
         let work = run.work();
@@ -128,6 +130,7 @@ impl Sandbox for WasmSandbox {
             out_of_phase: host.out_of_phase,
             refused: host.refused,
             not_emitted: host.not_emitted,
+            not_called: host.not_called,
             answer: host.answer,
             reply: host.reply,
         }
@@ -177,6 +180,15 @@ fn config(limits: &InvocationLimits) -> Config {
     config
 }
 
+/// How a call that came to its end ended, with a `debt` of work and this `rest` of what it may do.
+const fn finished(debt: u64, rest: u64) -> Ending {
+    if debt > rest {
+        Ending::OutOfWork
+    } else {
+        Ending::Completed
+    }
+}
+
 /// One invocation.
 struct Run<'a, S> {
     store: Store<Host<'a, S>>,
@@ -188,6 +200,8 @@ struct Run<'a, S> {
     rest: u64,
     /// When it gets no more work, although some is left.
     last_look: Instant,
+    /// Its place among the invocations that run.
+    place: Held<'a>,
 }
 
 /// Offers functions of the host to a module.
@@ -199,12 +213,13 @@ impl<'a, S: Surroundings> Run<'a, S> {
         self.store.limiter(|host| host);
         let mut linker = Linker::new(&module.engine);
         link(&mut linker, access);
-        let [themed, proposes, emits, answers] = module.asks;
-        let more: [(bool, Offer<'a, S>); 4] = [
+        let [themed, proposes, emits, answers, calls] = module.asks;
+        let more: [(bool, Offer<'a, S>); 5] = [
             (themed, crate::theme::link),
             (proposes, crate::proposals::link),
             (emits, crate::events::link),
             (answers, crate::endpoint::link),
+            (calls, crate::services::link),
         ];
         for (_, link) in more.into_iter().filter(|(asks, _)| *asks) {
             link(&mut linker, access);
@@ -235,20 +250,26 @@ impl<'a, S: Surroundings> Run<'a, S> {
     /// Calls `function` with `arguments`, and lets it work in portions until it ends or may not go
     /// on.
     fn call<P: WasmParams>(&mut self, function: Func, arguments: P) -> Ending {
-        let function = match function.typed::<P, ()>(&self.store) {
-            Ok(function) => function,
-            Err(error) => return ending(&error),
-        };
-        let mut call = function.call_resumable(&mut self.store, arguments);
+        let function = function.typed::<P, ()>(&self.store);
+        let call = function.and_then(|one| one.call_resumable(&mut self.store, arguments));
+        self.go_on(call)
+    }
+
+    /// Lets `call` work until it ends or may not go on.
+    fn go_on(&mut self, mut call: Result<TypedResumableCall<()>, Error>) -> Ending {
         loop {
             let paused = match call {
                 Ok(TypedResumableCall::OutOfFuel(paused)) => paused,
                 Ok(TypedResumableCall::Finished(())) => {
-                    return if self.store.data().debt > self.rest {
-                        Ending::OutOfWork
-                    } else {
-                        Ending::Completed
-                    };
+                    return finished(self.store.data().debt, self.rest);
+                }
+                Ok(TypedResumableCall::HostTrap(stopped)) if self.store.data().waits => {
+                    if !self.wait() {
+                        return Ending::Busy;
+                    }
+                    // It goes on as if the call to the host had given this.
+                    call = stopped.resume(&mut self.store, &[Val::I32(TAKEN)]);
+                    continue;
                 }
                 Ok(TypedResumableCall::HostTrap(trap)) => {
                     return trapped(self.store.data().late, trap.host_error());
@@ -270,6 +291,19 @@ impl<'a, S: Surroundings> Run<'a, S> {
             self.give(left + more - debt);
             call = paused.resume(&mut self.store);
         }
+    }
+
+    /// Waits for a service without a place, and lets the time stand still meanwhile. Gives whether it has
+    /// a place again.
+    fn wait(&mut self) -> bool {
+        let began = Instant::now();
+        let host = self.store.data_mut();
+        host.waits = false;
+        let goes_on = host.surroundings.waited(&mut self.place);
+        let waited = began.elapsed();
+        host.deadline += waited;
+        self.last_look += waited;
+        goes_on
     }
 
     /// The work that the instance can do before it is paused.

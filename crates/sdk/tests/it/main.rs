@@ -8,6 +8,7 @@ mod host;
 mod plugin;
 mod plugin_event;
 mod proposal;
+mod service;
 mod theme;
 mod theme_answer;
 mod theme_found;

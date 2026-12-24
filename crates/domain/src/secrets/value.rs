@@ -55,6 +55,11 @@ impl SecretValue {
         }
     }
 
+    /// A value whose length is known to be right.
+    pub(crate) fn of(bytes: Vec<u8>) -> Self {
+        Self(Zeroizing::new(bytes))
+    }
+
     /// The value itself, for the trusted component that sends it where it belongs. Every call is
     /// a place a value leaves this wrapper, which reviews look for.
     #[must_use]

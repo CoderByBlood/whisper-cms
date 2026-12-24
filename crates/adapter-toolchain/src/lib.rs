@@ -8,6 +8,7 @@
 mod assemblyscript;
 mod assemblyscript_endpoints;
 mod assemblyscript_events;
+mod assemblyscript_services;
 mod cargo;
 mod declared;
 mod folder;

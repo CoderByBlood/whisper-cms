@@ -7,8 +7,9 @@ use domain::certificate::CertificatePair;
 use domain::secrets::SecretValue;
 use jiff::Timestamp;
 use rcgen::{
-    BasicConstraints, CertificateParams, CertificateSigningRequestParams, DnType, IsCa, Issuer,
-    KeyPair, PKCS_ECDSA_P256_SHA256, PKCS_RSA_SHA256, SanType, date_time_ymd, string::Ia5String,
+    BasicConstraints, CertificateParams, CertificateSigningRequestParams, DnType,
+    ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair, PKCS_ECDSA_P256_SHA256, PKCS_RSA_SHA256,
+    SanType, date_time_ymd, string::Ia5String,
 };
 use rustls::crypto::aws_lc_rs::default_provider;
 use rustls::pki_types::CertificateDer;
@@ -152,4 +153,6 @@ fn limit(params: &mut CertificateParams, (begin, end): (Timestamp, Timestamp)) {
     params.not_before = moment(begin);
     params.not_after = moment(end);
     params.use_authority_key_identifier_extension = true;
+    // As every certificate of a server says, which some systems demand.
+    params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
 }

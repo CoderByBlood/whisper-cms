@@ -64,6 +64,7 @@ const PAIRED: Paired = Paired {
     capability: Capability::EmitEvents,
     table: "emits",
     one: "event",
+    many: "events",
     example: "declare each event that it emits, as in `[emits.\"product.viewed\"]`",
     code: ProblemCode::PluginEvent,
 };

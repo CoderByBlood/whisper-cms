@@ -16,6 +16,7 @@ mod media;
 mod message;
 mod page;
 mod pages;
+mod places;
 mod plain;
 mod range;
 mod respond;
@@ -25,5 +26,6 @@ mod stream;
 mod tls;
 
 pub use ingress::IngressRules;
+pub use places::{HandlerPlaces, TakenPlace};
 pub use server::{BindError, Limits, Listening, Server, Stopped, Stopper};
 pub use tls::ServingCertificates;

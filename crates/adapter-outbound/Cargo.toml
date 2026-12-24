@@ -1,0 +1,28 @@
+[package]
+name = "adapter-outbound"
+description = "WhisperCMS outbound adapter: calls other people's services for plugins"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+application = { path = "../application" }
+domain = { path = "../domain" }
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client"] }
+hyper-util = { workspace = true, features = ["client-proxy"] }
+rustls.workspace = true
+rustls-platform-verifier.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+jiff.workspace = true
+testkit = { path = "../testkit" }
+
+[lints]
+workspace = true

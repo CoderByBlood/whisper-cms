@@ -10,6 +10,7 @@ use application::extensions::{Call, LineLevel, LogLine, Occurrence, Reply, Surro
 use domain::extension::{Access, Capability, HostCall, HostInterface, InvocationLimits};
 use domain::plugin_event::EmitRefusal;
 use domain::proposal::ProposalRefusal;
+use domain::service::CallRefusal;
 use wasmi::errors::LimiterError;
 use wasmi::{Caller, Error, Extern, Linker, Memory, ResourceLimiter};
 
@@ -49,6 +50,8 @@ pub struct Host<'a, S> {
     /// When its time is over, and whether a call to the host that takes long ended after that.
     pub deadline: Instant,
     pub late: bool,
+    /// Whether it is stopped, as it waits for a service.
+    pub waits: bool,
     memory: usize,
     table_entries: usize,
     /// Work of the host that the present portion did not cover.
@@ -65,6 +68,8 @@ pub struct Host<'a, S> {
     pub refused: BTreeMap<ProposalRefusal, u64>,
     /// How often an event that it emitted was refused for each reason.
     pub not_emitted: BTreeMap<EmitRefusal, u64>,
+    /// How often a call to a service was refused for each reason.
+    pub not_called: BTreeMap<CallRefusal, u64>,
 }
 
 impl<'a, S> Host<'a, S> {
@@ -85,6 +90,7 @@ impl<'a, S> Host<'a, S> {
             reply: None,
             deadline,
             late: false,
+            waits: false,
             memory: 0,
             table_entries: 0,
             debt: 0,
@@ -94,6 +100,7 @@ impl<'a, S> Host<'a, S> {
             out_of_phase: BTreeMap::new(),
             refused: BTreeMap::new(),
             not_emitted: BTreeMap::new(),
+            not_called: BTreeMap::new(),
         }
     }
 

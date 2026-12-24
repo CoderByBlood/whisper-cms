@@ -101,6 +101,15 @@ pub fn phases(secret: Option<&str>) -> FakeRequestPhases {
     phases
 }
 
+/// A caller who asks the endpoint `small`, and has no answer yet.
+pub fn start(site: &Running) -> Connection {
+    let mut caller = Connection::open(site.address).unwrap();
+    let line = format!("POST {PLACE}small HTTP/1.1");
+    let headers = [AS_SITE, "Content-Length: 0"];
+    caller.send(&request(&line, &headers)).unwrap();
+    caller
+}
+
 fn site() -> Running {
     Running::serving(rules(), limits(), phases(Some(SECRET)))
 }
@@ -158,8 +167,10 @@ fn everything_else_below_the_servers_own_is_the_same_plain_404_for_every_method(
         "/_whisper/health/more",
     ] {
         for method in ["GET", "POST", "PUT", "DELETE", "OPTIONS", "BREW"] {
-            let reply = site.raw(&request(&format!("{method} {path} HTTP/1.1"), &[AS_SITE]));
+            let mut reply = site.raw(&request(&format!("{method} {path} HTTP/1.1"), &[AS_SITE]));
             is_the_servers(&reply, 404);
+            // The clock goes on between two requests.
+            reply.headers.retain(|(name, _)| name != "date");
             seen.push(reply);
         }
     }
@@ -502,11 +513,7 @@ fn a_request_waits_for_a_place_for_a_while_and_pages_do_not() {
     let gate = Gate::default();
     let site = Running::serving(rules(), one, phases(None));
     site.phases.hold_handlers(&gate);
-    let mut first = Connection::open(site.address).unwrap();
-    let line = format!("POST {PLACE}small HTTP/1.1");
-    first
-        .send(&request(&line, &[AS_SITE, "Content-Length: 0"]))
-        .unwrap();
+    let mut first = start(&site);
     gate.reached(1);
     let second = send(&site, "POST", "small", &[], b"");
     is_the_servers(&second, 503);

@@ -49,6 +49,7 @@ fn a_run_records_the_plugin_and_its_tests() {
     let trial = |name: &str, outcome| Trial {
         name: name.to_owned(),
         steps: vec![Step {
+            services: Vec::new(),
             sent: Sent::Event(Inputs::defaults(EventName::RequestReceived)),
             expect: Expectation {
                 outcome: Some(outcome),

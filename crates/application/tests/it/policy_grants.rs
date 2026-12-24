@@ -243,3 +243,140 @@ fn every_problem_of_granted_scripts_is_reported_where_it_is() {
         ]
     );
 }
+
+/// `services = [...]` on `line`, with each service on the next lines.
+fn services(line: u32, list: Vec<Value>) -> (Key, Node) {
+    let items = (line + 1..).zip(list).map(|(line, one)| node(line, one));
+    entry(line, "services", Value::Array(items.collect()))
+}
+
+/// `{ host = "<host>", <flags> }`, on `line`.
+fn service(line: u32, host: &str, flags: &[(&str, bool)]) -> Value {
+    let flags = flags.iter();
+    let flags = flags.map(|(name, value)| entry(line, name, Value::Boolean(*value)));
+    let host = std::iter::once(entry(line, "host", text(host)));
+    table(host.chain(flags).collect())
+}
+
+/// specs/028-outbound-network contracts/configuration.md, *Policy*.
+#[test]
+fn a_grant_of_services_names_their_hosts() {
+    let entry = entry(
+        4,
+        "acme/shop",
+        table(vec![
+            capabilities(5, &["call-services", "wait-for-services"]),
+            services(
+                6,
+                vec![
+                    text("api.mail.example"),
+                    service(8, "pay.example:8443", &[("wait", true)]),
+                    service(
+                        9,
+                        "mailer:8025",
+                        &[("internal", true), ("encrypted", false)],
+                    ),
+                    service(
+                        10,
+                        "plain.example",
+                        &[("internal", false), ("encrypted", true), ("wait", false)],
+                    ),
+                ],
+            ),
+        ]),
+    );
+    let set = validate(vec![grants("grants.toml", vec![entry])]).unwrap();
+    let id = ExtensionId::parse("acme/shop").unwrap();
+    let granted = set.grants_for(&id).unwrap().services();
+    let granted: Vec<_> = granted.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        granted,
+        [
+            "\"api.mail.example\"",
+            "{ host = \"mailer:8025\", internal = true, encrypted = false }",
+            "{ host = \"pay.example:8443\", wait = true }",
+            "\"plain.example\"",
+        ]
+    );
+}
+
+#[test]
+fn every_problem_of_granted_services_is_reported_where_it_is() {
+    let call = ["call-services"];
+    let good = || services(12, vec![text("a.example")]);
+    let of = |names: &[&str], list: Option<(Key, Node)>| {
+        let entries = Some(capabilities(11, names)).into_iter().chain(list);
+        let one = entry(10, "a/b", table(entries.collect()));
+        found(vec![grants("g.toml", vec![one])])
+    };
+    let value = ProblemCode::InvalidValue;
+    let wrong = ProblemCode::WrongType;
+    let all = "grants.a/b.capabilities";
+    assert_eq!(of(&call, None), [problem(all, 11, value)]);
+    assert_eq!(of(&["log"], Some(good())), [problem(all, 11, value)]);
+    let both = ["call-services", "wait-for-services"];
+    assert_eq!(of(&both, Some(good())), [problem(all, 11, value)]);
+    let list = "grants.a/b.services";
+    let many = (0..21).map(|n| text(&format!("s{n}.example"))).collect();
+    for (what, given, line, code) in [
+        ("", services(12, Vec::new()), 12, value),
+        ("", services(12, many), 12, value),
+        ("", entry(12, "services", text("a.example")), 12, wrong),
+        ("", services(12, vec![Value::Integer(1)]), 13, wrong),
+        (
+            "",
+            services(12, vec![text("a.example"), text("*.example")]),
+            14,
+            value,
+        ),
+        ("", services(12, vec![text("localhost")]), 13, value),
+        (
+            "",
+            services(
+                12,
+                vec![text("a.example"), service(14, "a.example:443", &[])],
+            ),
+            14,
+            value,
+        ),
+        (
+            "",
+            services(12, vec![service(13, "a.example", &[("encrypted", false)])]),
+            13,
+            value,
+        ),
+        (
+            ".host",
+            services(12, vec![table(Vec::new())]),
+            13,
+            ProblemCode::MissingSetting,
+        ),
+        (
+            ".host",
+            services(12, vec![table(vec![entry(13, "host", Value::Integer(1))])]),
+            13,
+            wrong,
+        ),
+        (
+            ".wait",
+            services(
+                12,
+                vec![table(vec![
+                    entry(13, "host", text("a.example")),
+                    entry(13, "wait", text("yes")),
+                ])],
+            ),
+            13,
+            wrong,
+        ),
+        (
+            ".waits",
+            services(12, vec![service(13, "a.example", &[("waits", true)])]),
+            13,
+            ProblemCode::UnknownSetting,
+        ),
+    ] {
+        let expected = [problem(&format!("{list}{what}"), line, code)];
+        assert_eq!(of(&call, Some(given.clone())), expected, "{given:?}");
+    }
+}

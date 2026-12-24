@@ -13,9 +13,10 @@ use domain::extension::{Access, Ending, EventName, HostCall, InvocationLimits};
 use domain::plugin_event::EmitRefusal;
 use domain::policy::ExtensionId;
 use domain::proposal::ProposalRefusal;
+use domain::service::CallRefusal;
 use testkit::attackers::{Expected, hostile_handlers};
 use testkit::conformance::{
-    answering, emitting, extension_states, proposing, sandbox, surroundings,
+    answering, calling, emitting, extension_states, proposing, sandbox, surroundings,
 };
 use testkit::fakes::{FakeExtensionStates, FakeSandbox, FakeSurroundings};
 
@@ -64,7 +65,7 @@ fn fake() -> FakeSandbox {
     let of_plugin = emitting::told(EventName::RequestReceived).event;
     let echoed = of_plugin.as_ref().map_or("", Occurrence::data);
     let echoing = [small.data(), small.data(), echoed, echoed, small.data()];
-    answering(emitting(proposing(routed)))
+    calling(answering(emitting(proposing(routed))))
         .running(&samples.echoing, echoing.map(writing))
         .running(&samples.cramped, [writing("untouched")])
         .running(&samples.outside, [Invocation::ended(fault.clone())])
@@ -143,6 +144,36 @@ fn answering(fake: FakeSandbox) -> FakeSandbox {
         let emitted: Vec<_> = one.emitted.iter().map(String::as_str).collect();
         fake.running(&one.module, results(&one.module))
             .emitting(&one.module, &emitted)
+    })
+}
+
+/// `fake`, which also knows the samples that call services, and counts by itself what becomes of the
+/// calls and of what they emit.
+fn calling(fake: FakeSandbox) -> FakeSandbox {
+    let samples = calling::call_samples();
+    let results = |module: &[u8]| -> Vec<Invocation> {
+        let own = samples.iter().filter(|one| one.module == module);
+        own.flat_map(|one| [one.expected.clone(), one.expected.clone()])
+            .map(|expected| Invocation {
+                not_called: BTreeMap::new(),
+                ..expected
+            })
+            .collect()
+    };
+    samples.iter().fold(fake, |fake, one| {
+        let emitted: Vec<_> = one.emitted.iter().map(String::as_str).collect();
+        let called = one.called.iter();
+        let called: Vec<_> = called
+            .map(|(head, message)| (head.as_slice(), message.as_slice()))
+            .collect();
+        let waited = one.waited.iter();
+        let waited: Vec<_> = waited
+            .map(|(head, message)| (head.as_slice(), message.as_slice()))
+            .collect();
+        fake.running(&one.module, results(&one.module))
+            .emitting(&one.module, &emitted)
+            .calling(&one.module, &called)
+            .waiting(&one.module, &waited)
     })
 }
 
@@ -336,6 +367,28 @@ fn the_fake_surroundings_that_have_a_message_conform() {
     assert_eq!(answering::check(&fake, b"\xff"), Ok(()));
     let error = answering::check(&NoSurroundings, b"\xff").unwrap_err();
     assert!(error.contains("unchanged"), "{error}");
+}
+
+#[test]
+fn the_fake_surroundings_that_take_calls_conform() {
+    let fake = FakeSurroundings::default().taking();
+    let other = calling::HEAD.replace("mail", "other");
+    let mut refusing = fake
+        .clone()
+        .refusing_call("no call", CallRefusal::Malformed)
+        .refusing_call(&other, CallRefusal::Service);
+    assert_eq!(calling::check(&mut refusing), Ok(()));
+    let error = calling::check(&mut fake.with_outcome("{}", b"")).unwrap_err();
+    for rule in [
+        "no outcome before",
+        "what is no call",
+        "is not granted",
+        "nobody may wait",
+    ] {
+        assert!(error.contains(rule), "{rule}: {error}");
+    }
+    let error = calling::check(&mut NoSurroundings).unwrap_err();
+    assert!(error.contains("must be taken"), "{error}");
 }
 
 #[test]

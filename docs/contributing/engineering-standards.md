@@ -307,7 +307,7 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   already on the `storage-engine` list of `banned-core-crates.toml`. Its single principal
   maintainer is an approved exception to the maintenance rule (TD-23). The index is derived: a
   rebuild replaces it in one transaction.
-- **Web server:** only `adapter-http` uses `hyper` (features `http1`, `http2`, and `server`) and `hyper-util`
+- **Web server:** only `adapter-http` serves with `hyper` (features `http1`, `http2`, and `server`) and `hyper-util`
   (`tokio`), which stay banned from the core with `tokio` (AD-065). `gix` is built with its `parallel` feature, so that
   requests on several threads can read one repository.
 - **Ingress controller:** the code of `adapter-http` that answers takes only the type `Admitted`, whose fields are
@@ -320,6 +320,10 @@ crates with an `[[unsafe]]` entry may lower `unsafe_code` from `forbid` to `deny
   handshake, the limits of HTTP/2, or their libraries change, run `testssl.sh`, `h2spec`, and Pebble again as
   `specs/019-ingress-controller/quickstart.md` says: they are programs from outside, and no gate. `h2` is a
   dependency of tests only.
+- **Calls to other servers:** only `adapter-outbound` calls services for plugins, with `hyper` (`client`), `tokio-rustls`, and
+  `rustls-platform-verifier` (AD-110). Keep its steps: nothing may look a name up again, follow a redirect, or repeat between the check of an address and the
+  connection to it, so never replace them by a client that does. `adapter-acme` uses `hyper-util` and `hyper-rustls` only to ask through a proxy. Both read the
+  proxy with the matcher of `hyper-util`; `Tunnel` tells its failures only by their text, so its tests must pass when that library is updated.
 - **Content rendering:** only `adapter-markup` reads Markdown (`comrak`, default features off) and
   HTML (`ammonia`, the sanitizer, and `html5ever`, the browser-grade parser it is built on), so both
   stay replaceable behind the `ContentMarkup` port. `ammonia` always runs last, and no other code

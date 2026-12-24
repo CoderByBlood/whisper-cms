@@ -2,9 +2,11 @@
 //! what each step expects, and how what happened compares
 //! (specs/024-extension-sdk/data-model.md, *Tests*; contracts/test-file.md;
 //! specs/025-theme-runtime/contracts/test-file.md; specs/026-plugin-response-proposals/contracts/test-file.md;
-//! specs/081-plugin-events/contracts/test-file.md; specs/027-plugin-endpoints/contracts/test-file.md).
+//! specs/081-plugin-events/contracts/test-file.md; specs/027-plugin-endpoints/contracts/test-file.md;
+//! specs/028-outbound-network/contracts/test-file.md).
 
 mod request;
+mod service;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -18,9 +20,11 @@ use crate::policy::ExtensionId;
 use crate::proof::SecretLabel;
 use crate::proposal::{Decision, Proposal, ProposalRefusal, ScriptSources};
 use crate::repository::CommitId;
+use crate::service::CallRefusal;
 use crate::template::Value;
 
 pub use request::{EndpointSent, ExpectedReply, MadeUpSecret, Replied, SignedBy};
+pub use service::{MadeCall, MadeUpAnswer};
 
 /// A file of tests.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -94,8 +98,21 @@ impl Trial {
 pub struct Step {
     /// What is sent.
     pub sent: Sent,
+    /// What services do with the calls that follow from it, in order for each service.
+    pub services: Vec<MadeUpAnswer>,
     /// What it must give.
     pub expect: Expectation,
+}
+
+impl Step {
+    /// What of this does not hold for `found`: what it expects, and that each call has its answer and each
+    /// answer its call.
+    #[must_use]
+    pub fn compare(&self, found: &StepResult) -> Vec<Difference> {
+        let mut all = self.expect.compare(found);
+        all.extend(service::compare(&self.services, &found.calls));
+        all
+    }
 }
 
 /// What a step sends.
@@ -492,6 +509,8 @@ pub struct Expectation {
     pub emitted: Option<Vec<Emission>>,
     /// How often an event of it is refused for each reason; those not named, never.
     pub not_emitted: Option<BTreeMap<EmitRefusal, u64>>,
+    /// How often a call of it to a service is refused for each reason; those not named, never.
+    pub refused_calls: Option<BTreeMap<CallRefusal, u64>>,
     /// What becomes of each proposal that a theme gets, in order.
     pub decisions: Option<Vec<Decision>>,
     /// What a theme answers.
@@ -562,6 +581,10 @@ pub struct StepResult {
     pub emitted: Vec<Emission>,
     /// How often an event of it was refused for each reason.
     pub not_emitted: BTreeMap<EmitRefusal, u64>,
+    /// How often a call of it to a service was refused for each reason.
+    pub refused_calls: BTreeMap<CallRefusal, u64>,
+    /// The calls to services that follow from the step, in order.
+    pub calls: Vec<MadeCall>,
     /// What became of each proposal that a theme got, in order.
     pub decisions: Vec<Decision>,
     /// The units of work that it did.
@@ -587,6 +610,8 @@ impl StepResult {
             refused: BTreeMap::new(),
             emitted: Vec::new(),
             not_emitted: BTreeMap::new(),
+            refused_calls: BTreeMap::new(),
+            calls: Vec::new(),
             decisions: Vec::new(),
             work: 0,
             answer: None,
@@ -690,6 +715,13 @@ impl Expectation {
             counts("refused", reasons, &found.refused, ProposalRefusal::as_str)
         });
         let events = self.compare_events(found);
+        let refused_calls = self
+            .refused_calls
+            .as_ref()
+            .map_or_else(Vec::new, |reasons| {
+                let found = &found.refused_calls;
+                counts("refused_calls", reasons, found, CallRefusal::as_str)
+            });
         let decisions = self
             .decisions
             .as_ref()
@@ -707,6 +739,7 @@ impl Expectation {
             .chain(proposals)
             .chain(refused)
             .chain(events)
+            .chain(refused_calls)
             .chain(decisions)
             .chain(self.answer.compare(found.answer.as_ref()))
             .chain(self.reply.compare(found.reply.as_ref()))

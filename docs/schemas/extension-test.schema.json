@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "whisper extension test report",
-  "description": "What `whisper extension test --format json` reports (specs/024-extension-sdk contracts/whisper-cli.md and contracts/test-file.md, specs/025-theme-runtime contracts/test-file.md, specs/026-plugin-response-proposals contracts/test-file.md, specs/027-plugin-endpoints contracts/test-file.md). `outcome` says which of the reports it is.",
+  "description": "What `whisper extension test --format json` reports (specs/024-extension-sdk contracts/whisper-cli.md and contracts/test-file.md, specs/025-theme-runtime contracts/test-file.md, specs/026-plugin-response-proposals contracts/test-file.md, specs/027-plugin-endpoints contracts/test-file.md, specs/028-outbound-network contracts/test-file.md). `outcome` says which of the reports it is.",
   "oneOf": [
     {
       "$ref": "#/$defs/tested"
@@ -100,7 +100,9 @@
         "get",
         "answer",
         "call",
-        "reply"
+        "reply",
+        "refused_calls",
+        "calls"
       ],
       "additionalProperties": false,
       "properties": {
@@ -401,6 +403,69 @@
               "description": "How large the content is.",
               "type": "integer",
               "minimum": 0
+            }
+          }
+        },
+        "refused_calls": {
+          "description": "How often a call to a service was refused for each reason.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "calls": {
+          "description": "The calls to services that follow from the step, in order. Nothing of them left the computer.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "host",
+              "method",
+              "path",
+              "waited",
+              "outcome"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "host": {
+                "type": "string"
+              },
+              "method": {
+                "enum": [
+                  "GET",
+                  "HEAD",
+                  "POST",
+                  "PUT",
+                  "PATCH",
+                  "DELETE"
+                ]
+              },
+              "path": {
+                "description": "The path of the call, with its query.",
+                "type": "string"
+              },
+              "waited": {
+                "description": "Whether the handler of an endpoint waited for it.",
+                "type": "boolean"
+              },
+              "outcome": {
+                "enum": [
+                  "answered",
+                  "not-permitted",
+                  "not-found",
+                  "no-proxy",
+                  "no-connection",
+                  "bad-certificate",
+                  "timed-out",
+                  "broken-off",
+                  "too-large",
+                  "bad-answer",
+                  "gave-key",
+                  "no-key",
+                  "paused"
+                ]
+              }
             }
           }
         }

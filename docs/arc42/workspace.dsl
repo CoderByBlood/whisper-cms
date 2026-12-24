@@ -81,14 +81,14 @@ workspace {
                     RenderedCache = component RenderedCache "Rendered Content Cache (adapter-cache; in memory, for as long as a result is valid)" "Rust" "Component,Adapter,Outbound"
                     MarkupAdapter = component MarkupAdapter "Content Markup Adapter (adapter-markup; turns Markdown and permitted HTML into safe HTML; sanitizes last)" "Rust" "Component,Adapter,Outbound,Security"
                     ExtDataAdapter = component ExtDataAdapter "Extension Data Adapter (adapter-extdata; per-extension data, isolated per extension; written only through approved change proposals)" "Embedded store" "Component,Adapter,Outbound"
-                    OutboundNetwork = component OutboundNetwork "Outbound Network Service (capability-gated, host-restricted, time-bounded, circuit-broken calls to external services; never a route to a model)" "Rust" "Component,Adapter,Outbound,Security"
+                    OutboundNetwork = component OutboundNetwork "Outbound Network Service (adapter-outbound; capability-gated, host-restricted, time-bounded, circuit-broken calls to the external services that are granted)" "Rust" "Component,Adapter,Outbound,Security"
                     OpsAdapter = component OpsAdapter "Operational Store Adapter (adapter-ops; change proposals, decisions, audit log, visitor personal data, operational settings)" "Embedded store" "Component,Adapter,Outbound"
                     PolicyEngine = component PolicyEngine "Policy Engine (declarative authorization)" "Rust" "Component,Adapter,Outbound,Security"
                     Secrets = component Secrets "Secrets Store (credentials, keys; never exposed to extensions)" "Rust" "Component,Adapter,Outbound,Security"
                     SignatureVerifier = component SignatureVerifier "Signature Verifier (adapter-signing; says which SSH key signed a commit or an extension package)" "Rust" "Component,Adapter,Outbound,Security"
                     ModuleChecker = component ModuleChecker "Module Checker (adapter-wasm; says whether a WebAssembly module is valid and within the limits; runs nothing)" "Rust" "Component,Adapter,Outbound,Security"
                     CertificateAuthorityAdapter = component CertificateAuthorityAdapter "Certificate Authority Adapter (adapter-acme; orders and renews certificates)" "Rust" "Component,Adapter,Outbound,Security"
-                    ModelGateway = component ModelGateway "Model Gateway (adapter-models; the only route to a model; never a dependency of request-path crates)" "Rust" "Component,Adapter,Outbound,Security"
+                    ModelGateway = component ModelGateway "Model Gateway (adapter-models; the only route from an agent to a model; never a dependency of request-path crates)" "Rust" "Component,Adapter,Outbound,Security"
                     ToolchainAdapter = component ToolchainAdapter "Toolchain Adapter (adapter-toolchain: compiles an extension project with cargo, or Node.js with AssemblyScript and Binaryen, and writes its package folder; used only by whisper extension build)" "Rust" "Component,Adapter,Outbound"
                 }
 

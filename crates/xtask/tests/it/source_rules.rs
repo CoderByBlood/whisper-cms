@@ -5,7 +5,7 @@ use crate::temp;
 
 use xtask::{
     ConfigFile, GuardrailName, Outcome, ProcessRunner, SourceFile, assemblyscript_findings, check,
-    endpoint_findings, source_rule_findings,
+    endpoint_findings, service_findings, source_rule_findings,
 };
 
 use temp::temp_workspace;
@@ -856,6 +856,139 @@ fn the_guardrail_compares_both_sdks_with_the_host() -> Result<(), String> {
         ASSEMBLYSCRIPT.as_bytes(),
     ));
     let same = temp_workspace("source-rules-endpoints-same", &files)?;
+    assert_eq!(guardrail(&same), Outcome::Passed);
+    Ok(())
+}
+
+const SERVICE_HOST: &str = "\
+impl ServiceMethod {
+    pub const fn as_str(self) -> &'static str {
+        match self { Self::Get => \"GET\", Self::Post => \"POST\" }
+    }
+}
+impl CallRefusal {
+    pub const fn code(self) -> i32 {
+        match self { Self::Phase => -1, Self::Room => -5, }
+    }
+    pub const fn as_str(self) -> &'static str {
+        match self { Self::Phase => \"phase\", Self::Room => \"room\" }
+    }
+}
+";
+const SERVICE_FAILED: &str = "\
+impl CallFailure {
+    pub const fn as_str(self) -> &'static str {
+        match self { Self::NoKey => \"no-key\", Self::Paused => \"paused\" }
+    }
+}
+";
+const SERVICE_RUST: &str = "\
+impl ServiceRequest {
+    const METHODS: [&'static str; 2] = [\"GET\", \"POST\"];
+}
+impl CallRefusal {
+    pub const fn number(self) -> i32 {
+        match self { Self::Phase => -1, Self::Room => -5, Self::Other(number) => number }
+    }
+    pub const fn name(self) -> &'static str {
+        match self { Self::Phase => \"phase\", Self::Room => \"room\", _ => \"other\" }
+    }
+}
+impl CallFailure {
+    pub const fn name(self) -> &'static str {
+        match self { Self::NoKey => \"no-key\", Self::Paused => \"paused\", _ => \"other\" }
+    }
+}
+";
+const SERVICE_ASSEMBLYSCRIPT: &str = "\
+/** A. */
+export enum CallRefusal {
+  /** B. */
+  None = 0,
+  /** C. */
+  Phase = -1,
+  /** D. */
+  Room = -5,
+}
+const REFUSALS: StaticArray<string> = [\"none\", \"phase\", \"room\"];
+const FAILURES: StaticArray<string> = [\"none\", \"no-key\", \"paused\", \"other\"];
+/** E. */
+export class ServiceRequest {
+  /** F. */
+  static get(path: string): ServiceRequest {
+    return new ServiceRequest(\"GET\", path);
+  }
+  /** G. */
+  static post(path: string): ServiceRequest {
+    return new ServiceRequest(\"POST\", path);
+  }
+  /** H. */
+  header(name: string): ServiceRequest {
+    return this;
+  }
+}
+";
+const SERVICE_FIXTURE: &str = "CallRefusal.None; CallRefusal.Phase; CallRefusal.Room;
+ServiceRequest.get(\"/\").header(\"a\"); ServiceRequest.post(\"/\");";
+
+#[test]
+fn sdks_that_differ_from_the_host_in_calls_to_services_are_findings() {
+    let host = format!("{SERVICE_HOST}{SERVICE_FAILED}");
+    let found = |rust: &str, assemblyscript: &str| -> Vec<(String, String)> {
+        service_findings([&host, rust, assemblyscript])
+            .into_iter()
+            .map(|f| (f.location, f.message))
+            .collect()
+    };
+    assert_eq!(found(SERVICE_RUST, SERVICE_ASSEMBLYSCRIPT), []);
+    for (from, to, what) in [
+        ("\"POST\"", "\"PUT\"", "the methods of calls"),
+        ("\"room\"", "\"full\"", "the refusals of calls"),
+        ("-5", "-6", "the numbers of refusals of calls"),
+        ("\"no-key\"", "\"keyless\"", "the failures of calls"),
+    ] {
+        let rust = found(&SERVICE_RUST.replace(from, to), SERVICE_ASSEMBLYSCRIPT);
+        let other = found(SERVICE_RUST, &SERVICE_ASSEMBLYSCRIPT.replace(from, to));
+        for (found, path) in [
+            (rust, "crates/sdk/src/service.rs"),
+            (other, "sdk/assemblyscript/assembly/service.ts"),
+        ] {
+            let [(location, message)] = &*found else {
+                panic!("{from}: {found:?}");
+            };
+            assert_eq!(location, path);
+            assert!(message.starts_with(what), "{message}");
+        }
+    }
+    assert_eq!(found(SERVICE_RUST, "").len(), 4);
+}
+
+#[test]
+fn the_guardrail_compares_the_services_of_both_sdks_with_the_host() -> Result<(), String> {
+    let mut files: Vec<(&str, &[u8])> = vec![
+        ("crates/domain/src/service/call.rs", SERVICE_HOST.as_bytes()),
+        (
+            "crates/domain/src/service/outcome.rs",
+            SERVICE_FAILED.as_bytes(),
+        ),
+        ("crates/sdk/src/service.rs", SERVICE_RUST.as_bytes()),
+        (
+            "crates/whisper/tests/fixtures/sdk/assemblyscript/a/assembly/index.ts",
+            SERVICE_FIXTURE.as_bytes(),
+        ),
+    ];
+    let without = temp_workspace("source-rules-services-none", &files)?;
+    let Outcome::Failed(findings) = guardrail(&without) else {
+        panic!("an SDK without the lists passes");
+    };
+    let differ = "source-rules: an SDK that differs from the host";
+    let count = findings.iter().filter(|f| f.rule == differ).count();
+    assert_eq!(count, 4, "{findings:?}");
+    files.push((
+        "sdk/assemblyscript/assembly/service.ts",
+        SERVICE_ASSEMBLYSCRIPT.as_bytes(),
+    ));
+    let same = temp_workspace("source-rules-services-same", &files)?;
     assert_eq!(guardrail(&same), Outcome::Passed);
     Ok(())
 }

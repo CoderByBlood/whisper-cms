@@ -1,5 +1,5 @@
 /**
- * The functions of host interface 0.3.4 that a plugin or a theme imports (docs/guide/extensions.md,
+ * The functions of host interface 0.3.5 that a plugin or a theme imports (docs/guide/extensions.md,
  * *Functions*). Only the SDK calls them.
  */
 
@@ -62,6 +62,32 @@ export declare function endpointMessage(address: usize, capacity: i32): i32;
 // @ts-ignore: decorator
 @external("whispercms:endpoint", "answer")
 export declare function endpointAnswer(head: usize, headLength: i32, content: usize, length: i32): i32;
+
+/**
+ * `whispercms:services.call`: hands over the call of the JSON of `headLength` bytes at `head` and the
+ * message of `length` bytes at `message`, and returns a `CallRefusal`.
+ */
+// @ts-ignore: decorator
+@external("whispercms:services", "call")
+export declare function servicesCall(head: usize, headLength: i32, message: usize, length: i32): i32;
+
+/**
+ * `whispercms:services.outcome`: copies the data of the outcome that is handled, or of the last call that was
+ * waited for, to `address` when `capacity` is enough, and returns its length either way.
+ */
+// @ts-ignore: decorator
+@external("whispercms:services", "outcome")
+export declare function servicesOutcome(address: usize, capacity: i32): i32;
+
+/** `whispercms:services.content`: does so with the content of the answer. */
+// @ts-ignore: decorator
+@external("whispercms:services", "content")
+export declare function servicesContent(address: usize, capacity: i32): i32;
+
+/** `whispercms:services-wait.wait`: as `services.call`, and returns when the call has ended. */
+// @ts-ignore: decorator
+@external("whispercms:services-wait", "wait")
+export declare function servicesWait(head: usize, headLength: i32, message: usize, length: i32): i32;
 
 /**
  * `whispercms:theme.request`: copies the data of the request to `address` when `capacity` is enough,

@@ -313,6 +313,21 @@
   `headers`, `redirect`, `content`, and `content_file`. `whispercms-test` has `Step::call`, `Test::secret`, and the same expectations.
 - New metrics: `whisper.endpoint.requests`, `whisper.endpoint.duration`, `whisper.endpoint.unproven`, and `whisper.endpoint.messages.held`.
 
+- Plugins can call services on the internet, such as to send an email, check a payment, or ask a model: `[services]` in the manifest declares each, and the policy grants each by its
+  name, with the new capability `call-services`. A call is made after the handler that asks for it, so no page waits, and the plugin is told what came of it. WhisperCMS repeats what is
+  safe to repeat, and pauses a service that keeps failing. See *Calling services* in `docs/guide/extensions.md`.
+- The key of a service is in the secrets store, as `plugin.<publisher>.<name>.<secret>`. WhisperCMS adds it to each call, and no plugin ever gets it.
+- With `wait-for-services`, an endpoint may wait for the answer of a service that the policy says it may wait for, at most 3 seconds in all. Pages never do.
+- Calls go only to the internet, encrypted, unless the policy grants a service as `internal`.
+- **`whisper serve` can reach the internet through a proxy**, for these calls and for automatic certificates: `[outbound]` in the instance settings, with the password in the secret
+  `outbound.proxy.password`. **A server that has `HTTPS_PROXY` or `ALL_PROXY` set now uses that proxy to obtain its certificate, where it went around it before.** For an authority that the proxy does not reach, name its
+  host in `NO_PROXY`, or set `outbound.proxy = "none"`.
+- `whisper extension validate` and `install`, and `whisper serve`, list the services of each plugin, with the secrets they need and the grants that are missing.
+- The host interface is 0.3.5: `whispercms:services` with `call`, `outcome`, and `content`, `whispercms:services-wait` with `wait`, and the export `whispercms_outcome`. Both SDKs have services, `service!` in Rust and
+  `whispercms.services` of `package.json` in AssemblyScript, and extensions made before run unchanged.
+- Test files say with `services` which calls a plugin makes and what is answered, and expect `refused_calls`. No test uses the network.
+- New metrics: `whisper.service.calls`, `whisper.service.duration`, `whisper.service.repeats`, `whisper.service.waiting`, and `whisper.service.held`.
+
 ## v0.0.1
 
 - Initial Version

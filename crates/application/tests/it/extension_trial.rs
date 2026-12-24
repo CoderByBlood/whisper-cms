@@ -42,6 +42,15 @@ fn shape(starts: bool) -> ModuleShape {
     shape
 }
 
+/// A handler of events, endpoints, and outcomes.
+fn calling_shape() -> ModuleShape {
+    let mut shape = modules::replying_shape();
+    shape.exports.extend(modules::outcome_shape().exports);
+    shape.exports.extend(modules::echoing_shape().exports);
+    shape.exports.dedup();
+    shape
+}
+
 /// The plugin `acme/hello`, which handles requests and the start of a server, may write to the log
 /// and must observe requests, with `module`.
 fn hello(module: &[u8]) -> Package {
@@ -53,18 +62,18 @@ fn hello(module: &[u8]) -> Package {
 }
 
 /// What loading and running reads and uses.
-struct Bench {
+pub struct Bench {
     files: FakePackageFiles,
     documents: FakeConfigurationFiles,
     modules: FakeModuleReader,
-    sandbox: FakeSandbox,
+    pub sandbox: FakeSandbox,
     metrics: FakeMetrics,
 }
 
 impl Bench {
     /// With `package` in [`FOLDER`], whose modules are `starter` (with a start) and `handler`
     /// (without), and whose runs give what `sandbox` says.
-    fn new(package: &Package, sandbox: FakeSandbox) -> Self {
+    pub fn new(package: &Package, sandbox: FakeSandbox) -> Self {
         Self::reading(
             package.add_to(FakePackageFiles::default(), Path::new(FOLDER)),
             sandbox,
@@ -78,7 +87,8 @@ impl Bench {
             modules: FakeModuleReader::default()
                 .shaping(&module("starter"), shape(true))
                 .shaping(&module("handler"), shape(false))
-                .shaping(&module("asked"), modules::replying_shape()),
+                .shaping(&module("asked"), modules::replying_shape())
+                .shaping(&module("caller"), calling_shape()),
             sandbox,
             metrics: FakeMetrics::default(),
         }
@@ -95,7 +105,7 @@ impl Bench {
         load_trial(&ports, Path::new(FOLDER))
     }
 
-    fn run(&self, tests: Vec<Trial>) -> Vec<TrialReport> {
+    pub fn run(&self, tests: Vec<Trial>) -> Vec<TrialReport> {
         let package = self.load().unwrap();
         let ports = TrialPorts {
             sandbox: &self.sandbox,
@@ -109,6 +119,7 @@ impl Bench {
 
 fn step(name: EventName, expect: Expectation) -> Step {
     Step {
+        services: Vec::new(),
         sent: Sent::Event(Inputs::defaults(name)),
         expect,
     }
@@ -408,6 +419,8 @@ fn what_an_invocation_gave_is_compared_with_what_the_step_expects() {
             refused: BTreeMap::new(),
             emitted: Vec::new(),
             not_emitted: BTreeMap::new(),
+            refused_calls: BTreeMap::new(),
+            calls: Vec::new(),
             decisions: Vec::new(),
             work: 9,
             answer: None,
@@ -599,7 +612,14 @@ fn carted(sandbox: FakeSandbox, grants: &[Capability], sent: Sent) -> (Bench, St
     let expect = Expectation::default();
     let trial = Trial {
         grants: Some(grants.iter().copied().collect()),
-        ..trial("events", vec![Step { sent, expect }])
+        ..trial(
+            "events",
+            vec![Step {
+                sent,
+                services: Vec::new(),
+                expect,
+            }],
+        )
     };
     let mut reports = bench.run(vec![trial]);
     let result = reports.remove(0).steps.remove(0).result;
@@ -772,6 +792,7 @@ fn with_secret(secret: Option<&str>, steps: Vec<EndpointSent>) -> Trial {
     let label = SecretLabel::new("signing").unwrap();
     let secret = secret.map(|secret| (label, MadeUpSecret::new(secret).unwrap()));
     let steps = steps.into_iter().map(|sent| Step {
+        services: Vec::new(),
         sent: Sent::Endpoint(sent),
         expect: Expectation::default(),
     });

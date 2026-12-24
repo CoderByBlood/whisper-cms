@@ -1,0 +1,28 @@
+{
+  "name": "services",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Calls services in every way, and says what comes of it.",
+  "license": "Apache-2.0",
+  "whispercms": {
+    "id": "fixtures/services",
+    "name": "Services",
+    "optional": [
+      "log"
+    ],
+    "endpoints": {
+      "every": { "method": "GET", "path": "every" },
+      "ask": { "method": "GET", "path": "ask/{path}" },
+      "refused": { "method": "GET", "path": "refused/{which}" }
+    },
+    "services": {
+      "api.mail.example": { "description": "Sends mail.", "key": { "bearer": "mail" } },
+      "pay.example:8443": {
+        "description": "Takes payments.",
+        "key": { "header": "X-Api-Key", "secret": "pay" },
+        "wait": true
+      },
+      "printer.example": { "key": { "user": "shop", "secret": "printer" } }
+    }
+  }
+}

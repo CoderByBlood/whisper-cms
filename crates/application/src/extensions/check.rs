@@ -12,7 +12,7 @@ use tracing::Span;
 
 use super::contents::{Contents, at, changed, limit, read_contents, read_list};
 use super::manifest::{ManifestRead, read_manifest};
-use super::requests::{OF_ENDPOINTS, OF_EVENTS, Wanted, misuses};
+use super::requests::{OF_ENDPOINTS, OF_EVENTS, OF_OUTCOMES, Wanted, misuses};
 use super::templates::compile_templates;
 use super::{ModuleError, ModuleReader, PackageFiles};
 use crate::configuration::load::read_problems;
@@ -433,6 +433,7 @@ pub(super) fn module_problems(
             let handlers = [
                 (&OF_EVENTS, wanted.handles),
                 (&OF_ENDPOINTS, wanted.answers),
+                (&OF_OUTCOMES, wanted.calls),
             ];
             let handlers = handlers
                 .into_iter()
@@ -520,6 +521,7 @@ where
         requests: described.requests.clone(),
         handles: described.handles,
         answers: described.answers,
+        calls: described.calls,
     };
     problems.extend(describe_problems(described, &contents, folder));
     let (templates, found) =

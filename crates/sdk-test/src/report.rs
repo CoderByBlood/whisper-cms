@@ -150,6 +150,21 @@ pub struct Reply {
     pub bytes: u64,
 }
 
+/// A call to a service that the plugin made. Nothing of it left the computer.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Called {
+    /// The service.
+    pub host: String,
+    /// The method.
+    pub method: String,
+    /// The path, with the query.
+    pub path: String,
+    /// Whether the handler of an endpoint waited for it.
+    pub waited: bool,
+    /// What came of it: `answered`, or how it failed, such as `timed-out`.
+    pub outcome: String,
+}
+
 /// What came of one step: the start, an event, or an address.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct StepResult {
@@ -192,6 +207,10 @@ pub struct StepResult {
     pub call: Option<String>,
     /// What that request was answered.
     pub reply: Option<Reply>,
+    /// How often a call of it to a service was refused for each reason.
+    pub refused_calls: BTreeMap<String, u64>,
+    /// The calls to services that follow from the step, in order.
+    pub calls: Vec<Called>,
 }
 
 /// What came of a test.

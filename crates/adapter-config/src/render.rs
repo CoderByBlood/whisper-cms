@@ -7,7 +7,8 @@ use std::path::Path;
 use application::configuration::{Field, SETTINGS_SCHEMA, SITE_SCHEMA};
 use application::policy::Identities;
 use domain::configuration::{
-    InstanceSettings, KeySourceSettings, RepositorySource, ServerSettings, SiteConfiguration,
+    InstanceSettings, KeySourceSettings, OutboundSettings, RepositorySource, ServerSettings,
+    SiteConfiguration,
 };
 use domain::content::{ContentKind, ContentTypes, FieldDeclaration, FieldValue};
 use domain::html::PermittedHtml;
@@ -414,6 +415,7 @@ pub fn render_settings(settings: &InstanceSettings) -> String {
         text.push_str("# key_file = \"/run/secrets/whisper.key\"\n");
     }
     server_table(&mut text, settings.server());
+    outbound_table(&mut text, settings.outbound());
     text
 }
 
@@ -504,6 +506,35 @@ fn certificate_tables(text: &mut String, certificate: Option<&CertificateSource>
         root,
         example,
     );
+}
+
+/// Appends the `[outbound]` table, commented out when the usual variables decide.
+fn outbound_table(text: &mut String, outbound: &OutboundSettings) {
+    let (proxy, user, direct) = match outbound {
+        OutboundSettings::Variables => (None, None, None),
+        OutboundSettings::Direct => (Some(quote("none")), None, None),
+        OutboundSettings::Proxy {
+            address,
+            user,
+            direct,
+        } => (
+            Some(quote(&address.to_string())),
+            user.as_ref().map(|user| quote(user.as_str())),
+            Some(list(direct.iter())),
+        ),
+    };
+    heading(text, "outbound", proxy.is_some());
+    for (name, value, example) in [
+        ("outbound.proxy", proxy, "\"http://proxy.example.lan:3128\""),
+        ("outbound.proxy_user", user, "\"whisper\""),
+        (
+            "outbound.direct",
+            direct,
+            "[\"example.lan\", \"10.0.0.0/8\"]",
+        ),
+    ] {
+        optional(text, name, value, example);
+    }
 }
 
 /// Appends a blank line and the heading of table `name`, commented out unless it is `used`.

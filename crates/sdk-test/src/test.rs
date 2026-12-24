@@ -8,6 +8,7 @@ use serde_json::{Map, Value};
 
 use crate::process::{Error, Whisper, failed};
 use crate::report::{Level, Outcome, Report};
+use crate::service::Service;
 use crate::toml::{object, quoted, table};
 
 /// A built plugin or theme.
@@ -237,6 +238,7 @@ pub struct Step {
     inputs: Vec<(String, String)>,
     headers: Vec<(String, String)>,
     proposals: Vec<String>,
+    services: Vec<Service>,
     expect: Option<Expect>,
 }
 
@@ -251,6 +253,7 @@ impl Step {
                 .collect(),
             headers: Vec::new(),
             proposals: Vec::new(),
+            services: Vec::new(),
             expect: None,
         }
     }
@@ -397,6 +400,13 @@ impl Step {
         self.with("milliseconds", milliseconds.to_string())
     }
 
+    /// That `service` does this with the next call to it that follows from the step.
+    #[must_use]
+    pub fn service(mut self, service: Service) -> Self {
+        self.services.push(service);
+        self
+    }
+
     /// Expects `expect` of it.
     #[must_use]
     pub fn expect(mut self, expect: Expect) -> Self {
@@ -419,6 +429,10 @@ impl Step {
         }
         if !self.proposals.is_empty() {
             let _ = writeln!(text, "proposals = [{}]", self.proposals.join(", "));
+        }
+        if !self.services.is_empty() {
+            let services: Vec<_> = self.services.iter().map(Service::to_table).collect();
+            let _ = writeln!(text, "services = [{}]", services.join(", "));
         }
         if let Some(expect) = &self.expect {
             let _ = writeln!(text, "expect = {}", expect.to_table());
@@ -503,6 +517,7 @@ pub struct Expect {
     refused: Option<Vec<(String, u64)>>,
     emitted: Option<Vec<String>>,
     not_emitted: Option<Vec<(String, u64)>>,
+    refused_calls: Option<Vec<(String, u64)>>,
     decisions: Option<Vec<String>>,
     route: Option<String>,
     status: Option<u16>,
@@ -648,6 +663,16 @@ impl Expect {
         self
     }
 
+    /// That `count` calls of it to services are refused for `reason`, such as `malformed`; for those not named,
+    /// none.
+    #[must_use]
+    pub fn refused_calls(mut self, reason: &str, count: u64) -> Self {
+        self.refused_calls
+            .get_or_insert_with(Vec::new)
+            .push((reason.to_owned(), count));
+        self
+    }
+
     /// That `decision`, such as `applied`, becomes of the next proposal for the page of a theme; they are
     /// compared all together, in order.
     #[must_use]
@@ -776,6 +801,7 @@ impl Expect {
             ("refused", self.refused.as_deref().map(counts)),
             ("emitted", self.emitted.as_ref().map(list)),
             ("not_emitted", self.not_emitted.as_deref().map(counts)),
+            ("refused_calls", self.refused_calls.as_deref().map(counts)),
             ("decisions", self.decisions.as_ref().map(list)),
             ("route", self.route.as_deref().map(quoted)),
             ("status", self.status.map(|status| status.to_string())),

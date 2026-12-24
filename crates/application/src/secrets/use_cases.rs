@@ -24,6 +24,10 @@ pub enum TrustedReader {
     CertificateKeeper,
     /// Checks the proofs of requests to endpoints of plugins (feature 27). No plugin is given a secret.
     EndpointProofs,
+    /// Adds the keys of services to the calls of plugins (feature 28). No plugin is given a secret.
+    ServiceKeys,
+    /// Tells the proxy that the server reaches others through who the server is (feature 28).
+    OutboundProxy,
 }
 
 impl TrustedReader {
@@ -36,6 +40,8 @@ impl TrustedReader {
             Self::ModelGateway => "model_gateway",
             Self::CertificateKeeper => "certificate_keeper",
             Self::EndpointProofs => "endpoint_proofs",
+            Self::ServiceKeys => "service_keys",
+            Self::OutboundProxy => "outbound_proxy",
         }
     }
 }

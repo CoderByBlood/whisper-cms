@@ -11,12 +11,13 @@ use crate::site_repository::{KEY, ONE, Site};
 use crate::terminal::Terminal;
 
 /// Ctrl+C as a terminal sends it.
-const CTRL_C: &str = "\u{3}";
+pub const CTRL_C: &str = "\u{3}";
 
 /// Larger than what the system keeps for a visitor that does not read.
 const LARGE: usize = 32 * 1024 * 1024;
 
-fn terminal(site: &Site, args: &[&str]) -> Terminal {
+/// `whisper serve` with `args` in a terminal.
+pub fn terminal(site: &Site, args: &[&str]) -> Terminal {
     let home = site.work.join("home").display().to_string();
     let mut all = vec![
         "serve",
@@ -31,9 +32,11 @@ fn terminal(site: &Site, args: &[&str]) -> Terminal {
 }
 
 /// Waits until the server in `terminal` serves, and gives its address.
-fn serving(terminal: &mut Terminal) -> SocketAddr {
+pub fn serving(terminal: &mut Terminal) -> SocketAddr {
     let shown = terminal.wait_for("fingerprint sha256:");
-    let (_, after) = shown.split_once("http://").unwrap();
+    // Addresses of endpoints are told before.
+    let (_, after) = shown.split_once("serving ").unwrap();
+    let (_, after) = after.split_once("http://").unwrap();
     let (address, _) = after.split_once('/').unwrap();
     address.parse().unwrap()
 }
@@ -52,7 +55,7 @@ fn ctrl_c_stops_it() {
     assert!(get(address, "/").is_err());
 
     let mut json = terminal(&site, &["--format", "json"]);
-    json.wait_for("\"endpoints\":[]}}");
+    json.wait_for("\"services\":[]}}");
     json.type_keys(CTRL_C);
     let (succeeded, shown) = json.finish();
     assert!(succeeded, "{shown}");

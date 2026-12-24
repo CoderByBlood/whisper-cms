@@ -225,7 +225,7 @@ impl<'a> Site<'a> {
     fn of(installed: &'a InstalledExtensions, top: &'a Path, policy: &'a PolicySet) -> Self {
         let manifests = installed.loaded.iter().map(CheckedPackage::manifest);
         let manifests: Vec<_> = manifests
-            .filter(|one| Access::decide(&one.capabilities, &policy.granted(one.id())).is_ok())
+            .filter(|one| Access::of(one, policy.grants_for(one.id())).is_ok())
             .collect();
         Self {
             top,

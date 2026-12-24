@@ -11,6 +11,7 @@ mod html;
 mod ingress;
 mod init;
 pub(crate) mod load;
+mod outbound;
 mod permalinks;
 mod ports;
 mod problem;
@@ -28,6 +29,7 @@ pub use load::{
     LoadedConfiguration, Origin, Overrides, SettingsLocation, load, load_settings, load_site,
     load_site_at,
 };
+pub use outbound::{OutboundProxy, ProxyOrigin, ProxyWarning, outbound_proxy};
 pub use ports::{
     ConfigurationFiles, InitializeError, Links, Prepared, ReadError, RepositoryInitializer,
     WriteError, WriteErrorKind,

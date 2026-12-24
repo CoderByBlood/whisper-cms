@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use domain::extension::{
@@ -12,14 +13,20 @@ use domain::plugin_event::PluginEventName;
 use domain::policy::ExtensionId;
 use domain::proposal::Detour;
 use domain::repository::CommitId;
+use domain::service::{ServiceAnswer, Turn};
 
 use super::emitting::{Emitted, Plan};
-use super::endpoints::{self, EndpointAsked, EndpointOutcome, Registered, WithMessage};
-use super::invoke::tell_too_little;
+use super::endpoints::{self, EndpointAsked, EndpointOutcome, Registered};
+use super::handing::{Around, Handing};
+use super::invoke::{tell_not_called, tell_too_little};
 use super::matching::{Unfit, settle};
+use super::outbound::{
+    Due, Ended, HandlerPlace, NoPlace, NoServices, Origin, Outbound, ServiceCaller, Turned,
+};
+use super::waits::{Reach, Waits};
 use super::{
     Call, During, ExtensionStates, Invocation, InvokePorts, Judged, LoadedExtension,
-    LoadedExtensions, Sandbox, invoke_judged,
+    LoadedExtensions, OutcomeCall, Sandbox, invoke_judged,
 };
 use crate::configuration::walk::shown_up_to;
 use crate::proposals::{
@@ -27,9 +34,27 @@ use crate::proposals::{
 };
 use crate::serving::FoundItem;
 use crate::telemetry::catalogue::{
-    EVENTS_EMITTED, EXTENSION_DISPATCH_DURATION, EXTENSION_HANDLED, PROPOSALS,
+    EVENTS_EMITTED, EXTENSION_DISPATCH_DURATION, EXTENSION_HANDLED, PROPOSALS, SERVICE_CALLS,
+    SERVICE_DURATION, SERVICE_HELD, SERVICE_REPEATS, SERVICE_WAITING,
 };
 use crate::telemetry::{Label, Metrics};
+
+/// Counts the calls to services that a handler waited for, each with how it ended and what it took.
+fn count_waits(metrics: &impl Metrics, ended: &[(&'static str, Duration)]) {
+    for (outcome, took) in ended {
+        metrics.add(&SERVICE_CALLS, 1, &[Label::new("outcome", outcome)]);
+        metrics.record(&SERVICE_DURATION, took.as_secs_f64(), &[]);
+    }
+}
+
+/// Counts the calls to services that were refused while a handler came to `result`.
+fn count_refused(metrics: &impl Metrics, result: Option<&Invocation>) {
+    let refused = result.map_or(0, |one| one.not_called.values().sum());
+    if refused > 0 {
+        let labels = [Label::new("outcome", "refused")];
+        metrics.add(&SERVICE_CALLS, refused, &labels);
+    }
+}
 
 /// The subscriptions of `extensions`: the events that each lists in its manifest, without those of
 /// requests when it is not granted what they need, and the events of other plugins that fit.
@@ -192,6 +217,7 @@ pub struct Applied<S>(S);
 ///     AnswerFacts, EndpointAsked, EndpointOutcome, Registered, RequestFacts, RequestPhases,
 ///     SentFacts, TraceHeaders,
 /// };
+/// use application::extensions::outbound::HandlerPlace;
 /// use application::proposals::Made;
 /// use application::serving::FoundItem;
 /// use domain::proposal::Detour;
@@ -211,7 +237,12 @@ pub struct Applied<S>(S);
 ///     fn endpoints(&self) -> &Registered {
 ///         &self.0
 ///     }
-///     fn serving(&self, _: &mut u8, _: EndpointAsked) -> EndpointOutcome {
+///     fn serving(
+///         &self,
+///         _: &mut u8,
+///         _: EndpointAsked,
+///         _: &mut impl HandlerPlace,
+///     ) -> EndpointOutcome {
 ///         EndpointOutcome::Busy
 ///     }
 ///     fn answering(&self, state: &mut u8, _: impl FnOnce() -> AnswerFacts) {
@@ -265,11 +296,13 @@ pub struct Applied<S>(S);
 /// (specs/027-plugin-endpoints research R7),
 ///
 /// ```compile_fail,E0308
+/// # use application::extensions::outbound::NoPlace;
 /// # use application::extensions::{AnswerFacts, EndpointAsked, EndpointOutcome, RequestPhases};
 /// # type Facts = fn(&EndpointOutcome) -> AnswerFacts;
 /// fn skipping<P: RequestPhases>(phases: &P, asked: EndpointAsked, facts: Facts) {
 ///     let observed = phases.observe(|| unreachable!("not asked for"));
-///     let answered = phases.endpoint(observed, asked, |outcome| outcome, facts);
+///     let place = &mut NoPlace;
+///     let answered = phases.endpoint(observed, asked, place, |outcome| outcome, facts);
 /// }
 /// ```
 ///
@@ -296,7 +329,13 @@ pub trait RequestPhases: Send + Sync + 'static {
     fn endpoints(&self) -> &Registered;
 
     /// Runs the handler of the endpoint that was `asked`, and tells of the events that it emitted.
-    fn serving(&self, state: &mut Self::State, asked: EndpointAsked) -> EndpointOutcome;
+    /// The handler has `place`, and gives it back while it waits for a service.
+    fn serving(
+        &self,
+        state: &mut Self::State,
+        asked: EndpointAsked,
+        place: &mut impl HandlerPlace,
+    ) -> EndpointOutcome;
 
     /// Runs the handlers that see the answer before it is sent, which `answer` gives if it is
     /// needed.
@@ -346,16 +385,18 @@ pub trait RequestPhases: Send + Sync + 'static {
     }
 
     /// The phase `endpoint`, after `propose`, in the place of `answer`: the endpoint that was `asked`
-    /// answers, `make` makes of it what is sent, which `facts` tells of.
+    /// answers, `make` makes of it what is sent, which `facts` tells of. Its handler has `place`, and
+    /// gives it back while it waits for a service.
     fn endpoint<R>(
         &self,
         proposed: Proposed<Self::State>,
         asked: EndpointAsked,
+        place: &mut impl HandlerPlace,
         make: impl FnOnce(EndpointOutcome) -> R,
         facts: impl FnOnce(&R) -> AnswerFacts,
     ) -> (Answered<Self::State>, R) {
         let Proposed(mut state) = proposed;
-        let answer = make(self.serving(&mut state, asked));
+        let answer = make(self.serving(&mut state, asked, place));
         self.answering(&mut state, || facts(&answer));
         (Answered(state), answer)
     }
@@ -392,8 +433,11 @@ pub struct RequestEvents {
     trace: Option<RequestTrace>,
 }
 
-/// Where the proposals of the handlers of an event go.
-struct Hearing<'a> {
+/// Where the handlers of an event run, and where their proposals go.
+struct Hearing<'a, S> {
+    sandbox: &'a S,
+    /// What causes the calls to services that they hand over.
+    origin: Origin,
     path: &'a str,
     /// Whether the page is made.
     made: bool,
@@ -417,6 +461,12 @@ const ENDPOINT: Told<'static> = Told {
     label: "endpoint",
 };
 
+/// The same, when the outcome of a call to a service is handled.
+const OUTCOME: Told<'static> = Told {
+    name: "outcome",
+    label: "outcome",
+};
+
 /// The most characters of the reason of a failure that are shown.
 const REASON: usize = 300;
 
@@ -424,12 +474,23 @@ const REASON: usize = 300;
 const OF_A_PLUGIN: &str = "plugin";
 
 /// One call of an extension.
-struct Calling<'a, S> {
-    /// Runs it.
-    sandbox: &'a S,
+struct Calling<'a> {
+    /// Runs it, with what is in its [`Hearing`].
     call: &'a Call,
     /// The message that came with a request to an endpoint.
     message: &'a [u8],
+    /// The call to a service that ended, and its outcome as JSON.
+    ended: Option<(&'a Ended, &'a str)>,
+}
+
+/// How the services of others are called, and where plugins are told what came of it.
+#[derive(Debug)]
+struct Services<S, V> {
+    /// Runs the handlers of outcomes, and those of the events that they emit, so that they take no place
+    /// of any other handler.
+    sandbox: S,
+    caller: V,
+    outbound: Arc<Outbound>,
 }
 
 /// How what was `judged` is counted and told.
@@ -453,9 +514,10 @@ fn pairs(headers: &[(String, Vec<u8>)]) -> Vec<(&str, &[u8])> {
 
 /// Dispatches events to the extensions that subscribe to them: each handler in the order of the
 /// extensions' names, with its share of the budget. `C` is the compiled templates of a theme, which
-/// the bus keeps with its extension for as long as it runs; `X` and `K` are what [`Proposing`] needs.
+/// the bus keeps with its extension for as long as it runs; `X` and `K` are what [`Proposing`] needs, and
+/// `V` calls the services of others.
 #[derive(Debug)]
-pub struct EventBus<S: Sandbox, T, M, X, K, C = ()> {
+pub struct EventBus<S: Sandbox, T, M, X, K, C = (), V = NoServices> {
     sandbox: S,
     /// Runs the handlers of endpoints, so that these and those of events never wait for each other.
     serving: Option<S>,
@@ -472,6 +534,7 @@ pub struct EventBus<S: Sandbox, T, M, X, K, C = ()> {
     proposing: Proposing<X, K>,
     /// Whether a handler of a request may propose anything.
     proposes: bool,
+    services: Option<Services<S, V>>,
 }
 
 impl<S, T, M, X, K, C> EventBus<S, T, M, X, K, C>
@@ -512,9 +575,48 @@ where
             began: Instant::now(),
             commit,
             proposing,
+            services: None,
         }
     }
 
+    /// The same, whose plugins may call the services of an [`Outbound`], which `V` reaches, if there are
+    /// any. Plugins are told what came of it in the sandbox that is given with them, by [`Self::work`].
+    #[must_use]
+    pub fn with_services<V: ServiceCaller>(
+        self,
+        services: Option<(S, V, Outbound)>,
+    ) -> EventBus<S, T, M, X, K, C, V> {
+        EventBus {
+            sandbox: self.sandbox,
+            serving: self.serving,
+            registered: self.registered,
+            states: self.states,
+            metrics: self.metrics,
+            extensions: self.extensions,
+            subscriptions: self.subscriptions,
+            shares: self.shares,
+            began: self.began,
+            commit: self.commit,
+            proposing: self.proposing,
+            proposes: self.proposes,
+            services: services.map(|(sandbox, caller, outbound)| Services {
+                sandbox,
+                caller,
+                outbound: Arc::new(outbound),
+            }),
+        }
+    }
+}
+
+impl<S, T, M, X, K, C, V> EventBus<S, T, M, X, K, C, V>
+where
+    S: Sandbox,
+    T: ExtensionStates,
+    M: Metrics,
+    X: InsertionMarkup,
+    K: KeptSnippets,
+    V: ServiceCaller,
+{
     /// The same, which also asks the endpoints that are `registered`, in a `sandbox` of their own.
     #[must_use]
     pub fn with_endpoints(self, sandbox: S, registered: Registered) -> Self {
@@ -533,6 +635,11 @@ where
     /// The sandbox that it asks endpoints in, if any is registered.
     pub const fn endpoint_sandbox(&self) -> Option<&S> {
         self.serving.as_ref()
+    }
+
+    /// The sandbox that it tells plugins in what came of their calls, if any may call.
+    pub fn service_sandbox(&self) -> Option<&S> {
+        self.services.as_ref().map(|services| &services.sandbox)
     }
 
     /// Where it counts.
@@ -569,6 +676,8 @@ where
     /// Runs the handlers of `event`, which can propose nothing, each with `share`.
     fn tell(&self, event: &Event, share: (u64, Duration)) {
         let mut hearing = Hearing {
+            sandbox: &self.sandbox,
+            origin: Origin::first(event.name().of_a_request()),
             path: "",
             made: true,
             collected: &mut Collected::default(),
@@ -577,9 +686,118 @@ where
         self.dispatch(event, share, &mut hearing);
     }
 
+    /// Does what is due for the services of others at `now`: begins calls, tells plugins what came of
+    /// theirs, and says in the log which services are paused. Gives when there is more to do, if that is
+    /// known. Only one thread may do this, which runs all these handlers, one after the other.
+    pub fn work(&self, now: Instant) -> Option<Instant> {
+        let services = self.services.as_ref()?;
+        let began = Instant::now();
+        let moment = move || now + began.elapsed();
+        loop {
+            let due = services.outbound.due(moment());
+            let load = services.outbound.load();
+            self.metrics.set(&SERVICE_WAITING, count(load.waiting), &[]);
+            self.metrics.set(&SERVICE_HELD, count(load.held), &[]);
+            match due {
+                Due::Attempt(ready) => {
+                    if ready.repeats() {
+                        self.metrics.add(&SERVICE_REPEATS, 1, &[]);
+                    }
+                    let (id, outbound) = (ready.id(), Arc::clone(&services.outbound));
+                    let done = move |result| outbound.ended(id, result, moment());
+                    services.caller.call(ready, done);
+                }
+                Due::Ended(ended) => {
+                    self.tell_ended(&services.sandbox, &ended);
+                    services.outbound.gone(ended);
+                }
+                Due::Turned(turned) => tell_turned(&turned),
+                Due::Nothing(until) => return until,
+            }
+        }
+    }
+
+    /// Waits until `until`, or until there is something for [`Self::work`]. Gives whether there may be
+    /// anything ever again: not without services, and not after [`Self::stop_services`].
+    pub fn rest(&self, until: Option<Instant>) -> bool {
+        let services = self.services.as_ref();
+        services.is_some_and(|services| services.outbound.rest(until))
+    }
+
+    /// Begins no more calls to services, and says in the log how many are lost.
+    pub fn stop_services(&self) {
+        let lost = self.services.as_ref().map(|one| one.outbound.stop());
+        for (extension, calls) in lost.into_iter().flatten() {
+            self.called("lost", calls);
+            tracing::warn!(
+                %extension,
+                calls,
+                "calls of a plugin to services are lost, as the server stopped"
+            );
+        }
+    }
+
+    /// Tells the plugin of a call what came of it. Its handler runs in `sandbox`.
+    fn tell_ended(&self, sandbox: &S, ended: &Ended) {
+        let outcome = ended.outcome();
+        let span = ended.span();
+        let answer = outcome.result().ok();
+        span.record("outcome", outcome.as_str());
+        span.record("status", answer.map(ServiceAnswer::status));
+        span.record("attempts", ended.attempts());
+        self.called(outcome.as_str(), 1);
+        let took = ended.time().as_secs_f64();
+        self.metrics.record(&SERVICE_DURATION, took, &[]);
+        span.in_scope(|| {
+            let origin = ended.origin();
+            let mut hearing = Hearing {
+                sandbox,
+                origin,
+                path: "",
+                made: true,
+                collected: &mut Collected::default(),
+                trace: None,
+            };
+            let json = outcome.to_json();
+            let call = OutcomeCall {
+                number: ended.number(),
+                length: json.len(),
+            };
+            let calling = Calling {
+                call: &Call::outcome(call, &InvocationLimits::STANDARD),
+                message: &[],
+                ended: Some((ended, &json)),
+            };
+            let Some(extension) = self.loaded(ended.plugin()) else {
+                return;
+            };
+            let (judged, emitted) = self.call(
+                OUTCOME,
+                extension,
+                &calling,
+                (&mut hearing, &mut NoPlace),
+                |_| Ok(()),
+            );
+            if matches!(judged, Judged::Quarantined { .. } | Judged::Busy) {
+                self.called("dropped", 1);
+            }
+            if let Some(emitted) = &emitted {
+                let of_a_request = origin.of_a_request();
+                let during = During::Outcome { of_a_request };
+                self.send(emitted, during, &mut hearing);
+            }
+        });
+    }
+
+    /// Counts `calls` to services that ended as `outcome`.
+    fn called(&self, outcome: &'static str, calls: usize) {
+        let labels = [Label::new("outcome", outcome)];
+        self.metrics.add(&SERVICE_CALLS, calls as u64, &labels);
+    }
+
     /// Runs the handlers of `event`, each with `share`, and keeps what those propose that come to
     /// their end. Then, and never while one of them runs, tells of the events that they emitted.
-    fn dispatch(&self, event: &Event, (work, time): (u64, Duration), hearing: &mut Hearing<'_>) {
+    fn dispatch(&self, event: &Event, (work, time): (u64, Duration), hearing: &mut Hearing<'_, S>) {
         let handlers = self.subscriptions.handlers(event.name());
         if handlers.is_empty() {
             return;
@@ -596,7 +814,7 @@ where
 
     /// Tells of what was `emitted` `during` something: of each event all who may hear of
     /// it, before the next. What they emit is refused, so there is no second round.
-    fn send(&self, emitted: &Emitted<'_>, during: During, hearing: &mut Hearing<'_>) {
+    fn send(&self, emitted: &Emitted<'_>, during: During, hearing: &mut Hearing<'_, S>) {
         let plan = Plan::of(emitted, during, &self.subscriptions);
         if plan.part.is_none() && plan.calls > 0 {
             let now = self.began.elapsed();
@@ -641,7 +859,7 @@ where
         told: Told<'_>,
         count: usize,
         calls: impl Iterator<Item = (&'a ExtensionId, Cow<'c, Call>)>,
-        hearing: &mut Hearing<'_>,
+        hearing: &mut Hearing<'_, S>,
     ) -> Vec<Emitted<'a>> {
         let span = tracing::info_span!(
             "whisper.extension.dispatch",
@@ -678,30 +896,34 @@ where
         told: Told<'_>,
         extension: (usize, &'a LoadedExtension<S::Module, C>),
         call: &Call,
-        hearing: &mut Hearing<'_>,
+        hearing: &mut Hearing<'_, S>,
     ) -> Option<Emitted<'a>> {
         let calling = Calling {
-            sandbox: &self.sandbox,
             call,
             message: &[],
+            ended: None,
         };
-        let (judged, emitted) = self.call(told, extension, &calling, hearing, |_| Ok(()));
+        let (judged, emitted) =
+            self.call(told, extension, &calling, (hearing, &mut NoPlace), |_| {
+                Ok(())
+            });
         self.handled(told, outcome(&judged));
         emitted
     }
 
     /// Does what `calling` says with the `extension` at this place, which is `told`, and lets `judge`
-    /// make the result. Gives also what it emitted, if it came to its end and emitted anything.
+    /// make the result. Gives also what it emitted, if it came to its end and emitted anything. While it
+    /// waits for a service, it does so without its place.
     fn call<'a, R>(
         &'a self,
         told: Told<'_>,
         (at, extension): (usize, &'a LoadedExtension<S::Module, C>),
-        calling: &Calling<'_, S>,
-        hearing: &mut Hearing<'_>,
+        calling: &Calling<'_>,
+        (hearing, place): (&mut Hearing<'_, S>, &mut impl HandlerPlace),
         judge: impl FnOnce(&Invocation) -> Result<R, String>,
     ) -> (Judged<R>, Option<Emitted<'a>>) {
         let ports = InvokePorts {
-            sandbox: calling.sandbox,
+            sandbox: hearing.sandbox,
             states: &self.states,
             metrics: &self.metrics,
         };
@@ -715,14 +937,31 @@ where
         // How long a handler took matters for its events, and to a developer.
         let timed = hearing.trace.is_some() || !declared.is_empty();
         let began = timed.then(Instant::now);
-        let mut around = WithMessage {
+        let reach = self.services.as_ref().map(|services| Reach {
+            outbound: &services.outbound,
+            caller: &services.caller,
+            plugin: extension.id(),
+        });
+        let outbound = reach.as_ref().map(|reach| reach.outbound);
+        let mut calls = Handing::new(outbound, extension.id(), hearing.origin);
+        let mut waits = Waits::new(reach, place);
+        let mut around = Around {
             message: calling.message,
+            outcome: calling.ended.map(|(ended, json)| (ended.outcome(), json)),
             kept: &mut collector,
+            calls: &mut calls,
+            waits: &mut waits,
         };
         let judge = |result: &_, _: &_| judge(result);
         let (judged, result) = invoke_judged(&ports, &runs, call, &mut around, now, judge);
+        // It is not its time that a service takes.
         let took = began.map_or(Duration::ZERO, |began| began.elapsed());
+        let took = took.saturating_sub(waits.used());
+        count_waits(&self.metrics, waits.ended());
         let (proposals, events) = collector.into_taken();
+        let end = self.began.elapsed();
+        tell_not_called(&self.states, extension.id(), calls.refused(), end);
+        count_refused(&self.metrics, result.as_ref());
         let outcome = outcome(&judged);
         if matches!(outcome, "quarantined" | "busy") {
             skipped(extension.id(), told.name, outcome);
@@ -735,6 +974,7 @@ where
             self.emitted(events.len(), "discarded");
             return (judged, None);
         }
+        calls.commit();
         let rank = (self.extensions.order.rank(extension.id()), at);
         hearing.collected.add(rank, extension.id(), proposals);
         let work = result.map_or(0, |result| result.work);
@@ -778,6 +1018,33 @@ where
     }
 }
 
+/// `number` as a gauge takes it. None of these is ever so large that it would not be exact.
+fn count(number: usize) -> f64 {
+    u32::try_from(number).map_or(f64::INFINITY, f64::from)
+}
+
+/// Says in the log that a service is paused for a plugin, or works again.
+fn tell_turned(turned: &Turned) {
+    let Turned {
+        plugin,
+        service,
+        turn,
+    } = turned;
+    match turn {
+        Turn::Paused(pause) => tracing::warn!(
+            extension = %plugin,
+            host = %service,
+            seconds = pause.as_secs(),
+            "a service of a plugin fails again and again, and is not called for this time"
+        ),
+        Turn::Works => tracing::info!(
+            extension = %plugin,
+            host = %service,
+            "a service of a plugin works again"
+        ),
+    }
+}
+
 /// Says that the handler of `event` of `extension` did not run, because of `outcome`.
 fn skipped(extension: &ExtensionId, event: &str, outcome: &str) {
     tracing::debug!(%extension, event, outcome, "a handler was skipped");
@@ -794,7 +1061,7 @@ fn proposes<L, C>(extension: &LoadedExtension<L, C>) -> bool {
                 .any(|event| event.phase().allows(HostCall::ResponsePropose)))
 }
 
-impl<S, T, M, X, K, C> RequestPhases for EventBus<S, T, M, X, K, C>
+impl<S, T, M, X, K, C, V> RequestPhases for EventBus<S, T, M, X, K, C, V>
 where
     S: Sandbox + 'static,
     T: ExtensionStates + 'static,
@@ -802,6 +1069,7 @@ where
     X: InsertionMarkup + Send + Sync + 'static,
     K: KeptSnippets + Send + Sync + 'static,
     C: Send + Sync + 'static,
+    V: ServiceCaller,
 {
     type State = RequestEvents;
 
@@ -837,6 +1105,8 @@ where
         let [share, _] = self.shares;
         for event in &state.events {
             let mut hearing = Hearing {
+                sandbox: &self.sandbox,
+                origin: Origin::first(true),
                 path: &state.path,
                 made: false,
                 collected: &mut state.collected,
@@ -852,7 +1122,12 @@ where
         &self.registered
     }
 
-    fn serving(&self, state: &mut Self::State, asked: EndpointAsked) -> EndpointOutcome {
+    fn serving(
+        &self,
+        state: &mut Self::State,
+        asked: EndpointAsked,
+        place: &mut impl HandlerPlace,
+    ) -> EndpointOutcome {
         let EndpointAsked {
             plugin,
             name,
@@ -870,19 +1145,23 @@ where
         };
         // It proposes nothing, as its phase does not allow that.
         let mut hearing = Hearing {
+            sandbox,
+            origin: Origin::first(true),
             path: "",
             made: true,
             collected: &mut state.collected,
             trace: state.trace.as_mut(),
         };
         let calling = Calling {
-            sandbox,
             call: &Call::endpoint(call, &InvocationLimits::STANDARD),
             message: &message,
+            ended: None,
         };
         let judge = |result: &Invocation| endpoints::answer(result, &self.proposing.base);
-        let (judged, emitted) = self.call(ENDPOINT, extension, &calling, &mut hearing, judge);
+        let (judged, emitted) =
+            self.call(ENDPOINT, extension, &calling, (&mut hearing, place), judge);
         if let Some(emitted) = &emitted {
+            hearing.sandbox = &self.sandbox;
             self.send(emitted, During::Endpoint, &mut hearing);
         }
         match judged {
@@ -901,6 +1180,8 @@ where
             let [share, _] = self.shares;
             let event = Event::answering(answer.status, &pairs(&answer.headers));
             let mut hearing = Hearing {
+                sandbox: &self.sandbox,
+                origin: Origin::first(true),
                 path: &state.path,
                 made: true,
                 collected: &mut state.collected,

@@ -11,6 +11,7 @@ use domain::extension::{EventName, ShownText};
 use domain::plugin_event::{
     Declaration, EventShape, LocalEventName, PluginEventName, ValueName, ValueUse,
 };
+use domain::service::{Service, ServiceHost, Services, WrittenKey, WrittenService, WrittenUser};
 use domain::theme::{Route, Routes};
 use testkit::conformance::{folder, toolchain};
 
@@ -107,6 +108,72 @@ fn served() -> Result<Endpoints, String> {
         })
         .collect();
     Endpoints::new(all?).map_err(|conflicts| format!("{conflicts:?}"))
+}
+
+/// The endpoints and the services of the fixture `services`.
+fn called() -> Result<(Endpoints, Services), String> {
+    let get = |path| WrittenEndpoint {
+        method: Some("GET"),
+        path: Some(path),
+        ..WrittenEndpoint::default()
+    };
+    let endpoints = [
+        ("every", get("every")),
+        ("ask", get("ask/{path}")),
+        ("refused", get("refused/{which}")),
+    ];
+    let endpoints: Result<_, String> = endpoints
+        .iter()
+        .map(|(name, written)| {
+            let name = EndpointName::new(name).map_err(|error| error.to_string())?;
+            let read = Endpoint::read(written).map_err(|problems| format!("{problems:?}"))?;
+            Ok((name, read))
+        })
+        .collect();
+    let endpoints = Endpoints::new(endpoints?).map_err(|conflicts| format!("{conflicts:?}"))?;
+    let key = |user, header, bearer, secret| {
+        Some(WrittenKey {
+            bearer,
+            header,
+            user,
+            secret,
+        })
+    };
+    let services = [
+        (
+            "api.mail.example",
+            WrittenService {
+                description: Some("Sends mail."),
+                key: key(None, None, Some("mail"), None),
+                waits: false,
+            },
+        ),
+        (
+            "pay.example:8443",
+            WrittenService {
+                description: Some("Takes payments."),
+                key: key(None, Some("x-api-key"), None, Some("pay")),
+                waits: true,
+            },
+        ),
+        (
+            "printer.example",
+            WrittenService {
+                key: key(Some(WrittenUser("shop")), None, None, Some("printer")),
+                ..WrittenService::default()
+            },
+        ),
+    ];
+    let services: Result<_, String> = services
+        .iter()
+        .map(|(host, written)| {
+            let host = ServiceHost::parse(host).map_err(|error| error.to_string())?;
+            let read = Service::read(written).map_err(|problems| format!("{problems:?}"))?;
+            Ok((host, read))
+        })
+        .collect();
+    let services = Services::new(services?).map_err(|error| error.to_string())?;
+    Ok((endpoints, services))
 }
 
 /// The shape of the event `everything.sent` of the fixture `emitter`: a value of every type, and one more
@@ -220,6 +287,7 @@ fn events_of_plugins(language: Language) -> Result<(), String> {
                 emits,
                 listens,
                 endpoints: None,
+                services: None,
                 routes: None,
             },
         )?;
@@ -240,6 +308,16 @@ fn the_compilers_conform_with_a_theme_in_rust() -> Result<(), String> {
 #[test]
 fn the_compilers_conform_with_endpoints_in_rust() -> Result<(), String> {
     conform(Language::Rust, "endpoints")
+}
+
+#[test]
+fn the_compilers_conform_with_services_in_rust() -> Result<(), String> {
+    conform(Language::Rust, "services")
+}
+
+#[test]
+fn the_compilers_conform_with_services_in_assemblyscript() -> Result<(), String> {
+    conform(Language::AssemblyScript, "services")
 }
 
 #[test]
@@ -283,10 +361,26 @@ fn conform(language: Language, project: &str) -> Result<(), String> {
         optional: vec!["log".to_owned()],
         ..hello("Answers with every status, type, and header, and to every form of proof.")
     };
+    let calls = RawSettings {
+        id: Some("fixtures/services".to_owned()),
+        name: Some("Services".to_owned()),
+        ..answers.clone()
+    };
+    let calls = RawSettings {
+        description: Some("Calls services in every way, and says what comes of it.".to_owned()),
+        ..calls
+    };
     let served = served()?;
+    let (asked, called) = called()?;
+    let endpoints = match project {
+        "endpoints" => Some(&served),
+        "services" => Some(&asked),
+        _ => None,
+    };
     let (settings, handled) = match project {
         "theme-small" => (&small, &BTreeSet::new()),
         "endpoints" => (&answers, &BTreeSet::new()),
+        "services" => (&calls, &BTreeSet::new()),
         _ => (&settings, &handled),
     };
     toolchain::check(
@@ -301,7 +395,8 @@ fn conform(language: Language, project: &str) -> Result<(), String> {
             handled,
             emits: None,
             listens: None,
-            endpoints: (project == "endpoints").then_some(&served),
+            endpoints,
+            services: (project == "services").then_some(&called),
             routes: (project == "theme-small").then_some(&routes),
         },
     )

@@ -1,6 +1,6 @@
-//! The tables of a manifest whose entries the extension names itself: `[emits]`, `[listens]`, and
-//! `[endpoints]` (specs/081-plugin-events contracts/configuration.md, specs/027-plugin-endpoints
-//! contracts/configuration.md).
+//! The tables of a manifest whose entries the extension names itself: `[emits]`, `[listens]`,
+//! `[endpoints]`, and `[services]` (contracts/configuration.md of specs/081-plugin-events,
+//! specs/027-plugin-endpoints, and specs/028-outbound-network).
 
 use std::collections::BTreeMap;
 
@@ -9,7 +9,7 @@ use domain::extension::{Capability, ExtensionKind, Requests};
 
 use crate::configuration::validate::{nested, not_a_table};
 use crate::configuration::walk::{Leaf, Walk, shown};
-use crate::configuration::{Field, Key, Problem, ProblemCode, SourceFile, Value};
+use crate::configuration::{Field, Key, Position, Problem, ProblemCode, SourceFile, Value};
 
 /// How the entries of a table are read, and how problems with them are told.
 #[derive(Clone, Copy, Debug)]
@@ -87,6 +87,30 @@ impl Entries {
         .ok()
     }
 
+    /// Adds to `problems` what is `wrong` with the settings of the entry that `walk` reads, each at its
+    /// place, or else at `place`. What is missing or has the wrong type has a problem already.
+    pub(super) fn tell(
+        &self,
+        walk: &Walk<'_>,
+        place: Option<Position>,
+        wrong: impl Iterator<Item = (&'static str, String)>,
+        problems: &mut Vec<Problem>,
+    ) {
+        let told = problems.iter().filter_map(|one| one.setting.clone());
+        let told: Vec<_> = told.collect();
+        let is_told = |setting: &str| {
+            let part = format!("{setting}.");
+            told.iter()
+                .any(|one| one == setting || one.starts_with(&part))
+        };
+        let wrong = wrong.filter(|(setting, _)| !is_told(setting));
+        problems.extend(wrong.map(|(setting, message)| {
+            let place = walk.leaf(setting).map(|leaf| leaf.node.position).or(place);
+            let found = Problem::new(self.code, walk.file_path(), message).setting(setting);
+            place.map_or(found.clone(), |place| found.at(place))
+        }));
+    }
+
     /// The problem `message` of what `leaf` says, at its place.
     pub(super) fn problem(
         &self,
@@ -107,8 +131,9 @@ pub(super) struct Paired {
     pub(super) capability: Capability,
     /// The table.
     pub(super) table: &'static str,
-    /// What one entry is called.
+    /// What one entry is called, and several.
     pub(super) one: &'static str,
+    pub(super) many: &'static str,
     /// How the reader is told to declare what is missing.
     pub(super) example: &'static str,
     /// The code of a request without an entry.
@@ -128,6 +153,7 @@ impl Paired {
             capability,
             table,
             one,
+            many,
             example,
             code,
         } = *self;
@@ -151,7 +177,7 @@ impl Paired {
             (false, false) => {
                 let code = ProblemCode::CapabilityNotRequested;
                 let message = format!(
-                    "the manifest declares {one}s in `[{table}]`, which needs the capability \
+                    "the manifest declares {many} in `[{table}]`, which needs the capability \
                      `{capability}`, and does not request it"
                 );
                 let help = format!(

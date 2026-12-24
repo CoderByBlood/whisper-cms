@@ -28,6 +28,10 @@ repeat
     :Keep the count of attempts and
     the next moment, then ask;
 
+    |Server|
+    :Connect to the authority, through
+    the proxy if one is named for it;
+
     |Certificate Authority|
     :Take the order, and name a proof
     for each host;

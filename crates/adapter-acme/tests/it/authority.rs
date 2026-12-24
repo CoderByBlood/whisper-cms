@@ -59,7 +59,7 @@ impl Scene {
     }
 
     fn client(&self) -> AcmeAuthority {
-        AcmeAuthority::new(&self.settings(), self.patience)
+        AcmeAuthority::new(&self.settings(), None, self.patience)
     }
 
     fn obtain(
@@ -402,6 +402,7 @@ fn only_the_given_root_is_trusted() {
                 authority_root: Some(path),
                 ..scene.settings()
             },
+            None,
             Patience::default(),
         )
     };
@@ -430,6 +431,7 @@ fn only_the_given_root_is_trusted() {
             contact: None,
             ..scene.settings()
         },
+        None,
         Patience::default(),
     );
     let error = everyone.register().unwrap_err();

@@ -8,6 +8,9 @@ version = "0.1.0"
 dependencies = [
  "application",
  "domain",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
  "instant-acme",
  "jiff 1.1.1",
  "rcgen",
@@ -103,6 +106,24 @@ dependencies = [
  "serde",
  "serde_json",
  "testkit",
+]
+
+[[package]]
+name = "adapter-outbound"
+version = "0.1.0"
+dependencies = [
+ "application",
+ "domain",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "jiff 1.1.1",
+ "rustls",
+ "rustls-platform-verifier",
+ "testkit",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
 ]
 
 [[package]]
@@ -5886,6 +5907,7 @@ dependencies = [
  "adapter-http",
  "adapter-index",
  "adapter-markup",
+ "adapter-outbound",
  "adapter-policy",
  "adapter-sandbox",
  "adapter-secrets",

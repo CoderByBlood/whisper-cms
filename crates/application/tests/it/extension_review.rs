@@ -13,10 +13,11 @@ use domain::extension::{
 };
 use domain::policy::{Grants, PolicySet};
 use domain::proposal::ScriptSources;
+use domain::service::{Service, ServiceGrant, ServiceGrants, ServiceHost, Services};
 use testkit::fakes::FakePackageFiles;
 use testkit::packages::Package;
 
-use crate::support::packages::{Shop, extension, granting, signed};
+use crate::support::packages::{Shop, concluding, extension, granting, signed};
 
 const TOP: &str = "/site/extensions";
 
@@ -201,5 +202,112 @@ fn the_lines_that_grant_scripts_name_their_addresses() {
     assert_eq!(
         lines(&some, &wanted),
         format!("{all}scripts = [\"https://own.example/\"]")
+    );
+}
+
+/// A policy that grants `acme/a` the services at `hosts`, the second of each with whether it may be
+/// waited for.
+fn granting_services(hosts: &[(&str, bool)]) -> PolicySet {
+    let services = hosts.iter().map(|(host, wait)| {
+        ServiceGrant::new(ServiceHost::parse(host).unwrap(), false, true, *wait).unwrap()
+    });
+    let services = ServiceGrants::new(services.collect()).unwrap();
+    let mut capabilities = vec![Capability::CallServices];
+    capabilities.extend(services.waits().then_some(Capability::WaitForServices));
+    let grants = Grants::with_services(
+        extension("acme/a"),
+        capabilities,
+        ScriptSources::default(),
+        services,
+    );
+    granting(&[]).with_grants(vec![grants.unwrap()]).unwrap()
+}
+
+/// A plugin `acme/a` that requires calls to the services `a.example`, and `b.example:81`, for which it
+/// may wait.
+fn calling() -> Package {
+    plugin("acme/a")
+        .requesting(Capability::CallServices, Need::Required)
+        .requesting(Capability::WaitForServices, Need::Optional)
+        .stating("[services.\"a.example\"]\n[services.\"b.example:81\"]\nwait = true\n")
+        .with("module.wasm", &concluding())
+}
+
+/// specs/028-outbound-network contracts/configuration.md, *Policy*.
+#[test]
+fn granted_services_are_compared_with_the_declared_ones() {
+    let packages = [calling()];
+    let told = |hosts: &[(&str, bool)]| {
+        let (problems, notices) = review(&packages, &granting_services(hosts));
+        let notices = notices.into_iter().map(|one| (one.code, one.message));
+        (problems, notices.collect::<Vec<_>>())
+    };
+    let all = [("a.example", false), ("b.example:81", true)];
+    assert_eq!(told(&all), (vec![], vec![]));
+
+    let (problems, notices) = told(&[("a.example", false), ("c.example", false)]);
+    assert_eq!(problems, []);
+    let codes: Vec<_> = notices.iter().map(|(code, _)| *code).collect();
+    let needless = NoticeCode::NeedlessService;
+    let missing = NoticeCode::ServiceNotGranted;
+    assert_eq!(codes, [NoticeCode::OptionalNotGranted, missing, needless]);
+    assert!(notices[1].1.contains("`b.example:81`"), "{notices:?}");
+    assert!(notices[2].1.contains("`c.example`"), "{notices:?}");
+
+    // With no declared service granted, the capability is not granted either.
+    let (problems, notices) = told(&[("c.example", false)]);
+    assert_eq!(problems, [ProblemCode::CapabilityNotGranted]);
+    let codes: Vec<_> = notices.iter().map(|(code, _)| *code).collect();
+    assert_eq!(codes, [needless]);
+}
+
+#[test]
+fn the_lines_that_grant_services_name_their_hosts() {
+    let files =
+        signed(calling()).add_to(FakePackageFiles::default(), &Path::new(TOP).join("acme/a"));
+    let shop = Shop::new(files);
+    let advice = |policy: &PolicySet| {
+        let installed = check_installed(&shop.ports(), Path::new(TOP), Some(policy));
+        let manifest = installed.loaded[0].manifest().clone();
+        grant_advice(policy, &manifest).map(|advice| advice.lines)
+    };
+    let all = [("a.example", false), ("b.example:81", true)];
+    assert_eq!(advice(&granting_services(&all)), None);
+    for policy in [granting(&[]), granting_services(&[("a.example", false)])] {
+        let lines = advice(&policy).unwrap();
+        assert!(
+            lines.ends_with(
+                "[grants.\"acme/a\"]\n\
+                 capabilities = [\"call-services\", \"wait-for-services\"]\n\
+                 services = [\"a.example\", { host = \"b.example:81\", wait = true }]"
+            ),
+            "{lines}"
+        );
+    }
+}
+
+/// A name that the internet does not have is granted as internal, and what the site decided of a host
+/// stays as it is.
+#[test]
+fn the_lines_keep_what_a_site_decided_of_a_service() {
+    let mut manifest = requesting(&[(Capability::CallServices, Need::Required)], &[]);
+    let service = |host: &str| (ServiceHost::parse(host).unwrap(), Service::default());
+    manifest.services = Services::new([service("a.example"), service("mailer:25")].into()).unwrap();
+    let own = ServiceGrant::new(ServiceHost::parse("a.example").unwrap(), true, false, false);
+    let own = ServiceGrants::new(vec![own.unwrap()]).unwrap();
+    let grants = Grants::with_services(
+        extension("acme/a"),
+        vec![Capability::CallServices],
+        ScriptSources::default(),
+        own,
+    );
+    let policy = granting(&[]).with_grants(vec![grants.unwrap()]).unwrap();
+    let lines = grant_advice(&policy, &manifest).unwrap().lines;
+    assert!(
+        lines.ends_with(
+            "services = [{ host = \"a.example\", internal = true, encrypted = false }, \
+             { host = \"mailer:25\", internal = true }]"
+        ),
+        "{lines}"
     );
 }

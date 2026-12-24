@@ -7,8 +7,8 @@ use std::process::Command;
 
 use serde_json::Value;
 use whispercms_test::{
-    Answer, Difference, Error, Expect, Level, Line, Outcome, Plugin, Reply, Report, Step,
-    StepResult, Test, Whisper,
+    Answer, Called, Difference, Error, Expect, Level, Line, Outcome, Plugin, Reply, Report,
+    Service, Step, StepResult, Test, Whisper,
 };
 
 use crate::support::{built, whisper};
@@ -684,4 +684,66 @@ fn every_proof_is_made_and_a_wrong_one_is_refused() {
     let shown = format!("{report:?}{}", report.human());
     assert!(shown.contains("signed more than 5 minutes"), "{shown}");
     assert!(!shown.contains(MADE_UP), "{shown}");
+}
+
+/// Services answer as the test says, with no network, and the report has every call.
+#[test]
+fn a_plugin_calls_services_that_answer_as_the_test_says() {
+    let plugin = built("rust", "services");
+    let test = |name| {
+        let test = plugin.test(name).moment("2026-12-24T10:00:00Z");
+        let test = test.secret("mail", "made-up-1").secret("pay", "made-up-2");
+        test.secret("printer", "made-up-3")
+    };
+    let pay = "pay.example:8443";
+    let answers = Service::answers(pay, 201).called("GET", "/a");
+    let answers = answers.content("ok").answer_header("X-Kind", "b");
+    let expect = Expect::nothing()
+        .content("201|b|-|218|ok\nfailed: timed-out")
+        .refused_calls("malformed", 0);
+    let ask = Step::call("GET", "/ask/a")
+        .service(answers)
+        .service(Service::fails(pay, "timed-out"))
+        .expect(expect);
+    let refused = Expect::nothing()
+        .content("malformed")
+        .refused_calls("malformed", 1);
+    let refused = Step::call("GET", "/refused/key").expect(refused);
+    let report = run(&test("asks").send(ask).send(refused));
+    report.assert_passed();
+    let called = |outcome: &str| Called {
+        host: pay.to_owned(),
+        method: "GET".to_owned(),
+        path: "/a".to_owned(),
+        waited: true,
+        outcome: outcome.to_owned(),
+    };
+    // The start calls nobody: it is out of phase.
+    let steps: Vec<_> = report.steps().iter().filter(|one| one.step > 0).collect();
+    assert_eq!(steps[0].calls, [called("answered"), called("timed-out")]);
+    assert_eq!(steps[1].calls, []);
+    assert_eq!(
+        steps[1].refused_calls,
+        BTreeMap::from([("malformed".to_owned(), 1)])
+    );
+
+    // What a call must be is compared, and what is left over is told.
+    let mail = "api.mail.example";
+    let first = Service::answers(mail, 200)
+        .header("x-kind", "another")
+        .message("no message")
+        .note("no note")
+        .content_type("application/octet-stream")
+        .content_file("Cargo.toml");
+    let report = run(&test("differs").send(Step::call("GET", "/every").service(first)));
+    assert!(!report.passed());
+    let human = report.human();
+    for part in [
+        "services.1.headers.x-kind",
+        "services.1.message",
+        "services.1.note",
+        "expected an entry for each call",
+    ] {
+        assert!(human.contains(part), "{part} is not in {human}");
+    }
 }

@@ -41,6 +41,11 @@ pub fn serving() -> Vec<u8> {
     modules::replying(r#"{"status":204}"#, b"")
 }
 
+/// The module of a plugin that does nothing with the outcomes of its calls to services.
+pub fn concluding() -> Vec<u8> {
+    modules::text("(module (func (export \"whispercms_outcome\") (param i32 i32)))")
+}
+
 /// The ports of a [`Shop`].
 pub type Ports<'a> = CheckPorts<
     'a,
@@ -62,6 +67,7 @@ impl Shop {
             modules: FakeModuleReader::default()
                 .shaping(&modules::echoing(1), modules::echoing_shape())
                 .shaping(&serving(), modules::replying_shape())
+                .shaping(&concluding(), modules::outcome_shape())
                 .shaping(&module("acme/plain"), modules::answering_shape()),
             metrics: FakeMetrics::default(),
             templates: FakeTemplates::default(),

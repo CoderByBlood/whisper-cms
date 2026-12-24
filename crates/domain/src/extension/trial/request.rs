@@ -165,7 +165,7 @@ impl ExpectedReply {
 
 /// `expected` and `found` as a difference shows them: near the first character that is not the same, or how
 /// large they are if one is no text.
-fn near_difference(expected: &[u8], found: &[u8]) -> (String, String) {
+pub(super) fn near_difference(expected: &[u8], found: &[u8]) -> (String, String) {
     let texts = std::str::from_utf8(expected)
         .ok()
         .zip(std::str::from_utf8(found).ok());

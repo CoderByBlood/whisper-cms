@@ -376,6 +376,20 @@ fn failures_wait_longer_take_the_ways_by_turns_and_survive_a_new_start() {
     server.step(&mut keep, day(0) + minutes(11));
     let ways: Vec<ProofWay> = server.orders().into_iter().map(|(way, _)| way).collect();
     assert_eq!(ways, [ProofWay::Tls]);
+    // A proxy that does not lead to the authority is tried again just as soon (specs/028 FR-035).
+    let server = Automatic::new();
+    server.authority.fail(AuthorityError::Proxy {
+        reason: "403".to_owned(),
+    });
+    let mut keep = server.open(&shown);
+    server.step(&mut keep, day(0));
+    let failed = server.step(&mut keep, day(0));
+    let Some(Event::NotObtained { next, .. }) = failed.happened.first() else {
+        panic!("{failed:?}")
+    };
+    assert_eq!(*next, day(0) + minutes(1));
+    server.step(&mut keep, day(0) + minutes(1));
+    assert_eq!(server.orders(), [(ProofWay::Http, false)]);
     // A moment that the authority tells is kept to.
     let server = Automatic::new();
     let mut keep = server.open(&shown);
@@ -560,6 +574,7 @@ fn every_reason_has_its_own_name_and_says_what_is_wrong() {
     ];
     let authority = [
         AuthorityError::Unreachable { reason: text() },
+        AuthorityError::Proxy { reason: text() },
         AuthorityError::TimedOut,
         AuthorityError::Refused {
             reason: text(),

@@ -140,6 +140,46 @@ When a trusted proxy does not send it, the server limits nobody, rather than all
 in its log. Each server counts for itself: behind a proxy that spreads visitors over three servers, a visitor may ask
 three times as much.
 
+### A proxy on the way out
+
+In some networks a server reaches the internet only through a proxy. That is another proxy than the one that
+visitors [come through](#behind-a-proxy). `whisper serve` uses it for two things: the [services that plugins
+call](extensions.md#calling-services), and the authority that gives the server its [automatic
+certificate](https.md#through-a-proxy). Name it in the instance settings:
+
+```toml
+[outbound]
+proxy = "http://proxy.example.lan:3128"
+proxy_user = "whisper"
+direct = ["example.lan", "10.0.0.0/8"]
+```
+
+- `proxy_user` is needed only if the proxy asks for a user. Store the password, which never belongs in a settings file:
+  `whisper secret set outbound.proxy.password --environment production`.
+- `direct` names what is reached without the proxy: hosts, with every host below them, and addresses and networks.
+  Services that the policy grants as [`internal`](extensions.md#services-in-your-own-network) are always called without it.
+- Without `proxy`, the server uses what the variable `HTTPS_PROXY` or `ALL_PROXY` names, also in lower case, but for the hosts in
+  `NO_PROXY`. `proxy = "none"` uses no proxy, whatever the variables say.
+
+The server says at its start which one it uses and what named it, without the user and the password:
+
+```text
+proxy       proxy.example.lan:3128, from `outbound.proxy`
+```
+
+**Nothing goes around a proxy that does not work.** If its address or password cannot be used, the server warns at its start, and
+serves the site. Until that is corrected, calls of plugins fail with `no-proxy`, and no certificate can be obtained. The log says when the
+proxy stops leading to services, and when it leads there again.
+
+Three things to know:
+
+- The server asks the proxy to connect it to a host, and encrypts from itself to that host. The proxy learns the names of the
+  hosts, and nothing else. If your proxy opens encrypted connections to look inside, it can read all of them, the keys of services too. Then the
+  server must also trust the proxy's own authority, among those of its operating system.
+- The proxy looks up the names of hosts, so the server cannot check that a name leads to the internet and not into your network. Let the proxy
+  refuse addresses of your own network.
+- Git and telemetry do not use these settings. `whisper pull` and the export of metrics follow the variables only.
+
 ### Stop a server
 
 Press Ctrl+C, or send `SIGTERM` as service managers do. The server accepts no new visitors, finishes the
@@ -549,7 +589,7 @@ package is run.
 ```text
 $ whisper extension validate gallery
 acme/gallery 1.2.0, a plugin by acme
-requires   host interface ^0.3; this version of WhisperCMS has 0.3.4
+requires   host interface ^0.3; this version of WhisperCMS has 0.3.5
 files      14, 1.3 MB
 signed by  SHA256:OFQ/ueQbrVt02DGMQdRjRubNIMqML7xSQLKEWcTyb24
 package    sha256:7b1912ea579f9ec27edb35d5c1a535076c6384e569778d9f645cacd638c26633
@@ -573,7 +613,9 @@ endpoints
     needs a signature of the form `stripe`, made with the secret `plugin.acme.shop.signing`
 ```
 
-`whisper extension install --replace` also tells how they changed, and warns of one that no longer needs a proof.
+The list `services` has the [services](extensions.md#calling-services) that a plugin calls, each with what it is for, the secret of its key, and what the policy grants or lacks.
+
+`whisper extension install --replace` also tells how endpoints and services changed, and warns of an endpoint that no longer needs a proof.
 
 For a theme with [templates](templates.md), a line after `files` names their
 language and how many there are, such as `templates  jinja, 12 templates`, and the JSON report lists their names. The list

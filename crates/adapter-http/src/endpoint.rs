@@ -24,7 +24,6 @@ use hyper::body::{Body, Bytes, Incoming};
 use hyper::header::{CONTENT_LENGTH, CONTENT_TYPE, ETAG, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, StatusCode};
 use jiff::Timestamp;
-use tokio::sync::Semaphore;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 use tracing::Instrument;
@@ -33,6 +32,7 @@ use crate::budget::Asking;
 use crate::ingress::{Admitted, Preparing, Share};
 use crate::message::{Messages, NotTaken};
 use crate::pages::{self, Page};
+use crate::places::{HandlerPlaces, TakenPlace};
 use crate::range::names;
 use crate::respond::{Answered, Asks, Outcome, PANICKED, Site, asked, facts, show};
 use crate::server::Limits;
@@ -52,8 +52,7 @@ pub(crate) fn places() -> usize {
 pub(crate) struct Endpoints {
     messages: Arc<Messages>,
     message_time: Duration,
-    /// The places of handlers. Who waits for one takes no thread.
-    places: Arc<Semaphore>,
+    places: HandlerPlaces,
     wait: Duration,
     /// When a reason was last said of an endpoint. It cannot grow beyond the endpoints there are.
     /// Interior mutability: requests on every thread are refused.
@@ -65,7 +64,7 @@ impl Endpoints {
         Self {
             messages: Arc::new(Messages::new(limits.messages, limits.visitor_messages)),
             message_time: limits.message_time,
-            places: Arc::new(Semaphore::new(limits.endpoint_places)),
+            places: HandlerPlaces::new(limits.endpoint_places),
             wait: limits.endpoint_wait,
             said: Mutex::default(),
         }
@@ -336,16 +335,18 @@ where
             Some(share) => Some(share.prepare().await),
             None => None,
         };
-        let place = Arc::clone(&endpoints.places).acquire_owned().await;
-        (preparing, place)
+        (preparing, endpoints.places.take().await)
     };
-    let Ok((preparing, place)) = timeout(endpoints.wait, waiting).await else {
+    let Ok((preparing, mut place)) = timeout(endpoints.wait, waiting).await else {
         return Served::refused((Ended::Busy, pages::not_now(Some(SOON))), false);
     };
     let (inside, visiting) = (tracing::Span::current(), Arc::clone(site));
     // It ends, and keeps its place and its message until then, also when the caller leaves.
     let ran = spawn_blocking(move || {
-        let ran = inside.in_scope(|| run(&visiting, &asks.wanted, request, asked, kind));
+        let ran = inside.in_scope(|| {
+            let asked = (asked, &mut place);
+            run(&visiting, &asks.wanted, request, asked, kind)
+        });
         drop((place, taken));
         tell_held(&visiting.metrics, &visiting.endpoints.messages);
         ran
@@ -405,7 +406,7 @@ fn run<A, P: RequestPhases, C, M>(
     site: &Site<A, P, C, M>,
     wanted: &Admitted,
     request: RequestFacts,
-    asked: EndpointAsked,
+    (asked, place): (EndpointAsked, &mut TakenPlace),
     kind: Kind,
 ) -> ((Ended, Page), Option<Applied<P::State>>) {
     let phases = &site.phases;
@@ -424,7 +425,7 @@ fn run<A, P: RequestPhases, C, M>(
         EndpointOutcome::Busy => (Ended::Busy, pages::not_now(Some(SOON))),
     };
     let (answered, (ended, mut page)) =
-        phases.endpoint(proposed, asked, make, |(_, page)| facts(page));
+        phases.endpoint(proposed, asked, place, make, |(_, page)| facts(page));
     let (applied, trace) = phases.apply(answered, Made::Endpoint);
     show(trace, page.headers_mut());
     ((ended, page), Some(applied))

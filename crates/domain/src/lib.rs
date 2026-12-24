@@ -21,6 +21,7 @@ pub mod redirect;
 pub mod repository;
 pub mod secrets;
 mod sensitive;
+pub mod service;
 pub mod serving_way;
 pub mod template;
 pub mod theme;

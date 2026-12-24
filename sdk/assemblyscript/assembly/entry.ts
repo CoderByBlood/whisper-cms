@@ -18,6 +18,7 @@ import { Answer } from "./answer";
 import { Answer as EndpointAnswer, EndpointRequest, readEndpoint } from "./endpoint";
 import { Request, readRequest } from "./theme";
 import { themeAnswer } from "./host";
+import { Outcome, readOutcome } from "./service";
 import { PluginValues } from "./plugin-events";
 import { Kind, MAX_DATA } from "./json";
 import { utf8 } from "./text";
@@ -176,6 +177,22 @@ export function endpoint(number: i32, length: i32, handlers: EndpointHandler[]):
 function unanswered(number: i32, why: string): void {
   log.error("endpoint " + number.toString() + " could not be answered: " + why);
   unreachable();
+}
+
+/** The function of a plugin that is told what came of its calls to services. */
+export type OutcomeHandler = (outcome: Outcome) => void;
+
+/**
+ * Tells `handler` what came of a call to the service numbered `number`, whose data has `length` bytes. What
+ * cannot be read is written to the log, and the invocation traps.
+ */
+export function outcome(number: i32, length: i32, handler: OutcomeHandler): void {
+  const told = readOutcome(length);
+  if (told == null) {
+    log.error("what came of a call to service " + number.toString() + " could not be read");
+    return unreachable();
+  }
+  handler(told);
 }
 
 /** Calls the handler of start, if there is one. */

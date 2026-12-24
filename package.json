@@ -2,7 +2,7 @@
   "name": "@whispercms/sdk",
   "version": "0.1.0",
   "private": true,
-  "description": "The WhisperCMS extension SDK for AssemblyScript: typed events, typed host commands, handlers named after their events, endpoints, and the theme API",
+  "description": "The WhisperCMS extension SDK for AssemblyScript: typed events, typed host commands, handlers named after their events, endpoints, calls to services, and the theme API",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -12,6 +12,7 @@
     "index.ts",
     "entry.ts",
     "endpoint.ts",
+    "service.ts",
     "sdk/assemblyscript/assembly/"
   ],
   "peerDependencies": {

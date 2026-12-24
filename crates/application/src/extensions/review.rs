@@ -6,8 +6,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use domain::extension::{Access, Capability, EXTENSIONS_DIRECTORY, Manifest, Need, PackagePath};
-use domain::policy::{ExtensionId, PolicySet};
+use domain::policy::{ExtensionId, Grants, PolicySet};
 use domain::proposal::ScriptSources;
+use domain::service::ServiceGrant;
 
 use super::InstalledExtensions;
 use super::contents::at;
@@ -38,11 +39,15 @@ pub enum NoticeCode {
     RequestsNotObserved,
     /// Anybody can send messages where the version before needed a proof.
     ProofDropped,
+    /// A service that a plugin may call others beside, and that the site does not grant.
+    ServiceNotGranted,
+    /// A grant of a service that the plugin does not declare.
+    NeedlessService,
 }
 
 impl NoticeCode {
     /// Every kind of notice.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::NeedlessGrant,
         Self::GrantWithoutExtension,
         Self::OptionalNotGranted,
@@ -53,6 +58,8 @@ impl NoticeCode {
         Self::NeverEmitted,
         Self::RequestsNotObserved,
         Self::ProofDropped,
+        Self::ServiceNotGranted,
+        Self::NeedlessService,
     ];
 
     /// The stable name in reports.
@@ -69,6 +76,8 @@ impl NoticeCode {
             Self::NeverEmitted => "never-emitted",
             Self::RequestsNotObserved => "requests-not-observed",
             Self::ProofDropped => "proof-dropped",
+            Self::ServiceNotGranted => "service-not-granted",
+            Self::NeedlessService => "needless-service",
         }
     }
 }
@@ -112,17 +121,20 @@ pub fn review_grants(
             PackagePath::MANIFEST,
         );
         let grants = policy.granted(id);
-        match Access::decide(requests, &grants) {
-            Ok(access) => notices.extend(access.denied().iter().map(|capability| Notice {
-                code: NoticeCode::OptionalNotGranted,
-                file: file.clone(),
-                message: format!(
-                    "the extension `{id}` can use the capability `{capability}`, to {}, and runs \
-                     without it",
-                    capability.allows()
-                ),
-                help: grant_help(policy, manifest),
-            })),
+        match Access::of(manifest, policy.grants_for(id)) {
+            Ok(access) => {
+                notices.extend(access.denied().iter().map(|capability| Notice {
+                    code: NoticeCode::OptionalNotGranted,
+                    file: file.clone(),
+                    message: format!(
+                        "the extension `{id}` can use the capability `{capability}`, to {}, and \
+                         runs without it",
+                        capability.allows()
+                    ),
+                    help: grant_help(policy, manifest),
+                }));
+                notices.extend(without_grant(&file, policy, manifest, &access));
+            }
             Err(missing) => problems.extend(not_granted(&file, policy, manifest, &missing)),
         }
         let needless = grants.iter().filter(|one| !requests.contains_key(one));
@@ -138,6 +150,7 @@ pub fn review_grants(
                  extension does not have it unnoticed"
             ),
         }));
+        notices.extend(needless_services(&file, policy, manifest));
     }
     let there = |id: &ExtensionId| {
         let place = format!("{EXTENSIONS_DIRECTORY}/{id}");
@@ -158,6 +171,55 @@ pub fn review_grants(
         ),
     }));
     (problems, notices)
+}
+
+/// The services that the plugin of `manifest`, which is in `file`, declares and may not call, though
+/// `access` lets it call others.
+fn without_grant(
+    file: &Path,
+    policy: &PolicySet,
+    manifest: &Manifest,
+    access: &Access,
+) -> Vec<Notice> {
+    if access.services().is_empty() {
+        return Vec::new();
+    }
+    let declared = manifest.services.all().keys();
+    let missing = declared.filter(|host| access.services().get(host).is_none());
+    missing
+        .map(|host| Notice {
+            code: NoticeCode::ServiceNotGranted,
+            file: file.to_owned(),
+            message: format!(
+                "the extension `{}` calls the service `{host}`, and the policy of this site does \
+                 not grant it: every such call is refused",
+                manifest.id()
+            ),
+            help: grant_help(policy, manifest),
+        })
+        .collect()
+}
+
+/// The services that `policy` grants the plugin of `manifest`, which is in `file`, and that it does not
+/// declare.
+fn needless_services(file: &Path, policy: &PolicySet, manifest: &Manifest) -> Vec<Notice> {
+    let id = manifest.id();
+    let granted = policy.grants_for(id).into_iter();
+    let granted = granted.flat_map(|grants| grants.services().iter());
+    let needless = granted.filter(|one| !manifest.services.all().contains_key(one.host()));
+    needless
+        .map(|one| Notice {
+            code: NoticeCode::NeedlessService,
+            file: file.to_owned(),
+            message: format!(
+                "the policy lets `{id}` call the service `{}`, which the extension does not declare",
+                one.host()
+            ),
+            help: format!(
+                "delete it from `services` of `[grants.\"{id}\"]` in the policy, or correct the host"
+            ),
+        })
+        .collect()
 }
 
 /// The problems that the extension of `manifest`, which is in `file`, requires `missing`, which
@@ -209,8 +271,18 @@ impl fmt::Display for GrantAdvice {
 #[must_use]
 pub fn grant_advice(policy: &PolicySet, manifest: &Manifest) -> Option<GrantAdvice> {
     let (id, requests) = (manifest.id(), &manifest.capabilities);
-    let grants = policy.granted(id);
-    if requests.keys().all(|one| grants.contains(one)) {
+    let grants = policy.grants_for(id);
+    let access = Access::of(manifest, grants).ok();
+    // Of services, one that is granted is enough for the capability, and not for the plugin.
+    let whole = |access: &Access| {
+        let services = manifest.services.all().keys();
+        access.denied().is_empty()
+            && services
+                .filter(|host| access.services().get(host).is_none())
+                .count()
+                == 0
+    };
+    if access.as_ref().is_some_and(whole) {
         return None;
     }
     // While there is one capability, an extension that lacks one has no entry yet that this would
@@ -233,11 +305,29 @@ pub fn grant_advice(policy: &PolicySet, manifest: &Manifest) -> Option<GrantAdvi
         .contains_key(&Capability::AddScripts)
         .then(|| script_lines(&policy.scripts(id), &manifest.scripts));
     let lines = format!(
-        "{head}{optional}[grants.\"{id}\"]\ncapabilities = [{}]{}",
+        "{head}{optional}[grants.\"{id}\"]\ncapabilities = [{}]{}{}",
         names.join(", "),
-        scripts.unwrap_or_default()
+        scripts.unwrap_or_default(),
+        service_lines(grants, manifest)
     );
     Some(GrantAdvice { action, lines })
+}
+
+/// The line that grants every service that `manifest` declares, those that `grants` has as they are but
+/// for the right to wait.
+fn service_lines(grants: Option<&Grants>, manifest: &Manifest) -> String {
+    let declared = manifest.services.all().iter();
+    let services: Vec<_> = declared
+        .map(|(host, service)| {
+            let granted = grants.and_then(|grants| grants.services().get(host));
+            ServiceGrant::wanted(host, service, granted).to_string()
+        })
+        .collect();
+    if services.is_empty() {
+        String::new()
+    } else {
+        format!("\nservices = [{}]", services.join(", "))
+    }
 }
 
 /// The lines that grant scripts: from what is `granted` already, or else from what is `wanted`.

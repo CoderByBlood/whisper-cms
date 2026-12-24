@@ -24,7 +24,7 @@ const HEALTH: &str = "/_whisper/health";
 
 /// A site that will be served at `listen`, and the authority that gives it certificates.
 pub struct Scene {
-    site: Site,
+    pub site: Site,
     pub authority: AcmeServer,
     pub listen: SocketAddr,
 }
@@ -44,7 +44,7 @@ impl Scene {
     }
 
     /// Asks for a certificate, with more lines in the table.
-    fn settings(&self, more: &str) {
+    pub fn settings(&self, more: &str) {
         let directory = self.authority.address();
         self.site.server_settings(&format!(
             "[server.automatic_certificate]\naccept_terms = true\nauthority = \"{directory}\"\n\

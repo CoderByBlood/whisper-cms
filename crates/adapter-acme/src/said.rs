@@ -15,6 +15,9 @@ const KIND: &str = "urn:ietf:params:acme:error:";
 /// which the library does not pass on.
 const RETRY_AFTER: &str = "retry after ";
 
+/// What the library writes before why a proxy opened no tunnel. It has no type for it that others can name.
+const TUNNEL: &str = "tunnel error: ";
+
 /// The error for an answer that cannot be used for `reason`.
 pub(crate) fn unusable(reason: &str) -> AuthorityError {
     AuthorityError::Invalid {
@@ -34,8 +37,12 @@ pub(crate) fn said(error: &Error) -> AuthorityError {
             }
         }
         Error::Hyper(_) | Error::Other(_) | Error::Http(_) | Error::InvalidUri(_) => {
-            AuthorityError::Unreachable {
-                reason: causes(error),
+            let reason = causes(error);
+            match reason.split_once(TUNNEL) {
+                Some((_, reason)) => AuthorityError::Proxy {
+                    reason: reason.to_owned(),
+                },
+                None => AuthorityError::Unreachable { reason },
             }
         }
         error => unusable(&error.to_string()),

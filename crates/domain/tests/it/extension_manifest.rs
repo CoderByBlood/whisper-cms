@@ -14,6 +14,7 @@ use domain::plugin_event::{
 };
 use domain::policy::ExtensionId;
 use domain::proposal::{AcceptanceRule, AcceptanceRules, Place, ScriptSources};
+use domain::service::{Service, ServiceHost, Services, WrittenKey, WrittenService};
 use domain::template::TemplateLanguage;
 use domain::theme::{Route, Routes};
 
@@ -105,9 +106,9 @@ fn a_range_that_excludes_the_host_says_who_has_to_be_updated() -> TestResult {
 
 #[test]
 fn the_host_interface_has_a_version_of_its_own() {
-    assert_eq!(HostInterface::CURRENT.to_string(), "0.3.4");
+    assert_eq!(HostInterface::CURRENT.to_string(), "0.3.5");
     // What was made for each version before still works.
-    for range in ["^0.3", "^0.3.1", "^0.3.2", "^0.3.3", "^0.3.4"] {
+    for range in ["^0.3", "^0.3.1", "^0.3.2", "^0.3.3", "^0.3.4", "^0.3.5"] {
         let given = HostRequirement::parse(range).map(|range| range.check(&HostInterface::CURRENT));
         assert_eq!(given, Ok(Ok(())), "{range}");
     }
@@ -372,5 +373,50 @@ fn a_manifest_has_the_endpoints_of_a_plugin() -> TestResult {
         proof = { signature = \"stripe\", secret = \"signing\" }\n";
     let text = manifest.to_toml();
     assert!(text.ends_with(expected), "{text}");
+    Ok(())
+}
+
+/// specs/028-outbound-network contracts/configuration.md, *Manifest*.
+#[test]
+fn a_manifest_has_the_services_of_a_plugin() -> TestResult {
+    let mut manifest = Manifest::new(
+        ExtensionId::parse("acme/shop")?,
+        ExtensionVersion::parse("0.1.0")?,
+        ExtensionKind::Plugin,
+        HostRequirement::parse("^0.3.5")?,
+    )?;
+    let without = manifest.to_toml();
+    assert!(!without.contains("services"), "{without}");
+    let mail = WrittenService {
+        description: Some("Sends a \"mail\"."),
+        key: Some(WrittenKey {
+            bearer: Some("mail"),
+            ..WrittenKey::default()
+        }),
+        waits: false,
+    };
+    let payments = WrittenService {
+        waits: true,
+        ..WrittenService::default()
+    };
+    let read = |host, written| Some((ServiceHost::parse(host).ok()?, Service::read(written).ok()?));
+    let all = [
+        read("pay.example:8443", &payments),
+        read("api.mail.example", &mail),
+    ];
+    manifest.services = Services::new(all.into_iter().flatten().collect())?;
+    let expected = "host_interface = \"^0.3.5\"\n\n\
+        [services.\"api.mail.example\"]\ndescription = \"Sends a \\\"mail\\\".\"\n\
+        key = { bearer = \"mail\" }\n\n\
+        [services.\"pay.example:8443\"]\nwait = true\n";
+    let text = manifest.to_toml();
+    assert!(text.ends_with(expected), "{text}");
+
+    // Who learns of nobody can tell nothing of them.
+    assert!(!manifest.tells_of_visitors());
+    manifest.capabilities = [(Capability::ServeEndpoints, Need::Optional)].into();
+    assert!(manifest.tells_of_visitors());
+    manifest.services = Services::default();
+    assert!(!manifest.tells_of_visitors());
     Ok(())
 }

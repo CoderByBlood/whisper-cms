@@ -1,9 +1,12 @@
-//! The commands of host interface 0.3.4 and their results (docs/guide/extensions.md, *Functions*).
+//! The commands of host interface 0.3.5 and their results (docs/guide/extensions.md, *Functions*).
 
 use std::fmt;
 
 use crate::plugin_event::message;
-use crate::{EmitError, Emits, Event, Insert, Proposal, Propose, ProposeError, Script};
+use crate::{
+    Awaited, CallFailure, CallRefusal, EmitError, Emits, Event, Insert, Outcome, Proposal, Propose,
+    ProposeError, Script, Service, ServiceAnswer, ServiceRequest, WaitError,
+};
 
 /// How much a line of the log matters.
 ///
@@ -200,6 +203,65 @@ pub trait Host {
         -2
     }
 
+    /// `whispercms:services.call`: hands over the call that the JSON `head` and the `message` say, and
+    /// returns `0` when it was taken, and otherwise the number of a [`CallRefusal`]. A host that does not
+    /// have the function grants nothing.
+    fn write_call(&self, head: &[u8], message: &[u8]) -> i32 {
+        let _ = (head, message);
+        -2
+    }
+
+    /// `whispercms:services-wait.wait`: does so, and returns when the call has ended.
+    fn write_wait(&self, head: &[u8], message: &[u8]) -> i32 {
+        let _ = (head, message);
+        -2
+    }
+
+    /// `whispercms:services.outcome`: copies the data of the outcome that is handled, or of the last call
+    /// that was waited for, into `into`, if it is large enough, and returns its length either way.
+    fn read_outcome(&self, into: &mut [u8]) -> i32 {
+        let _ = into;
+        -1
+    }
+
+    /// `whispercms:services.content`: does so with the content of the answer.
+    fn read_content(&self, into: &mut [u8]) -> i32 {
+        let _ = into;
+        -1
+    }
+
+    /// Hands over a call to `service`, which the server makes after all handlers of the current event
+    /// have run. The handler of `services` in [`plugin!`](crate::plugin) is told what came of it. If this
+    /// handler fails, the call is not made.
+    ///
+    /// # Errors
+    ///
+    /// [`CallRefusal`], when the host did not take it.
+    fn call<S: Service>(&self, service: &S, request: ServiceRequest) -> Result<(), CallRefusal> {
+        let _ = service;
+        CallRefusal::result(self.write_call(&request.head_for(S::HOST), &request.message))
+    }
+
+    /// Calls `service`, and waits for its answer, which only the handler of an endpoint may, for 2.5
+    /// seconds in all. The call is not repeated.
+    ///
+    /// # Errors
+    ///
+    /// [`WaitError`], when the host did not take the call, or there is no answer.
+    fn wait<S: Awaited>(
+        &self,
+        service: &S,
+        request: ServiceRequest,
+    ) -> Result<ServiceAnswer, WaitError> {
+        let _ = service;
+        CallRefusal::result(self.write_wait(&request.head_for(S::HOST), &request.message))
+            .map_err(WaitError::Refused)?;
+        // The host has an outcome now, and it is one that the SDK knows.
+        read_outcome(self, 0)
+            .map_or(Err(CallFailure::Other), Outcome::answer)
+            .map_err(WaitError::Failed)
+    }
+
     /// Sends `event` to the plugins that listen to it, after all handlers of the current event have
     /// run. If this handler fails, it is not sent.
     ///
@@ -277,6 +339,14 @@ pub(crate) fn read_event<E: Event, H: Host + ?Sized>(
     capacity: usize,
 ) -> Result<E, ReadError> {
     read_data(host, capacity).and_then(|data| E::from_json(&data))
+}
+
+/// Reads the outcome of a call, whose data should have `capacity` bytes, with its content.
+pub(crate) fn read_outcome<H: Host + ?Sized>(host: &H, capacity: usize) -> Option<Outcome> {
+    let told = read_all(capacity, |into| host.read_outcome(into)).ok()?;
+    Outcome::read(&told, |bytes| {
+        read_all(bytes, |into| host.read_content(into))
+    })
 }
 
 /// Reads the event's data, which should have `capacity` bytes.

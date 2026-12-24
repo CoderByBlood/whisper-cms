@@ -7,12 +7,14 @@
 
 mod fingerprint;
 mod invalid;
+mod outbound;
 mod settings;
 pub(crate) mod site;
 mod state;
 
 pub use fingerprint::Fingerprint;
 pub use invalid::InvalidValue;
+pub use outbound::{DirectHosts, OutboundSettings, ProxyAddress, ProxyUser};
 pub use settings::{
     InstanceSettings, KeySourceSettings, RemoteAddress, RepositorySource, ServerSettings,
     SiteDirectory,

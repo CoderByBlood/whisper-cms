@@ -18,6 +18,7 @@ use domain::repository::CommitId;
 use super::fields::site_fields;
 use super::html::site_html;
 use super::ingress::{site_cors, site_rate_limit, trusted_proxies};
+use super::outbound::outbound;
 use super::permalinks::{base_of, same_base, site_permalinks};
 use super::redirects::site_redirects;
 use super::serving;
@@ -531,6 +532,7 @@ pub fn validate_settings(
         &mut problems,
     );
     let server = server_settings(walk.as_ref(), overrides, &directory, &mut problems);
+    let outbound = outbound(walk.as_ref(), &mut problems);
     if walk.is_none() && site_directory.is_none() && problems.is_empty() {
         problems.push(
             Problem::new(
@@ -550,7 +552,8 @@ pub fn validate_settings(
                 .with_repository_certificate(certificate)
                 .with_trusted_commit(trusted)
                 .with_secrets(secrets)
-                .with_server(server))
+                .with_server(server)
+                .with_outbound(outbound))
         }
         _ => Err(Invalid::new(problems)),
     }

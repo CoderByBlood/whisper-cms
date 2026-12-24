@@ -8,6 +8,9 @@ use std::fmt;
 pub enum Capability {
     /// To propose scripts from granted addresses. It takes [`Self::ProposeResponses`] too.
     AddScripts,
+    /// To call services of others that the grant names, for plugins (specs/028-outbound-network
+    /// research R1).
+    CallServices,
     /// To send events to other plugins (specs/081-plugin-events FR-020).
     EmitEvents,
     /// To write lines to the site's log.
@@ -20,18 +23,22 @@ pub enum Capability {
     ReadContent,
     /// To answer at addresses of its own, for plugins (specs/027-plugin-endpoints research R2).
     ServeEndpoints,
+    /// To let its endpoints wait for services, for plugins. It takes [`Self::CallServices`] too.
+    WaitForServices,
 }
 
 impl Capability {
     /// Every capability there is.
     pub const ALL: &'static [Self] = &[
         Self::AddScripts,
+        Self::CallServices,
         Self::EmitEvents,
         Self::Log,
         Self::ObserveRequests,
         Self::ProposeResponses,
         Self::ReadContent,
         Self::ServeEndpoints,
+        Self::WaitForServices,
     ];
 
     /// The name in manifests and in the policy.
@@ -45,6 +52,8 @@ impl Capability {
             Self::AddScripts => "add-scripts",
             Self::EmitEvents => "emit-events",
             Self::ServeEndpoints => "serve-endpoints",
+            Self::CallServices => "call-services",
+            Self::WaitForServices => "wait-for-services",
         }
     }
 
@@ -73,6 +82,8 @@ impl Capability {
             Self::AddScripts => Some("whispercms:script"),
             Self::EmitEvents => Some("whispercms:plugin-events"),
             Self::ServeEndpoints => Some("whispercms:endpoint"),
+            Self::CallServices => Some("whispercms:services"),
+            Self::WaitForServices => Some("whispercms:services-wait"),
         }
     }
 
@@ -99,6 +110,12 @@ impl Capability {
             }
             Self::ServeEndpoints => {
                 "answer at addresses of its own, to which anybody on the internet can send messages"
+            }
+            Self::CallServices => {
+                "send what it knows to the services named in the grant, and get their answers"
+            }
+            Self::WaitForServices => {
+                "let callers of its endpoints wait up to 3 seconds for these services"
             }
         }
     }

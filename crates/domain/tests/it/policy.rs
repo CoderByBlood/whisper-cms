@@ -11,6 +11,7 @@ use domain::policy::{
     RuleId, Scope, SignerRule, SigningKey, Status, SystemIdentity,
 };
 use domain::proposal::ScriptSources;
+use domain::service::{ServiceGrant, ServiceGrants, ServiceHost};
 
 type TestResult = Result<(), InvalidValue>;
 
@@ -1208,5 +1209,81 @@ fn a_grant_for_scripts_names_their_addresses() -> TestResult {
         print(&["https://a.example/"])?,
         print(&["https://a.example/js/"])?
     );
+    Ok(())
+}
+
+/// specs/028-outbound-network contracts/configuration.md, *Policy*.
+#[test]
+fn a_grant_for_services_names_their_hosts() -> TestResult {
+    use Capability::{CallServices, Log, WaitForServices};
+    let id = ExtensionId::parse("acme/shop")?;
+    let services = |list: &[(&str, bool, bool)]| {
+        let one = |(host, internal, wait): &(&str, bool, bool)| {
+            ServiceGrant::new(ServiceHost::parse(host)?, *internal, true, *wait)
+        };
+        let all = list.iter().map(one).collect::<Result<_, _>>()?;
+        ServiceGrants::new(all).map_err(|(_, error)| error)
+    };
+    let of = |capabilities: &[Capability], services| {
+        let scripts = ScriptSources::default();
+        Grants::with_services(id.clone(), capabilities.to_vec(), scripts, services)
+    };
+    let some = services(&[("a.example", false, false)])?;
+    let waits = services(&[("a.example", false, false), ("b.example", false, true)])?;
+    let given = of(&[CallServices, WaitForServices], waits.clone())?;
+    assert_eq!(given.services(), &waits);
+    assert!(log_for("acme/shop")?.services().is_empty());
+    for (capabilities, services) in [
+        (&[CallServices][..], ServiceGrants::default()),
+        (&[Log], some.clone()),
+        (&[CallServices, WaitForServices], some.clone()),
+        (&[CallServices], waits.clone()),
+        (&[WaitForServices], waits.clone()),
+        (&[WaitForServices], ServiceGrants::default()),
+    ] {
+        let refused = of(capabilities, services);
+        assert!(
+            matches!(refused, Err(InvalidValue::Malformed { .. })),
+            "{capabilities:?}"
+        );
+    }
+    // Two servers that grant other hosts, or grant them otherwise, do not decide the same.
+    let print = |list: &[(&str, bool, bool)]| {
+        let policy = with_grants(vec![of(&[CallServices], services(list)?)?])?;
+        let policy = policy.map_err(|mut errors| errors.remove(0))?;
+        assert_eq!(policy.grants_for(&id).map(Grants::extension), Some(&id));
+        Ok::<_, InvalidValue>(policy.fingerprint(&[]))
+    };
+    let prints = [
+        print(&[("a.example", false, false)])?,
+        print(&[("a.example", true, false)])?,
+        print(&[("a.example:8443", false, false)])?,
+    ];
+    assert_eq!(BTreeSet::from(prints).len(), 3);
+    Ok(())
+}
+
+#[test]
+fn a_grant_of_a_service_is_written_as_in_the_policy() -> TestResult {
+    for (host, internal, encrypted, wait, text) in [
+        ("a.example", false, true, false, r#""a.example""#),
+        (
+            "a.example",
+            false,
+            true,
+            true,
+            r#"{ host = "a.example", wait = true }"#,
+        ),
+        (
+            "mailer:8025",
+            true,
+            false,
+            true,
+            r#"{ host = "mailer:8025", internal = true, encrypted = false, wait = true }"#,
+        ),
+    ] {
+        let grant = ServiceGrant::new(ServiceHost::parse(host)?, internal, encrypted, wait)?;
+        assert_eq!(grant.to_string(), text);
+    }
     Ok(())
 }

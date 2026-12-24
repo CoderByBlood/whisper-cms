@@ -4,6 +4,7 @@
 use crate::HOST_INTERFACE;
 use crate::endpoint::DeclaredEndpoint;
 use crate::plugin_event::{Declared, of_another};
+use crate::service::DeclaredService;
 
 /// The name of each event as `plugin!` takes it and as a manifest has it, in the order of their
 /// numbers.
@@ -20,12 +21,12 @@ const EVENTS: [(&str, &str); 6] = [
 pub(crate) const HOST_KEY: &str = "host-interface=";
 
 /// The length of the section of a plugin whose table names `handled`, `start` among them or not, and
-/// which emits and listens to `events` and answers at `endpoints`.
+/// which emits and listens to `events`, answers at `endpoints`, and calls `services`.
 ///
 /// ```
 /// use whispercms::__private::section_len;
 ///
-/// assert_eq!(section_len(&["start"], &[], &[]), "host-interface=^0.3\n".len());
+/// assert_eq!(section_len(&["start"], &[], &[], &[]), "host-interface=^0.3\n".len());
 /// ```
 #[doc(hidden)]
 #[must_use]
@@ -33,9 +34,10 @@ pub const fn section_len(
     handled: &[&str],
     events: &[Declared],
     endpoints: &[DeclaredEndpoint],
+    services: &[DeclaredService],
 ) -> usize {
     let mut length = HOST_KEY.len() + HOST_INTERFACE.len() + 1;
-    length += declared_len(events) + endpoints_len(endpoints);
+    length += declared_len(events) + endpoints_len(endpoints) + services_len(services);
     let mut events: &[(&str, &str)] = &EVENTS;
     while let [(name, event), rest @ ..] = events {
         if names(handled, name) {
@@ -51,15 +53,16 @@ pub const fn section_len(
 /// what the manifest says of each of `events`: `emits <name>` or `listens <name>`, `about <text>` for each
 /// line of its comment, and `value <name> <type>` for each value. Then it says so of each of `endpoints`:
 /// `endpoint <name>`, `about`, `method <method>`, `path <path>`, `header <name>` for each,
-/// `largest-message <bytes>`, `signature <form>` or `token <header>`, and `secret <name>`. `N` is
-/// [`section_len`] of all; a shorter section is cut.
+/// `largest-message <bytes>`, `signature <form>` or `token <header>`, and `secret <name>`; and of each
+/// of `services`: `service <host>`, `about`, `bearer <secret>`, or `header <name>` or `user <name>` with
+/// `secret <name>`, and `wait true`. `N` is [`section_len`] of all; a shorter section is cut.
 ///
 /// ```
 /// use whispercms::__private::section;
 ///
 /// let handled = ["system_stopping", "start", "request_received"];
 /// assert_eq!(
-///     &section::<53>(&handled, &[], &[]),
+///     &section::<53>(&handled, &[], &[], &[]),
 ///     b"host-interface=^0.3\nrequest.received\nsystem.stopping\n"
 /// );
 /// ```
@@ -69,6 +72,7 @@ pub const fn section<const N: usize>(
     handled: &[&str],
     declared: &[Declared],
     endpoints: &[DeclaredEndpoint],
+    services: &[DeclaredService],
 ) -> [u8; N] {
     let mut section = [0; N];
     let mut rest: &mut [u8] = &mut section;
@@ -84,7 +88,8 @@ pub const fn section<const N: usize>(
         events = more;
     }
     let rest = declare(rest, declared);
-    let _ = declare_endpoints(rest, endpoints);
+    let rest = declare_endpoints(rest, endpoints);
+    let _ = declare_services(rest, services);
     section
 }
 
@@ -237,6 +242,68 @@ const fn declare_endpoints<'a>(
             section = put_all(section, SECRET, secret);
         }
         endpoints = more;
+    }
+    section
+}
+
+/// How the lines of a service begin.
+const SERVICE: &str = "service ";
+const BEARER: &str = "bearer ";
+const USER: &str = "user ";
+/// The line of one that is waited for.
+const WAIT: &str = "wait true\n";
+
+/// How the key of a service is written: how its first line begins, and what is in it, and the name of
+/// the secret, if it is on a line of its own.
+const fn key(
+    service: &DeclaredService,
+) -> Option<(&'static str, &'static str, Option<&'static str>)> {
+    match (service.bearer, service.header, service.user) {
+        (Some(secret), _, _) => Some((BEARER, secret, None)),
+        (_, Some((header, secret)), _) => Some((HEADER, header, Some(secret))),
+        (_, _, Some((user, secret))) => Some((USER, user, Some(secret))),
+        (None, None, None) => None,
+    }
+}
+
+/// The length of what [`declare_services`] writes for `services`.
+const fn services_len(mut services: &[DeclaredService]) -> usize {
+    let mut length = 0;
+    while let [service, more @ ..] = services {
+        length += SERVICE.len() + service.host.len() + 1;
+        length += about_len(service.about);
+        if let Some((begins, by, secret)) = key(service) {
+            length += begins.len() + by.len() + 1;
+            if let Some(secret) = secret {
+                length += SECRET.len() + secret.len() + 1;
+            }
+        }
+        if service.wait {
+            length += WAIT.len();
+        }
+        services = more;
+    }
+    length
+}
+
+/// Writes what the manifest says of `services` at the beginning of `section`, and gives the rest.
+const fn declare_services<'a>(
+    mut section: &'a mut [u8],
+    mut services: &[DeclaredService],
+) -> &'a mut [u8] {
+    while let [service, more @ ..] = services {
+        section = put_all(section, SERVICE, service.host);
+        section = put_about(section, service.about);
+        if let Some((begins, by, secret)) = key(service) {
+            section = put_all(section, begins, by);
+            if let Some(secret) = secret {
+                section = put_all(section, SECRET, secret);
+            }
+        }
+        if service.wait {
+            section = put(section, WAIT);
+        }
+        services = more;
     }
     section
 }

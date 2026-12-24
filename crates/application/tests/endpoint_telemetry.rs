@@ -5,6 +5,7 @@
 
 #![expect(clippy::unwrap_used, reason = "test helpers: a failure fails the test")]
 
+use application::extensions::outbound::NoPlace;
 use application::extensions::{
     AnswerFacts, EndpointAsked, EndpointOutcome, Invocation, Keys, Registered, Reply, RequestFacts,
     RequestPhases, endpoint_table,
@@ -55,7 +56,7 @@ fn captured(gave: Invocation) -> Captured {
             status: 200,
             headers: vec![],
         };
-        let _ = bus.endpoint(proposed, asked, |outcome| outcome, facts);
+        let _ = bus.endpoint(proposed, asked, &mut NoPlace, |outcome| outcome, facts);
     });
     captured.metrics = bus.metrics().recorded();
     let text = format!("{captured:?}");

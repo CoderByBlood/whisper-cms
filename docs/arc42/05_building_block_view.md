@@ -8,7 +8,7 @@
 ### **Purpose**
 WhisperCMS delivers a secure, extensible architecture for content modeling, publishing, and site delivery. It is divided into **core**, **extension**, and **interface** layers, all governed by strict safety and abstraction rules.
 
-Extensions may be **agentic**: they may contain agents that work with AI models. WhisperCMS hosts those agents in the extension's sandbox, but no model interaction takes place inside the request/response cycle.
+Extensions may be **agentic**: they may contain agents that work with AI models. WhisperCMS hosts those agents in the extension's sandbox, but no page request performs or waits for a model interaction.
 
 Building blocks in this section are named by role. Technology selections are recorded in sections 04 and 09; the only technologies named here are Rust, Git, and WebAssembly. Data store engines are chosen per store and recorded in feature plans.
 
@@ -71,7 +71,7 @@ The building blocks map onto concentric circles of crates. Source-code dependenc
 | ------ | ------ | -------- |
 | **Domain** | `domain` | Entities, value objects, and domain rules. Pure; no I/O, async runtime, framework, or storage-engine crates. |
 | **Application** | `application` | Use cases and the ports they need, e.g. `ContentRepository`, `IndexStore`, `ProposalQueue`, `Clock`, `Sandbox`, plus the event bus and the trait `RequestPhases`. |
-| **Adapters** | `adapter-telemetry`, `adapter-config`, `adapter-git`, `adapter-policy`, `adapter-secrets`, `adapter-signing`, `adapter-wasm`, `adapter-sandbox`, `adapter-index`, `adapter-markup`, `adapter-templates`, `adapter-cache`, `adapter-ops`, `adapter-http`, `adapter-acme`, `adapter-toolchain`, `adapter-models`, … | One crate per external concern, each implementing application ports. Runtime adapters (extension host, template engine, agent runtime) are adapter crates too; the model gateway and policy engine are outbound adapters. The next table describes most of them. |
+| **Adapters** | `adapter-telemetry`, `adapter-config`, `adapter-git`, `adapter-policy`, `adapter-secrets`, `adapter-signing`, `adapter-wasm`, `adapter-sandbox`, `adapter-index`, `adapter-markup`, `adapter-templates`, `adapter-cache`, `adapter-ops`, `adapter-http`, `adapter-acme`, `adapter-outbound`, `adapter-toolchain`, `adapter-models`, … | One crate per external concern, each implementing application ports. Runtime adapters (extension host, template engine, agent runtime) are adapter crates too; the model gateway and policy engine are outbound adapters. The next table describes most of them. |
 | **Binaries** | server, admin clients, CLI | Composition roots that choose and wire concrete adapters. |
 | **Test kit** | `testkit` | In-memory fakes of the ports and their conformance suites. Depends on `domain` and `application`; other crates use it only as a dev-dependency, so it is never part of a shipped binary (AD-035). |
 | **Extension SDKs** | `sdk` (`whispercms`), `sdk-test` (`whispercms-test`), and the AssemblyScript package `@whispercms/sdk` | The guest SDKs that authors build plugins with, and the test library of the Rust one (AD-087). Outside the circles, in a role of their own, `sdk`: they depend on no workspace crate, and no workspace crate may depend on them, so the server never links guest code. The only `unsafe` is `sdk`'s bridge to the host interface, which runs only in WebAssembly (5.9). |
@@ -85,13 +85,14 @@ The building blocks map onto concentric circles of crates. Source-code dependenc
 | `adapter-policy` | Implements the `PolicyEngine` port with Cedar (AD-046). |
 | `adapter-markup` | Implements the `ContentMarkup` port: it turns a body into safe HTML with `comrak` and `ammonia`, and reports what in a body is not permitted (AD-060). It also cleans the HTML that plugins propose, and finds the four places of a finished page where insertions go (AD-097). |
 | `adapter-http` | The web server: its ingress controller admits or refuses each request (AD-068), and it asks the `Answers` trait of `application::serving` what each admitted address answers (AD-065), and takes each request through the phases of `RequestPhases`, which it is generic over (AD-081). |
+| `adapter-outbound` | The only way of plugins to other hosts: makes one attempt of a call that `application` decided on, through the port `ServiceCaller`. It looks the name up, calls only an address that it checked, encrypts, adds the key, and reads the answer within its limits (AD-110). It knows nothing of plugins but their names. |
 | `adapter-cache` | Implements the `RenderedItems` port, which keeps rendered content in memory (AD-066). |
 | `adapter-wasm` | Implements the `ModuleReader` port with `wasmparser`: it says whether a module is valid and within the limits, and cannot run one (AD-076). |
 | `adapter-templates` | Implements the `TemplateEngine` port: its guard lexes and parses each `jinja` template, refuses what is not listed, gives every output the escaper of its place with an HTML state machine, and hands the result to `minijinja`, which only it may use (AD-084, AD-085). |
 | `adapter-toolchain` | Implements the `Toolchain` port with `Compilers`, which runs `cargo`, or Node.js with AssemblyScript and Binaryen, in an author's project, and the `PackageFolder` port with `Folders`, which writes a package folder (AD-088). |
 | `adapter-secrets` | Implements the `SecretsStore` and `KeySource` ports: each instance's sealed secrets file and the platform, file, or variable that supplies its key (AD-047). No other adapter may depend on it, so only a binary can give a component access to secrets. |
 
-Request-path use cases take no model-gateway port, and the host interface offered to request-path handlers has no model operation, so no request can reach a model. The build checks this (AD-067).
+Request-path use cases take no model-gateway port, and the host interface offered to request-path handlers has no model operation, so no request can reach the gateway. The build checks this (AD-067). A plugin may call an external service that is or uses a model, if an administrator grants that service (AD-112); only an endpoint can wait for one.
 
 The server's use cases are in `application::serving`: `start` runs the startup sequence of 6.2, and `ServedSite` gives the answer to each request from one commit's index, media, and configuration (AD-064). `whisper serve` wires them to the adapters.
 
@@ -133,7 +134,7 @@ Provide integration with external actors:
 - **Plugins/Themes** → via the extension host (a runtime adapter), across the WebAssembly sandbox boundary, in the order the event bus rules determine.
 - **CLI/Admin clients** → via structured commands.
 - **HTTP Server** → via web server routes behind the ingress controller: theme page routes and plugin endpoint routes.
-- **Models** → via the model gateway (`adapter-models`), for agent tasks only.
+- **Models** → via the model gateway (`adapter-models`), for agent tasks only. A service that a plugin is granted may be or use a model: it is an external service like any other (AD-112).
 - **Policy** → via the policy engine, an outbound adapter.
 
 ### **Infrastructure**
@@ -197,7 +198,7 @@ The server's components are shown in views drawn from the same model, one per ru
 4. The theme's handler names a template and its values, and the host renders it; validated visitor input (for example a form submission) may later become a change proposal.
 5. Response written to stream → Plugin processing finalized: the handlers of `response.sent` run when the body is dropped, written to its end or cut short.
 
-A request to an endpoint of a plugin passes the same ingress validation, and then a flow of its own (6.10): its message is read in full, its proof is checked, and that plugin handles it, within one invocation's limits and in places apart from those of pages and events. No step in this flow performs or waits for a model interaction. Agent tasks run outside it (see 5.5).
+A request to an endpoint of a plugin passes the same ingress validation, and then a flow of its own (6.10): its message is read in full, its proof is checked, and that plugin handles it, within one invocation's limits and in places apart from those of pages and events. No step in this flow reaches the model gateway. The handler may wait for an external service, for three seconds at most, if an administrator granted it to wait for that one; it then holds none of these places. Agent tasks run outside this flow (see 5.5).
 
 ## 5.4 Level 3: Admin Client Runtime
 **Summary:** The admin client provides a local management and authoring interface on desktop and mobile platforms, whose user interface is separated from a trusted backend.
@@ -269,7 +270,7 @@ The WebAssembly sandbox is the isolation boundary for all extension code.
 - Capability declarations verified at load time.
 - Communication with the core and with other extensions only through events, commands, and granted host interfaces.
 - Extension code is never called inline by core code; the extension host invokes it inside the sandbox, in the order the event bus rules determine.
-- No model interaction on the request path.
+- No model interaction on the request path, except that a plugin's endpoint may wait for a service that an administrator granted it to wait for.
 
 ### Plugins vs. Themes
 WhisperCMS distinguishes between Plugins and Themes by capability rather than by packaging or structure. Both are WebAssembly modules running in the same kind of sandbox.
@@ -327,7 +328,7 @@ Extension code therefore runs in one of two contexts:
 | --- | --- | --- |
 | **Purpose** | Serve a visitor request. | Carry out agent work. |
 | **Triggered by** | A request routed to the active theme and the events dispatched for it. | Events and commands outside the request path, such as content and system events. |
-| **Model interaction** | Never. | Permitted, only through the model gateway. |
+| **Model interaction** | Never through the model gateway. A plugin may call a granted service that is or uses a model (AD-112). | Permitted, only through the model gateway. |
 | **Timing** | Bounded, inside the request/response cycle. | Asynchronous, outside the request/response cycle. |
 | **Result** | Response proposals and the response; change proposals from validated visitor input. | Change proposals, validated by the core and decided by policy. |
 
@@ -366,7 +367,7 @@ The extension host offers these services to extension code, each only with the c
 | **Change-proposal submission** | The only write path for extension code (see Change Proposals). |
 | **Extension data storage** | Host-provided per-extension storage in the extension data store, an authoritative store under the same rules as the operational store. Writes happen only through change proposals decided by policy. |
 | **Endpoint routes** | Plugin routes such as webhooks and callbacks, outside the theme's page routes, registered at startup. |
-| **Outbound network** | Time-bounded, circuit-broken outbound requests. Outside the request path by default; request-path use needs an explicit grant and a strict time budget. Never a route to a model — models are reached only through the model gateway. Services such as email are provided by extensions through it. |
+| **Outbound network** | Time-bounded, circuit-broken outbound requests. Outside the request path by default; request-path use needs an explicit grant and a strict time budget. A grant is honored whatever the service is, one that is or uses a model included (AD-112); it is no way to the model gateway. Services such as email are provided by extensions through it. The rules are pure functions in `domain::service`; the queue, shares, repeats, and pauses are in `application::extensions::outbound`; `adapter-outbound` makes the calls (AD-109 to AD-111). Without a granted service there is no thread, runtime, or queue. |
 | **Media providers** | Extension points through which media provider extensions store, deliver, and transform media, including image derivatives, often backed by external media services. Content holds typed media references. |
 | **Translatable strings** | The extension SDK supports translatable strings, so extension-provided admin text follows the admin client's locale. |
 

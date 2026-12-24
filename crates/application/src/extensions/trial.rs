@@ -4,9 +4,11 @@
 //! the use case of the server (specs/025-theme-runtime research R16). What a plugin proposes is taken, and
 //! what plugins propose for a theme's page is judged and applied, by the code that serves
 //! (specs/026-plugin-response-proposals FR-028). An event of another plugin comes without that plugin, and
-//! nobody is told of what a plugin emits (specs/081-plugin-events contracts/test-file.md).
+//! nobody is told of what a plugin emits (specs/081-plugin-events contracts/test-file.md). Services answer
+//! what the test says (specs/028-outbound-network contracts/test-file.md).
 
 mod request;
+mod services;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -16,7 +18,8 @@ use std::time::{Duration, Instant};
 use domain::address::{RequestPath, Resolution};
 use domain::configuration::SiteConfiguration;
 use domain::extension::trial::{
-    Answered, Difference, Get, Inputs, Level, Line, Outcome, Sent, StepResult, TestFile, Trial,
+    Answered, Difference, Get, Inputs, Level, Line, Outcome, Sent, Step, StepResult, TestFile,
+    Trial,
 };
 use domain::extension::{
     Access, Capability, Ending, EntryPoint, EventName, InvocationLimits, Manifest, PackageLimits,
@@ -27,12 +30,13 @@ use domain::proposal::{Decision, Detour};
 use domain::theme::{Assets, RouteMethod};
 use jiff::Timestamp;
 use request::{Asking, Refused};
+use services::{Handled, Played};
 
 use super::build::incompatible;
 use super::check::{module_problems, parse_manifest};
 use super::contents::read_presentation;
-use super::invoke::invoke_judged;
 use super::load::failed_start;
+use super::outbound::Origin;
 use super::requests::Wanted;
 use super::templates::compile_templates;
 use super::{
@@ -441,7 +445,7 @@ where
         || StepResult::not_run(Outcome::Quarantined),
         |invocation| StepResult {
             answer,
-            ..result(&invocation)
+            ..result(Some(&invocation))
         },
     )))
 }
@@ -504,6 +508,15 @@ where
     })
 }
 
+/// What an extension with `manifest` may use in `trial`, unless something that it needs is not granted.
+fn access(manifest: &Manifest, trial: &Trial) -> Option<Access> {
+    let granted = trial.granted(&manifest.capabilities);
+    let access = Access::decide(&manifest.capabilities, &granted).ok()?;
+    let sources = trial.scripts.as_ref().unwrap_or(&manifest.scripts);
+    let services = services::grants(manifest);
+    Some(access.with_scripts(sources).with_services(services))
+}
+
 /// Runs `trial`, whose addresses `get` answers.
 fn run_one<S, T, M, X, N, C>(
     ports: &TrialPorts<'_, S, T, M, X, N>,
@@ -525,33 +538,32 @@ where
         states: &states,
         metrics: ports.metrics,
     };
-    let granted = trial.granted(&manifest.capabilities);
     // A required capability that is not granted, and a failing start, leave the plugin out.
-    let sources = trial.scripts.as_ref().unwrap_or(&manifest.scripts);
-    let access = Access::decide(&manifest.capabilities, &granted).ok();
-    let access = access.map(|access| access.with_scripts(sources));
+    let access = access(manifest, trial);
     let start = access.as_ref().map_or_else(
         || StepResult::not_run(Outcome::NotLoaded),
         |access| {
             let limits = InvocationLimits::STANDARD;
-            result(&ports.sandbox.run(
+            result(Some(&ports.sandbox.run(
                 &package.module,
                 &Call::start(&limits),
                 access,
                 &mut NoSurroundings,
-            ))
+            )))
         },
     );
     let loaded = access.filter(|_| start.outcome == Outcome::Completed);
     let start_report = start_report(package.starts, trial, &start);
     let began = Instant::now();
-    let run = |access: &Access, call: &Call, inputs: &Inputs| {
+    let run = |access: &Access, step: &Step, call: &Call, inputs: &Inputs| {
         let extension = Invocable {
             manifest,
             module: &package.module,
             access,
         };
-        send(&invoke, ports.proposing, &extension, (call, inputs), began)
+        let played = Played::new(manifest, access, trial, &step.services);
+        let sent = (call, inputs, began.elapsed());
+        send(&invoke, ports.proposing, &extension, sent, played)
     };
     let moment = trial.moment.unwrap_or(Timestamp::UNIX_EPOCH);
     let steps = trial.steps.iter().enumerate().map(|(index, step)| {
@@ -579,7 +591,8 @@ where
                     moment,
                     now: began.elapsed(),
                 };
-                request::ask(&invoke, ports.proposing, &extension, &asking)
+                let played = Played::new(manifest, access, trial, &step.services);
+                request::ask(&invoke, ports.proposing, &extension, &asking, played)
             }
             (Some(_), Sent::Event(inputs)) if !manifest.events.contains(&inputs.name()) => {
                 StepResult::not_run(Outcome::NotSubscribed)
@@ -593,7 +606,8 @@ where
             }
             (Some(access), Sent::Event(inputs)) => {
                 let (work, time) = share(inputs.name());
-                run(access, &Call::event(inputs.event(), work, time), inputs)
+                let call = Call::event(inputs.event(), work, time);
+                run(access, step, &call, inputs)
             }
             (Some(access), Sent::PluginEvent { event, during }) => {
                 // All that an emitter that did nothing leaves to its only subscriber.
@@ -601,13 +615,13 @@ where
                 let part = RequestBudget::parts(left, 1, &InvocationLimits::STANDARD);
                 let (work, time) = part.unwrap_or(left);
                 let call = Call::plugin_event(event.clone(), *during, work, time);
-                run(access, &call, &Inputs::defaults(*during))
+                run(access, step, &call, &Inputs::defaults(*during))
             }
         };
         StepReport {
             step: index + 1,
             sent: Some(step.sent.clone()),
-            differences: step.expect.compare(&result),
+            differences: step.compare(&result),
             result,
         }
     });
@@ -638,13 +652,14 @@ fn start_report(starts: bool, trial: &Trial, start: &StepResult) -> Option<StepR
     })
 }
 
-/// What `extension` makes of `call`, during the host's event of `inputs`, on a server that began at `began`.
+/// What `extension` makes of `call`, during the host's event of `inputs`, at `now`, with the services
+/// that are `played`.
 fn send<S, T, M, X, N>(
     invoke: &InvokePorts<'_, S, T, M>,
     proposing: &Proposing<X, N>,
     extension: &Invocable<'_, S::Module>,
-    (call, inputs): (&Call, &Inputs),
-    began: Instant,
+    (call, inputs, now): (&Call, &Inputs, Duration),
+    mut played: Played,
 ) -> StepResult
 where
     S: Sandbox,
@@ -661,24 +676,29 @@ where
         made,
         &extension.manifest.emits,
     );
-    let done = |_: &_, _: &_| Ok(());
-    let now = began.elapsed();
-    let (judged, invocation) = invoke_judged(invoke, extension, call, &mut collector, now, done);
+    let origin = Origin::first(inputs.name().of_a_request());
+    let handled = Handled {
+        call,
+        message: &[],
+        outcome: None,
+        origin,
+        now,
+    };
+    let done = |_: &_| Ok(());
+    let (judged, ran, calls) = played.handle(invoke, extension, &handled, &mut collector, done);
     let (taken, emitted) = collector.into_taken();
     // What failed proposes nothing, and nobody is told of its events.
     let (proposals, emitted) = match judged {
         Judged::Done(()) => (taken, emitted),
         _ => (Vec::new(), Vec::new()),
     };
-    // Only an extension in quarantine is not run.
-    invocation.map_or_else(
-        || StepResult::not_run(Outcome::Quarantined),
-        |one| StepResult {
-            proposals,
-            emitted,
-            ..result(&one)
-        },
-    )
+    let found = StepResult {
+        proposals,
+        emitted,
+        ..result(ran.as_ref())
+    };
+    let calls = (calls, origin, now);
+    played.conclude(invoke, proposing, extension, calls, found)
 }
 
 /// The work and time of a handler of `event`: a request's share for the one plugin of a server,
@@ -692,8 +712,11 @@ fn share(event: EventName) -> (u64, Duration) {
     }
 }
 
-/// What `invocation` shows a test.
-fn result(invocation: &Invocation) -> StepResult {
+/// What `invocation` shows a test. Only an extension in quarantine is not run.
+fn result(invocation: Option<&Invocation>) -> StepResult {
+    let Some(invocation) = invocation else {
+        return StepResult::not_run(Outcome::Quarantined);
+    };
     let fault = match &invocation.ending {
         Ending::Fault { reason } | Ending::BadAnswer { reason } => Some(reason.clone()),
         _ => None,
@@ -716,6 +739,8 @@ fn result(invocation: &Invocation) -> StepResult {
         refused: invocation.refused.clone(),
         emitted: Vec::new(),
         not_emitted: invocation.not_emitted.clone(),
+        refused_calls: invocation.not_called.clone(),
+        calls: Vec::new(),
         decisions: Vec::new(),
         work: invocation.work,
         answer: None,

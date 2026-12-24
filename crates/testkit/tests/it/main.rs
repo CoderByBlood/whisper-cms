@@ -29,6 +29,7 @@ mod repository_line;
 mod resolution;
 mod sandbox_conformance;
 mod secrets_conformance;
+mod services_conformance;
 mod signatures_conformance;
 mod site_files_conformance;
 mod templates_conformance;

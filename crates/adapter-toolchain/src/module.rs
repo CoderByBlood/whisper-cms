@@ -6,10 +6,11 @@ use std::collections::BTreeSet;
 use application::extensions::ToolchainError;
 use domain::endpoint::{Endpoints, WrittenEndpoint};
 use domain::extension::{EventName, HostRequirement};
+use domain::service::{Services, WrittenKey, WrittenService, WrittenUser};
 use domain::theme::{Route, RouteProblem, Routes};
 use wasmparser::{Parser, Payload};
 
-use crate::declared::{Declared, Serving};
+use crate::declared::{Calling, Declared, Serving};
 
 /// The custom section of a module built with the Rust SDK.
 pub const SECTION: &str = "whispercms-sdk";
@@ -61,6 +62,8 @@ pub struct Section {
     pub declared: Declared,
     /// The addresses at which a plugin answers.
     pub endpoints: Endpoints,
+    /// The services that a plugin calls.
+    pub services: Services,
     /// The routes that a theme answers.
     pub routes: Option<Routes>,
 }
@@ -115,6 +118,7 @@ pub fn sdk_section(crate_name: &str, section: Option<&[u8]>) -> Result<Section, 
             handled: BTreeSet::new(),
             declared: Declared::default(),
             endpoints: Endpoints::default(),
+            services: Services::default(),
             routes: Some(routes),
         });
     }
@@ -133,9 +137,17 @@ pub fn sdk_section(crate_name: &str, section: Option<&[u8]>) -> Result<Section, 
                 }));
                 Some(())
             }
+            Some(("service", host)) => {
+                parts.push(Part::Service(Called {
+                    host,
+                    ..Called::default()
+                }));
+                Some(())
+            }
             Some((kind, text)) => parts.last_mut().and_then(|part| match part {
                 Part::Event(event) => event.add(kind, text),
                 Part::Endpoint(endpoint) => endpoint.add(kind, text),
+                Part::Service(service) => service.add(kind, text),
             }),
             None => EventName::named(line).map(|event| {
                 handled.insert(event);
@@ -147,19 +159,23 @@ pub fn sdk_section(crate_name: &str, section: Option<&[u8]>) -> Result<Section, 
     }
     let mut declared = Declared::default();
     let mut serving = Serving::default();
+    let mut calling = Calling::default();
     parts
         .iter()
         .try_for_each(|part| match part {
             Part::Event(event) => event.declare(&mut declared),
             Part::Endpoint(endpoint) => endpoint.declare(&mut serving),
+            Part::Service(service) => service.declare(&mut calling),
         })
         .and_then(|()| serving.all())
+        .and_then(|endpoints| calling.all().map(|services| (endpoints, services)))
         .map_err(|reason| ToolchainError::Refused { reason })
-        .map(|endpoints| Section {
+        .map(|(endpoints, services)| Section {
             host_interface,
             handled,
             declared,
             endpoints,
+            services,
             routes: None,
         })
 }
@@ -170,6 +186,8 @@ enum Part<'a> {
     Event(Event<'a>),
     /// An address at which the plugin answers.
     Endpoint(Served<'a>),
+    /// A service that the plugin calls.
+    Service(Called<'a>),
 }
 
 /// The first paragraph of the comment with the lines `about`, if it says anything.
@@ -216,6 +234,49 @@ impl<'a> Served<'a> {
             ..self.written.clone()
         };
         serving.add(self.name, &written)
+    }
+}
+
+/// A service, as the lines of a section tell of it.
+#[derive(Default)]
+struct Called<'a> {
+    host: &'a str,
+    /// The lines of the comment above it.
+    about: Vec<&'a str>,
+    /// The rest.
+    written: WrittenService<'a>,
+}
+
+impl<'a> Called<'a> {
+    /// Adds what a line of the `kind` says of it in `text`, if there is such a kind.
+    fn add(&mut self, kind: &str, text: &'a str) -> Option<()> {
+        if kind == "about" {
+            self.about.push(text.trim());
+            return Some(());
+        }
+        if (kind, text) == ("wait", "true") {
+            self.written.waits = true;
+            return Some(());
+        }
+        let key: &mut WrittenKey<'a> = self.written.key.get_or_insert_default();
+        match kind {
+            "bearer" => key.bearer = Some(text),
+            "header" => key.header = Some(text),
+            "user" => key.user = Some(WrittenUser(text)),
+            "secret" => key.secret = Some(text),
+            _ => return None,
+        }
+        Some(())
+    }
+
+    /// Adds it to those that the plugin is `calling`, with the first paragraph of its comment.
+    fn declare(&self, calling: &mut Calling) -> Result<(), String> {
+        let about = paragraph(&self.about);
+        let written = WrittenService {
+            description: about.as_deref(),
+            ..self.written
+        };
+        calling.add(self.host, &written)
     }
 }
 

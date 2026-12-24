@@ -21,10 +21,14 @@
 /// addresses at which the plugin answers, each with its handler, `fn(&EndpointRequest, &impl Host) ->
 /// Answer`.
 ///
+/// The last is about [services](crate::service) of others: `services: [Mail, Payments] => answered` lists
+/// those that the plugin calls, and the handler that is told what came of each call, `fn(&Outcome, &impl
+/// Host)`.
+///
 /// On `wasm32` it also exports `whispercms_event` when any event is handled, `whispercms_endpoint`
-/// when there are endpoints, and `whispercms_start` when `start` is given, and writes the custom section `whispercms-sdk`, from which
+/// when there are endpoints, `whispercms_outcome` when there are services, and `whispercms_start` when `start` is given, and writes the custom section `whispercms-sdk`, from which
 /// `whisper extension build` writes the manifest's `events`, `emits`, `listens`,
-/// `endpoints`, and `host_interface`. Each invocation
+/// `endpoints`, `services`, and `host_interface`. Each invocation
 /// first makes a panic write its message to the log at the error level, and then the module traps.
 ///
 /// ```
@@ -87,7 +91,7 @@
 #[macro_export]
 macro_rules! plugin {
     ($($entries:tt)*) => {
-        $crate::__whispercms_plugin!([] [] [] [] $($entries)*);
+        $crate::__whispercms_plugin!([] [] [] [] [] $($entries)*);
     };
 }
 
@@ -96,38 +100,47 @@ macro_rules! plugin {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __whispercms_plugin {
-    ([$($handlers:tt)*] [$($emits:tt)*] $listens:tt $endpoints:tt
+    ([$($handlers:tt)*] [$($emits:tt)*] $listens:tt $endpoints:tt $services:tt
         emits: [$($event:ty),* $(,)?] $(, $($rest:tt)*)?
     ) => {
         $crate::__whispercms_plugin!(
-            [$($handlers)*] [$($emits)* $(($event))*] $listens $endpoints $($($rest)*)?
+            [$($handlers)*] [$($emits)* $(($event))*] $listens $endpoints $services $($($rest)*)?
         );
     };
-    ([$($handlers:tt)*] $emits:tt [$($listens:tt)*] $endpoints:tt
+    ([$($handlers:tt)*] $emits:tt [$($listens:tt)*] $endpoints:tt $services:tt
         events: [$($event:ty => $handler:expr),+ $(,)?] $(, $($rest:tt)*)?
     ) => {
         $crate::__whispercms_plugin!(
             [$($handlers)* (plugin_events __whispercms_plugin_events)] $emits
-            [$($listens)* $(($event, $handler))+] $endpoints $($($rest)*)?
+            [$($listens)* $(($event, $handler))+] $endpoints $services $($($rest)*)?
         );
     };
-    ([$($handlers:tt)*] $emits:tt $listens:tt [$($endpoints:tt)*]
+    ([$($handlers:tt)*] $emits:tt $listens:tt [$($endpoints:tt)*] $services:tt
         endpoints: [$($endpoint:ty => $handler:expr),+ $(,)?] $(, $($rest:tt)*)?
     ) => {
         $crate::__whispercms_plugin!(
             [$($handlers)* (endpoints __whispercms_answer)] $emits $listens
-            [$($endpoints)* $(($endpoint, $handler))+] $($($rest)*)?
+            [$($endpoints)* $(($endpoint, $handler))+] $services $($($rest)*)?
         );
     };
-    ([$($handlers:tt)*] $emits:tt $listens:tt $endpoints:tt
+    ([$($handlers:tt)*] $emits:tt $listens:tt $endpoints:tt [$($services:tt)*]
+        services: [$($service:ty),+ $(,)?] => $handler:expr $(, $($rest:tt)*)?
+    ) => {
+        $crate::__whispercms_plugin!(
+            [$($handlers)* (services $handler)] $emits $listens $endpoints
+            [$($services)* $(($service))+] $($($rest)*)?
+        );
+    };
+    ([$($handlers:tt)*] $emits:tt $listens:tt $endpoints:tt $services:tt
         $name:ident : $handler:expr $(, $($rest:tt)*)?
     ) => {
         $crate::__whispercms_plugin!(
-            [$($handlers)* ($name $handler)] $emits $listens $endpoints $($($rest)*)?
+            [$($handlers)* ($name $handler)] $emits $listens $endpoints $services
+            $($($rest)*)?
         );
     };
     ([$(($name:ident $handler:expr))*] [$(($emits:ty))*] [$(($listens:ty, $listener:expr))*]
-        [$(($endpoint:ty, $answerer:expr))*]) => {
+        [$(($endpoint:ty, $answerer:expr))*] [$(($service:ty))*]) => {
         $(
             impl $crate::Emits for $emits {}
             const _: () = ::core::assert!(
@@ -142,6 +155,10 @@ macro_rules! __whispercms_plugin {
                  `acme/shop:product.viewed`"
             );
         )*
+
+        const _: () = $crate::__private::check_services(
+            &[$(<$service as $crate::Service>::DECLARED),*]
+        );
 
         $crate::__whispercms_listeners!($(($listens, $listener))*);
         $crate::__whispercms_answerers!($(($endpoint, $answerer))*);
@@ -160,7 +177,8 @@ macro_rules! __whispercms_plugin {
         $crate::__whispercms_exports!(
             @scan [] [] [$(<$emits as $crate::PluginEvent>::DECLARED,)*
                 $(<$listens as $crate::PluginEvent>::DECLARED,)*]
-            [$(<$endpoint as $crate::Endpoint>::DECLARED,)*] $($name)*
+            [$(<$endpoint as $crate::Endpoint>::DECLARED,)*]
+            [$(<$service as $crate::Service>::DECLARED,)*] $($name)*
         );
     };
 }
@@ -234,22 +252,30 @@ macro_rules! __whispercms_answerers {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __whispercms_exports {
-    (@scan [$($start:ident)?] [$($event:ident)*] $declared:tt $endpoints:tt start $($rest:ident)*) => {
-        $crate::__whispercms_exports!(@scan [start] [$($event)*] $declared $endpoints $($rest)*);
+    (@scan [$($start:ident)?] [$($event:ident)*] $declared:tt $endpoints:tt $services:tt start $($rest:ident)*) => {
+        $crate::__whispercms_exports!(@scan [start] [$($event)*] $declared $endpoints $services $($rest)*);
     };
-    (@scan [$($start:ident)?] [$($event:ident)*] $declared:tt $endpoints:tt
+    (@scan [$($start:ident)?] [$($event:ident)*] $declared:tt $endpoints:tt $services:tt
         endpoints $($rest:ident)*
     ) => {
-        $crate::__whispercms_exports!(@scan [$($start)?] [$($event)*] $declared $endpoints $($rest)*);
+        $crate::__whispercms_exports!(@scan [$($start)?] [$($event)*] $declared $endpoints $services $($rest)*);
     };
-    (@scan [$($start:ident)?] [$($event:ident)*] $declared:tt $endpoints:tt $name:ident $($rest:ident)*) => {
-        $crate::__whispercms_exports!(@scan [$($start)?] [$($event)* $name] $declared $endpoints $($rest)*);
+    (@scan [$($start:ident)?] [$($event:ident)*] $declared:tt $endpoints:tt $services:tt
+        services $($rest:ident)*
+    ) => {
+        $crate::__whispercms_exports!(
+            @scan [$($start)?] [$($event)*] $declared $endpoints $services $($rest)*
+        );
     };
-    (@scan [$($start:ident)?] [$($event:ident)*] $declared:tt $endpoints:tt) => {
+    (@scan [$($start:ident)?] [$($event:ident)*] $declared:tt $endpoints:tt $services:tt $name:ident $($rest:ident)*) => {
+        $crate::__whispercms_exports!(@scan [$($start)?] [$($event)* $name] $declared $endpoints $services $($rest)*);
+    };
+    (@scan [$($start:ident)?] [$($event:ident)*] $declared:tt $endpoints:tt $services:tt) => {
         $crate::__whispercms_exports!(@start $($start)?);
         $crate::__whispercms_exports!(@event $($event)*);
         $crate::__whispercms_exports!(@endpoint $endpoints);
-        $crate::__whispercms_exports!(@section $declared $endpoints $($event)*);
+        $crate::__whispercms_exports!(@outcome $services);
+        $crate::__whispercms_exports!(@section $declared $endpoints $services $($event)*);
     };
     (@start) => {};
     (@start start) => {
@@ -291,7 +317,21 @@ macro_rules! __whispercms_exports {
             );
         }
     };
-    (@section $declared:tt $endpoints:tt $($event:ident)*) => {
+    (@outcome []) => {};
+    (@outcome $services:tt) => {
+        /// Called by the host for each call to a service that has ended.
+        #[cfg(target_arch = "wasm32")]
+        #[allow(unsafe_code)]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn whispercms_outcome(number: i32, length: i32) {
+            $crate::__private::outcome_export(
+                number,
+                length,
+                &__whispercms_handlers::<$crate::__private::Wasm>(),
+            );
+        }
+    };
+    (@section $declared:tt $endpoints:tt $services:tt $($event:ident)*) => {
         /// What the plugin handles, for `whisper extension build`.
         #[cfg(target_arch = "wasm32")]
         #[allow(unsafe_code)]
@@ -299,7 +339,7 @@ macro_rules! __whispercms_exports {
         #[used]
         static __WHISPERCMS_SDK:
             [u8; $crate::__private::section_len(
-                &[$(stringify!($event)),*], &$declared, &$endpoints
-            )] = $crate::__private::section(&[$(stringify!($event)),*], &$declared, &$endpoints);
+                &[$(stringify!($event)),*], &$declared, &$endpoints, &$services
+            )] = $crate::__private::section(&[$(stringify!($event)),*], &$declared, &$endpoints, &$services);
     };
 }

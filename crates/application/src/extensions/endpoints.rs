@@ -6,15 +6,13 @@ use std::time::Duration;
 
 use domain::configuration::{BaseAddress, InvalidValue};
 use domain::endpoint::{EndpointAnswer, EndpointName, EndpointRequest, EndpointTable, Found};
-use domain::extension::{Capability, HostCall};
-use domain::plugin_event::EmitRefusal;
+use domain::extension::Capability;
 use domain::policy::ExtensionId;
 use domain::proof::{ProofKey, Proven};
-use domain::proposal::ProposalRefusal;
 use domain::secrets::{SecretName, SecretValue};
 use jiff::Timestamp;
 
-use super::{EndpointCall, Invocation, LoadedExtensions, RequestFacts, Surroundings};
+use super::{EndpointCall, Invocation, LoadedExtensions, RequestFacts};
 use crate::secrets::SecretsError;
 
 /// The endpoints of those `extensions` that may answer at addresses of their own.
@@ -243,28 +241,6 @@ pub enum EndpointOutcome {
     },
     /// There was no free place for the handler. It did not run.
     Busy,
-}
-
-/// What is around a handler: the message that came to an endpoint, and what keeps the proposals and
-/// events that it makes.
-#[derive(Debug)]
-pub(super) struct WithMessage<'a, W> {
-    pub(super) message: &'a [u8],
-    pub(super) kept: &'a mut W,
-}
-
-impl<W: Surroundings> Surroundings for WithMessage<'_, W> {
-    fn message(&self) -> &[u8] {
-        self.message
-    }
-
-    fn propose(&mut self, call: HostCall, proposal: &[u8]) -> Result<(), ProposalRefusal> {
-        self.kept.propose(call, proposal)
-    }
-
-    fn emit(&mut self, event: &[u8]) -> Result<(), EmitRefusal> {
-        self.kept.emit(event)
-    }
 }
 
 /// The answer that `result` has, on the site with this `base` address, or why it is none.

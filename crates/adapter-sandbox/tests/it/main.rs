@@ -7,3 +7,4 @@ mod quarantine;
 mod random;
 mod states;
 mod support;
+mod waiting;

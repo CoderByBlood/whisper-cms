@@ -21,3 +21,4 @@ mod proxies;
 mod rate_limit;
 mod stopping;
 mod support;
+mod waiting;

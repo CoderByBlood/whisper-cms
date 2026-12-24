@@ -9,9 +9,9 @@ use application::configuration::{
     Overrides, Position, SETTINGS_SCHEMA, SITE_SCHEMA, SourceFile, validate_settings, validate_site,
 };
 use domain::configuration::{
-    BaseAddress, BranchName, EnvironmentName, Environments, InstanceSettings, InvalidValue,
-    KeySourceSettings, RepositorySource, ServerSettings, SiteConfiguration, SiteDescription,
-    SiteDirectory, SiteTitle, TimeZoneName,
+    BaseAddress, BranchName, DirectHosts, EnvironmentName, Environments, InstanceSettings,
+    InvalidValue, KeySourceSettings, OutboundSettings, ProxyAddress, ProxyUser, RepositorySource,
+    ServerSettings, SiteConfiguration, SiteDescription, SiteDirectory, SiteTitle, TimeZoneName,
 };
 use domain::ingress::{CorsRule, CorsRules, Network, Origin, RateLimit, TrustedProxies};
 use domain::repository::CommitId;
@@ -547,15 +547,27 @@ fn the_settings_file_validates_back_to_the_same_values() {
             ..ServerSettings::default()
         },
     ];
+    let outbound = [
+        OutboundSettings::Variables,
+        OutboundSettings::Direct,
+        OutboundSettings::Proxy {
+            address: ProxyAddress::parse("https://[::1]:3128").unwrap(),
+            user: ProxyUser::new("whi\"sper").ok(),
+            direct: DirectHosts::new(vec!["example.lan".to_owned(), "10.0.0.0/8".to_owned()])
+                .unwrap(),
+        },
+    ];
+    let servers = servers.into_iter().zip(outbound);
     let others = certificates.into_iter().zip(commits).zip(servers);
-    for ((repository, secrets), ((certificate, commit), server)) in
+    for ((repository, secrets), ((certificate, commit), (server, outbound))) in
         sources.into_iter().zip(keys).zip(others)
     {
         let settings = InstanceSettings::new(directory.clone(), repository)
             .with_repository_certificate(certificate)
             .with_trusted_commit(commit)
             .with_secrets(secrets)
-            .with_server(server);
+            .with_server(server)
+            .with_outbound(outbound);
         let text = render_settings(&settings);
         let path = std::env::temp_dir().join("instance.toml");
         let read = validate_settings(

@@ -80,6 +80,10 @@ minijinja = { version = "~3.1", default-features = false, features = ["multi_tem
 tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "net", "time", "signal", "sync", "macros"] }
 hyper = { version = "1.13", default-features = false, features = ["http1", "http2", "server"] }
 hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
+# Calls to services (specs/028-outbound-network/plan.md, Dependency Register).
+http-body-util = "0.1"
+rustls-platform-verifier = "0.7"
+hyper-rustls = { version = "0.27", default-features = false, features = ["aws-lc-rs", "http1", "tls12", "rustls-platform-verifier"] }
 # HTTPS and certificates (specs/019-ingress-controller/plan.md, Dependency Register).
 # A client that only tests use; the same one that `hyper` speaks HTTP/2 with.
 h2 = "0.4"

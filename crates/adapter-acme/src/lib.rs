@@ -4,6 +4,7 @@
 //!
 //! What identifies the server to the authority, and the keys of certificates, are in no error and in no log.
 
+mod client;
 mod order;
 mod proof;
 mod said;
@@ -12,6 +13,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use application::certificates::{AuthorityError, CertificateAuthority, CertificateUse, Order};
+use application::configuration::OutboundProxy;
 use domain::certificate::CertificatePair;
 use domain::secrets::SecretValue;
 use domain::serving_way::AutomaticCertificate;
@@ -24,6 +26,7 @@ use rustls::pki_types::pem::PemObject;
 use tokio::runtime::Builder;
 use tokio::time::timeout;
 
+use crate::client::Way;
 use crate::said::{said, unusable};
 
 /// How long to wait for the authority.
@@ -51,13 +54,19 @@ pub struct AcmeAuthority {
     contact: Option<String>,
     /// The only certificate that the authority's own may be signed with, for a private one.
     root: Option<PathBuf>,
+    way: Way,
     patience: Patience,
 }
 
 impl AcmeAuthority {
-    /// The authority that `settings` names, whose terms the operator has accepted.
+    /// The authority that `settings` names, whose terms the operator has accepted. It is reached through
+    /// `proxy`, if there is one.
     #[must_use]
-    pub fn new(settings: &AutomaticCertificate, patience: Patience) -> Self {
+    pub fn new(
+        settings: &AutomaticCertificate,
+        proxy: Option<&OutboundProxy>,
+        patience: Patience,
+    ) -> Self {
         Self {
             address: settings.authority.as_str().to_owned(),
             contact: settings
@@ -65,18 +74,14 @@ impl AcmeAuthority {
                 .as_ref()
                 .map(|contact| format!("mailto:{}", contact.as_str())),
             root: settings.authority_root.clone(),
+            way: Way::new(settings.authority.as_str(), proxy),
             patience,
         }
     }
 
     /// Begins to speak with the authority.
     fn builder(&self) -> Result<AccountBuilder, AuthorityError> {
-        self.root
-            .as_ref()
-            .map_or_else(Account::builder, Account::builder_with_root)
-            .map_err(|error| AuthorityError::Invalid {
-                reason: format!("its root certificate cannot be used: {error}"),
-            })
+        self.way.builder(self.root.as_deref())
     }
 
     /// Does `work`, which has `time`, on a runtime of its own.

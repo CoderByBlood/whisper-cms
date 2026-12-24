@@ -17,7 +17,7 @@ use domain::template::{TemplateLanguage, TemplateName};
 use domain::theme::Routes;
 use serde_json::{Value, json};
 
-use super::endpoints;
+use super::{endpoints, services};
 use crate::cli::ReportFormat;
 use crate::report::ExitStatus;
 use crate::validate::{files_json, notice_lines, report_invalid};
@@ -236,6 +236,8 @@ pub fn description(
     text.push_str(&events(package));
     text.push_str(&plugin_events_of(manifest));
     text.push_str(&endpoints::lines_of(manifest, origin));
+    let granted = policy.map(|policy| services::granted(policy, manifest));
+    text.push_str(&services::lines_of(manifest, granted.as_ref()));
     text.push_str(&routes(package));
     text.push_str(&refusals(manifest));
     text
@@ -445,6 +447,7 @@ pub fn extension_json(
         .and_then(|policy| grant_advice(policy, manifest))
         .map(|advice| advice.lines);
     let (emits, listens) = plugin_events_json(manifest);
+    let granted_services = policy.map(|policy| services::granted(policy, manifest));
     json!({
         "id": manifest.id().to_string(),
         "version": manifest.version.to_string(),
@@ -479,5 +482,7 @@ pub fn extension_json(
         "emits": emits,
         "listens": listens,
         "endpoints": endpoints::json_of(manifest, origin),
+        "services": services::json_of(manifest, granted_services.as_ref()),
+        "tells_of_visitors": manifest.tells_of_visitors(),
     })
 }

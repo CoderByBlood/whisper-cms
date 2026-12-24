@@ -200,6 +200,12 @@ pub enum ProblemCode {
     EndpointsWithoutHandler,
     /// A module that exports a handler of endpoints, and a manifest that declares none.
     HandlerWithoutEndpoints,
+    /// A service that a manifest does not declare as it must (specs/028-outbound-network).
+    Service,
+    /// A manifest that declares services, and a module that exports no handler for outcomes.
+    ServicesWithoutHandler,
+    /// A module that exports a handler of outcomes, and a manifest that declares no service.
+    HandlerWithoutServices,
     /// A manifest that subscribes to events, and a module that exports no handler for them.
     EventsWithoutHandler,
     /// A module that exports a handler of events, and a manifest that subscribes to none.
@@ -374,6 +380,9 @@ impl ProblemCode {
             Self::Endpoint => "endpoint",
             Self::EndpointsWithoutHandler => "endpoints-without-handler",
             Self::HandlerWithoutEndpoints => "handler-without-endpoints",
+            Self::Service => "service",
+            Self::ServicesWithoutHandler => "services-without-handler",
+            Self::HandlerWithoutServices => "handler-without-services",
             Self::EventsWithoutHandler => "events-without-handler",
             Self::HandlerWithoutEvents => "handler-without-events",
             Self::TemplateLanguage => "template-language",

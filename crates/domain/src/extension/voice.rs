@@ -4,6 +4,8 @@
 
 use std::time::Duration;
 
+use crate::service::CallRefusal;
+
 /// What was written to the log about an extension in the present minute.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Voice {
@@ -29,17 +31,27 @@ pub enum Warning {
     TooLittle,
     /// It used up its part while it handled an event of another plugin (specs/081-plugin-events FR-019).
     UsedUp,
+    /// Calls of it to services were refused for this reason (specs/028-outbound-network).
+    NotCalled(CallRefusal),
 }
 
 impl Warning {
     /// Every one.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 14] = [
         Self::Slow,
         Self::OutOfPhase,
         Self::Refused,
         Self::NotEmitted,
         Self::TooLittle,
         Self::UsedUp,
+        Self::NotCalled(CallRefusal::Phase),
+        Self::NotCalled(CallRefusal::Capability),
+        Self::NotCalled(CallRefusal::Malformed),
+        Self::NotCalled(CallRefusal::Service),
+        Self::NotCalled(CallRefusal::Room),
+        Self::NotCalled(CallRefusal::Minute),
+        Self::NotCalled(CallRefusal::Chain),
+        Self::NotCalled(CallRefusal::Time),
     ];
 }
 

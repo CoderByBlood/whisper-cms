@@ -9,6 +9,7 @@ use domain::endpoint::Endpoints;
 use domain::extension::EventName;
 use domain::extension::HostRequirement;
 use domain::extension::project::{Built, Language};
+use domain::service::Services;
 use testkit::fakes::{
     FakeConfigurationFiles, FakeModuleReader, FakePackageFiles, FakeProject, FakeTemplates,
     FakeToolchain, MemoryFolder,
@@ -26,6 +27,7 @@ fn recorded(settings: RawSettings) -> Vec<[String; 3]> {
         emits: BTreeMap::new(),
         listens: BTreeMap::new(),
         endpoints: Endpoints::default(),
+        services: Services::default(),
         routes: None,
         host_interface,
     });

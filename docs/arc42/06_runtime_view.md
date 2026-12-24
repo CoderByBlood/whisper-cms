@@ -274,7 +274,7 @@ Which of the four ways a site is served follows from the settings, and a way tha
 - Handlers in this flow cannot reach the model gateway.
 
 ## 6.6 Agent Task Flow
-**Summary:** Agents run as tasks scheduled by the agent runtime. Model interaction happens only here, never in the request/response cycle.
+**Summary:** Agents run as tasks scheduled by the agent runtime. Agents interact with models only here, never in the request/response cycle.
 
 ### **Actors**
 - **Agent Runtime**
@@ -346,7 +346,7 @@ Which of the four ways a site is served follows from the settings, and a way tha
 | **Transport** | TLS for every connection from another machine, unless the settings say that a named proxy encrypts; then only that proxy is answered (AD-070). |
 | **Core Execution** | Policy engine evaluates authorization policies before sensitive actions and decides every change proposal; uncovered change proposals require human approval. Unknown and disabled identities, and actions outside an identity kind's allowed set, are denied before the engine is asked. Each decision names the identity, the action, the deciding rule, and the policy fingerprint. |
 | **Extension Host** | Package signatures verified on install and every load; WebAssembly sandbox enforces isolation; capability-based access to host interfaces. |
-| **Model Access** | Model gateway is the only route to a model; denied on the request path; subject to capability, policy, and usage limits. |
+| **Model Access** | Model gateway is the only route from an agent to a model; denied on the request path; subject to capability, policy, and usage limits. |
 | **Persistence** | Git cryptographically secures commits; a server serves a commit only after verifying its signature and that its signer is authorized for the paths it changes, so direct pushes cannot bypass roles. Pulls only fast-forward, so a rewritten remote history is refused rather than adopted, and every object is checked against its id before it is trusted. Repository operations read no user or system Git configuration and run no hooks, filters, or programs a repository configures. Visitor personal data stays out of Git. |
 | **Secrets** | Each instance's secrets store is one authenticated, encrypted file; a change to any byte is detected before any secret is used, and a wrong key is told apart from an altered file. Values are read only through `read_secret` by a trusted reader (Git remote, commit signer, certificate keeper, model gateway); no adapter, including the extension host, can depend on the store's adapter. No output, log, metric, trace, or error contains a value. |
 
@@ -442,13 +442,38 @@ The `whisper secret` commands find the instance and load its configuration as `w
 
 [The contract](../../specs/027-plugin-endpoints/contracts/http.md) lists every answer.
 
-## 6.11 Summary
+## 6.11 A Call to a Service
+**Summary:** A plugin hands over a call, and WhisperCMS makes it after the handler has ended. What came of it is told to a handler of its own. No page waits for it.
+
+### **Actors**
+- **Plugin** in the sandbox
+- **Event Bus** and its queue of calls
+- **Outbound Network** (`adapter-outbound`)
+- **Service** on the internet or, if granted so, in the own network
+
+### **Sequence**
+
+![WhisperCMS Call to a Service](../diagrams/WhisperCMS-Flow-Server-Service.svg)
+
+1. **Handing over.** The handler names a service of its manifest, a method, a path, headers, a message, and a note. The host checks all of it at once: the grant, the rules, the phase, and whether there is room. The handler learns whether the call is taken. If the handler fails later, its calls are dropped, as its events are.
+2. **The queue.** One thread takes what is due. Plugins take turns, and each has its share of the calls, of memory, and of the calls in a minute, so none can use what others have. A service that failed 5 times in a row is left alone for 30 seconds, then for longer, up to 10 minutes.
+3. **The attempt.** The name is looked up, addresses inside the own network are dropped unless the grant permits them, and the connection goes to one that is left (AD-110). With a proxy, that one leads to the host (AD-113). The host proves its name before anything of the call is sent. The key is added last. One attempt takes at most 30 seconds.
+4. **Repeats.** What did not reach the service, and what may be sent twice, is tried again after 2 and 10 seconds.
+5. **The outcome.** The plugin's handler for outcomes gets the answer or why there is none, with the note. It may hand over further calls, at most 5 that each follow from the one before. An answer with the key in it is withheld.
+6. **At a stop** no further call begins, and the log says how many are lost, for each plugin (TD-53).
+
+**Waiting.** The handler of an endpoint may wait for an answer instead, if the grant says so. It is stopped in the meantime and gives its places back, so others are handled (AD-111). All its waiting takes at most 2.5 seconds, such a call is not repeated, and at most 8 handlers wait at a time.
+
+[The contract](../../specs/028-outbound-network/contracts/services.md) has every rule and limit.
+
+## 6.12 Summary
 **Summary:** WhisperCMS runtime flows are deterministic, observable, and safe.
 
 - **Startup Flow:** Deterministic initialization, signer and signature verification, and safe registration; content updates re-ingested, configuration updates applied by blue-green swap.
 - **Delivery Flow:** Event-driven request handling and templated response generation, with no model interaction.
 - **Admin Client Flow:** Local-first authoring, configuration, extension management, and change-proposal review through the review branch on desktop and mobile.
 - **Extension Flow:** Typed, sandboxed event execution with bounded cost.
+- **Service Call Flow:** Calls of plugins to other services, after the handlers that ask for them, bounded in time, number, and memory.
 - **Agent Task Flow:** Agent work and model interaction, outside the request/response cycle, with change proposals decided by policy.
 - **Extension Development Flow:** Plugins built with a generated manifest, and tested through the server's own checks and sandbox.
 

@@ -12,7 +12,10 @@ use domain::extension::{
 use domain::plugin_event::{EmitRefusal, PluginEvent};
 use domain::policy::ExtensionId;
 use domain::proposal::ProposalRefusal;
+use domain::service::CallRefusal;
 use domain::theme::LookupProblem;
+
+use super::outbound::HandlerPlace;
 
 /// Why a module cannot be run.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -83,6 +86,9 @@ pub struct Invocation {
     pub refused: BTreeMap<ProposalRefusal, u64>,
     /// How often an event that it emitted was refused for each reason (specs/081-plugin-events).
     pub not_emitted: BTreeMap<EmitRefusal, u64>,
+    /// How often a call to a service was refused for each reason that is none of the phase or of a
+    /// capability (specs/028-outbound-network).
+    pub not_called: BTreeMap<CallRefusal, u64>,
     /// What a theme's handler answered last, if it answered (specs/025-theme-runtime). It is as the
     /// extension made it, but of one that is larger than
     /// [`AnswerLimits::BYTES`](domain::theme::AnswerLimits::BYTES) only one byte more is kept.
@@ -104,6 +110,7 @@ impl Invocation {
             out_of_phase: BTreeMap::new(),
             refused: BTreeMap::new(),
             not_emitted: BTreeMap::new(),
+            not_called: BTreeMap::new(),
             answer: None,
             reply: None,
         }
@@ -125,7 +132,8 @@ pub enum LookupRefusal {
 /// contracts/host-interface.md), and what takes the proposals of the handler of an event
 /// (specs/026-plugin-response-proposals contracts/host-interface.md) and the events that it emits
 /// (specs/081-plugin-events contracts/host-interface.md), and what the handler of an endpoint gets
-/// (specs/027-plugin-endpoints contracts/host-interface.md). It lives as long as one
+/// (specs/027-plugin-endpoints contracts/host-interface.md), and what takes the calls to services
+/// (specs/028-outbound-network contracts/host-interface.md). It lives as long as one
 /// invocation. What an implementation does not say has no answer.
 pub trait Surroundings {
     /// The answer to `lookup`, as JSON. It has nothing that visitors do not see.
@@ -170,6 +178,51 @@ pub trait Surroundings {
         let _ = event;
         Err(EmitRefusal::NotDeclared)
     }
+
+    /// Checks a call to a service with `head`, JSON that nothing is known of, and `message`, and
+    /// keeps it. It is made only if the invocation comes to its end.
+    ///
+    /// # Errors
+    ///
+    /// Why it is refused. Where nothing is granted, no service is.
+    fn call_service(&mut self, head: &[u8], message: &[u8]) -> Result<(), CallRefusal> {
+        let _ = (head, message);
+        Err(CallRefusal::Service)
+    }
+
+    /// Checks a call to a service as [`Self::call_service`] does, for which the handler waits, and keeps
+    /// it for [`Self::waited`], which the sandbox calls next.
+    ///
+    /// # Errors
+    ///
+    /// Why it is refused. The handler then goes on at once.
+    fn wait_for_service(&mut self, head: &[u8], message: &[u8]) -> Result<(), CallRefusal> {
+        let _ = (head, message);
+        Err(CallRefusal::Service)
+    }
+
+    /// Makes the call that was kept, while the handler is stopped and is without its `place` in the
+    /// sandbox. Gives whether it may go on: not if no place was free again in time, and then it has
+    /// none.
+    fn waited(&mut self, place: &mut impl HandlerPlace) -> bool {
+        let _ = place;
+        true
+    }
+
+    /// The outcome of a call to a service that is handled, as JSON, or that of the last one that was
+    /// waited for. It is empty if there is none.
+    #[expect(
+        clippy::unnecessary_literal_bound,
+        reason = "implementations lend a text of their own"
+    )]
+    fn outcome(&self) -> &str {
+        ""
+    }
+
+    /// The content of the answer in [`Self::outcome`], byte for byte.
+    fn content(&self) -> &[u8] {
+        &[]
+    }
 }
 
 /// The surroundings of a call that asks for nothing and proposes nothing: they have nothing.
@@ -199,6 +252,16 @@ pub struct EndpointCall {
     pub request: String,
 }
 
+/// The outcome of a call to a service, as the handler of its plugin gets it. Its text and content are in
+/// the [`Surroundings`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OutcomeCall {
+    /// The number of the service, from 0 in the order of the names in the manifest.
+    pub number: usize,
+    /// The bytes of [`Surroundings::outcome`].
+    pub length: usize,
+}
+
 /// What was handled when a plugin emitted an event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum During {
@@ -206,6 +269,11 @@ pub enum During {
     Event(EventName),
     /// A request to an endpoint (specs/027-plugin-endpoints).
     Endpoint,
+    /// The outcome of a call to a service (specs/028-outbound-network research R3).
+    Outcome {
+        /// Whether a request of a visitor caused the first call of its chain.
+        of_a_request: bool,
+    },
 }
 
 impl From<EventName> for During {
@@ -221,6 +289,7 @@ impl During {
         match self {
             Self::Event(event) => event.phase(),
             Self::Endpoint => Phase::Endpoint,
+            Self::Outcome { .. } => Phase::Outcome,
         }
     }
 
@@ -230,6 +299,7 @@ impl During {
         match self {
             Self::Event(event) => event.of_a_request(),
             Self::Endpoint => true,
+            Self::Outcome { of_a_request } => of_a_request,
         }
     }
 
@@ -239,6 +309,7 @@ impl During {
         match self {
             Self::Event(event) => event.as_str(),
             Self::Endpoint => "endpoint",
+            Self::Outcome { .. } => "outcome",
         }
     }
 }
@@ -297,6 +368,8 @@ pub struct Call {
     pub route: Option<RouteCall>,
     /// The request to an endpoint that it answers, which `whispercms:endpoint` `request` gives.
     pub endpoint: Option<EndpointCall>,
+    /// The outcome that it handles, which `whispercms:services` `outcome` gives.
+    pub outcome: Option<OutcomeCall>,
     /// The most units of work that it may do, if the limits of an invocation allow as many.
     pub work: u64,
     /// The most time that it may take, the wait for a free place included, if the limits of an
@@ -313,6 +386,7 @@ impl Call {
             event: None,
             route: None,
             endpoint: None,
+            outcome: None,
             work: limits.work,
             time: limits.time,
         }
@@ -343,6 +417,7 @@ impl Call {
             event: Some(event),
             route: None,
             endpoint: None,
+            outcome: None,
             work,
             time,
         }
@@ -356,6 +431,7 @@ impl Call {
             event: None,
             route: Some(route),
             endpoint: None,
+            outcome: None,
             work: limits.work,
             time: limits.time,
         }
@@ -369,6 +445,21 @@ impl Call {
             event: None,
             route: None,
             endpoint: Some(endpoint),
+            outcome: None,
+            work: limits.work,
+            time: limits.time,
+        }
+    }
+
+    /// The handling of `outcome`, with `limits`.
+    #[must_use]
+    pub const fn outcome(outcome: OutcomeCall, limits: &InvocationLimits) -> Self {
+        Self {
+            entry: EntryPoint::Outcome,
+            event: None,
+            route: None,
+            endpoint: None,
+            outcome: Some(outcome),
             work: limits.work,
             time: limits.time,
         }
@@ -377,10 +468,11 @@ impl Call {
     /// The phase in which it runs, which says what it may call.
     #[must_use]
     pub fn phase(&self) -> Phase {
-        let otherwise = match (&self.route, &self.endpoint) {
-            (Some(_), _) => Phase::Answer,
-            (_, Some(_)) => Phase::Endpoint,
-            _ => Phase::Start,
+        let otherwise = match self.entry {
+            EntryPoint::Start | EntryPoint::Event => Phase::Start,
+            EntryPoint::Route => Phase::Answer,
+            EntryPoint::Endpoint => Phase::Endpoint,
+            EntryPoint::Outcome => Phase::Outcome,
         };
         self.event
             .as_ref()
@@ -388,15 +480,25 @@ impl Call {
     }
 
     /// Whether it may make `call`: what its phase allows, but what handles an event of a plugin may
-    /// not emit another (specs/081-plugin-events research R5), and at an endpoint may only read its
-    /// event and write to the log (specs/027-plugin-endpoints research R7).
+    /// not emit another (specs/081-plugin-events research R5), and at an endpoint and in an outcome may
+    /// only read its event, write to the log, and call services that nobody waits for
+    /// (specs/027-plugin-endpoints research R7). When the answer is ready, no service is called any more
+    /// (specs/028-outbound-network research R3).
     #[must_use]
     pub fn allows(&self, call: HostCall) -> bool {
+        let answering = During::Event(EventName::ResponseAnswering);
+        let during = self.event.as_ref().map(Occurrence::during);
+        if call == HostCall::ServiceCall && during == Some(answering) {
+            return false;
+        }
         match &self.event {
             Some(Occurrence::Plugin {
-                during: During::Endpoint,
+                during: During::Endpoint | During::Outcome { .. },
                 ..
-            }) => matches!(call, HostCall::EventsRead | HostCall::LogWrite),
+            }) => matches!(
+                call,
+                HostCall::EventsRead | HostCall::LogWrite | HostCall::ServiceCall
+            ),
             Some(Occurrence::Plugin { .. }) => {
                 self.phase().allows(call) && call != HostCall::EventsEmit
             }
@@ -404,8 +506,8 @@ impl Call {
         }
     }
 
-    /// The number of the event, of the route, or of the endpoint, and the length of the event's or the request's data,
-    /// which the entry point gets. The start gets nothing.
+    /// The number of the event, of the route, of the endpoint, or of the service, and the length of the
+    /// event's, the request's, or the outcome's data, which the entry point gets. The start gets nothing.
     #[must_use]
     pub fn arguments(&self) -> Option<(i32, i32)> {
         let small = |number: usize| i32::try_from(number).unwrap_or(i32::MAX);
@@ -419,6 +521,10 @@ impl Call {
             .or_else(|| {
                 let endpoint = self.endpoint.as_ref();
                 endpoint.map(|one| (small(one.number), small(one.request.len())))
+            })
+            .or_else(|| {
+                let outcome = self.outcome.as_ref();
+                outcome.map(|one| (small(one.number), small(one.length)))
             })
     }
 }

@@ -115,6 +115,7 @@ where
         requests: described.requests.clone(),
         handles: described.handles,
         answers: described.answers,
+        calls: described.calls,
     };
     problems.extend(describe_problems(described, &contents, folder));
     let path = at(folder, PackagePath::MODULE);
