@@ -272,6 +272,15 @@ impl Frames {
         })
     }
 
+    /// Ends the connection as [`Connection::reset`] does.
+    ///
+    /// # Errors
+    ///
+    /// The system's error.
+    pub fn reset(self) -> io::Result<()> {
+        self.0.reset()
+    }
+
     /// Sends one frame, or only its head if `content` is longer than a frame can say.
     ///
     /// # Errors

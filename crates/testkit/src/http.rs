@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, StreamOwned};
+use tokio::net::TcpSocket;
 
 /// How long to wait for a server before a test fails.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(30);
@@ -146,6 +147,20 @@ impl Connection {
                 .set_read_timeout(Some(PATIENCE))
                 .map(|()| Self(BufReader::new(Wire::Plain(stream))))
         })
+    }
+
+    /// Ends it at once, as when the network breaks: the server's next read fails instead of coming to
+    /// the end.
+    ///
+    /// # Errors
+    ///
+    /// The system's error.
+    pub fn reset(self) -> io::Result<()> {
+        let stream = match self.0.into_inner() {
+            Wire::Plain(stream) => stream,
+            Wire::Encrypted(stream) => stream.into_parts().1,
+        };
+        TcpSocket::from_std_stream(stream).set_zero_linger()
     }
 
     /// Sends `text` as it is.

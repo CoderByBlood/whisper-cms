@@ -17,7 +17,7 @@ use jiff::Timestamp;
 use testkit::certificates::TestAuthority;
 use testkit::fakes::{FakeAnswers, FakeMetrics, FakeRequestPhases};
 use testkit::http::{Connection, ask, network_address};
-use testkit::http2::{Frames, Http2, Windows, kind};
+use testkit::http2::{Frame, Frames, Http2, Windows, kind};
 use testkit::telemetry::capture_process;
 
 const HOST: &str = "secret.example";
@@ -152,6 +152,13 @@ fn visits(
         assert_eq!(reply.status, status);
     }
 
+    // The network ends this one, while the server waits for more: that is nobody's abuse.
+    let mut broken = Frames::open(address, HOST, &http2, &[]).unwrap();
+    // The server has taken the settings, and has nothing left to say.
+    let taken = |frame: &Frame| (frame.kind, frame.flags) == (kind::SETTINGS, 1);
+    while !taken(&broken.read().unwrap()) {}
+    broken.reset().unwrap();
+
     let mut frames = Frames::open(address, HOST, &http2, &[]).unwrap();
     while frames.send(kind::PING, 0, 0, &[0; 8]).is_ok() {}
 }
@@ -186,6 +193,7 @@ fn handshakes_protocols_and_closed_connections_are_recorded_and_name_nobody() {
             "unknown_name",
             "failed",
             "proof",
+            "ok",
             "ok",
             "ok",
             "ok",
