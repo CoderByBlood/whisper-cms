@@ -106,6 +106,8 @@ It checks: well-formed XML without a document type or processing instructions; t
 
 Texts that WhisperCMS handed over are recognized by being equal and are not cleaned again.
 
+Since 2026-12-25, long ones are recognized before the feed is parsed, and the parser gets the feed without them (`adapter-markup/src/feed/short.rs`). Such a text is all that is between the tag of a text and its end tag, in a feed without comments and CDATA, so if what is left keeps to the rules, the whole does. If it does not, the whole is parsed, which also says where the fault is. 10,000 random feeds are checked both ways.
+
 | | `roxmltree` 0.21.3 | `quick-xml` 0.43.0 |
 | - | - | - |
 | 21 documents that must be refused | all 21 | 4 |
@@ -132,7 +134,7 @@ The 17 that `quick-xml` let through include two roots, control characters, unkno
 - Addresses begin with `/` or `https://`; those with `/` become whole ones.
 - For `entry…`, the conditions `kinds` and `path` are about the entry's own page; for `feed`, about the page that it belongs to. A new condition `format` is for one format.
 - HTML goes to the full text, or to the summary if there is no full text.
-- After all insertions, the feed is checked as a whole (R11). If it fails, which a test with 10,000 random proposals says does not happen, the feed without insertions is sent and the log says so.
+- After all insertions, the feed is checked again (R11), since 2026-12-25 without the texts of entries that were there before, as the first check read them; what was added to them is checked. The tests also check the whole. If it fails, which a test with 10,000 random proposals says does not happen, the feed without insertions is sent and the log says so.
 
 The table was read from the sources on 2026-12-25: [Apple's guide to RSS](https://help.apple.com/itc/podcasts_connect/en.lproj/itcb54353390.html), the [podcast namespace](https://github.com/Podcastindex-org/podcast-namespace/tree/main/docs/tags), and the [RSS 2.0 specification](https://www.rssboard.org/rss-specification).
 

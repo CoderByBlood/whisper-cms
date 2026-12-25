@@ -123,8 +123,10 @@ pub const fn is_xml(character: char) -> bool {
 /// Whether all of `text` can be in XML for sure: a feed has whole posts, so this looks at bytes, of which
 /// 0xEF begins, among others, the characters above that XML cannot hold.
 fn is_plain(text: &str) -> bool {
-    text.bytes()
-        .all(|byte| byte != 0xEF && (byte >= b' ' || matches!(byte, b'\t' | b'\n' | b'\r')))
+    let good = |byte: u8| (byte != 0xEF) & ((byte >= b' ') | matches!(byte, b'\t' | b'\n' | b'\r'));
+    // Without a way out in each part, the processor looks at many bytes at once.
+    let mut parts = text.as_bytes().chunks(64);
+    parts.all(|part| part.iter().fold(true, |all, byte| all & good(*byte)))
 }
 
 /// `text` as a reader finds it in XML: without the characters that XML cannot hold.

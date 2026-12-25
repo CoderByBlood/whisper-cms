@@ -8,7 +8,7 @@ use domain::template::Value;
 use domain::theme::PageKind;
 
 use super::check::give_texts;
-use super::{Given, Handed};
+use super::{FeedPlaces, Given, Handed};
 
 /// What a feed was made from.
 #[derive(Clone, Debug, PartialEq)]
@@ -18,6 +18,8 @@ pub struct FeedSource {
     entries: Vec<Identity>,
     /// The values that WhisperCMS gave, that of the feed first.
     values: Vec<Value>,
+    /// Where something can be added, if the feed was checked.
+    places: Option<FeedPlaces>,
 }
 
 /// The page that a feed or an entry belongs to.
@@ -36,7 +38,21 @@ impl FeedSource {
             handed,
             entries,
             values,
+            places: None,
         }
+    }
+
+    /// The same with the `places` of the feed.
+    pub(crate) fn with_places(self, places: FeedPlaces) -> Self {
+        Self {
+            places: Some(places),
+            ..self
+        }
+    }
+
+    /// Where something can be added, if it is known.
+    pub(crate) const fn places(&self) -> Option<&FeedPlaces> {
+        self.places.as_ref()
     }
 
     /// The format of the feed.

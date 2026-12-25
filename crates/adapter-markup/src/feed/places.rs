@@ -38,9 +38,12 @@ const fn names(format: FeedFormat) -> Names {
 
 /// The places of `feed`, or none when it is not one.
 pub(super) fn places(feed: &str, format: FeedFormat) -> FeedPlaces {
-    let Ok(document) = Document::parse(feed) else {
-        return FeedPlaces::default();
-    };
+    Document::parse(feed).map_or_else(|_| FeedPlaces::default(), |read| of(&read, format))
+}
+
+/// The places of the feed that was read as `document`, or none when it is not one.
+pub(super) fn of(document: &Document<'_>, format: FeedFormat) -> FeedPlaces {
+    let feed = document.input_text();
     let names = names(format);
     let root = document.root_element();
     let about = match format {
@@ -69,14 +72,12 @@ pub(super) fn places(feed: &str, format: FeedFormat) -> FeedPlaces {
 
 /// The text of the child `wanted` of `node`, without spaces around it.
 fn text_of(node: Node<'_, '_>, wanted: Name<'static>) -> String {
-    let texts = children(node, wanted).map(|child| read(child).trim().to_owned());
+    let texts = children(node, wanted).map(|child| {
+        let parts = child.children().filter(Node::is_text);
+        let text: String = parts.filter_map(|part| part.text()).collect();
+        text.trim().to_owned()
+    });
     texts.collect()
-}
-
-/// The text of `node`, as it is.
-fn read(node: Node<'_, '_>) -> String {
-    let parts = node.children().filter(Node::is_text);
-    parts.filter_map(|part| part.text()).collect()
 }
 
 /// The place of the elements of `node` in `feed`: `before`, or its end.
@@ -126,6 +127,5 @@ fn text(feed: &str, node: Node<'_, '_>, says_html: bool) -> Option<TextPlace> {
     Some(TextPlace {
         start: start + open.map_or(0, |open| open + 1),
         end,
-        text: read(node),
     })
 }

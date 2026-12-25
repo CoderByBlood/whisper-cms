@@ -1,6 +1,7 @@
 //! Putting what plugins add into a feed (specs/031-feeds research R12).
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use domain::feed::{Element, FeedFormat, FeedLimits, FeedPlace, Writing, escape_xml};
 use domain::html::whole;
@@ -27,8 +28,6 @@ pub struct TextPlace {
     pub start: usize,
     /// Where it ends, in bytes, before the tag.
     pub end: usize,
-    /// It, as a reader finds it.
-    pub text: String,
 }
 
 /// The places of an entry.
@@ -64,6 +63,8 @@ pub struct Adding<'a> {
     pub page: &'a ItsPage,
     /// The pages of its entries, by their identities.
     pub entries: &'a BTreeMap<String, ItsPage>,
+    /// Its places, if they are known already.
+    pub places: Option<&'a FeedPlaces>,
 }
 
 impl Adding<'_> {
@@ -81,7 +82,11 @@ pub struct Inserted {
     pub text: String,
     /// What became of each insertion, in their order.
     pub decisions: Vec<Decision>,
-    /// The texts of entries that something was added to, as a reader finds them.
+    /// The feed as it is to be checked again: with all that was added, but without the texts of entries that
+    /// were there, which were checked before. Each is whole between its tags, so what is left is well-formed
+    /// exactly if the feed is.
+    pub rest: String,
+    /// The texts of entries in `rest` that something was added to, as a reader finds them.
     pub texts: Vec<String>,
 }
 
@@ -129,19 +134,32 @@ pub(super) fn insert(
         around,
         ..
     } = work;
-    let texts = around.into_iter().zip(places.entries);
-    let texts = texts.filter_map(|(Around { before, after }, entry)| {
-        let text = entry.text?.text;
-        let changed = !(before.is_empty() && after.is_empty());
-        changed.then(|| format!("{before}{text}{after}"))
-    });
+    let texts = around.into_iter().map(|one| one.before + &one.after);
+    let checked = places.entries.into_iter().filter_map(|entry| entry.text);
     // Stable: those at one place stay in their order.
     pieces.sort_by_key(|(at, _)| *at);
     Inserted {
         text: spliced(feed, &pieces),
         decisions,
-        texts: texts.collect(),
+        rest: rest(feed, &pieces, checked.map(|text| text.start..text.end)),
+        texts: texts.filter(|text| !text.is_empty()).collect(),
     }
+}
+
+/// `feed` with `pieces`, which are in the order of their places, and without what is `checked`.
+fn rest(feed: &str, pieces: &[Piece], checked: impl Iterator<Item = Range<usize>>) -> String {
+    let pieces = pieces.iter().map(|(at, piece)| (*at..*at, piece.as_str()));
+    let mut changes: Vec<_> = pieces.chain(checked.map(|text| (text, ""))).collect();
+    // Stable: a piece stays before the text that begins at its place.
+    changes.sort_by_key(|(place, _)| place.start);
+    let mut rest = String::new();
+    let mut done = 0;
+    for (place, piece) in changes {
+        rest.push_str(feed.get(done..place.start).unwrap_or_default());
+        rest.push_str(piece);
+        done = place.end;
+    }
+    rest + feed.get(done..).unwrap_or_default()
 }
 
 /// `text` with `pieces`, which are in the order of their places.

@@ -2,6 +2,7 @@
 
 mod check;
 mod places;
+mod short;
 
 use application::feeds::{CheckedFeed, FeedFault, FeedMarkup, FeedPlaces, FeedRules};
 use domain::feed::FeedFormat;
@@ -38,7 +39,7 @@ pub struct Feeds;
 
 impl FeedMarkup for Feeds {
     fn check(&self, text: String, rules: &FeedRules<'_>) -> Result<CheckedFeed, FeedFault> {
-        check::check(&text, rules).map(|entries| CheckedFeed::new(text, entries))
+        check::check(&text, rules).map(|(entries, places)| CheckedFeed::new(text, entries, places))
     }
 
     fn feed_places(&self, feed: &str, format: FeedFormat) -> FeedPlaces {

@@ -8,9 +8,7 @@ use domain::proposal::{
 };
 
 use super::{PagePlaces, Proposing};
-use crate::feeds::{
-    Adding, CheckedFeed, FeedFault, FeedMarkup, FeedRules, FeedSource, Inserted, spliced,
-};
+use crate::feeds::{Adding, FeedFault, FeedMarkup, FeedRules, FeedSource, Inserted, spliced};
 use crate::themes::SitePage;
 
 /// What becomes of the proposals for a page.
@@ -115,11 +113,13 @@ pub(super) fn judge_feed<X: FeedMarkup, K>(
         origin: &origin,
         page: &own,
         entries: &entries,
+        places: source.places(),
     };
     let insertions: Vec<_> = wanted.iter().map(|(_, one)| *one).collect();
     let Inserted {
         text,
         decisions,
+        rest,
         texts,
     } = proposing.markup.insert(&page.html, &adding, &insertions);
     let check = || {
@@ -132,11 +132,12 @@ pub(super) fn judge_feed<X: FeedMarkup, K>(
             given: &given,
             permitted: &proposing.html,
         };
-        proposing.markup.check(text, &rules)
+        // The size of the whole was looked at when each was added.
+        proposing.markup.check(rest, &rules).map(|_| text)
     };
     let added = decisions.contains(&Decision::Applied).then(check);
     match added.transpose() {
-        Ok(checked) => judgement.feed = checked.map(CheckedFeed::into_text),
+        Ok(checked) => judgement.feed = checked,
         Err(fault) => {
             withheld(&fault);
             return judgement;

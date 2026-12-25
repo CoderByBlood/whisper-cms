@@ -10,7 +10,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use adapter_markup::Insertions;
-use application::feeds::{Adding, FeedMarkup as _, FeedRules, Given, ItsPage};
+use application::feeds::{
+    Adding, CheckedFeed, FeedFault, FeedMarkup as _, FeedRules, Given, ItsPage,
+};
 use application::proposals::InsertionMarkup as _;
 use domain::address::Address;
 use domain::configuration::BaseAddress;
@@ -84,6 +86,11 @@ const VALUES: [&str; 14] = [
     "1:02:03",
 ];
 
+/// A long text that WhisperCMS gave, which its check knows again.
+fn long() -> String {
+    "<p title=\"a\">It's <b>4 > 3</b> &amp; so on</p>\n".repeat(8)
+}
+
 /// What was found of all the feeds.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Found {
@@ -122,6 +129,7 @@ impl Pages {
     fn new() -> Self {
         let base = BaseAddress::parse("https://example.com/").unwrap();
         let mut given = Given::new(Identity::of_address(&base, &Address::home()));
+        given.give_text(&long().into());
         let mut entries = BTreeMap::new();
         for (path, kind) in [
             ("a", PageKind::Post),
@@ -148,9 +156,11 @@ impl Pages {
 
 /// A text of a feed: a bad one about once in `rare` times.
 fn text(state: &mut u64, rare: usize) -> String {
+    let long = long();
     let text = match below(state, 2 * rare) {
         0 => one(state, &HOSTILE),
         1 => one(state, &BAD),
+        2..12 => &long,
         _ => one(state, &GOOD),
     };
     if below(state, 4) == 0 && !text.contains("]]>") {
@@ -403,36 +413,59 @@ pub fn check(first: u64, last: u64) -> Found {
             given: &pages.given,
             permitted: &pages.permitted,
         };
-        let Ok(checked) = Insertions.check(made, &rules) else {
+        let checked = Insertions.check(made.clone(), &rules);
+        // With a comment at its end, a feed is read as a whole, which must find the same.
+        let whole = Insertions.check(made.clone() + "<!-- -->", &rules);
+        let found_in = |checked: &Result<CheckedFeed, FeedFault>| {
+            let checked = checked.as_ref();
+            checked
+                .map(|one| (one.entries().to_vec(), one.places().clone()))
+                .map_err(|fault| *fault)
+        };
+        assert_eq!(
+            found_in(&checked).ok(),
+            found_in(&whole).ok(),
+            "{seed}: {made}"
+        );
+        let Ok(checked) = checked else {
             found.refused += 1;
             continue;
         };
         found.good += 1;
+        let places = checked.places().clone();
         let made = checked.into_text();
         let adding = Adding {
             format,
             origin: "https://example.com",
             page: &own,
             entries: &pages.entries,
+            places: Some(&places),
         };
         let insertions = additions(state, &pages, 6);
         let insertions: Vec<_> = insertions.iter().collect();
         let added = Insertions.insert(&made, &adding, &insertions);
         let count = |all: &[Decision]| all.iter().filter(|one| **one == Decision::Applied).count();
+        let unknown = Adding {
+            places: None,
+            ..adding
+        };
+        let again = Insertions.insert(&made, &unknown, &insertions);
+        assert_eq!(again, added, "{seed}: other places: {made}");
         // As `application` does: with the additions if the feed still keeps to its rules, else without.
         let mut given = pages.given.clone();
         for text in added.texts {
             given.give_text(&text.into());
         }
-        let checked = Insertions.check(
-            added.text,
-            &FeedRules {
-                given: &given,
-                ..rules
-            },
-        );
-        let sent =
+        let rules = FeedRules {
+            given: &given,
+            ..rules
+        };
+        // Only the rest is checked in service: the whole must be as good.
+        for text in [added.rest, added.text.clone()] {
+            let checked = Insertions.check(text, &rules);
             checked.unwrap_or_else(|fault| panic!("{seed}: {fault}: {made}\n{insertions:?}"));
+        }
+        let sent = added.text;
         found.applied += count(&added.decisions);
         for text in [made.as_str(), sent.as_str()] {
             let entries = is_valid(text, format, &pages);
@@ -449,4 +482,43 @@ fn whatever_themes_and_plugins_make_only_valid_harmless_feeds_are_sent() {
         found.good > 400 && found.refused > 200 && found.applied > 400 && found.entries > 1_000,
         "{found:?}"
     );
+}
+
+/// Texts that are left out when a feed is read are found again only as templates write them, and in any other way
+/// they are read.
+#[test]
+fn a_long_text_that_was_given_is_good_however_it_is_written() {
+    let pages = Pages::new();
+    let (long, escaped) = (long(), escape_xml(&long()));
+    let written = [
+        escaped.clone(),
+        escaped.replace("&gt;", ">"),
+        escaped.replace("&lt;", "&#60;"),
+        escaped.replace('\n', "\r\n"),
+        format!("<![CDATA[{long}]]>"),
+    ];
+    for body in &written {
+        let feed = format!(
+            "<feed xmlns=\"{ATOM}\"><title>T</title><id>{}</id><updated>2026-01-02T03:04:05Z</updated>\
+             <author><name>Ana</name></author><rights type=\"html\">{body}</rights>\
+             <subtitle type=\"html\">{body}</subtitle>\
+             <entry><title>No text</title><id>{}</id><updated>2026-01-02T03:04:05Z</updated></entry></feed>",
+            pages.given.feed(),
+            pages.entries.keys().next().unwrap()
+        );
+        let summary = feed.replace("subtitle", "summary");
+        let rules = FeedRules {
+            format: FeedFormat::Atom,
+            given: &pages.given,
+            permitted: &pages.permitted,
+        };
+        for feed in [feed, summary] {
+            let checked = Insertions.check(feed.clone(), &rules);
+            // With a comment at its end, it is read as a whole.
+            let whole = Insertions.check(feed.clone() + "<!-- -->", &rules);
+            let places =
+                |checked: Result<CheckedFeed, FeedFault>| checked.unwrap().places().clone();
+            assert_eq!(places(checked), places(whole), "{feed}");
+        }
+    }
 }

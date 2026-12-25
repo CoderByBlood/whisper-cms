@@ -80,7 +80,10 @@ struct Judging(Option<Vec<Identity>>);
 impl FeedMarkup for Judging {
     fn check(&self, text: String, rules: &FeedRules<'_>) -> Result<CheckedFeed, FeedFault> {
         match &self.0 {
-            Some(entries) => Ok(CheckedFeed::new(text, entries.clone())),
+            Some(entries) => {
+                let places = self.feed_places(&text, rules.format);
+                Ok(CheckedFeed::new(text, entries.clone(), places))
+            }
             None => FakeFeedMarkup.check(text, rules),
         }
     }

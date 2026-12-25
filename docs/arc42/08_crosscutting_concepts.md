@@ -45,7 +45,7 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Every answer of a site with an `https://` address tells browsers to use nothing else for a year.
   - Keys of automatic certificates are only in the encrypted secrets store; keys in files must be closed to others, or the server does not start. No key, proof, or account is in an output, log, metric, or error.
 
-- **Feeds:** Readers show what is in a feed on pages of their own, so a feed that a theme made, or that a plugin added to, is checked as a whole before it is sent (AD-126): it is well-formed, without a document type or instructions; it has no element of XHTML, SVG, or MathML and no script; the HTML in its texts has only what content may have; every address is whole; and each entry is one that visitors may see. A feed shows nothing that its page would not.
+- **Feeds:** Readers show what is in a feed on pages of their own, so a feed that a theme made, or that a plugin added to, is checked as a whole before it is sent (AD-126): it is well-formed, without a document type or instructions; it has no element of XHTML, SVG, or MathML and no script; the HTML in its texts has only what content may have; every address is whole; and each entry is one that visitors may see. Texts that WhisperCMS gave are known again and not parsed, and after a plugin only what it added and what is around it is checked again. A feed shows nothing that its page would not.
 
 - **Policy Enforcement:**
   - The policy engine, an outbound adapter, evaluates authorization policies declaratively before any privileged action.

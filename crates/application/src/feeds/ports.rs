@@ -158,14 +158,19 @@ pub struct FeedFault {
 pub struct CheckedFeed {
     text: String,
     entries: Vec<Identity>,
+    places: FeedPlaces,
 }
 
 impl CheckedFeed {
     /// The feed `text`, for the implementation of [`FeedMarkup`] that has checked it, with the
-    /// identities of its entries in their order.
+    /// identities of its entries in their order, and with its [`places`](FeedMarkup::feed_places).
     #[must_use]
-    pub const fn new(text: String, entries: Vec<Identity>) -> Self {
-        Self { text, entries }
+    pub const fn new(text: String, entries: Vec<Identity>, places: FeedPlaces) -> Self {
+        Self {
+            text,
+            entries,
+            places,
+        }
     }
 
     /// The feed.
@@ -178,6 +183,17 @@ impl CheckedFeed {
     #[must_use]
     pub fn into_text(self) -> String {
         self.text
+    }
+
+    /// Where something can be added to it.
+    #[must_use]
+    pub const fn places(&self) -> &FeedPlaces {
+        &self.places
+    }
+
+    /// The feed, the identities of its entries, and its places.
+    pub(crate) fn into_parts(self) -> (String, Vec<Identity>, FeedPlaces) {
+        (self.text, self.entries, self.places)
     }
 
     /// The identities of its entries, in their order.
@@ -206,6 +222,8 @@ pub trait FeedMarkup {
     /// `feed`, which keeps to its rules, with what `wanted` adds to it, in that order, and what became of
     /// each.
     fn insert(&self, feed: &str, adding: &Adding<'_>, wanted: &[&Insertion]) -> Inserted {
-        insert::insert(feed, self.feed_places(feed, adding.format), adding, wanted)
+        let places = adding.places.cloned();
+        let places = places.unwrap_or_else(|| self.feed_places(feed, adding.format));
+        insert::insert(feed, places, adding, wanted)
     }
 }

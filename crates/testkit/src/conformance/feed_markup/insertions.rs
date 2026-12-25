@@ -431,12 +431,14 @@ fn holds<F: FeedMarkup>(markup: &F, setting: &Setting, case: &Case) -> (bool, St
         origin: "https://example.com",
         page: &page(PageKind::Home, "/"),
         entries: &entries,
+        places: None,
     };
     let wanted: Vec<_> = insertions.iter().collect();
     let gave = markup.insert(&feed, &adding, &wanted);
     let Inserted {
         text,
         decisions,
+        rest,
         texts,
     } = &gave;
     let mut expected = feed.clone();
@@ -453,13 +455,31 @@ fn holds<F: FeedMarkup>(markup: &F, setting: &Setting, case: &Case) -> (bool, St
         given: &given,
         permitted: &setting.permitted,
     };
-    let kept = markup.check(text.clone(), &rules);
+    // What is checked in service, and the whole, which must be as good.
+    let kept = markup.check(rest.clone(), &rules);
+    let whole = markup.check(text.clone(), &rules);
+    let before = FeedRules {
+        given: &setting.given,
+        ..rules
+    };
+    // The places that the check found are as good as those found by themselves.
+    let checked = markup.check(feed.clone(), &before);
+    let known = checked.is_ok_and(|checked| {
+        let known = Adding {
+            places: Some(checked.places()),
+            ..adding
+        };
+        markup.insert(&feed, &known, &wanted) == gave
+    });
     let decided = decisions.iter().eq(case.added.iter().map(|(_, one)| one));
     let again = markup.insert(&feed, &adding, &wanted) == gave;
     let good = insertions.len() == case.added.len() && again && decided;
     let shown = text.get(..4_000).unwrap_or(text);
     (
-        good && *text == expected && kept.is_ok(),
-        format!("{}: gave {decisions:?}, {kept:?}, {shown}", case.what),
+        good && known && *text == expected && kept.is_ok() && whole.is_ok(),
+        format!(
+            "{}: gave {decisions:?}, {kept:?}, {whole:?}, {known}, {shown}",
+            case.what
+        ),
     )
 }

@@ -22,7 +22,10 @@ pub struct FakeFeedMarkup;
 
 impl FeedMarkup for FakeFeedMarkup {
     fn check(&self, text: String, rules: &FeedRules<'_>) -> Result<CheckedFeed, FeedFault> {
-        entries(&text, rules).map(|entries| CheckedFeed::new(text, entries))
+        entries(&text, rules).map(|entries| {
+            let places = self.feed_places(&text, rules.format);
+            CheckedFeed::new(text, entries, places)
+        })
     }
 
     fn feed_places(&self, feed: &str, format: FeedFormat) -> FeedPlaces {
@@ -67,7 +70,6 @@ fn places(xml: &Xml, format: FeedFormat) -> Option<FeedPlaces> {
                 Some(TextPlace {
                     start: inside.start,
                     end: inside.end,
-                    text: xml.text(element).unwrap_or_default(),
                 })
             }),
         }

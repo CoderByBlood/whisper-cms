@@ -3,13 +3,14 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
-use application::feeds::{FeedFault, FeedRule, FeedRules};
+use application::feeds::{FeedFault, FeedPlaces, FeedRule, FeedRules};
 use application::proposals::InsertionMarkup;
 use domain::feed::{FeedFormat, FeedLimits, Identity, is_whole};
 use domain::html::whole;
 use roxmltree::{Document, Error, Node};
 
-use super::{ATOM, CONTENT, children, name};
+use super::short::short;
+use super::{ATOM, CONTENT, children, name, places};
 use crate::Insertions;
 
 /// The namespaces whose elements a browser would show or run.
@@ -21,8 +22,11 @@ const FOREIGN: [&str; 3] = [
 /// The attributes without a namespace that hold an address, on every element.
 const ADDRESSES: [&str; 5] = ["href", "src", "url", "uri", "img"];
 
-/// Checks `text`, and gives the identities of its entries.
-pub(super) fn check(text: &str, rules: &FeedRules<'_>) -> Result<Vec<Identity>, FeedFault> {
+/// Checks `text`, and gives the identities of its entries and its places.
+pub(super) fn check(
+    text: &str,
+    rules: &FeedRules<'_>,
+) -> Result<(Vec<Identity>, FeedPlaces), FeedFault> {
     let start = |rule| FeedFault {
         rule,
         line: 1,
@@ -34,6 +38,17 @@ pub(super) fn check(text: &str, rules: &FeedRules<'_>) -> Result<Vec<Identity>, 
     if let Some(rule) = declaration(text) {
         return Err(start(rule));
     }
+    let short = short(text, rules.given);
+    let good = short.and_then(|short| {
+        let (entries, places) = read(&short.text, rules).ok()?;
+        Some((entries, short.whole(places)))
+    });
+    // The whole says where it breaks a rule, and may keep to one that what is left of it does not.
+    good.map_or_else(|| read(text, rules), Ok)
+}
+
+/// Reads `text`, whose size and declaration are good, and checks the rest.
+fn read(text: &str, rules: &FeedRules<'_>) -> Result<(Vec<Identity>, FeedPlaces), FeedFault> {
     let document = Document::parse(text).map_err(|error| FeedFault {
         rule: if matches!(error, Error::DtdDetected) {
             FeedRule::Declaration
@@ -50,10 +65,11 @@ pub(super) fn check(text: &str, rules: &FeedRules<'_>) -> Result<Vec<Identity>, 
     document
         .descendants()
         .try_for_each(|node| reader.anywhere(node))?;
-    match rules.format {
+    let entries = match rules.format {
         FeedFormat::Rss => reader.rss(document.root_element()),
         FeedFormat::Atom => reader.atom(document.root_element()),
-    }
+    };
+    entries.map(|entries| (entries, places::of(&document, rules.format)))
 }
 
 /// The attributes that the declaration of XML may have, in their order.
@@ -245,7 +261,9 @@ impl<'a, 'i> Reader<'a, 'i> {
     /// whole addresses.
     fn html(&self, node: Node<'a, 'i>) -> Result<(), FeedFault> {
         let text = self.text(node)?;
-        let good = self.rules.given.gave_text(&text)
+        // Cleaning nothing would still take the time to prepare it.
+        let good = text.is_empty()
+            || self.rules.given.gave_text(&text)
             || Insertions
                 .snippet(&text, self.rules.permitted)
                 .is_some_and(|clean| whole(&clean, "-", "-") == clean);

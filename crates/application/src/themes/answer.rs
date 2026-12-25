@@ -608,13 +608,10 @@ where
         let given = (asking.entries.as_slice(), values());
         checked(self.site.markup, made, feed, given, self.site.site.html())
             .map(|checked| {
-                let entries = checked.entries().to_vec();
-                let source = Box::new(FeedSource::new(
-                    feed.clone(),
-                    entries,
-                    values().cloned().collect(),
-                ));
-                (checked.into_text(), Some(source))
+                let (text, entries, places) = checked.into_parts();
+                let values = values().cloned().collect();
+                let source = FeedSource::new(feed.clone(), entries, values).with_places(places);
+                (text, Some(Box::new(source)))
             })
             .map_err(|fault| format!("the feed breaks a rule at {fault}"))
     }

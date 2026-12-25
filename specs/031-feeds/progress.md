@@ -150,5 +150,5 @@ The first CI runs of the pull request showed what a busy or slow machine does. W
 | What was over its limit | Cause | Change |
 | ----------------------- | ----- | ------ |
 | Rebuild with custom fields: 1.26 and 1.41 times one without, at most 1.25 | Each queryable value was written three times, with the item's path; each file of a Git pack was unpacked through its whole chain | Sorts read the tags of values (AD-055, index version 12); objects of a pack read last are kept: 1.12 times on Linux |
-| Feeds that a plugin adds to: 95 % within 52 ms, at most 50 | Whole posts were looked at character by character and copied | By bytes, without copies: 17 ms became 7 on one machine |
+| Feeds that a plugin adds to: 95 % within 52 and 74 ms, at most 50 | Each feed was parsed as XML three times, with all its posts | It is parsed once, without the texts that WhisperCMS gave, and then only what was added is checked (research R11 and R12): 23.5 ms became 11.5 on 4 cores of one machine |
 | Benchmarks `themes/route` and `serving/answer`: 7 % and 6 % more, at most 5 | Segments of addresses were copied to compare them; feed links in every page | Compared in place, and cheaper excerpts and escaping |
