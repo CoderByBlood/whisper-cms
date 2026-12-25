@@ -2,7 +2,7 @@
 //! the last part of `whisper init`, which does the same (specs/032-default-theme/contracts/whisper-cli.md).
 
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use adapter_config::{PackageFolder, TomlFiles};
 use adapter_git::GixRepositories;
@@ -15,6 +15,7 @@ use application::extensions::{CheckError, CheckPorts};
 use application::repository::SiteRepositories;
 use application::telemetry::Metrics;
 use domain::configuration::{InvalidValue, SITE_CONFIGURATION_FILE};
+use domain::extension::EXTENSIONS_DIRECTORY;
 use domain::policy::{ExtensionId, Publisher, SigningKey};
 use serde_json::{Value, json};
 
@@ -130,7 +131,7 @@ fn put(args: &ThemeAddArgs, metrics: &impl Metrics) -> Result<Done, Refusal> {
         fields: json!({
             "theme": DEFAULT_THEME,
             "version": version.to_string(),
-            "package": change(&added.package, &site.join(FOLDER)),
+            "package": change(&added.package, &folder(&site)),
             "publisher": change(&added.publisher, &added.files[0]),
             "grants": change(&added.grants, &added.files[1]),
             "setting": change(&added.theme, &site.join(SITE_CONFIGURATION_FILE)),
@@ -138,8 +139,13 @@ fn put(args: &ThemeAddArgs, metrics: &impl Metrics) -> Result<Done, Refusal> {
     })
 }
 
-/// Where the package is, in a site.
-const FOLDER: &str = "extensions/whispercms/default";
+/// Where the package is, in the site at `site`.
+fn folder(site: &Path) -> PathBuf {
+    let parts = DEFAULT_THEME.split('/');
+    parts.fold(site.join(EXTENSIONS_DIRECTORY), |path, part| {
+        path.join(part)
+    })
+}
 
 /// What was done with one part, for a report in JSON, as docs/schemas/theme-add.schema.json says.
 fn change(change: &Change, path: &Path) -> Value {
@@ -153,7 +159,7 @@ fn change(change: &Change, path: &Path) -> Value {
 /// What was put in the site at `site`, what each part means, and how to take it back.
 pub fn lines(added: &ThemeAdded, site: &Path) -> String {
     let mut text = added.headline() + "\n";
-    let folder = site.join(FOLDER);
+    let folder = folder(site);
     let configuration = site.join(SITE_CONFIGURATION_FILE);
     let parts = [
         (

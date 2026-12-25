@@ -884,7 +884,7 @@ fn a_template_that_the_theme_does_not_offer_is_a_warning_with_those_that_it_does
             &ABOUT.replace("author: ana\n---\n", &line),
         )
     };
-    let file = asking("wide");
+    asking("wide");
     // Without a theme, nobody knows.
     let (status, _, stderr) = run(&sandbox, &["validate"]);
     assert_eq!(status, Some(0), "{stderr}");
@@ -893,9 +893,12 @@ fn a_template_that_the_theme_does_not_offer_is_a_warning_with_those_that_it_does
     assert_eq!(status, Some(0), "{stderr}");
     let (status, _, stderr) = run(&sandbox, &["validate"]);
     assert_eq!(status, Some(0), "{stderr}");
-    let file = file.canonicalize().unwrap().display().to_string();
-    let file = file.strip_prefix(r"\\?\").unwrap_or(&file);
-    for part in ["template-not-offered", "`wide`", "`landing`", file] {
+    // The folders above can have a short name on Windows.
+    let file: PathBuf = ["repository", "content", "pages", "about.md"]
+        .iter()
+        .collect();
+    let file = file.display().to_string();
+    for part in ["template-not-offered", "`wide`", "`landing`", &file] {
         assert!(stderr.contains(part), "{part}: {stderr}");
     }
     asking("landing");
