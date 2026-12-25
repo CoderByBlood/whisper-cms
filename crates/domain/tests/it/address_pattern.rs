@@ -102,3 +102,17 @@ fn patterns_overlap_when_an_address_is_that_of_both() {
         assert_eq!(another.overlaps(&one), overlap);
     }
 }
+
+#[test]
+fn a_segment_matches_in_any_case_and_form_also_beyond_ascii() {
+    // The last is the sign for kelvin, whose lowercase is an ASCII letter.
+    for (written, asked) in [
+        ("café", "CAFÉ"),
+        ("CAFÉ", "cafe\u{301}"),
+        ("kiosk", "\u{212A}iosk"),
+    ] {
+        let pattern = Pattern::parse(written).unwrap();
+        assert!(pattern.matches(&at(&[asked]).unwrap()).is_some(), "{asked}");
+        assert!(pattern.matches(&at(&["cafe"]).unwrap()).is_none());
+    }
+}

@@ -12,6 +12,7 @@ mod package;
 mod references;
 mod remote;
 mod tree;
+mod unpacked;
 mod verify;
 mod working_copy;
 
@@ -34,6 +35,7 @@ use domain::repository::{
 
 pub use files::CommitFiles;
 use tree::LastDirectory;
+use unpacked::Unpacked;
 
 /// Creates, opens, and clones site repositories with `gix`.
 #[derive(Clone, Debug, Default)]
@@ -49,11 +51,15 @@ impl GixRepositories {
     /// The repository at `path`.
     fn opened(&self, path: &Path) -> Result<GixRepository, GitError> {
         gix::open_opts(path, open_options())
-            .map(|repository| GixRepository {
-                repository,
-                path: path.to_path_buf(),
-                options: self.clone(),
-                last: RefCell::default(),
+            .map(|mut repository| {
+                let objects = &mut repository.objects;
+                objects.set_pack_cache(|| Box::new(Unpacked::default()));
+                GixRepository {
+                    repository,
+                    path: path.to_path_buf(),
+                    options: self.clone(),
+                    last: RefCell::default(),
+                }
             })
             .map_err(damaged)
     }

@@ -62,7 +62,10 @@ fn feed(server: &Serving, path: &str) -> (Subscribed, String, String) {
         "{}",
         server.report
     );
-    let reply = server.get(path);
+    let reply = server.get_in_time(path, |reply| {
+        let told = reply.header("x-whisper-proposals");
+        told.is_some_and(|told| told.contains(" applied"))
+    });
     let told = reply.header("x-whisper-proposals").unwrap_or_default();
     let feed = subscribed(&reply);
     assert_eq!(

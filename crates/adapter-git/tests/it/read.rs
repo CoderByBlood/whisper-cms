@@ -354,3 +354,40 @@ fn the_root_is_not_a_file() {
         Err(TreeReadError::NotAFile(EntryKind::Directory))
     );
 }
+
+/// The objects that others are stored as differences from are kept for a while: neither those that
+/// had to go nor those too long to keep may change what is read.
+#[test]
+fn files_that_a_pack_stores_as_differences_are_read_whole_however_many_there_are() {
+    let (fixture, path, _) = cloned();
+    let text = |index: usize, length: usize| {
+        let mut text = noise(length);
+        text.extend(format!("the end of {index}").bytes());
+        text
+    };
+    let names = |index: usize| {
+        (
+            format!("content/{index}.md"),
+            format!("content/{index}.bin"),
+        )
+    };
+    for index in 0..90 {
+        let (short, long) = names(index);
+        fs::write(path.join(short), text(index, 100_000)).unwrap();
+        if index < 3 {
+            fs::write(path.join(long), text(index, 200_000)).unwrap();
+        }
+    }
+    let git = |arguments: &[&str]| fixture.git.run(&path, arguments).unwrap();
+    let _ = git(&["add", "content"]);
+    let _ = git(&["commit", "--quiet", "--message", "many"]);
+    let _ = git(&["repack", "-a", "-d", "-f", "--quiet"]);
+    let commit = CommitId::parse(&id(&fixture, &path, "HEAD")).unwrap();
+    let clone = open(&fixture, &path);
+    for index in (0..90).chain(0..3) {
+        let (short, long) = names(index);
+        let read = |name: &str| clone.read(&commit, &at(name), 1_000_000).unwrap();
+        assert!(read(&short) == text(index, 100_000), "{short}");
+        assert!(index >= 3 || read(&long) == text(index, 200_000), "{long}");
+    }
+}

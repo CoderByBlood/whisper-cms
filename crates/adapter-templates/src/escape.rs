@@ -51,7 +51,8 @@ pub(crate) fn text(value: &Value) -> Cow<'_, str> {
 fn escape_into(out: &mut impl fmt::Write, text: &str) -> fmt::Result {
     let mut written = Ok(());
     let mut rest = text;
-    while let (Ok(()), Some(at)) = (written, rest.find(['&', '<', '>', '"', '\''])) {
+    let special = |byte: u8| matches!(byte, b'&' | b'<' | b'>' | b'"' | b'\'');
+    while let (Ok(()), Some(at)) = (written, rest.bytes().position(special)) {
         let (before, after) = rest.split_at(at);
         let mut characters = after.chars();
         let entity = match characters.next() {

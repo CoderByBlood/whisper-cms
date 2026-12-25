@@ -54,20 +54,6 @@ impl RouteTarget {
     pub const fn is_feed(&self) -> bool {
         matches!(self, Self::Feed(_) | Self::OwnFeed(..))
     }
-
-    /// Whether it answers pages of `kind`, and how closely: 1 for a route of the kind itself, and 0 for
-    /// one of others too.
-    fn answers(&self, kind: &PageKind) -> Option<u8> {
-        match (self, kind) {
-            (Self::Feed(None), PageKind::Feed(_)) => Some(0),
-            (Self::Feed(Some(own)), PageKind::Feed(format)) => (own == format).then_some(1),
-            // Whatever a theme does for all other pages makes no feed.
-            (_, PageKind::Feed(_)) => None,
-            (Self::Kind(own), kind) => (own == kind).then_some(1),
-            (Self::Fallback, _) => Some(0),
-            _ => None,
-        }
-    }
 }
 
 impl fmt::Display for RouteTarget {
@@ -209,6 +195,7 @@ impl fmt::Display for Route {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Routes {
     routes: Vec<Route>,
+    fallback: usize,
 }
 
 /// A problem of a list of routes.
@@ -260,17 +247,17 @@ impl Routes {
         let mut problems: Vec<_> = conflicts.collect();
         let fallback = routes
             .iter()
-            .any(|route| route.target == RouteTarget::Fallback);
-        if !fallback {
-            problems.push(RoutesProblem {
-                at: None,
-                problem: RouteProblem::NoFallback,
-            });
-        }
-        if problems.is_empty() {
-            Ok(Self { routes })
-        } else {
-            Err(problems)
+            .position(|route| route.target == RouteTarget::Fallback);
+        match fallback {
+            Some(fallback) if problems.is_empty() => Ok(Self { routes, fallback }),
+            Some(_) => Err(problems),
+            None => {
+                problems.push(RoutesProblem {
+                    at: None,
+                    problem: RouteProblem::NoFallback,
+                });
+                Err(problems)
+            }
         }
     }
 
@@ -285,13 +272,20 @@ impl Routes {
     /// formats gives way to one for `kind`'s.
     #[must_use]
     pub fn choose(&self, kind: &PageKind) -> Option<(usize, &RouteTarget)> {
-        let targets = self.routes.iter().map(|route| &route.target).enumerate();
-        let answering = targets.filter_map(|(number, target)| {
-            let closeness = target.answers(kind)?;
-            Some((closeness, number, target))
-        });
-        let closest = answering.max_by_key(|(closeness, ..)| *closeness);
-        closest.map(|(_, number, target)| (number, target))
+        let mut targets = self.routes.iter().map(|route| &route.target).enumerate();
+        if let PageKind::Feed(format) = kind {
+            let both = self.numbered(&RouteTarget::Feed(None));
+            return self.numbered(&RouteTarget::Feed(Some(*format))).or(both);
+        }
+        targets
+            .find(|(_, target)| matches!(target, RouteTarget::Kind(own) if own == kind))
+            .or(Some((self.fallback, &RouteTarget::Fallback)))
+    }
+
+    /// The route of exactly `wanted`, with its number, if there is one.
+    fn numbered(&self, wanted: &RouteTarget) -> Option<(usize, &RouteTarget)> {
+        let mut targets = self.routes.iter().map(|route| &route.target).enumerate();
+        targets.find(|(_, target)| *target == wanted)
     }
 
     /// The number and the target of the route whose address `request` is at, if there is one, and

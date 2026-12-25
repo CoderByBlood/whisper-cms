@@ -18,7 +18,7 @@ use crate::{Benchmark, expect, text, timed};
 pub const BENCHMARKS: &[Benchmark] = &[
     Benchmark {
         name: "themes/route",
-        rounds: 2_000,
+        rounds: 10_000,
         tolerance: None,
         at_most: None,
         site: None,
