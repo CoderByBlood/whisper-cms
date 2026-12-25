@@ -128,9 +128,9 @@ impl PastSite {
         let build = self.build();
         let items = self.items(&build);
         let page = |id: &ContentId| {
-            let page = items.iter().find(|item| item.item.id() == *id)?;
-            let own = page.address.clone();
-            own.filter(|_| before(page.visible_from, moment))
+            let page = items.iter().find(|item| item.item.id() == *id);
+            let page = page.filter(|page| before(page.visible_from, moment));
+            page.and_then(|page| page.address.clone())
         };
         let named = build.permalinks.front.as_ref();
         let front = named.filter(|named| page(&named.page()).is_some());
@@ -177,9 +177,9 @@ impl PastSite {
         let items = self.items(&build);
         // Where the listing of the posts is at every moment.
         let page = |id: ContentId| {
-            let page = items.iter().find(|item| item.item.id() == id)?;
-            let own = page.address.clone();
-            own.filter(|_| page.visible_from == VisibleFrom::Always)
+            let page = items.iter().find(|item| item.item.id() == id);
+            let page = page.filter(|page| page.visible_from == VisibleFrom::Always);
+            page.and_then(|page| page.address.clone())
         };
         let front = build.permalinks.front.as_ref();
         let front = front.filter(|front| page(front.page()).is_some());

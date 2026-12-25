@@ -137,9 +137,9 @@ impl Site<'_> {
 
     /// The own address of the page `id`, if visitors see it at `moment`.
     fn page_seen(&self, id: &ContentId, moment: Timestamp) -> Option<Address> {
-        let page = self.items.iter().find(|item| item.item.id() == *id)?;
-        let seen = page.visible_from.at(moment);
-        page.address.clone().filter(|_| seen)
+        let page = self.items.iter().find(|item| item.item.id() == *id);
+        let page = page.filter(|page| page.visible_from.at(moment));
+        page.and_then(|page| page.address.clone())
     }
 
     /// The front page at `moment`: the page that is named, with the address of the posts page, if visitors

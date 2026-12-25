@@ -4,7 +4,7 @@ use crate::process;
 use crate::site;
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use process::text;
 use site::{Sandbox, arg};
@@ -64,9 +64,11 @@ fn creates_a_valid_site(more: &[&str]) {
         policy = policy.display(),
         settings = settings.display(),
     );
+    let theme_folder: PathBuf = ["extensions", "whispercms", "default"].iter().collect();
+    let theme_folder = repository.join(theme_folder);
     let theme = format!(
         "added the theme whispercms/default 0.1.0\n  {package}\n      its files, as their publisher signed them\n  {publisher}\n      trusts whispercms: the site accepts what is signed with this key\n  {grants}\n      lets the theme look published content up, and write to the log\n  {toml}\n      names the theme that shows the site\nTo take it back, delete the line `theme` in site.toml, and these files.\n",
-        package = repository.join("extensions/whispercms/default").display(),
+        package = theme_folder.display(),
         publisher = policy.join("whispercms-publisher.toml").display(),
         grants = policy.join("whispercms-grants.toml").display(),
         toml = repository.join("site.toml").display(),
