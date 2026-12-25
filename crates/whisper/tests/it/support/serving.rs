@@ -66,6 +66,14 @@ impl Serving {
         Self::running(whisper(site, &all, &[]))
     }
 
+    /// The same, exporting spans to `endpoint` soon after they end. Usually they wait five seconds for others.
+    pub fn exporting(site: &Site, endpoint: &str) -> Self {
+        let to = ["--otlp-endpoint", endpoint, "--otlp-spans"];
+        let all = ["serve", "--listen", "127.0.0.1:0", "--format", "json"];
+        let soon = [("OTEL_BSP_SCHEDULE_DELAY", "100")];
+        Self::running(whisper(site, &[&all[..], &to].concat(), &soon))
+    }
+
     /// Starts `command`, which is `whisper serve --format json`, and waits until it serves.
     pub fn running(mut command: Command) -> Self {
         let mut child = command.spawn().unwrap();
@@ -107,8 +115,8 @@ impl Serving {
         self.log.lock().unwrap().clone()
     }
 
-    /// What it logged, once each of `parts` is in it. What it does not log in time is told by the
-    /// assertion of the test.
+    /// What it logged, once each of `parts` is in it. A test fails if one is not in time: it would
+    /// otherwise wait that long each time, and nobody would see it.
     pub fn log_with(&self, parts: &[&str]) -> String {
         self.log_within(Duration::from_secs(10), parts)
     }
@@ -119,7 +127,7 @@ impl Serving {
         self.log_within(Duration::from_secs(90), parts)
     }
 
-    /// What it logged, once each of `parts` is in it, or after `time`.
+    /// What it logged, once each of `parts` is in it, which takes at most `time`.
     fn log_within(&self, time: Duration, parts: &[&str]) -> String {
         let began = Instant::now();
         while began.elapsed() < time {
@@ -127,9 +135,12 @@ impl Serving {
             if parts.iter().all(|part| log.contains(part)) {
                 return log;
             }
-            thread::sleep(Duration::from_millis(50));
+            thread::sleep(Duration::from_millis(10));
         }
-        self.log()
+        let log = self.log();
+        let missing: Vec<_> = parts.iter().filter(|part| !log.contains(**part)).collect();
+        assert!(missing.is_empty(), "{missing:?} is not in the log: {log}");
+        log
     }
 
     /// What it answers to a `GET` of `target`, which should be as `expected`. On a busy machine a call

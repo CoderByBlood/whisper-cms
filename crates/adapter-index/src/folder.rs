@@ -1,7 +1,12 @@
 //! The folder of the index as `tantivy` sees it. On Windows, a file cannot be replaced while a process
 //! has it open, and cannot be opened while it is replaced: both are over in a moment, so they are tried
 //! again.
+//!
+//! `tantivy` keeps a list of the files that it made, to know which it may remove. It writes that list
+//! again, and waits until the disk has it, for each file of a segment: half of what a small rebuild waits
+//! for. Here the list is not kept but read from the folder, where it cannot differ from what is there.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::ops::ControlFlow;
@@ -24,6 +29,20 @@ const TRIES: u32 = if cfg!(windows) { 1_000 } else { 1 };
 /// The pause between two tries.
 const PAUSE: Duration = Duration::from_millis(2);
 
+/// The list of the files that `tantivy` made.
+const MADE: &str = ".managed.json";
+
+/// Whether `name` is that of a file of a segment: the number of the segment in 32 digits, and what the
+/// file holds.
+fn of_segment(name: &str) -> bool {
+    name.split_once('.').is_some_and(|(segment, holds)| {
+        let plain = |character: char| character.is_ascii_alphanumeric() || character == '.';
+        segment.len() == 32
+            && segment.bytes().all(|digit| digit.is_ascii_hexdigit())
+            && holds.chars().all(plain)
+    })
+}
+
 /// The folder of an index, whose files may be read and replaced by several processes at once.
 #[derive(Clone, Debug)]
 pub struct IndexFolder {
@@ -41,6 +60,20 @@ impl IndexFolder {
         MmapDirectory::open(path).map(|files| Self {
             path: path.to_path_buf(),
             files,
+        })
+    }
+
+    /// The names of the files of segments that are in the folder, as `tantivy` writes such a list.
+    fn made(&self) -> io::Result<Vec<u8>> {
+        fs::read_dir(&self.path).map(|files| {
+            let names: BTreeSet<String> = files
+                .flatten()
+                .filter_map(|file| file.file_name().into_string().ok())
+                .filter(|name| of_segment(name))
+                .collect();
+            // No character of such a name means anything in JSON.
+            let names: Vec<String> = names.iter().map(|name| format!("\"{name}\"")).collect();
+            format!("[{}]", names.join(",")).into_bytes()
         })
     }
 }
@@ -86,13 +119,21 @@ impl Directory for IndexFolder {
     }
 
     fn atomic_read(&self, path: &Path) -> Result<Vec<u8>, OpenReadError> {
-        read(&self.path.join(path)).map_err(|error| match error.kind() {
+        let bytes = if path == Path::new(MADE) {
+            self.made()
+        } else {
+            read(&self.path.join(path))
+        };
+        bytes.map_err(|error| match error.kind() {
             io::ErrorKind::NotFound => OpenReadError::FileDoesNotExist(path.to_path_buf()),
             _ => OpenReadError::wrap_io_error(error, path.to_path_buf()),
         })
     }
 
     fn atomic_write(&self, path: &Path, data: &[u8]) -> io::Result<()> {
+        if path == Path::new(MADE) {
+            return Ok(());
+        }
         patiently(|| self.files.atomic_write(path, data))
     }
 

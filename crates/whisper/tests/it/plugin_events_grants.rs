@@ -148,7 +148,7 @@ fn a_server_tells_each_only_what_it_may_hear() {
     }]);
     assert_eq!(server.report["extensions"]["plugin_events"], expected);
     assert_eq!(server.get("/about/").status, 200);
-    let log = server.log_with(&["extension=acme/sees text=", "\"price\":2"]);
+    let log = server.log_with(&["extension=acme/sees text=", r#"\"price\":2"#]);
     let said = |id: &str, price: u32| {
         let text =
             format!(r#"{{"event":"acme/shop:product.viewed","data":{{"price":{price}.0}}}}"#);

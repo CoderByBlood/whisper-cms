@@ -82,7 +82,7 @@ fn nothing_can_be_proposed_once_the_answer_is_sent() {
         let server = Serving::start(&told_at(event, &notice), &[]);
         let reply = server.get("/about/");
         assert!(!reply.text().contains("Late"));
-        let log = server.log_with(&["out-of-phase"]);
+        let log = server.log_with(&["its phase does not allow"]);
         assert!(log.contains("extension=acme/tips"), "{log}");
     }
 }

@@ -194,6 +194,7 @@ A lookup with words may leave out `items`, and then asks for every kind. It take
 - *x86-64*: a test compares a checksum over the results and scores of 2,000 searches.
 - *Memory*: the present timing test of an idle server (50 MB). Parts of the index that were read count as memory of the process, as they are mapped.
 - *Windows, readers beside a rebuild* (corrected during implementation): `tantivy` replaces `.managed.json` for every new file, and `meta.json` at a commit, with a call that Windows denies while any process has the old file open. The first run of CI there met it: a reader made a rebuild in another process fail. `IndexFolder` wraps the folder of `tantivy` and tries again for some seconds, both to replace and to read such a file. Nothing else changes, and elsewhere there is one try.
+- *`.managed.json` is not written* (changed with CI's speed, 2026-12-25): `tantivy` writes this list of its files again, and waits until the disk has it, for every new file, which was half of what a small rebuild waited for. `IndexFolder` gives it the files of segments that are in the folder instead, so the list cannot differ from what is there. `meta.json` is still written atomically and durably, and it alone says what the index is.
 - *Speed*: the present timing tests of the index, and the benchmarks.
 
 If a benchmark or a timing test fails, the code changes, not the limit. If that is not enough, the numbers go to the user before anything else is changed.

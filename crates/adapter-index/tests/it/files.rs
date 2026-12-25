@@ -138,13 +138,8 @@ fn damage_to_any_file_is_reported_and_replaced() {
     let index = SiteIndex::new(scratch.path().to_path_buf());
     built(&index, &build(INDEX_SCHEMA_VERSION)).unwrap();
     let whole = snapshot(&index.open().unwrap()).unwrap();
-    // These hold nothing that is read: locks, and the list of files to clean up.
-    let unread = [
-        ".managed.json",
-        ".tantivy-meta.lock",
-        ".tantivy-writer.lock",
-        "rebuild.lock",
-    ];
+    // These are locks, and hold nothing.
+    let unread = [".tantivy-meta.lock", ".tantivy-writer.lock", "rebuild.lock"];
     let files: Vec<String> = names(scratch.path())
         .into_iter()
         .filter(|name| !unread.contains(&name.as_str()))
@@ -182,7 +177,6 @@ fn an_index_that_cannot_be_opened_is_replaced() {
     for (name, bytes) in [
         ("meta.json", &b""[..]),
         ("meta.json", b"not an index at all"),
-        (".managed.json", b"not a list"),
         // One of the present engine with other fields, as an extension of it could leave.
         (
             "meta.json",
@@ -242,6 +236,35 @@ fn rebuilds_leave_no_old_files() {
     }
     built(&index, &build(INDEX_SCHEMA_VERSION)).unwrap();
     assert_eq!(names(scratch.path()).len(), after_one);
+}
+
+/// `tantivy` would keep a list of its files. Which there are is read from the folder instead.
+#[test]
+fn only_files_of_segments_that_nothing_uses_are_removed() {
+    let scratch = tempfile::tempdir().unwrap();
+    let index = SiteIndex::new(scratch.path().to_path_buf());
+    built(&index, &build(INDEX_SCHEMA_VERSION)).unwrap();
+    assert!(!scratch.path().join(".managed.json").exists());
+    let segment = "0123456789abcdef0123456789abcdef";
+    // As a rebuild leaves it that a power failure ends, and a list that nothing reads.
+    let unused = format!("{segment}.store");
+    let others = [
+        ".managed.json".to_owned(),
+        "notes.txt".to_owned(),
+        segment.to_owned(),
+        format!("{segment}.a file"),
+        format!("{}.store", segment.replace('0', "x")),
+    ];
+    for name in others.iter().chain([&unused]) {
+        fs::write(scratch.path().join(name), b"not a list").unwrap();
+    }
+    assert!(index.open().is_ok());
+    built(&index, &build(INDEX_SCHEMA_VERSION)).unwrap();
+    assert!(index.open().is_ok());
+    assert!(!scratch.path().join(unused).exists());
+    for name in others {
+        assert!(scratch.path().join(&name).exists(), "{name}");
+    }
 }
 
 #[test]

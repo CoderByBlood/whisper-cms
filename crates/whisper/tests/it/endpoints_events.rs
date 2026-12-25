@@ -105,7 +105,7 @@ fn others_see_the_request_without_its_query_and_change_nothing() {
     );
     let proposals = reply.header("x-whisper-proposals").unwrap_or_default();
     assert!(!proposals.contains("applied"), "{proposals}");
-    let log = server.log_with(&["\"status\":200"]);
+    let log = server.log_with(&[r#"\"status\":200"#]);
     let heard = by_whom(&log);
     let received = heard.first().map(|(_, text)| text.as_str());
     let received = received.unwrap_or_default();

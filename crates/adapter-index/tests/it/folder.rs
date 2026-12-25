@@ -77,15 +77,14 @@ fn denied(_: &Path, folder: &IndexFolder) {
     );
 }
 
-/// Each file that a rebuild replaces is held open by a reader for a while. Only Windows minds.
+/// The file that a rebuild replaces is held open by a reader for a while. Only Windows minds.
 #[test]
 fn a_rebuild_waits_for_who_has_a_file_open() {
     let scratch = tempfile::tempdir().unwrap();
     let index = SiteIndex::new(scratch.path().to_path_buf());
     let site = build(INDEX_SCHEMA_VERSION);
     built(&index, &site).unwrap();
-    let names = [".managed.json", "meta.json"];
-    let held = names.map(|name| File::open(scratch.path().join(name)).unwrap());
+    let held = File::open(scratch.path().join("meta.json")).unwrap();
     let reader = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(200));
         drop(held);

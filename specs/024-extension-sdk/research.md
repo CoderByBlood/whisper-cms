@@ -341,9 +341,11 @@ folder to `PROJECT/package/`.
      `name`, and `optional`.
    - The identity and version are parsed as the manifest parses them.
 3. **Compile**: through the `Toolchain` port, which `adapter-toolchain` implements.
-   - Rust: `cargo build --release --locked --lib --target wasm32-unknown-unknown`, with the profile of R2, the target directory
+   - Rust: `cargo rustc --release --locked --lib --target wasm32-unknown-unknown`, with the profile of R2, the target directory
      `<cargo target>/whispercms` (so that an author's `cargo test` that builds the plugin does not wait on its own lock), and
-     `--remap-path-prefix` for the project's folder as `cargo metadata` names it (R20).
+     `--remap-path-prefix` for the folders of the workspace and of the project, as `cargo metadata` names them (R20). The flag
+     for the project's own folder goes to its own crate only. When every crate got it, `cargo` compiled all dependencies anew for
+     each plugin of a workspace (corrected with CI's speed, 2026-12-25): 0.4 s instead of 2.6 s for each plugin after the first.
    - `--locked` only when the workspace has a `Cargo.lock` (found in implementation: a new project from the starter has none, and
      `--locked` refused its first build). That first build writes the lock file, and every later one keeps to it.
    - `cargo` runs without `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_RUSTFLAGS`, and the variables of compiler
