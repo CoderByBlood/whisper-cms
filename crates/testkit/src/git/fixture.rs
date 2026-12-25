@@ -10,6 +10,9 @@ use domain::repository::CommitId;
 use super::Signer;
 use crate::conformance::repository::TreeChange;
 
+/// The author and committer of a commit as Git writes them, at the date that [`Git::command`] sets.
+const PERSON: &str = "Fixture <fixture@example.com> 1767225600 +0000";
+
 /// Runs the `git` program isolated from the user's and the system's configuration: no system
 /// file, an empty global file, no terminal prompts, and a fixed author, committer, and date.
 #[derive(Clone, Debug)]
@@ -157,7 +160,8 @@ impl Git {
         })
     }
 
-    /// As [`Git::commit`], signed by `signer`.
+    /// As [`Git::commit`], signed by `signer`: the commit that [`Git::sign`] makes of that one, made at
+    /// once, as each program that is started takes time, most of all on Windows.
     ///
     /// # Errors
     ///
@@ -170,8 +174,27 @@ impl Git {
         message: &str,
         signer: &Signer,
     ) -> Result<CommitId, String> {
-        self.commit(directory, branch, files, message)
-            .and_then(|_| self.sign(directory, branch, signer))
+        self.on_branch(directory, branch, |git| {
+            files
+                .iter()
+                .try_for_each(|(path, content)| write(&directory.join(path), content))
+                .and_then(|()| git.run(directory, &["add", "--all"]))
+                .and_then(|_| git.run(directory, &["write-tree"]))
+                .and_then(|tree| {
+                    // The first commit of a repository has no parent.
+                    let parent = git.head(directory, branch).map_or_else(
+                        |_| String::new(),
+                        |parent| format!("parent {}\n", parent.as_str()),
+                    );
+                    let headers =
+                        format!("tree {tree}\n{parent}author {PERSON}\ncommitter {PERSON}");
+                    signer
+                        .sign("git", format!("{headers}\n\n{message}\n").as_bytes())
+                        .map(|signature| signed(&headers, &signature, &format!("{message}\n")))
+                })
+                .and_then(|commit| git.store(directory, "commit", commit.as_bytes()))
+                .and_then(|id| git.point(directory, branch, &id))
+        })
     }
 
     /// Merges `other`, a branch or commit, into `branch`, whose commit stays the first parent,
@@ -236,16 +259,17 @@ impl Git {
         self.payload(directory, branch).and_then(|payload| {
             let text = String::from_utf8_lossy(&payload).into_owned();
             let (headers, message) = text.split_once("\n\n").unwrap_or((&text, ""));
-            // A header's later lines start with a space.
-            let folded = signature.trim_end().replace('\n', "\n ");
-            let commit = format!("{headers}\ngpgsig {folded}\n\n{message}");
+            let commit = signed(headers, signature, message);
             self.store(directory, "commit", commit.as_bytes())
-                .and_then(|id| {
-                    let reference = format!("refs/heads/{branch}");
-                    self.run(directory, &["update-ref", &reference, &id])
-                })
+                .and_then(|id| self.point(directory, branch, &id))
                 .and_then(|_| self.head(directory, branch))
         })
+    }
+
+    /// Makes `id` the last commit of `branch`.
+    fn point(&self, directory: &Path, branch: &str, id: &str) -> Result<String, String> {
+        let reference = format!("refs/heads/{branch}");
+        self.run(directory, &["update-ref", &reference, id])
     }
 
     /// Stores an object of `kind` holding `content`, without checking it, and returns its id.
@@ -280,23 +304,24 @@ impl Git {
         branch: &str,
         change: impl FnOnce(&Self) -> Result<String, String>,
     ) -> Result<CommitId, String> {
-        self.run(directory, &["symbolic-ref", "--short", "HEAD"])
-            .and_then(|previous| {
-                let exists = self
-                    .run(directory, &["rev-parse", "--verify", "--quiet", branch])
-                    .is_ok();
-                let switch = if exists {
-                    vec!["switch", "--quiet", branch]
-                } else {
-                    vec!["switch", "--quiet", "-c", branch]
-                };
-                self.run(directory, &switch)
-                    .and_then(|_| change(self))
-                    .and_then(|_| self.head(directory, branch))
-                    .and_then(|commit| {
-                        self.run(directory, &["switch", "--quiet", &previous])
-                            .map(|_| commit)
-                    })
+        let current = fs::read_to_string(directory.join(".git").join("HEAD"));
+        let current = current.unwrap_or_default();
+        let previous = current.trim_end().strip_prefix("ref: refs/heads/");
+        if previous == Some(branch) {
+            return change(self).and_then(|_| self.head(directory, branch));
+        }
+        let exists = self.head(directory, branch).is_ok();
+        let switch = if exists {
+            vec!["switch", "--quiet", branch]
+        } else {
+            vec!["switch", "--quiet", "-c", branch]
+        };
+        self.run(directory, &switch)
+            .and_then(|_| change(self))
+            .and_then(|_| self.head(directory, branch))
+            .and_then(|commit| {
+                self.run(directory, &["switch", "--quiet", previous.unwrap_or("-")])
+                    .map(|_| commit)
             })
     }
 
@@ -306,9 +331,20 @@ impl Git {
     ///
     /// As [`Git::run`], or a message when the output is not a commit id.
     pub fn head(&self, directory: &Path, revision: &str) -> Result<CommitId, String> {
-        self.run(directory, &["rev-parse", revision])
+        // Git keeps the commit of a branch in a file of its own, or in one for all once it tidies up.
+        let own = directory.join(".git").join("refs/heads").join(revision);
+        fs::read_to_string(own)
+            .map(|id| id.trim_end().to_owned())
+            .or_else(|_| self.run(directory, &["rev-parse", revision]))
             .and_then(|id| CommitId::parse(&id).map_err(|error| format!("`{id}` {error}")))
     }
+}
+
+/// The commit with `headers` and `message` that carries `signature`.
+fn signed(headers: &str, signature: &str, message: &str) -> String {
+    // A header's later lines start with a space.
+    let folded = signature.trim_end().replace('\n', "\n ");
+    format!("{headers}\ngpgsig {folded}\n\n{message}")
 }
 
 /// Runs `command` to its end, giving its standard output, trimmed.

@@ -1,4 +1,4 @@
-//! Rust projects: their settings from `cargo metadata`, and their module from `cargo build` with
+//! Rust projects: their settings from `cargo metadata`, and their module from `cargo rustc` with
 //! the settings that the host accepts (specs/024-extension-sdk research R2, R11, R20).
 
 use std::ffi::OsStr;
@@ -74,7 +74,7 @@ pub fn settings(cargo: &Path, project: &Path) -> Result<RawSettings, ToolchainEr
 /// section `whispercms-sdk` says.
 pub fn compile(cargo: &Path, project: &Path) -> Result<Built, ToolchainError> {
     package(cargo, project)
-        .and_then(|(package, target, locked)| {
+        .and_then(|(package, target, root)| {
             let folder = package
                 .get("manifest_path")
                 .and_then(Value::as_str)
@@ -87,12 +87,14 @@ pub fn compile(cargo: &Path, project: &Path) -> Result<Built, ToolchainError> {
                     .to_owned(),
             };
             library(&package)
-                .map(|name| (name, target, folder, locked))
+                .map(|name| (name, target, folder, root))
                 .ok_or(refused)
         })
-        .and_then(|(name, target, folder, locked)| {
+        .and_then(|(name, target, folder, root)| {
             let place = target.join("whispercms");
-            let mut args: Vec<String> = ["build", "--release", "--locked"]
+            // A project's first build writes its lock file; every later one keeps to it.
+            let locked = root.join("Cargo.lock").is_file();
+            let mut args: Vec<String> = ["rustc", "--release", "--locked"]
                 .into_iter()
                 .filter(|arg| locked || *arg != "--locked")
                 .chain(["--lib", "--target", TARGET, "--target-dir"])
@@ -105,6 +107,13 @@ pub fn compile(cargo: &Path, project: &Path) -> Result<Built, ToolchainError> {
                     .flat_map(|one| ["--config".to_owned(), (*one).to_owned()]),
             );
             args.push("--config".to_owned());
+            args.push(format!(
+                "build.rustflags={}",
+                Value::from(vec![remapped(&root)])
+            ));
+            // For the project's own crate alone: `cargo` builds every dependency anew for other flags,
+            // and those above are the same for each project of a workspace.
+            args.push("--".to_owned());
             args.push(remapped(&folder));
             let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
             run(
@@ -125,7 +134,7 @@ pub fn compile(cargo: &Path, project: &Path) -> Result<Built, ToolchainError> {
         })
         .and_then(|(name, file)| {
             let unwritten = ToolchainError::Failed {
-                output: format!("`cargo build` wrote no `{}`", file.display()),
+                output: format!("`cargo rustc` wrote no `{}`", file.display()),
             };
             fs::read(&file)
                 .or(Err(unwritten))
@@ -147,7 +156,7 @@ pub fn compile(cargo: &Path, project: &Path) -> Result<Built, ToolchainError> {
         })
 }
 
-/// The error of a `cargo build` that stopped, having written `output`: that the target is not
+/// The error of a `cargo rustc` that stopped, having written `output`: that the target is not
 /// installed, if the compiler said so.
 fn target_or_failed(output: String) -> ToolchainError {
     if output.contains(NO_TARGET) {
@@ -160,17 +169,15 @@ fn target_or_failed(output: String) -> ToolchainError {
     }
 }
 
-/// The option that keeps the project's own folder, as `cargo` names it, out of the module, which
-/// panic messages would otherwise name.
+/// The flag that keeps the place of `folder` out of the module, which panic messages would otherwise
+/// name.
 fn remapped(folder: &Path) -> String {
-    let flags = [format!("--remap-path-prefix={}=.", folder.display())];
-    let flags = Value::from(flags.to_vec()).to_string();
-    format!("build.rustflags={flags}")
+    format!("--remap-path-prefix={}=.", folder.display())
 }
 
 /// The package of `cargo metadata` whose `Cargo.toml` is the one at `project`, and the target
-/// directory of its workspace.
-fn package(cargo: &Path, project: &Path) -> Result<(Value, PathBuf, bool), ToolchainError> {
+/// directory and the folder of its workspace.
+fn package(cargo: &Path, project: &Path) -> Result<(Value, PathBuf, PathBuf), ToolchainError> {
     let args = ["metadata", "--no-deps", "--format-version", "1"].map(OsStr::new);
     let unreadable = ToolchainError::Failed {
         output: "`cargo metadata` wrote what is not JSON".to_owned(),
@@ -185,24 +192,19 @@ fn package(cargo: &Path, project: &Path) -> Result<(Value, PathBuf, bool), Toolc
         .and_then(|stdout| serde_json::from_slice::<Value>(&stdout).or(Err(unreadable)))
         .and_then(|metadata| {
             let here = fs::canonicalize(project).ok();
-            let target = metadata
-                .get("target_directory")
-                .and_then(Value::as_str)
-                .map(PathBuf::from);
+            let place = |name: &str| {
+                let place = metadata.get(name).and_then(Value::as_str);
+                place.map(PathBuf::from)
+            };
             let packages = metadata.get("packages").and_then(Value::as_array);
             let ours = packages.into_iter().flatten().find(|package| {
                 let manifest = package.get("manifest_path").and_then(Value::as_str);
                 let folder = manifest.map(Path::new).and_then(Path::parent);
                 folder.and_then(|folder| fs::canonicalize(folder).ok()) == here
             });
-            // A project's first build writes its lock file; every later one keeps to it.
-            let locked = metadata
-                .get("workspace_root")
-                .and_then(Value::as_str)
-                .is_some_and(|root| Path::new(root).join("Cargo.lock").is_file());
             ours.cloned()
-                .zip(target)
-                .map(|(package, target)| (package, target, locked))
+                .zip(place("target_directory").zip(place("workspace_root")))
+                .map(|(package, (target, root))| (package, target, root))
                 .ok_or(virtual_manifest)
         })
 }

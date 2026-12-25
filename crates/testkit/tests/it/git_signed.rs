@@ -49,3 +49,35 @@ fn commits_are_signed_without_changing_anything_else() {
     assert!(git.sign(&missing, "main", &ana).is_err());
     assert!(git.store(&missing, "blob", b"x").is_err());
 }
+
+#[test]
+fn a_commit_signed_at_once_is_the_one_that_signing_it_later_makes() {
+    let scratch = tempfile::tempdir().unwrap();
+    let git = Git::new(scratch.path()).unwrap();
+    let ana = Signer::new(1).unwrap();
+    let (once, later) = (scratch.path().join("once"), scratch.path().join("later"));
+    let changes: [(&str, &str, &[u8]); 5] = [
+        ("main", "a/b.md", b"one"),
+        ("main", "a/b.md", b"two"),
+        ("staging", "c.md", b"three"),
+        ("main", "d.md", b"four"),
+        ("staging", "c.md", b"five"),
+    ];
+    for repository in [&once, &later] {
+        git.init(repository, "main").unwrap();
+    }
+    for (branch, path, content) in changes {
+        let files = [(path, content)];
+        let made = git.commit_signed(&once, branch, &files, path, &ana);
+        git.commit(&later, branch, &files, path).unwrap();
+        assert_eq!(made, git.sign(&later, branch, &ana), "{path}");
+        assert_eq!(made, git.head(&once, branch), "{path}");
+        for repository in [&once, &later] {
+            let left = git.run(repository, &["status", "--porcelain", "--branch"]);
+            assert_eq!(left.unwrap(), "## main", "{path}");
+        }
+        // Also once Git keeps every branch in one file.
+        git.run(&once, &["pack-refs", "--all"]).unwrap();
+        assert_eq!(made, git.head(&once, branch), "{path}");
+    }
+}

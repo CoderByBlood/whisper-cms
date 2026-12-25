@@ -46,7 +46,11 @@ fn a_word_that_is_searched_for_is_in_no_log_and_no_telemetry() {
     let command = whisper(
         &site,
         &args,
-        &[("WHISPER_LOG", "trace"), ("RUST_LOG", "trace")],
+        &[
+            ("WHISPER_LOG", "trace"),
+            ("RUST_LOG", "trace"),
+            ("OTEL_BSP_SCHEDULE_DELAY", "100"),
+        ],
     );
     let server = Serving::running(command);
     let good = asking(MARKED);

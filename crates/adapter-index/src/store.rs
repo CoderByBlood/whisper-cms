@@ -19,9 +19,6 @@ use crate::rebuild::{SiteRebuild, unwritable};
 /// The file that names the committed segments. `tantivy` replaces it whole.
 const COMMITTED: &str = "meta.json";
 
-/// The files that say what is in the folder. Without them, `tantivy` finds no index there.
-const DESCRIBING: [&str; 2] = [COMMITTED, ".managed.json"];
-
 /// The file whose lock a rebuild holds. The system gives it back when the process ends.
 const LOCK: &str = "rebuild.lock";
 
@@ -104,15 +101,12 @@ impl SiteIndex {
             .map_err(unwritable(&self.folder))
     }
 
-    /// Removes the index that is there. Files that are left, as those that a process holds open on
-    /// Windows, are not part of the next one.
+    /// Removes the index that is there, first the file that names its segments: without it, `tantivy`
+    /// finds no index. Files that are left, as those that a process holds open on Windows, are not part
+    /// of the next one.
     fn cleared(&self) -> io::Result<()> {
-        DESCRIBING
-            .iter()
-            .try_for_each(|name| match fs::remove_file(self.folder.join(name)) {
-                Err(error) if !absent(&error) => Err(error),
-                _ => Ok(()),
-            })
+        fs::remove_file(self.folder.join(COMMITTED))
+            .or_else(|error| if absent(&error) { Ok(()) } else { Err(error) })
             .and_then(|()| fs::read_dir(&self.folder))
             .map(|files| {
                 files

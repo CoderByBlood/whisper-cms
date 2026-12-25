@@ -1,7 +1,8 @@
 //! Building Rust projects with `cargo` (specs/024-extension-sdk research R2, R11, R20).
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use adapter_toolchain::Compilers;
 use application::extensions::{RawSettings, Toolchain, ToolchainError};
@@ -214,6 +215,110 @@ fn with_section(root: &Path, lines: &str) -> Result<Built, ToolchainError> {
     package(root, "[lib]\ncrate-type = [\"cdylib\"]\n", &source)
         .map_err(|reason| ToolchainError::Refused { reason })?;
     compile(root)
+}
+
+/// Panic messages name source files. None may tell where the project is on its author's machine, also
+/// not those of a crate that `cargo vendor` copied into it.
+#[test]
+fn a_module_does_not_name_the_folder_of_its_project() -> Result<(), String> {
+    let root = scratch()?;
+    let source = "#[used]\n#[unsafe(link_section = \"whispercms-sdk\")]\n\
+                  static SECTION: [u8; 20] = *b\"host-interface=^0.3\\n\";\n\
+                  #[unsafe(no_mangle)]\npub extern \"C\" fn whispercms_start(at: usize) -> u8 {\n\
+                  helper::pick(b\"abc\", at) + b\"def\"[at]\n}\n";
+    write(
+        root.path(),
+        &[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"scratch\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+                 [lib]\ncrate-type = [\"cdylib\"]\n[dependencies]\nhelper = \"0.1\"\n\
+                 [workspace]\n",
+            ),
+            ("src/lib.rs", source),
+            (
+                ".cargo/config.toml",
+                "[source.crates-io]\nreplace-with = \"copied\"\n[source.copied]\ndirectory = \"vendor\"\n",
+            ),
+            ("vendor/helper/.cargo-checksum.json", "{\"files\": {}}"),
+            (
+                "vendor/helper/Cargo.toml",
+                "[package]\nname = \"helper\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            ),
+            (
+                "vendor/helper/src/lib.rs",
+                "#[inline(never)]\npub fn pick(from: &[u8], at: usize) -> u8 {\n    from[at]\n}\n",
+            ),
+        ],
+    )?;
+    let built = compile(root.path()).map_err(|error| error.to_string())?;
+    let module = String::from_utf8_lossy(&built.module);
+    let folder = root.path().file_name().unwrap_or_default();
+    let folder = folder.to_string_lossy();
+    assert!(!folder.is_empty() && !module.contains(&*folder), "{folder}");
+    for file in ["src/lib.rs", "vendor/helper/src/lib.rs"] {
+        let named = file.replace('/', std::path::MAIN_SEPARATOR_STR);
+        assert!(module.contains(&named), "{named}");
+    }
+    Ok(())
+}
+
+/// What plugins of one workspace share is compiled once.
+#[test]
+fn a_second_plugin_reuses_what_the_first_one_needed() -> Result<(), String> {
+    let root = scratch()?;
+    let plugin = |name: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+             [lib]\ncrate-type = [\"cdylib\"]\n[dependencies]\nshared = {{ path = \"../shared\" }}\n"
+        )
+    };
+    let shared = "[package]\nname = \"shared\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    write(
+        root.path(),
+        &[
+            (
+                "Cargo.toml",
+                "[workspace]\nmembers = [\"one\", \"two\"]\nresolver = \"3\"\n",
+            ),
+            ("one/Cargo.toml", &plugin("one")),
+            ("one/src/lib.rs", ""),
+            ("two/Cargo.toml", &plugin("two")),
+            ("two/src/lib.rs", ""),
+            ("shared/Cargo.toml", shared),
+            ("shared/src/lib.rs", ""),
+        ],
+    )?;
+    let mut times = Vec::new();
+    for name in ["one", "two"] {
+        let built = compile(&root.path().join(name)).err();
+        let said = built.map_or_else(String::new, |error| error.to_string());
+        assert!(said.contains("not built with the WhisperCMS SDK"), "{said}");
+        times.push(written(&root.path().join("target"), "libshared"));
+    }
+    assert_eq!(times[0].len(), 1);
+    assert_eq!(times[0], times[1]);
+    Ok(())
+}
+
+/// When each library below `top` whose name starts with `name` was written.
+fn written(top: &Path, name: &str) -> Vec<(PathBuf, Option<SystemTime>)> {
+    let mut folders = vec![top.to_path_buf()];
+    let mut found = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let (path, file) = (entry.path(), entry.file_name());
+            let file = file.to_string_lossy();
+            if path.is_dir() {
+                folders.push(path);
+            } else if file.starts_with(name) && file.ends_with(".rlib") {
+                let time = entry.metadata().and_then(|about| about.modified());
+                found.push((path, time.ok()));
+            }
+        }
+    }
+    found.sort();
+    found
 }
 
 /// specs/081-plugin-events/contracts/sdk.md: what the section says of events of plugins.
