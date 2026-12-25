@@ -74,14 +74,14 @@ pub fn is_whole(address: &str) -> bool {
 /// ```
 #[must_use]
 pub fn xml_length(text: &str) -> usize {
-    let written = |character| match character {
-        '<' | '>' => 4,
-        '&' | '\'' | '\r' => 5,
-        '"' => 6,
-        other if is_xml(other) => other.len_utf8(),
+    let text = in_xml(text);
+    let more = |byte: u8| match byte {
+        b'<' | b'>' => 3,
+        b'&' | b'\'' | b'\r' => 4,
+        b'"' => 5,
         _ => 0,
     };
-    text.chars().map(written).sum()
+    text.len() + text.bytes().map(more).sum::<usize>()
 }
 
 /// `text` as it is written in XML, in a text or in an attribute, without the characters that XML cannot hold.
@@ -120,6 +120,13 @@ pub const fn is_xml(character: char) -> bool {
     )
 }
 
+/// Whether all of `text` can be in XML for sure: a feed has whole posts, so this looks at bytes, of which
+/// 0xEF begins, among others, the characters above that XML cannot hold.
+fn is_plain(text: &str) -> bool {
+    text.bytes()
+        .all(|byte| byte != 0xEF && (byte >= b' ' || matches!(byte, b'\t' | b'\n' | b'\r')))
+}
+
 /// `text` as a reader finds it in XML: without the characters that XML cannot hold.
 ///
 /// ```
@@ -129,7 +136,7 @@ pub const fn is_xml(character: char) -> bool {
 /// ```
 #[must_use]
 pub fn in_xml(text: &str) -> Cow<'_, str> {
-    if text.chars().all(is_xml) {
+    if is_plain(text) || text.chars().all(is_xml) {
         Cow::Borrowed(text)
     } else {
         Cow::Owned(

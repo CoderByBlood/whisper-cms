@@ -181,11 +181,11 @@ fn xml(state: &State<'_, '_>, value: &Value) -> Result<Value, Error> {
 /// Writes `text` to `out` as XML, without the characters that XML cannot hold. A carriage return is
 /// written as its reference, because a reader would take it for the end of a line.
 fn xml_into(out: &mut impl fmt::Write, text: &str) -> fmt::Result {
-    let special =
-        |c: char| matches!(c, '&' | '<' | '>' | '"' | '\'' | '\r') || !domain::feed::is_xml(c);
+    let special = |byte: u8| matches!(byte, b'&' | b'<' | b'>' | b'"' | b'\'' | b'\r');
+    let text = domain::feed::in_xml(text);
     let mut written = Ok(());
-    let mut rest = text;
-    while let (Ok(()), Some(at)) = (written, rest.find(special)) {
+    let mut rest = text.as_ref();
+    while let (Ok(()), Some(at)) = (written, rest.bytes().position(special)) {
         let (before, after) = rest.split_at(at);
         let mut characters = after.chars();
         let entity = match characters.next() {
@@ -194,8 +194,7 @@ fn xml_into(out: &mut impl fmt::Write, text: &str) -> fmt::Result {
             Some('>') => "&gt;",
             Some('"') => "&quot;",
             Some('\'') => "&#39;",
-            Some('\r') => "&#13;",
-            _ => "",
+            _ => "&#13;",
         };
         written = out.write_str(before).and_then(|()| out.write_str(entity));
         rest = characters.as_str();

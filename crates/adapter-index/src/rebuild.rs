@@ -21,7 +21,7 @@ use tantivy::{Index, IndexWriter, TantivyDocument, TantivyError};
 use crate::given::{self, GIVEN, GivenWords};
 use crate::layout::{
     LONGEST_KEY, Layout, Record, address_entry, ascending, item_key, plain_entries, record_key,
-    schedule_entry, stored_record, term_key, term_tag, value_entries, value_tags, visible_entries,
+    schedule_entry, stored_record, term_key, term_tag, value_tags, visible_entries,
     visible_instant, written_as,
 };
 
@@ -123,30 +123,19 @@ fn lookups(indexed: &IndexedItem, types: &ContentTypes) -> Lookups {
     // Each value of the item, with the defaults of its kind.
     let declared = types.get(kind);
     let values = declared.map(|declared| declared.complete(&indexed.item.details().fields));
-    let queryable: Vec<_> = declared
-        .iter()
-        .flat_map(|declared| declared.queryable())
-        .map(|(number, field)| {
-            let value = values.as_ref().and_then(|values| values.get(field.name()));
-            (number, value)
-        })
-        .collect();
-    let by_value = queryable
-        .iter()
-        .flat_map(|(number, value)| value_entries(*number, *value, indexed));
+    let queryable = declared.iter().flat_map(|declared| declared.queryable());
+    let tags = queryable.flat_map(|(number, field)| {
+        let value = values.as_ref().and_then(|values| values.get(field.name()));
+        value_tags(kind, number, value)
+    });
     let scheduled = indexed
         .visible_from
         .instant()
         .map(|instant| schedule_entry(instant, &indexed.item.id()));
-    let tags = queryable
-        .iter()
-        .filter_map(|(number, value)| value.map(|value| value_tags(kind, *number, value)))
-        .flatten();
     Lookups {
         entries: entries
             .into_iter()
             .chain(places)
-            .chain(by_value)
             .chain(scheduled)
             .chain([order.clone()])
             .collect(),

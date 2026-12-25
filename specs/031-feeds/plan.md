@@ -16,7 +16,7 @@ The site, each term, each author, and the listing of each declared type get a fe
 - **Safety**: every feed that a theme made or a plugin added to is read by a strict XML reader and checked before it is sent (R11).
 - **Cost**: limits on size (R10), and feeds share the places of searches, so that they cannot slow pages (R15).
 
-The host interface becomes 0.3.8, and the index schema 11.
+The host interface becomes 0.3.8, and the index schema 11, then 12 (AD-055, see `progress.md`).
 
 ## Technical Context
 

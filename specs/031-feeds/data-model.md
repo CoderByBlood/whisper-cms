@@ -18,7 +18,7 @@ Nothing new is stored. Everything below is made for a request, except the settin
 
 | Field | Type | Rule |
 | ----- | ---- | ---- |
-| `Permalinks.feeds` | `Option<Segment>` | `None`: off. Not equal to another base. Part of the index's build record, schema 11 |
+| `Permalinks.feeds` | `Option<Segment>` | `None`: off. Not equal to another base. Part of the index's build record, since schema 11 |
 | `FeedSettings.entries` | number | 1 to 100, 10 if missing |
 | `FeedSettings.text` | `Full` or `Summary` | `Full` if missing |
 

@@ -35,7 +35,7 @@ fn html_that_changed_has_a_new_schema_version() {
         Fingerprint::of(rendered().as_bytes()).to_string(),
     );
     let known = (
-        11,
+        12,
         "sha256:ec33c57b498f80fd53f1d6564eca63493d2d6661b337f1a44c3012831bcd2f60".to_owned(),
     );
     assert_eq!(

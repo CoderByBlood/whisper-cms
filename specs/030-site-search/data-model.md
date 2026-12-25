@@ -50,7 +50,7 @@ The index is one `tantivy` index in `index/`. Each record is a document with som
 | `key` | One byte for the sort of record, then its identity | Finding one item, the HTML of an item, term, address, redirect, or the build record; terms and redirects in order |
 | `record` | The record, as `application::index` encodes it, then its length in four bytes, so that it is read without a copy | What is found; stored, not searchable |
 | `list` | For each list that an item is in: the list, the place in its order, the item | Every list, page by page (below) |
-| `tag` | Each term and the terms above it, each value of a queryable field | Conditions together: filters by several terms or fields, searches within a selection |
+| `tag` | Each term and the terms above it, each value of a queryable field, or that it has none | Sorts by a field, and conditions together: filters by several terms or fields, searches within a selection |
 | `order` | The place of the item in the list of its kind, as a number in a column | Several conditions together |
 | `since`, `date`, `address`, `length` | Visible from, own date, address then folder and path, number of words, each in a column | Visibility, ties, and scores of a search |
 | `title`, `summary`, `text` | The words of each place, with positions | Words and phrases |
@@ -62,7 +62,7 @@ The index is one `tantivy` index in `index/`. Each record is a document with som
 | Items of a kind, all or sticky or not | Dated: latest visible first; hierarchical: by path | `KIND_ORDER`, `STICKY` |
 | Items of a kind by their own date, hidden ones too | Newest first, undated last | `BY_DATE` |
 | Items of an author, of a term and the terms below it | As their kind | `AUTHOR_ITEMS`, `ARCHIVE` |
-| Items of a kind by a queryable field, upwards and downwards | By value, those without one last, then as their kind | `FIELD_VALUES` |
+| Items of a kind by a queryable field, upwards and downwards; since 2026-12-25 no list, but read from the field `tag` (AD-055) | By value, those without one last, then as their kind | `FIELD_VALUES` |
 | Children of a page, slugs of a kind | By slug | `SLUGS` |
 | All items that become visible at a moment | Earliest first | `SCHEDULE` |
 

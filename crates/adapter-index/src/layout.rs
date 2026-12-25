@@ -4,7 +4,7 @@
 
 use std::fmt::Display;
 
-use application::index::{Direction, IndexError, IndexedItem, Test, sort_bytes};
+use application::index::{IndexError, IndexedItem, Test, sort_bytes};
 use domain::address::{Address, AddressKey};
 use domain::content::{
     ContentId, ContentItem, ContentKind, ContentPath, FieldValue, Slug, TaxonomySlug, TermId,
@@ -139,8 +139,6 @@ enum List {
     Author = b'a',
     /// The items of a term and of the terms below it.
     Term = b't',
-    /// The items by a queryable field.
-    Value = b'v',
 }
 
 /// What a tag is about: the byte after the kind.
@@ -326,48 +324,6 @@ pub fn visible_entries(indexed: &IndexedItem, terms: &[&str]) -> (Vec<u8>, Vec<V
     (entry(List::All, &[]), of_terms.chain(of_post).collect())
 }
 
-/// The narrowing of [`List::Value`] by the queryable field numbered `number`, upwards or downwards.
-fn value_part(number: u8, direction: Direction) -> [u8; 2] {
-    [number, u8::from(direction == Direction::Descending)]
-}
-
-/// The entries of `indexed` by its queryable field numbered `number`, with `value`: upwards, and for
-/// a single value downwards. Items without a value come last both ways, and those with one value in
-/// their kind's order. No value's bytes start with another's, so inverted bytes are in reverse order.
-pub fn value_entries(
-    number: u8,
-    value: Option<&FieldValue>,
-    indexed: &IndexedItem,
-) -> Vec<Vec<u8>> {
-    let place = place(indexed);
-    let entry = |direction, value: &[u8]| {
-        let part = value_part(number, direction);
-        list_prefix(indexed.item.kind(), List::Value, &[&part, value, &place])
-    };
-    let up = |value| [&[0][..], &sort_bytes(value)].concat();
-    match value {
-        Some(FieldValue::List(values)) => values
-            .iter()
-            .map(|value| entry(Direction::Ascending, &up(value)))
-            .collect(),
-        Some(value) => {
-            let up = up(value);
-            let down: Vec<u8> = [0]
-                .into_iter()
-                .chain(up.iter().skip(1).map(|byte| !byte))
-                .collect();
-            vec![
-                entry(Direction::Ascending, &up),
-                entry(Direction::Descending, &down),
-            ]
-        }
-        None => vec![
-            entry(Direction::Ascending, &[1]),
-            entry(Direction::Descending, &[1]),
-        ],
-    }
-}
-
 /// Every item of `kind` visible at some moment.
 pub fn all_range(kind: ContentKind) -> Range {
     whole(list_prefix(kind, List::All, &[]))
@@ -413,25 +369,6 @@ pub fn author_range(kind: ContentKind, author: &IdentityName, moment: Timestamp)
 pub fn term_range(kind: ContentKind, id: &TermId) -> Range {
     let parts = [term_key(id).as_bytes(), &[0][..]].concat();
     whole(list_prefix(kind, List::Term, &[&parts]))
-}
-
-/// The items of `kind` by its queryable field numbered `number`, those without a value last.
-pub fn sorted_range(kind: ContentKind, number: u8, direction: Direction) -> Range {
-    whole(list_prefix(
-        kind,
-        List::Value,
-        &[&value_part(number, direction)],
-    ))
-}
-
-/// The items of `kind` that have `value` in its queryable field numbered `number`.
-pub fn value_range(kind: ContentKind, number: u8, value: &FieldValue) -> Range {
-    let part = value_part(number, Direction::Ascending);
-    whole(list_prefix(
-        kind,
-        List::Value,
-        &[&part, &[0], &sort_bytes(value)],
-    ))
 }
 
 /// The part of `range`, a whole list in a dated kind's order, that is visible at `moment`: the list
@@ -494,14 +431,29 @@ fn value_tag_prefix(kind: ContentKind, number: u8) -> Vec<u8> {
     [&kind_prefix(kind)[..], &[Tag::Value as u8, number]].concat()
 }
 
+/// What the tag of an item without a value has in its place: more than any value or end of a range,
+/// so no test finds it.
+const NO_VALUE: [u8; 2] = [0xFF, 0];
+
 /// The tags of an item of `kind` with `value` in its queryable field numbered `number`.
-pub fn value_tags(kind: ContentKind, number: u8, value: &FieldValue) -> Vec<Vec<u8>> {
+pub fn value_tags(kind: ContentKind, number: u8, value: Option<&FieldValue>) -> Vec<Vec<u8>> {
     let prefix = value_tag_prefix(kind, number);
-    let tag = |value| [&prefix[..], &sort_bytes(value)].concat();
+    let tag = |value: &[u8]| [&prefix[..], value].concat();
     match value {
-        FieldValue::List(values) => values.iter().map(tag).collect(),
-        value => vec![tag(value)],
+        Some(FieldValue::List(values)) => {
+            values.iter().map(|value| tag(&sort_bytes(value))).collect()
+        }
+        Some(value) => vec![tag(&sort_bytes(value))],
+        None => vec![tag(&NO_VALUE)],
     }
+}
+
+/// The tags of the values of the queryable field numbered `number` of `kind`, whose order is that of
+/// the values, and the one of the items without a value.
+pub fn sorted_tags(kind: ContentKind, number: u8) -> [Range; 2] {
+    let prefix = value_tag_prefix(kind, number);
+    let none = [&prefix[..], &NO_VALUE].concat();
+    [whole(prefix), (none.clone(), none)]
 }
 
 /// The tags of the items of `kind` that meet `test` in its queryable field numbered `number`. The

@@ -157,10 +157,16 @@ fn logged(packages: &[(String, Package)]) -> [Vec<String>; 2] {
         (SUBSCRIBER.to_owned(), &["log"][..]),
     ];
     let site = site_with(packages, &grants);
-    let start = || Serving::start(&site, &[]).log_with(&["too many=2"]);
+    let late = |log: &str| log.contains(OUT_OF_TIME) || log.contains(USED_UP);
+    // The subscriber is told after the emitter is done, so its last line is the end.
+    let last = random(3);
+    let start = || {
+        let server = Serving::start(&site, &[]);
+        server.log_when(|log| log.contains(&last) || late(log))
+    };
     let mut log = start();
     for _ in 0..2 {
-        if !log.contains(OUT_OF_TIME) && !log.contains(USED_UP) {
+        if !late(&log) {
             break;
         }
         log = start();

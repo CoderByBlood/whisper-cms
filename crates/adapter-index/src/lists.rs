@@ -3,7 +3,8 @@
 //! they give is put in order. No error here can be caused by a test: the checksums of every file are
 //! checked before. So the steps are chained, which leaves no region that only a failure reaches.
 
-use application::index::IndexError;
+use application::index::{Direction, IndexError};
+use tantivy::columnar::BytesColumn;
 use tantivy::directory::OwnedBytes;
 use tantivy::postings::{SegmentPostings, TermInfo};
 use tantivy::schema::{Field, IndexRecordOption, Term};
@@ -121,7 +122,18 @@ fn first(
 pub fn scan(
     segment: &SegmentReader,
     field: Field,
+    range: &Range,
+    visit: impl FnMut(&[u8], &TermInfo, &InvertedIndexReader) -> Result<bool, IndexError>,
+) -> Result<(), IndexError> {
+    scan_towards(segment, field, range, Direction::Ascending, visit)
+}
+
+/// [`scan`], in the order of the keys or against it.
+fn scan_towards(
+    segment: &SegmentReader,
+    field: Field,
     (start, end): &Range,
+    direction: Direction,
     mut visit: impl FnMut(&[u8], &TermInfo, &InvertedIndexReader) -> Result<bool, IndexError>,
 ) -> Result<(), IndexError> {
     segment
@@ -129,6 +141,10 @@ pub fn scan(
         .map_err(damaged)
         .and_then(|index| {
             let range = index.terms().range().ge(start).le(end);
+            let range = match direction {
+                Direction::Ascending => range,
+                Direction::Descending => range.backward(),
+            };
             range.into_stream().map_err(damaged).and_then(|mut keys| {
                 let mut going = Ok(true);
                 while going == Ok(true) && keys.advance() {
@@ -137,6 +153,60 @@ pub fn scan(
                 going.map(drop)
             })
         })
+}
+
+/// The places of the items of a segment in the order of their kinds: [`Layout::order`].
+struct Ordered(BytesColumn);
+
+impl Ordered {
+    /// `None` for a segment without items, which has no such column.
+    fn new(segment: &SegmentReader) -> Result<Option<Self>, IndexError> {
+        let column = segment.fast_fields().bytes(ORDER_NAME);
+        column.map_err(damaged).map(|column| column.map(Self))
+    }
+
+    /// Offers `page` the entries of `documents` that visitors see at the instant `by`, in order, each
+    /// after the bytes `before`.
+    fn offer(
+        &self,
+        documents: impl Iterator<Item = DocId>,
+        by: u128,
+        before: &[u8],
+        page: &mut Page,
+    ) -> Result<(), IndexError> {
+        // The rank of an entry in the column is its place among the entries.
+        let mut ranks: Vec<u64> = documents
+            .filter_map(|document| self.0.term_ords(document).next())
+            .collect();
+        ranks.sort_unstable();
+        let (mut entry, mut found) = (Vec::new(), before.to_vec());
+        ranks.into_iter().try_for_each(|rank| {
+            if page.full() {
+                return Ok(());
+            }
+            entry.clear();
+            let read = self.0.ord_to_bytes(rank, &mut entry);
+            read.map_err(damaged).map(|_| {
+                if entry_parts(&entry).1 <= by {
+                    found.truncate(before.len());
+                    found.extend_from_slice(&entry);
+                    page.offer(&found);
+                }
+            })
+        })
+    }
+}
+
+/// What comes before the entries of the items that have `tag`, which is in the range `turn`, so that
+/// the entries of several segments are in the same order as those of one. No tag of a field starts with
+/// another one, so inverted bytes are in reverse order.
+fn sorting(turn: u8, tag: &[u8], direction: Direction) -> Vec<u8> {
+    let inverted = match direction {
+        Direction::Ascending => 0,
+        Direction::Descending => 0xFF,
+    };
+    let tag = tag.iter().map(|byte| byte ^ inverted);
+    std::iter::once(turn).chain(tag).collect()
 }
 
 /// One committed state of the index.
@@ -201,35 +271,28 @@ impl Lists {
     }
 
     /// The part `window` of the entries in `range` of items that visitors see at the instant `by` or
-    /// earlier, as [`crate::layout::ascending`] writes it, and that have every one of `tags`.
+    /// earlier, as [`crate::layout::ascending`] writes it.
     pub fn listed(
         &self,
         range: &Range,
         by: u128,
-        tags: &[Range],
         window: Window,
     ) -> Result<Vec<Vec<u8>>, IndexError> {
-        let among = self.among(tags);
-        among.and_then(|among| {
-            self.page(window, |at, segment, page| {
-                let among = among.get(at).filter(|_| !tags.is_empty());
-                scan(segment, self.layout.list, range, |entry, info, index| {
-                    let seen = entry_parts(entry).1 <= by;
-                    // Without conditions and deleted documents, there is nothing to look up.
-                    let held = if seen && (among.is_some() || segment.has_deletes()) {
-                        documents(segment, index, info).map(|mut documents| {
-                            documents.any(|one| among.is_none_or(|among| among.holds(one)))
-                        })
-                    } else {
-                        Ok(seen)
-                    };
-                    held.map(|held| {
-                        let more = !page.full();
-                        if more && held {
-                            page.offer(entry);
-                        }
-                        more
-                    })
+        self.page(window, |_, segment, page| {
+            scan(segment, self.layout.list, range, |entry, info, index| {
+                let seen = entry_parts(entry).1 <= by;
+                // Without deleted documents, there is nothing to look up.
+                let held = if seen && segment.has_deletes() {
+                    documents(segment, index, info).map(|mut documents| documents.next().is_some())
+                } else {
+                    Ok(seen)
+                };
+                held.map(|held| {
+                    let more = !page.full();
+                    if more && held {
+                        page.offer(entry);
+                    }
+                    more
                 })
             })
         })
@@ -246,32 +309,50 @@ impl Lists {
         let among = self.among(tags);
         among.and_then(|among| {
             self.page(window, |at, segment, page| {
-                let column = segment.fast_fields().bytes(ORDER_NAME).map_err(damaged);
-                // Without the column, the segment has no items.
-                let column = column.map(|column| column.zip(among.get(at)));
-                column.and_then(|both| {
-                    both.map_or(Ok(()), |(column, among)| {
-                        // The rank of an entry in the column is its place among the entries.
-                        let mut ranks: Vec<u64> = segment
-                            .doc_ids_alive()
-                            .filter(|document| among.holds(*document))
-                            .filter_map(|document| column.term_ords(document).next())
-                            .collect();
-                        ranks.sort_unstable();
-                        let mut entry = Vec::new();
-                        ranks.into_iter().try_for_each(|rank| {
-                            if page.full() {
-                                return Ok(());
-                            }
-                            entry.clear();
-                            column
-                                .ord_to_bytes(rank, &mut entry)
-                                .map_err(damaged)
-                                .map(|_| {
-                                    if entry_parts(&entry).1 <= by {
-                                        page.offer(&entry);
-                                    }
-                                })
+                let among = among.get(at);
+                Ordered::new(segment).and_then(|ordered| {
+                    // Without the column, the segment has no items.
+                    ordered.zip(among).map_or(Ok(()), |(ordered, among)| {
+                        let documents = segment.doc_ids_alive();
+                        let documents = documents.filter(|document| among.holds(*document));
+                        ordered.offer(documents, by, &[], page)
+                    })
+                })
+            })
+        })
+    }
+
+    /// The part `window` of the items that visitors see at the instant `by`, that have every one of
+    /// `tags`, and that have a tag in one of `ranges`: in the order of the ranges, in each in the
+    /// order of the tags or against it, and those of one tag in the order of their kind. An item has
+    /// at most one such tag.
+    pub fn by_tag(
+        &self,
+        ranges: &[(Range, Direction)],
+        by: u128,
+        tags: &[Range],
+        window: Window,
+    ) -> Result<Vec<Vec<u8>>, IndexError> {
+        let among = self.among(tags);
+        among.and_then(|among| {
+            self.page(window, |at, segment, page| {
+                let among = among.get(at).filter(|_| !tags.is_empty());
+                Ordered::new(segment).and_then(|ordered| {
+                    ordered.map_or(Ok(()), |ordered| {
+                        ranges.iter().zip(0_u8..).try_for_each(|(range, turn)| {
+                            let (range, direction) = range;
+                            let field = self.layout.tag;
+                            scan_towards(segment, field, range, *direction, |tag, info, index| {
+                                let before = sorting(turn, tag, *direction);
+                                documents(segment, index, info)
+                                    .and_then(|documents| {
+                                        let documents = documents.filter(|document| {
+                                            among.is_none_or(|among| among.holds(*document))
+                                        });
+                                        ordered.offer(documents, by, &before, page)
+                                    })
+                                    .map(|()| !page.full())
+                            })
                         })
                     })
                 })

@@ -67,7 +67,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-052 | Visibility is stored as a visible-from moment and compared with a moment the caller supplies | What visitors see depends only on the commit and the moment, and needs no rebuild when time passes |
 | AD-053 | Terms are identified by path and expanded to their ancestors in the index | Archives of a term include the terms below it, and every query reads one list or meets a few |
 | AD-054 | Content kinds are named by slug, and custom items share the post and page shapes | A declared type is checked, indexed, and listed exactly as posts or pages are, by the same code |
-| AD-055 | Queryable fields are indexed by value in the kind's order | A sort or one condition reads one list up to the end of its page; several conditions read their matches |
+| AD-055 | Queryable fields are indexed by value | A sort or one condition reads its values up to the end of its page; several conditions read their matches |
 | AD-056 | Fixed addresses are stored by folded key; archives and numbered pages are recognized by shape | Any request resolves with one lookup and at most the start of one list, and a hidden item is answered as a missing one |
 | AD-057 | Address collisions and reserved shapes are content problems | Two things never share an address, and a site sees every collision before publishing |
 | AD-058 | Automatic redirects are derived from Git history at each rebuild | Any index of one commit redirects alike, and nothing is written for it |
@@ -1067,16 +1067,16 @@ Sites declare kinds of content of their own, as WordPress's custom post types, w
 Sites list the items of a type whose fields meet conditions, such as recipes of one cuisine, sorted by a field, such as servings; the first 20 visible items of any type, under up to 3 conditions or sorted by any queryable field, must be answered as quickly as one lookup on a site of 10,000 items (specs/013-custom-content-types SC-002), and custom fields may add at most a quarter to a rebuild (SC-003).
 
 **Decision:**  
-A field declared `queryable = true`, at most 8 a kind and never `long_text`, `address`, or `media`, is indexed. For each visible item, the index holds an entry per value of each of its queryable fields, defaults included, and a list's entry per element, ordered by kind, field, an order-preserving encoding of the value (`application::index::sort_bytes`), and the item's place in its kind's order; an item without a value has an entry after every value. Each field has one list upwards and one downwards, so that ties keep the kind's order both ways, and each kind has a list of its order. A `FieldQuery` holds up to 8 conditions (equal to a value, a list containing a value, or an inclusive range) and an optional sort; `Visitors::query` checks it against the type's fields and refuses with a `QueryError` naming the field. A sort alone, or one equality alone, reads one list from the moment on and stops at the page's last item; several conditions find all their matches first and put them in order. Specification: `specs/013-custom-content-types/`.
+A field declared `queryable = true`, at most 8 a kind and never `long_text`, `address`, or `media`, is indexed. For each visible item, the index holds a tag per value of each of its queryable fields, defaults included, and a list's tag per element, ordered by kind, field, and an order-preserving encoding of the value (`application::index::sort_bytes`); an item without a value has a tag after every value. Each kind has a list of its order, in which each item has a rank. A sort reads the tags upwards or downwards and puts the items of one tag in the order of their ranks, so that ties keep the kind's order both ways. Until 2026-12-25, each field also had a list of its items upwards and one downwards, which cost most of what custom fields add to a rebuild. A `FieldQuery` holds up to 8 conditions (equal to a value, a list containing a value, or an inclusive range) and an optional sort; `Visitors::query` checks it against the type's fields and refuses with a `QueryError` naming the field. A sort alone, or one equality alone, reads the tags it needs and stops at the page's last item; several conditions find all their matches first and put them in order. Specification: `specs/013-custom-content-types/`.
 
 **Rationale:**  
-- An order-preserving encoding makes a sort or an equality the reading of one list, whatever the type.  
-- Storing defaults and list elements as entries makes a query see each item as visitors do, with no rule special to the index.  
+- An order-preserving encoding makes a sort or an equality the reading of a run of tags, whatever the type.  
+- Storing defaults and list elements as tags makes a query see each item as visitors do, with no rule special to the index.  
 - The reference and the fake decide with `FieldQuery::matches`, and the conformance suite and the equivalence gate check that every index answers as they do.  
 - Rejected: a secondary index per pair of fields (grows with the square of the fields); scanning every item of a kind per query (bounded by the kind's size, not the page's); a separate query language (the conditions needed are few and typed).
 
 **Consequences:**  
-- Rebuilds write two entries per queryable value; the rebuild timing test holds them within SC-003.  
+- Rebuilds write one tag per queryable value; the rebuild timing test holds them within SC-003.  
 - Several conditions read every match, however small the page (TD-57); at most 8 queryable fields a kind keep the lists bounded.  
 - Live updates (feature 39) must rewrite an item's entries when its values or visibility change, as for its archive entries (TD-25).  
 - Search (feature 30) and themes build on `Visitors::query`.

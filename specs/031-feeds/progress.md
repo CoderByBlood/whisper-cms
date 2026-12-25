@@ -144,3 +144,11 @@ The tests and their bounds are the same; one load is smaller, which the project 
   configuration of their generator is made once. On Linux, 160 of the 180 microseconds that a module took
   were spent in `wasm-smith`, which makes it, and 18 in the sandbox that is tested. Of 40,000 modules,
   as many use up their work as before, and all end in the same 14 ways.
+
+The first CI runs of the pull request showed what a busy or slow machine does. Without a change of any limit:
+
+| What was over its limit | Cause | Change |
+| ----------------------- | ----- | ------ |
+| Rebuild with custom fields: 1.26 and 1.41 times one without, at most 1.25 | Each queryable value was written three times, with the item's path; each file of a Git pack was unpacked through its whole chain | Sorts read the tags of values (AD-055, index version 12); objects of a pack read last are kept: 1.12 times on Linux |
+| Feeds that a plugin adds to: 95 % within 52 ms, at most 50 | Whole posts were looked at character by character and copied | By bytes, without copies: 17 ms became 7 on one machine |
+| Benchmarks `themes/route` and `serving/answer`: 7 % and 6 % more, at most 5 | Segments of addresses were copied to compare them; feed links in every page | Compared in place, and cheaper excerpts and escaping |

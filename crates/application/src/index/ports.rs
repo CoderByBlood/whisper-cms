@@ -27,8 +27,9 @@ use super::{FieldQuery, Matches, Search};
 /// archive in one row (docs/arc42 AD-053); version 7 adds redirects (specs/015-redirects research
 /// R7); version 8 adds the digest of what the index holds (specs/018-server-runtime research R5);
 /// version 10 is an index of `tantivy` (specs/030-site-search research R15); version 11 keeps the
-/// segment of feeds in its build record (specs/031-feeds research R3).
-pub const INDEX_SCHEMA_VERSION: u32 = 11;
+/// segment of feeds in its build record (specs/031-feeds research R3); version 12 sorts by a field by
+/// the tags of its values, without lists of their own (docs/arc42 AD-055).
+pub const INDEX_SCHEMA_VERSION: u32 = 12;
 
 /// The final HTML of an item, as a rebuild made it: with links to all items that visitors see at some
 /// moment (specs/030-site-search research R17).

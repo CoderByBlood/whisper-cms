@@ -1,5 +1,6 @@
 //! The rules for a finished feed (specs/031-feeds contracts/host-interface.md, *What is checked*).
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use application::feeds::{FeedFault, FeedRule, FeedRules};
@@ -174,7 +175,7 @@ impl<'a, 'i> Reader<'a, 'i> {
     }
 
     /// The text of `node`, without spaces around it. Comments do not count, and elements are none.
-    fn text(&self, node: Node<'_, '_>) -> Result<String, FeedFault> {
+    fn text(&self, node: Node<'a, 'i>) -> Result<Cow<'a, str>, FeedFault> {
         let elements = node.children().any(|child| child.is_element());
         self.holds(!elements, FeedRule::Text, node)?;
         let parts: Vec<&str> = node
@@ -182,7 +183,11 @@ impl<'a, 'i> Reader<'a, 'i> {
             .filter(Node::is_text)
             .filter_map(|child| child.text())
             .collect();
-        Ok(parts.concat().trim().to_owned())
+        // Most are in one part, and may be a whole post.
+        Ok(match parts.as_slice() {
+            [one] => Cow::Borrowed(one.trim()),
+            parts => Cow::Owned(parts.concat().trim().to_owned()),
+        })
     }
 
     /// What holds for `node` wherever it is.
@@ -232,13 +237,13 @@ impl<'a, 'i> Reader<'a, 'i> {
         }
     }
 
-    fn date(&self, format: FeedFormat, node: Node<'_, '_>) -> Result<(), FeedFault> {
+    fn date(&self, format: FeedFormat, node: Node<'a, 'i>) -> Result<(), FeedFault> {
         self.holds(format.reads_date(&self.text(node)?), FeedRule::Date, node)
     }
 
     /// Checks the HTML that `node` has as text: it was given, or has only what content may have, and
     /// whole addresses.
-    fn html(&self, node: Node<'_, '_>) -> Result<(), FeedFault> {
+    fn html(&self, node: Node<'a, 'i>) -> Result<(), FeedFault> {
         let text = self.text(node)?;
         let good = self.rules.given.gave_text(&text)
             || Insertions
@@ -251,7 +256,7 @@ impl<'a, 'i> Reader<'a, 'i> {
     fn identity(
         &self,
         node: Node<'a, 'i>,
-        seen: &mut BTreeSet<String>,
+        seen: &mut BTreeSet<Cow<'a, str>>,
     ) -> Result<Identity, FeedFault> {
         let text = self.text(node)?;
         let given = self.rules.given.entry(&text);
