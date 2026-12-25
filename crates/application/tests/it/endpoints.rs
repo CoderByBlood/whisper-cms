@@ -98,7 +98,7 @@ pub fn call_at<V: ServiceCaller>(
     bus: &Bus<FakeSandbox, V>,
     place: &mut impl HandlerPlace,
 ) -> (EndpointOutcome, Vec<(&'static str, String)>) {
-    let observed = bus.observe(|| {
+    let observed = bus.observe(None, || {
         let request = RequestFacts {
             query: None,
             ..asking()
@@ -359,7 +359,7 @@ fn an_endpoint_that_is_not_registered_fails() {
     let asking = serving(bus(&[SHOP], FakeSandbox::default()), FakeSandbox::default());
     let request = asked(&asking, b"");
     let ask = |bus: &Bus| {
-        let (proposed, _) = bus.propose(bus.observe(|| (self::asking(), None)));
+        let (proposed, _) = bus.propose(bus.observe(None, || (self::asking(), None)));
         let facts = |_: &_| AnswerFacts {
             status: 500,
             headers: vec![],

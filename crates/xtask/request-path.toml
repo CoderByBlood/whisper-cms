@@ -23,6 +23,7 @@ roots = [
     "application::extensions::endpoints",
     "application::extensions::outbound",
     "application::extensions::waits",
+    "application::feeds",
     "application::proposals",
     "application::serving",
     "application::themes",

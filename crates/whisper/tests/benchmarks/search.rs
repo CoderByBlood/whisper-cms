@@ -5,7 +5,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use application::index::{Among, ContentIndex as _, IndexStore};
-use application::search::{SearchPlaces, SearchQuestion, search};
+use application::places::CostlyPlaces;
+use application::search::{SearchQuestion, search};
 use application::visibility::Visitors;
 use domain::address::PageNumber;
 use domain::content::ContentKind;
@@ -50,7 +51,7 @@ fn words(folder: &Path, rounds: u32) -> Result<Duration, String> {
     let index = Site::searched(folder).index().open().map_err(text)?;
     let visitors = Visitors::new(&index, MOMENT.parse().map_err(text)?);
     let language = index.build().language.clone();
-    let places = SearchPlaces::with(1, 0, Duration::ZERO);
+    let places = CostlyPlaces::with(1, 0, Duration::ZERO);
     timed(rounds, |round| {
         let at = usize::try_from(round).map_err(text)?;
         let (typed, total) = *searches
@@ -65,7 +66,7 @@ fn words(folder: &Path, rounds: u32) -> Result<Duration, String> {
             size: 10,
             hurried: false,
         };
-        let found = search(&visitors, &question, &places, &Discarded).map_err(text)?;
+        let found = search(&visitors, &question, places.turn(), &Discarded).map_err(text)?;
         expect(found.total == total, (typed, found.total))
     })
 }

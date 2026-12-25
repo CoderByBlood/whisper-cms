@@ -7,9 +7,9 @@ use application::configuration::Position;
 use application::markup::{Excess, FoundLink, MarkupReport, Refused, RefusedHtml};
 use comrak::nodes::{Node, NodeValue, Sourcepos};
 use comrak::{Arena, Options, format_html, parse_document};
-use domain::html::{AddressUse, AttributeName, ElementName, PermittedHtml};
+use domain::html::{AddressUse, AttributeName, ElementName, PermittedHtml, candidates};
 
-use crate::finish::{candidates, permits_input};
+use crate::finish::permits_input;
 use crate::limits::{self, MAX_ATTRIBUTES};
 use crate::sanitize::styles;
 use crate::tags::{self, Pair, Token, name_of, raw_kind};

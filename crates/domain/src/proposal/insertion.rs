@@ -1,4 +1,5 @@
-//! What a plugin may add to a page, and where (research R3, R4, R7).
+//! What a plugin may add to a page, and where (research R3, R4, R7), and to a feed (specs/031-feeds research
+//! R12).
 
 use std::collections::BTreeMap;
 
@@ -8,6 +9,7 @@ use super::script::{self, Loading};
 use super::{ProposalLimits, ProposalRefusal, ScriptSources};
 use crate::address::MAX_REQUEST;
 use crate::configuration::BaseAddress;
+use crate::feed::{Element, FeedFormat, FeedPlace, RawElement, Writing};
 use crate::html::AddressUse;
 use crate::theme::PageKind;
 
@@ -45,10 +47,12 @@ pub enum Place {
     BodyStart,
     /// Before `</body>`.
     BodyEnd,
+    /// In a feed, and in no page.
+    Feed(FeedPlace),
 }
 
 impl Place {
-    /// Every place, in the order of a page.
+    /// Every place of a page, in its order.
     pub const ALL: &'static [Self] = &[
         Self::HeadStart,
         Self::HeadEnd,
@@ -64,6 +68,7 @@ impl Place {
             Self::HeadEnd => "head-end",
             Self::BodyStart => "body-start",
             Self::BodyEnd => "body-end",
+            Self::Feed(place) => place.as_str(),
         }
     }
 
@@ -97,6 +102,8 @@ pub enum Inserted {
     },
     /// HTML that is whole by itself.
     Html(String),
+    /// An element of a feed.
+    Element(Element),
     /// A script.
     Script {
         /// Its address.
@@ -115,6 +122,7 @@ pub enum Inserted {
 pub struct Condition {
     kinds: Vec<PageKind>,
     path: Option<String>,
+    format: Option<FeedFormat>,
 }
 
 /// Something to add to a page at a place.
@@ -139,7 +147,8 @@ impl Insertion {
         &self.inserted
     }
 
-    /// What the page gets, whole by itself.
+    /// What the page gets, whole by itself. An element is written into each feed as the feed needs it; this is
+    /// the longest that it can be.
     #[must_use]
     pub fn html(&self) -> &str {
         &self.html
@@ -149,7 +158,28 @@ impl Insertion {
     /// was asked for at `path`.
     #[must_use]
     pub fn applies(&self, kind: Option<&PageKind>, path: &str) -> bool {
-        let Condition { kinds, path: start } = &self.condition;
+        !matches!(self.place, Place::Feed(_)) && self.meets(kind, path)
+    }
+
+    /// Whether it is for a feed of `format`, or for an entry of one: `kind` is that of the page which the feed
+    /// or the entry belongs to, if it has one, and `path` is where that page is.
+    #[must_use]
+    pub fn applies_in_feed(&self, format: FeedFormat, kind: Option<&PageKind>, path: &str) -> bool {
+        let only = match &self.inserted {
+            Inserted::Element(element) => element.rule().format,
+            _ => None,
+        };
+        let formats = [only, self.condition.format];
+        matches!(self.place, Place::Feed(_))
+            && formats.into_iter().flatten().all(|one| one == format)
+            && self.meets(kind, path)
+    }
+
+    /// Whether the conditions for pages hold.
+    fn meets(&self, kind: Option<&PageKind>, path: &str) -> bool {
+        let Condition {
+            kinds, path: start, ..
+        } = &self.condition;
         (kinds.is_empty() || kind.is_some_and(|kind| kinds.contains(kind)))
             && start.as_ref().is_none_or(|start| path.starts_with(start))
     }
@@ -177,6 +207,12 @@ impl Insertion {
                 ("link", object(entry.into_iter().chain(more)), Vec::new())
             }
             Inserted::Html(html) => ("html", text(html), Vec::new()),
+            Inserted::Element(element) => {
+                let mut fields = described(element);
+                let name = fields.remove("element").unwrap_or_default();
+                let more = ["text", "attributes", "children"].map(|one| (one, fields.remove(one)));
+                ("element", name, more.into())
+            }
             Inserted::Script {
                 address,
                 loading,
@@ -195,7 +231,8 @@ impl Insertion {
         let kinds = self.condition.kinds.iter().map(ToString::to_string);
         let kinds = (!self.condition.kinds.is_empty()).then(|| kinds.collect::<Json>());
         let path = self.condition.path.as_deref().map(text);
-        let when = [("kinds", kinds), ("path", path)];
+        let format = self.condition.format.map(|format| text(format.as_str()));
+        let when = [("kinds", kinds), ("path", path), ("format", format)];
         let when = object(given(when));
         let when = (when != json!({})).then_some(when);
         let own = [("insert", text(self.place.as_str())), (name, value)];
@@ -208,6 +245,27 @@ impl Insertion {
 pub(super) fn object<'a>(fields: impl IntoIterator<Item = (&'a str, Json)>) -> Json {
     let fields = fields.into_iter();
     fields
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect()
+}
+
+/// The fields of `element` as a module writes them.
+fn described(element: &Element) -> Map<String, Json> {
+    let attributes: Map<String, Json> = element
+        .attributes()
+        .map(|(name, value)| (name.to_owned(), Json::from(value)))
+        .collect();
+    let child = element.child().map(|child| json!([described(child)]));
+    let fields = [
+        ("element", Some(Json::from(element.rule().name))),
+        ("text", element.text().map(Json::from)),
+        (
+            "attributes",
+            (!attributes.is_empty()).then_some(Json::Object(attributes)),
+        ),
+        ("children", child),
+    ];
+    given(fields)
         .map(|(name, value)| (name.to_owned(), value))
         .collect()
 }
@@ -227,7 +285,24 @@ pub(super) fn parse(
     base: &BaseAddress,
     clean: impl FnOnce(&str) -> Option<String>,
 ) -> Result<Insertion, ProposalRefusal> {
-    let condition = condition(fields.remove("when"), base.path())?;
+    let feed = place.as_str().and_then(|name| match at(name) {
+        Ok(Place::Feed(place)) => Some(place),
+        _ => None,
+    });
+    let condition = condition(fields.remove("when"), base.path(), feed.is_some())?;
+    if fields.contains_key("element") {
+        let raw = element(fields, true)?;
+        let place = feed.filter(|place| !place.is_text());
+        let place = place.ok_or(ProposalRefusal::Place)?;
+        let element = Element::new(place, raw)?;
+        return finished(
+            Place::Feed(place),
+            false,
+            Inserted::Element(element),
+            condition,
+            &base.origin(),
+        );
+    }
     let mut fields = fields.into_iter();
     let (Some(place), Some((name, value)), None) = (place.as_str(), fields.next(), fields.next())
     else {
@@ -237,16 +312,17 @@ pub(super) fn parse(
     match name.as_str() {
         "meta" => {
             let meta = meta(value)?;
-            finished(place?, true, meta, condition)
+            finished(place?, true, meta, condition, "")
         }
         "link" => {
             let link = link(value)?;
-            finished(place?, true, link, condition)
+            finished(place?, true, link, condition, "")
         }
         "html" => {
             let html = value.as_str().ok_or(ProposalRefusal::Malformed)?;
             let place = place?;
-            if place.is_in_head() {
+            let elements = matches!(place, Place::Feed(place) if !place.is_text());
+            if place.is_in_head() || elements {
                 Err(ProposalRefusal::Place)
             } else if html.is_empty() {
                 Err(ProposalRefusal::Value)
@@ -258,14 +334,48 @@ pub(super) fn parse(
                 if html.len() > ProposalLimits::INSERTION {
                     return Err(ProposalRefusal::TooLarge);
                 }
-                finished(place, false, Inserted::Html(html), condition)
+                finished(place, false, Inserted::Html(html), condition, "")
             }
         }
         _ => Err(ProposalRefusal::Malformed),
     }
 }
 
-/// Reads a script, which may be at every place.
+/// Reads the element that `fields` describe, which may have others inside if it is `outer`.
+fn element(mut fields: Map<String, Json>, outer: bool) -> Result<RawElement, ProposalRefusal> {
+    let wrong = ProposalRefusal::Malformed;
+    let Some(Json::String(name)) = fields.remove("element") else {
+        return Err(wrong);
+    };
+    let text = match fields.remove("text") {
+        None => None,
+        Some(Json::String(text)) => Some(text),
+        Some(_) => return Err(wrong),
+    };
+    let attributes = fields
+        .remove("attributes")
+        .map_or(Ok(BTreeMap::new()), texts)?;
+    let children = match fields.remove("children") {
+        None => Vec::new(),
+        Some(Json::Array(children)) if outer => children
+            .into_iter()
+            .map(|child| match child {
+                Json::Object(fields) => element(fields, false),
+                _ => Err(wrong),
+            })
+            .collect::<Result<_, _>>()?,
+        Some(_) => return Err(wrong),
+    };
+    fields.is_empty().then_some(()).ok_or(wrong)?;
+    Ok(RawElement {
+        name,
+        text,
+        attributes,
+        children,
+    })
+}
+
+/// Reads a script, which may be at every place of a page.
 pub(super) fn parse_script(
     mut fields: Map<String, Json>,
     sources: &ScriptSources,
@@ -273,28 +383,34 @@ pub(super) fn parse_script(
     let place = fields.remove("insert");
     let place = place.as_ref().and_then(Json::as_str);
     let place = at(place.ok_or(ProposalRefusal::Malformed)?);
-    let condition = condition(fields.remove("when"), "/")?;
+    let condition = condition(fields.remove("when"), "/", false)?;
     let script = script::parse(fields, sources)?;
     let place = place?;
-    finished(place, place.is_in_head(), script, condition)
+    if matches!(place, Place::Feed(_)) {
+        return Err(ProposalRefusal::Place);
+    }
+    finished(place, place.is_in_head(), script, condition, "")
 }
 
 /// The place named `name`.
 fn at(name: &str) -> Result<Place, ProposalRefusal> {
-    let mut places = Place::ALL.iter().copied();
+    let of_feeds = FeedPlace::ALL.iter().copied().map(Place::Feed);
+    let mut places = Place::ALL.iter().copied().chain(of_feeds);
     places
         .find(|place| place.as_str() == name)
         .ok_or(ProposalRefusal::Place)
 }
 
-/// The insertion of `inserted`, if it belongs in the head as `place` does, or not, and fits.
+/// The insertion of `inserted`, if it belongs in the head as `place` does, or not, and fits. An element's
+/// addresses are on the site at `origin`.
 fn finished(
     place: Place,
     in_head: bool,
     inserted: Inserted,
     condition: Condition,
+    origin: &str,
 ) -> Result<Insertion, ProposalRefusal> {
-    let html = written(&inserted);
+    let html = written(&inserted, origin);
     if place.is_in_head() != in_head {
         Err(ProposalRefusal::Place)
     } else if html.len() > ProposalLimits::INSERTION {
@@ -309,8 +425,9 @@ fn finished(
     }
 }
 
-/// Reads for which pages an insertion is, on a site whose path begins with `base`.
-fn condition(json: Option<Json>, base: &str) -> Result<Condition, ProposalRefusal> {
+/// Reads for which pages an insertion is, on a site whose path begins with `base`, and for one in a `feed` also
+/// for which format.
+fn condition(json: Option<Json>, base: &str, feed: bool) -> Result<Condition, ProposalRefusal> {
     let mut fields = match json {
         None => return Ok(Condition::default()),
         Some(Json::Object(fields)) => fields,
@@ -339,8 +456,20 @@ fn condition(json: Option<Json>, base: &str) -> Result<Condition, ProposalRefusa
         }
         Some(_) => return Err(ProposalRefusal::Malformed),
     };
+    let format = match fields.remove("format") {
+        None => None,
+        Some(Json::String(name)) if feed => {
+            let format = FeedFormat::parse(&name).ok_or(ProposalRefusal::Value)?;
+            Some(format)
+        }
+        Some(_) => return Err(ProposalRefusal::Malformed),
+    };
     if fields.is_empty() {
-        Ok(Condition { kinds, path })
+        Ok(Condition {
+            kinds,
+            path,
+            format,
+        })
     } else {
         Err(ProposalRefusal::Malformed)
     }
@@ -429,8 +558,8 @@ fn escaped(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// What a page gets.
-fn written(inserted: &Inserted) -> String {
+/// What a page gets, or a feed of the site at `origin`.
+fn written(inserted: &Inserted, origin: &str) -> String {
     let attribute = |name: &str, value: &str| format!(" {name}=\"{}\"", escaped(value));
     match inserted {
         Inserted::Meta {
@@ -455,6 +584,14 @@ fn written(inserted: &Inserted) -> String {
             format!("<link{relation}{href}{more}>")
         }
         Inserted::Html(html) => html.clone(),
+        Inserted::Element(element) => {
+            let writing = Writing {
+                format: FeedFormat::Rss,
+                origin,
+                about: ("", ""),
+            };
+            element.xml(&writing, |_, _| false)
+        }
         Inserted::Script {
             address,
             loading,

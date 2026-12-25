@@ -100,8 +100,10 @@ pub enum ProposalKind {
     Meta,
     /// A `link` entry of the head.
     Link,
-    /// HTML of the body.
+    /// HTML of the body, or of the texts of a feed.
     Html,
+    /// An element of a feed.
+    Element,
     /// A script.
     Script,
 }
@@ -115,6 +117,7 @@ impl ProposalKind {
         Self::Meta,
         Self::Link,
         Self::Html,
+        Self::Element,
         Self::Script,
     ];
 
@@ -128,6 +131,7 @@ impl ProposalKind {
             Self::Meta => "meta",
             Self::Link => "link",
             Self::Html => "html",
+            Self::Element => "element",
             Self::Script => "script",
         }
     }
@@ -336,6 +340,7 @@ impl Insertion {
             Inserted::Meta { .. } => ProposalKind::Meta,
             Inserted::Link { .. } => ProposalKind::Link,
             Inserted::Html(_) => ProposalKind::Html,
+            Inserted::Element(_) => ProposalKind::Element,
             Inserted::Script { .. } => ProposalKind::Script,
         }
     }

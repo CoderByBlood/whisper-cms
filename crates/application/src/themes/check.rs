@@ -6,7 +6,7 @@ use domain::address::{Address, Addresses};
 use domain::configuration::SiteConfiguration;
 use domain::extension::{Capability, EXTENSIONS_DIRECTORY, ExtensionKind, Manifest, PluginOrder};
 use domain::policy::{ExtensionId, PolicySet};
-use domain::theme::{Route, RoutePattern, RouteTarget, Routes};
+use domain::theme::{Route, RoutePattern, Routes};
 
 use crate::configuration::{Problem, ProblemCode};
 use crate::content::{CheckedContent, SiteRules, named_addresses, reserved_words};
@@ -55,10 +55,8 @@ const ASSETS: &str = "assets";
 
 /// The routes for addresses of the theme's own, with those.
 fn own(routes: &Routes) -> impl Iterator<Item = (&Route, &RoutePattern)> {
-    routes.all().iter().filter_map(|route| match &route.target {
-        RouteTarget::Address(pattern) => Some((route, pattern)),
-        RouteTarget::Kind(_) | RouteTarget::Fallback => None,
-    })
+    let routes = routes.all().iter();
+    routes.filter_map(|route| Some((route, route.target.pattern()?)))
 }
 
 /// The problems between the theme of `site`, if it is among the packages `installed`, and the

@@ -21,6 +21,7 @@ use domain::extension::trial::{
     Line, MadeUpAnswer, MadeUpSecret, Outcome, Sent, SignedBy, Step, TestFile, Trial,
 };
 use domain::extension::{Capability, EventName, HostCall, Manifest};
+use domain::feed::FeedFormat;
 use domain::plugin_event::{Emission, EmitRefusal, PluginEvent};
 use domain::policy::ExtensionId;
 use domain::proof::SecretLabel;
@@ -106,6 +107,7 @@ send = "request.received"
 method = "POST"
 path = "/hello"
 query = "a=1"
+feed = "rss"
 headers = { User-Agent = "test", cookie = "x" }
 expect.outcome = "fault"
 expect.fault = "boom"
@@ -122,12 +124,14 @@ address = "/g/1/"
 [[test.step]]
 send = "response.answering"
 status = 404
+feed = "atom"
 headers = { content-type = "text/html" }
 expect = { outcome = "over-budget" }
 
 [[test.step]]
 send = "response.sent"
 status = 500
+feed = "rss"
 bytes = 12
 complete = false
 milliseconds = 3
@@ -167,6 +171,7 @@ expect.outcome = "not-subscribed"
                 Step {
                     services: Vec::new(),
                     sent: Sent::Event(Inputs::Request {
+                        feed: Some(FeedFormat::Rss),
                         method: "POST".to_owned(),
                         path: "/hello".to_owned(),
                         query: Some("a=1".to_owned()),
@@ -195,6 +200,7 @@ expect.outcome = "not-subscribed"
                 Step {
                     services: Vec::new(),
                     sent: Sent::Event(Inputs::Answering {
+                        feed: Some(FeedFormat::Atom),
                         status: 404,
                         headers: headers(&[("content-type", "text/html")]),
                     }),
@@ -206,6 +212,7 @@ expect.outcome = "not-subscribed"
                 Step {
                     services: Vec::new(),
                     sent: Sent::Event(Inputs::Sent {
+                        feed: Some(FeedFormat::Rss),
                         status: 500,
                         bytes: 12,
                         complete: false,
@@ -302,7 +309,7 @@ fn each_refusal_has_its_line_and_column() {
         ),
         (
             "[[test.step]]\nsend = \"request.received\"\nstatus = 200\n",
-            "6:1: `status` is not a key of a `request.received` step; its keys are `send`, `services`, `expect`, `method`, `path`, `query`, and `headers`",
+            "6:1: `status` is not a key of a `request.received` step; its keys are `send`, `services`, `expect`, `method`, `path`, `query`, `feed`, and `headers`",
         ),
         (
             "[[test.step]]\nsend = \"request.received\"\npath = 5\n",
@@ -323,6 +330,14 @@ fn each_refusal_has_its_line_and_column() {
         (
             "[[test.step]]\nsend = \"response.answering\"\nstatus = 99\n",
             "6:10: `status` must be from 100 to 599, not 99",
+        ),
+        (
+            "[[test.step]]\nsend = \"response.sent\"\nfeed = \"json\"\n",
+            "6:8: `feed` must be `rss` or `atom`, not `json`",
+        ),
+        (
+            "[[test.step]]\nsend = \"response.sent\"\nfeed = 1\n",
+            "6:8: `feed` must be a string, not an integer",
         ),
         (
             "[[test.step]]\nsend = \"system.started\"\ncommit = \"abc\"\n",
@@ -524,6 +539,8 @@ headers = { Cache-Control = "no-cache" }
 page = ["<h1>Soup</h1>"]
 page-without = ["Draft"]
 redirect = "/new/"
+built_in = false
+entries = ["/recipes/soup/"]
 
 [test.step.expect.context]
 "item.title" = "Soup"
@@ -564,6 +581,8 @@ redirect = "/new/"
                         page: vec!["<h1>Soup</h1>".to_owned()],
                         page_without: vec!["Draft".to_owned()],
                         redirect: Some("/new/".to_owned()),
+                        built_in: Some(false),
+                        entries: Some(vec!["/recipes/soup/".to_owned()]),
                     },
                     ..Expectation::default()
                 },
@@ -595,6 +614,10 @@ fn what_a_theme_is_asked_is_refused_at_its_place() {
         (
             "get = \"/\"\nexpect.status = 99",
             "8:17: `status` must be from 100 to 599, not 99",
+        ),
+        (
+            "get = \"/\"\nexpect.built_in = 1",
+            "8:19: `built_in` must be a boolean, not an integer",
         ),
         (
             "get = \"/\"\nexpect.page = \"x\"",
@@ -769,7 +792,7 @@ fn a_proposal_that_a_server_refuses_is_refused_at_its_place() {
         // The query is no part of the path.
         (
             theme(&format!("proposals = [{{ {from}, redirect = \"/a/\" }}]")),
-            "8:14: this proposal would be refused as `address`: a redirect must lead to another address of the site",
+            "8:14: this proposal would be refused as `address`: a redirect must lead to another address of the site, and an address in a feed begins with `/` or `https://`",
         ),
         (
             theme("proposals = [{ status = 410 }]"),

@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}{{ site.title }}{% endblock %}</title>
+{%- if site.feeds %}
+<link rel="alternate" type="application/rss+xml" title="{{ site.title }}" href="{{ site.feeds.rss }}">
+<link rel="alternate" type="application/atom+xml" title="{{ site.title }}" href="{{ site.feeds.atom }}">
+{%- endif %}
+{%- block feeds %}{% endblock %}
 <style>
 :root { color-scheme: light dark; --page: #ffffff; --text: #1f2328; --quiet: #57606a; --link: #0550ae; --line: #d0d7de; }
 @media (prefers-color-scheme: dark) {

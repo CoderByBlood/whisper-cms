@@ -415,7 +415,7 @@ fn run<A, P: RequestPhases, C, M>(
         query: None,
         ..request
     };
-    let observed = phases.observe(|| (told, None));
+    let observed = phases.observe(None, || (told, None));
     // Only pages can be elsewhere.
     let (proposed, _) = phases.propose(observed);
     let make = |outcome| match outcome {

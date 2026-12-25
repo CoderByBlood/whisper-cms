@@ -104,11 +104,11 @@ impl Pattern {
 
     /// As [`Self::matches`], for segments that are decoded.
     pub(crate) fn matches_segments(&self, asked: &[String]) -> Option<Matched> {
-        let fits =
-            self.0.len() == asked.len()
-                && self.0.iter().zip(asked).all(|(part, asked)| {
-                    part.folded().is_none_or(|literal| literal == fold(asked))
-                });
+        let fits = self.0.len() == asked.len()
+            && self.0.iter().zip(asked).all(|(part, asked)| match part {
+                Part::Literal(literal) => same(literal, asked),
+                Part::Name(_) => true,
+            });
         fits.then(|| {
             let pairs = || self.0.iter().zip(asked);
             Matched {
@@ -207,6 +207,16 @@ impl Part {
             Self::Literal(text) => Some(fold(text)),
             Self::Name(_) => None,
         }
+    }
+}
+
+/// Whether two segments are the same as addresses are compared. Those of ASCII only are folded where
+/// they are, since every route of a theme is compared with every address that is asked for.
+fn same(one: &str, another: &str) -> bool {
+    if one.is_ascii() && another.is_ascii() {
+        one.eq_ignore_ascii_case(another)
+    } else {
+        fold(one) == fold(another)
     }
 }
 

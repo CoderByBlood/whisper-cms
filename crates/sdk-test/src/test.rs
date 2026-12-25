@@ -396,6 +396,12 @@ impl Step {
         self.with("query", quoted(query))
     }
 
+    /// That the request is for a feed of `format`, `rss` or `atom`, for the events of a request or an answer.
+    #[must_use]
+    pub fn feed(self, format: &str) -> Self {
+        self.with("feed", quoted(format))
+    }
+
     /// With the header `name`.
     #[must_use]
     pub fn header(mut self, name: &str, value: &str) -> Self {
@@ -560,6 +566,8 @@ pub struct Expect {
     page: Vec<String>,
     page_without: Vec<String>,
     redirect: Option<String>,
+    built_in: Option<bool>,
+    entries: Option<Vec<String>>,
     content_type: Option<String>,
     content: Option<String>,
     content_file: Option<String>,
@@ -772,6 +780,30 @@ impl Expect {
         self
     }
 
+    /// Whether the answer is the built-in feed, as the theme has no route for it.
+    #[must_use]
+    pub const fn built_in(mut self, whether: bool) -> Self {
+        self.built_in = Some(whether);
+        self
+    }
+
+    /// That the next entry of the feed is that of the page at `address`, such as `/2026/12/first/`; the entries
+    /// are compared all together, in order.
+    #[must_use]
+    pub fn entry(mut self, address: &str) -> Self {
+        self.entries
+            .get_or_insert_with(Vec::new)
+            .push(quoted(address));
+        self
+    }
+
+    /// That the feed has no entry.
+    #[must_use]
+    pub fn no_entries(mut self) -> Self {
+        self.entries = Some(Vec::new());
+        self
+    }
+
     /// That an endpoint answers content of `content_type`, such as `application/json`.
     #[must_use]
     pub fn content_type(mut self, content_type: &str) -> Self {
@@ -844,6 +876,8 @@ impl Expect {
             ("page", texts(&self.page)),
             ("page-without", texts(&self.page_without)),
             ("redirect", self.redirect.as_deref().map(quoted)),
+            ("built_in", self.built_in.map(|whether| whether.to_string())),
+            ("entries", self.entries.as_ref().map(list)),
             ("type", self.content_type.as_deref().map(quoted)),
             ("content", self.content.as_deref().map(quoted)),
             ("content_file", self.content_file.as_deref().map(quoted)),

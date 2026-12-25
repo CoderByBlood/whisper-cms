@@ -9,8 +9,8 @@ use adapter_markup::Markdown;
 use application::content::SiteRules;
 use application::index::{ContentIndex, IndexStore};
 use application::markup::{ContentMarkup, Excess, LinkAnswer, MarkupReport};
-use application::search::SearchPlaces;
-use application::serving::SiteView;
+use application::places::CostlyPlaces;
+use application::serving::{AboutSite, Reader, SiteView};
 use application::visibility::Visitors;
 use domain::content::{ContentId, ContentKind, ContentPath};
 use domain::html::{AddressUse, PermittedHtml, RenderedContent};
@@ -85,14 +85,17 @@ fn render(
 fn stored(folder: &Path, rounds: u32) -> Result<Duration, String> {
     let site = Site::plain(folder);
     let configuration = site.configuration()?;
+    let places = CostlyPlaces::with(1, 0, Duration::ZERO);
     let view = SiteView {
         index: &site.index().open().map_err(text)?,
         site: &configuration,
+        about: &AboutSite::default(),
         rendered: &MemoryItems::new(0),
         markup: &Unused,
         metrics: &Discarded,
-        searches: &SearchPlaces::with(1, 0, Duration::ZERO),
+        turn: places.turn(),
         moment: MOMENT.parse().map_err(text)?,
+        reader: Reader::Visitor,
     };
     let path = ContentPath::new("special/ordinary").map_err(text)?;
     let id = ContentId::new(ContentKind::Post, path);

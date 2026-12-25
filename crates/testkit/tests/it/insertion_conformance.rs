@@ -5,10 +5,12 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
+use application::feeds::{CheckedFeed, FeedFault, FeedMarkup, FeedPlaces, FeedRules};
 use application::proposals::{InsertionMarkup, KeptSnippets, PagePlaces};
+use domain::feed::FeedFormat;
 use domain::html::PermittedHtml;
 use testkit::conformance::{insertion_markup, kept_snippets};
-use testkit::fakes::{FakeInsertionMarkup, FakeKeptSnippets};
+use testkit::fakes::{FakeFeedMarkup, FakeInsertionMarkup, FakeKeptSnippets};
 
 #[test]
 fn the_fakes_pass() {
@@ -28,6 +30,16 @@ enum Rule {
 }
 
 struct BrokenMarkup(Rule);
+
+impl FeedMarkup for BrokenMarkup {
+    fn check(&self, text: String, rules: &FeedRules<'_>) -> Result<CheckedFeed, FeedFault> {
+        FakeFeedMarkup.check(text, rules)
+    }
+
+    fn feed_places(&self, feed: &str, format: FeedFormat) -> FeedPlaces {
+        FakeFeedMarkup.feed_places(feed, format)
+    }
+}
 
 impl InsertionMarkup for BrokenMarkup {
     fn snippet(&self, html: &str, permitted: &PermittedHtml) -> Option<String> {

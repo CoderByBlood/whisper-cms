@@ -10,6 +10,7 @@ mod certificate_use;
 mod configuration_files;
 mod content_files;
 mod extension_states;
+mod feed_markup;
 mod folder;
 mod front_matter;
 mod handler_place;
@@ -48,6 +49,7 @@ pub use configuration_files::{
 };
 pub use content_files::FakeContentFiles;
 pub use extension_states::FakeExtensionStates;
+pub use feed_markup::FakeFeedMarkup;
 pub use folder::MemoryFolder;
 pub use front_matter::FakeFrontMatter;
 pub use handler_place::{FakeHandlerPlace, FakeHandlerPlaces};

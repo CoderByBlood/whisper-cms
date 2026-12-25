@@ -4,6 +4,7 @@ use std::fmt::{self, Write as _};
 
 use sha2::{Digest, Sha256};
 
+use super::FeedSettings;
 use super::SiteConfiguration;
 use crate::address::Permalinks;
 use crate::ingress::RateLimit;
@@ -155,6 +156,7 @@ impl SiteConfiguration {
         let owned: Vec<(String, Option<String>)> = default_category
             .into_iter()
             .chain(self.search_lines())
+            .chain(self.feed_lines())
             .chain(theme)
             .chain(order)
             .chain(declared)
@@ -204,6 +206,19 @@ impl SiteConfiguration {
             .map(|(key, value)| (key.to_owned(), value))
     }
 
+    /// The lines of how feeds are made, only when they are not the defaults (specs/031-feeds
+    /// data-model.md).
+    fn feed_lines(&self) -> impl Iterator<Item = (String, Option<String>)> {
+        let FeedSettings { entries, text } = *self.feeds();
+        let defaults = FeedSettings::default();
+        let entries = (entries != defaults.entries).then(|| entries.get().to_string());
+        let text = (text != defaults.text).then(|| text.as_str().to_owned());
+        [("feeds.entries", entries), ("feeds.text", text)]
+            .into_iter()
+            .filter(|(_, value)| value.is_some())
+            .map(|(key, value)| (key.to_owned(), value))
+    }
+
     /// The line of the rate limit, only when it is not the default one
     /// (specs/019-ingress-controller contracts/configuration.md).
     fn rate_limit_line(&self) -> Option<(String, String)> {
@@ -227,8 +242,14 @@ impl SiteConfiguration {
             let base = permalinks.search.as_ref().map(ToString::to_string);
             ("search.base".to_owned(), base)
         });
+        // Likewise for feeds (specs/031-feeds data-model.md).
+        let feeds = (permalinks.feeds != defaults.feeds).then(|| {
+            let base = permalinks.feeds.as_ref().map(ToString::to_string);
+            ("feeds.base".to_owned(), base)
+        });
         let others = Permalinks {
             search: defaults.search.clone(),
+            feeds: defaults.feeds.clone(),
             ..permalinks.clone()
         };
         let settings = (others != defaults)
@@ -275,6 +296,7 @@ impl SiteConfiguration {
         });
         settings
             .chain(search)
+            .chain(feeds)
             .chain(type_addresses)
             .chain(taxonomy_bases)
             .collect()

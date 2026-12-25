@@ -102,6 +102,19 @@ impl Health {
         (Self(State::OnTrial { since: now, wait }), Ok(trial))
     }
 
+    /// Whether the extension is in quarantine at `now`. It does not count as an attempt.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use domain::extension::Health;
+    ///
+    /// assert!(!Health::default().rests(Duration::ZERO));
+    /// ```
+    #[must_use]
+    pub fn rests(&self, now: Duration) -> bool {
+        self.clone().admit(now).1.is_err()
+    }
+
     /// This health after the invocation of `admission` ended as `ending` at `now`, and what that
     /// changed. What was admitted before a quarantine and ends in it changes nothing.
     #[must_use = "the returned health has to replace this one"]

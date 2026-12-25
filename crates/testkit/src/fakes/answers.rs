@@ -182,6 +182,7 @@ pub fn site_page(html: &str) -> SitePage {
         route: Some("fallback".to_owned()),
         kind: None,
         added: Vec::new(),
+        feed: None,
     }
 }
 
@@ -196,6 +197,7 @@ impl Answers for FakeAnswers {
             })),
             _ => Ok(Finding {
                 item: self.items.get(path).cloned(),
+                feed: None,
                 place: if self.searches.contains(path) {
                     Place::Shown {
                         target: Paged {

@@ -16,6 +16,7 @@ use jiff::Timestamp;
 
 use super::{Capability, Ending, Event, EventName, HostCall, Requests};
 use crate::content::ContentKind;
+use crate::feed::FeedFormat;
 use crate::plugin_event::{Emission, EmitRefusal, PluginEvent};
 use crate::policy::ExtensionId;
 use crate::proof::SecretLabel;
@@ -184,6 +185,8 @@ pub enum Inputs {
         path: String,
         /// The query, without its `?`.
         query: Option<String>,
+        /// The format of the feed that it is for, if it is for one.
+        feed: Option<FeedFormat>,
         /// The headers, any of them; the host passes only its own list.
         headers: BTreeMap<String, String>,
     },
@@ -198,6 +201,8 @@ pub enum Inputs {
     Answering {
         /// The status.
         status: u16,
+        /// The format of the feed that it answers for, if it does for one.
+        feed: Option<FeedFormat>,
         /// The headers, any of them; the host passes only its own list.
         headers: BTreeMap<String, String>,
     },
@@ -205,6 +210,8 @@ pub enum Inputs {
     Sent {
         /// The status.
         status: u16,
+        /// The format of the feed that it answered for, if it did for one.
+        feed: Option<FeedFormat>,
         /// The bytes of the body that were sent.
         bytes: u64,
         /// Whether all of them were.
@@ -245,6 +252,7 @@ impl Inputs {
                 method: "GET".to_owned(),
                 path: "/".to_owned(),
                 query: None,
+                feed: None,
                 headers: BTreeMap::new(),
             },
             EventName::ContentResolved => Self::Content {
@@ -253,10 +261,12 @@ impl Inputs {
             },
             EventName::ResponseAnswering => Self::Answering {
                 status: Self::STATUS,
+                feed: None,
                 headers: BTreeMap::new(),
             },
             EventName::ResponseSent => Self::Sent {
                 status: Self::STATUS,
+                feed: None,
                 bytes: 0,
                 complete: true,
                 milliseconds: 0,
@@ -304,16 +314,22 @@ impl Inputs {
                 method,
                 path,
                 query,
+                feed,
                 headers,
-            } => Event::request(method, path, query.as_deref(), &pairs(headers)),
+            } => Event::request(method, path, query.as_deref(), *feed, &pairs(headers)),
             Self::Content { kind, address } => Event::content(kind, address),
-            Self::Answering { status, headers } => Event::answering(*status, &pairs(headers)),
+            Self::Answering {
+                status,
+                feed,
+                headers,
+            } => Event::answering(*status, *feed, &pairs(headers)),
             Self::Sent {
                 status,
+                feed,
                 bytes,
                 complete,
                 milliseconds,
-            } => Event::sent(*status, *bytes, *complete, *milliseconds),
+            } => Event::sent(*status, *feed, *bytes, *complete, *milliseconds),
             Self::Started { commit } => Event::started(commit),
             Self::Stopping { commit } => Event::stopping(commit),
         }
@@ -545,6 +561,10 @@ pub struct ExpectedAnswer {
     pub page_without: Vec<String>,
     /// The address that a redirect leads to.
     pub redirect: Option<String>,
+    /// Whether it is the built-in feed.
+    pub built_in: Option<bool>,
+    /// The addresses of the pages of the entries of a feed, in order.
+    pub entries: Option<Vec<String>>,
 }
 
 /// What a theme answered: a page, or a redirect.
@@ -562,6 +582,10 @@ pub struct Answered {
     pub page: Option<String>,
     /// The address that a redirect leads to.
     pub redirect: Option<String>,
+    /// Whether it is the built-in feed, as the theme has no route for it.
+    pub built_in: bool,
+    /// The addresses of the pages of its entries, in order, if it is a feed.
+    pub entries: Option<Vec<String>>,
 }
 
 /// What came of one step, as reports show it.
@@ -826,6 +850,19 @@ impl ExpectedAnswer {
             self.redirect.as_ref(),
             redirect.as_ref(),
         ))
+        .chain(differs(
+            "built_in",
+            self.built_in.as_ref(),
+            found.map(|found| &found.built_in),
+        ))
+        .chain(differs(
+            "entries",
+            self.entries.as_deref().map(texts).as_ref(),
+            found
+                .and_then(|found| found.entries.as_deref())
+                .map(texts)
+                .as_ref(),
+        ))
         .collect()
     }
 }
@@ -884,6 +921,11 @@ fn nearest(page: &str, text: &str) -> String {
 /// `lines` as a report shows them.
 fn listed(lines: &[Line]) -> String {
     in_brackets(lines.iter().map(ToString::to_string))
+}
+
+/// `all` as a report shows them.
+fn texts(all: &[String]) -> String {
+    in_brackets(all.iter().map(|one| format!("{one:?}")))
 }
 
 /// `items` as a list.

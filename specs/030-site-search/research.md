@@ -104,6 +104,8 @@ Titles, excerpt, each term name, body, and each field are apart, so that a phras
 - **Records** are found by their key: items, terms, addresses, redirects, and the build record, in the encoding of `application::index`, as before.
 - **Lists** are keys in `tantivy`'s sorted dictionary: the list, the place in its order, and the item. A page of a list is read from there, from its first key to its last, as `redb`'s tables were. The first version of the prototype filtered and sorted every match instead: 0.3 ms for the latest 20 of 10,000 items, and 3 ms of 100,000.
 - **Sorting by a field** has a list upwards and one downwards. Reading one list backwards is slow in `tantivy`: 0.9 ms instead of 0.02 ms.
+  *Since 2026-12-25 (index version 12) a sort reads the tags of the values instead, and there are no such
+  lists: they cost most of what custom fields add to a rebuild (AD-055).*
 - **HTML** is a record of its own, so that lists and lookups of an item do not read it (R17).
 - **Words** are given to `tantivy` ready-made, so only `domain` decides what a word is. Title, summary, and text are fields of their own.
 

@@ -1,8 +1,8 @@
 //! A reader: one committed state, which stays as it is while later rebuilds commit.
 
 use application::index::{
-    Among, Condition, ContentIndex, FieldQuery, IndexBuild, IndexError, IndexedItem, IndexedTerm,
-    Matches, Search, StoredContent, Test, decode_build, decode_content, decode_item,
+    Among, Condition, ContentIndex, Direction, FieldQuery, IndexBuild, IndexError, IndexedItem,
+    IndexedTerm, Matches, Search, StoredContent, Test, decode_build, decode_content, decode_item,
     decode_redirect, decode_target, decode_term,
 };
 use domain::address::{AddressKey, Target};
@@ -16,8 +16,8 @@ use jiff::Timestamp;
 use crate::layout::{
     Range, Record, addressed_item, all_range, ascending, author_range, between_range,
     children_range, damaged, date_range, entry_parts, item_key, record_key, redirects_after,
-    schedule_after, scheduled_instant, seen, slug_range, sorted_range, sticky_range,
-    taxonomy_range, term_key, term_range, term_tag, test_range, value_range,
+    schedule_after, scheduled_instant, seen, slug_range, sorted_tags, sticky_range, taxonomy_range,
+    term_key, term_range, term_tag, test_range,
 };
 use crate::lists::{Lists, Window};
 use crate::search::{Asked, Kind};
@@ -138,7 +138,7 @@ impl SiteReader {
         by: u128,
         window: Window,
     ) -> Result<Vec<ContentId>, IndexError> {
-        Self::ids(kind, self.lists.listed(range, by, &[], window))
+        Self::ids(kind, self.lists.listed(range, by, window))
     }
 }
 
@@ -292,7 +292,10 @@ impl ContentIndex for SiteReader {
         let sort = query.sort.as_ref().and_then(|(name, direction)| {
             queryable(declared, name)
                 .filter(|(_, list)| !list)
-                .map(|(number, _)| sorted_range(kind, number, *direction))
+                .map(|(number, _)| {
+                    let [values, none] = sorted_tags(kind, number);
+                    [(values, *direction), (none, Direction::Ascending)]
+                })
         });
         let tags: Vec<Range> = tests
             .iter()
@@ -300,12 +303,12 @@ impl ContentIndex for SiteReader {
             .collect();
         let (by, window) = (ascending(moment), Window::new(offset, limit));
         let entries = match (sort, tests.as_slice()) {
-            (Some(range), _) => self.lists.listed(&range, by, &tags, window),
-            (None, []) => self.lists.listed(&all_range(kind), by, &[], window),
-            // The items with one value are a list of their own.
-            (None, [(number, Test::Equals(value) | Test::Contains(value))]) => {
-                let range = value_range(kind, *number, value);
-                self.lists.listed(&range, by, &[], window)
+            (Some(ranges), _) => self.lists.by_tag(&ranges, by, &tags, window),
+            (None, []) => self.lists.listed(&all_range(kind), by, window),
+            // The items with one value are found without looking at any other.
+            (None, [(number, test @ (Test::Equals(_) | Test::Contains(_)))]) => {
+                let range = (test_range(kind, *number, test), Direction::Ascending);
+                self.lists.by_tag(&[range], by, &[], window)
             }
             (None, _) => self.lists.matching(by, &tags, window),
         };

@@ -21,12 +21,13 @@ use application::extensions::{
     SentFacts, TraceHeaders,
 };
 use application::index::IndexStore;
+use application::places::CostlyPlaces;
 use application::proposals::Made;
 use application::repository::{SiteRepositories, SiteRepository};
-use application::search::SearchPlaces;
-use application::serving::{Answer, Answers, FoundItem, ServedSite};
+use application::serving::{AboutSite, Answer, Answers, FoundItem, ServedSite};
 use application::themes::{BuiltInPages, Themes};
 use domain::content::{ContentId, ContentKind, ContentPath};
+use domain::feed::FeedFormat;
 use domain::ingress::{RateLimit, TrustedProxies};
 use domain::proposal::Detour;
 use domain::serving_way::LoopbackAddress;
@@ -44,7 +45,12 @@ struct NoExtensions(Registered);
 impl RequestPhases for NoExtensions {
     type State = ();
 
-    fn observed(&self, _: impl FnOnce() -> (RequestFacts, Option<FoundItem>)) {}
+    fn observed(
+        &self,
+        _: Option<FeedFormat>,
+        _: impl FnOnce() -> (RequestFacts, Option<FoundItem>),
+    ) {
+    }
 
     fn proposing(&self, (): &mut ()) -> Option<Detour> {
         None
@@ -97,6 +103,14 @@ pub const BENCHMARKS: &[Benchmark] = &[
         work: request,
     },
     Benchmark {
+        name: "serving/feed",
+        rounds: 200,
+        tolerance: None,
+        at_most: None,
+        site: Some(Which::Full),
+        work: feed,
+    },
+    Benchmark {
         name: "serving/endpoint",
         rounds: 1000,
         tolerance: None,
@@ -122,12 +136,14 @@ pub type Served = ServedSite<
 const RENDERED_BYTES: usize = 4 * 1024 * 1024;
 
 /// The built-in pages, as `whisper serve` has them.
-const PAGES: [(&str, &str); 5] = [
+const PAGES: [(&str, &str); 7] = [
     ("layout", include_str!("../../pages/layout.html")),
     ("item", include_str!("../../pages/item.html")),
     ("listing", include_str!("../../pages/listing.html")),
     ("search", include_str!("../../pages/search.html")),
     ("not-found", include_str!("../../pages/not-found.html")),
+    ("feed.rss.xml", include_str!("../../pages/feed.rss.xml")),
+    ("feed.atom.xml", include_str!("../../pages/feed.atom.xml")),
 ];
 
 /// The site as `whisper serve` serves it.
@@ -145,11 +161,12 @@ pub fn served(site: &Site, folder: &Path) -> Result<Served, String> {
     Ok(ServedSite {
         index: site.index().open().map_err(text)?,
         site: site.configuration()?,
+        about: AboutSite::default(),
         files: CommitFiles::open(&path, &commit, &folder.join("media")).map_err(text)?,
         rendered: MemoryItems::new(RENDERED_BYTES),
         markup: Markdown,
         metrics: &Discarded,
-        searches: SearchPlaces::with(1, 0, Duration::ZERO),
+        places: CostlyPlaces::with(1, 0, Duration::ZERO),
         themes: Themes {
             sandbox: WasmSandbox::default(),
             states: MemoryStates::default(),
@@ -226,6 +243,25 @@ fn answer(folder: &Path, rounds: u32) -> Result<Duration, String> {
             .answer(finding, None, || asked(&request), moment)
             .map_err(text)?;
         expect(right(&answer), (request, &answer))
+    })
+}
+
+/// Makes the feed of the site in both formats in turn (specs/031-feeds SC-001).
+fn feed(folder: &Path, rounds: u32) -> Result<Duration, String> {
+    let served = served(&Site::full(folder), folder)?;
+    let moment = MOMENT.parse().map_err(text)?;
+    timed(rounds, |round| {
+        let path = if round % 2 == 0 {
+            "/feed/"
+        } else {
+            "/feed/atom/"
+        };
+        let finding = served.find(path, None, moment).map_err(text)?;
+        let answer = served
+            .answer(finding, None, || asked(path), moment)
+            .map_err(text)?;
+        let right = matches!(&answer, Answer::Page(page) if page.html.contains("urn:uuid:"));
+        expect(right, (path, answer))
     })
 }
 

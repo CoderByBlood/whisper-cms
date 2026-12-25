@@ -8,6 +8,7 @@ use std::cell::Cell;
 use application::proposals::{InsertionMarkup, PagePlaces, judge};
 use application::themes::SitePage;
 use domain::configuration::BaseAddress;
+use domain::feed::FeedPlace;
 use domain::proposal::{
     AcceptanceRule, AcceptanceRules, Decision, Place, Proposal, ProposalRules, ScriptSources,
 };
@@ -220,6 +221,17 @@ fn a_page_without_a_place_gets_nothing_there() {
     let none = Decision::NoPlace;
     assert_eq!(decisions, [none, none, Decision::Applied, none]);
     assert_eq!(page.html, "<title>x</title><body>!Hi");
+}
+
+#[test]
+fn a_page_gets_nothing_that_is_for_feeds() {
+    let ttl = proposal(r#"{"insert":"feed","element":"ttl","text":"5"}"#);
+    let gone = proposal(r#"{"status":410}"#);
+    let (page, decisions) = accepted(post(&[]), &[ttl, gone]);
+    assert_eq!(decisions, [Decision::NotHere, Decision::Conflict]);
+    assert_eq!(page.html, PAGE);
+    let feed = Place::Feed(FeedPlace::Feed);
+    assert_eq!(places(PAGE).at(feed), None);
 }
 
 #[test]

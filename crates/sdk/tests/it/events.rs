@@ -2,6 +2,7 @@
 //! (specs/024-extension-sdk data-model.md, *Event data*).
 
 use serde_json::{Value, json};
+use whispercms::feed::Format;
 use whispercms::{
     ContentResolved, Event, ReadError, RequestHeaders, RequestReceived, ResponseAnswering,
     ResponseHeaders, ResponseSent, SystemStarted, SystemStopping,
@@ -10,7 +11,7 @@ use whispercms::{
 type TestResult = Result<(), ReadError>;
 
 /// The example of docs/guide/extensions.md, *The data of an event*.
-const DOCUMENTED: &[u8] = br#"{"method":"GET","path":"/blog/","query":"page=2","headers":{"accept":"text/html","user-agent":"Browser/1.0"},"cut":[]}"#;
+const DOCUMENTED: &[u8] = br#"{"method":"GET","path":"/blog/","query":"page=2","feed":null,"headers":{"accept":"text/html","user-agent":"Browser/1.0"},"cut":[]}"#;
 
 fn request() -> Value {
     json!({
@@ -54,6 +55,7 @@ fn the_documented_request_is_read_value_for_value() -> TestResult {
             method: "GET".to_owned(),
             path: "/blog/".to_owned(),
             query: Some("page=2".to_owned()),
+            feed: None,
             headers: RequestHeaders {
                 accept: Some("text/html".to_owned()),
                 user_agent: Some("Browser/1.0".to_owned()),
@@ -123,10 +125,52 @@ fn every_value_of_every_event_is_read() -> TestResult {
     Ok(())
 }
 
+/// A host of before feeds does not say whether it is one.
+#[test]
+fn an_event_says_which_feed_it_is_about() -> TestResult {
+    let of = |feed: &Value| {
+        let with = |mut event: Value| {
+            event["feed"] = feed.clone();
+            bytes(&event)
+        };
+        let request = RequestReceived::from_json(&with(request()))?.feed;
+        let answer = ResponseAnswering::from_json(&with(answering()))?.feed;
+        let sent = ResponseSent::from_json(&with(sent()))?.feed;
+        assert_eq!((answer, sent), (request, request));
+        Ok::<_, ReadError>(request)
+    };
+    assert_eq!(of(&json!("rss"))?, Some(Format::Rss));
+    assert_eq!(of(&json!("atom"))?, Some(Format::Atom));
+    assert_eq!(of(&Value::Null)?, None);
+    assert_eq!(RequestReceived::from_json(&bytes(&request()))?.feed, None);
+    for wrong in [json!("json"), json!(1)] {
+        let with = |mut event: Value| {
+            event["feed"] = wrong.clone();
+            bytes(&event)
+        };
+        let refused = [
+            RequestReceived::from_json(&with(request())).err(),
+            ResponseAnswering::from_json(&with(answering())).err(),
+            ResponseSent::from_json(&with(sent())).err(),
+        ];
+        for error in refused {
+            let said = error.map_or_else(String::new, |error| error.to_string());
+            assert!(
+                said.contains("feed is not a format of feeds"),
+                "{wrong}: {said}"
+            );
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn each_event_is_written_as_the_host_sends_it() -> TestResult {
     let answer = ResponseAnswering::from_json(br#"{"status":204,"headers":{},"cut":[]}"#)?;
-    assert_eq!(answer.to_json(), br#"{"status":204,"headers":{},"cut":[]}"#);
+    assert_eq!(
+        answer.to_json(),
+        br#"{"status":204,"feed":null,"headers":{},"cut":[]}"#
+    );
     let content = ContentResolved::from_json(br#"{"kind":"page","address":"/","cut":[]}"#)?;
     assert_eq!(
         content.to_json(),
@@ -306,6 +350,7 @@ fn an_example_request_is_a_get_of_its_path() {
             method: "GET".to_owned(),
             path: "/hello".to_owned(),
             query: None,
+            feed: None,
             headers: RequestHeaders::default(),
             cut: Vec::new(),
         }

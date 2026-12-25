@@ -39,8 +39,8 @@ fn of(page: &SitePage) -> Page {
     answer
 }
 
-/// The head of the answer that is a `page` of the theme, or that says to who asked `asking` that they
-/// have it.
+/// The head of the answer that is a `page` of the theme or a feed, or that says to who asked `asking` that
+/// they have it. Only the built-in feed has no route here.
 pub(crate) fn themed(page: &SitePage, asking: &Admitted) -> (Outcome, Page) {
     let tag = format!("\"{}\"", Digest::of(page.html.as_bytes()));
     let mut whole = of(page);
@@ -48,9 +48,14 @@ pub(crate) fn themed(page: &SitePage, asking: &Admitted) -> (Outcome, Page) {
     whole
         .headers_mut()
         .extend(tagged.map(|value| (ETAG, value)));
+    let outcome = if page.route.is_some() {
+        Outcome::Page
+    } else {
+        Outcome::BuiltIn
+    };
     let known = asking.known().iter().map(String::as_str);
     if whole.status() != StatusCode::OK || !names(known, &tag) {
-        return (Outcome::Page, whole);
+        return (outcome, whole);
     }
     let mut unchanged = answer(StatusCode::NOT_MODIFIED, Bytes::new(), &[]);
     let headers = unchanged.headers_mut();
@@ -72,7 +77,7 @@ pub(crate) fn built_in(page: SitePage) -> (Outcome, Page) {
     (Outcome::BuiltIn, whole.map(|_| page.html.into()))
 }
 
-/// A page of the theme that can still be changed, and its head once someone was told of it.
+/// A page of the theme, or a feed, that can still be changed, and its head once someone was told of it.
 pub(crate) struct Pending {
     page: SitePage,
     told: OnceCell<(Outcome, Page)>,
@@ -107,10 +112,10 @@ impl Pending {
     pub(crate) fn finish(mut self, asking: &Admitted) -> (Outcome, Page) {
         let told = self.told.take();
         let (outcome, head) = told.unwrap_or_else(|| themed(&self.page, asking));
-        let body = if outcome == Outcome::Page {
-            self.page.html.into()
-        } else {
+        let body = if outcome == Outcome::NotModified {
             Bytes::new()
+        } else {
+            self.page.html.into()
         };
         (outcome, head.map(|_| body))
     }

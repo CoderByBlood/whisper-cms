@@ -12,6 +12,7 @@
       "item:recipes": "recipe",
       "listing:recipes": "recipes",
       "archive:categories": "category",
+      "feed:atom": "atom",
       "/ask/{what}/": "ask"
     },
     "optional": [

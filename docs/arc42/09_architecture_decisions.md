@@ -67,7 +67,7 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-052 | Visibility is stored as a visible-from moment and compared with a moment the caller supplies | What visitors see depends only on the commit and the moment, and needs no rebuild when time passes |
 | AD-053 | Terms are identified by path and expanded to their ancestors in the index | Archives of a term include the terms below it, and every query reads one list or meets a few |
 | AD-054 | Content kinds are named by slug, and custom items share the post and page shapes | A declared type is checked, indexed, and listed exactly as posts or pages are, by the same code |
-| AD-055 | Queryable fields are indexed by value in the kind's order | A sort or one condition reads one list up to the end of its page; several conditions read their matches |
+| AD-055 | Queryable fields are indexed by value | A sort or one condition reads its values up to the end of its page; several conditions read their matches |
 | AD-056 | Fixed addresses are stored by folded key; archives and numbered pages are recognized by shape | Any request resolves with one lookup and at most the start of one list, and a hidden item is answered as a missing one |
 | AD-057 | Address collisions and reserved shapes are content problems | Two things never share an address, and a site sees every collision before publishing |
 | AD-058 | Automatic redirects are derived from Git history at each rebuild | Any index of one commit redirects alike, and nothing is written for it |
@@ -136,6 +136,12 @@ No decision may trade off a higher priority for a lower one. This section record
 | AD-121 | A word is stored without accents, with the stems of both spellings | Whoever leaves accents out finds the same; an index has up to two stems for each word |
 | AD-122 | Searches have places of their own, at most half of the processors | Costly searches never slow those who read pages; when too many search, some are told to try again |
 | AD-123 | The index stores the final HTML of each item, with the moment from which it is right | A request reads HTML and does not make it; a rebuild takes longer, and the index is larger |
+| AD-124 | A feed is found through its page | No second record of what exists |
+| AD-125 | The identity of an entry is made of its host and file | Readers see nothing twice |
+| AD-126 | Feeds have a built-in form, a theme's, and additions of plugins, and are checked | The freedom of pages, and always a correct feed |
+| AD-127 | Themes write XML in templates of their own sort | Every value is escaped for its place |
+| AD-128 | What plugins add to feeds comes from a fixed table | Additions that readers understand |
+| AD-129 | Feeds and searches share the places for costly requests | Pages stay fast |
 
 **Result:**  
 WhisperCMS’s architecture embodies its mission — *to be the safest and fastest CMS* — through deliberate, measurable design decisions that enforce safety and performance at every layer.
@@ -1061,16 +1067,16 @@ Sites declare kinds of content of their own, as WordPress's custom post types, w
 Sites list the items of a type whose fields meet conditions, such as recipes of one cuisine, sorted by a field, such as servings; the first 20 visible items of any type, under up to 3 conditions or sorted by any queryable field, must be answered as quickly as one lookup on a site of 10,000 items (specs/013-custom-content-types SC-002), and custom fields may add at most a quarter to a rebuild (SC-003).
 
 **Decision:**  
-A field declared `queryable = true`, at most 8 a kind and never `long_text`, `address`, or `media`, is indexed. For each visible item, the index holds an entry per value of each of its queryable fields, defaults included, and a list's entry per element, ordered by kind, field, an order-preserving encoding of the value (`application::index::sort_bytes`), and the item's place in its kind's order; an item without a value has an entry after every value. Each field has one list upwards and one downwards, so that ties keep the kind's order both ways, and each kind has a list of its order. A `FieldQuery` holds up to 8 conditions (equal to a value, a list containing a value, or an inclusive range) and an optional sort; `Visitors::query` checks it against the type's fields and refuses with a `QueryError` naming the field. A sort alone, or one equality alone, reads one list from the moment on and stops at the page's last item; several conditions find all their matches first and put them in order. Specification: `specs/013-custom-content-types/`.
+A field declared `queryable = true`, at most 8 a kind and never `long_text`, `address`, or `media`, is indexed. For each visible item, the index holds a tag per value of each of its queryable fields, defaults included, and a list's tag per element, ordered by kind, field, and an order-preserving encoding of the value (`application::index::sort_bytes`); an item without a value has a tag after every value. Each kind has a list of its order, in which each item has a rank. A sort reads the tags upwards or downwards and puts the items of one tag in the order of their ranks, so that ties keep the kind's order both ways. Until 2026-12-25, each field also had a list of its items upwards and one downwards, which cost most of what custom fields add to a rebuild. A `FieldQuery` holds up to 8 conditions (equal to a value, a list containing a value, or an inclusive range) and an optional sort; `Visitors::query` checks it against the type's fields and refuses with a `QueryError` naming the field. A sort alone, or one equality alone, reads the tags it needs and stops at the page's last item; several conditions find all their matches first and put them in order. Specification: `specs/013-custom-content-types/`.
 
 **Rationale:**  
-- An order-preserving encoding makes a sort or an equality the reading of one list, whatever the type.  
-- Storing defaults and list elements as entries makes a query see each item as visitors do, with no rule special to the index.  
+- An order-preserving encoding makes a sort or an equality the reading of a run of tags, whatever the type.  
+- Storing defaults and list elements as tags makes a query see each item as visitors do, with no rule special to the index.  
 - The reference and the fake decide with `FieldQuery::matches`, and the conformance suite and the equivalence gate check that every index answers as they do.  
 - Rejected: a secondary index per pair of fields (grows with the square of the fields); scanning every item of a kind per query (bounded by the kind's size, not the page's); a separate query language (the conditions needed are few and typed).
 
 **Consequences:**  
-- Rebuilds write two entries per queryable value; the rebuild timing test holds them within SC-003.  
+- Rebuilds write one tag per queryable value; the rebuild timing test holds them within SC-003.  
 - Several conditions read every match, however small the page (TD-57); at most 8 queryable fields a kind keep the lists bounded.  
 - Live updates (feature 39) must rewrite an item's entries when its values or visibility change, as for its archive entries (TD-25).  
 - Search (feature 30) and themes build on `Visitors::query`.
@@ -2213,7 +2219,8 @@ At most half of the processors search at the same moment, at least one and at mo
 - Rejected: no limit (pages would wait); a limit for each visitor alone (many visitors together do the same); sixteen that wait, as first planned (some of fifty visitors were refused).
 
 **Consequences:**  
-- On a machine with few processors, many costly searches at once make some visitors try again; pages stay fast.
+- On a machine with few processors, many costly searches at once make some visitors try again; pages stay fast.  
+- Feeds take the same places since feature 31 (AD-129).
 
 ## 9.124 AD-123 — The Index Stores the Final HTML of Each Item
 **Context:**  
@@ -2233,3 +2240,96 @@ A rebuild renders each item once and stores the *final* HTML and outline: the on
 - The sanitizer runs before the HTML is stored, so whoever can write to the folder of the index can change pages (R-38).  
 - A change of how WhisperCMS renders needs a new schema version of the index; a test with a checksum over the HTML of the published Markdown examples says so.  
 - `whisper content render` renders afresh, also items that visitors do not see.
+
+## 9.125 AD-124 — A Feed Is Found Through Its Page
+**Context:**  
+Each term, each author, each type, and the site has a feed in two formats. Their addresses could be stored in the index, as those of pages are.
+
+**Decision (2026-12-25):**  
+A feed is not stored. The resolver takes the ending of a feed off the path, resolves the rest as it does for a page, and adds the ending again. WordPress's other endings, such as `feed/rss2/`, and `/?feed=rss2` lead there. Specification: `specs/031-feeds/`, research R1 and R2.
+
+**Rationale:**  
+- A feed exists exactly when its page does, and a page that has moved takes its feed with it.  
+- The index does not grow.  
+- Rejected: addresses of feeds in the index (two more for each term and author, and a second truth about what exists).
+
+**Consequences:**  
+- A stored address wins over a feed's. `whisper validate` names what is in the way.  
+- When the site changes its word for feeds, old addresses lead nowhere, unless the owner adds redirects (TD-58).
+
+## 9.126 AD-125 — The Identity of an Entry Is Made of Its Host and File
+**Context:**  
+A reader knows an entry by its identity. If that changes, everybody sees old entries as new ones. Addresses change with the structure of permalinks, with slugs, and with dates.
+
+**Decision (2026-12-25):**  
+The identity is a UUID of version 8, made with SHA-256 of the site's host, its base path, the kind of the item, and the path of its file. That of a feed is made of what it lists. Specification: `specs/031-feeds/`, research R4.
+
+**Rationale:**  
+- It survives a new slug, date, title, structure of addresses, and the change to HTTPS, and is the same in both formats.  
+- It needs no stored state, and does not show the name of the file.  
+- Rejected: the address (changes too often); an identity in the front matter (every file would have to change, and a copy of a post would have the same).
+
+**Consequences:**  
+- A renamed file or another host makes entries new for readers, once (R-39).
+
+## 9.127 AD-126 — Feeds Have a Built-In Form, a Theme's Form, and Additions of Plugins, and Are Checked as a Whole
+**Context:**  
+Themes and plugins should have the same freedom for feeds that they have for pages. But a browser shows a broken page as well as it can, while a reader drops a broken feed, and nobody at the site sees it.
+
+**Decision (2026-12-25):**  
+WhisperCMS makes a feed of its own in each format. A theme with a route for feeds makes them instead, and plugins add to them. A new port, `FeedMarkup`, reads the finished feed of a theme, and each feed with additions, before anything is sent: well-formed XML, the elements that the format needs, their dates and addresses, only entries that were given for this answer, no scripts, and only permitted HTML in texts. If a theme's feed fails, the reader gets the built-in one, and the theme's failure counts as for a page. The adapter uses `roxmltree`. Specification: `specs/031-feeds/`, research R5, R9 to R11, and R13.
+
+**Rationale:**  
+- A subscriber always gets a correct feed, whatever an extension does.  
+- `roxmltree` refused all 21 documents that must be refused; the faster `quick-xml` let 17 of them through.  
+- The built-in feed is not checked for each request: tests prove it for 10,000 random sites.  
+- Rejected: a description of the feed instead of a template (themes would lose their templates); sending what the theme made without a look.
+
+**Consequences:**  
+- The check of the largest feed takes about 3 ms.  
+- A theme's feed at an address of its own has no built-in form, so its failure is an error page.
+
+## 9.128 AD-127 — Themes Write XML in Templates of Their Own Sort
+**Context:**  
+The guard of templates knows HTML: which element holds text, where an address stands, and what a browser forgives. XML has other rules.
+
+**Decision (2026-12-25):**  
+A template whose file ends in `.xml` is one of XML. A reader of its own finds the place of each value when the theme is checked: values stand in text and in quoted attributes and are escaped there, and nowhere else. HTML of the site is escaped like any text, as feeds carry it. The filters `rss_date` and `atom_date` write dates as the formats need them. Templates of XML and of HTML do not include each other. Specification: `specs/031-feeds/`, research R6.
+
+**Rationale:**  
+- An author finds a misplaced value when the theme is built, and not when a reader asks.  
+- The language, its limits, and its tools stay the same for authors.  
+- Rejected: escaping without a look at the place (a value in the name of an element would break the feed only for some titles).
+
+**Consequences:**  
+- The route decides which sort an answer needs. An answer with the other one is refused.
+
+## 9.129 AD-128 — What Plugins Add to Feeds Comes From a Fixed Table
+**Context:**  
+Podcasts, licenses, and credits have elements of their own in several namespaces. Plugins could add any XML.
+
+**Decision (2026-12-25):**  
+A plugin proposes one element of a table of 43 rows, with a text and attributes that are each checked by their sort, for the feed or for its entries; or HTML at the start or the end of an entry's text, by the rules of content. WhisperCMS writes the element, with its namespace, as each format needs it. An element that can be there once, and is there, is a conflict: the feed's own wins, then the first plugin's. Specification: `specs/031-feeds/`, research R12.
+
+**Rationale:**  
+- Everybody can say what a feed means, and two plugins cannot contradict each other unseen.  
+- A plugin works with every theme, whatever prefixes its templates use.  
+- Rejected: any well-formed XML (nobody could judge it); text at a place in the file (every theme writes another one).
+
+**Consequences:**  
+- An element that is not in the table needs a new version of WhisperCMS, or a theme that writes it.  
+- Elements that publish an e-mail address are left out on purpose.
+
+## 9.130 AD-129 — Feeds and Searches Share the Places for Costly Requests
+**Context:**  
+The largest feed costs many times as much as a page, and readers ask at the full hour, all at once.
+
+**Decision (2026-12-25):**  
+A feed takes one of the places that searches have (AD-122), waits as long, and is answered with 503 and `Retry-After` when there is none in time. A plugin's status or redirect needs none. Specification: `specs/031-feeds/`, research R15.
+
+**Rationale:**  
+- One bound protects the pages from both together. Two bounds would add up.  
+- Rejected: finished feeds kept in memory (up to 4 MiB each, over the limit of an idle server, and one for each format, term, and author; and handlers may answer each request in another way).
+
+**Consequences:**  
+- Many costly searches can make a reader come back a second later, and the reverse.

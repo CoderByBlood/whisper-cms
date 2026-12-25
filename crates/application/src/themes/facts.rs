@@ -7,27 +7,29 @@
 use std::collections::BTreeMap;
 
 use domain::address::{Address, ArchiveDate, PageNumber, Paged, Target};
+use domain::configuration::FeedText;
 use domain::content::{
     ContentId, ContentItem, ContentKind, FeaturedImage, FieldValue, LinkTarget, TermId, TermPath,
 };
-use domain::html::RenderedContent;
+use domain::feed::{Feed, FeedFormat, FeedLimits, FeedOf, Identity, xml_length};
 use domain::template::{CleanedHtml, Decimal, Value};
 use domain::theme::PageKind;
 
 use crate::configuration::redirects::site_path;
+use crate::feeds::Found;
 use crate::index::{ContentIndex, IndexError, IndexedItem, IndexedTerm};
 use crate::markup::ContentMarkup;
-use crate::serving::{AnswerError, RenderedItems, SEARCH_FIELD, Searched, SiteView};
+use crate::serving::{AnswerError, Reader, RenderedItems, SEARCH_FIELD, Searched, SiteView};
 use crate::telemetry::Metrics;
 
 /// The words of an excerpt that is made of an item's text.
 const EXCERPT: usize = 55;
 
 /// A value that may not be there, with its name.
-type Named<'a> = (&'a str, Option<Value>);
+pub(crate) type Named<'a> = (&'a str, Option<Value>);
 
 /// The fields of `named` that are there.
-fn fields<'a>(named: impl IntoIterator<Item = Named<'a>>) -> Value {
+pub(crate) fn fields<'a>(named: impl IntoIterator<Item = Named<'a>>) -> Value {
     let there = named
         .into_iter()
         .filter_map(|(name, value)| value.map(|value| (name, value)));
@@ -39,7 +41,7 @@ fn fields<'a>(named: impl IntoIterator<Item = Named<'a>>) -> Value {
     clippy::unnecessary_wraps,
     reason = "it stands beside values that may not be there"
 )]
-fn text(text: &str) -> Option<Value> {
+pub(crate) fn text(text: &str) -> Option<Value> {
     Some(Value::text(text))
 }
 
@@ -90,18 +92,33 @@ where
                 description.and_then(|one| text(one.as_str())),
             ),
             ("address", text(base.as_str())),
-            ("home", text(base.path())),
+            ("home", text(&self.written(base.path().to_owned()))),
             ("time_zone", text(self.site.time_zone().as_str())),
             ("language", language.and_then(|one| text(one.as_str()))),
             ("search", search.map(|address| self.address(&address))),
+            ("feeds", self.feeds(&FeedOf::Posts)),
         ])
     }
 
+    /// The addresses of the feeds of `of`, if the site has feeds.
+    pub(crate) fn feeds(&self, of: &FeedOf) -> Option<Value> {
+        let addresses = self.index.build().addresses();
+        let [rss, atom] = FeedFormat::ALL.map(|format| {
+            let feed = Feed {
+                of: of.clone(),
+                format,
+            };
+            addresses.feed(&feed).map(|address| self.address(&address))
+        });
+        rss.zip(atom)
+            .map(|(rss, atom)| Value::fields([("rss", rss), ("atom", atom)]))
+    }
+
     /// What is at an address that shows `found`, which is of `kind`.
-    pub(super) fn found(&self, kind: &PageKind, found: &Paged) -> Result<Value, AnswerError> {
+    pub(super) fn found(&self, kind: &PageKind, found: &Paged) -> Result<Found, AnswerError> {
         let Paged { target, page } = found;
         let (name, about) = match target {
-            Target::Item(id) => return self.shown_item(kind, id),
+            Target::Item(id) => return self.shown_item(kind, id).map(Found::from),
             Target::Term(term) => ("archive", vec![("term", self.term(term)?)]),
             Target::Listing(kind) => {
                 let name = if matches!(kind, ContentKind::Custom(_)) {
@@ -116,7 +133,8 @@ where
                 let author = text(name.as_str());
                 ("author-archive", vec![("author", author)])
             }
-            Target::Search => return self.found_by(&Searched::default()),
+            Target::Feed(feed) => return self.feed(feed),
+            Target::Search => return self.found_by(&Searched::default()).map(Found::from),
         };
         let kinds = self.visitors().kinds(target);
         let size = self.index.build().permalinks.per_page.get();
@@ -124,8 +142,11 @@ where
         let items = self.items(&listed.items)?;
         let around = self.around(target, *page, listed.pages, "");
         let values = listed.values(*page, items);
-        let named = [("kind", text(name))].into_iter().chain(about);
-        Ok(fields(named.chain(values).chain(around)))
+        let feeds = FeedOf::of(target).and_then(|of| self.feeds(&of));
+        let named = [("kind", text(name)), ("feeds", feeds)]
+            .into_iter()
+            .chain(about);
+        Ok(fields(named.chain(values).chain(around)).into())
     }
 
     /// What the search page shows for `searched`.
@@ -168,13 +189,14 @@ where
     /// The item `id`, which a page of `kind` shows.
     fn shown_item(&self, kind: &PageKind, id: &ContentId) -> Result<Value, AnswerError> {
         let item = self.visitors().item(id)?;
-        let item = item.map(|item| self.item(&item, true)).transpose()?;
+        let item = item
+            .map(|item| self.item(&item, Some(&mut usize::MAX.clone())))
+            .transpose()?;
         let kind = if matches!(kind, PageKind::Item(_)) {
             "item".to_owned()
         } else {
             kind.to_string()
         };
-        let item = item.map(|(item, _)| item);
         Ok(fields([("kind", text(&kind)), ("item", item)]))
     }
 
@@ -210,8 +232,7 @@ where
             .filter_map(|id| self.visitors().item(id).transpose())
             .map(|item| {
                 item.map_err(AnswerError::from)
-                    .and_then(|item| self.item(&item, false))
-                    .map(|(item, _)| item)
+                    .and_then(|item| self.item(&item, None))
             })
             .collect()
     }
@@ -222,25 +243,30 @@ where
         let addresses = self.index.build().addresses();
         page.zip(addresses.target(target)).map(|(page, address)| {
             let address = addresses.paged(address, page);
-            Value::text(&(site_path(&address, self.site.base_address()) + query))
+            let path = site_path(&address, self.site.base_address());
+            Value::text(&(self.written(path) + query))
         })
     }
 
     /// `address` as a link to it has it.
-    fn address(&self, address: &Address) -> Value {
-        Value::text(&site_path(address, self.site.base_address()))
+    pub(crate) fn address(&self, address: &Address) -> Value {
+        Value::text(&self.written(site_path(address, self.site.base_address())))
     }
 
-    /// The visible `item`, with its body if asked, and how many bytes that has.
-    pub(super) fn item(
+    /// The visible `item`, with its body if there is `room` for that many bytes, which are then taken
+    /// off. Without any room, its text is not looked at.
+    pub(crate) fn item(
         &self,
         item: &IndexedItem,
-        body: bool,
-    ) -> Result<(Value, usize), AnswerError> {
+        room: Option<&mut usize>,
+    ) -> Result<Value, AnswerError> {
+        let subscriber = self.reader == Reader::Subscriber;
+        let texts = !subscriber || self.site.feeds().text == FeedText::Full;
+        let room = room.filter(|_| texts);
         let details = item.item.details();
         let given = details.excerpt.as_ref();
         let id = item.item.id();
-        let content = if body || given.is_none() {
+        let content = if room.is_some() || given.is_none() {
             self.rendered_from(&id, || Ok(Some(item)))?
         } else {
             None
@@ -250,9 +276,23 @@ where
             || content.map(|content| content.first_words(EXCERPT)),
             |given| Some(given.as_str().to_owned()),
         );
-        let html = content.filter(|_| body);
-        let size = html.map_or(0, |content| content.html.len());
-        let html = html.map(|content: &RenderedContent| Value::Html(CleanedHtml::from(content)));
+        let base = self.site.base_address();
+        let own = item.address.as_ref().map(|one| site_path(one, base));
+        let own = own.map(|path| self.written(path));
+        let html = content.zip(room).and_then(|(content, room)| {
+            let (html, size) = if subscriber {
+                let own = own.as_deref().unwrap_or_default();
+                let html = CleanedHtml::whole(content, &base.origin(), own);
+                let size = xml_length(html.as_str());
+                (html, size)
+            } else {
+                (CleanedHtml::from(content), content.html.len())
+            };
+            *room = room.checked_sub(size)?;
+            Some(Value::Html(html))
+        });
+        let summary = excerpt.as_deref().filter(|_| subscriber).map(summary);
+        let identity = subscriber.then(|| Identity::of_item(base, &id));
         let its_type = item.item.kind();
         let kind = match &its_type {
             ContentKind::Custom(_) => "item",
@@ -271,14 +311,11 @@ where
             }
         };
         let image = details.featured_image.as_ref();
-        let value = fields([
+        Ok(fields([
             ("kind", text(kind)),
             ("type", text(its_type.name())),
             ("title", text(details.title.as_str())),
-            (
-                "address",
-                item.address.as_ref().map(|one| self.address(one)),
-            ),
+            ("address", own.as_deref().and_then(text)),
             ("slug", text(details.slug.as_str())),
             ("date", date(details.dates.date())),
             ("updated", date(details.dates.updated())),
@@ -289,9 +326,10 @@ where
             ("parent", parent),
             ("terms", Some(self.terms(&item.terms)?)),
             ("fields", Some(self.custom_fields(item)?)),
+            ("identity", identity.and_then(|one| text(one.as_str()))),
+            ("summary", summary),
             ("body", html),
-        ]);
-        Ok((value, size))
+        ]))
     }
 
     /// The title and address of the item `id`, if visitors see it.
@@ -311,7 +349,7 @@ where
         match image {
             FeaturedImage::Media(path) => {
                 let base = self.site.base_address();
-                Value::text(&LinkTarget::image_address(path, base))
+                Value::text(&self.written(LinkTarget::image_address(path, base)))
             }
             FeaturedImage::Address(address) => Value::text(address),
         }
@@ -343,7 +381,7 @@ where
     }
 
     /// The term `id`, with those above it, the highest first.
-    fn term(&self, id: &TermId) -> Result<Option<Value>, IndexError> {
+    pub(crate) fn term(&self, id: &TermId) -> Result<Option<Value>, IndexError> {
         let above: Vec<&str> = id.path().with_ancestors().skip(1).collect();
         let above = above.into_iter().rev().map(TermPath::of_ancestor);
         let parents = above
@@ -399,6 +437,18 @@ where
             }
         })
     }
+}
+
+/// `excerpt` as HTML for a feed, no longer than one that an author may write.
+fn summary(excerpt: &str) -> Value {
+    let mut rest = excerpt.chars();
+    let mut text: String = rest.by_ref().take(FeedLimits::SUMMARY - 1).collect();
+    // The last one that fits, unless there are more after it.
+    match (rest.next(), rest.next()) {
+        (Some(_), Some(_)) => text.push('…'),
+        (last, _) => text.extend(last),
+    }
+    Value::Html(CleanedHtml::paragraph(&text))
 }
 
 /// The year, month, and day of `date`, as far as it has them.

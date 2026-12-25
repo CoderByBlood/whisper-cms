@@ -16,6 +16,7 @@ use application::repository::{GitError, SiteRepositories, SiteRepository};
 use domain::address::Target;
 use domain::configuration::{BranchName, RepositorySource, SiteConfiguration};
 use domain::content::ContentKind;
+use domain::feed::FeedOf;
 use domain::repository::{CommitId, VerifiedRecord};
 use testkit::fakes::{
     FakeCommit, FakeConfigurationFiles, FakeCredentials, FakeFrontMatter, FakeIndexStore,
@@ -358,6 +359,15 @@ pub fn target(target: &Target) -> String {
         Target::Item(id) => format!("{} {}", kind(id.kind()), id.path().as_str()),
         Target::Term(id) => format!("term {} {}", id.taxonomy().as_str(), id.path().as_str()),
         Target::Listing(kind) => format!("listing {}", kind.folder()),
+        Target::Feed(feed) => {
+            let of = match &feed.of {
+                FeedOf::Posts => "posts".to_owned(),
+                FeedOf::Type(slug) => slug.to_string(),
+                FeedOf::Term(id) => format!("{} {}", id.taxonomy().as_str(), id.path().as_str()),
+                FeedOf::Author(name) => format!("author {}", name.as_str()),
+            };
+            format!("feed {} {of}", feed.format)
+        }
         other => format!("{other:?}"),
     }
 }

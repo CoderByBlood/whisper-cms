@@ -13,10 +13,11 @@ use domain::extension::{
     Capability, EventName, ExtensionKind, HomePage, HostRequirement, Import, Item, ModuleShape,
     Need, ShownText,
 };
+use domain::feed::FeedPlace;
 use domain::plugin_event::{
     Declaration, EventShape, LocalEventName, PluginEventName, ValueName, ValueUse,
 };
-use domain::proposal::{AcceptanceRule, AcceptanceRules};
+use domain::proposal::{AcceptanceRule, AcceptanceRules, Place};
 use domain::service::{Service, ServiceHost, Services, WrittenService};
 use domain::setting::{About, SettingDeclaration, SettingDeclarations, SettingName, SettingType};
 use domain::theme::{Route, Routes};
@@ -519,6 +520,14 @@ fn a_theme_says_what_it_accepts() -> TestResult {
         AcceptanceRules::refusing([AcceptanceRule::Scripts])
     );
     assert_eq!(some.host.to_string(), "^0.3.2");
+    let feeds = compose(&[("feeds.status", false), ("feeds.entry", true)], &theme)?
+        .map_err(|problems| format!("{problems:?}"))?;
+    let said = [
+        (AcceptanceRule::Status, false),
+        (AcceptanceRule::Place(Place::Feed(FeedPlace::Entry)), true),
+    ];
+    assert_eq!(feeds.accepts, AcceptanceRules::default().with_feeds(said));
+    assert_eq!(feeds.host.to_string(), "^0.3.8");
     let all = compose(&[("scripts", true)], &theme)?.map_err(|problems| format!("{problems:?}"))?;
     assert_eq!(all.accepts, AcceptanceRules::default());
     assert_eq!(all.host.to_string(), "^0.3");
@@ -741,6 +750,8 @@ fn a_plugin_with_endpoints_requests_them_and_says_what_they_are() -> TestResult 
 fn a_theme_with_a_route_for_searches_needs_the_host_that_has_them() -> TestResult {
     for (routes, host) in [
         (&["GET search", "GET fallback"][..], "^0.3.7"),
+        (&["GET search", "GET fallback", "GET feed"][..], "^0.3.8"),
+        (&["GET fallback", "GET feed:rss /podcast/"][..], "^0.3.8"),
         (&["GET fallback"], "^0.3.1"),
     ] {
         let routes: Result<Vec<Route>, _> = routes.iter().map(|one| Route::parse(one)).collect();

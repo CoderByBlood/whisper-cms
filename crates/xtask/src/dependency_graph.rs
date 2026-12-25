@@ -34,7 +34,7 @@ pub enum Category {
     TelemetryBackend,
     /// A policy evaluator: only `adapter-policy` evaluates policies (feature 05, AD-046).
     PolicyEngine,
-    /// A Markdown or HTML library: only `adapter-markup` reads markup (feature 16, AD-060).
+    /// A Markdown, HTML, or XML library: only `adapter-markup` reads markup (feature 16, AD-060).
     Markup,
     /// A template engine: only `adapter-templates` renders theme templates (feature 23, AD-084).
     TemplateEngine,

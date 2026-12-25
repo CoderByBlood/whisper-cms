@@ -732,8 +732,10 @@ fn permalinks_length(permalinks: &domain::address::Permalinks) -> usize {
     let search = permalinks.search.as_ref();
     let search = search.map_or(0, |base| 4 + base.as_str().len());
     let texts = texts.iter().map(|text| 4 + text.len()).sum::<usize>();
+    let feeds = permalinks.feeds.as_ref();
+    let feeds = feeds.map_or(0, |base| 4 + base.as_str().len());
     // After them, that there is no language, and the digest of the permitted HTML.
-    texts + 1 + date + 1 + 1 + search + 1 + 32 + 4
+    texts + 1 + date + 1 + 1 + search + 1 + feeds + 1 + 32 + 4
 }
 
 #[test]
@@ -1324,6 +1326,7 @@ fn addressed_build() -> IndexBuild {
             date_base: Some(segment("archive")),
             per_page: PerPage::new(100).unwrap(),
             search: Some(segment("find")),
+            feeds: Some(segment("news")),
         },
         language: domain::search::Language::new("pt-BR").ok(),
         ..base
@@ -1408,6 +1411,10 @@ fn every_stored_target_round_trips_and_others_are_damaged() {
             kind: ContentKind::Post,
             name: author,
         },
+        Target::Feed(domain::feed::Feed {
+            of: domain::feed::FeedOf::Posts,
+            format: domain::feed::FeedFormat::Rss,
+        }),
     ] {
         assert!(damaged(&encode_target(&shaped)));
     }

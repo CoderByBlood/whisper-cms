@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use domain::extension::{
     Capability, Ending, Event, EventName, HostCall, InvocationLimits, RequestBudget, Subscriptions,
 };
+use domain::feed::FeedFormat;
 use domain::plugin_event::PluginEventName;
 use domain::policy::ExtensionId;
 use domain::proposal::Detour;
@@ -220,6 +221,7 @@ pub struct Applied<S>(S);
 /// use application::extensions::outbound::HandlerPlace;
 /// use application::proposals::Made;
 /// use application::serving::FoundItem;
+/// use domain::feed::FeedFormat;
 /// use domain::proposal::Detour;
 ///
 /// #[derive(Default)]
@@ -227,7 +229,11 @@ pub struct Applied<S>(S);
 ///
 /// impl RequestPhases for Counted {
 ///     type State = u8;
-///     fn observed(&self, _: impl FnOnce() -> (RequestFacts, Option<FoundItem>)) -> u8 {
+///     fn observed(
+///         &self,
+///         _: Option<FeedFormat>,
+///         _: impl FnOnce() -> (RequestFacts, Option<FoundItem>),
+///     ) -> u8 {
 ///         1
 ///     }
 ///     fn proposing(&self, state: &mut u8) -> Option<Detour> {
@@ -262,7 +268,7 @@ pub struct Applied<S>(S);
 ///
 /// let phases = Counted::default();
 /// let sent = SentFacts { status: 200, bytes: 0, complete: true, time: Default::default() };
-/// let observed = phases.observe(|| unreachable!("not asked for"));
+/// let observed = phases.observe(None, || unreachable!("not asked for"));
 /// let (proposed, detour) = phases.propose(observed);
 /// let (answered, page) = phases.answer(proposed, || "page", |_| unreachable!("nor this"));
 /// let (applied, trace) = phases.apply(answered, Made::Other);
@@ -275,7 +281,7 @@ pub struct Applied<S>(S);
 /// ```compile_fail,E0308
 /// # use application::extensions::{AnswerFacts, RequestPhases};
 /// fn skipping<P: RequestPhases>(phases: &P, facts: fn(&()) -> AnswerFacts) {
-///     let observed = phases.observe(|| unreachable!("not asked for"));
+///     let observed = phases.observe(None, || unreachable!("not asked for"));
 ///     let answered = phases.answer(observed, || (), facts);
 /// }
 /// ```
@@ -286,7 +292,7 @@ pub struct Applied<S>(S);
 /// # use application::extensions::RequestPhases;
 /// # use application::proposals::Made;
 /// fn skipping<P: RequestPhases>(phases: &P) {
-///     let observed = phases.observe(|| unreachable!("not asked for"));
+///     let observed = phases.observe(None, || unreachable!("not asked for"));
 ///     let (proposed, _) = phases.propose(observed);
 ///     let applied = phases.apply(proposed, Made::Other);
 /// }
@@ -300,7 +306,7 @@ pub struct Applied<S>(S);
 /// # use application::extensions::{AnswerFacts, EndpointAsked, EndpointOutcome, RequestPhases};
 /// # type Facts = fn(&EndpointOutcome) -> AnswerFacts;
 /// fn skipping<P: RequestPhases>(phases: &P, asked: EndpointAsked, facts: Facts) {
-///     let observed = phases.observe(|| unreachable!("not asked for"));
+///     let observed = phases.observe(None, || unreachable!("not asked for"));
 ///     let place = &mut NoPlace;
 ///     let answered = phases.endpoint(observed, asked, place, |outcome| outcome, facts);
 /// }
@@ -318,8 +324,12 @@ pub trait RequestPhases: Send + Sync + 'static {
     type State: Send + 'static;
 
     /// Gathers the request and the item that was found at its address, if any, which `facts`
-    /// gives if they are needed.
-    fn observed(&self, facts: impl FnOnce() -> (RequestFacts, Option<FoundItem>)) -> Self::State;
+    /// gives if they are needed. `feed` is the format of the feed that it is for, if it is for one.
+    fn observed(
+        &self,
+        feed: Option<FeedFormat>,
+        facts: impl FnOnce() -> (RequestFacts, Option<FoundItem>),
+    ) -> Self::State;
 
     /// Runs the handlers that see the request before it is answered. Gives what the visitor gets
     /// instead of the page, if they proposed such and the theme accepts it.
@@ -359,9 +369,10 @@ pub trait RequestPhases: Send + Sync + 'static {
     /// The phase `observe`.
     fn observe(
         &self,
+        feed: Option<FeedFormat>,
         facts: impl FnOnce() -> (RequestFacts, Option<FoundItem>),
     ) -> Observed<Self::State> {
-        Observed(self.observed(facts))
+        Observed(self.observed(feed, facts))
     }
 
     /// The phase `propose`, after `observe`. Gives also what is answered instead of the page.
@@ -427,6 +438,8 @@ pub struct RequestEvents {
     events: Vec<Event>,
     /// The path that was asked for, if a plugin may propose something.
     path: String,
+    /// The format of the feed that it is for, if it is for one.
+    feed: Option<FeedFormat>,
     /// What plugins proposed.
     collected: Collected,
     /// What a developer is shown, in development mode.
@@ -1073,10 +1086,15 @@ where
 {
     type State = RequestEvents;
 
-    fn observed(&self, facts: impl FnOnce() -> (RequestFacts, Option<FoundItem>)) -> Self::State {
+    fn observed(
+        &self,
+        feed: Option<FeedFormat>,
+        facts: impl FnOnce() -> (RequestFacts, Option<FoundItem>),
+    ) -> Self::State {
         let events = [EventName::RequestReceived, EventName::ContentResolved];
         if !self.proposes && !events.iter().any(|event| self.heard(*event)) {
             return RequestEvents {
+                feed,
                 trace: self.trace(),
                 ..RequestEvents::default()
             };
@@ -1087,6 +1105,7 @@ where
                 &request.method,
                 &request.path,
                 request.query.as_deref(),
+                feed,
                 &pairs(&request.headers),
             )
         });
@@ -1096,6 +1115,7 @@ where
         RequestEvents {
             events: [received, resolved].into_iter().flatten().collect(),
             path: request.path,
+            feed,
             collected: Collected::default(),
             trace: self.trace(),
         }
@@ -1114,7 +1134,8 @@ where
             };
             self.dispatch(event, share, &mut hearing);
         }
-        let detour = state.collected.detour(self.proposing.rules.as_ref());
+        let rules = self.proposing.rules.as_ref();
+        let detour = state.collected.detour(rules, state.feed.is_some());
         detour.filter(|_| self.proposing.mode.applies())
     }
 
@@ -1178,7 +1199,7 @@ where
         if self.heard(EventName::ResponseAnswering) {
             let answer = answer();
             let [share, _] = self.shares;
-            let event = Event::answering(answer.status, &pairs(&answer.headers));
+            let event = Event::answering(answer.status, state.feed, &pairs(&answer.headers));
             let mut hearing = Hearing {
                 sandbox: &self.sandbox,
                 origin: Origin::first(true),
@@ -1226,12 +1247,18 @@ where
         self.heard(EventName::ResponseSent)
     }
 
-    fn finalizing(&self, _: Self::State, sent: SentFacts) {
+    fn finalizing(&self, state: Self::State, sent: SentFacts) {
         if !self.heard(EventName::ResponseSent) {
             return;
         }
         let milliseconds = u64::try_from(sent.time.as_millis()).unwrap_or(u64::MAX);
-        let event = Event::sent(sent.status, sent.bytes, sent.complete, milliseconds);
+        let SentFacts {
+            status,
+            bytes,
+            complete,
+            ..
+        } = sent;
+        let event = Event::sent(status, state.feed, bytes, complete, milliseconds);
         let [_, share] = self.shares;
         self.tell(&event, share);
     }

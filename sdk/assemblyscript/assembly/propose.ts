@@ -5,6 +5,7 @@
  */
 
 import { Fields, Values } from "./answer";
+import { Element } from "./element";
 import { responsePropose, scriptPropose } from "./host";
 import { quoted, utf8 } from "./text";
 
@@ -29,7 +30,7 @@ export enum Proposed {
   TooLate = 4,
   /** A status that a plugin may not propose. */
   Status = 5,
-  /** A redirect that leads elsewhere, or nowhere else. */
+  /** A redirect that leads elsewhere, or nowhere else, or an address that a feed may not have. */
   Address = 6,
   /** A header that a plugin may not add. */
   Header = 7,
@@ -37,7 +38,7 @@ export enum Proposed {
   Value = 8,
   /** An entry that does not belong at its place. */
   Place = 9,
-  /** A name of a `meta` entry, or a relation of a link, that is not permitted. */
+  /** A name of a `meta` entry, a relation of a link, or an element of a feed, that is not permitted. */
   Entry = 10,
   /** HTML that the site does not permit in content. */
   Markup = 11,
@@ -57,6 +58,14 @@ export enum Place {
   BodyEnd,
 }
 
+/** Where in the text of an entry of a feed HTML is inserted. */
+export enum TextPlace {
+  /** Before the text. */
+  Start,
+  /** After the text. */
+  End,
+}
+
 /** When a script runs. */
 export enum Load {
   /** When the page is read. */
@@ -67,14 +76,19 @@ export enum Load {
   Module,
 }
 
-/** Which pages something is for: those that everything said here holds for. */
+/** Which pages or feeds something is for: those that everything said here holds for. */
 export class When {
   /** The kinds. */
   private kinds: Values | null = null;
   /** The path. */
   private path: string | null = null;
+  /** The format of feeds. */
+  private format: string | null = null;
 
-  /** Only on pages of `kind`, such as `post`; called again, also on those of that kind. */
+  /**
+   * Only on pages of `kind`, such as `post`; called again, also on those of that kind. In a feed, the page is that
+   * of the entry, or for an element of the feed the one with the same items.
+   */
   onKind(kind: string): When {
     let kinds = this.kinds;
     if (kinds == null) {
@@ -91,6 +105,12 @@ export class When {
     return this;
   }
 
+  /** Only in feeds of `format`: `rss` or `atom`. The host refuses it for what is inserted into pages. */
+  only(format: string): When {
+    this.format = format;
+    return this;
+  }
+
   /** The condition as JSON. */
   json(): string {
     const fields = new Fields();
@@ -98,6 +118,8 @@ export class When {
     if (kinds != null) fields.set<Values>("kinds", kinds);
     const path = this.path;
     if (path != null) fields.set<string>("path", path);
+    const format = this.format;
+    if (format != null) fields.set<string>("format", format);
     return fields.json();
   }
 }
@@ -183,7 +205,12 @@ function named(place: Place): string {
 
 /** The beginning of an insertion at `place` on the pages of `when`. */
 function insertion(place: Place, when: When | null): Fields {
-  const fields = new Fields().set<string>("insert", named(place));
+  return insertionAt(named(place), when);
+}
+
+/** The beginning of an insertion at the place with this name, on the pages or in the feeds of `when`. */
+function insertionAt(place: string, when: When | null): Fields {
+  const fields = new Fields().set<string>("insert", place);
   if (when != null) fields.set<When>("when", when);
   return fields;
 }
@@ -250,6 +277,22 @@ export namespace propose {
   /** HTML that is whole by itself, of what the site permits in content. */
   export function html(place: Place, html: string, when: When | null = null): Proposed {
     return send(insertion(place, when).set<string>("html", html).json());
+  }
+
+  /** An element among what a feed says about itself. */
+  export function feed(element: Element, when: When | null = null): Proposed {
+    return send(element.describe(insertionAt("feed", when)).json());
+  }
+
+  /** An element for each entry of a feed. */
+  export function entry(element: Element, when: When | null = null): Proposed {
+    return send(element.describe(insertionAt("entry", when)).json());
+  }
+
+  /** HTML before or after the text of each entry of a feed. */
+  export function entryText(place: TextPlace, html: string, when: When | null = null): Proposed {
+    const name = place == TextPlace.Start ? "entry-text-start" : "entry-text-end";
+    return send(insertionAt(name, when).set<string>("html", html).json());
   }
 
   /** A script, which needs the capability `add-scripts` and an address that the site grants. */

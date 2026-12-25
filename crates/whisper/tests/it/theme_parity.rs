@@ -209,6 +209,7 @@ fn each_parity_theme_has_every_kind_of_route_and_imports_every_function() {
         "GET author-archive",
         "GET date-archive",
         "GET fallback",
+        "GET feed:atom",
         "GET home",
         "GET item:recipes",
         "GET listing:recipes",

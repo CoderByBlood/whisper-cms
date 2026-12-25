@@ -86,8 +86,8 @@ export class Fields {
 }
 
 /**
- * What a handler answers: a page that is rendered from one of the theme's templates, or a redirect. The
- * host checks it, and a page that it refuses is the theme's failure. What a handler gives as text is
+ * What a handler answers: a page or a feed that is rendered from one of the theme's templates, or a
+ * redirect. The host checks it, and a page that it refuses is the theme's failure. What a handler gives as text is
  * escaped wherever a template shows it.
  */
 export class Answer {
@@ -106,6 +106,18 @@ export class Answer {
     const answer = new Answer();
     answer.fields.set("template", template);
     return answer;
+  }
+
+  /**
+   * A feed rendered from `template`, a template of XML such as `feed.xml` for `templates/feed.xml`. Only the
+   * exported `feed`, and functions that `whispercms.routes` binds to routes such as `feed:rss` or
+   * `feed:rss /podcast/`, answer with one.
+   *
+   * The host checks the feed before it sends it: each entry has an identity that the host gave, among
+   * others. If anything is wrong, readers get the feed that WhisperCMS makes.
+   */
+  static feed(template: string): Answer {
+    return Answer.page(template);
   }
 
   /** Another address of the site to ask at, such as `/projects/`, for now. */

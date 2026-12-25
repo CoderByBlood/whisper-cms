@@ -31,7 +31,7 @@ While the architecture supports drafting, publishing, and versioning, it does no
 ### 3.  Media Asset Management
 WhisperCMS provides typed media references in content and the extension points for media providers, but media storage, delivery, and transformation (for example image derivatives, transcoding, resizing, tagging, or metadata enrichment) are provided by extensions, typically backed by external media services. It does not include Digital Asset Management (DAM) capabilities.
 ### 4. Advanced Recommendation Engines
-The architecture provides structured content and queryable metadata. It includes a basic full-text search of the site (AD-119 to AD-122). While its data enables implementations to add semantic ranking and basic personalization, it does not define or include advanced personalization or AI-assisted content recommendation. Implementations may add these capabilities through external search backends or specialized extensions.
+The architecture provides structured content and queryable metadata. It includes a basic full-text search of the site (AD-119 to AD-122) and feeds of what is new (AD-124 to AD-129). While its data enables implementations to add semantic ranking and basic personalization, it does not define or include advanced personalization or AI-assisted content recommendation. Implementations may add these capabilities through external search backends or specialized extensions.
 ### 5. Analytics, Reporting, and Dashboards
 Observability and metrics are supported at the operational level including site traffic reports, but not the business intelligence level. WhisperCMS does not produce editorial analytics or engagement metrics. These are integration surfaces for external tools, not core platform functions.
 ### 6.  Localization, Internationalization, and Multilingual Workflows
@@ -45,7 +45,7 @@ While the architecture supports themes and content administration, it does not d
 ### 10. AI-Assisted Authoring or Automation
 WhisperCMS does not include AI-based content generation, tagging, or moderation in its core. WhisperCMS hosts agents that belong to agentic extensions — its agent runtime, model gateway, and extension host provide scheduling, model access mediation, and enforcement — but the core contains no intelligence of its own. AI capabilities may be introduced as agentic extensions subject to the same isolation, capability, and sandbox constraints as all other untrusted logic.
 ### 11. External API Aggregation or Federated Content Sources
-WhisperCMS does not act as a gateway or integrator for external APIs, content feeds, or third-party data sources. While extensions may fetch and transform external data, the core system itself does not manage synchronization, federation, or remote data pipelines.
+WhisperCMS does not act as a gateway or integrator for external APIs, other sites' feeds, or third-party data sources. It publishes feeds of its own content (AD-126). While extensions may fetch and transform external data, the core system itself does not manage synchronization, federation, or remote data pipelines.
 ### 12. Workflow Orchestration Across Sites or Tenants
 Multi-tenancy ensures isolation, not coordination. WhisperCMS does not provide tools for synchronizing or managing multiple tenants, sites, or environments in a unified workflow. Each tenant or instance is operationally autonomous.
 

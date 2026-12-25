@@ -24,8 +24,8 @@ use adapter_config::TomlFiles;
 use adapter_index::SiteIndex;
 use application::configuration::load_site;
 use application::index::{Condition, ContentIndex, Direction, FieldQuery, IndexStore, Test};
-use application::search::SearchPlaces;
-use application::serving::SiteView;
+use application::places::CostlyPlaces;
+use application::serving::{AboutSite, Reader, SiteView};
 use application::visibility::Visitors;
 use domain::configuration::SiteConfiguration;
 use domain::content::{
@@ -973,14 +973,17 @@ fn ten_thousand_posts_with_links_are_rebuilt_and_rendered_within_the_bounds() {
 /// Different posts, each asked for once after everything has appeared: their HTML comes from the
 /// index, and takes a fraction of `rendering` one (specs/030-site-search research R17).
 fn stored_html_is_quick(index: &impl ContentIndex, site: &SiteConfiguration, rendering: Duration) {
+    let places = CostlyPlaces::with(1, 0, Duration::ZERO);
     let view = SiteView {
         index,
         site,
+        about: &AboutSite::default(),
         rendered: &MemoryItems::new(0),
         markup: &adapter_markup::Markdown,
         metrics: &FakeMetrics::default(),
-        searches: &SearchPlaces::with(1, 0, Duration::ZERO),
+        turn: places.turn(),
         moment: "2028-01-01T00:00:00Z".parse().unwrap(),
+        reader: Reader::Visitor,
     };
     let mut times: Vec<Duration> = (0..POSTS)
         .filter(|at| at % 6 != 0)

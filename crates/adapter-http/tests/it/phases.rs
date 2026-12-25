@@ -99,7 +99,12 @@ fn every_answer_drives_each_phase_once_in_order() {
     for (number, target) in targets.into_iter().enumerate() {
         let reply = site.ask("GET", target, &["User-Agent: Tester", "Cookie: secret=1"]);
         let (observed, answer, sent) = phases(&site, number);
-        let Driven::Observed { request, item } = observed else {
+        let Driven::Observed {
+            request,
+            item,
+            feed: None,
+        } = observed
+        else {
             panic!("{observed:?}");
         };
         let (path, query) = target

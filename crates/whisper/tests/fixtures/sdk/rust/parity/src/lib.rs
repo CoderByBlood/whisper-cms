@@ -5,9 +5,10 @@
 //! an invocation may write. The AssemblyScript fixture of the same name logs the same lines
 //! (specs/024-extension-sdk SC-003, FR-022).
 
+use whispercms::feed::Format;
 use whispercms::{
-    ContentResolved, HOST_INTERFACE, Host, RequestHeaders, RequestReceived, ResponseAnswering, ResponseHeaders,
-    ResponseSent, SystemStarted, SystemStopping,
+    ContentResolved, HOST_INTERFACE, Host, RequestHeaders, RequestReceived, ResponseAnswering,
+    ResponseHeaders, ResponseSent, SystemStarted, SystemStopping,
 };
 
 /// The most bytes of a log line here, within the 1,000 that the host takes.
@@ -29,6 +30,10 @@ impl Values {
 
     fn optional(&mut self, name: &str, value: Option<&String>) {
         self.say(name, value.map_or("null", String::as_str));
+    }
+
+    fn feed(&mut self, feed: Option<Format>) {
+        self.say("feed", feed.map_or("null", Format::as_str));
     }
 
     fn header(&mut self, name: &str, value: Option<&String>) {
@@ -96,6 +101,7 @@ fn on_request(event: &RequestReceived, host: &impl Host) {
     values.say("method", &event.method);
     values.say("path", &event.path);
     values.optional("query", event.query.as_ref());
+    values.feed(event.feed);
     request_headers(&mut values, &event.headers);
     values.cut(&event.cut);
     values.write(host);
@@ -112,6 +118,7 @@ fn on_resolved(event: &ContentResolved, host: &impl Host) {
 fn on_answering(event: &ResponseAnswering, host: &impl Host) {
     let mut values = Values::default();
     values.say("status", &event.status.to_string());
+    values.feed(event.feed);
     response_headers(&mut values, &event.headers);
     values.cut(&event.cut);
     values.write(host);
@@ -120,6 +127,7 @@ fn on_answering(event: &ResponseAnswering, host: &impl Host) {
 fn on_sent(event: &ResponseSent, host: &impl Host) {
     let mut values = Values::default();
     values.say("status", &event.status.to_string());
+    values.feed(event.feed);
     values.say("bytes", &event.bytes.to_string());
     values.say("complete", &event.complete.to_string());
     values.say("milliseconds", &event.milliseconds.to_string());

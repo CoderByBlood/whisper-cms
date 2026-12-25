@@ -389,7 +389,7 @@ available to extensions through the index.
 
 ### 31. Feeds
 
-**Status:** Planned
+**Status:** Implemented — specs/031-feeds/
 
 Provide RSS and Atom feeds: site-wide, per taxonomy term, and per author, respecting publishing
 states.

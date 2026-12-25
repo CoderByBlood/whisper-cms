@@ -284,6 +284,8 @@ These keys come beside those of [plugins' tests](extensions.md#test):
 | `expect.page` | array of texts | Texts that the page has. |
 | `expect.page-without` | array of texts | Texts that it does not have. |
 | `expect.redirect` | text | The address that visitors are sent to. |
+| `expect.built_in` | boolean | Whether the answer is the built-in feed, as the theme has no route for it. |
+| `expect.entries` | array of texts | The addresses of the pages of the entries of a feed, in order, such as `["/2026/12/17/first/"]`. |
 | `expect.decisions` | array of texts | What becomes of each proposal, in order: `applied`, `discarded`, `conflict`, `no-place`, `not-here`, `too-large`, or `no-theme`. |
 
 The step's page, status, and headers are those that a visitor gets, with the proposals that the theme accepts. A proposal
@@ -291,10 +293,12 @@ that WhisperCMS would refuse to the plugin is a mistake of the test file. A scri
 
 Besides the outcomes of plugins, `expect.outcome` may be `bad-answer`, for an [answer](#answers) that cannot be used, and
 `not-called`, for an address that WhisperCMS answers without the theme, such as a redirect of the site. When a theme
-fails, the step has no page: a test never passes on a built-in page.
+fails, the step has no page: a test never passes on a built-in page. A feed that the theme has no route for is the built-in
+one, with the outcome `not-called`. A feed that breaks a rule is a `bad-answer`, and `expect.fault` can have the rule, the
+line, and the column.
 
 In Rust, `whispercms-test` has the same: `Plugin::build(…).test(…).site(…).moment(…).send(Step::get(…))`, with
-`Expect::route`, `status`, `template`, `header`, `context`, `page`, `page_without`, `redirect`, and `decision`, and
+`Expect::route`, `status`, `template`, `header`, `context`, `page`, `page_without`, `redirect`, `built_in`, `entry`, and `decision`, and
 `Step::proposal`.
 
 ### Add a search
@@ -385,9 +389,10 @@ as `GET` and one of these:
 | `search` | the page of a [search](configuration.md#search), each page of it | `search` | `search` |
 | `not-found` | an address with nothing that visitors see | `not_found` | `notFound` |
 | `/topics/{name}/` | addresses of the theme's own | `address("/topics/{name}/")` | `routes` |
+| `feed`, `feed:rss`, `feed:rss /podcast/` | [feeds](#make-a-feed) | `feed`, `feed("rss")`, `feed("rss", "/podcast/")` | `feed`, `routes` |
 | `fallback` | every page that no other route answers | `fallback` | `fallback` |
 
-- Every theme has the route `fallback`. A page kind that a site has and the theme does not know goes there.
+- Every theme has the route `fallback`. A page kind that a site has and the theme does not know goes there, but no feed.
 - `routes` are those that `package.json` binds to a function, as in the example above.
 - WhisperCMS finds out what is at an address, as `whisper address resolve` shows. A theme cannot change it: it cannot make a
   draft visible or put another page in the place of a post.
@@ -421,7 +426,7 @@ address without it is redirected.
 | `found` | `found` | the kind of what was found |
 
 `site` has `title`, `description` if there is one, `address`, `home` (the path of the front page), `time_zone`
-(`timeZone` in AssemblyScript), `language` if the site names one, such as `en`, and `search` (the address of the search page) if it has one. A handler never gets the visitor's address, a cookie, or a password. All of an answer is for
+(`timeZone` in AssemblyScript), `language` if the site names one, such as `en`, `search` (the address of the search page) if it has one, and `feeds` (the addresses of its [feeds](#feeds)) if it has them. A handler never gets the visitor's address, a cookie, or a password. All of an answer is for
 `moment`: a post scheduled for later is not there yet, whatever else is asked.
 
 ### What was found
@@ -431,7 +436,7 @@ template has `found.item.title`. These are the names in templates and in the pat
 `type` is `type_name`; in AssemblyScript they are written `perPage` instead of `per_page`. A value that is not set is not there: a template
 shows nothing for it, Rust has `None`, and AssemblyScript `null`.
 
-`found.kind` is `home`, `post`, `page`, `item`, `listing`, `archive`, `author-archive`, `date-archive`, `search`, or `not-found`. An item is in
+`found.kind` is `home`, `post`, `page`, `item`, `listing`, `archive`, `author-archive`, `date-archive`, `search`, `feed`, or `not-found`. An item is in
 `found.item`:
 
 | Of an item | What it is |
@@ -451,6 +456,8 @@ shows nothing for it, Rust has `None`, and AssemblyScript `null`.
 | `terms` | its terms by taxonomy, such as `terms.categories`: each with `name`, `slug`, `path`, and `address` |
 | `fields` | the values of its declared fields, such as `fields.servings`; a reference to an item has `title` and `address` |
 | `body` | its body, as cleaned HTML; not in listings |
+| `identity` | what readers of feeds know it by; only for a feed |
+| `summary` | its excerpt as a paragraph of HTML; only for a feed |
 
 The kinds of listings and archives have their values in `found` itself:
 
@@ -467,6 +474,7 @@ The kinds of listings and archives have their values in `found` itself:
 | `author` | the author, of an `author-archive` |
 | `date` | the `year`, `month`, and `day` of a `date-archive`, as far as it has them |
 | `search` | what the visitor typed, of a `search`, if anything: text of a stranger, which templates show as text |
+| `feeds` | the addresses of its [feeds](#feeds), `rss` and `atom`, of the front page, a `listing`, an `archive`, and an `author-archive`, if there are any |
 
 ### Lookups
 
@@ -500,6 +508,7 @@ reason in `site.lastError`.
 | Rust and AssemblyScript | What it does |
 | ----------------------- | ------------ |
 | `Answer::page("post")`, `Answer.page("post")` | shows the template `post` |
+| `Answer::feed("feed.xml")`, `Answer.feed("feed.xml")` | makes a [feed](#make-a-feed) with an XML template |
 | `.with("heading", value)` | gives the template a value of the handler's own: text, a number, a boolean, a list, or fields |
 | `.value("item", "found.item")` | gives it a value of WhisperCMS, by its path in `found` or `lookup.<n>` |
 | `.status(410)` | sets the status: 200 to 203, or 400 to 599; without it, 404 for `not-found`, and 200 otherwise |
@@ -531,8 +540,211 @@ A theme can set these, and an answer with another cannot be used:
 | `vary` | May be given more than once. |
 | `x-robots-tag` | |
 
-`Content-Type` is always `text/html; charset=utf-8`, and browsers are told not to guess. There is no `Set-Cookie`: what a page keeps, it
+`Content-Type` is always `text/html; charset=utf-8`, or that of the feed, and browsers are told not to guess. There is no `Set-Cookie`: what a page keeps, it
 keeps in the browser. The theme's own scripts and styles run, in its templates and its assets.
+
+## Feeds
+
+A site has [feeds](configuration.md#feeds) unless its owner turned them off: in RSS and in Atom, for all posts, and for each category,
+tag, author, and type of content. WhisperCMS makes them without any help. A theme says where they are, and can make some or all
+of them itself.
+
+### Name the feeds of a page
+
+Programs that read feeds look for these lines in the head of a page. A new theme has them in its layout:
+
+<!-- part: theme/templates/layout.html -->
+```html
+{%- if site.feeds %}
+<link rel="alternate" type="application/rss+xml" title="{{ site.title }}" href="{{ site.feeds.rss }}">
+<link rel="alternate" type="application/atom+xml" title="{{ site.title }}" href="{{ site.feeds.atom }}">
+{%- endif %}
+```
+
+`site.feeds` has the addresses of the feeds with all posts, `rss` and `atom`. `found.feeds` has those of the front page, listing, category, tag, or
+author that is shown. Each is missing where there are none. For a link that readers see, pass it on with `.value("feeds", "found.feeds")`, and
+write `<a href="{{ feeds.rss }}">Follow this category</a>` between `{% if feeds %}` and `{% endif %}`.
+
+### Make a feed
+
+A route for feeds takes them over from WhisperCMS:
+
+| Route | What it answers | Rust: `theme!` | AssemblyScript |
+| ----- | --------------- | -------------- | -------------- |
+| `feed` | every feed that no other route answers | `feed` | `feed` |
+| `feed:rss`, `feed:atom` | the feeds of one format | `feed("rss")` | `routes` |
+| `feed:rss /podcast/`, `feed:atom /news/{name}/` | a feed at an address of the theme's own | `feed("rss", "/podcast/")` | `routes` |
+
+Its handler answers with `Answer::feed("feed.xml")`, in AssemblyScript `Answer.feed("feed.xml")`, and `templates/feed.xml` is an
+[XML template](templates.md#xml-templates). `fallback` is never asked for a feed: what has no route is made by WhisperCMS.
+
+For a feed, `found.kind` is `feed`, and `found` has these. All addresses in it, in `site`, and in lookups are whole, with `https://`:
+
+| Of a feed | What it is |
+| --------- | ---------- |
+| `format` | `rss` or `atom` |
+| `of` | what it is about: `site`, `term`, `author`, `type`, or `address` for a feed at an address of the theme's own |
+| `term`, `author`, `type` | which one, if `of` says so |
+| `title`, `description` | the title, as text, and the description, as HTML |
+| `address` | the page that it belongs to |
+| `self` | the feed's own address |
+| `feeds` | the addresses of the same feed in both formats |
+| `identity` | what readers know the feed by |
+| `updated` | when an entry last changed; missing without entries |
+| `items` | the items, the newest first, as many as the site's owner chose, each with `identity` and `summary`, and with `body` if the owner chose whole texts |
+
+A feed at an address of the theme's own has no `items`, `title`, or `updated`: a [lookup](#lookups) finds its items, each with its `identity`.
+
+**Readers know an entry by its `identity`.** Write it as `guid`, with `isPermaLink="false"`, or as Atom's `id`. It stays the same when the title or the
+address changes, so nobody gets an entry twice.
+
+### A podcast
+
+This theme makes feeds that podcast directories take. The episodes are a type of content of their own, whose fields have the sound file, its
+size, and its length. The owner declares that in `site.toml`; in the new project it goes at the end of `tests/site/site.toml`:
+
+<!-- podcast-site: site.toml -->
+```toml
+[types.episodes]
+name = "Stories from the harbour"
+
+[fields.episodes.sound]
+type = "address"
+
+[fields.episodes.bytes]
+type = "integer"
+
+[fields.episodes.seconds]
+type = "integer"
+```
+
+An episode is a file like any other, `content/episodes/boats.md`, below `tests/site/` in the project:
+
+<!-- podcast: both tests/site/content/episodes/boats.md -->
+```markdown
+---
+title: Wooden boats
+author: ana
+status: published
+date: 2026-12-19T06:00:00Z
+fields:
+  sound: https://media.example/boats.mp3
+  bytes: 14643200
+  seconds: 1830
+---
+How to build a **boat**.
+```
+
+In a [new project](#start), add the handler and its route, and leave the rest as it is. In Rust, in `src/lib.rs`:
+
+<!-- podcast-handler: rust src/lib.rs -->
+```rust
+/// Every feed in RSS.
+fn rss(_: &Request, _: &impl Site) -> Answer {
+    Answer::feed("rss.xml").value("feed", "found")
+}
+```
+
+and `feed("rss"): rss,` in `theme!`. In AssemblyScript, in `assembly/index.ts`:
+
+<!-- podcast-handler: assemblyscript assembly/index.ts -->
+```ts
+/** Every feed in RSS. */
+export function rss(request: Request): Answer {
+  return Answer.feed("rss.xml").value("feed", "found");
+}
+```
+
+and `"feed:rss": "rss"` in the `routes` of `package.json`. The template is `templates/rss.xml`. The picture, the category, and the name of the show
+are its owner's to change:
+
+<!-- podcast: both templates/rss.xml -->
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+<channel>
+<title>{{ feed.title }}</title>
+<link>{{ feed.address }}</link>
+<description>{{ feed.description }}</description>
+<language>{{ site.language or "en" }}</language>
+<atom:link rel="self" type="application/rss+xml" href="{{ feed.self }}"/>
+{%- if feed.type == "episodes" %}
+<itunes:author>{{ site.title }}</itunes:author>
+<itunes:image href="https://media.example/show.jpg"/>
+<itunes:category text="Leisure"><itunes:category text="Hobbies"/></itunes:category>
+<itunes:explicit>false</itunes:explicit>
+{%- endif %}
+{%- for item in feed.items %}
+<item>
+<title>{{ item.title }}</title>
+<link>{{ item.address }}</link>
+<guid isPermaLink="false">{{ item.identity }}</guid>
+<pubDate>{{ item.date|rss_date }}</pubDate>
+<description>{{ item.body or item.summary }}</description>
+{%- if item.fields.sound %}
+<enclosure url="{{ item.fields.sound }}" length="{{ item.fields.bytes }}" type="audio/mpeg"/>
+<itunes:duration>{{ item.fields.seconds }}</itunes:duration>
+{%- endif %}
+</item>
+{%- endfor %}
+</channel>
+</rss>
+```
+
+The podcast is at `/episodes/feed/`. The site's other feeds in RSS get the same template, and those in Atom are still made by WhisperCMS. The
+test, `tests/podcast.toml`, asks for each:
+
+<!-- podcast: both tests/podcast.toml -->
+```toml
+format = 1
+site = "site"
+
+[[test]]
+name = "the podcast has its episode"
+moment = 2026-12-21T09:00:00Z
+
+[[test.step]]
+get = "/episodes/feed/"
+[test.step.expect]
+route = "feed:rss"
+template = "rss.xml"
+built_in = false
+entries = ["/episodes/boats/"]
+page = [
+    "<title>Stories from the harbour",
+    "<enclosure url=\"https://media.example/boats.mp3\" length=\"14643200\" type=\"audio/mpeg\"/>",
+    "<itunes:duration>1830</itunes:duration>",
+    "How to build a &lt;strong&gt;boat&lt;/strong&gt;.",
+]
+
+[[test.step]]
+get = "/feed/"
+[test.step.expect]
+entries = ["/2026/12/19/third/", "/2026/12/18/second/", "/2026/12/17/first/"]
+page-without = ["itunes:image", "<enclosure"]
+
+[[test.step]]
+get = "/episodes/feed/atom/"
+expect = { built_in = true, entries = ["/episodes/boats/"] }
+```
+
+### What is checked
+
+WhisperCMS checks each feed of a theme before it is sent, so that no reader gets one that programs cannot use:
+
+- It is well-formed XML in UTF-8, without a document type, processing instructions, or anything of HTML, SVG, or MathML as elements.
+- RSS has `rss` with `version="2.0"`, and one `channel` with `title`, `link`, and `description`. Each `item` has a `title` or a `description`, and a `guid`.
+- Atom has `feed` with one `id`, `title`, and `updated`, and so has each `entry`. Each entry has an author, its own or the feed's.
+- The `guid` or `id` of an entry is the `identity` of an item that this handler was given, and no two entries have the same. The `id` of the feed is
+  `found.identity`.
+- Dates are written as the format has them: use `rss_date` and `atom_date`.
+- Addresses are whole and begin with `https://`, `http://`, or `mailto:`.
+- HTML in a text is what the site permits in content. A body or a summary of WhisperCMS always is.
+- It has at most 4 MiB.
+
+A feed that breaks a rule, like a handler that fails, costs readers nothing: they get WhisperCMS's own feed instead, with the same entries. At an address
+of the theme's own there is none, and the answer is a short error page. The log has the rule, the line, and the column, and
+`whisper extension test` shows them.
 
 ## Settings
 
@@ -708,6 +920,19 @@ The theme has the last word. It accepts everything, unless its settings refuse s
 A plugin's policy can only be stricter, and so it can stop the theme's own scripts and styles: refuse `content_policy` if the theme cannot do
 without them. A page without one of the tags has no such place, and what is for it is left out.
 
+**In feeds**, plugins can add [elements and HTML](extensions.md#additions-to-feeds). These settings, in a table `feeds` inside `accepts`, are for them:
+
+| Setting | What it is about |
+| ------- | ---------------- |
+| `feeds.status`, `feeds.redirect`, `feeds.headers`, `feeds.content_policy` | the same as above, for feeds; without them, what is said for pages holds for feeds too |
+| `feeds.feed` | elements about the feed |
+| `feeds.entry` | elements in entries |
+| `feeds.entry_text_start` | HTML before the text of each entry |
+| `feeds.entry_text_end` | HTML after the text of each entry |
+
+They hold for every feed of the site, those that WhisperCMS makes too. In `Cargo.toml`, `accepts = { feeds = { entry = false } }` keeps plugins out of the
+entries.
+
 When a status is accepted, the theme is asked for the page of what is not found. `request.status` says which status it is, the page has it
 whatever the answer says, and nothing tells what is really there. If the handler fails then, visitors get what they asked for on a
 [built-in page](#the-built-in-pages).
@@ -881,7 +1106,8 @@ WhisperCMS shows the site on plain pages of its own when no theme is named, when
 gives no answer: its handler failed, it is in quarantine, or no place was free for it.
 
 - They are there for the front page, every post, page, and item of a declared type, listings, archives, and *not found*. They have
-  the site's title, the content with its title, date, author, and body, and links to the other pages of a listing.
+  the site's title, the content with its title, date, author, and body, and links to the other pages of a listing and to the feeds.
+- The feeds that no route of the theme answers are WhisperCMS's own too, and so is every feed while the theme fails.
 - They do not show declared fields: only a theme knows what those mean.
 - They follow the device's light or dark mode, need no script, and cannot be configured.
 - Caches do not keep them, so visitors see the theme again as soon as it answers.
@@ -901,6 +1127,7 @@ own, apart from those of plugins. Rendering has [the limits of templates](templa
 | Routes of a theme | 200 |
 | Segments of an address of a theme's own | 8 |
 | An answer | 1 MiB |
+| A feed that a theme makes | 4 MiB |
 | Values inside each other in an answer | 32 |
 | Headers of an answer | 20 |
 | Names and values of all headers of an answer | 8 KiB |

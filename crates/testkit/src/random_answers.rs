@@ -76,12 +76,14 @@ const PATHS: [&str; 10] = [
 ];
 
 /// One of `list`.
-pub(crate) fn one<'a>(state: &mut u64, list: &[&'a str]) -> &'a str {
+#[must_use]
+pub fn one<'a>(state: &mut u64, list: &[&'a str]) -> &'a str {
     list.get(below(state, list.len())).copied().unwrap_or("")
 }
 
 /// A number below `end`, or 0.
-pub(crate) fn below(state: &mut u64, end: usize) -> usize {
+#[must_use]
+pub fn below(state: &mut u64, end: usize) -> usize {
     let end = u64::try_from(end).unwrap_or(1).max(1);
     usize::try_from(next(state) % end).unwrap_or_default()
 }

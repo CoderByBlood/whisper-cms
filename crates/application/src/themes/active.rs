@@ -13,7 +13,7 @@ use domain::template::Value;
 use domain::theme::{AssetAddresses, Assets, Routes};
 
 use super::BuiltInPages;
-use crate::extensions::{Invocable, LoadedExtensions, Sandbox};
+use crate::extensions::{ExtensionStates, Invocable, LoadedExtensions, Sandbox};
 use crate::templates::TemplateEngine;
 
 /// The one theme that a site is shown through: `L` is its module as the sandbox prepared it, and `T`
@@ -136,4 +136,17 @@ pub struct Themes<S: Sandbox, T, E: TemplateEngine> {
     pub built_in: Option<BuiltInPages<E::Templates>>,
     /// When the server began.
     pub began: Instant,
+}
+
+impl<S: Sandbox, T: ExtensionStates, E: TemplateEngine> Themes<S, T, E> {
+    /// Whether there is a theme, which is not in quarantine.
+    pub(crate) fn works(&self) -> bool {
+        let now = self.began.elapsed();
+        self.active.as_ref().is_some_and(|theme| {
+            self.states.update(theme.id(), |state| {
+                let rests = state.health.rests(now);
+                (state, !rests)
+            })
+        })
+    }
 }

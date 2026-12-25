@@ -243,6 +243,7 @@ fn a_site_s_own_permalinks_and_bases_read_back_equal() {
         date_base: Some(segment("archive")),
         per_page: PerPage::new(25).unwrap(),
         search: Some(segment("find")),
+        feeds: Some(segment("news")),
     };
     for permalinks in [permalinks, Permalinks::default()] {
         let site = site(None)
@@ -766,6 +767,43 @@ fn a_site_s_language_and_search_read_back_equal() {
         let read = validate_site(&file("/s/site.toml", &text).unwrap()).unwrap();
         assert_eq!(read, site, "{text}");
         assert_eq!(read.fingerprint(), site.fingerprint());
+        assert!(!fingerprints.contains(&site.fingerprint()), "{text}");
+        fingerprints.push(site.fingerprint());
+    }
+}
+
+/// Each setting of `[feeds]` is written as it is read, and changes the fingerprint
+/// (specs/031-feeds contracts/configuration.md).
+#[test]
+fn a_site_s_feeds_read_back_equal() {
+    use domain::address::{Permalinks, Segment};
+    use domain::configuration::{FeedEntries, FeedSettings, FeedText};
+
+    let plain = site(None).unwrap();
+    let with_base = |feeds: Option<&str>| {
+        let feeds = feeds.map(|base| Segment::new(base).unwrap());
+        let permalinks = Permalinks {
+            feeds,
+            ..Permalinks::default()
+        };
+        plain.clone().with_permalinks(permalinks).unwrap()
+    };
+    let with_settings = |entries, text| {
+        let entries = FeedEntries::new(entries).unwrap();
+        plain.clone().with_feeds(FeedSettings { entries, text })
+    };
+    let written = render_site_configuration(&plain);
+    assert!(written.contains("# [feeds]\n"), "{written}");
+    let mut fingerprints = vec![plain.fingerprint()];
+    for site in [
+        with_base(Some("rss")),
+        with_base(None),
+        with_settings(100, FeedText::Full),
+        with_settings(10, FeedText::Summary),
+    ] {
+        let text = render_site_configuration(&site);
+        let read = validate_site(&file("/s/site.toml", &text).unwrap()).unwrap();
+        assert_eq!(read, site, "{text}");
         assert!(!fingerprints.contains(&site.fingerprint()), "{text}");
         fingerprints.push(site.fingerprint());
     }

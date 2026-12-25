@@ -27,6 +27,7 @@ pub(crate) fn register(environment: &mut Environment<'_>) {
     environment.add_filter("__url_part", url_part);
     environment.add_filter("__srcset", srcset);
     environment.add_filter("__css", css);
+    environment.add_filter("__xml", xml);
 }
 
 /// Charges the work of `bytes` bytes, as the engine does: one unit of fuel for each 64.
@@ -50,7 +51,8 @@ pub(crate) fn text(value: &Value) -> Cow<'_, str> {
 fn escape_into(out: &mut impl fmt::Write, text: &str) -> fmt::Result {
     let mut written = Ok(());
     let mut rest = text;
-    while let (Ok(()), Some(at)) = (written, rest.find(['&', '<', '>', '"', '\''])) {
+    let special = |byte: u8| matches!(byte, b'&' | b'<' | b'>' | b'"' | b'\'');
+    while let (Ok(()), Some(at)) = (written, rest.bytes().position(special)) {
         let (before, after) = rest.split_at(at);
         let mut characters = after.chars();
         let entity = match characters.next() {
@@ -87,14 +89,22 @@ pub(crate) fn format(
 /// The characters that percent-encoding keeps, besides ASCII letters and digits.
 const KEPT: &[u8] = b"-._~/";
 
-/// An output that is percent-encoded for a later part of an address, which [`format`] writes
-/// straight into the page, so that nothing is copied for it.
+/// An output that [`format`] writes straight into the page in another way than text of HTML, so that
+/// nothing is copied for it.
 #[derive(Debug)]
-struct Escaped(Value);
+enum Escaped {
+    /// Percent-encoded, for a later part of an address.
+    Percent(Value),
+    /// As XML.
+    Xml(Value),
+}
 
 impl Escaped {
     fn write(&self, out: &mut impl fmt::Write) -> fmt::Result {
-        percent_into(out, &text(&self.0), KEPT)
+        match self {
+            Self::Percent(value) => percent_into(out, &text(value), KEPT),
+            Self::Xml(value) => xml_into(out, &text(value)),
+        }
     }
 }
 
@@ -138,7 +148,7 @@ fn url_part(state: &State<'_, '_>, value: &Value) -> Result<Value, Error> {
         if kept {
             entities(value)
         } else {
-            Value::from_object(Escaped(value.clone()))
+            Value::from_object(Escaped::Percent(value.clone()))
         }
     })
 }
@@ -161,6 +171,35 @@ fn srcset(state: &State<'_, '_>, value: &Value) -> Result<Value, Error> {
             Value::from(INVALID)
         }
     })
+}
+
+/// In XML, in text and in quotes: escaped, cleaned HTML too, as a feed carries HTML as text.
+fn xml(state: &State<'_, '_>, value: &Value) -> Result<Value, Error> {
+    charge(state, text(value).len()).map(|()| Value::from_object(Escaped::Xml(value.clone())))
+}
+
+/// Writes `text` to `out` as XML, without the characters that XML cannot hold. A carriage return is
+/// written as its reference, because a reader would take it for the end of a line.
+fn xml_into(out: &mut impl fmt::Write, text: &str) -> fmt::Result {
+    let special = |byte: u8| matches!(byte, b'&' | b'<' | b'>' | b'"' | b'\'' | b'\r');
+    let text = domain::feed::in_xml(text);
+    let mut written = Ok(());
+    let mut rest = text.as_ref();
+    while let (Ok(()), Some(at)) = (written, rest.bytes().position(special)) {
+        let (before, after) = rest.split_at(at);
+        let mut characters = after.chars();
+        let entity = match characters.next() {
+            Some('&') => "&amp;",
+            Some('<') => "&lt;",
+            Some('>') => "&gt;",
+            Some('"') => "&quot;",
+            Some('\'') => "&#39;",
+            _ => "&#13;",
+        };
+        written = out.write_str(before).and_then(|()| out.write_str(entity));
+        rest = characters.as_str();
+    }
+    written.and_then(|()| out.write_str(rest))
 }
 
 /// In CSS, and the filter `css`: a colour or a number, or nothing for a missing value. What it gives has only

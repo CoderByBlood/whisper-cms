@@ -84,6 +84,9 @@ the index or the folder for media cannot be written.
   draft or a scheduled post, is not found (404), as an address with nothing is. A scheduled post appears at its
   moment without a restart.
 - The files of the theme's `assets/` are at `/assets/…`, for a year when the address has their version.
+- [Feeds](configuration.md#feeds) in RSS and Atom are at `/feed/` and `/feed/atom/`, and below the address of each term, author,
+  and content type, unless the site turns them off. The theme can make them, and plugins can add to them. When many are asked for at
+  once, a reader may be told to try again (503).
 - [Redirects](#addresses), declared and automatic, keep the query of the request, unless the target has one.
 - Files in the repository's `media/` folder are delivered at `/media/…`, below the site's base address:
   whole, in part, or not at all when the browser has them already. Names that start with `.` are not found.
@@ -333,7 +336,7 @@ interrupted leaves the previous index as it was. It finds the instance as `whisp
 
 ```text
 $ whisper rebuild-index
-indexed 3 posts, 2 pages, 4 recipes, 5 terms, 15 addresses, 2 declared and 4 automatic redirects from 5b6c7d8e9f0a (schema 10) in 0.2 s
+indexed 3 posts, 2 pages, 4 recipes, 5 terms, 15 addresses, 2 declared and 4 automatic redirects from 5b6c7d8e9f0a (schema 12) in 0.2 s
 ```
 
 Each content type `site.toml` declares that has items is counted after posts and pages, by slug.
@@ -629,7 +632,7 @@ package is run.
 ```text
 $ whisper extension validate gallery
 acme/gallery 1.2.0, a plugin by acme
-requires   host interface ^0.3; this version of WhisperCMS has 0.3.7
+requires   host interface ^0.3; this version of WhisperCMS has 0.3.8
 files      14, 1.3 MB
 signed by  SHA256:OFQ/ueQbrVt02DGMQdRjRubNIMqML7xSQLKEWcTyb24
 package    sha256:7b1912ea579f9ec27edb35d5c1a535076c6384e569778d9f645cacd638c26633
@@ -840,7 +843,7 @@ $ whisper theme render plain post --context context.toml --time-zone Europe/Lisb
 
 The context holds the values that the template shows: JSON, or TOML when the file's name ends in `.toml`. A value
 written as `{"$html": "…"}` is HTML, cleaned as the body of a post is. Without `--context`, the template has no
-values. `--time-zone` is the zone that the `date` filter shows dates in, a name such as `Europe/Lisbon`; it is
+values. A template of [XML](templates.md#xml-templates) is named with its ending, such as `feed.xml`. `--time-zone` is the zone that the `date` filter shows dates in, a name such as `Europe/Lisbon`; it is
 `UTC` without one. [Templates](templates.md) describes the language and has a small theme to try.
 
 When the theme's templates or the context have problems, every one is reported with its file, line, and column,
@@ -889,6 +892,9 @@ found  category guides, page 2  https://example.com/category/guides/page/2/
 $ whisper address resolve /2026/12/
 found  posts of December 2026  https://example.com/2026/12/
 
+$ whisper address resolve /category/guides/feed/atom/
+found  Atom feed of category guides  https://example.com/category/guides/feed/atom/
+
 $ whisper address resolve /2027/01/01/draft/
 not found
 ```
@@ -896,7 +902,7 @@ not found
 The targets are an item (`post 2026/hello`, `page about/team`, or a type's slug and the item's
 path), a term archive (`category guides`, `tag release`, or a taxonomy's slug and the term's
 path), a listing (`listing of posts`), the search page (`search`), a date archive (`posts of 17 December 2026`), and an author
-archive (`posts by ana`); a numbered page adds `, page 2`. It reads the index only, and refuses as
+archive (`posts by ana`); a numbered page adds `, page 2`. A feed is named with what it lists (`RSS feed of listing of posts`). It reads the index only, and refuses as
 `whisper content list` does, except that a malformed address is answered `not found` without the
 index being read.
 
@@ -907,7 +913,8 @@ describes, with `outcome` `found`, `redirect`, or `not_found`, without `target`,
 to an address that names nothing the site knows. `target` is `{"type":"item","kind","path"}`,
 `{"type":"term","taxonomy","path"}`, `{"type":"listing","kind"}`,
 `{"type":"search"}`, `{"type":"date","kind","year"}` with `month` and `day` when the archive has them, or
-`{"type":"author","kind","name"}`. A refusal is that of `whisper content list`.
+`{"type":"author","kind","name"}`. That of a feed is `{"type":"feed","format","of"}`, with `format` `rss` or `atom` and the
+target that it lists in `of`. A refusal is that of `whisper content list`.
 
 | Status | `whisper address resolve` |
 | ------ | ------------------------- |

@@ -8,7 +8,7 @@ mod active;
 mod answer;
 mod built_in;
 mod check;
-mod facts;
+pub(crate) mod facts;
 mod lookup;
 
 pub use active::{ActiveTheme, Themes};

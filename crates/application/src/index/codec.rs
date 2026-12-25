@@ -357,6 +357,7 @@ pub fn encode_build(build: &IndexBuild) -> Vec<u8> {
     record.optional(permalinks.date_base.as_ref().map(Segment::as_str));
     record.byte(permalinks.per_page.get());
     record.optional(permalinks.search.as_ref().map(Segment::as_str));
+    record.optional(permalinks.feeds.as_ref().map(Segment::as_str));
     record.optional(build.language.as_ref().map(Language::as_str));
     record.0.extend_from_slice(build.redirects.as_bytes());
     record.0.extend_from_slice(build.html.as_bytes());
@@ -867,7 +868,9 @@ impl Record {
                 self.byte(LISTING);
                 self.text(kind.folder());
             }
-            Target::Date { .. } | Target::Author { .. } | Target::Search => self.byte(SHAPED),
+            Target::Date { .. } | Target::Author { .. } | Target::Search | Target::Feed(_) => {
+                self.byte(SHAPED);
+            }
         }
     }
 
@@ -1047,6 +1050,7 @@ impl<'a> Reader<'a> {
         let date_base = self.segment()?;
         let per_page = PerPage::new(u64::from(self.byte()?)).map_err(invalid)?;
         let search = self.segment()?;
+        let feeds = self.segment()?;
         Ok(Permalinks {
             posts,
             category_base,
@@ -1056,6 +1060,7 @@ impl<'a> Reader<'a> {
             date_base,
             per_page,
             search,
+            feeds,
         })
     }
 

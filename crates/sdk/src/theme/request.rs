@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::Feeds;
 use crate::RequestHeaders;
 
 /// The site that is shown.
@@ -33,6 +34,9 @@ pub struct SiteFacts {
     /// The address of its search page, such as `/search/`, if it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search: Option<String>,
+    /// The addresses of the feeds of its posts, if it has feeds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feeds: Option<Feeds>,
 }
 
 /// A request that a route answers. It has nothing that tells who asked.

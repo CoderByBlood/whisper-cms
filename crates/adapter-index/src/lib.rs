@@ -3,6 +3,7 @@
 //! It holds nothing that cannot be rebuilt from Git, and a rebuild replaces it in one commit.
 
 mod folder;
+mod given;
 mod layout;
 mod lists;
 mod reader;

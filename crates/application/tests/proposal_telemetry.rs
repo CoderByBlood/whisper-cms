@@ -82,7 +82,7 @@ fn captured(proposals: &[&str], requests: usize) -> Captured {
     };
     let ((), mut captured) = capture(|_| {
         for _ in 0..requests {
-            let (proposed, _) = bus.propose(bus.observe(facts));
+            let (proposed, _) = bus.propose(bus.observe(None, facts));
             let page = || site_page("<head></head><body></body>");
             let answer = |_: &_| AnswerFacts {
                 status: 200,

@@ -27,8 +27,12 @@ site.home=/
 site.time_zone=UTC
 site.language=en
 site.search=/search/
+site.feeds.rss=/feed/
+site.feeds.atom=/feed/atom/
 found.kind=home
 found.search=null
+found.feeds.rss=/feed/
+found.feeds.atom=/feed/atom/
 listing.items.kind=post
 listing.items.type=post
 listing.items.title=Second
@@ -111,8 +115,12 @@ site.home=/
 site.time_zone=UTC
 site.language=en
 site.search=/search/
+site.feeds.rss=/feed/
+site.feeds.atom=/feed/atom/
 found.kind=home
 found.search=null
+found.feeds.rss=/feed/
+found.feeds.atom=/feed/atom/
 listing.items.kind=post
 listing.items.type=post
 listing.items.title=First &amp; &lt;best&gt;
@@ -174,8 +182,12 @@ site.home=/
 site.time_zone=UTC
 site.language=en
 site.search=/search/
+site.feeds.rss=/feed/
+site.feeds.atom=/feed/atom/
 found.kind=post
 found.search=null
+found.feeds.rss=null
+found.feeds.atom=null
 item.kind=post
 item.type=post
 item.title=First &amp; &lt;best&gt;
@@ -233,8 +245,12 @@ site.home=/
 site.time_zone=UTC
 site.language=en
 site.search=/search/
+site.feeds.rss=/feed/
+site.feeds.atom=/feed/atom/
 found.kind=post
 found.search=null
+found.feeds.rss=null
+found.feeds.atom=null
 item.kind=post
 item.type=post
 item.title=Second
@@ -298,8 +314,12 @@ site.home=/
 site.time_zone=UTC
 site.language=en
 site.search=/search/
+site.feeds.rss=/feed/
+site.feeds.atom=/feed/atom/
 found.kind=page
 found.search=null
+found.feeds.rss=null
+found.feeds.atom=null
 item.kind=page
 item.type=page
 item.title=Team
@@ -350,8 +370,12 @@ site.home=/
 site.time_zone=UTC
 site.language=en
 site.search=/search/
+site.feeds.rss=/feed/
+site.feeds.atom=/feed/atom/
 found.kind=item
 found.search=null
+found.feeds.rss=null
+found.feeds.atom=null
 item.kind=item
 item.type=recipes
 item.title=Soup
@@ -411,8 +435,12 @@ site.home=/
 site.time_zone=UTC
 site.language=en
 site.search=/search/
+site.feeds.rss=/feed/
+site.feeds.atom=/feed/atom/
 found.kind=listing
 found.search=null
+found.feeds.rss=/recipes/feed/
+found.feeds.atom=/recipes/feed/atom/
 listing.items.kind=item
 listing.items.type=recipes
 listing.items.title=Stew
@@ -491,8 +519,12 @@ site.home=/
 site.time_zone=UTC
 site.language=en
 site.search=/search/
+site.feeds.rss=/feed/
+site.feeds.atom=/feed/atom/
 found.kind=archive
 found.search=null
+found.feeds.rss=/category/guides/boats/feed/
+found.feeds.atom=/category/guides/boats/feed/atom/
 listing.items.kind=post
 listing.items.type=post
 listing.items.title=First &amp; &lt;best&gt;
@@ -566,8 +598,12 @@ site.home=/
 site.time_zone=UTC
 site.language=en
 site.search=/search/
+site.feeds.rss=/feed/
+site.feeds.atom=/feed/atom/
 found.kind=author-archive
 found.search=null
+found.feeds.rss=/author/ana/feed/
+found.feeds.atom=/author/ana/feed/atom/
 listing.items.kind=post
 listing.items.type=post
 listing.items.title=Second
@@ -656,8 +692,12 @@ site.home=/
 site.time_zone=UTC
 site.language=en
 site.search=/search/
+site.feeds.rss=/feed/
+site.feeds.atom=/feed/atom/
 found.kind=date-archive
 found.search=null
+found.feeds.rss=null
+found.feeds.atom=null
 listing.items.kind=post
 listing.items.type=post
 listing.items.title=Third
@@ -744,8 +784,12 @@ site.home=/
 site.time_zone=UTC
 site.language=en
 site.search=/search/
+site.feeds.rss=/feed/
+site.feeds.atom=/feed/atom/
 found.kind=search
 found.search=the Soup
+found.feeds.rss=null
+found.feeds.atom=null
 listing.items.kind=item
 listing.items.type=recipes
 listing.items.title=Soup
@@ -810,8 +854,12 @@ site.home=/
 site.time_zone=UTC
 site.language=en
 site.search=/search/
+site.feeds.rss=/feed/
+site.feeds.atom=/feed/atom/
 found.kind=search
 found.search=null
+found.feeds.rss=null
+found.feeds.atom=null
 listing.page=1
 listing.pages=0
 listing.total=0
@@ -853,8 +901,12 @@ site.home=/
 site.time_zone=UTC
 site.language=en
 site.search=/search/
+site.feeds.rss=/feed/
+site.feeds.atom=/feed/atom/
 found.kind=not-found
 found.search=null
+found.feeds.rss=null
+found.feeds.atom=null
 </pre>
 <p>not-found</p>
 
@@ -887,10 +939,376 @@ site.home=/
 site.time_zone=UTC
 site.language=en
 site.search=/search/
+site.feeds.rss=/feed/
+site.feeds.atom=/feed/atom/
 found.kind=not-found
 found.search=null
+found.feeds.rss=null
+found.feeds.atom=null
 </pre>
 <p>not-found</p>
+
+######## /category/guides/boats/feed/atom/ 200
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+<title>Boats &amp; sails</title>
+<id>urn:uuid:bc4c5404-9c20-88c2-a155-ad9d36044518</id>
+<updated>2026-12-17T00:00:00Z</updated>
+<author><name>Sea &amp; Salt</name></author>
+<link rel="self" href="https://example.com/category/guides/boats/feed/atom/"/>
+<link href="https://example.com/category/guides/boats/"/>
+<rights type="html">Boats &amp;amp; sails</rights>
+<subtitle>
+route=feed:atom
+method=GET
+path=/category/guides/boats/feed/atom/
+status=0
+found=feed:atom
+cut=
+query q=null
+segment what=null
+headers.accept=null
+headers.accept-language=null
+headers.content-length=null
+headers.content-type=null
+headers.if-modified-since=null
+headers.if-none-match=null
+headers.origin=null
+headers.referer=null
+headers.user-agent=null
+site.title=Sea &amp; Salt
+site.description=Boats, and what to eat on them
+site.address=https://example.com/
+site.home=https://example.com/
+site.time_zone=UTC
+site.language=en
+site.search=https://example.com/search/
+site.feeds.rss=https://example.com/feed/
+site.feeds.atom=https://example.com/feed/atom/
+found.kind=feed
+found.feeds.rss=https://example.com/category/guides/boats/feed/
+found.feeds.atom=https://example.com/category/guides/boats/feed/atom/
+feed.format=atom
+feed.of=term
+feed.title=Boats &amp; sails
+feed.description=true
+feed.address=https://example.com/category/guides/boats/
+feed.self=https://example.com/category/guides/boats/feed/atom/
+feed.identity=urn:uuid:bc4c5404-9c20-88c2-a155-ad9d36044518
+feed.updated=2026-12-17T00:00:00Z
+feed.type=null
+feed.term.taxonomy=categories
+feed.term.name=Boats &amp; sails
+feed.term.slug=boats
+feed.term.path=guides/boats
+feed.term.description=null
+feed.term.address=https://example.com/category/guides/boats/
+feed.term.parent.taxonomy=null
+feed.term.parent.name=Guides
+feed.term.parent.slug=guides
+feed.term.parent.path=guides
+feed.term.parent.description=null
+feed.term.parent.address=https://example.com/category/guides/
+feed.author=null
+feed.items.kind=post
+feed.items.type=post
+feed.items.title=First &amp; &lt;best&gt;
+feed.items.address=https://example.com/2026/12/first/
+feed.items.slug=first
+feed.items.date=2026-12-17T00:00:00Z
+feed.items.updated=null
+feed.items.author=ana
+feed.items.excerpt=How it &quot;began&quot;
+feed.items.sticky=false
+feed.items.image=https://example.com/media/logo.svg
+feed.items.parent.title=null
+feed.items.parent.address=null
+feed.items.terms.categories.taxonomy=null
+feed.items.terms.categories.name=Boats &amp; sails
+feed.items.terms.categories.slug=boats
+feed.items.terms.categories.path=guides/boats
+feed.items.terms.categories.description=null
+feed.items.terms.categories.address=https://example.com/category/guides/boats/
+feed.items.body=true
+feed.items.identity=urn:uuid:ac2696b5-cf6f-83b7-ab44-a5fe463c80b0
+feed.items.summary=true
+</subtitle>
+<entry>
+<title>First &amp; &lt;best&gt;</title>
+<id>urn:uuid:ac2696b5-cf6f-83b7-ab44-a5fe463c80b0</id>
+<updated>2026-12-17T00:00:00Z</updated>
+<link href="https://example.com/2026/12/first/"/>
+<summary type="html">&lt;p&gt;How it &quot;began&quot;&lt;/p&gt;</summary>
+<content type="html">&lt;p&gt;The &lt;em&gt;first&lt;/em&gt; one, with &lt;a href=&quot;https://example.com/2026/12/second/&quot;&gt;the second&lt;/a&gt;&lt;/p&gt;
+</content>
+</entry>
+</feed>
+
+######## /author/ana/feed/atom/ 200
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+<title>ana</title>
+<id>urn:uuid:6b9ec9e9-620c-87ad-8db2-c92623e66f88</id>
+<updated>2026-12-19T00:00:00Z</updated>
+<author><name>ana</name></author>
+<link rel="self" href="https://example.com/author/ana/feed/atom/"/>
+<link href="https://example.com/author/ana/"/>
+<rights type="html">ana</rights>
+<subtitle>
+route=feed:atom
+method=GET
+path=/author/ana/feed/atom/
+status=0
+found=feed:atom
+cut=
+query q=null
+segment what=null
+headers.accept=null
+headers.accept-language=null
+headers.content-length=null
+headers.content-type=null
+headers.if-modified-since=null
+headers.if-none-match=null
+headers.origin=null
+headers.referer=null
+headers.user-agent=null
+site.title=Sea &amp; Salt
+site.description=Boats, and what to eat on them
+site.address=https://example.com/
+site.home=https://example.com/
+site.time_zone=UTC
+site.language=en
+site.search=https://example.com/search/
+site.feeds.rss=https://example.com/feed/
+site.feeds.atom=https://example.com/feed/atom/
+found.kind=feed
+found.feeds.rss=https://example.com/author/ana/feed/
+found.feeds.atom=https://example.com/author/ana/feed/atom/
+feed.format=atom
+feed.of=author
+feed.title=ana
+feed.description=true
+feed.address=https://example.com/author/ana/
+feed.self=https://example.com/author/ana/feed/atom/
+feed.identity=urn:uuid:6b9ec9e9-620c-87ad-8db2-c92623e66f88
+feed.updated=2026-12-19T00:00:00Z
+feed.type=null
+feed.author=ana
+feed.items.kind=post
+feed.items.type=post
+feed.items.title=Second
+feed.items.address=https://example.com/2026/12/second/
+feed.items.slug=second
+feed.items.date=2026-12-18T00:00:00Z
+feed.items.updated=2026-12-19T00:00:00Z
+feed.items.author=ana
+feed.items.excerpt=The second one
+feed.items.sticky=true
+feed.items.image=null
+feed.items.parent.title=null
+feed.items.parent.address=null
+feed.items.terms.categories.taxonomy=null
+feed.items.terms.categories.name=Guides
+feed.items.terms.categories.slug=guides
+feed.items.terms.categories.path=guides
+feed.items.terms.categories.description=null
+feed.items.terms.categories.address=https://example.com/category/guides/
+feed.items.terms.tags.taxonomy=null
+feed.items.terms.tags.name=release
+feed.items.terms.tags.slug=release
+feed.items.terms.tags.path=release
+feed.items.terms.tags.description=null
+feed.items.terms.tags.address=https://example.com/tag/release/
+feed.items.body=true
+feed.items.identity=urn:uuid:7df3323e-98d9-86fc-8a60-83f0fb834be6
+feed.items.summary=true
+feed.items.kind=post
+feed.items.type=post
+feed.items.title=First &amp; &lt;best&gt;
+feed.items.address=https://example.com/2026/12/first/
+feed.items.slug=first
+feed.items.date=2026-12-17T00:00:00Z
+feed.items.updated=null
+feed.items.author=ana
+feed.items.excerpt=How it &quot;began&quot;
+feed.items.sticky=false
+feed.items.image=https://example.com/media/logo.svg
+feed.items.parent.title=null
+feed.items.parent.address=null
+feed.items.terms.categories.taxonomy=null
+feed.items.terms.categories.name=Boats &amp; sails
+feed.items.terms.categories.slug=boats
+feed.items.terms.categories.path=guides/boats
+feed.items.terms.categories.description=null
+feed.items.terms.categories.address=https://example.com/category/guides/boats/
+feed.items.body=true
+feed.items.identity=urn:uuid:ac2696b5-cf6f-83b7-ab44-a5fe463c80b0
+feed.items.summary=true
+</subtitle>
+<entry>
+<title>Second</title>
+<id>urn:uuid:7df3323e-98d9-86fc-8a60-83f0fb834be6</id>
+<updated>2026-12-19T00:00:00Z</updated>
+<link href="https://example.com/2026/12/second/"/>
+<summary type="html">&lt;p&gt;The second one&lt;/p&gt;</summary>
+<content type="html">&lt;p&gt;The second one&lt;/p&gt;
+</content>
+</entry>
+<entry>
+<title>First &amp; &lt;best&gt;</title>
+<id>urn:uuid:ac2696b5-cf6f-83b7-ab44-a5fe463c80b0</id>
+<updated>2026-12-17T00:00:00Z</updated>
+<link href="https://example.com/2026/12/first/"/>
+<summary type="html">&lt;p&gt;How it &quot;began&quot;&lt;/p&gt;</summary>
+<content type="html">&lt;p&gt;The &lt;em&gt;first&lt;/em&gt; one, with &lt;a href=&quot;https://example.com/2026/12/second/&quot;&gt;the second&lt;/a&gt;&lt;/p&gt;
+</content>
+</entry>
+</feed>
+
+######## /recipes/feed/atom/ 200
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+<title>Recipes</title>
+<id>urn:uuid:c19129fd-f248-81bf-8fbb-323377556fba</id>
+<updated>2026-12-12T00:00:00Z</updated>
+<author><name>Sea &amp; Salt</name></author>
+<link rel="self" href="https://example.com/recipes/feed/atom/"/>
+<link href="https://example.com/recipes/"/>
+<rights type="html">Recipes</rights>
+<subtitle>
+route=feed:atom
+method=GET
+path=/recipes/feed/atom/
+status=0
+found=feed:atom
+cut=
+query q=null
+segment what=null
+headers.accept=null
+headers.accept-language=null
+headers.content-length=null
+headers.content-type=null
+headers.if-modified-since=null
+headers.if-none-match=null
+headers.origin=null
+headers.referer=null
+headers.user-agent=null
+site.title=Sea &amp; Salt
+site.description=Boats, and what to eat on them
+site.address=https://example.com/
+site.home=https://example.com/
+site.time_zone=UTC
+site.language=en
+site.search=https://example.com/search/
+site.feeds.rss=https://example.com/feed/
+site.feeds.atom=https://example.com/feed/atom/
+found.kind=feed
+found.feeds.rss=https://example.com/recipes/feed/
+found.feeds.atom=https://example.com/recipes/feed/atom/
+feed.format=atom
+feed.of=type
+feed.title=Recipes
+feed.description=true
+feed.address=https://example.com/recipes/
+feed.self=https://example.com/recipes/feed/atom/
+feed.identity=urn:uuid:c19129fd-f248-81bf-8fbb-323377556fba
+feed.updated=2026-12-12T00:00:00Z
+feed.type=recipes
+feed.author=null
+feed.items.kind=item
+feed.items.type=recipes
+feed.items.title=Stew
+feed.items.address=https://example.com/recipes/stew/
+feed.items.slug=stew
+feed.items.date=2026-12-12T00:00:00Z
+feed.items.updated=null
+feed.items.author=bo
+feed.items.excerpt=Slow
+feed.items.sticky=false
+feed.items.image=null
+feed.items.parent.title=null
+feed.items.parent.address=null
+feed.items.fields.labels=hot
+feed.items.fields.price=12.25
+feed.items.fields.servings=2
+feed.items.fields.vegetarian=false
+feed.items.body=true
+feed.items.identity=urn:uuid:31490ad5-1e29-8ea2-a5ce-950f1d542044
+feed.items.summary=true
+feed.items.kind=item
+feed.items.type=recipes
+feed.items.title=Bread
+feed.items.address=https://example.com/recipes/bread/
+feed.items.slug=bread
+feed.items.date=2026-12-11T00:00:00Z
+feed.items.updated=null
+feed.items.author=bo
+feed.items.excerpt=Warm
+feed.items.sticky=false
+feed.items.image=null
+feed.items.parent.title=null
+feed.items.parent.address=null
+feed.items.fields.labels=baked
+feed.items.fields.price=3.25
+feed.items.fields.servings=8
+feed.items.fields.vegetarian=true
+feed.items.body=true
+feed.items.identity=urn:uuid:4bc78f4e-50f0-87f2-96c6-168fbfff6e02
+feed.items.summary=true
+feed.items.kind=item
+feed.items.type=recipes
+feed.items.title=Soup
+feed.items.address=https://example.com/recipes/soup/
+feed.items.slug=soup
+feed.items.date=2026-12-10T00:00:00Z
+feed.items.updated=null
+feed.items.author=ana
+feed.items.excerpt=Hot
+feed.items.sticky=false
+feed.items.image=null
+feed.items.parent.title=null
+feed.items.parent.address=null
+feed.items.fields.goes_with.title=Bread
+feed.items.fields.goes_with.address=https://example.com/recipes/bread/
+feed.items.fields.labels=hot
+feed.items.fields.labels=quick
+feed.items.fields.price=9.5
+feed.items.fields.servings=4
+feed.items.fields.steps=Cut
+feed.items.fields.steps=Cook &amp; &lt;stir&gt;
+feed.items.fields.vegetarian=true
+feed.items.body=true
+feed.items.identity=urn:uuid:9a5be494-71ee-80c8-99a1-e9415a744ee7
+feed.items.summary=true
+</subtitle>
+<entry>
+<title>Stew</title>
+<id>urn:uuid:31490ad5-1e29-8ea2-a5ce-950f1d542044</id>
+<updated>2026-12-12T00:00:00Z</updated>
+<link href="https://example.com/recipes/stew/"/>
+<summary type="html">&lt;p&gt;Slow&lt;/p&gt;</summary>
+<content type="html">&lt;p&gt;Slow&lt;/p&gt;
+</content>
+</entry>
+<entry>
+<title>Bread</title>
+<id>urn:uuid:4bc78f4e-50f0-87f2-96c6-168fbfff6e02</id>
+<updated>2026-12-11T00:00:00Z</updated>
+<link href="https://example.com/recipes/bread/"/>
+<summary type="html">&lt;p&gt;Warm&lt;/p&gt;</summary>
+<content type="html">&lt;p&gt;Warm&lt;/p&gt;
+</content>
+</entry>
+<entry>
+<title>Soup</title>
+<id>urn:uuid:9a5be494-71ee-80c8-99a1-e9415a744ee7</id>
+<updated>2026-12-10T00:00:00Z</updated>
+<link href="https://example.com/recipes/soup/"/>
+<summary type="html">&lt;p&gt;Hot&lt;/p&gt;</summary>
+<content type="html">&lt;p&gt;Hot&lt;/p&gt;
+</content>
+</entry>
+</feed>
 
 ######## /ask/item/ 200
 <!DOCTYPE html>

@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use application::extensions::RequestFacts;
 use application::index::{IndexBuild, IndexStore, IndexedItem, IndexedTerm};
-use application::search::SearchPlaces;
-use application::serving::{Answer, AnswerError, Answers as _, ServedSite};
+use application::places::CostlyPlaces;
+use application::serving::{AboutSite, Answer, AnswerError, Answers as _, ServedSite};
 use application::themes::{BuiltInPages, Themes};
 use domain::address::Permalinks;
 use domain::configuration::{BaseAddress, SiteConfiguration};
@@ -38,28 +38,33 @@ pub type Served = ServedSite<
     FakeTemplates,
 >;
 
+/// The built-in pages, which say what they are.
+pub const SOURCES: [(&str, &str); 6] = [
+    ("item", "built-in item"),
+    ("listing", "built-in listing"),
+    ("search", "built-in search"),
+    ("not-found", "built-in not found"),
+    ("feed.rss.xml", "built-in rss"),
+    ("feed.atom.xml", "built-in atom"),
+];
+
 /// The site of `settings`, from the index of `store`, without a theme. The built-in pages say what
 /// they are.
 pub fn serve(store: &FakeIndexStore, settings: SiteConfiguration) -> Served {
     let engine = FakeTemplates::default();
-    let sources = [
-        ("item", "built-in item"),
-        ("listing", "built-in listing"),
-        ("search", "built-in search"),
-        ("not-found", "built-in not found"),
-    ];
     ServedSite {
         index: Nth::never(store.open().unwrap()),
         site: settings,
+        about: AboutSite::default(),
         files: FakeSiteFiles::default(),
         rendered: FakeRenderedItems::new(1 << 20),
         markup: FakeMarkup,
         metrics: Box::leak(Box::default()),
-        searches: SearchPlaces::with(1, 0, Duration::ZERO),
+        places: CostlyPlaces::with(1, 0, Duration::ZERO),
         themes: Themes {
             sandbox: FakeSandbox::default(),
             states: FakeExtensionStates::default(),
-            built_in: BuiltInPages::compile(&engine, &sources),
+            built_in: BuiltInPages::compile(&engine, &SOURCES),
             engine,
             active: None,
             began: Instant::now(),

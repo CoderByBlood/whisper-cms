@@ -130,6 +130,10 @@ pub struct Answer {
     pub template: Option<String>,
     /// Where it sends the visitor; `None` for a page.
     pub redirect: Option<String>,
+    /// Whether it is the built-in feed, as the theme has no route for it.
+    pub built_in: bool,
+    /// The addresses of the pages of its entries, in order, if it is a feed.
+    pub entries: Option<Vec<String>>,
 }
 
 /// What a request to an endpoint was answered. A page of the server's own has only its status here.

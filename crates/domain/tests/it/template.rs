@@ -82,6 +82,23 @@ fn fields_are_kept_in_the_order_of_their_names() {
 }
 
 #[test]
+fn a_value_gives_what_it_is_made_of() {
+    let html = Value::Html(CleanedHtml::from(RenderedContent {
+        html: "<b>a</b>".to_owned(),
+        outline: Vec::new(),
+    }));
+    let list = Value::list([Value::text("a"), html.clone()]);
+    let fields = Value::fields([("b", list.clone())]);
+    assert!(fields.members().eq([("b", &list)]));
+    assert_eq!(list.members().count(), 0);
+    assert!(list.entries().eq([&Value::text("a"), &html]));
+    assert_eq!(fields.entries().count(), 0);
+    assert_eq!(Value::text("a").written(), Some("a"));
+    assert_eq!(html.written(), Some("<b>a</b>"));
+    assert_eq!(list.written(), None);
+}
+
+#[test]
 fn a_decimal_is_finite() {
     assert_eq!(Decimal::new(-0.25).unwrap().get(), -0.25);
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
@@ -104,6 +121,21 @@ fn cleaned_html_is_made_only_from_rendered_content() {
             outline: Vec::new(),
         }))
     );
+}
+
+#[test]
+fn an_xml_template_keeps_its_ending_in_its_name() {
+    let name = TemplateName::new("feeds/rss.xml").unwrap();
+    assert_eq!(name.file(), "templates/feeds/rss.xml");
+    assert!(name.is_xml());
+    let path = PackagePath::new("templates/feeds/rss.xml").unwrap();
+    assert_eq!(TemplateName::of(&path), Some(name));
+    let html = TemplateName::new("feeds/xml").unwrap();
+    assert_eq!(html.file(), "templates/feeds/xml.html");
+    assert!(!html.is_xml());
+    // Its name would be that of an XML template.
+    let both = PackagePath::new("templates/feed.xml.html").unwrap();
+    assert_eq!(TemplateName::of(&both), None);
 }
 
 #[test]
@@ -134,6 +166,8 @@ fn the_filters_and_tests_are_those_of_the_research() {
             "last",
             "items",
             "date",
+            "rss_date",
+            "atom_date",
             "number",
             "urlencode",
             "css",

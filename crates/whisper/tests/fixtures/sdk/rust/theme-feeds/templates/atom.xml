@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+<title>Mine: {{ feed.title }}</title>
+<id>{{ feed.identity }}</id>
+<updated>{{ (feed.updated or now)|atom_date }}</updated>
+<link rel="alternate" type="text/html" href="{{ feed.address }}"/>
+<author><name>{{ title }}</name></author>
+{%- for item in items %}
+<entry>
+<title>{{ item.title }}</title>
+<id>{{ item.identity }}</id>
+<updated>{{ (item.updated or item.date)|atom_date }}</updated>
+<link rel="alternate" type="text/html" href="{{ item.address }}"/>
+{%- if item.body %}
+<content type="html">{{ item.body }}</content>
+{%- endif %}
+</entry>
+{%- endfor %}
+</feed>

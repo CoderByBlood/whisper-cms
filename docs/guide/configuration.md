@@ -100,6 +100,10 @@ kinds = ["posts"]
 | `search.enabled` | boolean | no | `true` | `false` turns [searching](#search) off. |
 | `search.base` | string | no | `"search"` | A [base](#permalinks): the search page is at `/<base>/`. |
 | `search.leave_out` | array of strings | no | — | The kinds whose items the [search page](#search) does not show: `posts`, `pages`, or declared types, each once. |
+| `feeds.enabled` | boolean | no | `true` | `false` turns [feeds](#feeds) off. |
+| `feeds.base` | string | no | `"feed"` | A [base](#permalinks): the feed of a page is at its address and `<base>/`. |
+| `feeds.entries` | integer | no | `10` | 1–100. |
+| `feeds.text` | string | no | `"full"` | `full` or `summary`: what a [feed](#feeds) has of each item. |
 | `redirects` | array of tables | no | — | At most 10,000 [redirects](#redirects), each a `[[redirects]]` table. |
 | `html.attributes` | array of strings | no | — | At most 100 attributes that every element [content may hold](#html-in-content) may have, such as `class`. |
 | `html.elements` | table | no | — | At most 100 [elements](#html-in-content) that content may also hold, or that get more attributes, each with a list of at most 100 attributes. |
@@ -387,7 +391,7 @@ is at its parents' slugs and its own: an about page is at `/about/`, and a page 
 
 A **base**, and a word of a structure, is 1–100 lowercase ASCII letters, digits, and `-`, and
 not four digits, which is the shape of a year. No two bases may be the same: the category,
-tag, author, page, date, and search bases, and each type's and taxonomy's.
+tag, author, page, date, search, and feed bases, and each type's and taxonomy's.
 
 Date archives are at `/2026/`, `/2026/12/`, and `/2026/12/17/`, author archives at
 `/author/<name>/`, and page 2 of any archive or listing at `…/page/2/`. These addresses, and
@@ -422,6 +426,38 @@ finds nothing can try another form.
 `leave_out` names the kinds whose items the page does not show, `enabled = false` turns searching off,
 with no page at the address, and [`searchable`](#custom-fields) adds the words of a field. A change of
 these settings, except `leave_out`, takes effect with the next index, which every commit builds.
+
+## Feeds
+
+A feed lets readers follow a site with a program of theirs. The posts of a site, each category, tag, and
+other term, each author, and each declared type with a listing have one in RSS and one in Atom, at the
+address of the page and `feed/` or `feed/atom/`:
+
+```toml
+[feeds]
+base = "feed"
+entries = 10
+text = "full"
+```
+
+`entries` is how many items a feed has at most, the newest first. With `text = "summary"` it has the
+excerpt of each item, and not the whole text. `enabled = false` turns feeds off, with nothing at their
+addresses. A change of `base` or `enabled` takes effect with the next index, which every commit builds.
+`whisper validate` reports content and redirects at the address of a feed.
+
+People follow a feed at its address, and their programs remember which entries they showed:
+
+- **A site from WordPress keeps its readers.** The addresses are the same, and `/feed/rss2/`, `/?feed=rss2`, and their siblings lead to them.
+  Programs may show the newest entries once more after the move.
+- **A title, a slug, a date, or a term may change.** No entry appears a second time, and the feed of a renamed term leads to the new address.
+- **Another file name makes an entry new**, as the name of its file is what it is known by: programs show the post once more. To change its address,
+  change its `slug` and keep the file.
+- **After a change of `base`**, declare a [redirect](#redirects) from each feed that has readers, such as from `/feed/` to `/rss/`.
+- **At another host name**, let the old one redirect to the new one. Programs show the newest entries once more. A change from `http://` to `https://`
+  has no such effect.
+
+A theme can [make feeds itself](themes.md#feeds), such as for a podcast, and plugins can [add to them](extensions.md#additions-to-feeds). When one of
+them fails, readers get the feed that WhisperCMS makes.
 
 ## Redirects
 

@@ -261,16 +261,20 @@ pub fn description(package: &CheckedPackage, on: OnSite<'_>) -> String {
 /// What the theme of `manifest` does not accept of plugins; nothing for one that accepts everything,
 /// and for a plugin (specs/026-plugin-response-proposals FR-033).
 pub fn refusals(manifest: &Manifest) -> String {
-    let refused: Vec<_> = manifest
-        .accepts
-        .refused()
-        .map(AcceptanceRule::key)
-        .collect();
-    if refused.is_empty() {
-        String::new()
-    } else {
-        format!("does not accept from plugins\n  {}\n", refused.join(", "))
-    }
+    let line = |what: &str, refused: Vec<&str>| {
+        if refused.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "does not accept from plugins{what}\n  {}\n",
+                refused.join(", ")
+            )
+        }
+    };
+    let rules = &manifest.accepts;
+    let pages = line("", rules.refused().map(AcceptanceRule::key).collect());
+    let feeds = rules.refused_in_feeds().map(AcceptanceRule::key).collect();
+    pages + &line(" for feeds", feeds)
 }
 
 /// The routes that `package` answers, each with its method; nothing for a plugin.
@@ -464,6 +468,9 @@ pub fn extension_json(package: &CheckedPackage, on: OnSite<'_>) -> Value {
         .map(|advice| advice.lines);
     let (emits, listens) = plugin_events_json(manifest);
     let granted_services = policy.map(|policy| services::granted(policy, manifest));
+    let in_feeds: Vec<_> = { manifest.accepts.refused_in_feeds() }
+        .map(AcceptanceRule::key)
+        .collect();
     json!({
         "id": manifest.id().to_string(),
         "version": manifest.version.to_string(),
@@ -490,6 +497,7 @@ pub fn extension_json(package: &CheckedPackage, on: OnSite<'_>) -> Value {
             routes.all().iter().map(ToString::to_string).collect::<Vec<_>>()
         }),
         "not_accepted": manifest.accepts.refused().map(AcceptanceRule::key).collect::<Vec<_>>(),
+        "not_accepted_in_feeds": in_feeds,
         "events": manifest.events.iter().map(|event| json!({
             "name": event.as_str(),
             "shows": event.shows(),

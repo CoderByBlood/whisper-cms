@@ -16,12 +16,12 @@ use domain::redirect::StoredRedirect;
 use domain::search::{ItemWords, Place};
 use tantivy::merge_policy::NoMergePolicy;
 use tantivy::schema::{Field, Term};
-use tantivy::tokenizer::{PreTokenizedString, Token};
 use tantivy::{Index, IndexWriter, TantivyDocument, TantivyError};
 
+use crate::given::{self, GIVEN, GivenWords};
 use crate::layout::{
     LONGEST_KEY, Layout, Record, address_entry, ascending, item_key, plain_entries, record_key,
-    schedule_entry, stored_record, term_key, term_tag, value_entries, value_tags, visible_entries,
+    schedule_entry, stored_record, term_key, term_tag, value_tags, visible_entries,
     visible_instant, written_as,
 };
 
@@ -35,21 +35,6 @@ struct Lookups {
     tags: Vec<Vec<u8>>,
     /// Its place among the items of its kind, if visitors see it at some moment.
     order: Option<Vec<u8>>,
-}
-
-/// `words` with their positions, as `tantivy` takes them: it does not read a text itself, or keep it.
-fn tokens<'a>(words: impl Iterator<Item = (u32, &'a str)>) -> PreTokenizedString {
-    let tokens = words.map(|(position, text)| Token {
-        offset_from: 0,
-        offset_to: 0,
-        position: usize::try_from(position).unwrap_or(usize::MAX),
-        text: text.to_owned(),
-        position_length: 1,
-    });
-    PreTokenizedString {
-        text: String::new(),
-        tokens: tokens.collect(),
-    }
 }
 
 /// Adds to `document` what a search needs of `indexed` with its `words`. An item that visitors never
@@ -75,12 +60,12 @@ fn add_words(
         let of_words = spots
             .iter()
             .map(|spot| (spot.position(), spot.form().word().as_str()));
-        document.add_pre_tokenized_text(field, tokens(of_words));
+        document.add_text(field, given::written(of_words));
         let of_stems = spots.iter().flat_map(|spot| {
             let stems = spot.form().stems().iter();
             stems.map(|stem| (spot.position(), stem.as_str()))
         });
-        document.add_pre_tokenized_text(stemmed, tokens(of_stems));
+        document.add_text(stemmed, given::written(of_stems));
         written.extend(spots.iter().filter_map(|spot| {
             let stem = spot.form().accented_stem();
             stem.map(|stem| written_as(spot.form().word(), stem))
@@ -138,30 +123,19 @@ fn lookups(indexed: &IndexedItem, types: &ContentTypes) -> Lookups {
     // Each value of the item, with the defaults of its kind.
     let declared = types.get(kind);
     let values = declared.map(|declared| declared.complete(&indexed.item.details().fields));
-    let queryable: Vec<_> = declared
-        .iter()
-        .flat_map(|declared| declared.queryable())
-        .map(|(number, field)| {
-            let value = values.as_ref().and_then(|values| values.get(field.name()));
-            (number, value)
-        })
-        .collect();
-    let by_value = queryable
-        .iter()
-        .flat_map(|(number, value)| value_entries(*number, *value, indexed));
+    let queryable = declared.iter().flat_map(|declared| declared.queryable());
+    let tags = queryable.flat_map(|(number, field)| {
+        let value = values.as_ref().and_then(|values| values.get(field.name()));
+        value_tags(kind, number, value)
+    });
     let scheduled = indexed
         .visible_from
         .instant()
         .map(|instant| schedule_entry(instant, &indexed.item.id()));
-    let tags = queryable
-        .iter()
-        .filter_map(|(number, value)| value.map(|value| value_tags(kind, *number, value)))
-        .flatten();
     Lookups {
         entries: entries
             .into_iter()
             .chain(places)
-            .chain(by_value)
             .chain(scheduled)
             .chain([order.clone()])
             .collect(),
@@ -183,6 +157,7 @@ impl SiteRebuild {
         types: ContentTypes,
         each: Option<NonZeroUsize>,
     ) -> Result<Self, IndexError> {
+        index.tokenizers().register(GIVEN, GivenWords);
         let writer: Result<IndexWriter, TantivyError> = index.writer_with_num_threads(1, MEMORY);
         writer
             .and_then(|writer| {

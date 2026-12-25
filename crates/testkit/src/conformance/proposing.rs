@@ -121,7 +121,7 @@ fn sample(name: &str, data: &str, body: &str, expected: Invocation) -> ProposalS
     ProposalSample {
         name: name.to_owned(),
         module: module(EntryPoint::Event, 1, data, body),
-        call: handling(Event::request("GET", "/", None, &[])),
+        call: handling(Event::request("GET", "/", None, None, &[])),
         granted: vec![Capability::ProposeResponses, Capability::AddScripts],
         expected,
         proposed: Vec::new(),
@@ -205,10 +205,10 @@ fn taken() -> Vec<ProposalSample> {
 fn events(may: bool) -> Vec<Event> {
     let commit = CommitId::from_bytes([1; 20]);
     [
-        Event::request("GET", "/", None, &[]),
+        Event::request("GET", "/", None, None, &[]),
         Event::content(&ContentKind::Post, "/a/"),
-        Event::answering(200, &[]),
-        Event::sent(200, 0, true, 0),
+        Event::answering(200, None, &[]),
+        Event::sent(200, None, 0, true, 0),
         Event::started(&commit),
         Event::stopping(&commit),
     ]

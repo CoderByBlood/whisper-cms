@@ -1,8 +1,9 @@
 //! What a theme accepts, and what becomes of a proposal (research R10).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Detour, Place, Proposal, ProposalKind};
+use crate::feed::FeedPlace;
 
 /// One thing that a theme's package can say about proposals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -22,7 +23,7 @@ pub enum AcceptanceRule {
 }
 
 impl AcceptanceRule {
-    /// Every rule, in the order of the documentation.
+    /// Every rule for pages, in the order of the documentation.
     pub const ALL: &'static [Self] = &[
         Self::Status,
         Self::Redirect,
@@ -33,6 +34,18 @@ impl AcceptanceRule {
         Self::Place(Place::HeadEnd),
         Self::Place(Place::BodyStart),
         Self::Place(Place::BodyEnd),
+    ];
+
+    /// Every rule for feeds, in the order of the documentation. The first four are also for pages.
+    pub const FEEDS: &'static [Self] = &[
+        Self::Status,
+        Self::Redirect,
+        Self::Headers,
+        Self::ContentPolicy,
+        Self::Place(Place::Feed(FeedPlace::Feed)),
+        Self::Place(Place::Feed(FeedPlace::Entry)),
+        Self::Place(Place::Feed(FeedPlace::EntryTextStart)),
+        Self::Place(Place::Feed(FeedPlace::EntryTextEnd)),
     ];
 
     /// Its key in a manifest.
@@ -48,19 +61,34 @@ impl AcceptanceRule {
             Self::Place(Place::HeadEnd) => "head_end",
             Self::Place(Place::BodyStart) => "body_start",
             Self::Place(Place::BodyEnd) => "body_end",
+            Self::Place(Place::Feed(FeedPlace::Feed)) => "feed",
+            Self::Place(Place::Feed(FeedPlace::Entry)) => "entry",
+            Self::Place(Place::Feed(FeedPlace::EntryTextStart)) => "entry_text_start",
+            Self::Place(Place::Feed(FeedPlace::EntryTextEnd)) => "entry_text_end",
         }
     }
 
-    /// The rule with `key`.
+    /// The rule for pages with `key`.
     #[must_use]
     pub fn of_key(key: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|rule| rule.key() == key)
     }
+
+    /// The rule for feeds with `key`.
+    #[must_use]
+    pub fn of_feed_key(key: &str) -> Option<Self> {
+        Self::FEEDS.iter().copied().find(|rule| rule.key() == key)
+    }
 }
 
-/// What a theme accepts: everything but what it refuses.
+/// What a theme accepts: everything but what it refuses, for pages and for feeds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AcceptanceRules(BTreeSet<AcceptanceRule>);
+pub struct AcceptanceRules {
+    /// What it refuses for pages.
+    refused: BTreeSet<AcceptanceRule>,
+    /// What it says about feeds.
+    feeds: BTreeMap<AcceptanceRule, bool>,
+}
 
 impl AcceptanceRules {
     /// The rules of a theme that refuses `refused`.
@@ -73,18 +101,57 @@ impl AcceptanceRules {
     /// ```
     #[must_use]
     pub fn refusing(refused: impl IntoIterator<Item = AcceptanceRule>) -> Self {
-        Self(refused.into_iter().collect())
+        Self {
+            refused: refused.into_iter().collect(),
+            feeds: BTreeMap::new(),
+        }
     }
 
-    /// What it refuses, in the order of the documentation.
-    pub fn refused(&self) -> impl Iterator<Item = AcceptanceRule> {
-        self.0.iter().copied()
-    }
-
-    /// Whether it accepts `proposal`.
+    /// These rules, of a theme that says `said` about feeds: whether it accepts each. What it does not say is
+    /// as for pages.
+    ///
+    /// ```
+    /// use domain::proposal::{AcceptanceRule, AcceptanceRules};
+    ///
+    /// let rules = AcceptanceRules::refusing([AcceptanceRule::Status]);
+    /// assert!(rules.refused_in_feeds().eq([AcceptanceRule::Status]));
+    /// let rules = rules.with_feeds([(AcceptanceRule::Status, true)]);
+    /// assert_eq!(rules.refused_in_feeds().count(), 0);
+    /// ```
     #[must_use]
-    pub fn accepts(&self, proposal: &Proposal) -> bool {
-        let refuses = |rule| self.0.contains(&rule);
+    pub fn with_feeds(self, said: impl IntoIterator<Item = (AcceptanceRule, bool)>) -> Self {
+        Self {
+            feeds: said.into_iter().collect(),
+            ..self
+        }
+    }
+
+    /// What it says about feeds, in the order of the documentation.
+    pub fn of_feeds(&self) -> impl Iterator<Item = (AcceptanceRule, bool)> {
+        self.feeds.iter().map(|(rule, accepts)| (*rule, *accepts))
+    }
+
+    /// What it refuses for feeds, in the order of the documentation.
+    pub fn refused_in_feeds(&self) -> impl Iterator<Item = AcceptanceRule> {
+        let refuses = |rule: &AcceptanceRule| self.refuses(*rule, true);
+        AcceptanceRule::FEEDS.iter().copied().filter(refuses)
+    }
+
+    /// Whether it refuses what `rule` is about, for a feed or for a page.
+    fn refuses(&self, rule: AcceptanceRule, feed: bool) -> bool {
+        let said = self.feeds.get(&rule).filter(|_| feed);
+        said.map_or_else(|| self.refused.contains(&rule), |accepts| !accepts)
+    }
+
+    /// What it refuses for pages, in the order of the documentation.
+    pub fn refused(&self) -> impl Iterator<Item = AcceptanceRule> {
+        self.refused.iter().copied()
+    }
+
+    /// Whether it accepts `proposal`, for a `feed` or for a page.
+    #[must_use]
+    pub fn accepts(&self, proposal: &Proposal, feed: bool) -> bool {
+        let refuses = |rule| self.refuses(rule, feed);
         match proposal {
             Proposal::Detour(Detour::Status(_)) => !refuses(AcceptanceRule::Status),
             Proposal::Detour(Detour::Redirect { .. }) => !refuses(AcceptanceRule::Redirect),
@@ -103,7 +170,7 @@ impl AcceptanceRules {
     /// Whether it accepts no script, wherever it is.
     #[must_use]
     pub fn never_scripts(&self) -> bool {
-        self.0.contains(&AcceptanceRule::Scripts) || self.no_place()
+        self.refused.contains(&AcceptanceRule::Scripts) || self.no_place()
     }
 
     /// Whether it accepts nothing at all.
@@ -113,12 +180,15 @@ impl AcceptanceRules {
         let others = AcceptanceRule::ALL.iter();
         others
             .filter(|rule| **rule != AcceptanceRule::Scripts)
-            .all(|rule| self.0.contains(rule))
+            .all(|rule| self.refused.contains(rule))
+            && AcceptanceRule::FEEDS
+                .iter()
+                .all(|rule| self.refuses(*rule, true))
     }
 
     fn no_place(&self) -> bool {
         let mut places = Place::ALL.iter();
-        places.all(|place| self.0.contains(&AcceptanceRule::Place(*place)))
+        places.all(|place| self.refused.contains(&AcceptanceRule::Place(*place)))
     }
 }
 

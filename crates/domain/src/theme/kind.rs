@@ -4,6 +4,7 @@ use std::fmt;
 
 use crate::address::Target;
 use crate::content::{ContentKind, TaxonomySlug, TypeSlug};
+use crate::feed::FeedFormat;
 
 /// What kind of page an address has. The host decides it, and a theme binds handlers to it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -26,6 +27,8 @@ pub enum PageKind {
     DateArchive,
     /// The page of a search.
     Search,
+    /// A feed of the site, whatever it lists.
+    Feed(FeedFormat),
     /// Nothing that visitors see.
     NotFound,
 }
@@ -57,6 +60,7 @@ impl PageKind {
             Some(Target::Author { .. }) => Self::AuthorArchive,
             Some(Target::Date { .. }) => Self::DateArchive,
             Some(Target::Search) => Self::Search,
+            Some(Target::Feed(feed)) => Self::Feed(feed.format),
         }
     }
 
@@ -119,6 +123,7 @@ impl fmt::Display for PageKind {
             Self::AuthorArchive => f.write_str("author-archive"),
             Self::DateArchive => f.write_str("date-archive"),
             Self::Search => f.write_str("search"),
+            Self::Feed(format) => write!(f, "feed:{format}"),
             Self::NotFound => f.write_str("not-found"),
         }
     }

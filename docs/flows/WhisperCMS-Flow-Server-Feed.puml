@@ -1,0 +1,61 @@
+@startuml WhisperCMS-Flow-Server-Feed
+!include _style.iuml
+title WhisperCMS - A Feed (arc42 6.12)
+
+|Web Server|
+start
+:Take the ending of a feed off the address;
+:Look up the page that is left;
+if (Is it a page that has a feed?) then (no)
+  :Answer 404;
+  stop
+else (yes)
+endif
+
+|Event Bus|
+:Handle the events of the request;
+if (Did a plugin propose a status\nor a redirect that applies?) then (yes)
+  :Answer with it, without a feed;
+  stop
+else (no)
+endif
+
+|Application|
+:Take a place for costly requests;
+note right
+  Shared with searches.
+  Without one in time: 503.
+end note
+:Read the newest visible items,
+and make their addresses whole;
+
+if (Has the theme a route for it?) then (yes)
+  |Theme (sandbox)|
+  :Name a template of XML and its values;
+
+  |Application|
+  :Render the template;
+  :Check the whole feed;
+  if (Is it correct?) then (no)
+    :Count a failure of the theme;
+    :Make the built-in feed;
+  else (yes)
+  endif
+else (no)
+  |Application|
+  :Make the built-in feed;
+endif
+
+if (Did plugins add something,\nand does the theme work?) then (yes)
+  :Insert it, and check the whole feed again;
+  note right
+    If it is wrong with it, the
+    feed goes out without it.
+  end note
+else (no)
+endif
+
+|Web Server|
+:Send it with an ETag, or 304;
+stop
+@enduml

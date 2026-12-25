@@ -127,6 +127,17 @@ impl Serving {
         self.log_within(Duration::from_secs(90), parts)
     }
 
+    /// What it logged, once that is as `expected`, or after ten seconds.
+    pub fn log_when(&self, expected: impl Fn(&str) -> bool) -> String {
+        let began = Instant::now();
+        let mut log = self.log();
+        while !expected(&log) && began.elapsed() < Duration::from_secs(10) {
+            thread::sleep(Duration::from_millis(10));
+            log = self.log();
+        }
+        log
+    }
+
     /// What it logged, once each of `parts` is in it, which takes at most `time`.
     fn log_within(&self, time: Duration, parts: &[&str]) -> String {
         let began = Instant::now();

@@ -113,6 +113,13 @@ fn a_redirect_from_what_has_the_address_is_reported_at_its_entry() {
         (&["Search"], false),
         (&["search", "old"], false),
         (&["author", "ana"], false),
+        (&["feed"], false),
+        (&["recipes", "Feed", "atom"], false),
+        (&["tag", "release", "feed", "rss2"], false),
+        (&["author", "ana", "feed"], false),
+        (&["about", "feed"], false),
+        (&["tag", "gone", "feed"], false),
+        (&["author", "nobody", "feed"], false),
     ]);
     let expected = [
         (1, "`/About/` is the address of `content/pages/about.md`"),
@@ -120,6 +127,19 @@ fn a_redirect_from_what_has_the_address_is_reported_at_its_entry() {
         (3, "`/tag/release/` is the archive of the tag `release`"),
         (4, "`/Search/` is the search page (`search.base`)"),
         (5, "`/search/old/` is below the search page (`search.base`)"),
+        (7, "`/feed/` is a feed of the listing of `posts` (`feeds.base`)"),
+        (
+            8,
+            "`/recipes/Feed/atom/` is a feed of the listing of `recipes` (`feeds.base`)",
+        ),
+        (
+            9,
+            "`/tag/release/feed/rss2/` is a feed of the archive of the tag `release` (`feeds.base`)",
+        ),
+        (
+            10,
+            "`/author/ana/feed/` is a feed of the author `ana` (`feeds.base`)",
+        ),
     ]
     .map(|(place, message)| (format!("redirects[{place}].from"), message.to_owned()));
     assert_eq!(found, expected);

@@ -1,7 +1,11 @@
 //! The in-memory fake of the `InsertionMarkup` port.
 
+use application::feeds::{CheckedFeed, FeedFault, FeedMarkup, FeedPlaces, FeedRules};
 use application::proposals::{InsertionMarkup, PagePlaces};
+use domain::feed::FeedFormat;
 use domain::html::{AddressUse, PermittedHtml};
+
+use super::FakeFeedMarkup;
 
 /// Reads the simple HTML of tests: tags whose attributes are in double quotes, comments, and the
 /// elements `script`, `style`, `title`, and `textarea`, whose content is text.
@@ -99,6 +103,17 @@ fn permits(permitted: &PermittedHtml, name: &str, tag: &str) -> bool {
                     && PermittedHtml::address_use(attribute)
                         .is_none_or(|used: AddressUse| used.accepts(value))
             })
+}
+
+/// What is put into feeds, as [`FakeFeedMarkup`] does it.
+impl FeedMarkup for FakeInsertionMarkup {
+    fn check(&self, text: String, rules: &FeedRules<'_>) -> Result<CheckedFeed, FeedFault> {
+        FakeFeedMarkup.check(text, rules)
+    }
+
+    fn feed_places(&self, feed: &str, format: FeedFormat) -> FeedPlaces {
+        FakeFeedMarkup.feed_places(feed, format)
+    }
 }
 
 impl InsertionMarkup for FakeInsertionMarkup {

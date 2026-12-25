@@ -230,7 +230,7 @@ fn endpoint(rounds: u32) -> Result<Duration, String> {
         let message = Proven::needless(found.endpoint, MESSAGE.to_vec());
         let message = message.ok_or("the endpoint needs a proof")?;
         let asked = EndpointAsked::new(&found, &request, Timestamp::UNIX_EPOCH, message);
-        let (proposed, _) = bus.propose(bus.observe(|| (request.clone(), None)));
+        let (proposed, _) = bus.propose(bus.observe(None, || (request.clone(), None)));
         let answer = |_: &EndpointOutcome| AnswerFacts {
             status: 200,
             headers: Vec::new(),
@@ -352,7 +352,7 @@ fn warm(module: &[u8], head: &str) -> Result<(), String> {
         number: 0,
         length: OUTCOME.len(),
     };
-    let sent = Event::sent(200, 1_000, true, 1);
+    let sent = Event::sent(200, None, 1_000, true, 1);
     let mut around = FakeSurroundings::default()
         .taking()
         .with_outcome(OUTCOME, MESSAGE);
@@ -401,7 +401,7 @@ fn service_call(rounds: u32) -> Result<Duration, String> {
             status: 200,
             headers: Vec::new(),
         };
-        let (proposed, _) = bus.propose(bus.observe(facts));
+        let (proposed, _) = bus.propose(bus.observe(None, facts));
         let (answered, ()) = bus.answer(proposed, || (), answer);
         bus.finalize(bus.apply(answered, Made::Other).0, SENT);
         bus.work(Instant::now());
@@ -439,7 +439,7 @@ fn requests(rounds: u32, plugins: Vec<(Package, Vec<u8>)>, heard: u64) -> Result
     };
     let request = || {
         let before = completed.0.load(Ordering::Relaxed);
-        let (proposed, _) = bus.propose(bus.observe(facts));
+        let (proposed, _) = bus.propose(bus.observe(None, facts));
         let (answered, ()) = bus.answer(proposed, || (), answer);
         bus.finalize(bus.apply(answered, Made::Other).0, SENT);
         completed.0.load(Ordering::Relaxed) - before

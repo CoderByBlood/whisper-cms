@@ -7,6 +7,7 @@ use jiff::civil::Date;
 use super::Address;
 use crate::configuration::{InvalidValue, TimeZoneName};
 use crate::content::{ContentId, ContentKind, TermId};
+use crate::feed::Feed;
 use crate::policy::IdentityName;
 use crate::redirect::{Destination, RedirectReason};
 
@@ -108,6 +109,8 @@ pub enum Target {
     /// The search page (specs/030-site-search). What was searched for is in the query of the
     /// request.
     Search,
+    /// A feed (specs/031-feeds). It has the visibility of the page that it belongs to.
+    Feed(Feed),
 }
 
 /// A page number of a listing or archive: 1–999,999.
@@ -227,6 +230,8 @@ pub enum Reserved {
     },
     /// The address of the search page, or below it.
     SearchBase,
+    /// The address of a feed of the posts or of a type (specs/031-feeds research R3).
+    Feed,
     /// Below `/media/`, where the files of the site's `media/` folder are
     /// (specs/016-content-rendering research R6).
     Media,

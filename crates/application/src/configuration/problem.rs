@@ -245,6 +245,8 @@ pub enum ProblemCode {
     TemplateEncoding,
     /// A file in `templates/` whose name does not end in `.html`.
     TemplateNotHtml,
+    /// A theme has a route for feeds without a template of XML, or the reverse.
+    FeedTemplate,
     /// A template that names an asset which the theme does not have (specs/025-theme-runtime).
     TemplateAssetMissing,
     /// An asset whose name does not end as those of the types that assets may have.
@@ -409,6 +411,7 @@ impl ProblemCode {
             Self::TemplateTooMany => "template-too-many",
             Self::TemplateEncoding => "template-encoding",
             Self::TemplateNotHtml => "template-not-html",
+            Self::FeedTemplate => "feed-template",
             Self::TemplateAssetMissing => "template-asset-missing",
             Self::AssetType => "asset-type",
             Self::PluginRoutes => "plugin-routes",

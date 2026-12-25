@@ -6,6 +6,9 @@ use std::fmt;
 
 use serde_json::{Map, Value, json};
 
+use crate::element::{Element, OfEntry, OfFeed};
+use crate::feed::Format;
+
 /// A proposal, as the host gets it: what [`Recorder::proposals`](crate::Recorder::proposals) gives to
 /// a native test, which compares it with the same proposal.
 ///
@@ -31,9 +34,9 @@ impl fmt::Display for Proposal {
     }
 }
 
-/// What [`Host::propose`](crate::Host::propose) takes: a [`Status`], a [`Redirect`], a [`Header`], and
-/// an [`Insert`] of [`Meta`], [`Link`], or [`Html`]. A [`Script`] needs a capability of its own, and so
-/// goes to [`Host::add_script`](crate::Host::add_script).
+/// What [`Host::propose`](crate::Host::propose) takes: a [`Status`], a [`Redirect`], a [`Header`], and an
+/// [`Insert`] of [`Meta`], [`Link`], [`Html`], or an [`Element`] of a feed. A [`Script`] needs a capability
+/// of its own, and so goes to [`Host::add_script`](crate::Host::add_script).
 ///
 /// ```compile_fail
 /// use whispercms::{Host, Insert, Recorder, Script};
@@ -43,7 +46,7 @@ impl fmt::Display for Proposal {
 /// ```
 pub trait Propose: Into<Proposal> + sealed::Sealed {}
 
-mod sealed {
+pub(crate) mod sealed {
     /// Keeps other crates from implementing the traits of this module.
     pub trait Sealed {}
 }
@@ -161,7 +164,7 @@ impl From<Header> for Proposal {
     }
 }
 
-/// What an [`Insert`] adds to a page.
+/// What an [`Insert`] adds to a page or a feed.
 pub trait Entry: sealed::Sealed {
     /// Adds its fields to those of a proposal.
     #[doc(hidden)]
@@ -363,7 +366,7 @@ impl Entry for Script {
     }
 }
 
-/// Something to add to a page, and where. It is for every page, unless it says otherwise.
+/// Something to add to a page or to a feed, and where. It is for every one, unless it says otherwise.
 ///
 /// ```
 /// use whispercms::{Host, Html, Insert, Recorder};
@@ -380,12 +383,21 @@ impl Entry for Script {
 ///
 /// let _ = Insert::body_end(Meta::name("description", "Boats"));
 /// ```
+///
+/// Nothing of a page belongs in a feed, and no script:
+///
+/// ```compile_fail
+/// use whispercms::{Insert, Script};
+///
+/// let _ = Insert::entry_text_end(Script::new("https://stats.example/js/s.js"));
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Insert<E> {
     place: &'static str,
     entry: E,
     kinds: Vec<String>,
     path: Option<String>,
+    format: Option<Format>,
 }
 
 impl<E> Insert<E> {
@@ -395,10 +407,12 @@ impl<E> Insert<E> {
             entry,
             kinds: Vec::new(),
             path: None,
+            format: None,
         }
     }
 
-    /// Only on pages of `kind`, such as `post`; called again, also on those of that kind.
+    /// Only on pages of `kind`, such as `post`; called again, also on those of that kind. In a feed, the page
+    /// is that of the entry, or for an element of the feed the one with the same items.
     #[must_use]
     pub fn on_kind(mut self, kind: &str) -> Self {
         self.kinds.push(kind.to_owned());
@@ -409,6 +423,13 @@ impl<E> Insert<E> {
     #[must_use]
     pub fn below(mut self, path: &str) -> Self {
         self.path = Some(path.to_owned());
+        self
+    }
+
+    /// Only in feeds of `format`. The host refuses it for what is inserted into pages.
+    #[must_use]
+    pub fn only(mut self, format: Format) -> Self {
+        self.format = Some(format);
         self
     }
 }
@@ -441,10 +462,57 @@ impl<E: BodyEntry> Insert<E> {
     }
 }
 
+impl<P: OfFeed> Insert<Element<P>> {
+    /// Among what a feed says about itself.
+    ///
+    /// ```
+    /// use whispercms::feed::Format;
+    /// use whispercms::{Element, Host, Insert, Recorder};
+    ///
+    /// let hourly = Insert::feed(Element::ttl(60)).only(Format::Rss);
+    /// assert_eq!(Recorder::new().propose(hourly), Ok(()));
+    /// ```
+    #[must_use]
+    pub const fn feed(element: Element<P>) -> Self {
+        Self::at("feed", element)
+    }
+}
+
+impl<P: OfEntry> Insert<Element<P>> {
+    /// Into each entry of a feed.
+    #[must_use]
+    pub const fn entry(element: Element<P>) -> Self {
+        Self::at("entry", element)
+    }
+}
+
+impl Insert<Html> {
+    /// Before the text of each entry of a feed.
+    #[must_use]
+    pub const fn entry_text_start(html: Html) -> Self {
+        Self::at("entry-text-start", html)
+    }
+
+    /// After the text of each entry of a feed.
+    ///
+    /// ```
+    /// use whispercms::{Host, Html, Insert, Recorder};
+    ///
+    /// let thanks = Html::new("<p>Thank you for reading.</p>");
+    /// let insert = Insert::entry_text_end(thanks).on_kind("post");
+    /// assert_eq!(Recorder::new().propose(insert), Ok(()));
+    /// ```
+    #[must_use]
+    pub const fn entry_text_end(html: Html) -> Self {
+        Self::at("entry-text-end", html)
+    }
+}
+
 impl<E> sealed::Sealed for Insert<E> {}
 impl Propose for Insert<Meta> {}
 impl Propose for Insert<Link> {}
 impl Propose for Insert<Html> {}
+impl<P> Propose for Insert<Element<P>> {}
 
 impl<E: Entry> From<Insert<E>> for Proposal {
     fn from(insert: Insert<E>) -> Self {
@@ -457,6 +525,9 @@ impl<E: Entry> From<Insert<E>> for Proposal {
         }
         if let Some(path) = insert.path {
             when.insert("path".to_owned(), Value::String(path));
+        }
+        if let Some(format) = insert.format {
+            when.insert("format".to_owned(), Value::from(format.as_str()));
         }
         if !when.is_empty() {
             fields.insert("when".to_owned(), Value::Object(when));
@@ -486,7 +557,7 @@ pub enum Refusal {
     TooLate,
     /// A status that a plugin may not propose.
     Status,
-    /// A redirect that leads elsewhere, or nowhere else.
+    /// A redirect that leads elsewhere, or nowhere else, or an address that a feed may not have.
     Address,
     /// A header that a plugin may not add.
     Header,
@@ -494,7 +565,7 @@ pub enum Refusal {
     Value,
     /// An entry that does not belong at its place.
     Place,
-    /// A name of a `meta` entry, or a relation of a link, that is not permitted.
+    /// A name of a `meta` entry, a relation of a link, or an element of a feed, that is not permitted.
     Entry,
     /// HTML that the site does not permit in content.
     Markup,
@@ -559,11 +630,11 @@ impl fmt::Display for Refusal {
             Self::TooLarge => f.write_str("it is too large"),
             Self::TooLate => f.write_str("the page is made already"),
             Self::Status => f.write_str("a plugin may not propose this status"),
-            Self::Address => f.write_str("it must lead to another address of the site"),
+            Self::Address => f.write_str("it must lead to another address of the site, or in a feed begin with `/` or `https://`"),
             Self::Header => f.write_str("a plugin may not add this header"),
             Self::Value => f.write_str("one of its values is not permitted"),
             Self::Place => f.write_str("it does not belong at this place"),
-            Self::Entry => f.write_str("this name or relation is not permitted"),
+            Self::Entry => f.write_str("this name, relation, or element is not permitted"),
             Self::Markup => f.write_str("it has HTML that the site does not permit in content"),
             Self::Source => f.write_str("the site does not grant scripts from this address"),
             Self::Other(number) => write!(f, "the host's reason has the number {number}"),

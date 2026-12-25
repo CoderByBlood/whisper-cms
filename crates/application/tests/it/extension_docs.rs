@@ -451,6 +451,7 @@ fn every_problem_of_templates_and_reason_a_rendering_stops_is_documented() {
         ProblemCode::TemplateTooMany,
         ProblemCode::TemplateEncoding,
         ProblemCode::TemplateNotHtml,
+        ProblemCode::FeedTemplate,
         ProblemCode::TemplateAssetMissing,
         ProblemCode::TemplateLanguage,
     ];
@@ -580,10 +581,11 @@ fn every_example_taken_from_a_file_is_that_file_byte_for_byte() {
         assert_eq!(*text, wanted, "{path}");
     }
     // Nothing builds an example of AssemblyScript but the tests that build its file, and `proposals_docs`,
-    // `plugin_events_docs`, `endpoints_docs`, `services_docs`, and `settings_docs` of the crate `whisper`, which build
-    // those that are named for them.
+    // `plugin_events_docs`, `endpoints_docs`, `services_docs`, `settings_docs`, and `feeds_docs` of the
+    // crate `whisper`, which build those that are named for them.
     let of = [
         "proposals",
+        "feeds",
         "emits",
         "listens",
         "endpoints",

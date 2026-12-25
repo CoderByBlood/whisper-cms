@@ -17,7 +17,7 @@ pub use answer::{
     ValuePath, ValueRoot,
 };
 pub use asset::{AssetAddresses, AssetPath, Assets};
-pub use header::{PAGE_HEADERS, PageHeader};
+pub use header::{PAGE_HEADERS, PageHeader, feed_headers};
 pub use json::to_json;
 pub use kind::PageKind;
 pub use lookup::{

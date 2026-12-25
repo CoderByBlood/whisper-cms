@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+<channel>
+<title>{% if found.of != "site" %}{{ found.title }} – {% endif %}{{ site.title }}</title>
+<link>{{ found.address }}</link>
+<description>{{ found.description }}</description>
+{%- if site.language %}
+<language>{{ site.language }}</language>
+{%- endif %}
+{%- if found.updated %}
+<lastBuildDate>{{ found.updated|rss_date }}</lastBuildDate>
+{%- endif %}
+<atom:link rel="self" type="application/rss+xml" href="{{ found.self }}"/>
+{%- for item in found.items %}
+<item>
+<title>{{ item.title }}</title>
+<link>{{ item.address }}</link>
+<guid isPermaLink="false">{{ item.identity }}</guid>
+<pubDate>{{ item.date|rss_date }}</pubDate>
+<dc:creator>{{ item.author }}</dc:creator>
+{%- for category in item.categories %}
+<category>{{ category }}</category>
+{%- endfor %}
+<description>{{ item.summary }}</description>
+{%- if item.body %}
+<content:encoded>{{ item.body }}</content:encoded>
+{%- endif %}
+</item>
+{%- endfor %}
+</channel>
+</rss>

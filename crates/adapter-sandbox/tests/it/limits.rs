@@ -355,7 +355,7 @@ fn proposing_twice() -> Vec<u8> {
 
 /// Its call, within `limits`.
 fn received(limits: &InvocationLimits) -> Call {
-    let event = Event::request("GET", "/", None, &[]);
+    let event = Event::request("GET", "/", None, None, &[]);
     Call::event(event, limits.work, limits.time)
 }
 

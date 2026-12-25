@@ -285,7 +285,7 @@ fn a_request_goes_through_the_phases_with_its_message() {
     let kinds: Vec<_> = driven
         .iter()
         .map(|one| match one {
-            Driven::Observed { request, item } => {
+            Driven::Observed { request, item, .. } => {
                 assert_eq!((request.method.as_str(), &request.query), ("POST", &None));
                 assert_eq!(request.path, format!("{PLACE}large/17"));
                 assert!(request.headers.contains(&("x-a".to_owned(), b"1".to_vec())));

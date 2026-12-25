@@ -103,6 +103,7 @@ dependencies = [
  "domain",
  "html5ever",
  "proptest",
+ "roxmltree",
  "serde",
  "serde_json",
  "testkit",
@@ -4582,6 +4583,15 @@ dependencies = [
  "libc",
  "untrusted 0.9.0",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "roxmltree"
+version = "0.21.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]

@@ -232,7 +232,7 @@ pub fn facts() -> (RequestFacts, Option<FoundItem>) {
 
 /// All phases of one request.
 pub fn request<S: Sandbox + 'static, V: ServiceCaller>(bus: &Bus<S, V>) {
-    let (proposed, _) = bus.propose(bus.observe(facts));
+    let (proposed, _) = bus.propose(bus.observe(None, facts));
     let answer = |(): &()| AnswerFacts {
         status: 200,
         headers: vec![],

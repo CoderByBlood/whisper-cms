@@ -138,6 +138,7 @@ pub(crate) enum Outcome {
     ThemeFailed,
     ThemeUnavailable,
     SearchBusy,
+    FeedBusy,
     Redirect,
     Media,
     NotModified,
@@ -183,6 +184,7 @@ impl Outcome {
             Self::ThemeFailed => "theme_failed",
             Self::ThemeUnavailable => "theme_unavailable",
             Self::SearchBusy => "search_busy",
+            Self::FeedBusy => "feed_busy",
             Self::Redirect => "redirect",
             Self::Media => "media",
             Self::NotModified => "not_modified",
@@ -450,7 +452,8 @@ where
         matches!(&found.place, Place::Shown { target, .. } if target.target == Target::Search)
     });
     let item = || finding.as_ref().ok().and_then(|found| found.item.clone());
-    let observed = phases.observe(|| (asked(), item()));
+    let feed = finding.as_ref().ok().and_then(|found| found.feed);
+    let observed = phases.observe(feed, || (asked(), item()));
     let (proposed, detour) = phases.propose(observed);
     let make = || {
         let made = finding
@@ -468,7 +471,7 @@ where
     });
     let ((applied, trace), (outcome, mut answer)) = match prepared {
         Prepared::Page(mut page) => {
-            let done = page.change(|page| phases.apply(answered, Made::Page(page)));
+            let done = page.change(|page| phases.apply(answered, page.made()));
             let (outcome, answer) = page.finish(wanted);
             (done, (outcome, answer.map(Content::Ready)))
         }
@@ -543,7 +546,7 @@ fn request_span(way: Way) -> tracing::Span {
 
 /// An answer before the phase in which proposals are applied.
 enum Prepared<F> {
-    /// A page of the theme.
+    /// A page of the theme, or a feed.
     Page(Pending),
     /// Another address to ask at, as the theme says at this route, or a plugin when there is none.
     Detour(Option<String>, Reply<F>),
@@ -573,8 +576,18 @@ fn prepare<A: Answers>(
         Answer::SearchBusy { retry } => {
             return ready(Outcome::SearchBusy, pages::search_busy(retry));
         }
+        Answer::FeedBusy { retry } => {
+            return ready(Outcome::FeedBusy, pages::feed_busy(retry));
+        }
         Answer::ThemeUnavailable { retry } => {
             return ready(Outcome::ThemeUnavailable, pages::unavailable(retry));
+        }
+        Answer::NoFeed { status } => {
+            let reply = (
+                Outcome::NotFound,
+                pages::no_feed(status).map(Content::Ready),
+            );
+            return Ok(Prepared::Detour(None, reply));
         }
         Answer::NotFound => return ready(Outcome::NotFound, pages::not_found()),
         Answer::Malformed => return ready(Outcome::Malformed, pages::malformed()),

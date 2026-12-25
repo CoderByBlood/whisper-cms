@@ -45,7 +45,7 @@ fn starts_and_shows_every_page(language: &str) {
     let module = build(&shop, &folder);
     assert_eq!(build(&shop, &folder), module, "{language}");
     let tested = shop.tested(&[&arg(&folder)], 0);
-    assert!(tested.ends_with("2 tests, 0 failed\n"), "{tested}");
+    assert!(tested.ends_with("3 tests, 0 failed\n"), "{tested}");
     if language == "rust" {
         let output = authors_cargo(&folder)
             .args(["test", "--offline"])

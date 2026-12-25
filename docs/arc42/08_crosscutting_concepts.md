@@ -45,6 +45,8 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Every answer of a site with an `https://` address tells browsers to use nothing else for a year.
   - Keys of automatic certificates are only in the encrypted secrets store; keys in files must be closed to others, or the server does not start. No key, proof, or account is in an output, log, metric, or error.
 
+- **Feeds:** Readers show what is in a feed on pages of their own, so a feed that a theme made, or that a plugin added to, is checked as a whole before it is sent (AD-126): it is well-formed, without a document type or instructions; it has no element of XHTML, SVG, or MathML and no script; the HTML in its texts has only what content may have; every address is whole; and each entry is one that visitors may see. Texts that WhisperCMS gave are known again and not parsed, and after a plugin only what it added and what is around it is checked again. A feed shows nothing that its page would not.
+
 - **Policy Enforcement:**
   - The policy engine, an outbound adapter, evaluates authorization policies declaratively before any privileged action.
   - It decides every change proposal: apply automatically, require human approval, or reject. A change proposal no policy covers requires human approval.
@@ -80,6 +82,8 @@ Concepts are described by mechanism. Technology selections are recorded in secti
 - **Benchmark Verification:** Benchmarks of the hot paths (building the index, resolving addresses, rendering, answering, and policy decisions) run for every pull request, which fails when one takes over 5 % more instructions than at the commit the change started from, unless the change explains it (AD-063).
 - **Reuse of Rendered Content:** The index stores the final HTML of each item, made when it is built, with the moment from which it is right (AD-123). A server renders an item only before that moment. It keeps at most 4 MiB of what it read or made in memory, for as long as it is right, dropping what was not used for longest (AD-066). A result over 512 KiB is not kept. The files of the index are mapped into memory, and the system keeps of them what is used and what it has room for (AD-118).
 - **Places for Searches:** At most half of the processors search at the same moment, and never more than eight; at most 48 searches wait, for one second, and get their places in the order in which they came (AD-122). A search counts at most 200 characters and 10 words. With 10,000 posts of 10 KB, its bounds are 50 ms for 95 % of searches by 50 visitors at once and 200 ms for the costliest (timing test `search_timing`, benchmark `search/words`). A site that turns searching off pays nothing for it.
+- **Feeds:** A feed is made for each request, from texts that the index has ready. All texts of one take at most 2 MiB as they are written, and a whole feed 4 MiB. It holds one of the places for searches while it is made (AD-129). With 50 readers at once, 95 % get the feed in under 50 ms, and pages beside them stay as fast (`feeds_timing`, benchmark `serving/feed`). A site that turns feeds off pays nothing for them.
+- **Told Once:** What templates and handlers are told of the site as a whole, such as its title and the addresses of its search and feeds, is made once for each server, and shared by all pages.
 - **Limits for Each Visitor:** A request's head may take 16 KiB and 15 seconds, and an unread answer 30 seconds. One visitor may send 600 requests at once and 1,200 a minute, unless the site says otherwise, and have 100 connections, 16 answers in preparation, and 200 begun and not wholly sent (AD-069, TD-36). Over HTTP/2, a connection that cancels, sends without a purpose, or leaves answers unread beyond fixed bounds is closed (AD-071). All visitors together have 1,000 connections and 64 answers in preparation at the same moment; more wait (AD-065).
 - **Policy Evaluation:** Policy is compiled once when it is loaded, and the policies that could apply are prepared per role set and per action, so a decision evaluates only those. A decision takes a few microseconds; its time is held to SC-003 of feature 05 by a timing test, and its cost to that of earlier commits by the benchmarks.
 
@@ -235,13 +239,19 @@ Concepts are described by mechanism. Technology selections are recorded in secti
   - Pages being made or sent take at most 64 MiB together; a page waits until there is room.
   - A failure is one of the theme, not of the site: visitors get the content on built-in pages (AD-096).
 
+- **Feeds** ([docs/guide/themes.md](../guide/themes.md#feeds)): feeds have the same three layers as pages (AD-126).
+  - WhisperCMS has a built-in feed for each format. A theme takes over with the routes `feed`, `feed:rss`, and `feed:atom`, also at addresses of its own, such as a podcast's.
+  - Its templates end in `.xml`. Every value is escaped for its place in XML (AD-127).
+  - Plugins add elements from a fixed table to the feed and to entries, and HTML at the start or the end of texts (AD-128). `[accepts.feeds]` of the theme's manifest says what it accepts there, where that differs from pages.
+  - A failure of the theme gives the built-in feed.
+
 - **Response proposals** ([docs/guide/extensions.md](../guide/extensions.md#proposals)):
   - A plugin proposes with `propose` of `whispercms:response`, under `propose-responses`, or of `whispercms:script`, under `add-scripts`. A proposal is JSON of a closed form, read into a type that can hold only what is permitted (AD-097).
   - Refused at once: a status or header that is not listed, a redirect to another site, HTML with anything that content may not have, and a script from an address that the grant does not name (AD-099). Reasons are numbers that never change.
   - Limits: 16 proposals and 128 KiB for a handler, 16 KiB for an insertion, 128 KiB for a page. Cleaning HTML is charged to the handler's work.
   - A header cannot take the place of the theme's. `Content-Security-Policy` is a further header, so it only forbids more; `Cache-Control` takes the place of `no-cache` only; and `Link` has only listed relations.
   - The manifest of a theme refuses kinds, headers, policies, scripts, or places with `[accepts]` (AD-098). Whatever is not refused is accepted.
-  - Proposals never persist, and never reach a built-in page. So a plugin's status is no way to withdraw content; unpublishing it is.
+  - Proposals never persist, and never reach a built-in page. They reach a built-in feed only while the active theme works. So a plugin's status is no way to withdraw content; unpublishing it is.
   - Log lines, metrics, and trace headers name plugins, kinds, and decisions, never what was proposed.
 
 - **Manifest-Driven:** Each extension declares the following. Today a manifest has the version, the required host interface, capabilities, event subscriptions, a theme's routes, and, for a theme with templates, their language; the others come with the features that use them, and are refused until then:
@@ -320,6 +330,7 @@ Identities are written `admin:<name>`, `system:<name>`, and `extension:<publishe
 
 - **Requests:** Each request runs in the span `whisper.http.request` and is logged, counted, and timed with its method and kind of answer, never with its address, its headers, or who sent it. An internal error shows the visitor a reference, and the log has the same reference with the cause.
 - **Searches:** Each search runs in the span `whisper.search` with how many words it has, how many results, and how it ended, and is counted and timed (`whisper.search.searches`, `whisper.search.duration`). What was searched for is in no log, trace, or metric (R-36).
+- **Feeds:** A request for a feed has the route `feed`, and the outcome `feed_busy` when there was no place. A feed of the theme that breaks a rule is logged with the rule, the line, and the column.
 - **Tracing Layers:** Correlate spans across ingress, event, extension, and persistence layers.
 - **Structured Logs:** Every operation emits structured logs for analysis.
 - **Metrics:** Built-in counters for request latency, event processing time, sandbox invocations, agent tasks, and model usage.

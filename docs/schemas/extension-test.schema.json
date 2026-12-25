@@ -320,12 +320,14 @@
             "status",
             "headers",
             "template",
-            "redirect"
+            "redirect",
+            "built_in",
+            "entries"
           ],
           "additionalProperties": false,
           "properties": {
             "route": {
-              "description": "The target of the route that answered, such as `post` or `/recipes/{name}/`.",
+              "description": "The target of the route that answered, such as `post` or `/recipes/{name}/`; empty for the built-in feed.",
               "type": "string"
             },
             "status": {
@@ -353,6 +355,20 @@
                 "string",
                 "null"
               ]
+            },
+            "built_in": {
+              "description": "Whether it is the built-in feed, as the theme has no route for it.",
+              "type": "boolean"
+            },
+            "entries": {
+              "description": "The addresses of the pages of its entries, in order; null unless it is a feed.",
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              }
             }
           }
         },

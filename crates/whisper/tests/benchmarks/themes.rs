@@ -18,7 +18,7 @@ use crate::{Benchmark, expect, text, timed};
 pub const BENCHMARKS: &[Benchmark] = &[
     Benchmark {
         name: "themes/route",
-        rounds: 2_000,
+        rounds: 10_000,
         tolerance: None,
         at_most: None,
         site: None,
@@ -57,7 +57,7 @@ fn route(rounds: u32) -> Result<Duration, String> {
     timed(rounds, |_| {
         let kind = routes.choose(&PageKind::Home);
         let own = routes.address(&request).map(|(number, _, _)| number);
-        let right = matches!(kind, (0, RouteTarget::Fallback)) && own == Some(49);
+        let right = matches!(kind, Some((0, RouteTarget::Fallback))) && own == Some(49);
         expect(right, (kind, own))
     })
 }

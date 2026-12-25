@@ -1,6 +1,6 @@
 /**
  * The WhisperCMS extension SDK for AssemblyScript: the typed events and commands of host interface
- * 0.3.7, and the theme API (specs/024-extension-sdk/contracts/sdk-assemblyscript.md,
+ * 0.3.8, and the theme API (specs/024-extension-sdk/contracts/sdk-assemblyscript.md,
  * specs/025-theme-runtime/contracts/sdk-assemblyscript.md).
  *
  * A plugin's `assembly/index.ts` exports a function for each event that it handles, named after
@@ -16,8 +16,10 @@
 /**
  * The versions of the host interface that this SDK works with. That of a plugin that proposes something
  * is `^0.3.2`, that of one that emits events or listens to other plugins `^0.3.3`, that of one with
- * endpoints `^0.3.4`, that of one that calls services `^0.3.5`, that of one with settings `^0.3.6`, and
- * that of a theme with the route `search` `^0.3.7`, which `whisper extension build` writes by itself.
+ * endpoints `^0.3.4`, that of one that calls services `^0.3.5`, that of one with settings `^0.3.6`, that
+ * of a theme with the route `search` `^0.3.7`, and that of a theme with a route for feeds `^0.3.8`,
+ * which `whisper extension build` writes by itself. On a host of before feeds, nothing that a plugin adds to them is
+ * taken.
  */
 export const HOST_INTERFACE: string = "^0.3";
 
@@ -33,11 +35,14 @@ export {
   SystemStopping,
   events,
 } from "./events";
-export { LinkDetails, Load, Place, Proposed, Script, When, propose } from "./propose";
+export { Element } from "./element";
+export { LinkDetails, Load, Place, Proposed, Script, TextPlace, When, propose } from "./propose";
 export { Emitted, PluginValues } from "./plugin-events";
 export { SettingValue, grantsSettings, readSetting } from "./setting";
 export { Answer, Fields, Values } from "./answer";
 export {
+  Feed,
+  Feeds,
   FieldValue,
   Found,
   Html,

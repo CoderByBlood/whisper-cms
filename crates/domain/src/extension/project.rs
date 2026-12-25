@@ -18,7 +18,7 @@ use crate::policy::ExtensionId;
 use crate::proposal::{AcceptanceRule, AcceptanceRules, ScriptSources};
 use crate::service::{Service, Services};
 use crate::setting::SettingDeclarations;
-use crate::theme::{PageKind, Route, RouteTarget, Routes};
+use crate::theme::{PageKind, RouteTarget, Routes};
 
 /// The language of a plugin project, which decides how it is built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -142,6 +142,9 @@ impl Setting {
     }
 }
 
+/// What comes before the key of a rule for feeds, as `accepts` has them in a table of their own.
+const FEEDS: &str = "feeds.";
+
 /// The settings of a project as its files have them, before they are checked.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RawSettings {
@@ -161,8 +164,8 @@ pub struct RawSettings {
     pub optional: Vec<String>,
     /// The addresses that its scripts come from.
     pub scripts: Vec<String>,
-    /// What a theme says that it accepts of what plugins propose, each by its key, with `None` for a
-    /// value that is neither `true` nor `false`.
+    /// What a theme says that it accepts of what plugins propose, each by its key, such as `status` or
+    /// `feeds.status`, with `None` for a value that is neither `true` nor `false`.
     pub accepts: Vec<(String, Option<bool>)>,
 }
 
@@ -282,7 +285,10 @@ impl fmt::Display for SettingsProblem {
             ),
             SettingsError::UnknownRule { key } => {
                 let all = AcceptanceRule::ALL.iter();
-                let all: Vec<String> = all.map(|one| format!("`{}`", one.key())).collect();
+                let all = all.map(|one| format!("`{}`", one.key()));
+                let feeds = AcceptanceRule::FEEDS.iter();
+                let feeds = feeds.map(|one| format!("`{FEEDS}{}`", one.key()));
+                let all: Vec<String> = all.chain(feeds).collect();
                 write!(
                     f,
                     "`{source}` has `{key}`, which is nothing that a theme accepts; it can have {}",
@@ -481,9 +487,16 @@ impl Checked {
     /// The rules that `raw` gives, if there are any.
     fn accepts(&mut self, raw: &[(String, Option<bool>)]) -> Option<AcceptanceRules> {
         let mut refused = Vec::new();
+        let mut feeds = Vec::new();
         for (key, accepted) in raw {
             let key = key.clone();
-            match (AcceptanceRule::of_key(&key), accepted) {
+            let of_feeds = key.strip_prefix(FEEDS);
+            let rule =
+                of_feeds.map_or_else(|| AcceptanceRule::of_key(&key), AcceptanceRule::of_feed_key);
+            match (rule, accepted) {
+                (Some(rule), Some(accepted)) if of_feeds.is_some() => {
+                    feeds.push((rule, *accepted));
+                }
                 (Some(_), Some(true)) => {}
                 (Some(rule), Some(false)) => refused.push(rule),
                 (Some(_), None) => self
@@ -494,7 +507,7 @@ impl Checked {
                     .push((Setting::Accepts, SettingsError::UnknownRule { key })),
             }
         }
-        (!raw.is_empty()).then(|| AcceptanceRules::refusing(refused))
+        (!raw.is_empty()).then(|| AcceptanceRules::refusing(refused).with_feeds(feeds))
     }
 
     /// The value of `setting`, if it is there and valid.
@@ -541,6 +554,38 @@ impl Built {
         } else {
             ExtensionKind::Plugin
         }
+    }
+}
+
+/// The versions of the host interface that an extension needs which was built as `built`, uses the
+/// capabilities `used`, and accepts what `accepts` says: those of its SDK that have all of it.
+fn host_interface(
+    built: &Built,
+    used: &BTreeSet<Capability>,
+    accepts: &AcceptanceRules,
+) -> HostRequirement {
+    let proposals =
+        used.contains(&Capability::ProposeResponses) || *accepts != AcceptanceRules::default();
+    let says = accepts.of_feeds().next().is_some();
+    let events = !built.emits.is_empty() || !built.listens.is_empty();
+    let routes = || built.routes.iter().flat_map(Routes::all);
+    let host = &built.host_interface;
+    if says || routes().any(|route| route.target.is_feed()) {
+        host.with_feeds()
+    } else if routes().any(|route| route.target == RouteTarget::Kind(PageKind::Search)) {
+        host.with_searches()
+    } else if used.contains(&Capability::ReadSettings) {
+        host.with_settings()
+    } else if used.contains(&Capability::CallServices) {
+        host.with_services()
+    } else if used.contains(&Capability::ServeEndpoints) {
+        host.with_endpoints()
+    } else if events {
+        host.with_plugin_events()
+    } else if proposals {
+        host.with_proposals()
+    } else {
+        host.clone()
     }
 }
 
@@ -633,27 +678,7 @@ pub fn compose(
     }
     let mut manifest = settings.manifest.clone();
     manifest.accepts = settings.accepts.clone().unwrap_or_default();
-    let proposals = used.contains(&Capability::ProposeResponses)
-        || manifest.accepts != AcceptanceRules::default();
-    let events = !built.emits.is_empty() || !built.listens.is_empty();
-    let searching = |route: &Route| route.target == RouteTarget::Kind(PageKind::Search);
-    let routes = built.routes.iter().flat_map(Routes::all);
-    let searches = routes.into_iter().any(searching);
-    manifest.host = if searches {
-        built.host_interface.with_searches()
-    } else if used.contains(&Capability::ReadSettings) {
-        built.host_interface.with_settings()
-    } else if used.contains(&Capability::CallServices) {
-        built.host_interface.with_services()
-    } else if used.contains(&Capability::ServeEndpoints) {
-        built.host_interface.with_endpoints()
-    } else if events {
-        built.host_interface.with_plugin_events()
-    } else if proposals {
-        built.host_interface.with_proposals()
-    } else {
-        built.host_interface.clone()
-    };
+    manifest.host = host_interface(built, &used, &manifest.accepts);
     manifest.kind = kind;
     manifest.scripts.clone_from(&settings.scripts);
     manifest.events.clone_from(&built.handled);

@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use domain::address::{Address, AddressContext, AddressKey, Addresses, Reserved, Token};
+use domain::address::{Address, AddressContext, AddressKey, Addresses, Reserved, Target, Token};
 use domain::content::{
     ContentId, ContentItem, ContentKind, ContentPath, ContentSet, ContentStatus, MAX_PAGE_LEVELS,
     Page, Slug, TaxonomySlug, TermSet,
@@ -175,7 +175,7 @@ pub(super) fn address_problems(
     for (address, other) in archives(addresses, rules, terms) {
         taken.entry(address.key()).or_default().push(other);
     }
-    let hiding = hiding_redirects(&taken, addresses, rules, site);
+    let hiding = hiding_redirects(set, &taken, addresses, rules, site);
     with_addresses
         .iter()
         .filter_map(|(place, item, address)| {
@@ -207,13 +207,34 @@ pub(super) fn address_problems(
 
 /// The problems of the declared redirects from an address in `taken`: visitors would still see
 /// what is there, so the redirect would never be followed. Those from below the search page are
-/// problems too, as its further pages are there.
+/// problems too, as its further pages are there, and those from the feed of something in `taken` or of
+/// an author of `set`.
 fn hiding_redirects(
+    set: &ContentSet,
     taken: &BTreeMap<AddressKey, Vec<Other<'_>>>,
     addresses: Addresses<'_>,
     rules: SiteRules<'_>,
     (entry, file): (usize, &Path),
 ) -> Vec<(usize, Problem)> {
+    let of_feed = |from: &Address| {
+        let page = addresses.feed_page(from)?;
+        let archive = taken.get(&page).into_iter().flatten();
+        let mut archive =
+            archive.filter(|other| matches!(other, Other::Term(..) | Other::Listing(_)));
+        let author = || {
+            let mut authors = set.posts().map(|post| &post.details().author);
+            let author = authors.find(|name| {
+                let archive = addresses.target(&Target::Author {
+                    kind: ContentKind::Post,
+                    name: (*name).clone(),
+                });
+                archive.is_some_and(|archive| archive.key() == page)
+            });
+            author.map(|name| format!("the author `{name}`"))
+        };
+        let of = archive.next().map(Other::described).or_else(author)?;
+        Some(format!("a feed of {of} (`feeds.base`)"))
+    };
     rules
         .redirects
         .declared()
@@ -222,7 +243,8 @@ fn hiding_redirects(
         .filter_map(|(place, redirect)| {
             let key = redirect.from().key();
             let there = taken.get(&key).and_then(|others| others.first());
-            let there = there.map(Other::described).or_else(|| {
+            let there = there.map(Other::described);
+            let there = there.or_else(|| of_feed(redirect.from())).or_else(|| {
                 let reserved = addresses.reserved(redirect.from())?;
                 (reserved == Reserved::SearchBase)
                     .then(|| "below the search page (`search.base`)".to_owned())
@@ -276,6 +298,7 @@ pub(crate) fn reserved_words(reserved: &Reserved) -> String {
             format!("is reserved for term archives (`{setting}`)")
         }
         Reserved::SearchBase => "is reserved for the search page (`search.base`)".to_owned(),
+        Reserved::Feed => "is the address of a feed (`feeds.base`)".to_owned(),
         Reserved::Media => "is below the address of the site's media".to_owned(),
     }
 }

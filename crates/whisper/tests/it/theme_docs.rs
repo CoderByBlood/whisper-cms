@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
+use domain::feed::FeedLimits;
 use domain::media::MediaType;
 use domain::theme::{
     AnswerLimits, LookupLimits, PAGE_HEADERS, PageHeader, Route, RoutePattern, Routes, ValuePath,
@@ -132,7 +133,7 @@ fn the_theme_in_assemblyscript_is_built_and_tested() {
 fn what_is_shown_of_the_starter_is_there() {
     let starters = Path::new(env!("CARGO_MANIFEST_DIR")).join("starters");
     let parts = blocks(DOCS, "part");
-    assert_eq!(parts.len(), 8);
+    assert_eq!(parts.len(), 9);
     for (path, part) in parts {
         let file = fs::read_to_string(starters.join(path)).unwrap();
         // The documentation shows lines without what they are indented by in the file.
@@ -147,7 +148,7 @@ fn every_route_of_the_table_is_one() {
         .into_iter()
         .flat_map(codes)
         .collect();
-    assert_eq!(routes.len(), 12);
+    assert_eq!(routes.len(), 15);
     for route in routes {
         let read = Route::parse(&format!("GET {route}")).unwrap();
         assert_eq!(read.to_string(), format!("GET {route}"));
@@ -198,6 +199,7 @@ fn the_limits_are_those_that_are_applied() {
         Routes::MAX.to_string(),
         RoutePattern::SEGMENTS.to_string(),
         mib(AnswerLimits::BYTES),
+        mib(FeedLimits::FEED),
         AnswerLimits::DEPTH.to_string(),
         AnswerLimits::HEADERS.to_string(),
         format!("{} KiB", AnswerLimits::HEADER_BYTES >> 10),
@@ -239,8 +241,8 @@ fn the_values_are_those_that_the_sdk_has() {
     };
     assert_eq!(named("\n### The request\n"), members(request, "Request"));
     assert_eq!(named("`found.item`:\n"), members(found, "Item"));
-    // A search has what was typed beside its listing.
+    // Beside its listing, a page has what was typed and the addresses of its feeds.
     let mut listing = members(found, "Listing");
-    listing.insert("search");
+    listing.extend(["search", "feeds"]);
     assert_eq!(named("in `found` itself:\n"), listing);
 }

@@ -2,12 +2,6 @@
 
 use super::RenderedContent;
 
-/// The elements that are part of a line of text: their tags do not divide words.
-const INLINE: [&str; 25] = [
-    "a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "del", "dfn", "em", "i", "ins", "kbd",
-    "mark", "q", "s", "samp", "small", "span", "strong", "sub", "sup", "u", "var",
-];
-
 /// The characters that a sanitizer writes as entities.
 const ENTITIES: [(&str, &str); 5] = [
     ("&amp;", "&"),
@@ -34,7 +28,8 @@ fn pieces(html: &str) -> impl Iterator<Item = Piece<'_>> {
     let mut rest = html;
     std::iter::from_fn(move || {
         let first = rest.chars().next()?;
-        let entity = ENTITIES.iter().find(|(name, _)| rest.starts_with(name));
+        let mut entities = ENTITIES.iter().filter(|_| first == '&');
+        let entity = entities.find(|(name, _)| rest.starts_with(name));
         let (piece, length) = if first == '<' {
             let length = tag(rest);
             let written = rest.get(..length).unwrap_or_default();
@@ -45,10 +40,10 @@ fn pieces(html: &str) -> impl Iterator<Item = Piece<'_>> {
             (Piece::Text(character), name.len())
         } else {
             // An `&` that begins no entity is one.
-            let ends = |(at, character): &(usize, char)| {
-                matches!(character, '<' | '&') || *at >= LONGEST_TEXT
+            let ends = |(at, byte): &(usize, u8)| {
+                matches!(byte, b'<' | b'&') || *at >= LONGEST_TEXT && rest.is_char_boundary(*at)
             };
-            let next = rest.char_indices().skip(1).find(ends);
+            let next = rest.bytes().enumerate().skip(1).find(ends);
             let length = next.map_or(rest.len(), |(at, _)| at);
             (Piece::Text(rest.get(..length).unwrap_or_default()), length)
         };
@@ -140,7 +135,7 @@ fn description(tag: &str) -> Option<&str> {
 }
 
 /// The length of the tag that `html` begins with: to the first `>` outside a quoted value.
-fn tag(html: &str) -> usize {
+pub(super) fn tag(html: &str) -> usize {
     let mut quoted = false;
     html.find(|character| {
         quoted ^= character == '"';
@@ -149,12 +144,36 @@ fn tag(html: &str) -> usize {
     .map_or(html.len(), |at| at + 1)
 }
 
-/// Whether `tag` is one of an element inside a line.
+/// Whether `tag` is one of an element that is part of a line of text: such tags do not divide words.
 fn is_inline(tag: &str) -> bool {
-    let name = tag
-        .trim_start_matches(['<', '/'])
-        .split(|character: char| !character.is_ascii_alphanumeric())
-        .next()
-        .unwrap_or_default();
-    INLINE.contains(&name)
+    let name = tag.trim_start_matches(['<', '/']);
+    let ends = name.bytes().position(|byte| !byte.is_ascii_alphanumeric());
+    let name = ends.and_then(|end| name.get(..end)).unwrap_or(name);
+    matches!(
+        name,
+        "a" | "abbr"
+            | "b"
+            | "bdi"
+            | "bdo"
+            | "cite"
+            | "code"
+            | "data"
+            | "del"
+            | "dfn"
+            | "em"
+            | "i"
+            | "ins"
+            | "kbd"
+            | "mark"
+            | "q"
+            | "s"
+            | "samp"
+            | "small"
+            | "span"
+            | "strong"
+            | "sub"
+            | "sup"
+            | "u"
+            | "var"
+    )
 }

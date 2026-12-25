@@ -11,6 +11,7 @@ use domain::proposal::{
     ScriptSources,
 };
 
+use super::apply::judge_feed;
 use super::{InsertionMarkup, KeptSnippets, Made, Proposing, judge};
 use crate::extensions::Surroundings;
 
@@ -151,14 +152,15 @@ impl Collected {
         })
     }
 
-    /// Decides on every status and redirect by `rules`, those of the active theme: the first that it
-    /// accepts is what the visitor gets instead of the page. Without an active theme there is none.
-    pub(crate) fn detour(&mut self, rules: Option<&AcceptanceRules>) -> Option<Detour> {
+    /// Decides on every status and redirect by `rules`, those of the active theme, for a `feed` or for a
+    /// page: the first that it accepts is what the visitor gets instead of the page. Without an active
+    /// theme there is none.
+    pub(crate) fn detour(&mut self, rules: Option<&AcceptanceRules>, feed: bool) -> Option<Detour> {
         let rules = rules?;
         let mut first = None;
         for one in &mut self.0 {
             if let Proposal::Detour(detour) = &one.proposal {
-                one.decision = Some(if !rules.accepts(&one.proposal) {
+                one.decision = Some(if !rules.accepts(&one.proposal, feed) {
                     Decision::Discarded
                 } else if first.is_some() {
                     Decision::Conflict
@@ -183,9 +185,13 @@ impl Collected {
             (Made::Page(page), Some(rules)) => {
                 let others = |one: &&mut Entry| !matches!(one.proposal, Proposal::Detour(_));
                 let mut others: Vec<_> = self.0.iter_mut().filter(others).collect();
-                let places = |html: &str| proposing.markup.places(html);
-                let proposals = others.iter().map(|one| &one.proposal);
-                let judgement = judge(page, path, places, proposals, rules);
+                let proposals: Vec<_> = others.iter().map(|one| &one.proposal).collect();
+                let judgement = if let Some(source) = &page.feed {
+                    judge_feed((page, source), &proposals, proposing, rules)
+                } else {
+                    let places = |html: &str| InsertionMarkup::places(&proposing.markup, html);
+                    judge(page, path, places, proposals, rules)
+                };
                 for (one, decision) in others.iter_mut().zip(&judgement.decisions) {
                     one.decision = Some(*decision);
                 }

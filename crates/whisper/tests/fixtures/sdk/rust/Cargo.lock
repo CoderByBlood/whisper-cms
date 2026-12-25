@@ -66,6 +66,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "feeds"
+version = "0.1.0"
+dependencies = [
+ "whispercms",
+]
+
+[[package]]
 name = "forever"
 version = "0.1.0"
 dependencies = [
@@ -239,6 +246,13 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "theme-feeds"
+version = "0.1.0"
+dependencies = [
+ "whispercms",
 ]
 
 [[package]]

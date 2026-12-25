@@ -6,6 +6,7 @@ use std::fmt::{self, Write as _};
 
 use super::{Capability, Phase, PluginOrder};
 use crate::content::ContentKind;
+use crate::feed::FeedFormat;
 use crate::plugin_event::{EventShape, PluginEventName, PluginSubscription};
 use crate::policy::ExtensionId;
 use crate::repository::CommitId;
@@ -184,14 +185,15 @@ pub struct Event {
 }
 
 impl Event {
-    /// [`EventName::RequestReceived`] for a request with `method`, `path`, `query`, and `headers`,
-    /// of which only those of [`REQUEST_HEADERS`] are passed, each the first time its name occurs,
-    /// whatever its case.
+    /// [`EventName::RequestReceived`] for a request with `method`, `path`, `query`, and `headers`, for a
+    /// `feed` of a format or for something else, of which only those of [`REQUEST_HEADERS`] are passed,
+    /// each the first time its name occurs, whatever its case.
     #[must_use]
     pub fn request(
         method: &str,
         path: &str,
         query: Option<&str>,
+        feed: Option<FeedFormat>,
         headers: &[(&str, &[u8])],
     ) -> Self {
         let mut data = Data::new();
@@ -201,6 +203,7 @@ impl Event {
             Some(query) => data.text("query", query),
             None => data.null("query"),
         }
+        data.feed(feed);
         data.headers(&REQUEST_HEADERS, headers);
         data.finish(EventName::RequestReceived)
     }
@@ -214,22 +217,30 @@ impl Event {
         data.finish(EventName::ContentResolved)
     }
 
-    /// [`EventName::ResponseAnswering`] for a response with `status` and `headers`, of which only those
-    /// of [`RESPONSE_HEADERS`] are passed.
+    /// [`EventName::ResponseAnswering`] for a response with `status` and `headers`, a `feed` or not, of
+    /// which only those of [`RESPONSE_HEADERS`] are passed.
     #[must_use]
-    pub fn answering(status: u16, headers: &[(&str, &[u8])]) -> Self {
+    pub fn answering(status: u16, feed: Option<FeedFormat>, headers: &[(&str, &[u8])]) -> Self {
         let mut data = Data::new();
         data.number("status", u64::from(status));
+        data.feed(feed);
         data.headers(&RESPONSE_HEADERS, headers);
         data.finish(EventName::ResponseAnswering)
     }
 
-    /// [`EventName::ResponseSent`] for a response with `status` of which `bytes` of the body were
-    /// written, to the end when `complete`, `milliseconds` after the request was admitted.
+    /// [`EventName::ResponseSent`] for a response with `status`, a `feed` or not, of which `bytes` of the
+    /// body were written, to the end when `complete`, `milliseconds` after the request was admitted.
     #[must_use]
-    pub fn sent(status: u16, bytes: u64, complete: bool, milliseconds: u64) -> Self {
+    pub fn sent(
+        status: u16,
+        feed: Option<FeedFormat>,
+        bytes: u64,
+        complete: bool,
+        milliseconds: u64,
+    ) -> Self {
         let mut data = Data::new();
         data.number("status", u64::from(status));
+        data.feed(feed);
         data.number("bytes", bytes);
         data.boolean("complete", complete);
         data.number("milliseconds", milliseconds);
@@ -308,6 +319,14 @@ impl Data {
         self.json.push_str(&quoted);
         if !whole {
             self.cut.push(name.to_owned());
+        }
+    }
+
+    /// The format of the feed that the request is for, or `null` when it is for none.
+    fn feed(&mut self, feed: Option<FeedFormat>) {
+        match feed {
+            Some(format) => self.text("feed", format.as_str()),
+            None => self.null("feed"),
         }
     }
 

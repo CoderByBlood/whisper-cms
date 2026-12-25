@@ -15,6 +15,7 @@ use domain::extension::PluginOrder;
 use domain::policy::ExtensionId;
 use domain::repository::CommitId;
 
+use super::feeds::feed_settings;
 use super::fields::site_fields;
 use super::html::site_html;
 use super::ingress::{site_cors, site_rate_limit, trusted_proxies};
@@ -98,6 +99,7 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
     }
     let language = site_language(&walk, &mut problems);
     let left_out = left_out(&walk, types.as_ref(), &mut problems);
+    let feeds = feed_settings(&walk, &mut problems);
     // The types are checked against the taxonomies above, so the configuration takes them.
     let site = match (
         problems.is_empty(),
@@ -125,6 +127,7 @@ pub fn validate_site(file: &SourceFile) -> Result<SiteConfiguration, Invalid> {
             .with_plugin_order(plugin_order.unwrap_or_default())
             .with_language(language)
             .with_search_leaving_out(left_out)
+            .with_feeds(feeds)
             .with_permalinks(permalinks)
             .and_then(|site| site.with_taxonomies(taxonomies).with_content_types(types))
             .ok(),

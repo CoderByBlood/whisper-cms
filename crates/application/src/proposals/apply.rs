@@ -4,10 +4,11 @@
 use std::cell::LazyCell;
 
 use domain::proposal::{
-    AcceptanceRules, AddedHeader, Decision, Insertion, Joining, Proposal, ProposalLimits,
+    AcceptanceRules, AddedHeader, Decision, Insertion, Joining, Place, Proposal, ProposalLimits,
 };
 
-use super::PagePlaces;
+use super::{PagePlaces, Proposing};
+use crate::feeds::{Adding, FeedFault, FeedMarkup, FeedRules, FeedSource, Inserted, spliced};
 use crate::themes::SitePage;
 
 /// What becomes of the proposals for a page.
@@ -19,6 +20,8 @@ pub struct Judgement {
     headers: Vec<AddedHeader>,
     /// The HTML to insert, and where, as byte offsets in ascending order.
     insertions: Vec<(usize, String)>,
+    /// The feed with what is inserted.
+    feed: Option<String>,
 }
 
 /// What becomes of `proposals` for `page`, which was asked for at `path`, when its theme has `rules`.
@@ -41,16 +44,10 @@ pub fn judge<'a>(
     let mut size = 0;
     for proposal in proposals {
         let decision = match proposal {
-            _ if !rules.accepts(proposal) => Decision::Discarded,
+            Proposal::Insertion(one) if matches!(one.place(), Place::Feed(_)) => Decision::NotHere,
+            _ if !rules.accepts(proposal, false) => Decision::Discarded,
             Proposal::Detour(_) => Decision::Conflict,
-            Proposal::Header(header) => {
-                if judgement.takes(page, header) {
-                    judgement.headers.push(header.clone());
-                    Decision::Applied
-                } else {
-                    Decision::Conflict
-                }
-            }
+            Proposal::Header(header) => judgement.header(page, header),
             Proposal::Insertion(one) if !one.applies(page.kind.as_ref(), path) => Decision::NotHere,
             Proposal::Insertion(one) => match places.at(one.place()) {
                 None => Decision::NoPlace,
@@ -75,11 +72,100 @@ pub fn judge<'a>(
     judgement
 }
 
+/// Says in the log that a feed is sent without what plugins add, because of `fault`.
+fn withheld(fault: &FeedFault) {
+    tracing::error!(%fault, "a feed gets nothing from plugins, as it would be wrong with it");
+}
+
+/// What becomes of `proposals` for the feed `page`, which was made from `source` and whose theme has `rules`.
+/// They come in the order in which one goes before another. A feed that would not keep to its rules with what
+/// is inserted, which the log then says, gets no insertion.
+///
+/// Pure but for the log, as [`judge`].
+pub(super) fn judge_feed<X: FeedMarkup, K>(
+    (page, source): (&SitePage, &FeedSource),
+    proposals: &[&Proposal],
+    proposing: &Proposing<X, K>,
+    rules: &AcceptanceRules,
+) -> Judgement {
+    let mut judgement = Judgement::default();
+    let mut wanted = Vec::new();
+    for (number, proposal) in proposals.iter().enumerate() {
+        let accepted = rules.accepts(proposal, true);
+        let decision = match proposal {
+            Proposal::Insertion(one) if !matches!(one.place(), Place::Feed(_)) => Decision::NotHere,
+            Proposal::Insertion(one) if accepted => {
+                wanted.push((number, one));
+                Decision::NoPlace
+            }
+            Proposal::Header(header) if accepted => judgement.header(page, header),
+            // A detour is decided before there is a feed.
+            _ => Decision::Discarded,
+        };
+        judgement.decisions.push(decision);
+    }
+    if wanted.is_empty() {
+        return judgement;
+    }
+    let (origin, own, entries) = (proposing.base.origin(), source.page(), source.pages());
+    let adding = Adding {
+        format: source.format(),
+        origin: &origin,
+        page: &own,
+        entries: &entries,
+        places: source.places(),
+    };
+    let insertions: Vec<_> = wanted.iter().map(|(_, one)| *one).collect();
+    let Inserted {
+        text,
+        decisions,
+        rest,
+        texts,
+    } = proposing.markup.insert(&page.html, &adding, &insertions);
+    let check = || {
+        let mut given = source.given();
+        for text in texts {
+            given.give_text(&text.into());
+        }
+        let rules = FeedRules {
+            format: adding.format,
+            given: &given,
+            permitted: &proposing.html,
+        };
+        // The size of the whole was looked at when each was added.
+        proposing.markup.check(rest, &rules).map(|_| text)
+    };
+    let added = decisions.contains(&Decision::Applied).then(check);
+    match added.transpose() {
+        Ok(checked) => judgement.feed = checked,
+        Err(fault) => {
+            withheld(&fault);
+            return judgement;
+        }
+    }
+    for ((number, _), decision) in wanted.into_iter().zip(decisions) {
+        let decided = judgement.decisions.get_mut(number).into_iter();
+        decided.for_each(|one| *one = decision);
+    }
+    judgement
+}
+
 impl Judgement {
     /// How many are applied.
     #[must_use]
     pub fn applied(&self) -> usize {
-        self.headers.len() + self.insertions.len()
+        let decisions = self.decisions.iter();
+        decisions.filter(|one| **one == Decision::Applied).count()
+    }
+
+    /// Decides on `header` for `page`, and keeps it if it is added.
+    fn header(&mut self, page: &SitePage, header: &AddedHeader) -> Decision {
+        if self.takes(page, header) {
+            self.headers.push(header.clone());
+            Decision::Applied
+        } else {
+            Decision::Conflict
+        }
     }
 
     /// Whether `page` can have `header` too.
@@ -93,20 +179,10 @@ impl Judgement {
     /// Adds to `page`, which they were judged for, what is applied. All else of it stays as it is.
     pub fn apply(self, page: &mut SitePage) {
         page.added.extend(self.headers);
-        if self.insertions.is_empty() {
-            return;
+        if let Some(feed) = self.feed {
+            page.html = feed;
+        } else if !self.insertions.is_empty() {
+            page.html = spliced(&page.html, &self.insertions);
         }
-        let more = self.insertions.iter().map(|(_, html)| html.len());
-        let mut whole = String::with_capacity(page.html.len() + more.sum::<usize>());
-        let mut rest = page.html.as_str();
-        let mut done = 0;
-        for (at, html) in &self.insertions {
-            let (before, after) = rest.split_at(at - done);
-            whole.push_str(before);
-            whole.push_str(html);
-            (rest, done) = (after, *at);
-        }
-        whole.push_str(rest);
-        page.html = whole;
     }
 }

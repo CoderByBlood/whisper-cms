@@ -9,7 +9,7 @@ use application::extensions::{
     AnswerFacts, EventBus, Invocation, LoadPorts, LoadedExtensions, RequestFacts, RequestPhases,
     load_installed,
 };
-use application::proposals::{Made, Mode, Proposing};
+use application::proposals::{InsertionMarkup, KeptSnippets, Made, Mode, Proposing};
 use application::serving::FoundItem;
 use application::themes::SitePage;
 use domain::content::ContentKind;
@@ -81,6 +81,15 @@ pub fn bus_with(
         mode,
         ..proposing("https://example.com/", rules).unwrap()
     };
+    bus_of(plugins, sandbox, judging)
+}
+
+/// The same, which judges as `judging` says.
+pub fn bus_of<X: InsertionMarkup, K: KeptSnippets>(
+    plugins: &[(&str, &[&str])],
+    sandbox: FakeSandbox,
+    judging: Proposing<X, K>,
+) -> EventBus<FakeSandbox, FakeExtensionStates, FakeMetrics, X, K> {
     let commit = CommitId::parse(&"ab".repeat(20)).unwrap();
     let states = FakeExtensionStates::default();
     let extensions = load(plugins);
@@ -121,7 +130,7 @@ pub fn answer_facts(page: &SitePage) -> AnswerFacts {
 
 /// The page that a visitor of `path` gets of `bus`, and what plugins proposed instead of it.
 pub fn visit(bus: &Bus, path: &str) -> (SitePage, Option<Detour>) {
-    let (proposed, detour) = bus.propose(bus.observe(|| facts(path)));
+    let (proposed, detour) = bus.propose(bus.observe(None, || facts(path)));
     let (answered, mut page) = bus.answer(proposed, || site_page(PAGE), answer_facts);
     let (_, trace) = bus.apply(answered, Made::Page(&mut page));
     assert_eq!(trace, []);
@@ -263,7 +272,7 @@ fn without_an_active_theme_or_a_page_nothing_is_applied() {
         query: None,
         headers: Vec::new(),
     };
-    let (proposed, detour) = other.propose(other.observe(|| (request, None)));
+    let (proposed, detour) = other.propose(other.observe(None, || (request, None)));
     assert!(detour.is_some());
     let facts = |(): &()| AnswerFacts {
         status: 200,

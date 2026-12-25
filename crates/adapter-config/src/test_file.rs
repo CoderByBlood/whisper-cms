@@ -21,6 +21,7 @@ use domain::extension::trial::{
     Line, MadeUpSecret, Outcome, Sent, SignedBy, Step, TestFile, Trial,
 };
 use domain::extension::{Capability, EventName, ExtensionKind, HostCall, Manifest};
+use domain::feed::FeedFormat;
 use domain::plugin_event::{
     Declaration, Emission, EmitRefusal, EventShape, LocalEventName, PluginEventName, ValueName,
 };
@@ -135,7 +136,7 @@ const EVENT_KEYS: [&str; 5] = [
     "refused_calls",
 ];
 /// What only a step that asks for an address expects as well.
-const ANSWER_KEYS: [&str; 9] = [
+const ANSWER_KEYS: [&str; 11] = [
     "route",
     "status",
     "template",
@@ -144,6 +145,8 @@ const ANSWER_KEYS: [&str; 9] = [
     "page",
     "page-without",
     "redirect",
+    "built_in",
+    "entries",
     "decisions",
 ];
 
@@ -174,10 +177,10 @@ const REPLY_KEYS: [&str; 9] = [
 /// The inputs of `event`.
 const fn inputs_of(event: EventName) -> &'static [&'static str] {
     match event {
-        EventName::RequestReceived => &["method", "path", "query", "headers"],
+        EventName::RequestReceived => &["method", "path", "query", "feed", "headers"],
         EventName::ContentResolved => &["kind", "address"],
-        EventName::ResponseAnswering => &["status", "headers"],
-        EventName::ResponseSent => &["status", "bytes", "complete", "milliseconds"],
+        EventName::ResponseAnswering => &["status", "feed", "headers"],
+        EventName::ResponseSent => &["status", "feed", "bytes", "complete", "milliseconds"],
         EventName::SystemStarted | EventName::SystemStopping => &["commit"],
     }
 }
@@ -985,6 +988,12 @@ where
                 }
                 (Inputs::Request { query, .. }, "query") => *query = self.string(node, &what),
                 (
+                    Inputs::Request { feed, .. }
+                    | Inputs::Answering { feed, .. }
+                    | Inputs::Sent { feed, .. },
+                    "feed",
+                ) => *feed = self.format(node),
+                (
                     Inputs::Request { headers, .. } | Inputs::Answering { headers, .. },
                     "headers",
                 ) => *headers = self.headers(node),
@@ -1043,6 +1052,16 @@ where
             self.problem(node.position, message);
         }
         kind
+    }
+
+    fn format(&mut self, node: &Node) -> Option<FeedFormat> {
+        let text = self.string(node, "`feed`")?;
+        let format = FeedFormat::parse(&text);
+        if format.is_none() {
+            let message = format!("`feed` must be `rss` or `atom`, not `{text}`");
+            self.problem(node.position, message);
+        }
+        format
     }
 
     fn status(&mut self, node: &Node) -> u16 {
@@ -1226,6 +1245,7 @@ where
             })
         };
         let (page, page_without) = (texts("page"), texts("page-without"));
+        let listed = get(entries, "entries").map(|_| texts("entries"));
         ExpectedAnswer {
             route,
             status: get(entries, "status").map(|node| self.status(node)),
@@ -1235,6 +1255,8 @@ where
             page,
             page_without,
             redirect,
+            built_in: get(entries, "built_in").and_then(|node| self.boolean(node, "`built_in`")),
+            entries: listed,
         }
     }
 

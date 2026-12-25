@@ -8,9 +8,11 @@ use std::time::Duration;
 use adapter_http::{IngressRules, Limits};
 use application::serving::Answer;
 use application::themes::SitePage;
+use domain::feed::FeedFormat;
 use domain::ingress::{CorsRule, CorsRules, Origin};
 use domain::media::MediaType;
-use domain::theme::PageHeader;
+use domain::proposal::ErrorStatus;
+use domain::theme::{PageHeader, PageKind};
 use testkit::fakes::{FakeAnswers, page, site_page};
 use testkit::http::Reply;
 
@@ -214,6 +216,71 @@ fn the_search_page_is_never_indexed() {
     assert!(busy.text().contains("search"), "{}", busy.text());
 }
 
+/// The feed of `format` that is `hello`, of the theme or built in.
+fn feed(format: FeedFormat, of_theme: bool) -> Answer {
+    let page = hello(200, &[]);
+    Answer::Page(SitePage {
+        route: page.route.clone().filter(|_| of_theme),
+        kind: Some(PageKind::Feed(format)),
+        ..page
+    })
+}
+
+/// Feeds, built in or of the theme, say what they are, and are sent again only when they changed
+/// (specs/031-feeds contracts/http.md).
+#[test]
+fn a_feed_is_sent_as_its_format_and_once_while_it_stays_the_same() {
+    let retry = Duration::from_millis(1_200);
+    let gone = ErrorStatus::new(410).unwrap();
+    let answers = answers()
+        .with("/feed/", feed(FeedFormat::Rss, false))
+        .with("/feed/atom/", feed(FeedFormat::Atom, false))
+        .with("/theme/feed/", feed(FeedFormat::Rss, true))
+        .with("/busy/feed/", Answer::FeedBusy { retry })
+        .with("/gone/feed/", Answer::NoFeed { status: gone });
+    let site = Running::new(answers);
+    for (path, media) in [
+        ("/feed/", "application/rss+xml; charset=utf-8"),
+        ("/feed/atom/", "application/atom+xml; charset=utf-8"),
+        ("/theme/feed/", "application/rss+xml; charset=utf-8"),
+    ] {
+        let reply = site.get(path);
+        assert_eq!(
+            (reply.status, reply.text()),
+            (200, "hello".into()),
+            "{path}"
+        );
+        assert_eq!(all(&reply, "content-type"), [media], "{path}");
+        assert_eq!(all(&reply, "cache-control"), ["no-cache"], "{path}");
+        assert_eq!(reply.header("etag"), Some(HELLO), "{path}");
+        let head = site.ask("HEAD", path, &[]);
+        assert_eq!((head.status, head.body.len()), (200, 0), "{path}");
+        assert_eq!(names(&head), names(&reply), "{path}");
+        let known = format!("If-None-Match: {HELLO}");
+        let again = site.ask("GET", path, &[&known]);
+        assert_eq!((again.status, again.body.len()), (304, 0), "{path}");
+        assert_eq!(again.header("etag"), Some(HELLO), "{path}");
+        let other = site.ask("GET", path, &["If-None-Match: \"other\""]);
+        assert_eq!(
+            (other.status, other.text()),
+            (200, "hello".into()),
+            "{path}"
+        );
+    }
+    let busy = site.get("/busy/feed/");
+    assert_eq!(busy.status, 503);
+    assert_eq!(busy.header("retry-after"), Some("2"));
+    assert_eq!(busy.header("cache-control"), Some("no-store"));
+    assert!(busy.text().contains("feeds"), "{}", busy.text());
+    // A plugin's status, with a page of the server's own.
+    let gone = site.get("/gone/feed/");
+    assert_eq!(gone.status, 410);
+    assert_eq!(
+        gone.header("content-type"),
+        Some("text/html; charset=utf-8")
+    );
+}
+
 #[test]
 fn head_has_the_headers_of_the_page_and_other_methods_reach_no_theme() {
     let site = Running::new(answers());
@@ -247,6 +314,7 @@ const LARGE: usize = 24 * 1024 * 1024;
 fn pages_wait_while_others_that_nobody_reads_take_the_memory() {
     let answers = answers()
         .with("/large/", page(&"x".repeat(LARGE)))
+        .with("/feed/", feed(FeedFormat::Rss, false))
         .with_file("/a.jpg", b"0123456789", MediaType::UNKNOWN);
     let limits = Limits {
         page_bytes: 1024 * 1024,
@@ -256,10 +324,13 @@ fn pages_wait_while_others_that_nobody_reads_take_the_memory() {
     // Larger than all the room, it is sent alone.
     let mut slow = site.asking("/large/");
     let head = slow.head().unwrap();
-    let mut waiting = site.asking("/");
+    let waiting = ["/", "/feed/"].map(|path| site.asking(path));
     let (told, answered) = std::sync::mpsc::channel();
     std::thread::scope(|scope| {
-        scope.spawn(move || told.send(waiting.answer().unwrap().status));
+        for mut waiting in waiting {
+            let told = told.clone();
+            scope.spawn(move || told.send(waiting.answer().unwrap().status));
+        }
         let early = answered.recv_timeout(Duration::from_millis(300));
         assert!(early.is_err(), "it did not wait");
         // What is not a page does not wait, nor do the server's health and a page's head.
@@ -268,8 +339,10 @@ fn pages_wait_while_others_that_nobody_reads_take_the_memory() {
         assert_eq!(site.ask("HEAD", "/", &[]).status, 200);
         // Once it is read, there is room.
         assert_eq!(slow.body(&head).unwrap().len(), LARGE);
-        let late = answered.recv_timeout(Duration::from_secs(20));
-        assert_eq!(late, Ok(200));
+        for _ in 0..2 {
+            let late = answered.recv_timeout(Duration::from_secs(20));
+            assert_eq!(late, Ok(200));
+        }
     });
 }
 

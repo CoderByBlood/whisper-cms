@@ -28,6 +28,7 @@
 //! ```
 
 mod answer;
+mod feed;
 mod found;
 mod request;
 mod section;
@@ -38,6 +39,7 @@ use serde::Serialize;
 use crate::dispatch::Failed;
 
 pub use answer::Answer;
+pub use feed::{Feed, Feeds};
 pub use found::{FieldValue, Found, Html, Item, Link, Listing, Period, Term};
 pub use request::{Request, SiteFacts};
 #[doc(hidden)]
@@ -74,6 +76,7 @@ pub struct Named<S> {
     pub date_archive: Option<RouteHandler<S>>,
     pub search: Option<RouteHandler<S>>,
     pub not_found: Option<RouteHandler<S>>,
+    pub feed: Option<RouteHandler<S>>,
 }
 
 impl<S> Named<S> {
@@ -87,6 +90,7 @@ impl<S> Named<S> {
         date_archive: None,
         search: None,
         not_found: None,
+        feed: None,
     };
 }
 
@@ -106,6 +110,7 @@ pub struct Of {
     pub listing: (),
     pub archive: (),
     pub address: (),
+    pub feed: (),
 }
 
 impl Of {
@@ -115,6 +120,7 @@ impl Of {
         listing: (),
         archive: (),
         address: (),
+        feed: (),
     };
 }
 
@@ -164,6 +170,11 @@ pub fn route<S: Site>(
 /// | `search` | the page of a search |
 /// | `not_found` | addresses with nothing at them |
 /// | `address("/projects/{name}/")` | an address of the theme's own, with named segments |
+/// | `feed` | the feeds of the site, in both formats, with [`Answer::feed`] |
+/// | `feed("rss")`, `feed("atom")` | those in one format |
+/// | `feed("rss", "/podcast/")` | a feed at an address of the theme's own |
+///
+/// `fallback` answers no feeds: those without an entry are made by WhisperCMS.
 ///
 /// A handler is `fn(&Request, &impl Site) -> Answer`, and `start`, called once when a server starts, is
 /// `fn(&impl Host)`.
@@ -195,6 +206,26 @@ pub fn route<S: Site>(
 ///
 /// let request = Request::example("/projects/boat/").with_segment("name", "boat");
 /// assert_eq!(project(&request, &Recorder::new()), Answer::page("project").with("name", "boat"));
+/// ```
+///
+/// A theme with feeds of its own (`templates/podcast.xml` is the template):
+///
+/// ```
+/// use whispercms::theme::{Answer, Request, Site};
+///
+/// fn any(_: &Request, _: &impl Site) -> Answer {
+///     Answer::page("index")
+/// }
+///
+/// fn podcast(_: &Request, _: &impl Site) -> Answer {
+///     Answer::feed("podcast.xml").value("feed", "found")
+/// }
+///
+/// whispercms::theme! {
+///     fallback: any,
+///     feed("rss"): podcast,
+///     feed("atom", "/news/{name}/"): podcast,
+/// }
 /// ```
 ///
 /// An entry that does not exist is an error naming it (E0560):
@@ -246,9 +277,9 @@ macro_rules! __whispercms_theme {
         $crate::__whispercms_theme!(@read [$($settings)* $(($setting))*] $entries $($($rest)*)?);
     };
     (@read $settings:tt [$($entries:tt)*]
-        $name:ident $(($of:literal))? : $handler:expr $(, $($rest:tt)*)?) => {
+        $name:ident $(($($of:literal),+))? : $handler:expr $(, $($rest:tt)*)?) => {
         $crate::__whispercms_theme!(
-            @read $settings [$($entries)* $name $(($of))? : $handler,] $($($rest)*)?
+            @read $settings [$($entries)* $name $(($($of),+))? : $handler,] $($($rest)*)?
         );
     };
     (@read [$(($setting:ty))*] [$($entries:tt)*]) => {
@@ -282,8 +313,13 @@ macro_rules! __whispercms_theme {
         $crate::__whispercms_theme!(@scan [$($start)*] [$($fallback)*] [$($named)*]
             [$($routes)* ($name, $of, $handler)] $($rest)*);
     };
+    (@scan [$($start:tt)*] [$($fallback:tt)*] [$($named:tt)*] [$($routes:tt)*]
+        feed ($format:literal, $address:literal) : $handler:expr, $($rest:tt)*) => {
+        $crate::__whispercms_theme!(@scan [$($start)*] [$($fallback)*] [$($named)*]
+            [$($routes)* (feed, concat!($format, " ", $address), $handler)] $($rest)*);
+    };
     (@scan [$($start:ident : $started:expr,)*] [$($fallback:ident : $any:expr,)*]
-        [$($named:ident : $handler:expr,)*] [$(($name:ident, $of:literal, $route:expr))*]) => {
+        [$($named:ident : $handler:expr,)*] [$(($name:ident, $of:expr, $route:expr))*]) => {
         /// The theme's handlers, which `whispercms::theme!` registered, in the order of its routes.
         #[doc(hidden)]
         // A table that names every entry leaves nothing for `..Named::NONE` to fill.

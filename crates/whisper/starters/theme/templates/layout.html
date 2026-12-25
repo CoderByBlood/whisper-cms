@@ -7,6 +7,15 @@
 {#- It runs before the page is drawn, so that a dark page never flashes white. #}
 <script src="{{ asset("mode.js") }}"></script>
 <link rel="stylesheet" href="{{ asset("site.css") }}">
+{%- if site.feeds %}
+<link rel="alternate" type="application/rss+xml" title="{{ site.title }}" href="{{ site.feeds.rss }}">
+<link rel="alternate" type="application/atom+xml" title="{{ site.title }}" href="{{ site.feeds.atom }}">
+{%- endif %}
+{#- The feeds of a category, a tag, an author, or a type of content. #}
+{%- if list.feeds and list.feeds.rss != site.feeds.rss %}
+<link rel="alternate" type="application/rss+xml" title="{{ heading }} – {{ site.title }}" href="{{ list.feeds.rss }}">
+<link rel="alternate" type="application/atom+xml" title="{{ heading }} – {{ site.title }}" href="{{ list.feeds.atom }}">
+{%- endif %}
 </head>
 <body>
 <header>

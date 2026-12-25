@@ -11,6 +11,7 @@ use domain::configuration::BaseAddress;
 use domain::content::ContentKind;
 use domain::redirect::{Declared, Destination, StoredRedirect};
 use domain::repository::EntryKind;
+use domain::theme::PageKind;
 use jiff::{SignedDuration, Timestamp};
 use proptest::prelude::*;
 use testkit::fakes::FakeSiteFiles;
@@ -276,6 +277,13 @@ proptest! {
                             _ => None,
                         };
                         item == found
+                    }
+                    (Resolution::Found { target, .. }, Answer::Page(page)) => {
+                        let format = match &target.target {
+                            Target::Feed(feed) => Some(PageKind::Feed(feed.format)),
+                            _ => None,
+                        };
+                        format.is_some() && page.kind == format && page.status == 200
                     }
                     // Which pages a search has depends on what is searched for: here, nothing.
                     (Resolution::Found { target, .. }, Answer::BuiltIn(page))

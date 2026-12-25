@@ -223,6 +223,21 @@ fn a_route_that_could_match_an_address_of_the_site_is_a_problem() {
             "is reserved for the search page (`search.base`)",
         ),
         (
+            "/feed/",
+            "/feed/",
+            "is the address of a feed (`feeds.base`)",
+        ),
+        (
+            "/feed/{format}/",
+            "/feed/atom/",
+            "is the address of a feed (`feeds.base`)",
+        ),
+        (
+            "/recipes/{x}/rdf/",
+            "/recipes/feed/rdf/",
+            "is the address of a feed (`feeds.base`)",
+        ),
+        (
             "/projects/page/{n}/",
             "/projects/page/2/",
             "has the shape of a numbered page (`permalinks.page_base`)",
@@ -289,12 +304,30 @@ fn a_site_without_a_theme_has_no_clashes() {
 /// specs/026-plugin-response-proposals FR-033: whom of `acme/adds`, which adds scripts, and
 /// `acme/says`, which only proposes, the theme that refuses `refused` never listens to, and to what.
 fn never(refused: &[AcceptanceRule], theme: Option<&str>, granted: bool) -> Vec<String> {
+    never_of(refused, true, theme, granted)
+}
+
+/// The same, where a theme that refuses all for pages refuses all for feeds too, or says nothing about them.
+fn never_of(
+    refused: &[AcceptanceRule],
+    nothing_for_feeds: bool,
+    theme: Option<&str>,
+    granted: bool,
+) -> Vec<String> {
     let refusals = refused
         .iter()
         .map(|rule| format!("{} = false\n", rule.key()));
-    let accepts = format!("\n[accepts]\n{}", refusals.collect::<String>());
+    let refusals: String = refusals.collect();
+    let no_feeds = refused == AcceptanceRule::ALL && nothing_for_feeds;
+    let feeds = AcceptanceRule::FEEDS.iter().filter(|_| no_feeds);
+    let feeds: Vec<String> = feeds
+        .map(|rule| format!("{} = false\n", rule.key()))
+        .collect();
+    let feeds = feeds.concat();
+    let accepts = format!("\n[accepts]\n{refusals}\n[accepts.feeds]\n{feeds}");
     let language = "routes = [\"GET fallback\"]\n";
     let plain = Package::theme("acme/plain", "1.0.0")
+        .manifest_with("\"^0.3\"", "\"^0.3.8\"")
         .manifest_with(language, &format!("{language}{accepts}"));
     let says = |id: &str| {
         Package::plugin(id, "1.0.0").requesting(Capability::ProposeResponses, Need::Optional)
@@ -342,10 +375,11 @@ fn plugins_that_the_theme_never_listens_to_are_worth_a_notice() {
         never(all, theme, true),
         [nothing("acme/adds"), nothing("acme/says")]
     );
-    assert_eq!(
-        never(&[AcceptanceRule::Scripts], theme, true),
-        ["the theme `acme/plain` accepts none of the scripts that the plugin `acme/adds` proposes"]
-    );
+    // It still takes what they add to feeds (specs/031-feeds).
+    let scripts =
+        "the theme `acme/plain` accepts none of the scripts that the plugin `acme/adds` proposes";
+    assert_eq!(never_of(all, false, theme, true), [scripts]);
+    assert_eq!(never(&[AcceptanceRule::Scripts], theme, true), [scripts]);
     assert_eq!(never(&[AcceptanceRule::Status], theme, true), [""; 0]);
     assert_eq!(never(all, theme, false), [""; 0]);
     assert_eq!(never(all, None, true), [""; 0]);

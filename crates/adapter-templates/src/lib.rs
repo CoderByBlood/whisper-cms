@@ -2,7 +2,7 @@
 //! place (specs/023-template-engine).
 //!
 //! A guard reads each template before `minijinja` does: it refuses what the language does not offer,
-//! walks the HTML as a browser would, and gives every output the escaper of its place. The engine
+//! walks the HTML as a browser would, or the XML, and gives every output the escaper of its place. The engine
 //! then compiles the rewritten templates, with its own HTML escaping on, so that an output the guard
 //! did not escape would still be escaped.
 
@@ -17,6 +17,8 @@ mod lex;
 mod object;
 mod parse;
 mod rewrite;
+mod state;
+mod xml;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -31,9 +33,9 @@ use minijinja::Environment;
 
 use crate::analyse::{Analysis, analyse};
 use crate::graph::{Edge, Links, graph};
-use crate::html::State;
 use crate::parse::{Found, Node, parse};
 use crate::rewrite::{Additions, position, rewrite};
+use crate::state::State;
 
 /// The text of each template and what the guard added to it, by name.
 type Sources = BTreeMap<String, (TemplateName, String, Additions)>;
@@ -273,10 +275,10 @@ fn read<'s>(
     })
 }
 
-/// Checks the partials and layouts that the templates name, then walks each template's HTML, each
+/// Checks the partials and layouts that the templates name, then walks each template's HTML or XML, each
 /// layout before the templates that build on it.
 fn links(checked: &mut [Checked<'_>]) {
-    let names: Vec<&str> = checked.iter().map(|item| item.name.as_str()).collect();
+    let names: Vec<&TemplateName> = checked.iter().map(|item| item.name).collect();
     let edges: Vec<Vec<Edge>> = checked.iter().map(|item| edges(&item.nodes)).collect();
     let (found, links) = graph(&names, &edges);
     for (index, found) in found {
@@ -299,14 +301,20 @@ fn links(checked: &mut [Checked<'_>]) {
             item.found.push(Found::new(
                 ProblemCode::TemplateBranches,
                 item.text.len(),
-                "the partial ends inside a tag or an element, and is included where HTML text is",
+                ends(item.name),
                 "close every tag and element that the partial opens",
             ));
         }
     }
 }
 
-/// Walks the HTML of template `index`, after its layout's.
+/// What is wrong with the partial `name`, which does not end in text.
+fn ends(name: &TemplateName) -> String {
+    let format = if name.is_xml() { "XML" } else { "HTML" };
+    format!("the partial ends inside a tag or an element, and is included where {format} text is")
+}
+
+/// Walks the HTML or XML of template `index`, after its layout's.
 fn walk(checked: &mut [Checked<'_>], links: &[Links], index: usize) {
     let link = links.get(index).cloned().unwrap_or_default();
     let done = checked
@@ -323,7 +331,12 @@ fn walk(checked: &mut [Checked<'_>], links: &[Links], index: usize) {
             .map(|analysis| analysis.blocks.clone())
     });
     checked.get_mut(index).into_iter().for_each(|item| {
-        let analysis = analyse(&item.nodes, layout.as_ref(), &mut item.found);
+        let analysis = analyse(
+            &item.nodes,
+            State::text(item.name.is_xml()),
+            layout.as_ref(),
+            &mut item.found,
+        );
         item.analysis = Some(analysis);
     });
 }

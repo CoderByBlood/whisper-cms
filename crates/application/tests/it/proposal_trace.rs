@@ -18,7 +18,7 @@ const RECEIVED: [&str; 1] = ["request.received"];
 /// The page `html` of the theme's route `post`, as `bus` shows it to a visitor of `/a/`, with what was
 /// proposed instead of it, and the headers of the trace.
 pub fn visit(bus: &Bus, html: &str) -> (SitePage, Option<Detour>, TraceHeaders) {
-    let (proposed, detour) = bus.propose(bus.observe(|| facts("/a/")));
+    let (proposed, detour) = bus.propose(bus.observe(None, || facts("/a/")));
     let made = || SitePage {
         route: Some("GET post".to_owned()),
         ..site_page(html)
@@ -171,7 +171,7 @@ fn only_what_the_theme_answers_is_traced() {
     let sandbox = || making(FakeSandbox::default(), "acme/a", &[r#"{"status":410}"#]);
     let trace = |mode, made: Made<'_>| {
         let bus = traced(&[("acme/a", &RECEIVED)], sandbox(), mode);
-        let (proposed, _) = bus.propose(bus.observe(|| facts("/a/")));
+        let (proposed, _) = bus.propose(bus.observe(None, || facts("/a/")));
         let (answered, _) = bus.answer(proposed, || site_page(PAGE), answer_facts);
         bus.apply(answered, made).1
     };

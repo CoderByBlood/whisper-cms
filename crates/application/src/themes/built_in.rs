@@ -3,9 +3,11 @@
 use std::path::Path;
 
 use domain::configuration::TimeZoneName;
+use domain::feed::FeedFormat;
 use domain::template::{RenderFailure, TemplateLanguage, TemplateName, Value};
 use domain::theme::PageKind;
 
+use crate::feeds::plain;
 use crate::telemetry::Metrics;
 use crate::templates::{RenderSettings, TemplateEngine, TemplateSource, render};
 
@@ -17,11 +19,13 @@ pub struct BuiltInPages<T> {
     listing: TemplateName,
     search: TemplateName,
     not_found: TemplateName,
+    rss: TemplateName,
+    atom: TemplateName,
 }
 
 impl<T> BuiltInPages<T> {
     /// Compiles `sources`, each the name of a template and its text. `None` when they do not compile,
-    /// or `item`, `listing`, `search`, or `not-found` is not among them.
+    /// or `item`, `listing`, `search`, `not-found`, `feed.rss.xml`, or `feed.atom.xml` is not among them.
     #[must_use]
     pub fn compile<E: TemplateEngine<Templates = T>>(
         engine: &E,
@@ -51,8 +55,18 @@ impl<T> BuiltInPages<T> {
             find("listing"),
             find("search"),
             find("not-found"),
+            find("feed.rss.xml"),
+            find("feed.atom.xml"),
         ];
-        let [Some(item), Some(listing), Some(search), Some(not_found)] = found else {
+        let [
+            Some(item),
+            Some(listing),
+            Some(search),
+            Some(not_found),
+            Some(rss),
+            Some(atom),
+        ] = found
+        else {
             return None;
         };
         Some(Self {
@@ -61,6 +75,8 @@ impl<T> BuiltInPages<T> {
             listing,
             search,
             not_found,
+            rss,
+            atom,
         })
     }
 
@@ -70,6 +86,8 @@ impl<T> BuiltInPages<T> {
             PageKind::Post | PageKind::Page | PageKind::Item(_) => &self.item,
             PageKind::Search => &self.search,
             PageKind::NotFound => &self.not_found,
+            PageKind::Feed(FeedFormat::Rss) => &self.rss,
+            PageKind::Feed(FeedFormat::Atom) => &self.atom,
             _ => &self.listing,
         }
     }
@@ -88,7 +106,11 @@ impl<T> BuiltInPages<T> {
         (found, site): (&Value, &Value),
         time_zone: &TimeZoneName,
     ) -> Result<String, RenderFailure> {
-        let context = Value::fields([("site", site.clone()), ("found", found.clone())]);
+        let found = match kind {
+            PageKind::Feed(_) => plain(found),
+            _ => found.clone(),
+        };
+        let context = Value::fields([("site", site.clone()), ("found", found)]);
         let settings = RenderSettings::new(time_zone);
         let (templates, name) = (&self.templates, self.template(kind));
         let theme = &"built-in";

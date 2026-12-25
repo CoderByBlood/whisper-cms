@@ -11,14 +11,17 @@ use application::extensions::{
     run_trial,
 };
 use application::serving::Answer;
+use domain::configuration::BaseAddress;
+use domain::content::ContentKind;
 use domain::extension::trial::{
     Answered, Expectation, ExpectedAnswer, Get, Inputs, Outcome, Sent, Step, StepResult, TestFile,
     Trial,
 };
 use domain::extension::{Capability, Ending, EventName, Health, Need};
+use domain::feed::Identity;
 use domain::policy::ExtensionId;
 use domain::proposal::Decision;
-use domain::template::Value;
+use domain::template::{TemplateName, Value};
 use testkit::fakes::{
     FakeConfigurationFiles, FakeExtensionStates, FakeMetrics, FakeModuleReader, FakePackageFiles,
     FakeSandbox, FakeTemplates, proposing, written_proposal,
@@ -26,7 +29,7 @@ use testkit::fakes::{
 use testkit::packages::{Package, modules};
 
 use crate::history::published;
-use crate::served::{BLOG, Served, ask};
+use crate::served::{BLOG, SOURCES, Served, ask, id};
 use crate::themed::{PLAIN, now, post, says, site, site_at, theme_module, themed};
 
 const FOLDER: &str = "/p";
@@ -108,6 +111,7 @@ fn run(package: &Package, sandbox: &FakeSandbox, served: &Served, steps: Vec<Ste
         site: &served.site,
         rendered: &served.rendered,
         markup: &served.markup,
+        built_in: &SOURCES,
         media: &media,
     };
     let tests = vec![Trial {
@@ -191,6 +195,8 @@ fn a_redirect_of_the_theme_has_its_target_and_status() {
             template: None,
             page: None,
             redirect: Some("/about/".to_owned()),
+            built_in: false,
+            entries: None,
         })
     };
     let answers: Vec<_> = results(&report)
@@ -320,6 +326,62 @@ fn a_search_is_made_as_for_a_visitor() {
     assert!(fault.starts_with("the site cannot be read: "), "{fault}");
 }
 
+/// A feed of a test is that of a server: the theme's, with the pages of its entries, or the built-in one where
+/// the theme has no route for it. It is never the built-in one because the theme fails (specs/031-feeds
+/// contracts/test-file.md).
+#[test]
+fn a_feed_is_made_as_for_a_reader() {
+    let base = BaseAddress::parse(TestFile::BASE).unwrap();
+    let of = Identity::of_item(&base, &id(ContentKind::Post, "a"));
+    let feed = |identity: &str| {
+        format!(
+            "<rss version=\"2.0\"><channel><title>T</title><link>https://example.com/</link>\
+             <description>D</description><item><title>E</title>\
+             <guid isPermaLink=\"false\">{identity}</guid></item></channel></rss>"
+        )
+    };
+    let made = |identity: &str, address: &str| {
+        let mut served = example();
+        let name = TemplateName::new("feed.xml").unwrap();
+        served.themes.engine = FakeTemplates::default().rendering(&name, &feed(identity));
+        let answer = says(r#"{"template":"feed.xml"}"#);
+        let sandbox = FakeSandbox::default().running(&theme_module(), started([answer]));
+        let package = package(&["GET feed:rss", "GET fallback"])
+            .manifest_with("\"^0.3\"", "\"^0.3.8\"")
+            .with("templates/feed.xml", b"feed");
+        let report = run(&package, &sandbox, &served, vec![plain(address)]);
+        results(&report)[0].clone()
+    };
+    let own = made(of.as_str(), "/feed/");
+    assert_eq!(own.outcome, Outcome::Completed, "{own:?}");
+    let answer = own.answer.unwrap();
+    assert_eq!(
+        (answer.route.as_str(), answer.built_in),
+        ("feed:rss", false)
+    );
+    assert_eq!(answer.entries, Some(vec!["/2026/01/02/a/".to_owned()]));
+    assert_eq!(
+        answer.headers["content-type"],
+        "application/rss+xml; charset=utf-8"
+    );
+
+    let atom = made(of.as_str(), "/feed/atom/");
+    assert_eq!((atom.outcome, atom.fault), (Outcome::NotCalled, None));
+    let answer = atom.answer.unwrap();
+    assert_eq!((answer.route.as_str(), answer.built_in), ("", true));
+    assert_eq!((answer.status, answer.template), (200, None));
+    assert_eq!(answer.page.as_deref(), Some("built-in atom"));
+    assert_eq!(answer.entries, Some(vec!["/2026/01/02/a/".to_owned()]));
+
+    let bad = made("urn:uuid:1", "/feed/");
+    assert_eq!((bad.outcome, bad.answer), (Outcome::BadAnswer, None));
+    let reason = bad.fault.unwrap();
+    assert!(
+        reason.contains("the feed breaks a rule at line 1, column "),
+        "{reason}"
+    );
+}
+
 #[test]
 fn events_are_sent_to_a_theme_as_to_a_plugin_and_addresses_need_a_site() {
     let sandbox = FakeSandbox::default();
@@ -417,6 +479,14 @@ fn what_plugins_propose_is_judged_and_applied_as_for_a_visitor() {
     let (result, _) = made(&theme, says(page), gone);
     assert_eq!(result.decisions, [Decision::Applied, Decision::Conflict]);
     assert_eq!(result.answer.unwrap().status, 410);
+
+    // Of a feed, only the status is sent, without asking the theme for a page.
+    let gone = proposing_at("/feed/", &[r#"{"status":410}"#]);
+    let (result, called) = made(&theme, says(page), gone);
+    assert_eq!((result.outcome, called), (Outcome::NotCalled, 0));
+    assert_eq!(result.decisions, [Decision::Applied]);
+    let answer = result.answer.unwrap();
+    assert_eq!((answer.status, answer.redirect), (410, None));
 }
 
 #[test]

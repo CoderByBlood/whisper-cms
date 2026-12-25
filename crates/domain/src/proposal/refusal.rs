@@ -18,8 +18,11 @@ pub enum ProposalRefusal {
     /// A status that is not on the list.
     #[error("a status must be 403, 404, 410, 451, or 503")]
     Status,
-    /// A redirect that leads elsewhere, or nowhere else.
-    #[error("a redirect must lead to another address of the site")]
+    /// A redirect that leads elsewhere, or nowhere else, or an address that a feed may not have.
+    #[error(
+        "a redirect must lead to another address of the site, and an address in a feed begins with `/` or \
+         `https://`"
+    )]
     Address,
     /// A header that is not on the list.
     #[error("it is no header that a plugin may add")]
@@ -30,8 +33,10 @@ pub enum ProposalRefusal {
     /// An entry at a place where it does not belong, or a place that does not exist.
     #[error("it does not belong at this place")]
     Place,
-    /// A `meta` name, or the relation of a link, that is not permitted.
-    #[error("it is no name of a `meta` entry, or no relation of a link, that is permitted")]
+    /// A `meta` name, the relation of a link, or an element of a feed, that is not permitted.
+    #[error(
+        "it is no name of a `meta` entry, no relation of a link, or no element of a feed, that is permitted"
+    )]
     Entry,
     /// HTML that the site does not permit in content.
     #[error("it has HTML that the site does not permit in content")]

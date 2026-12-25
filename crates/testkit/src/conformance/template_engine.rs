@@ -382,6 +382,67 @@ const JINJA: &[(&str, Theme, Ending)] = &[
             "<p>x</p><p title=\"&lt;p&gt;x&lt;/p&gt;\"></p><svg><text>&lt;p&gt;x&lt;/p&gt;</text></svg>",
         ),
     ),
+    (
+        "values in XML are escaped in text and in both sorts of quotes, addresses and styles too",
+        &[(
+            "feed.xml",
+            "<?xml version=\"1.0\"?><a href=\"{{ evil }}\" style='{{ title }}'>{{ title }}</a>",
+        )],
+        Ok("<?xml version=\"1.0\"?><a href=\"javascript:alert(1)\" \
+            style='Tom &amp; &quot;Jerry&quot; &lt;b&gt;'>Tom &amp; &quot;Jerry&quot; &lt;b&gt;</a>"),
+    ),
+    (
+        "cleaned HTML is text in XML",
+        &[(
+            "feed.xml",
+            "<content type=\"html\">{{ post.body }}</content>",
+        )],
+        Ok("<content type=\"html\">&lt;p&gt;x&lt;/p&gt;</content>"),
+    ),
+    (
+        "characters that XML cannot hold are left out, and a carriage return is a reference",
+        &[("feed.xml", "<a>{{ controls }}</a>")],
+        Ok("<a>a\t\n&#13;b</a>"),
+    ),
+    (
+        "elements of XML have no meaning of HTML",
+        &[(
+            "feed.xml",
+            "<title>{{ title }}</title><script>{{ n }}</script><link>{{ link }}</link>{{ n }}",
+        )],
+        Ok(
+            "<title>Tom &amp; &quot;Jerry&quot; &lt;b&gt;</title><script>3</script>\
+            <link>https://e.com/a b?c=1&amp;d</link>3",
+        ),
+    ),
+    (
+        "comments, CDATA, and declarations of XML end where XML says",
+        &[(
+            "feed.xml",
+            "<!DOCTYPE a><!-- > -- ' --><![CDATA[ ]] > <b x=\" ]]]><a b='>'>{{ n }}</a>",
+        )],
+        Ok("<!DOCTYPE a><!-- > -- ' --><![CDATA[ ]] > <b x=\" ]]]><a b='>'>3</a>"),
+    ),
+    (
+        "XML templates include and extend XML ones",
+        &[
+            (
+                "feed.xml",
+                "{% extends \"base.xml\" %}{% block a %}{% include \"part.xml\" %}{% endblock %}",
+            ),
+            ("base.xml", "<r>{% block a %}{% endblock %}</r>"),
+            ("part.xml", "<i>{{ title }}</i>"),
+        ],
+        Ok("<r><i>Tom &amp; &quot;Jerry&quot; &lt;b&gt;</i></r>"),
+    ),
+    (
+        "dates for feeds are in UTC, and a missing one is nothing",
+        &[(
+            "feed.xml",
+            "{{ post.date|rss_date }}|{{ post.date|atom_date }}|{{ none|rss_date }}{{ none|atom_date }}",
+        )],
+        Ok("Sun, 01 Mar 2026 23:30:00 +0000|2026-03-01T23:30:00Z|"),
+    ),
 ];
 
 /// The context of every case of [`JINJA`].
@@ -417,6 +478,10 @@ fn context() -> Value {
         ("accent", text("#0A84ff")),
         ("link", text("https://e.com/a b?c=1&d")),
         ("part", text("a/b c:d")),
+        (
+            "controls",
+            text("a\0\u{8}\t\n\u{b}\r\u{1f}\u{fffe}\u{ffff}b"),
+        ),
         ("sources", text("a.png 1x, /b.png 640w")),
         ("evil_sources", text("a.png 1x, javascript:x 2x")),
     ])
@@ -431,13 +496,9 @@ fn case<E: TemplateEngine>(
     let names: Vec<(TemplateName, PathBuf, &str)> = theme
         .iter()
         .filter_map(|(name, text)| {
-            TemplateName::new(name).ok().map(|name| {
-                (
-                    name.clone(),
-                    Path::new("templates").join(format!("{name}.html")),
-                    *text,
-                )
-            })
+            TemplateName::new(name)
+                .ok()
+                .map(|name| (name.clone(), PathBuf::from(name.file()), *text))
         })
         .collect();
     let sources: Vec<TemplateSource<'_>> = names
@@ -738,6 +799,53 @@ const PROBLEMS: &[(&str, Theme, &[Spot])] = &[
         &[(ProblemCode::TemplateSyntax, "page", 2, 6)],
     ),
     (
+        "values where XML has no safe place for them",
+        &[(
+            "feed.xml",
+            "<{{ x }}/>\n<a {{ x }}=\"\"/>\n<a b={{ x }}/>\n<!-- {{ x }} -->\n<![CDATA[{{ x }}]]>\n\
+            <?a {{ x }}?>\n<!DOCTYPE {{ x }}>",
+        )],
+        &[
+            (ProblemCode::TemplateUnsafePlace, "feed.xml", 1, 2),
+            (ProblemCode::TemplateUnsafePlace, "feed.xml", 2, 4),
+            (ProblemCode::TemplateUnsafePlace, "feed.xml", 3, 6),
+            (ProblemCode::TemplateUnsafePlace, "feed.xml", 4, 6),
+            (ProblemCode::TemplateUnsafePlace, "feed.xml", 5, 10),
+            (ProblemCode::TemplateUnsafePlace, "feed.xml", 6, 5),
+            (ProblemCode::TemplateUnsafePlace, "feed.xml", 7, 11),
+        ],
+    ),
+    (
+        "no filter leaves out escaping in XML",
+        &[("feed.xml", "<a>{{ x|safe }}</a>")],
+        &[(ProblemCode::TemplateUnsafeOutput, "feed.xml", 1, 9)],
+    ),
+    (
+        "ways through XML that end in different places, and a partial inside a comment",
+        &[
+            ("feed.xml", "{% if x %}<!--{% endif %}"),
+            ("other.xml", "<!--{% include \"part.xml\" %}-->"),
+            ("part.xml", "x"),
+        ],
+        &[
+            (ProblemCode::TemplateBranches, "feed.xml", 1, 1),
+            (ProblemCode::TemplateUnsafePlace, "other.xml", 1, 5),
+        ],
+    ),
+    (
+        "XML and HTML do not mix",
+        &[
+            ("feed.xml", "{% include \"part\" %}"),
+            ("page", "{% extends \"base.xml\" %}"),
+            ("part", "x"),
+            ("base.xml", "x"),
+        ],
+        &[
+            (ProblemCode::TemplateMissing, "feed.xml", 1, 1),
+            (ProblemCode::TemplateMissing, "page", 1, 1),
+        ],
+    ),
+    (
         "the problems of every template at once",
         &[
             ("a", "{{ x|safe }}"),
@@ -762,7 +870,7 @@ fn problems<E: TemplateEngine>(
         .iter()
         .filter_map(|(name, text)| {
             TemplateName::new(name).ok().map(|name| {
-                let file = Path::new("templates").join(format!("{name}.html"));
+                let file = PathBuf::from(name.file());
                 (name, file, text.as_bytes())
             })
         })
@@ -957,7 +1065,7 @@ fn compile_theme<E: TemplateEngine>(
         .iter()
         .filter_map(|(name, text)| {
             TemplateName::new(name).ok().map(|name| {
-                let file = Path::new("templates").join(format!("{name}.html"));
+                let file = PathBuf::from(name.file());
                 (name, file, *text)
             })
         })

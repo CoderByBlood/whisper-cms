@@ -5,6 +5,7 @@ use domain::configuration::BaseAddress;
 use domain::content::{
     ContentId, ContentKind, ContentPath, TaxonomySlug, TermId, TermPath, TypeSlug,
 };
+use domain::feed::FeedFormat;
 use domain::policy::IdentityName;
 use domain::theme::{
     PageKind, Route, RouteMethod, RoutePattern, RouteProblem, RouteTarget, Routes, RoutesProblem,
@@ -93,6 +94,11 @@ fn a_route_is_written_as_it_is_read() {
         "GET /projects/",
         "GET /projects/{name}/",
         "GET /Café/{a}/{b_2}/",
+        "GET feed",
+        "GET feed:rss",
+        "GET feed:atom",
+        "GET feed:rss /podcast/",
+        "GET feed:atom /news/{name}/",
     ] {
         assert_eq!(
             Route::parse(text).map(|one| one.to_string()),
@@ -127,6 +133,12 @@ fn a_route_that_is_not_written_so_is_refused() {
         "GET archive:",
         "GET archive:A b",
         "GET archives:tags",
+        "GET feeds",
+        "GET feed:",
+        "GET feed:json",
+        "GET feed:RSS",
+        "GET feed: /podcast/",
+        "GET feed /podcast/",
     ] {
         assert_eq!(Route::parse(text), Err(RouteProblem::Kind), "{text}");
     }
@@ -148,13 +160,21 @@ fn a_route_that_is_not_written_so_is_refused() {
         "GET /{x}/{x}/",
         "GET /1/2/3/4/5/6/7/8/9/",
         "GET /{aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}/",
+        "GET feed:rss podcast",
+        "GET feed:rss  /podcast/",
+        "GET feed:rss /podcast",
     ] {
         assert!(
             matches!(Route::parse(text), Err(RouteProblem::Syntax { .. })),
             "{text}"
         );
     }
-    for text in ["GET /assets/", "GET /Assets/{x}/", "GET /_whisper/x/"] {
+    for text in [
+        "GET feed:rss /assets/",
+        "GET /assets/",
+        "GET /Assets/{x}/",
+        "GET /_whisper/x/",
+    ] {
         assert_eq!(Route::parse(text), Err(RouteProblem::Reserved), "{text}");
     }
     assert!(Route::parse("GET /1/2/3/4/5/6/7/8/").is_ok());
@@ -197,14 +217,16 @@ fn a_kind_has_its_own_route_or_the_fallback() {
     ])
     .unwrap();
     assert_eq!(routes.all().len(), 4);
-    assert_eq!(routes.choose(&PageKind::Post).0, 0);
-    assert_eq!(routes.choose(&PageKind::Archive(TaxonomySlug::tags())).0, 2);
+    assert_eq!(routes.choose(&PageKind::Post).unwrap().0, 0);
+    let tags = PageKind::Archive(TaxonomySlug::tags());
+    assert_eq!(routes.choose(&tags).unwrap().0, 2);
     for kind in [
         PageKind::Page,
         PageKind::NotFound,
         PageKind::Archive(TaxonomySlug::categories()),
     ] {
-        assert_eq!(routes.choose(&kind), (1, &RouteTarget::Fallback), "{kind}");
+        let fallback = Some((1, &RouteTarget::Fallback));
+        assert_eq!(routes.choose(&kind), fallback, "{kind}");
     }
     let (number, target, matched) = routes.address(&asked("/projects/boat/").unwrap()).unwrap();
     assert_eq!(
@@ -213,6 +235,77 @@ fn a_kind_has_its_own_route_or_the_fallback() {
     );
     assert_eq!(matched.segments.len(), 1);
     assert_eq!(routes.address(&asked("/projects/").unwrap()), None);
+}
+
+/// specs/031-feeds research R9.
+#[test]
+fn a_feed_has_a_route_of_its_own_or_none() {
+    let [rss, atom] = [FeedFormat::Rss, FeedFormat::Atom].map(PageKind::Feed);
+    let number = |texts: &[&str], kind| {
+        let routes = routes(texts).unwrap();
+        routes.choose(kind).map(|(number, _)| number)
+    };
+    // Neither the fallback nor a feed at an address of the theme's own answers the site's feeds.
+    let others = ["GET fallback", "GET feed:rss /podcast/", "GET home"];
+    assert_eq!(
+        (number(&others, &rss), number(&others, &atom)),
+        (None, None)
+    );
+    for both in [
+        ["GET fallback", "GET feed", "GET feed:rss"],
+        ["GET fallback", "GET feed:rss", "GET feed"],
+    ] {
+        let at = |text| both.iter().position(|one| *one == text);
+        assert_eq!(number(&both, &rss), at("GET feed:rss"));
+        assert_eq!(number(&both, &atom), at("GET feed"));
+        // Routes for feeds answer nothing else.
+        assert_eq!(number(&both, &PageKind::Home), Some(0));
+    }
+    let one = ["GET feed:atom", "GET fallback"];
+    assert_eq!((number(&one, &rss), number(&one, &atom)), (None, Some(0)));
+
+    let routes = routes(&others).unwrap();
+    let (number, target, _) = routes.address(&asked("/Podcast").unwrap()).unwrap();
+    assert_eq!(
+        (number, target.to_string()),
+        (1, "feed:rss /podcast/".to_owned())
+    );
+    assert!(target.is_feed() && !RouteTarget::Fallback.is_feed());
+}
+
+/// One address has one answer, whatever it is.
+#[test]
+fn feeds_at_the_same_addresses_conflict() {
+    let first = || route("GET feed:rss /news/{name}/");
+    for (other, problem) in [
+        (
+            "GET feed:rss /news/{name}/",
+            RouteProblem::Twice { first: first() },
+        ),
+        (
+            "GET feed:atom /news/{name}/",
+            RouteProblem::Overlap { first: first() },
+        ),
+        (
+            "GET feed:rss /{x}/boats/",
+            RouteProblem::Overlap { first: first() },
+        ),
+        ("GET /news/boats/", RouteProblem::Overlap { first: first() }),
+    ] {
+        let problems = routes(&["GET fallback", "GET feed:rss /news/{name}/", other]);
+        let expected = RoutesProblem {
+            at: Some(2),
+            problem,
+        };
+        assert_eq!(problems, Err(vec![expected]), "{other}");
+    }
+    let twice = routes(&["GET fallback", "GET feed", "GET feed"]).unwrap_err();
+    assert_eq!(
+        twice[0].problem,
+        RouteProblem::Twice {
+            first: route("GET feed")
+        }
+    );
 }
 
 #[test]
@@ -270,6 +363,7 @@ fn every_problem_says_what_to_do() {
     for (problem, part) in [
         (RouteProblem::Method, "GET"),
         (RouteProblem::Kind, "archive:<taxonomy>"),
+        (RouteProblem::Kind, "`feed:atom`"),
         (RouteProblem::Reserved, "/assets/"),
         (
             RouteProblem::Twice {

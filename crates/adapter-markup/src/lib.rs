@@ -1,6 +1,7 @@
 //! The markup adapter: turns the Markdown of an item's body into safe HTML behind the
 //! `ContentMarkup` port (specs/016-content-rendering research R4), and says what of a plugin's HTML
-//! may be put into a page, and where, behind the `InsertionMarkup` port.
+//! may be put into a page, and where, behind the `InsertionMarkup` port. It also checks finished feeds, behind the
+//! `FeedMarkup` port.
 //!
 //! 1. `markdown` converts Markdown to HTML. Only this step knows Markdown.
 //! 2. `limits` refuses HTML that takes out of proportion long to read, and `finish` resolves its
@@ -8,6 +9,7 @@
 //! 3. `sanitize` removes what is not permitted, until reading the result again changes nothing.
 //!    Nothing changes the HTML after it.
 
+mod feed;
 mod finish;
 mod insertion;
 mod limits;
@@ -15,9 +17,12 @@ mod markdown;
 mod sanitize;
 mod tags;
 
+use application::feeds::{CheckedFeed, FeedFault, FeedMarkup, FeedPlaces, FeedRules};
 use application::markup::{ContentMarkup, Excess, LinkAnswer, MarkupReport};
+use domain::feed::FeedFormat;
 use domain::html::{AddressUse, PermittedHtml, RenderedContent};
 
+pub use feed::Feeds;
 pub use insertion::Insertions;
 
 /// Markdown as `CommonMark` defines it, with GitHub's tables, task lists, strikethrough, and bare
@@ -41,6 +46,17 @@ pub use insertion::Insertions;
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Markdown;
+
+/// What makes pages also checks feeds, as [`Feeds`] does.
+impl FeedMarkup for Markdown {
+    fn check(&self, text: String, rules: &FeedRules<'_>) -> Result<CheckedFeed, FeedFault> {
+        Feeds.check(text, rules)
+    }
+
+    fn feed_places(&self, feed: &str, format: FeedFormat) -> FeedPlaces {
+        Feeds.feed_places(feed, format)
+    }
+}
 
 impl ContentMarkup for Markdown {
     fn inspect(&self, body: &str, permitted: &PermittedHtml) -> MarkupReport {

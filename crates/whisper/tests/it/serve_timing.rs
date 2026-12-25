@@ -128,11 +128,11 @@ pub fn over(mut connection: Connection, visitor: usize) -> impl Ask {
     }
 }
 
-/// One visitor's requests, one after another; gives how long each took.
-fn visit(mut ask: impl Ask, visitor: usize) -> Vec<Duration> {
+/// One visitor's requests to a site of `posts` posts, one after another; gives how long each took.
+fn visit(mut ask: impl Ask, visitor: usize, posts: usize) -> Vec<Duration> {
     (0..200)
         .map(|at| {
-            let index = (visitor * 977 + at * 131) % 10_000;
+            let index = (visitor * 977 + at * 131) % posts;
             let (target, status) = match at % 5 {
                 0 => ("/media/picture.jpg".to_owned(), 200),
                 1 => (format!("/tag/t{}/", index % 50), 200),
@@ -160,11 +160,16 @@ fn fifty_visitors_of_ten_thousand_posts_are_answered_in_fifty_milliseconds() {
 /// The time within which 95 % of the answers to 50 visitors at once are given, each of whom asks as
 /// `connect` makes them.
 pub fn fifty_visitors<A: Ask>(connect: impl Fn(usize) -> A + Sync) -> Duration {
+    fifty_visitors_of(10_000, connect)
+}
+
+/// The same for a site of `posts` posts.
+pub fn fifty_visitors_of<A: Ask>(posts: usize, connect: impl Fn(usize) -> A + Sync) -> Duration {
     let mut times: Vec<Duration> = thread::scope(|scope| {
         let visitors: Vec<_> = (0..50)
             .map(|visitor| {
                 let connect = &connect;
-                scope.spawn(move || visit(connect(visitor), visitor))
+                scope.spawn(move || visit(connect(visitor), visitor, posts))
             })
             .collect();
         visitors

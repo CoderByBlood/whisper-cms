@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::{Feed, Feeds};
+
 /// HTML of the site, such as the body of a post. It stays with the host, which puts it in its place
 /// when the template is rendered: a handler can only pass it on.
 ///
@@ -143,7 +145,15 @@ pub struct Item {
     pub terms: BTreeMap<String, Vec<Term>>,
     /// The fields that the site declares for its type.
     pub fields: BTreeMap<String, FieldValue>,
+    /// What it is known by, which never changes, whatever its address: only for a feed, where the entry of
+    /// the item must have it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
+    /// Its excerpt, or its beginning, as HTML: only for a feed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<Html>,
     /// Its body: that of the item at the address, and of items that were looked up with it.
+    /// For a feed, it is missing if the owner of the site chose summaries, or if the feed would be too large.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<Html>,
 }
@@ -195,6 +205,8 @@ pub struct Found {
     search: Option<String>,
     item: Option<Item>,
     listing: Option<Listing>,
+    feed: Option<Feed>,
+    feeds: Option<Feeds>,
 }
 
 /// The fields that every kind of page has.
@@ -206,6 +218,8 @@ struct Head {
     search: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     item: Option<Item>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    feeds: Option<Feeds>,
 }
 
 impl Found {
@@ -214,9 +228,8 @@ impl Found {
     pub fn of_item(kind: &str, item: Item) -> Self {
         Self {
             kind: kind.to_owned(),
-            search: None,
             item: Some(item),
-            listing: None,
+            ..Self::default()
         }
     }
 
@@ -226,10 +239,34 @@ impl Found {
     pub fn of_listing(kind: &str, listing: Listing) -> Self {
         Self {
             kind: kind.to_owned(),
-            search: None,
-            item: None,
             listing: Some(listing),
+            ..Self::default()
         }
+    }
+
+    /// What was found at the address of a feed.
+    #[must_use]
+    pub fn of_feed(feed: Feed) -> Self {
+        Self {
+            kind: "feed".to_owned(),
+            feed: Some(feed),
+            ..Self::default()
+        }
+    }
+
+    /// The same, of which there are the feeds `feeds` too.
+    ///
+    /// ```
+    /// use whispercms::theme::{Feeds, Found, Listing};
+    ///
+    /// let feeds = Feeds { rss: "/tag/wood/feed/".to_owned(), ..Feeds::default() };
+    /// let found = Found::of_listing("archive", Listing::default()).with_feeds(feeds.clone());
+    /// assert_eq!(found.feeds(), Some(&feeds));
+    /// ```
+    #[must_use]
+    pub fn with_feeds(mut self, feeds: Feeds) -> Self {
+        self.feeds = Some(feeds);
+        self
     }
 
     /// What was found for `words`, what a visitor typed; `None` on a search page without a search.
@@ -249,7 +286,7 @@ impl Found {
     }
 
     /// The kind of page: `home`, `post`, `page`, `item`, `listing`, `archive`, `author-archive`,
-    /// `date-archive`, `search`, `not-found`, or `address` for an address of the theme's own.
+    /// `date-archive`, `search`, `feed`, `not-found`, or `address` for an address of the theme's own.
     #[must_use]
     pub fn kind(&self) -> &str {
         &self.kind
@@ -274,20 +311,40 @@ impl Found {
         self.listing
     }
 
+    /// The feed, at the address of one.
+    #[must_use]
+    pub fn feed(self) -> Option<Feed> {
+        self.feed
+    }
+
+    /// The addresses of the feeds of what was found: of the front page, a listing, a term, and an author, if
+    /// the site has feeds.
+    #[must_use]
+    pub const fn feeds(&self) -> Option<&Feeds> {
+        self.feeds.as_ref()
+    }
+
     /// Reads what the host found.
     pub(super) fn from_json(data: &[u8]) -> Result<Self, serde_json::Error> {
-        let Head { kind, search, item } = serde_json::from_slice(data)?;
+        let Head {
+            kind,
+            search,
+            item,
+            feeds,
+        } = serde_json::from_slice(data)?;
         let single = item.is_some() || ["", "not-found", "address"].contains(&kind.as_str());
-        let listing = if single {
-            None
-        } else {
-            Some(serde_json::from_slice(data)?)
+        let (listing, feed) = match kind.as_str() {
+            _ if single => (None, None),
+            "feed" => (None, Some(serde_json::from_slice(data)?)),
+            _ => (Some(serde_json::from_slice(data)?), None),
         };
         Ok(Self {
             kind,
             search,
             item,
             listing,
+            feed,
+            feeds,
         })
     }
 
@@ -298,10 +355,12 @@ impl Found {
             kind: self.kind.clone(),
             search: self.search.clone(),
             item: self.item.clone(),
+            feeds: self.feeds.clone(),
         };
         let parts = [
             serde_json::to_value(head),
             serde_json::to_value(&self.listing),
+            serde_json::to_value(&self.feed),
         ];
         let fields = parts.into_iter().flatten().filter_map(|part| match part {
             serde_json::Value::Object(fields) => Some(fields),

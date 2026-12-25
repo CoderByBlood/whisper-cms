@@ -5,6 +5,7 @@
 //! cannot exist. Constructors fail with [`InvalidValue`], which names the broken rule and never
 //! contains the rejected value, so a credential typed into the wrong setting is never echoed.
 
+mod feeds;
 mod fingerprint;
 mod invalid;
 mod outbound;
@@ -12,6 +13,7 @@ mod settings;
 pub(crate) mod site;
 mod state;
 
+pub use feeds::{FeedEntries, FeedSettings, FeedText};
 pub use fingerprint::Fingerprint;
 pub use invalid::InvalidValue;
 pub use outbound::{DirectHosts, OutboundSettings, ProxyAddress, ProxyUser};

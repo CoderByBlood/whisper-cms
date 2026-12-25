@@ -12,8 +12,8 @@ use application::index::{
     ContentIndex as _, IndexError, IndexStore as _, RebuildError, StoredContent, index_files,
 };
 use application::markup::{ContentMarkup, Excess, LinkAnswer, MarkupReport};
-use application::search::SearchPlaces;
-use application::serving::{AnswerError, SiteView};
+use application::places::CostlyPlaces;
+use application::serving::{AboutSite, AnswerError, Reader, SiteView};
 use application::visibility::Visitors;
 use domain::content::{ContentId, ContentKind, VisibleFrom};
 use domain::html::{AddressUse, PermittedHtml, RenderedContent};
@@ -96,14 +96,17 @@ fn shown(
 ) -> (Result<Option<RenderedContent>, AnswerError>, usize) {
     let markup = Counting::default();
     let site = settings(SITE);
+    let places = CostlyPlaces::with(1, 0, Duration::ZERO);
     let view = SiteView {
         index,
         site: &site,
+        about: &AboutSite::default(),
         rendered: &FakeRenderedItems::new(0),
         markup: &markup,
         metrics: &FakeMetrics::default(),
-        searches: &SearchPlaces::with(1, 0, Duration::ZERO),
+        turn: places.turn(),
         moment,
+        reader: Reader::Visitor,
     };
     let content = view.rendered(of).map(|found| found.as_deref().cloned());
     (content, markup.0.into_inner())

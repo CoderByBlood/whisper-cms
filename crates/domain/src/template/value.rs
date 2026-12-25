@@ -68,9 +68,9 @@ impl From<crate::content::Decimal> for Decimal {
     }
 }
 
-/// HTML that the host's markup port produced, under the site's `[html]` rules (feature 16). It is
-/// made only from [`RenderedContent`], so no context that arrives from outside can mark markup as
-/// cleaned.
+/// HTML that the host's markup port produced, under the site's `[html]` rules (feature 16), or that is a
+/// plain text. It is made only from [`RenderedContent`] and from text that it escapes, so no context that
+/// arrives from outside can mark markup as cleaned.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct CleanedHtml(Arc<str>);
 
@@ -87,6 +87,41 @@ impl From<RenderedContent> for CleanedHtml {
 }
 
 impl CleanedHtml {
+    /// The HTML of `rendered` with whole addresses, for another place than its page, as
+    /// [`whole`](crate::html::whole) says.
+    #[must_use]
+    pub fn whole(rendered: &RenderedContent, origin: &str, own: &str) -> Self {
+        Self(crate::html::whole(&rendered.html, origin, own).into())
+    }
+
+    /// A paragraph of plain `text`.
+    ///
+    /// ```
+    /// use domain::template::CleanedHtml;
+    ///
+    /// assert_eq!(CleanedHtml::paragraph("R&D <b>").as_str(), "<p>R&amp;D &lt;b&gt;</p>");
+    /// ```
+    #[must_use]
+    pub fn paragraph(text: &str) -> Self {
+        Self(format!("<p>{}</p>", Self::plain(text).as_str()).into())
+    }
+
+    /// Plain `text`, for a place that is read as HTML.
+    ///
+    /// ```
+    /// use domain::template::CleanedHtml;
+    ///
+    /// assert_eq!(CleanedHtml::plain("R&D <b>").as_str(), "R&amp;D &lt;b&gt;");
+    /// ```
+    #[must_use]
+    pub fn plain(text: &str) -> Self {
+        let text = text
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        Self(text.into())
+    }
+
     /// The HTML.
     #[must_use]
     pub fn as_str(&self) -> &str {
@@ -115,6 +150,56 @@ impl Value {
         match self {
             Self::Fields(fields) => fields.get(name),
             Self::List(items) => name.parse::<usize>().ok().and_then(|at| items.get(at)),
+            _ => None,
+        }
+    }
+
+    /// The fields of this with their names, in the order of those; none of a value that has no fields.
+    ///
+    /// ```
+    /// use domain::template::Value;
+    ///
+    /// let fields = Value::fields([("b", Value::Integer(1)), ("a", Value::Integer(2))]);
+    /// let names: Vec<_> = fields.members().map(|(name, _)| name).collect();
+    /// assert_eq!(names, ["a", "b"]);
+    /// ```
+    pub fn members(&self) -> impl Iterator<Item = (&str, &Self)> {
+        let fields = match self {
+            Self::Fields(fields) => Some(fields.iter()),
+            _ => None,
+        };
+        let fields = fields.into_iter().flatten();
+        fields.map(|(name, value)| (name.as_str(), value))
+    }
+
+    /// The items of this, in their order; none of a value that is no list.
+    ///
+    /// ```
+    /// use domain::template::Value;
+    ///
+    /// let list = Value::list([Value::Integer(1), Value::Integer(2)]);
+    /// assert_eq!(list.entries().count(), 2);
+    /// ```
+    pub fn entries(&self) -> impl Iterator<Item = &Self> {
+        let items = match self {
+            Self::List(items) => Some(items.iter()),
+            _ => None,
+        };
+        items.into_iter().flatten()
+    }
+
+    /// The text or the HTML of this, as it is written; `None` of any other value.
+    ///
+    /// ```
+    /// use domain::template::Value;
+    ///
+    /// assert_eq!(Value::text("a").written(), Some("a"));
+    /// ```
+    #[must_use]
+    pub fn written(&self) -> Option<&str> {
+        match self {
+            Self::Text(text) => Some(text),
+            Self::Html(html) => Some(html.as_str()),
             _ => None,
         }
     }
