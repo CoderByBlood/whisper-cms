@@ -237,9 +237,9 @@ fn nothing_is_kept_of_an_archive_that_is_not_the_pinned_one_or_not_whole() {
             .join(CHROMIUM_BUILD);
         assert_eq!(fs::read_dir(builds).unwrap().count(), 0, "{name}");
     }
-    // A file is in the place of its folder.
-    let place = format!("cache/whispercms-dev/chromium/{CHROMIUM_BUILD}/linux-x64");
-    let root = temp_workspace("chromium-place", &[(&place, b"a file")]).unwrap();
+    // A folder with something else is in its place, which no system replaces.
+    let place = format!("cache/whispercms-dev/chromium/{CHROMIUM_BUILD}/linux-x64/other");
+    let root = temp_workspace("chromium-place", &[(&place, b"x")]).unwrap();
     let error = chromium(&linux(&root), &Programs::default()).unwrap_err();
     assert!(error.contains("linux-x64: "), "{error}");
     // It cannot be kept where there is no folder.
